@@ -2,13 +2,13 @@
 // typically http://localhost:18888) and launches the registered resources.
 // Run with:
 //
-//     aspire run                         # defaults: --imagesharp-gpu
-//     aspire run -- --imagesharp         # CPU paint backend
+//     aspire run                         # defaults: --imagesharp (CPU)
+//     aspire run -- --imagesharp-gpu     # frozen WebGPU paint backend
 //
 // Runtime-selection flags (everything after `aspire run --` lands in args) are
 // parsed here and forwarded to BOTH the gui and headless resources:
 //
-//     --imagesharp | --imagesharp-gpu    paint backend (default: --imagesharp-gpu)
+//     --imagesharp | --imagesharp-gpu    paint backend (default: --imagesharp)
 //     --starling-html | --anglesharp-html  HTML parser  (default: --starling-html)
 //
 // A command-line flag wins over the matching env var (STARLING_PAINT_BACKEND /
@@ -19,7 +19,7 @@
 
 // Resolve selection up front so the flags can be stripped from the args handed
 // to Aspire. Left in, they'd be parsed as bogus configuration keys.
-var paintBackend = SelectPaintBackend(args) ?? Env("STARLING_PAINT_BACKEND") ?? "imagesharp-gpu";
+var paintBackend = SelectPaintBackend(args) ?? Env("STARLING_PAINT_BACKEND") ?? "imagesharp";
 var htmlParser = SelectHtmlParser(args) ?? Env("STARLING_HTML_PARSER") ?? "starling";
 
 var builder = DistributedApplication.CreateBuilder(

@@ -629,13 +629,13 @@ public static class PromiseCtor
                     onRejected = capability.Reject;
                     break;
                 case CombinatorKind.AllSettled:
-                {
-                    values.Add(JsValue.Undefined);
-                    var alreadyCalled = new bool[1];
-                    onFulfilled = MakeElementFunction(realm, values, index, remaining, capability, ElementKind.SettledFulfill, alreadyCalled);
-                    onRejected = MakeElementFunction(realm, values, index, remaining, capability, ElementKind.SettledReject, alreadyCalled);
-                    break;
-                }
+                    {
+                        values.Add(JsValue.Undefined);
+                        var alreadyCalled = new bool[1];
+                        onFulfilled = MakeElementFunction(realm, values, index, remaining, capability, ElementKind.SettledFulfill, alreadyCalled);
+                        onRejected = MakeElementFunction(realm, values, index, remaining, capability, ElementKind.SettledReject, alreadyCalled);
+                        break;
+                    }
                 case CombinatorKind.Any:
                     values.Add(JsValue.Undefined);
                     onFulfilled = capability.Resolve;

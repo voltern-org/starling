@@ -57,8 +57,9 @@ roadmap and [`tasks/INDEX.md`](tasks/INDEX.md) for the work-package queue.
 You'll need:
 
 - The [.NET SDK 10.0.100](https://dotnet.microsoft.com/) or newer.
-- A Six Labors license key for the paint backend — a **free community license**
-  takes a couple of minutes. See [Six Labors license](#six-labors-license) below.
+- For Release builds only, a Six Labors license key for the paint backend. Debug
+  builds work without one. A **free community license** takes a couple of
+  minutes. See [Six Labors license](#six-labors-license) below.
 
 **Clone the repo with its submodules.** Starling pulls in the regular expression
 engine from a sibling repository under `lib/`, so a plain `git clone` will leave
@@ -98,9 +99,14 @@ aspire run
 **Choosing engines / backends.** Pass selection flags after `aspire run --`:
 
 ```bash
-# Defaults are --starling (JS VM) and --imagesharp-gpu (WebGPU paint).
+# Defaults are --starling (JS VM) and --imagesharp (CPU paint).
 aspire run -- --starling --imagesharp # Starling JS engine + CPU paint backend
 ```
+
+**Paint is CPU-only for now.** GPU paint (`--imagesharp-gpu`) is frozen, and
+the desktop GUI cannot display pages until it gets a CPU present path again. The
+headless renderer below works on the CPU. See
+[Current focus: CPU-only paint](browser-plan/13_MILESTONES.md#current-focus-cpu-only-paint).
 
 **Agent access.** Starling exposes a loopback Model Context Protocol server for
 local agent harnesses. The repo `.mcp.json` registers the AppHost endpoint at
@@ -127,12 +133,17 @@ The CLI's full shape is documented in [`browser-plan/02_PROJECT_SETUP.md`](brows
 ### Six Labors license
 
 The engine paints via **ImageSharp.Drawing 3** — pure-managed, no native
-graphics shim to build — which is commercially licensed by Six Labors. The repo
-does **not** ship a license key (`sixlabors.lic` is gitignored), so each
-contributor supplies their own. **Applying for a community license is quick and
-easy: <https://licensing.sixlabors.com/>.** Save the key as `sixlabors.lic` in
-the repository root and the build picks it up automatically (CI uses the
-`SIXLABORS_LICENSE_KEY` secret instead).
+graphics shim to build — which is commercially licensed by Six Labors.
+
+- **Debug builds** (`dotnet build`, `dotnet test`) work without a license key.
+  The build prints a "No Six Labors license found" warning, which is expected.
+- **Release builds** (`-c Release`) fail without a key.
+
+The repo does **not** ship a license key (`sixlabors.lic` is gitignored), so
+contributors who build Release supply their own. **Applying for a community
+license is quick and easy: <https://licensing.sixlabors.com/>.** Save the key as
+`sixlabors.lic` in the repository root and the build picks it up automatically
+(CI uses the `SIXLABORS_LICENSE_KEY` secret instead).
 
 ## Working on Starling
 
@@ -163,7 +174,7 @@ Cody Mullins.
 
 Third-party code, data, fonts, and fixtures may use different licenses. See
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The current paint path also
-requires a separate Six Labors license key to build. See
+requires a separate Six Labors license key for Release builds. See
 [Six Labors license](#six-labors-license).
 
 The Starling name, logo, icons, and branding are not licensed with the source

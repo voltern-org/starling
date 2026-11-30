@@ -20,6 +20,15 @@ internal static class Program
 {
     private static ILoggerFactory s_loggerFactory = NullLoggerFactory.Instance;
 
+    private const string PaintBackendEnvVar = "STARLING_PAINT_BACKEND";
+
+    private static bool UseGpuPaint()
+    {
+        var raw = Environment.GetEnvironmentVariable(PaintBackendEnvVar)?.Trim();
+        return string.Equals(raw, "imagesharp-webgpu", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(raw, "imagesharp-gpu", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static async Task<int> Main(string[] args)
     {
         // Wire OpenTelemetry before we do anything observable. When launched by
@@ -338,6 +347,13 @@ internal static class Program
                         DumpLayout(page.Root, 0);
                     }
 
+                    if (!UseGpuPaint())
+                    {
+                        var cpu = engine.CaptureToPng(page, output, nowMs: 0, fullPage: false);
+                        Console.WriteLine($"rendered {cpu.OutputPath} ({cpu.Width}x{cpu.Height})");
+                        return 0;
+                    }
+
                     try
                     {
                         var ok = engine.CaptureToPngGpu(page, output, nowMs: 0, fullPage: false);
@@ -385,12 +401,15 @@ internal static class Program
 
                     try
                     {
-                        using var renderer = engine.CreateCompositedRenderer(page);
+                        var gpu = UseGpuPaint();
+                        using var renderer = gpu ? engine.CreateCompositedRenderer(page) : null;
 
                         for (var i = 0; i < frames; i++)
                         {
                             var nowMs = i * frameStepMs;
-                            var bitmap = engine.RenderFrameGpu(page, nowMs, renderer);
+                            var bitmap = renderer is not null
+                                ? engine.RenderFrameGpu(page, nowMs, renderer)
+                                : engine.RenderFrame(page, nowMs);
                             try
                             {
                                 var name = $"{stem}{i.ToString("D" + pad, System.Globalization.CultureInfo.InvariantCulture)}{ext}";

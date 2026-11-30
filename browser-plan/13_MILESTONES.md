@@ -11,6 +11,65 @@ Each milestone has:
 - **Exit**: concrete pass criteria.
 - **Est. duration**: serial agent-weeks (1 agent on milestone full-time). Cuts ~50% with the parallel work packages in [14_AGENT_TASKS.md](14_AGENT_TASKS.md).
 
+## Current focus: CPU-only paint
+
+_Decided 2026-11-30._ Starling paints on the CPU only until further notice. The
+WebGPU paint backend and the GPU layer compositor are frozen, not deleted.
+
+**What works:** the CPU rasterizer (`STARLING_PAINT_BACKEND=imagesharp`, now the
+default everywhere) and the headless renderer (`starling render`), including on
+servers without a GPU.
+
+**What does not work:**
+
+- **Desktop GUI page display.** `WebviewPanel` presents only through the GPU
+  surface. Its CPU readback path was removed in `06968005` (2026-06-05). Until a
+  CPU present path is restored, the GUI cannot show pages.
+- **GPU paint and compositing** (`imagesharp-webgpu`, `--gpu`). See the reason
+  below. Do not build new features on this path.
+
+**Why GPU is frozen:** the ImageSharp security fixes need ImageSharp ≥ 4.1.2,
+which needs ImageSharp.Drawing 3.1.x and ImageSharp.Drawing.WebGPU 1.1.x.
+WebGPU 1.1.x bundles its own `libwgpu_native` (wgpu-native 29.0.1.1,
+`wgpuGetVersion` = `0x1D000101`) with the new `webgpu.h` API. Starling's
+compositor uses Silk.NET.WebGPU 2.23, which binds the old pre-v22 API and ships
+an older `libwgpu_native` under the same file name. Only one `wgpu` can load per
+process, and Starling's `WgpuNativeLoader` loads Silk's copy first, so the
+SixLabors WebGPU code calls an incompatible library and the process crashes.
+
+**Before resuming GPU work:**
+
+1. Replace the Silk.NET.WebGPU bindings in `Starling.Paint` and
+   `Starling.Shell.Native` with bindings for the v29 API. Alimer.Bindings.WebGPU
+   1.8.0 (MIT, managed only, loads `wgpu_native`) matched SixLabors' internal v29
+   bindings on 207 shared types with no size, offset or enum-value differences.
+   It has a single maintainer. Generating our own bindings from `webgpu.h` is the
+   alternative.
+2. Add a test that fails when the bundled wgpu-native version changes. A
+   SixLabors package bump can otherwise break the native interface without a
+   build error.
+3. Follow the WebGPU 1.1.3 internals that the reflection adapters use:
+   - `WebGPUDeviceContext(Configuration, WebGPUDeviceHandle, WebGPUQueueHandle)`;
+     `WebGPUDeviceHandle(nint, ownsHandle)`.
+   - The context has no `CreateRenderTarget`; use the internal
+     `WebGPURenderTarget(ctx, false, WebGPUDrawingBackend.CreateOffscreenTargetDescriptor(fmt, alpha), w, h, false)`.
+   - `TextureHandle`, `TextureViewHandle` and `DeviceStateCache` are unchanged.
+   - SixLabors requests its device with the adapter's `maxStorageBufferBindingSize`
+     and `maxBufferSize`, plus `BGRA8UnormStorage` and `TextureFormatsTier1` when
+     available; a shared device must match.
+   - SixLabors loads `AppContext.BaseDirectory/libwgpu_native` first.
+4. New-API pitfalls: color attachments need
+   `depthSlice = WGPU_DEPTH_SLICE_UNDEFINED`, and the uncaptured-error callback
+   moves into `WGPUDeviceDescriptor`. The native shell's window surface must be
+   built from a `CAMetalLayer`, HWND or Xlib handle instead of Silk's
+   `CreateWebGPUSurface`.
+
+A partial port to Alimer was started and stopped. Its draft and notes are on
+the Mac runner `mbp-amp-app` under
+`/Users/cody/code/starling/.amp/in/alimer-port-wip/`; they are not in the repo.
+
+M12 (tiled compositor) GPU work is paused under this decision.
+
 ## M0 — Walking skeleton
 
 **Entry**: nothing.
@@ -251,6 +310,9 @@ claude.ai's hardness comes from: heavy React, intersection observers, fetch stre
 **Est. duration**: 4 weeks.
 
 ## M12 — Tiled compositor + layer tree
+
+> **Paused (2026-11-30):** GPU work is frozen. See
+> [Current focus: CPU-only paint](#current-focus-cpu-only-paint).
 
 **Entry**: M5 (paint backend stable on ImageSharp). Sequenced after M11 in
 the linear plan but can run in parallel with M6–M8 since it only touches

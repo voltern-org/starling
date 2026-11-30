@@ -80,13 +80,13 @@ public static partial class IntlObj
             case "pl":
                 return (",", " ", GroupSize3);
             default:
-            {
-                var nfi = st.Culture.NumberFormat;
-                var sizes = nfi.NumberGroupSizes is { Length: > 0 } s ? s : GroupSize3;
-                var dec = string.IsNullOrEmpty(nfi.NumberDecimalSeparator) ? "." : nfi.NumberDecimalSeparator;
-                var grp = string.IsNullOrEmpty(nfi.NumberGroupSeparator) ? "," : nfi.NumberGroupSeparator;
-                return (dec, grp, sizes);
-            }
+                {
+                    var nfi = st.Culture.NumberFormat;
+                    var sizes = nfi.NumberGroupSizes is { Length: > 0 } s ? s : GroupSize3;
+                    var dec = string.IsNullOrEmpty(nfi.NumberDecimalSeparator) ? "." : nfi.NumberDecimalSeparator;
+                    var grp = string.IsNullOrEmpty(nfi.NumberGroupSeparator) ? "," : nfi.NumberGroupSeparator;
+                    return (dec, grp, sizes);
+                }
         }
     }
 
@@ -571,68 +571,68 @@ public static partial class IntlObj
                 break;
 
             case "unit":
-            {
-                var (prefix, suffix) = UnitAffixes(st, g, pluralOne);
-                parts.AddRange(prefix);
-                AddSign();
-                parts.AddRange(num);
-                parts.AddRange(suffix);
-                break;
-            }
-
-            case "currency":
-            {
-                var code = st.Currency!;
-                if (st.CurrencyDisplay == "name")
                 {
-                    var (one, other) = CurrencyLongName(code);
+                    var (prefix, suffix) = UnitAffixes(st, g, pluralOne);
+                    parts.AddRange(prefix);
                     AddSign();
                     parts.AddRange(num);
-                    parts.Add(new NumPart("literal", " "));
-                    parts.Add(new NumPart("currency", pluralOne ? one : other));
+                    parts.AddRange(suffix);
                     break;
                 }
 
-                var symText = st.CurrencyDisplay switch
+            case "currency":
                 {
-                    "code" => code,
-                    "narrowSymbol" => CurrencySymbolFor(g, code, narrow: true),
-                    _ => CurrencySymbolFor(g, code, narrow: false),
-                };
-                var parens = st.CurrencySign == "accounting" && sign == "-" && AccountingUsesParens(g);
-                if (!CurrencyIsSuffix(g))
-                {
-                    if (parens)
+                    var code = st.Currency!;
+                    if (st.CurrencyDisplay == "name")
                     {
-                        parts.Add(new NumPart("literal", "("));
+                        var (one, other) = CurrencyLongName(code);
+                        AddSign();
+                        parts.AddRange(num);
+                        parts.Add(new NumPart("literal", " "));
+                        parts.Add(new NumPart("currency", pluralOne ? one : other));
+                        break;
+                    }
+
+                    var symText = st.CurrencyDisplay switch
+                    {
+                        "code" => code,
+                        "narrowSymbol" => CurrencySymbolFor(g, code, narrow: true),
+                        _ => CurrencySymbolFor(g, code, narrow: false),
+                    };
+                    var parens = st.CurrencySign == "accounting" && sign == "-" && AccountingUsesParens(g);
+                    if (!CurrencyIsSuffix(g))
+                    {
+                        if (parens)
+                        {
+                            parts.Add(new NumPart("literal", "("));
+                        }
+                        else
+                        {
+                            AddSign();
+                        }
+
+                        parts.Add(new NumPart("currency", symText));
+                        if (st.CurrencyDisplay == "code")
+                        {
+                            parts.Add(new NumPart("literal", " "));
+                        }
+
+                        parts.AddRange(num);
+                        if (parens)
+                        {
+                            parts.Add(new NumPart("literal", ")"));
+                        }
                     }
                     else
                     {
                         AddSign();
-                    }
-
-                    parts.Add(new NumPart("currency", symText));
-                    if (st.CurrencyDisplay == "code")
-                    {
+                        parts.AddRange(num);
                         parts.Add(new NumPart("literal", " "));
+                        parts.Add(new NumPart("currency", symText));
                     }
 
-                    parts.AddRange(num);
-                    if (parens)
-                    {
-                        parts.Add(new NumPart("literal", ")"));
-                    }
+                    break;
                 }
-                else
-                {
-                    AddSign();
-                    parts.AddRange(num);
-                    parts.Add(new NumPart("literal", " "));
-                    parts.Add(new NumPart("currency", symText));
-                }
-
-                break;
-            }
 
             default:
                 AddSign();

@@ -43,7 +43,7 @@ jobs:
     # not in scope — until a reviewer approves the run for this commit.
     environment: fork-ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           # Build the exact reviewed commit, not a moving ref. pull_request_target
           # defaults to the base branch, so the PR head must be requested
@@ -56,7 +56,7 @@ jobs:
           # gate above must include eyeballing .gitmodules changes, same as
           # any other PR file that influences the build.
           submodules: recursive
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           # Match the SDK pinned in global.json (the .NET 11 preview).
           global-json-file: global.json
@@ -76,7 +76,7 @@ jobs:
       - name: Test (golden-image)
         run: dotnet test --no-build -c Release --filter Category=GoldenImage
       - name: Upload test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fork-ci-test-results

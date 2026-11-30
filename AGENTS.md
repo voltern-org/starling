@@ -108,9 +108,11 @@ empty submodule breaks restore and build.
 git submodule update --init --recursive
 ```
 
-Paint and raster paths need a Six Labors license. Local builds read
-`sixlabors.lic` from the repo root through `Directory.Build.props`. CI uses the
-`SIXLABORS_LICENSE_KEY` secret.
+Debug builds need no Six Labors license; they only print a "No Six Labors
+license found" warning. Release builds (`-c Release`) fail without one. Local
+Release builds read `sixlabors.lic` from the repo root through
+`Directory.Build.props`. CI builds Release and uses the `SIXLABORS_LICENSE_KEY`
+secret.
 
 ```bash
 dotnet --version            # expect 10.0.x
@@ -163,8 +165,8 @@ Runtime selection flags go after `aspire run --` and are forwarded to both GUI
 and headless resources:
 
 ```bash
-aspire run -- --starling --imagesharp # Starling JS backend + CPU paint
-aspire run -- --starling --gpu        # Starling JS backend + WebGPU paint
+aspire run -- --starling --imagesharp # Starling JS backend + CPU paint (default)
+aspire run -- --starling --gpu        # frozen WebGPU paint; see below
 ```
 
 Flags win over `STARLING_JS_ENGINE` and `STARLING_PAINT_BACKEND`.
@@ -296,10 +298,17 @@ build and test cleanly without those heavier platforms loaded.
 Skia/Graphite shim (`src/Starling.Skia` + `native/`) was removed in
 `wp:M5-skia-removal`; the engine paints exclusively via
 `src/Starling.Paint/Backend/ImageSharpBackend.cs` (SixLabors.ImageSharp 4 +
-ImageSharp.Drawing 3 + Fonts 3, pure-managed, requires the repo-root
-`sixlabors.lic`). The default backend is the WebGPU compute-shader target
-(equivalent to `STARLING_PAINT_BACKEND=imagesharp-webgpu`); set
-`STARLING_PAINT_BACKEND=imagesharp` to opt back into the pure-CPU path.
+ImageSharp.Drawing 3 + Fonts 3, pure-managed; Release builds require the
+repo-root `sixlabors.lic`).
+
+**Paint is CPU-only for now.** The default backend is the CPU rasterizer
+(`STARLING_PAINT_BACKEND=imagesharp`). The WebGPU paint backend and the GPU
+compositor are frozen: they are opt-in only (`imagesharp-webgpu`, `--gpu`) and
+are not expected to work with the current packages. Do not build new features on
+the GPU path. The desktop GUI presents only through the GPU surface, so it does
+not display pages in CPU mode. Use the headless renderer (`starling render`) to
+check paint. The reasons and the conditions for resuming GPU work are in
+`browser-plan/13_MILESTONES.md` ("Current focus: CPU-only paint").
 There is no native graphics shim to build — a fresh checkout's `dotnet build`
 should succeed without any non-.NET prerequisites.
 

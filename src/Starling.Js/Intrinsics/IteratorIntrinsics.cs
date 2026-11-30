@@ -462,76 +462,76 @@ public static class IteratorIntrinsics
                 };
                 break;
             default:
-            {
-                // flatMap: inner iterator record boxed so return() can close
-                // inner-then-outer.
-                var inner = new IteratorRecord?[1];
-                helper.CloseFn = h =>
                 {
-                    JsThrow? pending = null;
-                    if (inner[0] is { } innerRec)
+                    // flatMap: inner iterator record boxed so return() can close
+                    // inner-then-outer.
+                    var inner = new IteratorRecord?[1];
+                    helper.CloseFn = h =>
                     {
-                        inner[0] = null;
-                        try
-                        {
-                            AbstractOperations.IteratorClose(realm.ActiveVm, innerRec, isThrowing: false);
-                        }
-                        catch (JsThrow ex)
-                        {
-                            pending = ex;
-                        }
-                    }
-                    IteratorCloseAll(realm, new[] { h.Records[0] }, pending);
-                };
-                helper.StepFn = h =>
-                {
-                    while (true)
-                    {
+                        JsThrow? pending = null;
                         if (inner[0] is { } innerRec)
                         {
-                            var innerRecords = new[] { innerRec };
-                            bool has;
-                            JsValue innerValue;
+                            inner[0] = null;
                             try
                             {
-                                has = IteratorStepValue(realm, innerRecords, 0, out innerValue);
+                                AbstractOperations.IteratorClose(realm.ActiveVm, innerRec, isThrowing: false);
                             }
                             catch (JsThrow ex)
                             {
+                                pending = ex;
+                            }
+                        }
+                        IteratorCloseAll(realm, new[] { h.Records[0] }, pending);
+                    };
+                    helper.StepFn = h =>
+                    {
+                        while (true)
+                        {
+                            if (inner[0] is { } innerRec)
+                            {
+                                var innerRecords = new[] { innerRec };
+                                bool has;
+                                JsValue innerValue;
+                                try
+                                {
+                                    has = IteratorStepValue(realm, innerRecords, 0, out innerValue);
+                                }
+                                catch (JsThrow ex)
+                                {
+                                    inner[0] = null;
+                                    IteratorCloseAll(realm, new[] { h.Records[0] }, ex);
+                                    throw;
+                                }
+                                inner[0] = innerRecords[0];
+                                if (has)
+                                {
+                                    return (false, innerValue);
+                                }
+
                                 inner[0] = null;
+                                continue;
+                            }
+                            if (!IteratorStepValue(realm, h.Records, 0, out var value))
+                            {
+                                return (true, JsValue.Undefined);
+                            }
+
+                            try
+                            {
+                                var mapped = AbstractOperations.Call(realm.ActiveVm, fn, JsValue.Undefined,
+                                    new[] { value, JsValue.Number(counter[0]) });
+                                counter[0]++;
+                                inner[0] = GetIteratorFlattenable(realm, mapped, allowStrings: false);
+                            }
+                            catch (JsThrow ex)
+                            {
                                 IteratorCloseAll(realm, new[] { h.Records[0] }, ex);
                                 throw;
                             }
-                            inner[0] = innerRecords[0];
-                            if (has)
-                            {
-                                return (false, innerValue);
-                            }
-
-                            inner[0] = null;
-                            continue;
                         }
-                        if (!IteratorStepValue(realm, h.Records, 0, out var value))
-                        {
-                            return (true, JsValue.Undefined);
-                        }
-
-                        try
-                        {
-                            var mapped = AbstractOperations.Call(realm.ActiveVm, fn, JsValue.Undefined,
-                                new[] { value, JsValue.Number(counter[0]) });
-                            counter[0]++;
-                            inner[0] = GetIteratorFlattenable(realm, mapped, allowStrings: false);
-                        }
-                        catch (JsThrow ex)
-                        {
-                            IteratorCloseAll(realm, new[] { h.Records[0] }, ex);
-                            throw;
-                        }
-                    }
-                };
-                break;
-            }
+                    };
+                    break;
+                }
         }
         return JsValue.Object(helper);
     }

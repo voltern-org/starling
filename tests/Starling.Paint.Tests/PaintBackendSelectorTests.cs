@@ -9,8 +9,8 @@ public sealed class PaintBackendSelectorTests
     [DataRow(null)]
     [DataRow("")]
     [DataRow("   ")]
-    public void Unset_or_blank_defaults_to_imagesharp_webgpu(string? value)
-        => PaintBackendSelector.Parse(value).Should().Be(PaintBackendKind.ImageSharpWebGpu);
+    public void Unset_or_blank_defaults_to_imagesharp_cpu(string? value)
+        => PaintBackendSelector.Parse(value).Should().Be(PaintBackendKind.ImageSharp);
 
     [TestMethod]
     [DataRow("imagesharp", "ImageSharp")]

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
-    <CentralPackageFloatingVersionsEnabled>true</CentralPackageFloatingVersionsEnabled>
+    <CentralPackageFloatingVersionsEnabled>false</CentralPackageFloatingVersionsEnabled>
   </PropertyGroup>
 
   <ItemGroup>
@@ -10,14 +10,10 @@
          ImageSharp.Drawing 3 / Fonts 3 / ImageSharp 4 only. The whole SixLabors
          stack requires a Six Labors license key (repo-root sixlabors.lic,
          picked up via Directory.Build.props' SixLaborsLicenseFile property). -->
-    <PackageVersion Include="SixLabors.ImageSharp" Version="4.0.*" />
-    <!-- TEMPORARY: pinned to the SixLabors nightly that carries the shared glyph
-         cache (PR #398, merge commit c6e0ed5). Comes from the sixlabors-nightly
-         feed in nuget.config. Revert to "3.0.*" once the cache ships stable on
-         nuget.org. -->
-    <PackageVersion Include="SixLabors.ImageSharp.Drawing" Version="3.0.1-alpha.0.2" />
-    <PackageVersion Include="SixLabors.ImageSharp.Drawing.WebGPU" Version="1.0.*" />
-    <PackageVersion Include="SixLabors.Fonts" Version="3.*" />
+    <PackageVersion Include="SixLabors.ImageSharp" Version="4.1.4" />
+    <PackageVersion Include="SixLabors.ImageSharp.Drawing" Version="3.1.3" />
+    <PackageVersion Include="SixLabors.ImageSharp.Drawing.WebGPU" Version="1.1.3" />
+    <PackageVersion Include="SixLabors.Fonts" Version="3.2.1" />
 
     <!-- Direct WebGPU bindings for the GPU layer-composite blend
          (wp:M12-13-gpu-composite-blend). They already arrive transitively via
@@ -40,8 +36,8 @@
     <PackageVersion Include="Silk.NET.Maths" Version="2.23.0" />
     <PackageVersion Include="Silk.NET.GLFW" Version="2.23.0" />
 
-    <PackageVersion Include="ModelContextProtocol" Version="1.3.0" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="1.3.0" />
+    <PackageVersion Include="ModelContextProtocol" Version="1.4.1" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="1.4.1" />
 
     <!-- Standalone telemetry daemon (Starling.Telemetry.Daemon): an OTLP
          receiver that ingests the browser's spans/metrics/logs over gRPC
@@ -50,9 +46,9 @@
          export requests; Grpc.AspNetCore hosts the collector services. Host app
          only — not referenced by any engine project, so the managed-first
          interop policy is unaffected. -->
-    <PackageVersion Include="Grpc.AspNetCore" Version="2.80.0" />
-    <PackageVersion Include="Grpc.Tools" Version="2.81.0" />
-    <PackageVersion Include="Google.Protobuf" Version="3.35.0" />
+    <PackageVersion Include="Grpc.AspNetCore" Version="2.83.0" />
+    <PackageVersion Include="Grpc.Tools" Version="2.83.0" />
+    <PackageVersion Include="Google.Protobuf" Version="3.36.1" />
 
     <!-- Avalonia 12 GUI experiment (Starling.Gui). Plain net10.0
          desktop exe, no Catalyst bundle. Avalonia.Diagnostics intentionally
@@ -66,19 +62,19 @@
     <PackageVersion Include="Avalonia.Headless" Version="12.0.3" />
     <PackageVersion Include="Avalonia.Headless.XUnit" Version="12.0.3" />
     <!-- 10.0.8+ required transitively by Aspire.Hosting.Yarp 13.4.0 (NU1109 otherwise). -->
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.8" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
 
     <!-- Logging is the engine's single structured-log surface. Libraries depend
          only on the Abstractions package (ILogger + the [LoggerMessage] source
          generator); concrete providers are registered at the host. ActivitySource
          and Meter for StarlingTelemetry come from the net10.0 shared framework. -->
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.8" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
     <!-- IServiceCollection + AddSingleton/AddTransient for AddStarlingEngine; the
          engine library registers its services without pulling the full DI host. -->
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.8" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" />
     <!-- Console provider: only the Headless CLI host references it, to print
          engine logs to stderr on plain `dotnet run` (no OTLP endpoint). -->
-    <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.8" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.14" />
 
     <!-- Crypto: pure-managed TLS support (consumed from M2 onward) -->
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.5.0" />
@@ -92,16 +88,16 @@
     <!-- Aspire orchestration + observability (Starling.AppHost + Starling.ServiceDefaults). -->
     <!-- YARP hosting integration: serves the repo-root sites/ directory at stable
          localhost paths for engine smoke-testing (Starling.AppHost "sites" resource). -->
-    <PackageVersion Include="Aspire.Hosting.Yarp" Version="13.4.4" />
+    <PackageVersion Include="Aspire.Hosting.Yarp" Version="13.6.5" />
     <!-- Transitive pin (CentralPackageTransitivePinningEnabled): Aspire.Hosting pulls
          MessagePack 2.5.192 via StreamJsonRpc, which carries the high-severity advisory
          GHSA-hv8m-jj95-wg3x (LZ4 decompression AccessViolationException). Force the
          patched 2.5.x build so NuGetAudit (NU1903) stops failing the build. -->
-    <PackageVersion Include="MessagePack" Version="2.5.302" />
+    <PackageVersion Include="MessagePack" Version="2.5.307" />
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.5.0" />
     <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery" Version="10.5.0" />
-    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.15.3" />
-    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.15.3" />
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.17.0" />
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.17.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.15.2" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.15.1" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.15.1" />
@@ -122,7 +118,7 @@
          that standalone bench project references it — no engine project does, so
          the managed-first interop policy is unaffected (AngleSharp ships no
          native dependency). MIT-licensed. -->
-    <PackageVersion Include="AngleSharp" Version="1.4.0" />
+    <PackageVersion Include="AngleSharp" Version="1.5.2" />
 
     <!-- Analyzers (PrivateAssets in Directory.Build.props) -->
     <PackageVersion Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="9.0.0" />

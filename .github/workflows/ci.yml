@@ -20,11 +20,11 @@ jobs:
     env:
       SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           # lib/starling-regexp is a submodule; the build fails without it.
           submodules: recursive
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           # global.json pins the exact SDK (currently the .NET 11 preview).
           # Install from it so CI always matches the repo's pinned SDK.
@@ -43,7 +43,7 @@ jobs:
       - name: Test (golden-image)
         run: dotnet test --no-build -c Release --filter Category=GoldenImage
       - name: Upload test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-${{ matrix.os }}
@@ -55,12 +55,12 @@ jobs:
     env:
       SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           # lib/starling-regexp is a submodule; dotnet format compiles, so the
           # build graph still needs the submodule sources present.
           submodules: recursive
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           # Match the SDK pinned in global.json (the .NET 11 preview).
           global-json-file: global.json
@@ -110,11 +110,11 @@ jobs:
       STARLING_ALLOW_NETWORK: "1"
       SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           # lib/starling-regexp is a submodule; the build fails without it.
           submodules: recursive
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           # Match the SDK pinned in global.json (the .NET 11 preview).
           global-json-file: global.json
@@ -125,7 +125,7 @@ jobs:
       - name: Test (live network)
         run: dotnet test --no-build -c Release --filter Category=NetworkLive --logger "trx;LogFileName=network-test.trx"
       - name: Upload network test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: network-test-results

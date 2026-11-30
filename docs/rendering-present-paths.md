@@ -1,5 +1,11 @@
 # Rendering present paths
 
+> **Status (2026-11-30): frozen.** Paint is CPU-only for now, and the GPU path
+> described below is not maintained. The CPU readback path in section 2 was
+> removed from `WebviewPanel` in `06968005` (2026-06-05), so the GUI currently
+> has no working present path in CPU mode. See
+> [Current focus: CPU-only paint](../browser-plan/13_MILESTONES.md#current-focus-cpu-only-paint).
+
 The Avalonia GUI has **two** ways to get a rendered page onto the screen. They
 are **not** equal — one is the path, the other is a legacy fallback.
 

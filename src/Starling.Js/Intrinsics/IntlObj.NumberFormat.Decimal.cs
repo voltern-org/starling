@@ -425,20 +425,20 @@ public static partial class IntlObj
                 result = ToRawFixed(v, st.MinFractionDigits, st.MaxFractionDigits, st.RoundingIncrement, st.RoundingMode);
                 break;
             default:
-            {
-                var s = ToRawPrecision(v, st.MinSignificantDigits, st.MaxSignificantDigits, st.RoundingMode);
-                var f = ToRawFixed(v, st.MinFractionDigits, st.MaxFractionDigits, st.RoundingIncrement, st.RoundingMode);
-                if (st.RoundingType == "morePrecision")
                 {
-                    result = s.Magnitude <= f.Magnitude ? s : f;
-                }
-                else
-                {
-                    result = s.Magnitude <= f.Magnitude ? f : s;
-                }
+                    var s = ToRawPrecision(v, st.MinSignificantDigits, st.MaxSignificantDigits, st.RoundingMode);
+                    var f = ToRawFixed(v, st.MinFractionDigits, st.MaxFractionDigits, st.RoundingIncrement, st.RoundingMode);
+                    if (st.RoundingType == "morePrecision")
+                    {
+                        result = s.Magnitude <= f.Magnitude ? s : f;
+                    }
+                    else
+                    {
+                        result = s.Magnitude <= f.Magnitude ? f : s;
+                    }
 
-                break;
-            }
+                    break;
+                }
         }
 
         if (st.TrailingZeroDisplay == "stripIfInteger" && result.Frac.AsSpan().IndexOfAnyExcept('0') < 0)

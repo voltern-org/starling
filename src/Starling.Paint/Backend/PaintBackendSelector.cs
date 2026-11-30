@@ -16,9 +16,9 @@ internal enum PaintBackendKind
 /// single render.
 /// <para>
 /// After the Skia/Graphite native shim was removed, ImageSharp.Drawing 3.0 is
-/// the only paint backend. The default is the WebGPU compute-shader target
-/// (equivalent to <c>STARLING_PAINT_BACKEND=imagesharp-webgpu</c>); callers
-/// can opt back to the pure-CPU path with <c>STARLING_PAINT_BACKEND=imagesharp</c>.
+/// the only paint backend. The default is the CPU rasterizer (equivalent to
+/// <c>STARLING_PAINT_BACKEND=imagesharp</c>). The WebGPU target
+/// (<c>STARLING_PAINT_BACKEND=imagesharp-webgpu</c>) is frozen and opt-in only.
 /// Any other non-empty value is rejected loudly rather than silently falling
 /// back, so a typo in an Aspire manifest or CI matrix surfaces immediately.
 /// </para>
@@ -37,7 +37,7 @@ internal static class PaintBackendSelector
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return PaintBackendKind.ImageSharpWebGpu;
+            return PaintBackendKind.ImageSharp;
         }
 
         return raw.Trim().ToLowerInvariant() switch

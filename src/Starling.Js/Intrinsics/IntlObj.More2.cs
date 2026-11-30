@@ -187,102 +187,102 @@ public static partial class IntlObj
         switch (granularity)
         {
             case "word":
-            {
-                var i = 0;
-                while (i < starts.Count)
                 {
-                    var startUnit = starts[i];
-                    if (IsWordLikeAt(input, startUnit))
+                    var i = 0;
+                    while (i < starts.Count)
                     {
-                        var j = i + 1;
-                        while (j < starts.Count)
+                        var startUnit = starts[i];
+                        if (IsWordLikeAt(input, startUnit))
                         {
-                            if (IsWordLikeAt(input, starts[j]))
+                            var j = i + 1;
+                            while (j < starts.Count)
+                            {
+                                if (IsWordLikeAt(input, starts[j]))
+                                {
+                                    j++;
+                                    continue;
+                                }
+
+                                // UAX #29 MidNum: "." or "," between digits stays
+                                // inside the word ("1.23").
+                                var chEnd = j + 1 < starts.Count ? starts[j + 1] : input.Length;
+                                var cluster = input[starts[j]..chEnd];
+                                if ((cluster == "." || cluster == ",")
+                                    && j + 1 < starts.Count
+                                    && char.IsAsciiDigit(input[starts[j] - 1])
+                                    && char.IsAsciiDigit(input[starts[j + 1]]))
+                                {
+                                    j += 2;
+                                    continue;
+                                }
+
+                                break;
+                            }
+
+                            var endUnit = j < starts.Count ? starts[j] : input.Length;
+                            spans.Add(new SegmentSpan(startUnit, endUnit, true));
+                            i = j;
+                        }
+                        else if (IsWhiteSpaceAt(input, startUnit))
+                        {
+                            var j = i + 1;
+                            while (j < starts.Count && IsWhiteSpaceAt(input, starts[j]))
                             {
                                 j++;
-                                continue;
                             }
 
-                            // UAX #29 MidNum: "." or "," between digits stays
-                            // inside the word ("1.23").
-                            var chEnd = j + 1 < starts.Count ? starts[j + 1] : input.Length;
-                            var cluster = input[starts[j]..chEnd];
-                            if ((cluster == "." || cluster == ",")
-                                && j + 1 < starts.Count
-                                && char.IsAsciiDigit(input[starts[j] - 1])
-                                && char.IsAsciiDigit(input[starts[j + 1]]))
-                            {
-                                j += 2;
-                                continue;
-                            }
-
-                            break;
+                            var endUnit = j < starts.Count ? starts[j] : input.Length;
+                            spans.Add(new SegmentSpan(startUnit, endUnit, false));
+                            i = j;
                         }
-
-                        var endUnit = j < starts.Count ? starts[j] : input.Length;
-                        spans.Add(new SegmentSpan(startUnit, endUnit, true));
-                        i = j;
-                    }
-                    else if (IsWhiteSpaceAt(input, startUnit))
-                    {
-                        var j = i + 1;
-                        while (j < starts.Count && IsWhiteSpaceAt(input, starts[j]))
+                        else
                         {
-                            j++;
+                            var endUnit = i + 1 < starts.Count ? starts[i + 1] : input.Length;
+                            spans.Add(new SegmentSpan(startUnit, endUnit, false));
+                            i++;
                         }
+                    }
 
-                        var endUnit = j < starts.Count ? starts[j] : input.Length;
-                        spans.Add(new SegmentSpan(startUnit, endUnit, false));
-                        i = j;
-                    }
-                    else
-                    {
-                        var endUnit = i + 1 < starts.Count ? starts[i + 1] : input.Length;
-                        spans.Add(new SegmentSpan(startUnit, endUnit, false));
-                        i++;
-                    }
+                    break;
                 }
-
-                break;
-            }
 
             case "sentence":
-            {
-                var start = 0;
-                for (var i = 0; i < input.Length; i++)
                 {
-                    if (input[i] is '.' or '!' or '?')
+                    var start = 0;
+                    for (var i = 0; i < input.Length; i++)
                     {
-                        var end = i + 1;
-                        while (end < input.Length && char.IsWhiteSpace(input[end]))
+                        if (input[i] is '.' or '!' or '?')
                         {
-                            end++;
+                            var end = i + 1;
+                            while (end < input.Length && char.IsWhiteSpace(input[end]))
+                            {
+                                end++;
+                            }
+
+                            spans.Add(new SegmentSpan(start, end, false));
+                            start = end;
+                            i = end - 1;
                         }
-
-                        spans.Add(new SegmentSpan(start, end, false));
-                        start = end;
-                        i = end - 1;
                     }
-                }
 
-                if (start < input.Length)
-                {
-                    spans.Add(new SegmentSpan(start, input.Length, false));
-                }
+                    if (start < input.Length)
+                    {
+                        spans.Add(new SegmentSpan(start, input.Length, false));
+                    }
 
-                break;
-            }
+                    break;
+                }
 
             default: // grapheme
-            {
-                for (var i = 0; i < starts.Count; i++)
                 {
-                    var end = i + 1 < starts.Count ? starts[i + 1] : input.Length;
-                    spans.Add(new SegmentSpan(starts[i], end, false));
-                }
+                    for (var i = 0; i < starts.Count; i++)
+                    {
+                        var end = i + 1 < starts.Count ? starts[i + 1] : input.Length;
+                        spans.Add(new SegmentSpan(starts[i], end, false));
+                    }
 
-                break;
-            }
+                    break;
+                }
         }
 
         return spans;
@@ -391,16 +391,16 @@ public static partial class IntlObj
         switch (type)
         {
             case "language":
-            {
-                if (!TryParseUnicodeLocaleId(code, out var id)
-                    || id.HasT || id.HasU || id.OtherExtensions.Count > 0 || id.PrivateUse is not null)
                 {
-                    throw new JsThrow(realm.NewRangeError($"Invalid language code: '{code}'"));
-                }
+                    if (!TryParseUnicodeLocaleId(code, out var id)
+                        || id.HasT || id.HasU || id.OtherExtensions.Count > 0 || id.PrivateUse is not null)
+                    {
+                        throw new JsThrow(realm.NewRangeError($"Invalid language code: '{code}'"));
+                    }
 
-                CanonicalizeLocaleId(id);
-                return id.BaseName();
-            }
+                    CanonicalizeLocaleId(id);
+                    return id.BaseName();
+                }
 
             case "region":
                 if (!IsRegionSubtag(code))
@@ -535,10 +535,18 @@ public static partial class IntlObj
             case "dateTimeField":
                 return code switch
                 {
-                    "era" => "era", "year" => "year", "quarter" => "quarter",
-                    "month" => "month", "weekOfYear" => "week", "weekday" => "day of the week",
-                    "day" => "day", "dayPeriod" => "AM/PM", "hour" => "hour",
-                    "minute" => "minute", "second" => "second", "timeZoneName" => "time zone",
+                    "era" => "era",
+                    "year" => "year",
+                    "quarter" => "quarter",
+                    "month" => "month",
+                    "weekOfYear" => "week",
+                    "weekday" => "day of the week",
+                    "day" => "day",
+                    "dayPeriod" => "AM/PM",
+                    "hour" => "hour",
+                    "minute" => "minute",
+                    "second" => "second",
+                    "timeZoneName" => "time zone",
                     _ => throw new JsThrow(realm.NewRangeError($"Invalid dateTimeField: '{code}'")),
                 };
 

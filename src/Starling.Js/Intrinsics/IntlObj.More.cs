@@ -436,24 +436,24 @@ public static partial class IntlObj
             case "pl":
                 return SelectPluralPl(abs);
             case "fr":
-            {
-                if (Math.Floor(abs) is 0 or 1 && abs < 2)
                 {
-                    return "one";
-                }
+                    if (Math.Floor(abs) is 0 or 1 && abs < 2)
+                    {
+                        return "one";
+                    }
 
-                if (st.Notation == "compact" && abs >= 1_000_000)
-                {
-                    return "many";
-                }
+                    if (st.Notation == "compact" && abs >= 1_000_000)
+                    {
+                        return "many";
+                    }
 
-                if (abs == Math.Floor(abs) && abs != 0 && abs % 1_000_000 == 0)
-                {
-                    return "many";
-                }
+                    if (abs == Math.Floor(abs) && abs != 0 && abs % 1_000_000 == 0)
+                    {
+                        return "many";
+                    }
 
-                return "other";
-            }
+                    return "other";
+                }
 
             case "ko" or "ja" or "zh" or "th":
                 return "other";

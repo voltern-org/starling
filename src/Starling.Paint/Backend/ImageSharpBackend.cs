@@ -810,59 +810,34 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
     /// </summary>
     private static void ApplyPushClip(DrawingCanvas canvas, PushClip pushClip, Matrix2D composed, float scale)
     {
-        // The ImageSharp batcher's PrepareCommand does:
-        //   path = path.Transform(drawingOptions.Transform)   // draw path → device px
-        //   path = path.Clip(drawingOptions.ShapeOptions, clipPaths) // boolean op
-        // So:
-        // 1. The clip paths must be in device-pixel space (pre-transformed).
-        // 2. ShapeOptions.BooleanOperation must be Intersection (not the default
-        //    Difference) so the clip path RESTRICTS the draw area, not subtracts it.
-        var currentMatrix = ToCanvasMatrix(composed, scale);
-        // BooleanOperation.Intersection: keep only the part of the draw path that
-        // falls inside the clip region.
-        var clippingOptions = new DrawingOptions
-        {
-            Transform = currentMatrix,
-            ShapeOptions = new ShapeOptions { BooleanOperation = BooleanOperation.Intersection },
-        };
+        // Canvas.Clip maps the clip path through the active transform, so the
+        // path stays in CSS space here. Intersection restricts later draws to
+        // the clip region.
+        canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(composed, scale) });
+        // A zero-size clip keeps the saved state balanced without a clip.
         if (pushClip.Bounds.Width > 0 && pushClip.Bounds.Height > 0)
         {
-            var clipPath = BuildClipPath(pushClip.Bounds, pushClip.Radii)
-                .Transform(currentMatrix);
-            canvas.Save(clippingOptions, clipPath);
-        }
-        else
-        {
-            // Zero-size clip: nothing can paint through. Save a balanced state.
-            canvas.Save(clippingOptions);
+            canvas.Clip(ClipOperation.Intersection, BuildClipPath(pushClip.Bounds, pushClip.Radii));
         }
     }
 
     /// <summary>
     /// CSS Masking 1 §7 — clip-path basic shapes. Resolve the shape against
-    /// the element's reference box, build the IPath, transform it to device
-    /// pixel space, and push an Intersection clip onto the canvas stack. Like
+    /// the element's reference box, build the IPath in CSS space, and push an
+    /// Intersection clip onto the canvas stack. Like
     /// <see cref="ApplyPushClip"/>, <paramref name="composed"/> is explicit so
     /// the segmented backdrop replay can re-open the bracket.
     /// </summary>
     private static void ApplyPushClipPath(DrawingCanvas canvas, PushClipPath pushClipPath, Matrix2D composed, float scale)
     {
-        var currentMatrix = ToCanvasMatrix(composed, scale);
-        var clippingOptions = new DrawingOptions
-        {
-            Transform = currentMatrix,
-            ShapeOptions = new ShapeOptions { BooleanOperation = BooleanOperation.Intersection },
-        };
+        canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(composed, scale) });
         var shapePath = BuildBasicShapePath(pushClipPath.ClipPath, pushClipPath.ReferenceBox);
         if (shapePath is not null)
         {
-            canvas.Save(clippingOptions, shapePath.Transform(currentMatrix));
+            canvas.Clip(ClipOperation.Intersection, shapePath);
         }
-        else
-        {
-            // Degenerate or unsupported shape — save a balanced no-clip state.
-            canvas.Save(clippingOptions);
-        }
+
+        // A degenerate or unsupported shape keeps the saved state balanced without a clip.
     }
 
     /// <summary>

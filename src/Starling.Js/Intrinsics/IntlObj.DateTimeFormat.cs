@@ -667,10 +667,10 @@ public static partial class IntlObj
         {
             case "chinese":
             case "dangi":
-            {
-                var (relatedYear, month, leap, day, yearName) = DtfLunarFields(calendar, f);
-                return new DtfCalendarDate(null, null, null, relatedYear, month, leap, day, relatedYear, yearName);
-            }
+                {
+                    var (relatedYear, month, leap, day, yearName) = DtfLunarFields(calendar, f);
+                    return new DtfCalendarDate(null, null, null, relatedYear, month, leap, day, relatedYear, yearName);
+                }
 
             case "buddhist":
                 return new DtfCalendarDate("Buddhist Era", "BE", "BE", f.Year + 543, f.Month, false, f.Day, null, null);
@@ -688,15 +688,15 @@ public static partial class IntlObj
             case "islamic-rgsa":
             case "islamic-umalqura":
             case "islamic-tbla":
-            {
-                var epochShift = calendar == "islamic-tbla" ? 1 : 0;
-                var fixedDay = DtfDaysFromCivil(f.Year, f.Month, f.Day) + 719_163;
-                var islamicDay = fixedDay - 227_015 + epochShift;
-                var islamicYear = DtfFloorDiv(30 * islamicDay + 10_646, 10_631);
-                return islamicYear >= 1
-                    ? new DtfCalendarDate("AH", "AH", "AH", islamicYear, f.Month, false, f.Day, null, null)
-                    : new DtfCalendarDate("BH", "BH", "BH", 1 - islamicYear, f.Month, false, f.Day, null, null);
-            }
+                {
+                    var epochShift = calendar == "islamic-tbla" ? 1 : 0;
+                    var fixedDay = DtfDaysFromCivil(f.Year, f.Month, f.Day) + 719_163;
+                    var islamicDay = fixedDay - 227_015 + epochShift;
+                    var islamicYear = DtfFloorDiv(30 * islamicDay + 10_646, 10_631);
+                    return islamicYear >= 1
+                        ? new DtfCalendarDate("AH", "AH", "AH", islamicYear, f.Month, false, f.Day, null, null)
+                        : new DtfCalendarDate("BH", "BH", "BH", 1 - islamicYear, f.Month, false, f.Day, null, null);
+                }
 
             case "ethiopic":
                 return f.Year >= 8

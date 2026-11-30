@@ -242,7 +242,6 @@ public static class SvgImageDecoder
         // clip-path="url(#id)": restrict this element and its subtree to the
         // referenced <clipPath> geometry (intersected with any enclosing clip).
         var savedClip = ctx.ClipDevice;
-        var savedClipEvenOdd = ctx.ClipEvenOdd;
         PushClipPath(el, transform, ctx);
         try
         {
@@ -345,7 +344,6 @@ public static class SvgImageDecoder
         finally
         {
             ctx.ClipDevice = savedClip;
-            ctx.ClipEvenOdd = savedClipEvenOdd;
         }
     }
 
@@ -644,14 +642,32 @@ public static class SvgImageDecoder
 
         IPath device = geom.Transform(To4x4(transform));
 
+        // Canvas clips always use the non-zero rule. XOR-ing the subpaths turns
+        // an even-odd clip into a region whose holes survive non-zero filling.
+        if (evenOdd)
+        {
+            device = ResolveEvenOdd(device);
+        }
+
         // Nested clip: intersect with the enclosing region.
         if (ctx.ClipDevice is { } outer)
         {
-            device = device.Clip(new ShapeOptions { BooleanOperation = BooleanOperation.Intersection }, outer);
+            device = device.Clip(BooleanOperation.Intersection, outer);
         }
 
         ctx.ClipDevice = device;
-        ctx.ClipEvenOdd = evenOdd;
+    }
+
+    private static IPath ResolveEvenOdd(IPath path)
+    {
+        IPath? region = null;
+        foreach (var contour in path.Flatten())
+        {
+            IPath piece = new Polygon(contour.Points.ToArray());
+            region = region is null ? piece : region.Clip(BooleanOperation.Xor, piece);
+        }
+
+        return region ?? path;
     }
 
     /// <summary>
@@ -667,19 +683,17 @@ public static class SvgImageDecoder
             options.GraphicsOptions.ColorBlendingMode = style.BlendMode;
         }
 
+        canvas.Save(options);
         if (ctx.ClipDevice is { } clip)
         {
-            options.ShapeOptions.BooleanOperation = BooleanOperation.Intersection;
-            if (ctx.ClipEvenOdd)
+            // Canvas.Clip maps the path through the active transform, but the
+            // clip region is already in device space, so undo that transform.
+            if (Matrix4x4.Invert(options.Transform, out var toLocal))
             {
-                options.ShapeOptions.IntersectionRule = IntersectionRule.EvenOdd;
+                clip = clip.Transform(toLocal);
             }
 
-            canvas.Save(options, clip);
-        }
-        else
-        {
-            canvas.Save(options);
+            canvas.Clip(ClipOperation.Intersection, clip);
         }
     }
 
@@ -705,11 +719,10 @@ public static class SvgImageDecoder
         IPath device = new RectanglePolygon(x, y, w, h).Transform(To4x4(transform));
         if (ctx.ClipDevice is { } outer)
         {
-            device = device.Clip(new ShapeOptions { BooleanOperation = BooleanOperation.Intersection }, outer);
+            device = device.Clip(BooleanOperation.Intersection, outer);
         }
 
         ctx.ClipDevice = device;
-        ctx.ClipEvenOdd = false;
 
         // Content transform: translate by (x, y), then map a viewBox if present.
         var inner = Matrix3x2.CreateTranslation(x, y) * transform;
@@ -1215,10 +1228,7 @@ public static class SvgImageDecoder
                         SaveClipped(canvas, new DrawingOptions
                         {
                             Transform = To4x4(transform),
-                            ShapeOptions = new ShapeOptions
-                            {
-                                IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero,
-                            },
+                            IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero,
                         }, style, ctx);
                         canvas.Fill(Brushes.Solid(fc.Value), path);
                         canvas.Restore();
@@ -1235,10 +1245,7 @@ public static class SvgImageDecoder
                 SaveClipped(canvas, new DrawingOptions
                 {
                     Transform = To4x4(transform),
-                    ShapeOptions = new ShapeOptions
-                    {
-                        IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero,
-                    },
+                    IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero,
                 }, style, ctx);
                 canvas.Fill(Brushes.Solid(fc2), path);
                 canvas.Restore();
@@ -1423,10 +1430,7 @@ public static class SvgImageDecoder
         var devicePath = path.Transform(To4x4(transform));
         SaveClipped(canvas, new DrawingOptions
         {
-            ShapeOptions = new ShapeOptions
-            {
-                IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero,
-            },
+            IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero,
         }, style, ctx);
         canvas.Fill(new ImageBrush<Rgba32>(tile), devicePath);
         canvas.Restore();
@@ -1452,10 +1456,7 @@ public static class SvgImageDecoder
         var devicePath = path.Transform(To4x4(transform));
         SaveClipped(canvas, new DrawingOptions
         {
-            ShapeOptions = new ShapeOptions
-            {
-                IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero,
-            },
+            IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero,
         }, style, ctx);
         canvas.Fill(brush, devicePath);
         canvas.Restore();
@@ -2199,10 +2200,6 @@ public static class SvgImageDecoder
         /// when nothing is clipped. Each draw intersects with it; nested clips
         /// intersect with the enclosing one.</summary>
         public IPath? ClipDevice { get; set; }
-
-        /// <summary>Whether <see cref="ClipDevice"/> uses the even-odd fill rule
-        /// (from <c>clip-rule:evenodd</c>).</summary>
-        public bool ClipEvenOdd { get; set; }
 
         /// <summary>Output canvas size in device pixels — the size of offscreen
         /// layers used by <c>filter</c> and <c>mask</c>.</summary>

@@ -233,32 +233,32 @@ public sealed class JsFunction : JsObject
         switch (template.Kind)
         {
             case JsFunctionKind.Generator:
-            {
-                var genProto = new JsObject(realm.GeneratorPrototype);
-                fn.DefineOwnProperty("prototype",
-                    PropertyDescriptor.Data(JsValue.Object(genProto), writable: true, enumerable: false, configurable: false));
-                break;
-            }
+                {
+                    var genProto = new JsObject(realm.GeneratorPrototype);
+                    fn.DefineOwnProperty("prototype",
+                        PropertyDescriptor.Data(JsValue.Object(genProto), writable: true, enumerable: false, configurable: false));
+                    break;
+                }
             case JsFunctionKind.AsyncGenerator:
-            {
-                var agenProto = new JsObject(realm.AsyncGeneratorPrototype);
-                fn.DefineOwnProperty("prototype",
-                    PropertyDescriptor.Data(JsValue.Object(agenProto), writable: true, enumerable: false, configurable: false));
-                break;
-            }
+                {
+                    var agenProto = new JsObject(realm.AsyncGeneratorPrototype);
+                    fn.DefineOwnProperty("prototype",
+                        PropertyDescriptor.Data(JsValue.Object(agenProto), writable: true, enumerable: false, configurable: false));
+                    break;
+                }
             case JsFunctionKind.Async:
                 break; // no prototype property
             case JsFunctionKind.Normal when template.IsMethodDefinition:
                 break; // methods/accessors/arrows have no prototype property
             default:
-            {
-                var protoObj = new JsObject(realm.ObjectPrototype);
-                protoObj.DefineOwnProperty("constructor",
-                    PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
-                fn.DefineOwnProperty("prototype",
-                    PropertyDescriptor.Data(JsValue.Object(protoObj), writable: true, enumerable: false, configurable: false));
-                break;
-            }
+                {
+                    var protoObj = new JsObject(realm.ObjectPrototype);
+                    protoObj.DefineOwnProperty("constructor",
+                        PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
+                    fn.DefineOwnProperty("prototype",
+                        PropertyDescriptor.Data(JsValue.Object(protoObj), writable: true, enumerable: false, configurable: false));
+                    break;
+                }
         }
 
         return fn;

@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using SixLabors.Fonts;
 using Starling.Layout.Text;
+using ShapedGlyph = Starling.Layout.Text.ShapedGlyph;
 namespace Starling.Paint.Tests;
 
 /// <summary>
