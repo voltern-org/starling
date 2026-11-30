@@ -24,7 +24,7 @@ Keep font stacks written out in `css/styles.css`. Starling does not resolve `var
 
 ## How it ships
 
-starlingbrowser.com is the `starlingbrowser-website` Cloudflare Worker, which serves this folder as static assets. Deploys are manual for now. `.github/workflows/pages.yml` also publishes the folder to GitHub Pages on every push to `main` that touches `site/`.
+Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` Worker (starlingbrowser.com) on every push to `main` that touches `site/`. It runs `npx wrangler deploy` in `site/`. `wrangler.jsonc` holds the Worker config and its custom domains. `.assetsignore` keeps repo-only files off the site. Build logs are in the Cloudflare dashboard under the Worker's Deployments tab.
 
 ## Files
 
@@ -33,4 +33,3 @@ starlingbrowser.com is the `starlingbrowser-website` Cloudflare Worker, which se
 - `js/inspect.js` runs inspect mode. Press I, or use the Inspect button, to see layout boxes.
 - `fonts/` holds Schibsted Grotesk and JetBrains Mono, self-hosted under the SIL Open Font License.
 - `img/` holds the logo and the hero render.
-- `.nojekyll` tells Pages to serve the files as-is.

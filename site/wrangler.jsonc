@@ -1,0 +1,11 @@
+// starlingbrowser.com: a Worker that serves this folder as static assets.
+{
+  "name": "starlingbrowser-website",
+  "compatibility_date": "2026-06-05",
+  "assets": { "directory": "." },
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "starlingbrowser.com", "custom_domain": true },
+    { "pattern": "www.starlingbrowser.com", "custom_domain": true }
+  ]
+}
