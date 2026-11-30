@@ -83,7 +83,7 @@
   </PropertyGroup>
 
   <!--
-    Six Labors license: prefer the shared copy at the starling-browser org root,
+    Six Labors license: prefer the shared copy at the org root folder,
     declared once in Starling.Org.props (found by walking up the folder tree, so
     it resolves from nested submodules too); fall back to a repo-local
     sixlabors.lic for standalone clones. CI finds neither and uses

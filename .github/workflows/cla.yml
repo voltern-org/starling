@@ -2,10 +2,10 @@ name: "CLA Assistant"
 
 # Asks first-time contributors to sign the Contributor License Agreement.
 # The ICLA and CCLA text and the signature record live in the separate
-# starling-browser/cla repo. Storing signatures there needs a token with
+# voltern-org/starling-cla repo. Storing signatures there needs a token with
 # write access to that repo: add it as the PERSONAL_ACCESS_TOKEN secret on
 # this repo (a classic PAT with `repo` scope, or a fine-grained PAT with
-# Contents read/write on starling-browser/cla).
+# Contents read/write on voltern-org/starling-cla).
 on:
   issue_comment:
     types: [created]
@@ -35,14 +35,14 @@ jobs:
         with:
           # Where the signature record is stored, in the remote cla repo.
           path-to-signatures: 'signatures/version1/cla.json'
-          remote-organization-name: 'starling-browser'
-          remote-repository-name: 'cla'
+          remote-organization-name: 'voltern-org'
+          remote-repository-name: 'starling-cla'
           branch: 'main'
           # The agreement contributors are asked to sign. Corporate
           # contributors should also read ccla.md in the same repo.
-          path-to-document: 'https://github.com/starling-browser/cla/blob/main/icla.md'
+          path-to-document: 'https://github.com/voltern-org/starling-cla/blob/main/icla.md'
           # Maintainers and bots that never need to sign.
           allowlist: dependabot[bot],github-actions[bot]
-          custom-notsigned-prcomment: 'Thank you for your contribution. Before we can merge it, please read our [Contributor License Agreement](https://github.com/starling-browser/cla/blob/main/icla.md) (corporate contributors see [ccla.md](https://github.com/starling-browser/cla/blob/main/ccla.md)) and sign it by posting the comment below.'
+          custom-notsigned-prcomment: 'Thank you for your contribution. Before we can merge it, please read our [Contributor License Agreement](https://github.com/voltern-org/starling-cla/blob/main/icla.md) (corporate contributors see [ccla.md](https://github.com/voltern-org/starling-cla/blob/main/ccla.md)) and sign it by posting the comment below.'
           custom-pr-sign-comment: 'I have read the CLA Document and I hereby sign the CLA'
           custom-allsigned-prcomment: 'All contributors have signed the CLA.'
