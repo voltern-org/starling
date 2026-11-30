@@ -254,7 +254,7 @@ internal static class ImageSharpFontLookup
     {
         try
         {
-            collection.AddSystemFonts();
+            collection.AddSystemFonts(static metrics => !IsWidthVariant(metrics.Description));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -262,6 +262,28 @@ internal static class ImageSharpFontLookup
             // Bundled fonts still serve as the fallback.
             ImageSharpFontLookupLog.SystemFontsUnavailable(log, ex);
         }
+    }
+
+    // Some system families also ship width variants of a style: macOS
+    // HelveticaNeue.ttc files "Condensed Bold" under "Helvetica Neue" as a second
+    // Bold face, and SixLabors.Fonts may return it for a Bold request. Starling
+    // only applies font-stretch through a variable font's wdth axis, so these
+    // faces are never the right match. A family that is condensed as a whole,
+    // such as "Arial Narrow", names its faces "Regular" and "Bold" and stays.
+    private static readonly string[] s_widthWords = ["Condensed", "Compressed", "Narrow", "Extended", "Expanded"];
+
+    private static bool IsWidthVariant(FontDescription description)
+    {
+        var sub = description.FontSubFamilyNameInvariantCulture;
+        foreach (var word in s_widthWords)
+        {
+            if (sub.Contains(word, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

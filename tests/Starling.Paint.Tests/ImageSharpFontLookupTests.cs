@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using SixLabors.Fonts;
 using Starling.Css.FontFace;
 using Starling.Layout.Text;
+using Starling.Spec;
 namespace Starling.Paint.Tests;
 
 /// <summary>
@@ -68,6 +69,30 @@ public sealed class ImageSharpFontLookupTests
 
         font.IsBold.Should().BeTrue(
             "a CSS Bold spec must round-trip to a real Bold face — synthesised bold doesn't fix the regression");
+    }
+
+    /// <summary>
+    /// Some system families also carry width variants of a style. macOS
+    /// HelveticaNeue.ttc files "Condensed Bold" under the "Helvetica Neue"
+    /// family as a second Bold face, and SixLabors.Fonts may return it for a
+    /// Bold request. With <c>font-stretch: normal</c>, a Bold request must land
+    /// on the normal-width Bold face.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-style-matching", section: "5.2")]
+    public void Bold_request_skips_width_variant_faces_in_the_same_family()
+    {
+        var families = SystemFamiliesWithNormalAndWidthVariantBold();
+        if (families.Count == 0) { Assert.Inconclusive("no system family with both a normal and a width-variant Bold face on this host"); return; }
+
+        var collection = ImageSharpFontLookup.LoadCollection();
+        foreach (var family in families)
+        {
+            var font = ImageSharpFontLookup.CreateFont(collection, new FontSpec([family], bold: true, italic: false), Size);
+
+            font.FontMetrics.Description.FontSubFamilyNameInvariantCulture.Should().Be("Bold",
+                $"a Bold request for {family} must resolve to its normal-width Bold face, not {font.FontMetrics.Description.FontNameInvariantCulture}");
+        }
     }
 
     /// <summary>Same regression, italic variant.</summary>
@@ -151,6 +176,53 @@ public sealed class ImageSharpFontLookupTests
         {
             return false;
         }
+    }
+
+    private static List<string> SystemFamiliesWithNormalAndWidthVariantBold()
+    {
+        var found = new List<string>();
+        try
+        {
+            foreach (var family in SystemFonts.Families)
+            {
+                if (!family.TryGetPaths(out var paths))
+                {
+                    continue;
+                }
+
+                bool normal = false;
+                bool variant = false;
+                foreach (var path in paths.ToArray().Distinct(StringComparer.Ordinal))
+                {
+                    var faces = path.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
+                        ? FontDescription.LoadFontCollectionDescriptions(path).ToArray()
+                        : [FontDescription.LoadDescription(path)];
+                    foreach (var face in faces)
+                    {
+                        if (face.Style != FontStyle.Bold || face.FontFamilyInvariantCulture != family.Name)
+                        {
+                            continue;
+                        }
+
+                        var sub = face.FontSubFamilyNameInvariantCulture;
+                        normal |= sub == "Bold";
+                        variant |= sub.Contains("Condensed", StringComparison.OrdinalIgnoreCase)
+                            || sub.Contains("Narrow", StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (normal && variant)
+                {
+                    found.Add(family.Name);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // System fonts unavailable on this host.
+        }
+
+        return found;
     }
 
     private static bool HostHasInstalledFontStyle(FontStyle style)
