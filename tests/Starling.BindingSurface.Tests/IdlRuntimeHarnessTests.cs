@@ -72,11 +72,11 @@ public sealed class IdlRuntimeHarnessTests
         new(StringComparer.Ordinal)
         {
             ["EventTarget"] = "new EventTarget()",
-            ["Node"] = "document.createElement('div')",
+            ["Node"] = "document.createElementNS('urn:starling:test', 'x')",
             ["Document"] = "document",
             ["DocumentType"] = "document.implementation.createDocumentType('html', '', '')",
             ["DocumentFragment"] = "document.createDocumentFragment()",
-            ["Element"] = "document.createElement('div')",
+            ["Element"] = "document.createElementNS('urn:starling:test', 'x')",
             ["Attr"] = "(function(){ var e = document.createElement('div'); e.setAttribute('data-x', 'v'); return e.getAttributeNode('data-x'); })()",
             ["CharacterData"] = "document.createTextNode('x')",
             ["Text"] = "document.createTextNode('x')",
