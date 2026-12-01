@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 
 namespace Starling.Engine.Tests;
 
@@ -17,7 +16,7 @@ public class EngineRozTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(400, 200), 16f)
+                new RenderOptions(new ViewportSize(400, 200), 16f)
                 {
                     Roz = RenderRozOptions.Default with
                     {
@@ -59,7 +58,7 @@ public class EngineRozTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(400, 200), 16f)
+                new RenderOptions(new ViewportSize(400, 200), 16f)
                 {
                     Roz = RenderRozOptions.Default with
                     {

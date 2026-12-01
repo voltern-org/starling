@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 
 namespace Starling.Engine.Tests;
 
@@ -13,7 +12,7 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public sealed class ScrollEventPumpTests
 {
-    private static readonly RenderOptions Options = new(new Size(800, 600), 16f);
+    private static readonly RenderOptions Options = new(new ViewportSize(800, 600), 16f);
 
     private const string Html = """
         <!doctype html><html><body>

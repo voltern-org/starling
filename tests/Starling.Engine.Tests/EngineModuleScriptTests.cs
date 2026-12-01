@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 
 namespace Starling.Engine.Tests;
 
@@ -12,7 +11,7 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public sealed class EngineModuleScriptTests
 {
-    private static readonly RenderOptions DefaultOptions = new(new Size(800, 600), 16f);
+    private static readonly RenderOptions DefaultOptions = new(new ViewportSize(800, 600), 16f);
 
     [TestMethod]
     public async Task Inline_module_with_relative_import_mutates_dom()

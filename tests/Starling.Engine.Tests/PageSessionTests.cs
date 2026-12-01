@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 using Starling.Spec;
 
 namespace Starling.Engine.Tests;
@@ -61,7 +60,7 @@ public sealed class PageSessionTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new Size(240, 120), 16));
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(240, 120), 16));
         using var navigation = new CancellationTokenSource();
         (await session.NavigateAsync(url, navigation.Token)).IsOk.Should().BeTrue();
         navigation.Cancel();
@@ -71,7 +70,7 @@ public sealed class PageSessionTests
         await session.TypeTextAsync("!");
         (await session.QueryAsync("#q")).Single().Value.Should().Be("abcd");
         (await session.QueryAsync("#out")).Single().Text.Should().Be("abcd");
-        await session.ResizeAsync(new Size(320, 160));
+        await session.ResizeAsync(new ViewportSize(320, 160));
         (await session.QueryAsync("#q[data-viewport='320:160']")).Should().HaveCount(1);
         (await session.QueryAsync("#q[data-width='160']")).Should().HaveCount(1);
         await session.ClickAsync("#button");
@@ -88,8 +87,9 @@ public sealed class PageSessionTests
             <div id=red></div><div id=blue></div>
             <script>document.getElementById('blue').addEventListener('click', function(){this.setAttribute('data-hit','yes');});</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new Size(80, 60), 16));
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.GetStateAsync()).Viewport.Should().Be(new ViewportSize(80, 60));
         using var before = await session.RenderAsync();
         before.GetPixel(20, 20).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
         await session.ScrollToAsync(0, 100);
@@ -99,7 +99,8 @@ public sealed class PageSessionTests
         after.GetPixel(20, 20).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
         await session.ClickAsync(20, 20);
         (await session.QueryAsync("#blue[data-hit=yes]")).Should().HaveCount(1);
-        await session.ResizeAsync(new Size(110, 70));
+        (await session.ResizeAsync(new ViewportSize(110, 70))).Viewport.Should().Be(new ViewportSize(110, 70));
+        (await session.GetStateAsync()).Viewport.Should().Be(new ViewportSize(110, 70));
         using var resized = await session.RenderAsync();
         resized.Width.Should().Be(110);
         resized.Height.Should().Be(70);
@@ -171,7 +172,7 @@ public sealed class PageSessionTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new Size(120, 100), 16));
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 100), 16));
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
         await session.MoveAsync(10, 10);
         (await session.GetComputedStyleAsync("#hover", Starling.Css.Properties.PropertyId.Width)).Should().Be("60px");

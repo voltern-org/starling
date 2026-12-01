@@ -7,11 +7,10 @@
 Reference `src/Starling.Engine/Starling.Engine.csproj`. No desktop framework is required.
 
 ```csharp
-using SixLabors.ImageSharp;
 using Starling.Engine;
 
 await using var page = new PageSession(
-    new RenderOptions(new Size(800, 600), 16));
+    new RenderOptions(new ViewportSize(800, 600), 16));
 
 var load = await page.NavigateAsync("https://example.com/");
 if (load.IsErr)
@@ -25,6 +24,8 @@ using var frame = await page.RenderAsync();
 ```
 
 The host displays or encodes those pixels. `RenderAsync` always uses CPU paint, regardless of the process paint-backend setting. The returned buffer belongs to the caller and remains valid after navigation or disposal.
+
+`RenderOptions`, `ResizeAsync` and `PageState.Viewport` use `Starling.Engine.ViewportSize`, with integer width and height in CSS pixels. Replace `SixLabors.ImageSharp.Size` with `ViewportSize` in existing callers. The page-session API does not expose ImageSharp types; the renderer still uses ImageSharp internally.
 
 ## Drive a live page
 

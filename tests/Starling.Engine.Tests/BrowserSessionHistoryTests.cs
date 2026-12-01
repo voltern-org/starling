@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 
 namespace Starling.Engine.Tests;
 
@@ -24,7 +23,7 @@ public class BrowserSessionHistoryTests
         var urlA = $"http://localhost:{server.Port}/a";
         var urlB = $"http://localhost:{server.Port}/b";
         var urlC = $"http://localhost:{server.Port}/c";
-        var options = new RenderOptions(new Size(320, 180), 16f);
+        var options = new RenderOptions(new ViewportSize(320, 180), 16f);
 
         var a = await session.NavigateInteractiveAsync(urlA, options);
         a.IsOk.Should().BeTrue(a.IsErr ? a.Error.Message : "");
@@ -76,7 +75,7 @@ public class BrowserSessionHistoryTests
         var urlA = $"http://localhost:{server.Port}/a";
         var urlB = $"http://localhost:{server.Port}/b";
         var urlC = $"http://localhost:{server.Port}/c";
-        var options = new RenderOptions(new Size(320, 180), 16f);
+        var options = new RenderOptions(new ViewportSize(320, 180), 16f);
 
         // Kick all three off before any can complete. Each task is parked
         // inside the engine's HTML fetch waiting on the matching gate.
@@ -145,7 +144,7 @@ public class BrowserSessionHistoryTests
         var urlA = $"http://localhost:{server.Port}/a";
         var urlB = $"http://localhost:{server.Port}/b";
         var urlC = $"http://localhost:{server.Port}/c";
-        var options = new RenderOptions(new Size(320, 180), 16f);
+        var options = new RenderOptions(new ViewportSize(320, 180), 16f);
 
         GateFor("/a").SetResult();
         var a = await session.NavigateInteractiveAsync(urlA, options, onFirstPaint: _ => { });

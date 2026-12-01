@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 using Starling.Bindings;
 using Starling.Dom;
 using Starling.Js.Bytecode;
@@ -54,7 +53,7 @@ public sealed class GoogleSearchTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://127.0.0.1:{server.Port}/",
-                new RenderOptions(new Size(ViewportWidth, ViewportHeight), DefaultFontSize),
+                new RenderOptions(new ViewportSize(ViewportWidth, ViewportHeight), DefaultFontSize),
                 output,
                 CancellationToken.None);
 
@@ -94,7 +93,7 @@ public sealed class GoogleSearchTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://127.0.0.1:{server.Port}/search?q=hello",
-                new RenderOptions(new Size(ViewportWidth, ViewportHeight), DefaultFontSize),
+                new RenderOptions(new ViewportSize(ViewportWidth, ViewportHeight), DefaultFontSize),
                 output,
                 CancellationToken.None);
 
@@ -238,7 +237,7 @@ public sealed class GoogleSearchTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 "https://www.google.com/",
-                new RenderOptions(new Size(ViewportWidth, ViewportHeight), DefaultFontSize),
+                new RenderOptions(new ViewportSize(ViewportWidth, ViewportHeight), DefaultFontSize),
                 output,
                 CancellationToken.None);
 

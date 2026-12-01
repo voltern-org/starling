@@ -2222,12 +2222,15 @@ public sealed class StarlingEngine
     }
 }
 
+/// <summary>Viewport dimensions in whole CSS pixels, independent of the paint backend.</summary>
+public readonly record struct ViewportSize(int Width, int Height);
+
 /// <summary>Options for a single engine render: viewport and default font size.</summary>
 /// <param name="Viewport">The render viewport size in CSS px.</param>
 /// <param name="FontSize">The document's default font size in CSS px.</param>
-public sealed record RenderOptions(Size Viewport, float FontSize = 32f)
+public sealed record RenderOptions(ViewportSize Viewport, float FontSize = 32f)
 {
-    public static RenderOptions Default { get; } = new(new Size(800, 600));
+    public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 
     /// <summary>
     /// The UA's preferred <c>color-scheme</c>, surfaced to the page through

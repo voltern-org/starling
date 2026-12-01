@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 using Starling.Layout.Box;
 namespace Starling.Engine.Tests;
 
@@ -24,7 +23,7 @@ public class EngineLayoutPageTests
             var engine = new StarlingEngine();
             var result = await engine.LayoutPageAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(800, 600), FontSize: 16f),
+                new RenderOptions(new ViewportSize(800, 600), FontSize: 16f),
                 CancellationToken.None);
 
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
@@ -61,7 +60,7 @@ public class EngineLayoutPageTests
             var engine = new StarlingEngine();
             var result = await engine.LayoutPageAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(200, 200)),
+                new RenderOptions(new ViewportSize(200, 200)),
                 CancellationToken.None);
 
             result.IsOk.Should().BeTrue();
@@ -98,7 +97,7 @@ public class EngineLayoutPageTests
             var url = "file://" + fixture.Replace('\\', '/');
             var engine = new StarlingEngine();
             var result = await engine.LayoutPageAsync(
-                url, new RenderOptions(new Size(800, 600), FontSize: 16f), CancellationToken.None);
+                url, new RenderOptions(new ViewportSize(800, 600), FontSize: 16f), CancellationToken.None);
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
 
             var page = result.Value;
@@ -106,7 +105,7 @@ public class EngineLayoutPageTests
             WidthOf(page.Root, "mq").Should().BeApproximately(100, 1, "(min-width: 1000px) must not match at 800px");
 
             // Reflow to a wider viewport without re-fetching.
-            var wide = engine.RelayoutPage(page, new RenderOptions(new Size(1200, 900), FontSize: 16f));
+            var wide = engine.RelayoutPage(page, new RenderOptions(new ViewportSize(1200, 900), FontSize: 16f));
             page.Dispose();
 
             wide.Viewport.Width.Should().Be(1200);
@@ -133,11 +132,11 @@ public class EngineLayoutPageTests
             var url = "file://" + fixture.Replace('\\', '/');
             var engine = new StarlingEngine();
             var result = await engine.LayoutPageAsync(
-                url, new RenderOptions(new Size(800, 600), FontSize: 16f), CancellationToken.None);
+                url, new RenderOptions(new ViewportSize(800, 600), FontSize: 16f), CancellationToken.None);
             result.IsOk.Should().BeTrue();
 
             var page = result.Value;
-            var wide = engine.RelayoutPage(page, new RenderOptions(new Size(1200, 900), FontSize: 16f));
+            var wide = engine.RelayoutPage(page, new RenderOptions(new ViewportSize(1200, 900), FontSize: 16f));
 
             // The successor reuses the original's document and resource resolvers;
             // disposing the original must not release them out from under it.

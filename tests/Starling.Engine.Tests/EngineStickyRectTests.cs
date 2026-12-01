@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 
 namespace Starling.Engine.Tests;
 
@@ -14,7 +13,7 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public sealed class EngineStickyRectTests
 {
-    private static readonly RenderOptions DefaultOptions = new(new Size(800, 600), 16f);
+    private static readonly RenderOptions DefaultOptions = new(new ViewportSize(800, 600), 16f);
 
     [TestMethod]
     public async Task getBoundingClientRect_reports_the_stuck_position_after_a_scroll_write()

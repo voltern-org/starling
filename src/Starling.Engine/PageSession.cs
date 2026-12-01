@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
 using Starling.Common;
 using Starling.Common.Image;
 using Starling.Css.Properties;
@@ -37,7 +36,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
     public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null)
     {
-        _options = options ?? new RenderOptions(new Size(800, 600), 16);
+        _options = options ?? new RenderOptions(new ViewportSize(800, 600), 16);
         ValidateViewport(_options.Viewport);
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
         var cookies = new CookieJar();
@@ -66,7 +65,7 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
 
-    public Task<PageState> ResizeAsync(Size viewport, CancellationToken ct = default)
+    public Task<PageState> ResizeAsync(ViewportSize viewport, CancellationToken ct = default)
         => ReadAsync(() =>
         {
             ValidateViewport(viewport);
@@ -275,7 +274,7 @@ public sealed partial class PageSession : IAsyncDisposable
         }
     }
 
-    private static void ValidateViewport(Size viewport)
+    private static void ValidateViewport(ViewportSize viewport)
     {
         if (viewport.Width <= 0 || viewport.Height <= 0)
         {
@@ -311,7 +310,7 @@ public sealed partial class PageSession : IAsyncDisposable
     }
 }
 
-public sealed record PageState(string? Url, string? Title, Size Viewport, double ScrollX, double ScrollY,
+public sealed record PageState(string? Url, string? Title, ViewportSize Viewport, double ScrollX, double ScrollY,
     IReadOnlyList<string> History, int HistoryIndex, bool CanGoBack, bool CanGoForward);
 
 public sealed record PageElement(string TagName, string Id, string Text, string Html, string? Value);

@@ -67,7 +67,7 @@ public sealed class WptRunner
     {
         var loggerFactory = new CapturingLoggerFactory();
         var engine = new StarlingEngine(loggerFactory: loggerFactory);
-        var options = new RenderOptions(new SixLabors.ImageSharp.Size(800, 600), 16f);
+        var options = new RenderOptions(new ViewportSize(800, 600), 16f);
         var url = _baseUrl + "/" + rel;
 
         using var cts = new CancellationTokenSource(_timeoutMs);

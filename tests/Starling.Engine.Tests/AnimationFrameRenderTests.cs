@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 namespace Starling.Engine.Tests;
 
 /// <summary>
@@ -35,7 +34,7 @@ public class AnimationFrameRenderTests
             var engine = new StarlingEngine();
             var laid = await engine.LayoutPageAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(300, 300), FontSize: 16f),
+                new RenderOptions(new ViewportSize(300, 300), FontSize: 16f),
                 CancellationToken.None);
 
             laid.IsOk.Should().BeTrue(laid.IsErr ? laid.Error.Message : "");
@@ -80,7 +79,7 @@ public class AnimationFrameRenderTests
             var engine = new StarlingEngine();
             var laid = await engine.LayoutPageAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(200, 200), FontSize: 16f),
+                new RenderOptions(new ViewportSize(200, 200), FontSize: 16f),
                 CancellationToken.None);
 
             laid.IsOk.Should().BeTrue(laid.IsErr ? laid.Error.Message : "");

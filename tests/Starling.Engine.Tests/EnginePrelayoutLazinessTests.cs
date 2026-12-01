@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.ImageSharp;
 using Starling.Common.Diagnostics;
 
 namespace Starling.Engine.Tests;
@@ -69,7 +68,7 @@ public sealed class EnginePrelayoutLazinessTests
             var engine = new StarlingEngine(loggerFactory: NullLoggerFactory.Instance);
             var url = new Uri(tempHtml).AbsoluteUri;
             var result = await engine.RenderAsync(
-                url, new RenderOptions(new Size(800, 600), 16f), tempPng, CancellationToken.None);
+                url, new RenderOptions(new ViewportSize(800, 600), 16f), tempPng, CancellationToken.None);
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
             return (result.Value, probe);
         }

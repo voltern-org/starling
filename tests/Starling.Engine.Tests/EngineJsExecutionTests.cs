@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 using Starling.Spec;
 namespace Starling.Engine.Tests;
 
@@ -15,7 +14,7 @@ namespace Starling.Engine.Tests;
 public sealed class EngineJsExecutionTests
 {
     private static readonly RenderOptions DefaultOptions =
-        new(new Size(800, 600), 16f);
+        new(new ViewportSize(800, 600), 16f);
 
     [TestMethod]
     public async Task Inline_script_mutating_body_text_is_visible_in_display_text()

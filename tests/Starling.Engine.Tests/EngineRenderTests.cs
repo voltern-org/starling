@@ -19,7 +19,7 @@ public class EngineRenderTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(400, 200), 28f),
+                new RenderOptions(new ViewportSize(400, 200), 28f),
                 output);
 
             result.IsOk.Should().BeTrue($"Render should succeed; got: {(result.IsErr ? result.Error.Message : "")}");
@@ -75,7 +75,7 @@ public class EngineRenderTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(320, 180), 16f),
+                new RenderOptions(new ViewportSize(320, 180), 16f),
                 output);
 
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
@@ -128,7 +128,7 @@ public class EngineRenderTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(240, 140), 16f),
+                new RenderOptions(new ViewportSize(240, 140), 16f),
                 output);
 
             result.IsOk.Should().BeTrue($"Render should succeed; got: {(result.IsErr ? result.Error.Message : "")}");

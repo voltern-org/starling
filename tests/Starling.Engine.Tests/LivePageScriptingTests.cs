@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 using Starling.Dom.Events;
 
 namespace Starling.Engine.Tests;
@@ -12,7 +11,7 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public sealed class LivePageScriptingTests
 {
-    private static readonly RenderOptions Options = new(new Size(800, 600), 16f);
+    private static readonly RenderOptions Options = new(new ViewportSize(800, 600), 16f);
 
     [TestMethod]
     public async Task Interactive_load_retains_a_live_scripting_context()

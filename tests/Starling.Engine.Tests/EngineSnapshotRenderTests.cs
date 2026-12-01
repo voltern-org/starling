@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 namespace Starling.Engine.Tests;
 
 /// <summary>
@@ -46,7 +45,7 @@ public class EngineSnapshotRenderTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://localhost:{server.Port}/",
-                new RenderOptions(new Size(ViewportWidth, ViewportHeight), DefaultFontSize),
+                new RenderOptions(new ViewportSize(ViewportWidth, ViewportHeight), DefaultFontSize),
                 output,
                 CancellationToken.None);
 

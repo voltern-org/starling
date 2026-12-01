@@ -1,6 +1,5 @@
 using System.Text;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 
 namespace Starling.Engine.Tests;
 
@@ -35,7 +34,7 @@ public class BrowserSessionFirstPaintHistoryTests
         // there was a prior entry to read.
         var first = await session.NavigateInteractiveAsync(
             firstUrl,
-            new RenderOptions(new Size(320, 180), 16f),
+            new RenderOptions(new ViewportSize(320, 180), 16f),
             CancellationToken.None);
         first.IsOk.Should().BeTrue(first.IsErr ? first.Error.Message : "");
         session.History.Current.Should().Be(firstUrl);
@@ -45,7 +44,7 @@ public class BrowserSessionFirstPaintHistoryTests
         string? pageUrlAtFirstPaint = null;
         var second = await session.NavigateInteractiveAsync(
             secondUrl,
-            new RenderOptions(new Size(320, 180), 16f),
+            new RenderOptions(new ViewportSize(320, 180), 16f),
             CancellationToken.None,
             onFirstPaint: page =>
             {

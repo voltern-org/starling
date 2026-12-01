@@ -151,7 +151,7 @@ public class EngineEncodingTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://localhost:{server.Port}/win1252",
-                new RenderOptions(new Size(320, 180), 16f),
+                new RenderOptions(new ViewportSize(320, 180), 16f),
                 output,
                 CancellationToken.None);
 

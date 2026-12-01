@@ -42,7 +42,7 @@ public class EngineHttpTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://localhost:{server.Port}/",
-                new RenderOptions(new Size(400, 200), 28f),
+                new RenderOptions(new ViewportSize(400, 200), 28f),
                 output,
                 CancellationToken.None);
 
@@ -87,7 +87,7 @@ public class EngineHttpTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://localhost:{server.Port}/start",
-                new RenderOptions(new Size(300, 160), 16f),
+                new RenderOptions(new ViewportSize(300, 160), 16f),
                 output,
                 CancellationToken.None);
 
@@ -140,7 +140,7 @@ public class EngineHttpTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://localhost:{server.Port}/{snapshot.Name}",
-                new RenderOptions(new Size(320, 180), 16f),
+                new RenderOptions(new ViewportSize(320, 180), 16f),
                 output,
                 CancellationToken.None);
 
@@ -179,7 +179,7 @@ public class EngineHttpTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://localhost:{server.Port}/latin1",
-                new RenderOptions(new Size(320, 180), 16f),
+                new RenderOptions(new ViewportSize(320, 180), 16f),
                 output,
                 CancellationToken.None);
 
@@ -227,14 +227,14 @@ public class EngineHttpTests
             using var session = new BrowserSession();
             var login = await session.NavigateAsync(
                 $"http://localhost:{server.Port}/login",
-                new RenderOptions(new Size(320, 180), 16f),
+                new RenderOptions(new ViewportSize(320, 180), 16f),
                 first,
                 CancellationToken.None);
             login.IsOk.Should().BeTrue(login.IsErr ? login.Error.Message : "");
 
             var account = await session.NavigateAsync(
                 $"http://localhost:{server.Port}/account",
-                new RenderOptions(new Size(320, 180), 16f),
+                new RenderOptions(new ViewportSize(320, 180), 16f),
                 second,
                 CancellationToken.None);
             account.IsOk.Should().BeTrue(account.IsErr ? account.Error.Message : "");

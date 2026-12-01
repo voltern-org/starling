@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.ImageSharp;
 using Starling.Engine;
 namespace Starling.E2E;
 
@@ -28,7 +27,7 @@ public class RenderE2ETests
         {
             var result = await engine.RenderAsync(
                 "file://" + fixture.Replace('\\', '/'),
-                new RenderOptions(new Size(800, 600), 32f),
+                new RenderOptions(new ViewportSize(800, 600), 32f),
                 output);
 
             result.IsOk.Should().BeTrue(

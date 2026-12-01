@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.ImageSharp;
 using Starling.Common.Diagnostics;
 
 namespace Starling.Engine.Tests;
@@ -30,7 +29,7 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public sealed class EngineLayoutReuseTests
 {
-    private static readonly RenderOptions DefaultOptions = new(new Size(800, 600), 16f);
+    private static readonly RenderOptions DefaultOptions = new(new ViewportSize(800, 600), 16f);
 
     [TestMethod]
     public async Task Script_reads_geometry_without_later_mutation_runs_layout_exactly_once()

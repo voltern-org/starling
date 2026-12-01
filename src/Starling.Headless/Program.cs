@@ -274,7 +274,7 @@ internal static class Program
 
         var input = args[0];
         var output = "out.png";
-        var viewport = new Size(800, 600);
+        var viewport = new ViewportSize(800, 600);
         var fontSize = 32f;
         var frames = 1;
         var frameStepMs = 16L;
@@ -554,7 +554,7 @@ internal static class Program
             "  starling js       <file>      (not implemented)\n");
     }
 
-    private static bool TryParseViewport(string s, out Size size)
+    private static bool TryParseViewport(string s, out ViewportSize size)
     {
         size = default;
         var x = s.IndexOf('x', StringComparison.OrdinalIgnoreCase);
@@ -573,7 +573,7 @@ internal static class Program
             return false;
         }
 
-        size = new Size(w, h);
+        size = new ViewportSize(w, h);
         return true;
     }
 

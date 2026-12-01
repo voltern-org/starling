@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
 
 namespace Starling.Engine.Tests;
 
@@ -56,7 +55,7 @@ public sealed class EngineConsoleLevelTests
             var engine = new StarlingEngine(loggerFactory: rec);
             var url = new Uri(tempHtml).AbsoluteUri;
             var result = await engine.RenderAsync(
-                url, new RenderOptions(new Size(800, 600), 16f), tempPng, CancellationToken.None);
+                url, new RenderOptions(new ViewportSize(800, 600), 16f), tempPng, CancellationToken.None);
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
             return (rec, result.Value);
         }

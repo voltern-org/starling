@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 
 namespace Starling.Engine.Tests;
 
@@ -45,7 +44,7 @@ public sealed class EngineConnectionReuseTests
             var engine = new StarlingEngine();
             var result = await engine.RenderAsync(
                 $"http://127.0.0.1:{server.Port}/index.html",
-                new RenderOptions(new Size(800, 600), 16f),
+                new RenderOptions(new ViewportSize(800, 600), 16f),
                 tempPng,
                 CancellationToken.None);
 

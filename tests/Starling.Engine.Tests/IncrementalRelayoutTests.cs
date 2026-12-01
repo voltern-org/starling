@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 using Starling.Layout.Verification;
 using Starling.Paint;
 using DomText = Starling.Dom.Text;
@@ -15,7 +14,7 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public class IncrementalRelayoutTests
 {
-    private static readonly RenderOptions Options = new(new Size(800, 600), FontSize: 16f);
+    private static readonly RenderOptions Options = new(new ViewportSize(800, 600), FontSize: 16f);
 
     [TestMethod]
     public async Task Incremental_relayout_after_text_change_matches_full_rebuild()
