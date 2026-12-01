@@ -11,10 +11,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Starling.Paint.Tests" />
     <InternalsVisibleTo Include="Starling.Paint.NeutralStub" />
-    <!-- GUI's PageRendererHost routes through PaintBackendSelector so
-         STARLING_PAINT_BACKEND=imagesharp-webgpu flips both layout (measurer)
-         and raster backend together. -->
-    <InternalsVisibleTo Include="Starling.Gui.Core" />
     <!-- The frame-replay benchmark constructs the CPU ImageSharpBackend
          directly so it can time raster as its own phase and reuse one backend
          across frames (deterministic, host-independent). Same seam Gui uses. -->

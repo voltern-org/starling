@@ -153,17 +153,25 @@ public sealed class Painter
         }
     }
 
-    /// <summary>
-    /// Paint an <em>already-laid-out</em> box tree: build the display list and
-    /// rasterize it, skipping cascade + layout entirely. The caller owns the
-    /// <paramref name="root"/> (typically produced by an earlier layout that is
-    /// still valid). Used by the engine to reuse the pre-script layout for the
-    /// final render when nothing layout-affecting changed after scripts ran —
-    /// collapsing two full layouts into one. Emits the same <c>display_list</c>
-    /// and <c>raster:*</c> spans as <see cref="RenderDocument(Document, LayoutSize, float?, IImageResolver?, Func{Element, StyleSheet?}?, FontFaceRegistry?, double?, ColorScheme, LayoutRect?)"/>
-    /// (but no <c>layout</c> / <c>style_cascade</c> span), so telemetry stays
-    /// consistent and a span-counting harness can verify exactly one layout ran.
-    /// </summary>
+    /// <summary>Paint an existing layout to CPU pixels using the page's scroll offsets.</summary>
+    public RenderedBitmap PaintCpuViewport(
+        Starling.Layout.Box.BlockBox root,
+        LayoutRect viewport,
+        IImageResolver? images = null,
+        FontFaceRegistry? webFonts = null,
+        Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        var list = new DisplayListBuilder().Build(
+            root, viewport, images: images,
+            scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
+            canvasRect: viewport,
+            stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
+        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false);
+        return backend.Render(list, viewport);
+    }
+
+    /// <summary>Paint an existing box tree without running cascade or layout.</summary>
     public RenderedBitmap PaintLaidOut(
         Starling.Layout.Box.BlockBox root,
         LayoutSize viewport,

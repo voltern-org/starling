@@ -3,6 +3,7 @@ using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
 
@@ -93,6 +94,23 @@ public sealed class InputValueBindingTests
             select.value = 'air';
             result = document.getElementById('f').serialize();
         """).AsString.Should().Be("agree=yes&ship=air");
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#interface-InputEvent", "3.6")]
+    public void Input_events_expose_data_and_input_type_to_listeners()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var empty = new InputEvent('input');
+            var edit = new InputEvent('beforeinput', { data: 'xy', inputType: 'insertText', cancelable: true });
+            document.body.addEventListener('beforeinput', function(e) {
+              result = (empty.data === null) + '|' + empty.inputType + '|' + e.data + '|' + e.inputType + '|' + (e instanceof InputEvent);
+              e.preventDefault();
+            });
+            document.body.dispatchEvent(edit);
+            result += '|' + edit.defaultPrevented;
+            """).AsString.Should().Be("true||xy|insertText|true|true");
     }
 
     // ---------------------------------------------------------------- helpers

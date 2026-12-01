@@ -34,7 +34,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// Engine.cs passes this through to <c>Activity.Current?.SetTag</c> on the
     /// <c>engine.prelayout_for_js</c> span so the trace identifies the
     /// forced-reflow culprit without needing to dump the script source.</summary>
-    private readonly Func<string?, (BlockBox Root, StyleEngine Style)>? _relayout;
+    private Func<string?, (BlockBox Root, StyleEngine Style)>? _relayout;
 
     /// <summary>Optional lightweight delegate that builds only the cascade
     /// (no layout). When set, <see cref="GetComputedProperty"/> uses it for
@@ -42,7 +42,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// forcing a full layout via <see cref="_relayout"/>. Cheap: ~21 ms on
     /// google.com vs ~400 ms for the layout pass that the visibility read
     /// used to drag in.</summary>
-    private readonly Func<StyleEngine>? _cascadeOnlyBuilder;
+    private Func<StyleEngine>? _cascadeOnlyBuilder;
 
     /// <summary>The engine session's per-document scroll store
     /// (browser-plan/scroll-model.md). Layout passes triggered through this
@@ -195,6 +195,23 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// <see cref="Document.LayoutInvalidationVersion"/> and no late resources arrived).
     /// </summary>
     public (BlockBox Root, StyleEngine Style) Materialized => (_root!, _style!);
+
+    internal void AdoptLayout(BlockBox root, StyleEngine style,
+        Func<string?, (BlockBox Root, StyleEngine Style)> relayout)
+    {
+        // Live sessions replace the load-time callback, which captured the
+        // original viewport and navigation cancellation token.
+        _relayout = relayout;
+        _cascadeOnlyBuilder = null;
+        _root = root;
+        _style = style;
+        _boxByElement.Clear();
+        Index(root);
+        _cascadeCache = new CascadeCache();
+        _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
+        _cascadeReadyVersion = _laidOutVersion;
+        _laidOut = true;
+    }
 
     /// <summary>
     /// If a DOM mutation has advanced the document's mutation version since the

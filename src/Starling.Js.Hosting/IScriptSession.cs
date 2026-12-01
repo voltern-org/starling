@@ -161,6 +161,9 @@ public interface IScriptSession : IDisposable
     /// re-render). Listener throws are logged fail-soft, never propagated.</summary>
     bool DispatchEvent(EventTarget target, Event evt);
 
+    /// <summary>Update the viewport exposed to scripts and dispatch a window resize event.</summary>
+    void Resize(int width, int height) { }
+
     /// <summary>Advance the simulated event loop to fire any timers + one rAF
     /// frame due within <paramref name="elapsedMs"/> real milliseconds of the
     /// moment the live phase began, draining microtasks and servicing any

@@ -16,6 +16,9 @@ namespace Starling.Css.Cascade;
 
 public sealed class StyleEngine
 {
+    /// <summary>Page-owned hover and focus state used when a caller supplies no context.</summary>
+    public SelectorMatchContext? InteractionContext { get; set; }
+
     private readonly List<StyleSheet> _sheets = [];
     private readonly Dictionary<StyleOrigin, LayerOrder> _layerOrders = new();
     private readonly Dictionary<StyleSheet, SheetIndex> _sheetIndexes
@@ -563,6 +566,7 @@ public sealed class StyleEngine
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(cache);
+        context ??= InteractionContext;
 
         // Interactive cascades (hover/focus) are per-element and the cache
         // bypass kicks in inside Compute. Nothing to pre-cache.
@@ -658,6 +662,7 @@ public sealed class StyleEngine
     public ComputedStyle Compute(Element element, SelectorMatchContext? context, CascadeCache? cache)
     {
         ArgumentNullException.ThrowIfNull(element);
+        context ??= InteractionContext;
 
         // Interactive cascades are skipped — see remarks. Treating the cache
         // as a miss is the safest option: it keeps callers that share a cache
@@ -835,7 +840,7 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(elementStyle);
 
-        var b = baseContext ?? SelectorMatchContext.Default;
+        var b = baseContext ?? InteractionContext ?? SelectorMatchContext.Default;
         var pseudoContext = new SelectorMatchContext
         {
             HoveredElement = b.HoveredElement,
@@ -864,7 +869,7 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(elementStyle);
 
-        var b = baseContext ?? SelectorMatchContext.Default;
+        var b = baseContext ?? InteractionContext ?? SelectorMatchContext.Default;
         var pseudoContext = new SelectorMatchContext
         {
             HoveredElement = b.HoveredElement,

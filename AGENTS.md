@@ -223,7 +223,7 @@ are wrappers over these.
 Starling also exposes its own Model Context Protocol (MCP) server. Headless
 starts it, with the telemetry tools from `src/Starling.Mcp/Telemetry/`, when
 `STARLING_HEADLESS_MCP_URL` is set. The browser-control tools
-(`src/Starling.Gui.Core/Mcp/`) have no host until they move into the headless
+(`src/Starling.Mcp/Browser/`) have no host until they move into the headless
 host (phase 3 in `browser-plan/13_MILESTONES.md`). The repo `.mcp.json` entry
 `starling` (`http://127.0.0.1:3078/mcp`) is reserved for that host.
 

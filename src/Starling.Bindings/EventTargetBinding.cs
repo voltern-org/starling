@@ -460,7 +460,17 @@ public static class EventTargetBinding
             });
 
         var inputEvProto = new JsObject(uiEvProto);
-        DefineSubtypeCtor(realm, inputEvProto, "InputEvent", (type, init) => new UiEvent(type, ReadInit(init)));
+        realm.InputEventPrototype = inputEvProto;
+        DefineAccessor(realm, inputEvProto, "data", (t, _) =>
+            TryGetHostEvent(t, out var e) && e is InputEvent { Data: { } data } ? JsValue.String(data) : JsValue.Null);
+        DefineAccessor(realm, inputEvProto, "inputType", (t, _) =>
+            TryGetHostEvent(t, out var e) && e is InputEvent input ? JsValue.String(input.InputType) : JsValue.String(""));
+        DefineSubtypeCtor(realm, inputEvProto, "InputEvent", (type, init) => new InputEvent(type, ReadInit(init))
+        {
+            Data = init.IsObject && init.AsObject.Get("data") is { IsNull: false, IsUndefined: false } data
+                ? JsValue.ToStringValue(data) : null,
+            InputType = StrOf(init, "inputType"),
+        });
 
         var compositionEvProto = new JsObject(uiEvProto);
         DefineAccessor(realm, compositionEvProto, "data", (t, _) => JsValue.String(JsValue.ToStringValue(InitMember(t, "data", JsValue.String("")))));
@@ -951,6 +961,7 @@ public static class EventTargetBinding
             MouseEvent => realm.MouseEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
             KeyboardEvent => realm.KeyboardEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
             FocusEvent => realm.FocusEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
+            InputEvent => realm.InputEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
             UiEvent => realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
             Starling.Dom.Events.AnimationEvent => realm.AnimationEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
             Starling.Dom.Events.TransitionEvent => realm.TransitionEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,

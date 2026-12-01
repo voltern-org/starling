@@ -28,10 +28,8 @@ namespace Starling.Engine;
 /// pump ticks into it.
 /// </remarks>
 /// <remarks>
-/// Single-threaded: every method must run on the shell's UI thread. The realm is
-/// not thread-safe; the load-time async phase has fully settled before the page
-/// (and this host) is handed to the shell, after which only the UI thread touches
-/// the realm. Off-thread <c>fetch</c>/XHR completions enqueue resolve jobs onto
+/// Calls must be serialized after loading settles. No UI thread is required.
+/// Off-thread <c>fetch</c>/XHR completions enqueue resolve jobs onto
 /// the realm's (thread-safe) microtask queue, which <see cref="PumpFrame"/> drains.
 /// </remarks>
 public sealed class PageScripting : IDisposable
@@ -52,17 +50,22 @@ public sealed class PageScripting : IDisposable
 
     internal PageScripting(
         IScriptSession session, StarlingHttpClient http, ScriptFetcher fetcher, Document document,
-        Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
+        Starling.Layout.Scroll.ScrollStateStore? scrollState = null, BoxLayoutHost? layoutHost = null)
     {
         _session = session;
         _http = http;
         _fetcher = fetcher;
         _document = document;
         _scrollState = scrollState;
+        LayoutHost = layoutHost;
     }
+
+    internal BoxLayoutHost? LayoutHost { get; }
 
     /// <summary>The document whose realm this drives — equals the owning page's.</summary>
     public Document Document => _document;
+
+    public void Resize(int width, int height) => _session.Resize(width, height);
 
     /// <summary>
     /// Dispatch <paramref name="evt"/> to <paramref name="target"/> with the

@@ -20,7 +20,7 @@ folders and shows how the browser parts fit together.
 
 | Project | Role |
 |---|---|
-| `Starling.Engine` | Connects the browser parts into a page engine. |
+| `Starling.Engine` | Owns live [page sessions](page-session.md), input and accessibility. Connects the browser parts. |
 | `Starling.Html` | Parses HTML into nodes. |
 | `Starling.Dom` | Holds the page tree, like documents and elements. |
 | `Starling.Css` | Parses CSS and matches selectors. |

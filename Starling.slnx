@@ -8,7 +8,6 @@
     <Project Path="src/Starling.RegExp/Starling.RegExp.csproj" />
     <Project Path="src/Starling.Codecs/Starling.Codecs.csproj" />
     <Project Path="src/Starling.Ipc/Starling.Ipc.csproj" />
-    <Project Path="src/Starling.Gui.Core/Starling.Gui.Core.csproj" />
     <Project Path="src/Starling.Mcp/Starling.Mcp.csproj" />
     <Project Path="src/Starling.Telemetry/Starling.Telemetry.csproj" />
     <Project Path="src/Starling.Telemetry.Daemon/Starling.Telemetry.Daemon.csproj" />
@@ -26,7 +25,6 @@
     <Project Path="tests/Starling.Codecs.Tests/Starling.Codecs.Tests.csproj" />
     <Project Path="tests/Starling.Common.Tests/Starling.Common.Tests.csproj" />
     <Project Path="tests/Starling.Css.Spec.Tests/Starling.Css.Spec.Tests.csproj" />
-    <Project Path="tests/Starling.Gui.Tests/Starling.Gui.Tests.csproj" />
     <Project Path="tests/Starling.Css.Tests/Starling.Css.Tests.csproj" />
     <Project Path="tests/Starling.Dom.Tests/Starling.Dom.Tests.csproj" />
     <Project Path="tests/Starling.Engine.Tests/Starling.Engine.Tests.csproj" />

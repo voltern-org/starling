@@ -84,6 +84,23 @@ public sealed class PseudoElementTests
         act.Should().Throw<FormatException>();
     }
 
+    [SpecFact]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
+    public void Pseudo_elements_use_the_host_interaction_context_unless_explicitly_overridden()
+    {
+        var doc = new Document();
+        var p = doc.CreateElement("p");
+        doc.AppendChild(p);
+        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("p:hover::before { content: 'hover'; width: 17px; }"));
+        var style = engine.Compute(p);
+        engine.ComputeGeneratedPseudoElement(p, PseudoElement.Before, style).Should().BeNull();
+        engine.InteractionContext = new SelectorMatchContext { HoveredElement = p };
+        engine.ComputeGeneratedPseudoElement(p, PseudoElement.Before, style).Should().NotBeNull();
+        engine.ComputePseudoElement(p, PseudoElement.Before, style)!.GetPropertyValue("width").Should().Be("17px");
+        engine.ComputeGeneratedPseudoElement(p, PseudoElement.Before, style, SelectorMatchContext.Default).Should().BeNull();
+    }
+
     [TestMethod]
     [DataRow("::marker", PseudoElement.Marker)]
     [DataRow("::placeholder", PseudoElement.Placeholder)]

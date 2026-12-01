@@ -162,6 +162,8 @@ structure).
 
 ## M5 — Avalonia shell + interactivity polish
 
+Current pivot work: [wp:M5-page-session](M5/wp-M5-page-session.md) — 🟡 in_review, amp-page-session (Starling.Engine).
+
 CSS-bucket follow-ups from M1 that were deliberately deferred. (Selector
 features previously listed as deferred — `:has`, `:nth-*`, `:is`, `:where`,
 `:scope` — are in fact already implemented in

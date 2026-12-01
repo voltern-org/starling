@@ -417,6 +417,17 @@ internal sealed class StarlingScriptSession : IScriptSession
         return _document.MutationVersion != before;
     }
 
+    public void Resize(int width, int height)
+    {
+        _runtime.WithActiveVm(() =>
+        {
+            var global = _runtime.Realm.GlobalObject;
+            global.Set("innerWidth", JsValue.Number(width));
+            global.Set("innerHeight", JsValue.Number(height));
+            EventTargetBinding.ResolveHost(JsValue.Object(global))?.DispatchEvent(new Event("resize"));
+        });
+    }
+
     public bool DispatchScrollEvents(IReadOnlyList<Element> scrolledElements, bool documentScrolled)
     {
         ArgumentNullException.ThrowIfNull(scrolledElements);

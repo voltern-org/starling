@@ -33,6 +33,7 @@ Paint uses ImageSharp, which Six Labors licenses. Debug builds work without a ke
 
 ## Docs
 
+- [Page sessions for embedding](docs/page-session.md)
 - [MCP server](docs/mcp.md)
 - [Roadmap and current focus](browser-plan/13_MILESTONES.md)
 - [Design docs](browser-plan/00_INDEX.md)
