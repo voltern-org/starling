@@ -32,7 +32,6 @@ folders and shows how the browser parts fit together.
 | `Starling.Url` | Parses and resolves URLs. |
 | `Starling.Mcp` | Hosts the loopback Model Context Protocol server for agents. |
 | `Starling.Headless` | Runs Starling from the command line. |
-| `Starling.Gui` | Runs the desktop GUI shell. |
 | `Starling.AppHost` | Starts the app pieces together with Aspire. |
 
 ## How bindings fit in

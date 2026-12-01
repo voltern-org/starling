@@ -25,16 +25,6 @@
     <PackageVersion Include="Silk.NET.WebGPU" Version="2.23.0" />
     <PackageVersion Include="Silk.NET.WebGPU.Extensions.WGPU" Version="2.23.0" />
 
-    <!-- Native windowing + input for the Silk.NET browser shell
-         (Starling.Shell.Native) — a non-Avalonia host that owns the window and
-         presents the GPU compositor zero-copy to a wgpu swapchain. Sub-packages
-         pinned at the versions on disk (the metapackages lag a point release). -->
-    <PackageVersion Include="Silk.NET.Windowing.Common" Version="2.23.0" />
-    <PackageVersion Include="Silk.NET.Windowing.Glfw" Version="2.23.0" />
-    <PackageVersion Include="Silk.NET.Input.Common" Version="2.22.0" />
-    <PackageVersion Include="Silk.NET.Input.Glfw" Version="2.22.0" />
-    <PackageVersion Include="Silk.NET.Maths" Version="2.23.0" />
-    <PackageVersion Include="Silk.NET.GLFW" Version="2.23.0" />
 
     <PackageVersion Include="ModelContextProtocol" Version="1.4.1" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="1.4.1" />
@@ -50,17 +40,6 @@
     <PackageVersion Include="Grpc.Tools" Version="2.83.0" />
     <PackageVersion Include="Google.Protobuf" Version="3.36.1" />
 
-    <!-- Avalonia 12 GUI experiment (Starling.Gui). Plain net10.0
-         desktop exe, no Catalyst bundle. Avalonia.Diagnostics intentionally
-         omitted — no 12.x release yet. -->
-    <PackageVersion Include="Avalonia" Version="12.0.3" />
-    <PackageVersion Include="Avalonia.Desktop" Version="12.0.3" />
-    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.0.3" />
-    <PackageVersion Include="Avalonia.Skia" Version="12.0.3" />
-    <!-- Headless platform + xUnit adapter for GUI control/render tests
-         (must match the Avalonia core version). -->
-    <PackageVersion Include="Avalonia.Headless" Version="12.0.3" />
-    <PackageVersion Include="Avalonia.Headless.XUnit" Version="12.0.3" />
     <!-- 10.0.8+ required transitively by Aspire.Hosting.Yarp 13.4.0 (NU1109 otherwise). -->
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
 
@@ -108,9 +87,6 @@
          Microsoft.NET.Test.Sdk reference is needed under MTP. -->
     <PackageVersion Include="MSTest" Version="4.2.3" />
     <PackageVersion Include="MSTest.TestFramework" Version="4.2.3" />
-    <!-- xUnit v3 (native Microsoft Testing Platform) for the Avalonia headless
-         GUI tests; Avalonia.Headless.XUnit 12.0.3 targets xunit.v3. -->
-    <PackageVersion Include="xunit.v3" Version="3.2.2" />
     <PackageVersion Include="AwesomeAssertions" Version="9.4.0" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <!-- HTML-parser comparison bench (Starling.HtmlParserBench): a mature,

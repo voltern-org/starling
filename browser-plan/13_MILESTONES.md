@@ -11,6 +11,32 @@ Each milestone has:
 - **Exit**: concrete pass criteria.
 - **Est. duration**: serial agent-weeks (1 agent on milestone full-time). Cuts ~50% with the parallel work packages in [14_AGENT_TASKS.md](14_AGENT_TASKS.md).
 
+## Current focus: short-term plan
+
+_Decided 2026-12-01._ Starling is an engine, not a desktop browser. It is used
+three ways: embedded in a .NET app (for example an email client), driven by an
+agent or script through MCP and the CLI, and later through a Chrome DevTools
+Protocol (CDP) server. The v1 bar is to be at least as functional as Cloudflare
+Kitesurf for these uses. The old milestones below (M5 Avalonia shell, M7 and M8
+big SPAs) stay as history. This section wins where they disagree.
+
+Each phase lands as its own pull request with CI green on macOS.
+
+| Phase | Outcome | How to verify |
+|---|---|---|
+| 0. Repair | Dependencies upgraded, CPU paint by default, GPU tests skipped unless `STARLING_GPU_TESTS=1`. **Done** (`bdafe547`). | CI green on `main`. |
+| 1. Remove the desktop GUI | `Starling.Gui`, `Starling.Shell.Native` and `Starling.Gui.Headless.Tests` are deleted, with the Avalonia, Silk.NET windowing and xUnit packages. The AppHost runs only `headless` and `sites`. Docs no longer describe a desktop app. | `dotnet build` and `dotnet test` pass. No `Starling.Gui` or Avalonia references outside the samples. |
+| 2. Page session API | One engine-side type owns a loaded page: navigate, history, resize, scroll, input (click, move, key, type), query, computed style, console and network logs, and render to a CPU bitmap. The UI-free parts of `Starling.Gui.Core` (hit testing, scroll, selection, accessibility tree, link resolution) move under it, and `Starling.Gui.Core` is renamed or folded in. | Unit tests drive a page through the API against `testdata/sites` with no window. |
+| 3. MCP and CLI | The `browser_*` tools (today in `Starling.Gui.Core/Mcp/BrowserTools.cs`) run on the page session API inside the headless host. `.mcp.json` points at the headless host. CLI commands cover the same actions, and the `parse`, `style`, `layout` and `js` stubs work. | MCP tests call every tool. CLI tests run each command against a `testdata/sites` page served by the `sites` resource. |
+| 4. Embedding samples | Minimal sample apps for .NET MAUI, Uno and Avalonia. Each shows a page in a window by drawing the CPU bitmap from the page session API and forwards mouse, keyboard and scroll input. No tabs, URL bar or DevTools. | Each sample builds in CI. A manual check shows a `testdata/sites` page and a working link click. |
+| 5. CDP server | A CDP endpoint over the same page session API, enough for common Puppeteer and Playwright navigation, evaluation and screenshot calls. | A Puppeteer or Playwright script runs against it in CI. |
+
+**Out of scope until v1:** GPU paint (see below), a desktop browser app,
+multi-process sandboxing.
+
+**Open question:** the exact Kitesurf feature list that sets the v1 bar. Write
+it down as a checklist in this section before phase 3 ends.
+
 ## Current focus: CPU-only paint
 
 _Decided 2026-11-30._ Starling paints on the CPU only until further notice. The
@@ -22,9 +48,6 @@ servers without a GPU.
 
 **What does not work:**
 
-- **Desktop GUI page display.** `WebviewPanel` presents only through the GPU
-  surface. Its CPU readback path was removed in `06968005` (2026-06-05). Until a
-  CPU present path is restored, the GUI cannot show pages.
 - **GPU paint and compositing** (`imagesharp-webgpu`, `--gpu`). See the reason
   below. Do not build new features on this path.
 
@@ -39,8 +62,7 @@ SixLabors WebGPU code calls an incompatible library and the process crashes.
 
 **Before resuming GPU work:**
 
-1. Replace the Silk.NET.WebGPU bindings in `Starling.Paint` and
-   `Starling.Shell.Native` with bindings for the v29 API. Alimer.Bindings.WebGPU
+1. Replace the Silk.NET.WebGPU bindings in `Starling.Paint` with bindings for the v29 API. Alimer.Bindings.WebGPU
    1.8.0 (MIT, managed only, loads `wgpu_native`) matched SixLabors' internal v29
    bindings on 207 shared types with no size, offset or enum-value differences.
    It has a single maintainer. Generating our own bindings from `webgpu.h` is the
@@ -60,9 +82,7 @@ SixLabors WebGPU code calls an incompatible library and the process crashes.
    - SixLabors loads `AppContext.BaseDirectory/libwgpu_native` first.
 4. New-API pitfalls: color attachments need
    `depthSlice = WGPU_DEPTH_SLICE_UNDEFINED`, and the uncaptured-error callback
-   moves into `WGPUDeviceDescriptor`. The native shell's window surface must be
-   built from a `CAMetalLayer`, HWND or Xlib handle instead of Silk's
-   `CreateWebGPUSurface`.
+   moves into `WGPUDeviceDescriptor`.
 
 A partial port to Alimer was started and stopped. Its draft and notes are on
 the Mac runner `mbp-amp-app` under

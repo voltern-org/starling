@@ -24,8 +24,4 @@
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
     <ProjectReference Include="..\Starling.Url\Starling.Url.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <!-- Native shell reuses internal engine and render helpers to build its chrome (e.g. InlineSvgSerializer for inline svg icons). -->
-    <InternalsVisibleTo Include="Starling.Shell.Native" />
-  </ItemGroup>
 </Project>

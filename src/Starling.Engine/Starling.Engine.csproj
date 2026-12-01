@@ -7,7 +7,6 @@
     <InternalsVisibleTo Include="Starling.Engine.Tests" />
     <!-- Gui reads JsEngineSelector.Selected to label the active JS engine in the
          sidebar footer (mirrors the InternalsVisibleTo Starling.Paint already grants). -->
-    <InternalsVisibleTo Include="Starling.Gui" />
   </ItemGroup>
   <ItemGroup>
     <!-- AddStarlingEngine(IServiceCollection) registers the engine's shared
@@ -38,9 +37,5 @@
     <ProjectReference Include="..\Starling.Bindings\Starling.Bindings.csproj" />
     <ProjectReference Include="..\Starling.Js\Starling.Js.csproj" />
     <ProjectReference Include="..\Starling.Js.Hosting\Starling.Js.Hosting.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <!-- Native shell reuses internal engine and render helpers to build its chrome (e.g. InlineSvgSerializer for inline svg icons). -->
-    <InternalsVisibleTo Include="Starling.Shell.Native" />
   </ItemGroup>
 </Project>

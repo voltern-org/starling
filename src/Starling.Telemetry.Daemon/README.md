@@ -31,13 +31,9 @@ Listens on (override with env vars):
 
 The daemon reuses the standard OTLP exporter the hosts already wire up. The
 easiest path — one env var, picked up by `OtelBootstrap.ConfigureDaemonExportFromEnv()`
-in both the Avalonia GUI and the headless CLI:
+in the headless CLI:
 
 ```bash
-# Avalonia GUI (the default host — this is where CPU/memory correlation lights up)
-STARLING_TELEMETRY_DAEMON=http://localhost:4318 dotnet run --project src/Starling.Gui
-
-# headless render
 STARLING_TELEMETRY_DAEMON=http://localhost:4318 dotnet run --project src/Starling.Headless -- render page.html
 ```
 
@@ -80,7 +76,7 @@ Starling-emitted signals (names in `Starling.Common.Diagnostics.RenderMetrics`):
 |---|---|---|
 | `gui.frame.time_ms` | gauge | per-frame interactivity; drives the frame report |
 | `gui.frame.budget_overrun` | counter | frames over the 16 ms budget |
-| `gui.render`, `live.tick`, `live.pump`, `live.relayout`, `live.prepare_anim` | spans | Avalonia host loop phases |
+| `gui.render`, `live.tick`, `live.pump`, `live.relayout`, `live.prepare_anim` | spans | interactive host loop phases (no current host emits them) |
 | `paint.composite`, `paint.layertree.build` | spans | per-frame compositor / layer-tree rebuild cost |
 | `paint.tile.cache_hit` / `cache_miss` | counters | per-tile cache effectiveness |
 | `paint.tile.miss_ratio` | gauge | ≈1.0 while only a small region changed ⇒ whole-layer invalidation |

@@ -6,7 +6,7 @@
 //     aspire run -- --imagesharp-gpu     # frozen WebGPU paint backend
 //
 // Runtime-selection flags (everything after `aspire run --` lands in args) are
-// parsed here and forwarded to BOTH the gui and headless resources:
+// parsed here and forwarded to the headless resource:
 //
 //     --imagesharp | --imagesharp-gpu    paint backend (default: --imagesharp)
 //     --starling-html | --anglesharp-html  HTML parser  (default: --starling-html)
@@ -30,29 +30,9 @@ var builder = DistributedApplication.CreateBuilder(
 // directory).
 var repoRoot = LocateRepoRoot();
 
-// Avalonia 12 GUI. Plain net10.0 desktop exe — no Catalyst bundle,
-// no `open -a`, no AssemblyName/_AppBundleName divergence — so the normal
-// AddProject<>() path works and OpenTelemetry Protocol env vars inherit cleanly.
-//
-// Paint + JS selections (resolved above from flags / env / default) are wired
-// onto the resource. The CPU `imagesharp` backend additionally needs the build
-// to compile it in (`/p:EnableImageSharpDrawing3=true`, auto-on in
-// Directory.Build.props when a Six Labors license is present).
-//
-// MCP port defaults to http://127.0.0.1:3078/mcp.
-// STARLING_MCP_URL still wins.
-var gui = builder.AddProject<Projects.Starling_Gui>("gui")
-    .WithEnvironment("STARLING_PAINT_BACKEND", paintBackend)
-    .WithEnvironment("STARLING_HTML_PARSER", htmlParser)
-    .WithEnvironment("STARLING_MCP_URL", "http://127.0.0.1:3078/mcp")
-    .WithOtlpExporter();
-
 // Headless CLI. Pre-baked to render the bundled hello.html fixture; the args
 // are absolute paths because Aspire's default cwd for a project resource is
 // the csproj directory (src/Starling.Headless/), not the repo root.
-// WithExplicitStart keeps the resource visible in the dashboard but skips it
-// on `aspire run` — start it on demand from the dashboard when you want to
-// exercise the headless render path.
 var headless = builder.AddProject<Projects.Starling_Headless>("headless")
     .WithArgs(
         "render",
@@ -60,7 +40,6 @@ var headless = builder.AddProject<Projects.Starling_Headless>("headless")
         "-o", Path.Combine(Path.GetTempPath(), "starling-headless-out.png"))
     .WithEnvironment("STARLING_PAINT_BACKEND", paintBackend)
     .WithEnvironment("STARLING_HTML_PARSER", htmlParser)
-    .WithExplicitStart()
     .WithOtlpExporter();
 
 // wgpu-native (Rust) honors RUST_LOG for tracing. Forward it through so we
@@ -71,7 +50,6 @@ var rustLog = Env("RUST_LOG");
 if (rustLog is not null)
 {
     headless.WithEnvironment("RUST_LOG", rustLog);
-    gui.WithEnvironment("RUST_LOG", rustLog);
 }
 
 // Test sites. A YARP resource serves the testdata/sites/ directory as static

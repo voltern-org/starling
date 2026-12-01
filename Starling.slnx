@@ -9,8 +9,6 @@
     <Project Path="src/Starling.Codecs/Starling.Codecs.csproj" />
     <Project Path="src/Starling.Ipc/Starling.Ipc.csproj" />
     <Project Path="src/Starling.Gui.Core/Starling.Gui.Core.csproj" />
-    <Project Path="src/Starling.Gui/Starling.Gui.csproj" />
-    <Project Path="src/Starling.Shell.Native/Starling.Shell.Native.csproj" />
     <Project Path="src/Starling.Mcp/Starling.Mcp.csproj" />
     <Project Path="src/Starling.Telemetry/Starling.Telemetry.csproj" />
     <Project Path="src/Starling.Telemetry.Daemon/Starling.Telemetry.Daemon.csproj" />
@@ -32,7 +30,6 @@
     <Project Path="tests/Starling.Css.Tests/Starling.Css.Tests.csproj" />
     <Project Path="tests/Starling.Dom.Tests/Starling.Dom.Tests.csproj" />
     <Project Path="tests/Starling.Engine.Tests/Starling.Engine.Tests.csproj" />
-    <Project Path="tests/Starling.Gui.Headless.Tests/Starling.Gui.Headless.Tests.csproj" />
     <Project Path="tests/Starling.Html.Tests/Starling.Html.Tests.csproj" />
     <Project Path="tests/Starling.Html.AngleSharp.Tests/Starling.Html.AngleSharp.Tests.csproj" />
     <Project Path="tests/Starling.Js.Test262.Tests/Starling.Js.Test262.Tests.csproj" />

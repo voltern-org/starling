@@ -16,8 +16,6 @@
     <PackageReference Include="Wasmtime" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Native shell reuses internal engine and render helpers to build its chrome (e.g. InlineSvgSerializer for inline svg icons). -->
-    <InternalsVisibleTo Include="Starling.Shell.Native" />
     <!-- Tests drive the generated internal binding installers
          (Starling.Bindings.Generated) end to end against a real realm. -->
     <InternalsVisibleTo Include="Starling.Bindings.Tests" />

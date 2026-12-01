@@ -31,15 +31,6 @@ apply to your use.
 The current paint path directly references these packages. Building Starling
 requires a valid Six Labors license key. The repo does not ship that key.
 
-## Geist Fonts
-
-Path: `src/Starling.Gui/Assets/Fonts/`
-
-Source: <https://github.com/vercel/geist-font>
-
-License: SIL Open Font License 1.1. See
-`src/Starling.Gui/Assets/Fonts/OFL.txt`.
-
 ## Open Sans
 
 Path: `src/Starling.Paint/Resources/Fonts/OpenSans-Regular.ttf`

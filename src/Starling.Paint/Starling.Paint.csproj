@@ -14,7 +14,6 @@
     <!-- GUI's PageRendererHost routes through PaintBackendSelector so
          STARLING_PAINT_BACKEND=imagesharp-webgpu flips both layout (measurer)
          and raster backend together. -->
-    <InternalsVisibleTo Include="Starling.Gui" />
     <InternalsVisibleTo Include="Starling.Gui.Core" />
     <!-- The frame-replay benchmark constructs the CPU ImageSharpBackend
          directly so it can time raster as its own phase and reuse one backend
@@ -54,9 +53,5 @@
          GetManifestResourceNames() for *.ttf/*.otf. -->
     <EmbeddedResource Include="Resources\Fonts\**\*.ttf" />
     <EmbeddedResource Include="Resources\Fonts\**\*.otf" />
-  </ItemGroup>
-  <ItemGroup>
-    <!-- Native shell reuses internal engine and render helpers to build its chrome (e.g. InlineSvgSerializer for inline svg icons). -->
-    <InternalsVisibleTo Include="Starling.Shell.Native" />
   </ItemGroup>
 </Project>

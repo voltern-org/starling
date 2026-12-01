@@ -2,7 +2,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Starling.Headless\Starling.Headless.csproj" />
-    <ProjectReference Include="..\Starling.Gui\Starling.Gui.csproj" />
   </ItemGroup>
 
   <ItemGroup>

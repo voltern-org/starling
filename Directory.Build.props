@@ -20,12 +20,9 @@
     <IsNet11Cone Condition=" '$(MSBuildProjectName)' == 'Starling.Bindings'
                           or '$(MSBuildProjectName)' == 'Starling.Engine'
                           or '$(MSBuildProjectName)' == 'Starling.Headless'
-                          or '$(MSBuildProjectName)' == 'Starling.Shell.Native'
-                          or '$(MSBuildProjectName)' == 'Starling.Gui'
                           or '$(MSBuildProjectName)' == 'Starling.E2E'
                           or '$(MSBuildProjectName)' == 'Starling.Bindings.Tests'
                           or '$(MSBuildProjectName)' == 'Starling.Engine.Tests'
-                          or '$(MSBuildProjectName)' == 'Starling.Gui.Headless.Tests'
                           or '$(MSBuildProjectName)' == 'Starling.Wpt.Tests' ">true</IsNet11Cone>
     <TargetFramework Condition=" '$(IsNet11Cone)' == 'true' ">net11.0</TargetFramework>
     <LangVersion Condition=" '$(IsNet11Cone)' == 'true' ">preview</LangVersion>

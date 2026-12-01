@@ -88,12 +88,12 @@ starling/
 │   └── M<n>/wp-*.md           ← one file per work package
 ├── lib/starling-regexp/       ← JS RegExp engine submodule used by Starling.Js
 ├── src/                       ← engine + native decode seam + hosts + tools
-│   ├── Starling.AppHost/          ← Aspire AppHost (orchestrates Gui + Headless)
+│   ├── Starling.AppHost/          ← Aspire AppHost (orchestrates Headless + test sites)
 │   ├── Starling.Codecs/           ← OS-native image decode interop seam
 │   ├── Starling.Mcp/              ← loopback MCP server + shared tool plumbing
 │   ├── Starling.ServiceDefaults/  ← Aspire OTel + health-check shared bootstrap
 │   └── Starling.Telemetry/        ← OpenTelemetry bootstrap + in-memory sinks
-├── tests/                     ← MSTest projects per module, plus Avalonia headless xUnit
+├── tests/                     ← MSTest projects per module
 ├── bench/Starling.Bench/      ← BenchmarkDotNet + frame replay (see bench/README.md)
 └── testdata/                  ← fixtures + golden PNGs + WPT subsets
 ```
@@ -121,14 +121,7 @@ dotnet build -c Debug
 dotnet test  -c Debug
 ```
 
-Most test projects use MSTest 4 on Microsoft Testing Platform. The exception is
-`tests/Starling.Gui.Headless.Tests`, which uses `xunit.v3` because
-`Avalonia.Headless.XUnit` requires it. Run GUI checks with:
-
-```bash
-dotnet test tests/Starling.Gui.Tests           # needs a display
-dotnet test tests/Starling.Gui.Headless.Tests  # no display needed
-```
+All test projects use MSTest 4 on Microsoft Testing Platform.
 
 If `dotnet build` errors with permission-denied apphost deletions in a
 sandbox or container, pass `-p:UseAppHost=false`. This is a sandbox quirk
@@ -143,14 +136,14 @@ of adding `Console.WriteLine`. **This only works while the AppHost is running**
 telemetry API is served by that running dashboard.
 
 The repo-root `aspire.config.json` points at `src/Starling.AppHost`, so
-`aspire run` from the repo root starts the `gui` resource and the `sites` static
-resource. `headless` is registered with explicit start and is launched from the
-dashboard when needed. `sites` serves `testdata/sites/` at
+`aspire run` from the repo root starts the `headless` resource, which renders
+`testdata/hello.html`, and the `sites` static resource. `sites` serves `testdata/sites/` at
 `http://localhost:8088/`. Restart the resource after editing those fixtures.
 
 **Always test a demo site through this harness, never from the files.** To check
-a site in `testdata/sites/<name>/`, load `http://localhost:8088/<name>/` in the
-running `gui` (or `headless`) resource. Do not render the on-disk `index.html` —
+a site in `testdata/sites/<name>/`, render `http://localhost:8088/<name>/` with the
+headless CLI while `sites` is running:
+`dotnet run --project src/Starling.Headless -- render http://localhost:8088/<name>/ -o out.png`. Do not render the on-disk `index.html` —
 not a `file://` path, not a loopback or in-process stub. Rendering from disk
 skips the real serving path, so it hides bugs that only show up there. The
 biggest one: `sites` is a YARP container, so when the container runtime (Docker
@@ -161,8 +154,8 @@ check the `sites` resource is healthy in the Aspire dashboard, then
 through the harness is not working, and "it renders headlessly" is not proof a
 demo site loads.
 
-Runtime selection flags go after `aspire run --` and are forwarded to both GUI
-and headless resources:
+Runtime selection flags go after `aspire run --` and are forwarded to the
+headless resource:
 
 ```bash
 aspire run -- --starling --imagesharp # Starling JS backend + CPU paint (default)
@@ -175,7 +168,7 @@ The JS engine is **Starling** — the only backend. Binding / DOM / JS-OM work
 targets `src/Starling.Bindings` and its matching tests.
 
 The default HTML parser is the **Starling parser**. The Aspire resources and the
-desktop `Starling.Gui` startup both default to it. Pass `--anglesharp-html` (or
+headless CLI default to it. Pass `--anglesharp-html` (or
 set `STARLING_HTML_PARSER=anglesharp`) to swap in the AngleSharp backend instead.
 AngleSharp is a mature pure-managed parser. We keep it as a reference oracle, not
 a speed upgrade — it parses to its own tree and then copies that tree into the
@@ -227,13 +220,12 @@ programmatically, hit the dashboard directly (auth via the dashboard API token):
 `GET /api/telemetry/traces/{traceId}` for one full trace. The CLI and MCP tools
 are wrappers over these.
 
-Starling also exposes its own Model Context Protocol (MCP) server. The repo
-`.mcp.json` registers the AppHost GUI endpoint as `starling` at
-`http://127.0.0.1:3078/mcp`. The GUI serves browser-control tools from
-`src/Starling.Gui/Mcp/` plus telemetry tools from `src/Starling.Mcp/Telemetry/`.
-Direct GUI runs default to `http://127.0.0.1:3077/mcp`. AppHost sets
-`STARLING_MCP_URL` to `http://127.0.0.1:3078/mcp`. Headless only starts its
-telemetry MCP server when `STARLING_HEADLESS_MCP_URL` is set.
+Starling also exposes its own Model Context Protocol (MCP) server. Headless
+starts it, with the telemetry tools from `src/Starling.Mcp/Telemetry/`, when
+`STARLING_HEADLESS_MCP_URL` is set. The browser-control tools
+(`src/Starling.Gui.Core/Mcp/`) have no host until they move into the headless
+host (phase 3 in `browser-plan/13_MILESTONES.md`). The repo `.mcp.json` entry
+`starling` (`http://127.0.0.1:3078/mcp`) is reserved for that host.
 
 ## Spec coverage & the bug-fix workflow
 
@@ -288,10 +280,9 @@ the interop grep, but it is no longer strictly pure-managed at runtime — the
 anywhere below us." Cert trust stays ours: `HttpClient` chains to the bundled
 CCADB root store via a custom `ConnectCallback`, not the OS store. CI greps the engine-project allowlist
 (every engine project *except* the Codecs interop project); the lint job fails
-if you regress it. The GUI shell (`src/Starling.Gui`, Avalonia 12) and the Aspire
-AppHost/ServiceDefaults projects are exempt — they link against Avalonia desktop
-backends and ASP.NET host plumbing respectively, which is fine because the
-engine never imports from any of them. The engine projects must continue to
+if you regress it. The Aspire AppHost/ServiceDefaults projects and the telemetry
+daemon are exempt — they link against ASP.NET host plumbing, which is fine
+because the engine never imports from any of them. The engine projects must continue to
 build and test cleanly without those heavier platforms loaded.
 
 **Paint backend: ImageSharp.Drawing 3 (managed).** The previous native
@@ -305,8 +296,7 @@ repo-root `sixlabors.lic`).
 (`STARLING_PAINT_BACKEND=imagesharp`). The WebGPU paint backend and the GPU
 compositor are frozen: they are opt-in only (`imagesharp-webgpu`, `--gpu`) and
 are not expected to work with the current packages. Do not build new features on
-the GPU path. The desktop GUI presents only through the GPU surface, so it does
-not display pages in CPU mode. Use the headless renderer (`starling render`) to
+the GPU path. Use the headless renderer (`starling render`) to
 check paint. The reasons and the conditions for resuming GPU work are in
 `browser-plan/13_MILESTONES.md` ("Current focus: CPU-only paint").
 There is no native graphics shim to build — a fresh checkout's `dotnet build`

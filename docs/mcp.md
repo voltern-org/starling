@@ -22,19 +22,13 @@ manual setup, register an HTTP MCP server named `starling` with the same URL.
 
 ## Starting It
 
-`aspire run` starts the GUI and sets:
+The headless host starts its MCP server only when `STARLING_HEADLESS_MCP_URL`
+is set:
 
 ```bash
-STARLING_MCP_URL=http://127.0.0.1:3078/mcp
+STARLING_HEADLESS_MCP_URL=http://127.0.0.1:3078/mcp
 ```
 
-Direct GUI runs default to:
-
-```bash
-http://127.0.0.1:3077/mcp
-```
-
-Headless only starts its MCP server when `STARLING_HEADLESS_MCP_URL` is set.
 The telemetry daemon defaults to:
 
 ```bash
@@ -53,8 +47,9 @@ The server exposes standard MCP discovery:
 - `prompts/list` returns default Starling prompts when the matching tool group
   is loaded.
 
-Browser tools are exposed by the GUI. Telemetry tools and resources are shared
-by the GUI, headless host, and telemetry daemon.
+Telemetry tools and resources are shared by the headless host and the telemetry
+daemon. The browser-control tools have no host until they move into the
+headless host (phase 3 in `browser-plan/13_MILESTONES.md`).
 
 ## Transport
 

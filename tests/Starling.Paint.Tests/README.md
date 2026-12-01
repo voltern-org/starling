@@ -6,8 +6,8 @@ Tests for `src/Starling.Paint` — the display list and the rasterizer.
 
 Two layers:
 
-1. **Display list** — turning the box tree into a `DisplayList`. The same
-   list drives the headless renderer and the Avalonia GUI.
+1. **Display list** — turning the box tree into a `DisplayList`. The headless
+   renderer paints from this list.
 2. **Golden images** — the rendered PNG compared to a checked-in PNG using
    a similarity score. On failure the runner writes the actual and diff
    images next to the expected one. Fixtures live under `testdata/golden/`.
