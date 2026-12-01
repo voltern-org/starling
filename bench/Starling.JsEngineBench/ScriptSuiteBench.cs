@@ -7,8 +7,7 @@ using Starling.Js.Runtime;
 namespace Starling.JsEngineBench;
 
 // Runs the 19 vendored scripts (see Scripts/) through the Starling JS engine in
-// global strict mode, ranked on THIS machine. Results live in
-// bench/engine-comparison.md.
+// global strict mode, ranked on this machine.
 //
 // Two variants mirror the classic cold/warm split:
 //   cold      — parse + compile + run every iteration
@@ -18,8 +17,7 @@ namespace Starling.JsEngineBench;
 // endTest/log/assert); we inject stubs for those right after the "use strict"
 // directive. A script the engine cannot run is detected once in GlobalSetup and
 // skipped — the measured methods stay free of try/catch so timing is never
-// distorted. Skipped scripts are logged and surface as near-zero rows;
-// bench/engine-comparison.md lists them explicitly.
+// distorted. Skipped scripts are logged and surface as near-zero rows.
 [MemoryDiagnoser]
 [Orderer(SummaryOrderPolicy.FastestToSlowest)]
 [RankColumn]

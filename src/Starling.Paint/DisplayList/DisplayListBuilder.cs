@@ -66,7 +66,7 @@ public sealed class DisplayListBuilder
     /// <summary>
     /// Per-element <c>position: sticky</c> paint shift, read from the same
     /// scroll store the offsets come from (<c>ScrollStateStore.GetStickyShift</c>
-    /// shape — browser-plan/scroll-model.md WP5). Layout keeps sticky frames
+    /// shape). Layout keeps sticky frames
     /// natural; this builder offsets the box's paint origin by the shift, so
     /// the whole subtree (and any CSS transform bracket, whose origin derives
     /// from the shifted frame) composes with it. Null when the host has no

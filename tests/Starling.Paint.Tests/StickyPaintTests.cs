@@ -13,7 +13,7 @@ using LayoutSize = Starling.Layout.Size;
 namespace Starling.Paint.Tests;
 
 /// <summary>
-/// WP5 pixel test (browser-plan/scroll-model.md): a sticky header stays
+/// A sticky header stays
 /// pinned at its inset while the scroller's content moves under it. Layout
 /// keeps the header's frame natural; the display-list builder reads the same
 /// store the scroll offsets come from and applies the shift at paint time.

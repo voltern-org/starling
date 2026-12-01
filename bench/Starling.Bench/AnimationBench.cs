@@ -36,7 +36,7 @@ namespace Starling.Bench;
 //     FrameWithRaster − Frame is the raster cost the previous AnimationBench
 //     never measured.
 //
-// Layout uses ImageSharpTextMeasurer (the measurer the live GUI uses), so text
+// Layout uses ImageSharpTextMeasurer, so text
 // is shaped into ImageSharpShapedRuns the backend reuses at paint time — the
 // faithful path, matching RasterBench/replay's GPU policy.
 [MemoryDiagnoser]

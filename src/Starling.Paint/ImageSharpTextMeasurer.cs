@@ -6,10 +6,9 @@ using ShapedGlyph = Starling.Layout.Text.ShapedGlyph;
 namespace Starling.Paint;
 
 /// <summary>
-/// <see cref="ITextMeasurer"/> backed by SixLabors.Fonts 3.x: real shaped glyph
+/// <see cref="ITextMeasurer"/> backed by SixLabors.Fonts: real shaped glyph
 /// advances and sized font metrics via <see cref="TextMeasurer"/>. Used by the
-/// ImageSharp paint backend, which is now the only backend after the Skia shim
-/// was removed.
+/// ImageSharp paint backend.
 /// <para>
 /// Typefaces are loaded from the same embedded TTF/OTF resources
 /// <see cref="FontResolver"/> uses (bundled OpenSans plus anything else
@@ -24,8 +23,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     private readonly FontFaceRegistry? _webFonts;
     private readonly FontCollection _collection;
     private readonly ConcurrentDictionary<FontCacheKey, Font> _fontCache = new();
-    // Per-measurer shape cache, mirroring the cache the original
-    // SkiaTextMeasurer carried (commit 499ce3d). SixLabors.Fonts applies
+    // Per-measurer shape cache. SixLabors.Fonts applies
     // kerning and contextual shaping within the text passed to one Shape call;
     // separate Starling layout runs are shaped independently, so no adjustment
     // can cross those boundaries. With the font collection and text options

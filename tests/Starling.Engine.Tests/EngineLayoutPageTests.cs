@@ -4,9 +4,9 @@ using Starling.Layout.Box;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// Smoke-tests the interactive layout path that powers the GUI: cascade + layout
+/// Smoke-tests the interactive layout path: cascade + layout
 /// without rasterization, returning a <see cref="LaidOutPage"/> with positions
-/// callers can walk to emit native views, hit-test taps, and drive Cmd-F.
+/// callers can walk for hit testing and text search.
 /// </summary>
 [TestClass]
 public class EngineLayoutPageTests

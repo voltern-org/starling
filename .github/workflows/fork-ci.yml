@@ -50,7 +50,6 @@ jobs:
           # explicitly.
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          # lib/starling-regexp is a submodule; the build fails without it.
           # NOTE: the PR's .gitmodules controls submodule URLs — a fork could
           # in principle redirect to a hostile repo. The required-reviewer
           # gate above must include eyeballing .gitmodules changes, same as
@@ -58,7 +57,7 @@ jobs:
           submodules: recursive
       - uses: actions/setup-dotnet@v5
         with:
-          # Match the SDK pinned in global.json (the .NET 11 preview).
+          # Match the SDK pinned in global.json.
           global-json-file: global.json
       - name: Install native codec libs (Linux)
         # Mirrors ci.yml: Starling.Codecs' Linux decoder tests dlopen these.

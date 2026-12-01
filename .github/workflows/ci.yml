@@ -22,11 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # lib/starling-regexp is a submodule; the build fails without it.
           submodules: recursive
       - uses: actions/setup-dotnet@v5
         with:
-          # global.json pins the exact SDK (currently the .NET 11 preview).
+          # global.json pins the SDK.
           # Install from it so CI always matches the repo's pinned SDK.
           global-json-file: global.json
       - name: Install native codec libs (Linux)
@@ -57,12 +56,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # lib/starling-regexp is a submodule; dotnet format compiles, so the
-          # build graph still needs the submodule sources present.
           submodules: recursive
       - uses: actions/setup-dotnet@v5
         with:
-          # Match the SDK pinned in global.json (the .NET 11 preview).
+          # Match the SDK pinned in global.json.
           global-json-file: global.json
       - name: dotnet format
         # Compiles, so needs the SixLabors license — skip on fork PRs (no
@@ -75,9 +72,7 @@ jobs:
         # other engine project stays P/Invoke-free. Codecs is enforced-clean by
         # *omission* from the grep list below: it is simply never added. If the
         # Shell needs platform interop later, narrow this list rather than
-        # relax the policy. The native Skia/Graphite shim that previously also
-        # qualified as an interop seam was removed in wp:M5-skia-removal —
-        # paint is now pure-managed via ImageSharp.Drawing 3.
+        # relax the policy. CPU paint uses managed ImageSharp.Drawing.
         run: |
           set -e
           ! grep -rn --include='*.cs' 'DllImport\|LibraryImport' \
@@ -95,7 +90,7 @@ jobs:
               src/Starling.Loop/     \
               src/Starling.Engine/
 
-  # Live-network acceptance for the M2 exit demo (wp:M2-07b). Opt-in via
+  # Live-network rendering checks. Opt-in via
   # STARLING_ALLOW_NETWORK=1 so the main matrix is not at the mercy of
   # third-party hosts. Linux-only: the live golden under
   # testdata/golden/live/example.com.png is pinned to one rasteriser.
@@ -112,11 +107,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # lib/starling-regexp is a submodule; the build fails without it.
           submodules: recursive
       - uses: actions/setup-dotnet@v5
         with:
-          # Match the SDK pinned in global.json (the .NET 11 preview).
+          # Match the SDK pinned in global.json.
           global-json-file: global.json
       - name: Restore (locked)
         run: dotnet restore --locked-mode

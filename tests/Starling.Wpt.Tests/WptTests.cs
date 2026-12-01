@@ -169,7 +169,7 @@ public class WptTests
     /// semantic failures resolve to the assertion kind (<c>assert:assert_equals</c>).
     /// The "hint" the engine attaches to a "not a function" throw is a heuristic
     /// and sometimes misfires (length/e/alias/plural/undefined) — those buckets
-    /// are noise, not real missing methods (see tasks/wpt/PLAN.md).</summary>
+    /// are noise, not real missing methods.</summary>
     private static string ClassifyCause(string? message)
     {
         var m = message ?? "";

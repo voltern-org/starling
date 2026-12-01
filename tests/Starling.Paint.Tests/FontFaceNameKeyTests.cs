@@ -9,8 +9,8 @@ using Starling.Layout.Text;
 namespace Starling.Paint.Tests;
 
 /// <summary>
-/// Locks down <c>@font-face</c> family-name keying (tasks/SITE_STYLING_PLAN.md
-/// Tier 2 item 4): CSS family matching is ASCII case-insensitive and
+/// Locks down <c>@font-face</c> family-name keying:
+/// CSS family matching is ASCII case-insensitive and
 /// quote-insensitive, so a face registered under any quoting/casing/padding of
 /// a name must be found by every other form, on both keying sides —
 /// <see cref="FontFaceRegistry"/> registration and the

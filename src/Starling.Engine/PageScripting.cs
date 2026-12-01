@@ -38,7 +38,7 @@ public sealed class PageScripting : IDisposable
     private readonly StarlingHttpClient _http;
     private readonly ScriptFetcher _fetcher;
     private readonly Document _document;
-    // The page's shared scroll store (browser-plan/scroll-model.md). Offset
+    // The page's shared scroll store. Offset
     // writes only flag it; this host drains the flagged set once per
     // PumpFrame and dispatches the coalesced scroll events. Null for callers
     // that predate the store (bare unit hosts).
@@ -109,7 +109,7 @@ public sealed class PageScripting : IDisposable
     }
 
     /// <summary>
-    /// "Run the scroll steps" (browser-plan/scroll-model.md WP4): drain every
+    /// "Run the scroll steps": drain every
     /// scroll target the store flagged since the last frame and dispatch their
     /// coalesced <c>scroll</c> events through the session. Runs from the frame
     /// pump only — never from the wheel handler, never inside a paint. The

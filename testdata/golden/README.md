@@ -1,11 +1,12 @@
 # Golden images
 
 This directory holds reference PNGs the renderer's output is compared against
-during `dotnet test --filter Category=GoldenImage`.
+during `dotnet test --filter TestCategory=GoldenImage`.
 
-M0 ships no goldens yet — the M0 smoke test only verifies a non-empty PNG is
-produced. Strict hash matching arrives in M1 once layout is deterministic
-across platforms (font hinting differences make this fiddly cross-OS).
+The `snapshots/` folder holds the nginx.org reference used by
+`Starling.Engine.Tests/EngineSnapshotRenderTests.cs`. That test first checks
+exact PNG bytes, then allows a similarity score of at least 0.99 for small
+font and raster differences. The `live/` folder holds captured live-site images.
 
-See [`browser-plan/12_TESTING.md`](../../browser-plan/12_TESTING.md) for the
-strategy and tolerances (SSIM, per-pixel max diff, etc.).
+Each test sets its own tolerance. See [tests](../../tests/README.md) for the
+test suite entry points.

@@ -46,7 +46,7 @@ public sealed class LayoutSession
     private BlockBox? _root;
     private Size _viewport;
 
-    // Scroll-measurement scoping (browser-plan/scroll-model.md WP1 follow-up).
+    // Scroll-measurement scoping.
     // The sink collects the scroll containers a relayout actually re-laid (via
     // BlockLayout.NoteRelaid); the scratch list audits store entries against
     // the live tree. Both are reused across frames — no per-frame allocation.
@@ -80,7 +80,7 @@ public sealed class LayoutSession
     public bool VerifyAgainstFullRebuild { get; init; } = Verification.LayoutVerifier.Enabled;
 
     /// <summary>
-    /// Optional per-document scroll store (browser-plan/scroll-model.md WP1).
+    /// Optional per-document scroll store.
     /// Same contract as <see cref="LayoutEngine.ScrollState"/>: each
     /// <see cref="Layout"/> call runs under the store's layout gate, then
     /// measures scrollports + scrollable overflow and re-clamps stored

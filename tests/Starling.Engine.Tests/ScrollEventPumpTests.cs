@@ -4,7 +4,7 @@ using SixLabors.ImageSharp;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// WP4 of browser-plan/scroll-model.md at the frame pump: offset writes only
+/// Offset writes only
 /// flag the page's <see cref="LaidOutPage.ScrollState"/>, and
 /// <see cref="PageScripting.PumpFrame"/> drains the flagged set once per frame
 /// — before that frame's <c>requestAnimationFrame</c> callbacks — and

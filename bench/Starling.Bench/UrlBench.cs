@@ -4,7 +4,7 @@ using UrlParser = Starling.Url.UrlParser;
 
 namespace Starling.Bench;
 
-// Backstops the M2 `url/` 100% WPT pass — UrlParser.Parse is hot on every
+// UrlParser.Parse is hot on every
 // fetch, redirect, and relative-href resolution. Targets a mix of input
 // shapes so a regression in one branch (IDNA, percent-decode, IPv6 brackets)
 // shows up without others masking it.

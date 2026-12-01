@@ -1,159 +1,61 @@
-# Starling benchmarks
+# Benchmarks
 
-This folder holds the performance suite. There are two kinds of measurement, and
-one generated overview.
+Run from the repo root with the SDK in [global.json](../global.json). Use
+Release builds. Projects that use Six Labors packages need `sixlabors.lic` at
+the repo root.
 
-- **Microbenchmarks** — [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet)
-  classes in `Starling.Bench/`. Each one times a single layer (parse, cascade,
-  layout, paint, raster). Output lands in `BenchmarkDotNet.Artifacts/`.
-- **Frame replay** — drives a page through many synthetic frames and splits the
-  cost by phase (style, layout, display list, raster). Output is dated JSON under
-  `bench/results/<date>/`.
-- **`benchmarks.md`** — a generated dashboard that merges both. Do not edit it by
-  hand. See [Generate the dashboard](#generate-the-dashboard).
-- **Subsystem benches** — standalone projects that measure one Starling
-  subsystem on a fixed suite of inputs. `Starling.JsEngineBench` does this for
-  the Starling JS engine (`engine-comparison.md`). `Starling.HtmlParserBench`
-  ranks the Starling HTML parser against AngleSharp
-  (`html-parser-comparison.md`).
-
-The split follows the pattern from
-[dotnet/performance](https://github.com/dotnet/performance): microbenchmarks for
-a single hot path, plus a comparison tool that diffs JSON results.
-
-## Before you run
-
-- Use `-c Release`. BenchmarkDotNet refuses to run in Debug.
-- The paint and raster benchmarks need a Six Labors license key. Put
-  `sixlabors.lic` at the repo root. `Directory.Build.props` finds it through the
-  `SixLaborsLicenseFile` property.
-
-## Run a microbenchmark
-
-Run one benchmark class with a filter glob (matches `namespace.type.method`):
+## Microbenchmarks
 
 ```bash
-dotnet run -c Release --project bench/Starling.Bench -- --filter '*RasterBench*'
+dotnet run -c Release --project bench/Starling.Bench -- --list flat
+dotnet run -c Release --project bench/Starling.Bench -- --filter '*PaintBench*'
+dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*'
+dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
 ```
 
-Run everything by passing `*`. List the available classes without running them
-with `--list flat`.
+`PaintBench` measures display-list build, not raster. The JS suite compares
+cold runs with prepared scripts. Its vendored workloads have
+[source notes](Starling.JsEngineBench/Scripts/README.md). The HTML suite
+compares Starling with AngleSharp on the same inputs.
 
-The classes today:
+BenchmarkDotNet writes reports to `BenchmarkDotNet.Artifacts/` in the working
+directory. A new run overwrites reports with the same name. Copy the baseline
+aside before measuring a change. Add `--job dry` for a one-shot smoke run,
+not a timing result.
 
-| Class | Measures |
-|---|---|
-| `UrlBench` | URL parsing |
-| `HtmlBench` | HTML parsing |
-| `CssBench` / `StyleBench` | parse and cascade |
-| `StyleInvalidationBench` | re-cascade after a DOM change |
-| `LayoutBench` / `IncrementalLayoutBench` | box tree and incremental relayout |
-| `PaintBench` | display-list build |
-| `RasterBench` | draw the paint list to pixels (WebGPU backend) |
-| `CompositorBench` | layer-tree paint, warm vs cold layer cache |
-| `WebGpuFrameBench` | per-frame backend cost, WebGPU vs CPU |
-| `SsimBench` | render similarity score |
-| `H1ResponseBench` | HTTP/1 response parsing |
-| `EndToEndBench` | parse through raster for a whole page |
-
-### Where results land
-
-BenchmarkDotNet writes to `BenchmarkDotNet.Artifacts/` next to wherever you ran
-the command, which is the repo root in the example above. Each run leaves:
-
-- `results/<Class>-report-github.md` — the readable table
-- `results/<Class>-report.csv` — for diffing
-- `results/<Class>-report.html`
-- a timestamped `*.log` one level up
-
-These files use a fixed name with no date. The next run of the same class
-overwrites them. Copy a report aside before a comparison run.
+GPU paint is frozen. `RasterBench`, `CompositorBench`, `WebGpuFrameBench`,
+`animtrace`, and replay raster/compositor modes use WebGPU paths that are not
+supported checks for the CPU renderer. Select a benchmark class rather than
+running every class in `Starling.Bench`.
 
 ## Frame replay
 
-Drive one page through synthetic frames and print a per-phase report:
+Measure layout without GPU raster:
 
 ```bash
-dotnet run -c Release --project bench/Starling.Bench -- replay flex-status
+dotnet run -c Release --project bench/Starling.Bench -- replay flex-status --no-raster
 ```
 
-Pages: `flex-status`, `list`, `nginx`.
+Pages: `flex-status`, `list`, `nginx`, `compositor-demo`. Use `--frames N` and
+`--warmup N` to set run length. Layout defaults to incremental. Use `--full`
+for a full rebuild, or `--incremental` to select the default explicitly.
 
-```
-replay <page> [--frames N] [--warmup N] [--incremental | --full] [--no-raster] [--scale S]
-```
+Results go to `bench/results/<date>/<page>-<scope>-noraster.json`. Runs with
+the same page and scope on the same day overwrite that file.
 
-The layout path defaults to incremental. Pass `--full` to A/B against the
-full-rebuild path (or `--incremental` to be explicit).
-
-`--scale S` sets the device pixel ratio the frames raster at. The default is
-`1.0`. Pass `--scale 2.0` for the Retina path the GUI runs at. A 2x run
-quadruples the raster surface and its readback. It gets its own result file
-(`flex-status-full-2.0x.json`), so it does not overwrite the 1x run.
-
-Each run saves a result to `bench/results/<date>/<page>-<scope>.json`. The scope
-is `incremental` or `full`. Unlike the microbenchmark reports, these are dated,
-so they do not overwrite each other.
-
-## Animations trace
-
-The `animtrace` mode answers one question: does the live Animations page re-shape
-its text every frame? It drives `testdata/sites/animations` through N animation
-frames the way the GUI does (full relayout each frame, the live measurer, the
-WebGPU backend) and reads the `raster.text.shaped_reused` and
-`raster.text.shaped_rebuilt` counters straight off the `paint.raster.command_record`
-span. A high `shaped_rebuilt` would mean the page re-shapes text at paint time.
-
-```bash
-dotnet run -c Release --project bench/Starling.Bench -- animtrace [--frames N] [--warmup N] [--scale S]
-```
-
-The default scale is `2.0`, the Retina ratio the GUI runs at. The reuse counts
-do not depend on scale.
-
-## Compare two runs
-
-The `compare` mode diffs two replay JSON files and flags any phase that got
-slower past a threshold. It exits non-zero on a regression, so a continuous
-integration job can gate on it.
+Compare two replay files for the same page and scope:
 
 ```bash
 dotnet run -c Release --project bench/Starling.Bench -- \
-  compare <baseline.json> <candidate.json> [--threshold 0.10]
+  compare <baseline.json> <candidate.json> --threshold 0.10
 ```
 
-The default threshold is `0.10` (ten percent). It refuses to compare a different
-page or a different scope, so an incremental run is never measured against a full
-one by accident.
+The default threshold is ten percent. A regression exits non-zero.
 
-## Generate the dashboard
-
-The `report` mode gathers the latest frame-replay JSON and the BenchmarkDotNet
-markdown, then writes `bench/benchmarks.md`.
+To combine saved replay data and BenchmarkDotNet reports into a local report:
 
 ```bash
-dotnet run -c Release --project bench/Starling.Bench -- report
+dotnet run -c Release --project bench/Starling.Bench -- report --out /tmp/starling-benchmarks.md
 ```
 
-```
-report [--results <dir>] [--bdn <dir>] [--date yyyy-MM-dd] [--out <path>]
-```
-
-It picks the newest date folder under `bench/results/` for the replay half. To
-refresh the dashboard with a fresh microbenchmark, run that benchmark first so
-its artifact is current, then run `report`.
-
-## Before and after a change
-
-To measure a change that has no runtime switch (for example a dependency swap),
-run the suite once on each version.
-
-1. Run the benchmark on the baseline. Copy the report aside, because the next run
-   overwrites it.
-   ```bash
-   dotnet run -c Release --project bench/Starling.Bench -- --filter '*RasterBench*'
-   cp BenchmarkDotNet.Artifacts/results/Starling.Bench.RasterBench-report-github.md /tmp/before.md
-   ```
-2. Apply the change, then run the same benchmark again.
-3. Compare the two reports. For frame replay, use the `compare` mode above on the
-   two dated JSON files instead.
+Use fresh inputs and keep the run scope with any result you share.

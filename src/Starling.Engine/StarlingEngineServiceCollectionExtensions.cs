@@ -7,7 +7,7 @@ namespace Starling.Engine;
 
 /// <summary>
 /// DI registration for the engine's shared services. Hosts that build a service
-/// provider (the Avalonia GUI, future headless variants) call
+/// provider call
 /// <see cref="AddStarlingEngine"/> so the container constructs these — injecting
 /// <c>ILoggerFactory</c>/<c>ILogger&lt;T&gt;</c> from the host's logging setup —
 /// instead of <c>new</c>-ing them by hand.

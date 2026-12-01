@@ -316,7 +316,7 @@ public sealed class LayoutSessionTests
         // text (a synthesized TextBox) reads from it. Because incremental layout
         // is the default, the value change must record a layout mutation — without
         // it the reconciler reuses the stale, empty input box and the typed text
-        // never appears (the GUI "can't type into the input" regression).
+        // never appears.
         var doc = Parse("<body><input id=field type=text></body>");
         using var metrics = new MetricRecorder();
         var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);

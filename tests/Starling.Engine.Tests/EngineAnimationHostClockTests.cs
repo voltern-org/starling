@@ -9,7 +9,7 @@ namespace Starling.Engine.Tests;
 /// The live Engine constructs <see cref="EngineAnimationHost"/> without a
 /// clock. The host must then follow the animation engine's own timeline —
 /// a zero clock would pin every <c>element.animate()</c> start at t=0 while
-/// sampling runs on the GUI stopwatch, so an animation issued at page time T
+/// sampling runs on the host clock, so an animation issued at page time T
 /// would be born with its playback head already at T and "finish" instantly.
 /// </summary>
 [TestClass]

@@ -15,9 +15,8 @@ namespace Starling.Layout.Tests.Position;
 /// the previous pass's already-shifted frame, so the shift compounded — a
 /// <c>position:relative; top:550px</c> box drifted y=550 → 1100 → 1650 across
 /// incremental passes that touched only an unrelated sibling, dragging the
-/// root scroll extent with it. The shift must be idempotent (browser-plan/
-/// scroll-model.md WP5, part 1: the scoped scroll measurement leans on frame
-/// stability).
+/// root scroll extent with it. The shift must be idempotent because scoped
+/// scroll measurement relies on stable frames.
 /// </summary>
 [TestClass]
 public sealed class RelativeStickyDriftTests

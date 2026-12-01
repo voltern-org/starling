@@ -1903,7 +1903,7 @@ public static class NodeBindings
             (thisV, _) => ReadScrollSize(realm, thisV, vertical: true));
         // CSSOM View §7 scrollTop/scrollLeft. Reads come from the engine's
         // scroll store via ILayoutHost; writes flush layout if dirty, clamp,
-        // store, and flag — never relayout (browser-plan/scroll-model.md).
+        // store, and flag — never relayout.
         EventTargetBinding.DefineAccessor(realm, elProto, "scrollTop",
             (thisV, _) => ReadScrollOffset(realm, thisV, vertical: true),
             (thisV, args) => WriteScrollOffset(realm, thisV, args, vertical: true));
@@ -4131,7 +4131,7 @@ public static class NodeBindings
         return JsValue.Number(0);
     }
 
-    // ---- CSSOM View §7 scroll surface (browser-plan/scroll-model.md WP3) ----
+    // ---- CSSOM View §7 scroll surface ----
 
     /// <summary>CSSOM-View scroll-into-view alignment keywords.</summary>
     private enum ScrollAlign { Start, Center, End, Nearest }

@@ -11,8 +11,8 @@ using Starling.Layout.Scroll;
 namespace Starling.Bindings.Tests;
 
 /// <summary>
-/// WP4 of browser-plan/scroll-model.md on the Starling JS engine: the
-/// store-to-JS scroll event chain. Offset writes only flag the
+/// The store-to-JS scroll event chain on the Starling JS engine.
+/// Offset writes only flag the
 /// <see cref="ScrollStateStore"/>; the frame pump drains the flagged set once
 /// per frame and <see cref="ScrollEventDispatcher"/> dispatches the coalesced
 /// <c>scroll</c> events on the host targets, where the bridged JS listeners

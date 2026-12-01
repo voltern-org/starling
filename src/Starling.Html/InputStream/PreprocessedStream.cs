@@ -17,8 +17,7 @@ namespace Starling.Html.InputStream;
 /// would conflate a literal U+FFFD in source with a normalized NULL.
 /// </para>
 /// BOM stripping is the caller's responsibility (it happens in the byte-level
-/// encoding sniffer per §13.2.3, which lives in <c>ByteSniffer</c> and lands
-/// in M2 alongside networking).
+/// encoding sniffer per §13.2.3, which lives in <c>ByteSniffer</c>).
 /// </summary>
 /// <remarks>
 /// The preprocessor is push-driven so the tokenizer can consume bytes as they

@@ -9,7 +9,7 @@ using Starling.Layout.Text;
 namespace Starling.Layout.Tests.Scroll;
 
 /// <summary>
-/// WP1 of browser-plan/scroll-model.md: the per-document
+/// The per-document
 /// <see cref="ScrollStateStore"/>, scrollable-overflow measurement during
 /// layout, and the post-layout clamp.
 /// </summary>

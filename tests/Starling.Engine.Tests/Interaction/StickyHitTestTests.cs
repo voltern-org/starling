@@ -10,7 +10,7 @@ using Starling.Layout.Text;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// WP5 (browser-plan/scroll-model.md): the hit-tester mirrors the painter's
+/// The hit-tester mirrors the painter's
 /// sticky shift — a click on the STUCK position lands on the sticky element,
 /// and the vacated natural slot belongs to the content that scrolled in.
 /// </summary>

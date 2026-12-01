@@ -5,16 +5,12 @@ namespace Starling.Layout.Position;
 /// <para>
 /// True sticky positioning is "behaves like <c>relative</c> until the
 /// element would scroll past a configured threshold within its nearest
-/// scrolling ancestor, then it pins to that threshold." Starling's layout
-/// engine has no scroll concept yet, so this implementation degrades to
+/// scrolling ancestor, then it pins to that threshold." Without a scroll
+/// store, this fallback uses
 /// <em>clamped-relative</em>: the natural in-flow frame is shifted only
 /// when an inset (<c>top</c> / <c>right</c> / <c>bottom</c> / <c>left</c>)
 /// is violated relative to the containing block's content-box edges, and
 /// the resulting frame is clamped to stay inside that content rect.
-/// </para>
-/// <para>
-/// The scroll-driven shift requires a "nearest scrolling ancestor" concept
-/// plus a per-frame scroll position; both land in a later milestone.
 /// </para>
 /// </summary>
 internal static class StickyLayout

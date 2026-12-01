@@ -6,8 +6,8 @@ Path:   `tree-construction/`
 License: MIT
 
 The runner that consumes these fixtures lives at
-`tests/Starling.Html.Tests/TreeBuilder/Html5LibTreeConstructionTests.cs`
-(wp:M1-02b). Re-vendor by re-running:
+`tests/Starling.Html.Tests/TreeBuilder/Html5LibTreeConstructionTests.cs`.
+Re-vendor by re-running:
 
 ```bash
 git clone --depth=1 https://github.com/html5lib/html5lib-tests.git /tmp/h5l

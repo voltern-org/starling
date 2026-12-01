@@ -24,8 +24,7 @@ internal static class Fixtures
         "<!doctype html><html><body><p>Hello, world.</p></body></html>";
 
     // ~1 MB synthetic document: a deep, attribute-bearing tree of repeated
-    // sections. Mirrors the 1 MB budget target in browser-plan/04_HTML_PARSING.md
-    // that no committed real-world fixture reaches.
+    // sections, larger than the committed real-page fixtures.
     public static string SyntheticLarge(int targetBytes)
     {
         var sb = new StringBuilder(targetBytes + 256);

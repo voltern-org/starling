@@ -29,7 +29,7 @@ namespace Starling.Engine;
 /// <see cref="ScriptFetcher"/>; the cache still prevents a re-fetch on the
 /// engine's later post-script pass.)
 ///
-/// Cross-origin / CSP are not enforced yet (M5+ work). The HTTP charset, BOM,
+/// Cross-origin rules and Content Security Policy are not enforced yet. The HTTP charset, BOM,
 /// and <c>@charset</c> rules are all best-effort: we honour the
 /// <c>Content-Type</c> charset, then a UTF-16 BOM, then the leading
 /// <c>@charset</c> rule, else UTF-8 per [CSS Syntax 3 §3.2].

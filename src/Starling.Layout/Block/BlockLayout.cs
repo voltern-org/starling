@@ -36,7 +36,7 @@ internal sealed class BlockLayout
     /// store attached), every box this pass actually (re)lays out has its
     /// cached scroll extents invalidated chain-to-root, and every relaid
     /// scroll container is queued here for the post-pass scoped re-measure
-    /// (browser-plan/scroll-model.md WP1). Null everywhere else, making the
+    /// pass. Null everywhere else, making the
     /// whole mechanism one null check per laid box.
     /// </summary>
     internal List<Box.Box>? RelaidScrollerSink { get; set; }

@@ -8,8 +8,8 @@ using Starling.Dom;
 namespace Starling.Css.Tests;
 
 /// <summary>
-/// Pins the inline-style theming patterns x.com relies on (Tier 2 item 6,
-/// tasks/SITE_STYLING_PLAN.md). The dark theme there is applied entirely via
+/// Pins the inline-style theming patterns x.com relies on.
+/// The dark theme there is applied entirely via
 /// inline longhands — <c>color</c>, <c>background-color</c>, the four
 /// per-side border colors — while border widths/styles and the four
 /// per-corner radius longhands come from atomic classes. Every markup shape

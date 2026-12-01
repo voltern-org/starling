@@ -17,11 +17,9 @@ namespace Starling.Bench;
 /// <c>raster.text.shaped_reused</c> / <c>raster.text.shaped_rebuilt</c> counters
 /// straight off the <c>paint.raster.command_record</c> span (ImageSharpBackend.cs).
 ///
-/// This is the faithful headless stand-in for one live trace of the Animations
-/// tab: it lays the real page out with the same <see cref="ImageSharpTextMeasurer"/>
-/// the GUI uses (so layout produces <c>ImageSharpShapedRun</c>s, the only kind the
-/// backend can reuse at paint time), rebuilds the whole frame each tick (the live
-/// full-relayout path the postmortem named), and rasters through the shipped
+/// Lays the animation page out with <see cref="ImageSharpTextMeasurer"/>
+/// so layout produces <c>ImageSharpShapedRun</c>s that the backend can reuse
+/// at paint time. Rebuilds the whole frame each tick and rasters through the frozen
 /// WebGPU backend. If <c>shaped_rebuilt</c> dominates, paint-time reshaping is
 /// real and the page is on the heavy path; if <c>shaped_reused</c> dominates,
 /// the reshape suspicion is wrong and the cost lives upstream (relayout/raster).

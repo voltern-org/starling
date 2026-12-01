@@ -15,8 +15,7 @@ internal enum PaintBackendKind
 /// backend and text measurer so layout and raster never disagree within a
 /// single render.
 /// <para>
-/// After the Skia/Graphite native shim was removed, ImageSharp.Drawing 3.0 is
-/// the only paint backend. The default is the CPU rasterizer (equivalent to
+/// The default is the ImageSharp.Drawing CPU rasterizer (equivalent to
 /// <c>STARLING_PAINT_BACKEND=imagesharp</c>). The WebGPU target
 /// (<c>STARLING_PAINT_BACKEND=imagesharp-webgpu</c>) is frozen and opt-in only.
 /// Any other non-empty value is rejected loudly rather than silently falling

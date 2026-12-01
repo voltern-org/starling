@@ -43,7 +43,7 @@ internal sealed class PositionLayout
     private readonly Rect _initialContainingBlock;
 
     /// <summary>The document's scroll store, when a scroll model is attached
-    /// (browser-plan/scroll-model.md WP5). With a store, every sticky element
+    /// to the layout. With a store, every sticky element
     /// keeps its natural in-flow frame and the pass records
     /// <see cref="Scroll.StickyConstraints"/> instead — the shift is applied
     /// at paint/hit-test/rect time from the bound scroller's live offset.

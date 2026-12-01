@@ -9,8 +9,7 @@ namespace Starling.Mcp.Telemetry;
 /// <summary>
 /// MCP tool group that delivers Starling's own OpenTelemetry
 /// signal (spans, logs, metrics) to driving agents. Reads from the in-memory ring buffers
-/// behind <see cref="TelemetryStream"/> — the same buffers the GUI DevTools
-/// panels render — so calls are pure snapshots with no exporter dependency.
+/// behind <see cref="TelemetryStream"/>, so calls are pure snapshots with no exporter dependency.
 /// </summary>
 public sealed class TelemetryTools : IMcpToolGroup
 {
@@ -251,7 +250,7 @@ public sealed class TelemetryTools : IMcpToolGroup
             // Cast to JsonNode? so the non-generic JsonArray.Add(JsonNode?)
             // overload wins. The Add<T> overload routes through
             // JsonValue.Create<T> → JsonSerializer reflection, which is
-            // disabled in the AOT-published GUI (PublishAot=true also flips
+            // disabled in ahead-of-time builds (PublishAot=true also flips
             // JsonSerializer.IsReflectionEnabledByDefault to false at runtime).
             array.Add((JsonNode?)v);
         }

@@ -139,7 +139,7 @@ public sealed class BrowserSession : IDisposable
 
     /// <summary>Advance the page's animation/transition clocks to
     /// <paramref name="nowMs"/> (and import script animations) so the next
-    /// render samples the animated values. Drives the live GUI animation loop.</summary>
+    /// render samples the animated values.</summary>
     public void PrepareAnimationFrame(LaidOutPage page, long nowMs)
         => _engine.PrepareAnimationFrame(page, nowMs);
 

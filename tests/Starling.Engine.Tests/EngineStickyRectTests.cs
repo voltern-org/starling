@@ -5,7 +5,7 @@ using SixLabors.ImageSharp;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// WP5, Decision 2 (browser-plan/scroll-model.md): <c>getBoundingClientRect</c>
+/// <c>getBoundingClientRect</c>
 /// on a stuck element reports the STUCK position. The engine's rect path is
 /// document-space ("viewport-relative at scroll 0"), so the stuck position is
 /// the natural frame plus the store-computed sticky shift — the exact spot the

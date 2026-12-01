@@ -4,10 +4,8 @@ using Starling.Js.Lex;
 namespace Starling.Js.Parse;
 
 /// <summary>
-/// Class declaration + expression parsing — B1b-2a. Class bodies are
-/// implicitly strict-mode per ES2024 §15.7; the engine does not yet enforce
-/// strict-only restrictions (e.g. <c>arguments.caller</c>), tracked as a
-/// known divergence in <c>tasks/M3/google-com-handoff.md</c>.
+/// Class declaration and expression parsing.
+/// Class bodies are implicitly strict-mode per ES2024 §15.7.
 /// </summary>
 public ref partial struct JsParser
 {

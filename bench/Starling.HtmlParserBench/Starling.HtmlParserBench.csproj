@@ -9,7 +9,7 @@
     so it builds and runs without dragging in the paint/compositor benches and
     needs no Six Labors license. AngleSharp is pure-managed, so referencing it
     does not affect the managed-first interop policy. See
-    bench/html-parser-comparison.md for how to run + results.
+    bench/README.md for run instructions.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

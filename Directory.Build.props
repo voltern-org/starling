@@ -14,8 +14,8 @@
       The Aspire host (Starling.AppHost) stays on net10: its Aspire.AppHost.Sdk
       13.x does not target net11 preview. It still builds, because Aspire project
       references are orchestration references (projects to launch), not
-      compile-time references, so the net10 host can reference the net11 Gui and
-      Headless without a TFM conflict.
+      compile-time references, so the net10 host can reference the net11
+      Headless project without a target framework conflict.
     -->
     <IsNet11Cone Condition=" '$(MSBuildProjectName)' == 'Starling.Bindings'
                           or '$(MSBuildProjectName)' == 'Starling.Engine'
@@ -64,8 +64,7 @@
     <!--
       Strict-on-purpose, but a handful of CA / RCS rules are noisy on
       engine-internal code (no localization, lots of framework-instantiated
-      UI types, interface stubs with unused params). Suppress them globally
-      and revisit at v1 hardening (M10).
+      UI types, interface stubs with unused params). Suppress them globally.
     -->
     <NoWarn>$(NoWarn);CA1303;CA1304;CA1305;CA1812;CA1716;CA1031;CA1822;CA2007;CA1062</NoWarn>
     <NoWarn>$(NoWarn);RCS1163;RCS1124;RCS1118;RCS1158;RCS1192;RCS1238</NoWarn>
@@ -82,7 +81,7 @@
   <!--
     Six Labors license: prefer the shared copy at the org root folder,
     declared once in Starling.Org.props (found by walking up the folder tree, so
-    it resolves from nested submodules too); fall back to a repo-local
+    it resolves from nested checkouts too). Fall back to a repo-local
     sixlabors.lic for standalone clones. CI finds neither and uses
     SIXLABORS_LICENSE_KEY above.
   -->

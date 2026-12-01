@@ -24,9 +24,6 @@ namespace Starling.Bindings.Observers;
  *   - Records accumulate in the per-observer queue; on the first record
  *     since last delivery, queue ONE microtask via runtime.WithActiveVm
  *     that drains the queue and invokes the callback.
- *
- * See browser-plan/05_DOM.md §"mutation observer hook" and
- * browser-plan/06_RENDER_PIPELINE.md for the broader integration.
  */
 
 /// <summary>

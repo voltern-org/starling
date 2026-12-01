@@ -44,8 +44,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// used to drag in.</summary>
     private Func<StyleEngine>? _cascadeOnlyBuilder;
 
-    /// <summary>The engine session's per-document scroll store
-    /// (browser-plan/scroll-model.md). Layout passes triggered through this
+    /// <summary>The engine session's per-document scroll store.
+    /// Layout passes triggered through this
     /// host refresh it (the recompute delegate threads it into
     /// <c>Painter.LayoutDocumentWithStyle</c>), and the scroll-metric reads
     /// below answer from it. Null when the owner has no store (legacy static
@@ -419,8 +419,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             ClientHeight: s.ScrollportHeight);
     }
 
-    /// <summary>Write side of the JS scroll surface
-    /// (browser-plan/scroll-model.md §JavaScript surface): flush layout if
+    /// <summary>Write side of the JS scroll surface: flush layout if
     /// dirty — the same up-to-date rule the offset metrics use, so the clamp
     /// bound reflects the current DOM — then let the store clamp, store, and
     /// flag the pending scroll event. Never triggers a relayout by itself:

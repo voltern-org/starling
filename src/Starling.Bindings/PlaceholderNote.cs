@@ -6,5 +6,5 @@ namespace Starling.Bindings;
 /// </summary>
 public static class PlaceholderNote
 {
-    public const string Message = "Starling.Bindings is implemented. See browser-plan/10_WEB_APIS.md.";
+    public const string Message = "Starling.Bindings is implemented. See docs/roadmap.md.";
 }

@@ -9,8 +9,7 @@ using Starling.Layout.Scroll;
 namespace Starling.Layout.Tests.Scroll;
 
 /// <summary>
-/// WP5 (browser-plan/scroll-model.md, "Sticky: constraints at layout, offset
-/// at scroll"): the position pass records per-sticky-element
+/// The position pass records per-sticky-element
 /// <see cref="StickyConstraints"/> — natural frame, containing block, resolved
 /// insets, and the ONE scrolling ancestor it binds to — and the scroll-time
 /// shift is pure arithmetic in <see cref="ScrollStateStore.GetStickyShift"/>.

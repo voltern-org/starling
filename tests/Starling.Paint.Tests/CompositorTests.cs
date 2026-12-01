@@ -58,7 +58,7 @@ public sealed class CompositorTests
         var root = Layout(html, W, H);
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: true);
 
-        // Flat M5 path bakes the rotation into the display list.
+        // The flat path bakes the rotation into the display list.
         using var flat = FlatRender(backend, root, W, H, scale);
 
         // New path: the div's layer holds the UPRIGHT content; the composite

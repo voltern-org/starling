@@ -8,8 +8,8 @@ using DomNode = Starling.Dom.Node;
 namespace Starling.Engine;
 
 /// <summary>
-/// Re-derives page interaction from the laid-out box tree. The GUI paints one
-/// flat bitmap, so hover, link activation, drag selection, and Command-F are
+/// Derives page interaction from the laid-out box tree rather than pixels.
+/// Hover, link activation, drag selection, and text search are
 /// recovered by walking the box tree in document-space CSS px and hit-testing
 /// pointer coordinates against it.
 /// </summary>

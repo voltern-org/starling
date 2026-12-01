@@ -9,7 +9,7 @@ using Starling.Layout.Text;
 namespace Starling.Layout.Tests.Scroll;
 
 /// <summary>
-/// WP1 follow-up (browser-plan/scroll-model.md): scroll measurement must not
+/// Scroll measurement must not
 /// re-walk the whole box tree on every incremental relayout. An incremental
 /// pass re-records only the scroll containers it actually re-laid (observed
 /// through the store's <see cref="ScrollStateStore.GeometryRecords"/> counter)

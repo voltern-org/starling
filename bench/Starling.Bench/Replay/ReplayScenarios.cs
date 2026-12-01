@@ -39,8 +39,7 @@ public static class ReplayScenarios
     };
 
     // The animations-demo shape: a flex-rooted page whose deep status line is
-    // rewritten every frame. This is the documented CPU spike — see
-    // docs/animation-relayout-perf.md.
+    // rewritten every frame to exercise incremental relayout.
     private static ReplayScenario FlexStatus()
     {
         var doc = HtmlParser.Parse(Fixtures.FlexRootedHtml(200));

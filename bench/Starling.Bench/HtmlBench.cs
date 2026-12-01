@@ -4,8 +4,6 @@ using Starling.Html.Tokenizer;
 
 namespace Starling.Bench;
 
-// Anchored against the M1 exit (`html5lib` tokenizer 100% / tree-construction
-// ≥ 95%) and the §C.5 zero-allocation budget for the tokenizer per character.
 // `TokenizerOnly_*` separates the lex stage from tree construction so a
 // regression in either is attributable.
 [MemoryDiagnoser]

@@ -10,8 +10,8 @@ using LayoutBox = Starling.Layout.Box.Box;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// WP2 of browser-plan/scroll-model.md: the shared <see cref="ScrollController"/>
-/// both shells route wheel input through. Real layouts feed the store (the same
+/// The shared <see cref="ScrollController"/> routes wheel input.
+/// Real layouts feed the store (the same
 /// path the engine session runs), then the controller walks the laid-out box
 /// tree — so these cover the ancestor walk, the per-axis latch, rail
 /// fall-through, and the precision-versus-line delta conversion without any

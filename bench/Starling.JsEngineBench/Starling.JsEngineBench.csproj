@@ -5,8 +5,7 @@
 
     Kept as its OWN project, separate from bench/Starling.Bench, on purpose: it
     needs only Starling.Js, so it builds and runs without dragging in the
-    paint/compositor benches (whose Compositor.Render path is mid-refactor and
-    currently does not compile). See bench/engine-comparison.md for results.
+    paint/compositor benches. See bench/README.md for run instructions.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

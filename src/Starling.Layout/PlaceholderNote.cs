@@ -9,5 +9,5 @@ public static class PlaceholderNote
 {
     public const string Message =
         "Starling.Layout: block, inline, floats, positioning, flex, and grid ready. " +
-        "Table formatting is approximate. See browser-plan/07_LAYOUT.md.";
+        "Table formatting is approximate. See docs/roadmap.md.";
 }

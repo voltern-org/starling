@@ -4,7 +4,7 @@ namespace Starling.Url.Tests;
 [TestClass]
 public class UrlParserTests
 {
-    // ----- M0 baseline (still expected to work) ---------------------------
+    // ----- Basic URL parsing ---------------------------
 
     [TestMethod]
     public void Parses_file_url_with_absolute_path()
@@ -52,7 +52,7 @@ public class UrlParserTests
         u.ToFileSystemPath().Should().Be("/etc/hosts");
     }
 
-    // ----- M2-01a: WHATWG-faithful behaviors ------------------------------
+    // ----- WHATWG URL behaviors ------------------------------
 
     [TestMethod]
     public void Scheme_is_lowercased()
@@ -82,7 +82,7 @@ public class UrlParserTests
     [TestMethod]
     public void Ftp_is_now_a_recognized_special_scheme()
     {
-        // M0 rejected ftp; M2 accepts it as special.
+        // FTP is a special scheme under the URL standard.
         var r = UrlParser.Parse("ftp://files.example.com/x");
         r.IsOk.Should().BeTrue();
         r.Value.Scheme.Should().Be("ftp");

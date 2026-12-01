@@ -50,9 +50,7 @@ STARLING_TEST262_DIRS=language/statements/for-of \
 `STARLING_TEST262_FLOOR`, `STARLING_TEST262_WORKERS`, and
 `STARLING_TEST262_ZERO` work on every run.
 
-## What the badge means
+## Reading results
 
-About 95% of `language/` passes today. Targets are 80% at milestone 3, 95%
-at milestone 7, and 98% at milestone 11 — see
-[`12_TESTING.md`](../../browser-plan/12_TESTING.md). Open work is in
-[`tasks/INDEX.md`](../../tasks/INDEX.md).
+Keep each run's summary and bucket scope with its results. A result for one
+bucket is not a score for the full language or standard library.

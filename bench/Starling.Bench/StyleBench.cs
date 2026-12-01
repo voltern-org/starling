@@ -6,9 +6,8 @@ using Starling.Html;
 
 namespace Starling.Bench;
 
-// CSS cascade against the §C.5 "0 allocations per element (reuse ComputedStyle
-// slots)" budget and the M1 cascade exit. `Compute_FullTree_*` exercises the
-// PrecomputeTree path that the engine actually uses; `Compute_SingleElement_*`
+// `PrecomputeTree_*` exercises the tree-wide cascade path.
+// `Compute_SingleElement_*`
 // isolates per-element matching cost.
 [MemoryDiagnoser]
 public class StyleBench

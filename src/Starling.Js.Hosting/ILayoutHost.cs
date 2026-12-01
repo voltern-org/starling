@@ -53,8 +53,8 @@ public interface ILayoutHost
     string GetComputedProperty(Element element, string propertyName);
 
     /// <summary>Scroll metrics for <paramref name="element"/>'s scroll
-    /// container, read from the engine session's scroll store
-    /// (browser-plan/scroll-model.md): offsets clamped to the legal range,
+    /// container, read from the engine session's scroll store:
+    /// offsets clamped to the legal range,
     /// scrollport (padding box) and scrollable overflow from the last layout.
     /// Returns <c>false</c> when the element is not a scroll container — the
     /// bindings then fall back to today's zeros / padding-box aliases. The
@@ -74,8 +74,8 @@ public interface ILayoutHost
 
     /// <summary>Write side of the element scroll surface (the
     /// <c>scrollTop</c>/<c>scrollLeft</c> setters, <c>scrollTo</c>,
-    /// <c>scrollBy</c>, <c>scrollIntoView</c>). Per
-    /// browser-plan/scroll-model.md: flush layout if dirty (the same
+    /// <c>scrollBy</c>, <c>scrollIntoView</c>).
+    /// Flush layout if dirty (the same
     /// up-to-date rule the offset metrics use), clamp to the legal range,
     /// store, flag the pending scroll event — and never relayout. The repaint
     /// rides the store's pending-event flag, which the shells' frame pump

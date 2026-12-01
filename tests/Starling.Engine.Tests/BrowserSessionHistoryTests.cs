@@ -119,9 +119,9 @@ public class BrowserSessionHistoryTests
     [TestMethod]
     public async Task First_painted_page_stays_in_history_when_load_is_canceled_before_settling()
     {
-        // Mirrors the GUI bug: user sees B render (first-paint fires),
-        // then clicks C before B's deferred phase finishes. MainWindow
-        // cancels B's CT when the next nav starts, so B's task throws
+        // The user sees B render (first-paint fires),
+        // then navigates to C before B's deferred phase finishes. The host
+        // cancels B's token when the next navigation starts, so B's task throws
         // mid-flight. History must still include B — the user saw it.
         //
         // Each page carries a <script> so the engine takes the progressive

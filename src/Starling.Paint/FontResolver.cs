@@ -1,13 +1,9 @@
 namespace Starling.Paint;
 
 /// <summary>
-/// Public seam for font resolution. Historically wrapped Skia's
-/// <c>SkFontMgr</c> + <c>SkTypeface</c>; after the Skia/Graphite shim was
-/// removed the engine paints through ImageSharp.Drawing 3, which owns its own
-/// <see cref="SixLabors.Fonts.FontCollection"/>. This type is kept so the
-/// public <see cref="Painter"/> constructor signature stays stable for
-/// callers; the only state it tracks today is whether a custom instance has
-/// been handed out so disposal still flows through.
+/// Public seam for font resolution. ImageSharp.Drawing owns the
+/// <see cref="SixLabors.Fonts.FontCollection"/>. This type provides family
+/// fallback order and keeps the <see cref="Painter"/> constructor stable.
 /// </summary>
 public sealed class FontResolver : IDisposable
 {

@@ -84,11 +84,10 @@ public sealed class LaidOutPage : IDisposable
     public Document Document { get; }
 
     /// <summary>
-    /// The one shared scroll store for this document
-    /// (browser-plan/scroll-model.md): per-element clamped offsets,
+    /// The one shared scroll store for this document: per-element clamped offsets,
     /// scrollports, and scrollable overflow, refreshed by every layout pass
-    /// this page runs. The shells route wheel input through it (WP2) and the
-    /// bindings read it via <see cref="Starling.Bindings.ILayoutHost"/> (WP3).
+    /// this page runs. Hosts route wheel input through it and the
+    /// bindings read it via <see cref="Starling.Bindings.ILayoutHost"/>.
     /// Owned by the engine session: created with the page and transferred to
     /// relayout successors so offsets survive reflows.
     /// </summary>

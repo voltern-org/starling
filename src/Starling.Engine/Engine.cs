@@ -43,7 +43,7 @@ public sealed class StarlingEngine
 
     // Per-box-tree marker: declarative @keyframes animations are primed
     // (registered from each element's static animation-* cascade) exactly once
-    // per laid-out box tree, so the GUI animation loop can see them without
+    // per laid-out box tree, so the animation loop can see them without
     // running a full RenderWithStyle cascade. Keyed on the box-tree root (rebuilt
     // every layout) so a relayout re-primes against the fresh cascade — picking
     // up any animation-* changes — while frame-to-frame ticks on the same tree
@@ -613,7 +613,7 @@ public sealed class StarlingEngine
             var images = new ImageFetcher(_loggerFactory, http);
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
-            // The page's shared scroll store (browser-plan/scroll-model.md):
+            // The page's shared scroll store:
             // every layout pass for this document measures scrollports +
             // scrollable overflow into it, and the LaidOutPage hands it to
             // the shells / bindings as the single source of scroll truth.
@@ -1032,7 +1032,7 @@ public sealed class StarlingEngine
     /// <summary>
     /// Advance the page's animation/transition clocks to <paramref name="nowMs"/>,
     /// priming declarative animations if this box tree has not been primed yet,
-    /// so a subsequent render samples the animated values. Public so the live GUI
+    /// so a subsequent render samples the animated values. Public so a host's
     /// animation loop can drive the same path used by <see cref="RenderFrame"/>.
     /// Script (WAAPI) animations already live in the document's persistent
     /// <see cref="Css.Animations.AnimationEngine"/>, so there is nothing to
@@ -1060,8 +1060,8 @@ public sealed class StarlingEngine
     /// document's <see cref="Css.Animations.AnimationEngine"/> from each element's
     /// static <c>animation-*</c> cascade (read off the laid-out box tree).
     /// Without this the engine only learns about declarative animations during a
-    /// full <c>RenderWithStyle</c> cascade — which the GUI's box-tree renderer
-    /// never runs — so they would never start in the live window. Primed once
+    /// full <c>RenderWithStyle</c> cascade, so paint-only frames would not start
+    /// them. Primed once
     /// per laid-out box tree (rebuilt each layout); a relayout re-primes the new
     /// tree, and <see cref="Css.Animations.AnimationEngine.OnAnimationsCascaded"/>
     /// matches instances by name so playback is preserved.
@@ -1095,7 +1095,7 @@ public sealed class StarlingEngine
     }
 
     /// <summary>True when the page has any in-flight animation or transition
-    /// (declarative or script). The live GUI loop uses this to decide whether to
+    /// (declarative or script). Hosts can use this to decide whether to
     /// keep repainting frames.</summary>
     public bool HasActiveAnimations(LaidOutPage page)
     {
@@ -1106,7 +1106,7 @@ public sealed class StarlingEngine
 
     /// <summary>
     /// Repaint <paramref name="page"/> to a PNG at <paramref name="outputPath"/>
-    /// for out-of-band capture (the GUI's <c>browser_screenshot</c> tool). Like
+    /// for out-of-band capture. Like
     /// <see cref="RenderFrame"/> it ticks the page's animation/transition clocks
     /// to <paramref name="nowMs"/> and repaints the current live DOM, but when
     /// <paramref name="fullPage"/> is set it renders at the full laid-out document

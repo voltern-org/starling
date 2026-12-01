@@ -836,8 +836,8 @@ public sealed class EngineJsExecutionTests
     {
         // The analytics-only common case: deferred scripts fire beacons but do
         // not mutate the DOM, so the engine returns the very page handed to
-        // onFirstPaint (no successor reflow). The GUI relies on this reference
-        // identity to skip a redundant re-show.
+        // onFirstPaint (no successor reflow). Hosts can use this reference
+        // identity to skip a redundant repaint.
         var html = @"<!doctype html><html><head>
 <script>window.__x = 1; // critical, no DOM change</script>
 </head><body>

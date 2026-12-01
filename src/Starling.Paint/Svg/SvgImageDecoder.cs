@@ -23,7 +23,7 @@ namespace Starling.Paint.Svg;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Rasterization runs on ImageSharp.Drawing 3 (already the engine's paint
+/// Rasterization runs on ImageSharp.Drawing (already the engine's paint
 /// backend), keeping this firmly inside the managed-first interop policy: no
 /// native code, no new dependency. It lives in <c>Starling.Paint</c> — the only
 /// engine project that references ImageSharp.Drawing — rather than in the native

@@ -7,8 +7,8 @@ namespace Starling.Bindings;
 /// <summary>
 /// Turns the scroll store's drained pending-event facts into real DOM
 /// <c>scroll</c> events and dispatches them on their targets — the scroll
-/// counterpart of <c>AnimationEventDispatcher</c> (browser-plan/scroll-model.md,
-/// "Input and events"). The embedder drains the store once per frame, before
+/// counterpart of <c>AnimationEventDispatcher</c>.
+/// The embedder drains the store once per frame, before
 /// the <c>requestAnimationFrame</c> callbacks run (the HTML event loop's
 /// "run the scroll steps"), and hands the drained facts here — never from the
 /// wheel handler and never inside a paint. JS listeners run too: the bindings

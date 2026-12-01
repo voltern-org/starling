@@ -9,5 +9,5 @@ public static class PlaceholderNote
 {
     public const string Message =
         "Starling.Css: tokenizer, parser, selectors, cascade, animations, and transitions ready. " +
-        "Some specs still parse only. See browser-plan/06_CSS.md.";
+        "Some specs still parse only. See docs/roadmap.md.";
 }

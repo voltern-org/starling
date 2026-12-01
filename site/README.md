@@ -2,6 +2,13 @@
 
 The static site for starlingbrowser.com. Plain HTML, CSS, and one small script. There is no build step.
 
+## Website copy
+
+Describe Starling and its uses. Do not add readiness labels, roadmap details,
+versions, dates, or test percentages. Do not make unsupported claims about
+speed, customers, or production use. Use plain, short sentences without
+"we". Reserve monospace for code and identifiers.
+
 ## Preview
 
 ```bash
@@ -15,10 +22,14 @@ The hero image is this page drawn by Starling. Each render nests the previous on
 
 ```bash
 for i in 1 2 3 4; do
-  dotnet src/Starling.Headless/bin/Release/net11.0/starling.dll \
+  STARLING_PAINT_BACKEND=imagesharp dotnet run --project src/Starling.Headless -- \
     render http://localhost:8090/ -o site/img/render.png --viewport 1280x900
 done
 ```
+
+Keep the preview server running in another terminal. Use the SDK pinned in
+[global.json](../global.json). This uses CPU paint and a Debug build, so it
+does not need a Release license key or a prebuilt binary.
 
 Keep font stacks written out in `css/styles.css`. Starling does not resolve `var()` inside `font-family` yet.
 

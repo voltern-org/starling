@@ -1,54 +1,24 @@
-# Starling.SpecGen — CSS spec catalog & coverage reporter
+# CSS spec catalog
 
-A small .NET CLI that ingests upstream spec definitions and reports our
-coverage against them.
+Reads `testdata/webref/css/*.json` and prints a Markdown table of upstream
+CSS specs, with counts of properties, at-rules, selectors, and value types.
 
-> **Conformance tests are hand-written, not generated.** The old
-> `generate-stubs` command (one `[PendingFact]` per webref definition) was
-> removed — it produced ~1185 empty stubs that implied coverage we didn't
-> have. Tests now live wherever they naturally belong (`tests/*.Tests/`),
-> are hand-written, and carry `[Spec]` + `[SpecFact]`/`[PendingFact]`
-> traits. This tool's job is only to tell you **what the spec defines**
-> (the catalog) so you know what's still missing.
-
-## Implemented today
-
-- **`catalog`** — reads `testdata/webref/css/*.json` and emits a flat
-  per-spec summary (counts of properties, at-rules, selectors, value
-  types). Output is committed to `tasks/SPEC_CATALOG.md`. This is the
-  upstream "what exists" map you diff against your `[Spec]`-tagged tests to
-  find gaps.
+Run from the repo root:
 
 ```bash
-dotnet run --project tools/Starling.SpecGen -- catalog \
-  > tasks/SPEC_CATALOG.md
+dotnet run --project tools/Starling.SpecGen -- catalog
 ```
 
-Current snapshot:
+To save a local report, redirect the output to a path of your choice:
 
-- **123 CSS specs** (`testdata/webref/css/*.json`)
-- **41 IDL files** (`testdata/webref/idl/*.idl` — CSSOM, CSSOM View, Web
-  Animations, Font Loading, etc.)
-- **1075 properties, 59 at-rules, 169 selectors, 710 value types** in
-  webref's parsed catalog.
+```bash
+dotnet run --project tools/Starling.SpecGen -- catalog > /tmp/starling-css-catalog.md
+```
 
-## Planned (not implemented yet — tracked by `wp:spec-tooling-bootstrap`)
+This is a list of spec definitions, not an engine coverage report. Test
+coverage is recorded by [Spec attributes and assertions](../../tests/Starling.Spec.Common/README.md).
+The `report` command is not implemented. Web Platform Tests use a
+[separate runner](../../tests/Starling.Wpt.Tests/README.md).
 
-- **`fetch`** — refresh `testdata/webref/` from upstream `w3c/webref` at a
-  pinned commit. Today this is a manual `git sparse-checkout` + `cp`
-  documented in `testdata/webref/README.md`.
-- **`report`** — diff the catalog against test-assembly trait data
-  (`[Spec]`, `[SpecFact]`, `[PendingFact]`) and rebuild
-  `tasks/SPEC_COVERAGE.md` automatically, with per-spec percentages.
-- **WPT integration** — pull a curated subset of `web-platform-tests` into
-  `testdata/wpt/css/`, normalise the manifests into the catalog, run them
-  through a thin xUnit harness so each WPT case is one xUnit test.
-
-## Upstream sources
-
-| Source | Purpose | License | Pinned at |
-|---|---|---|---|
-| `w3c/webref` (`ed/css/*.json`, `ed/idl/*.idl`) | property/at-rule/selector catalog, IDL | MIT | see `testdata/webref/README.md` |
-| `mdn/data` (`css/*.json`) | curated property summaries — *not yet ingested* | CC0 | — |
-| `web-platform-tests/wpt` (`css/*`) | executable conformance tests — *not yet ingested* | BSD-3 / W3C-test | — |
-
+The input is a pinned MIT-licensed subset of `w3c/webref`. See the
+[snapshot notes](../../testdata/webref/README.md) for its source and refresh steps.

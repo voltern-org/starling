@@ -12,7 +12,7 @@ using Starling.Net;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// B7 — the end-to-end google.com smoke test. Demonstrates that the M3 → M7
+/// The end-to-end google.com smoke test. Checks that the
 /// engine stack (URL → HTTP → HTML parse → style → layout → paint → PNG)
 /// lights up against a "shaped-like-google" home page and search-results
 /// page served from a local <see cref="HttpListener"/>.
@@ -30,16 +30,6 @@ namespace Starling.Engine.Tests;
 /// <c>FetchBinding</c>; <c>EngineJsExecutionTests</c> covers the
 /// engine-level fetch→DOM-mutation→DisplayText round trip.
 /// </para>
-///
-/// <para>Known follow-ups:</para>
-/// <list type="bullet">
-///   <item><c>setTimeout</c> / <c>setInterval</c> are not installed in the
-///   engine's JS environment (no host event loop to advance). Pages that
-///   bootstrap via a 0ms timer will hang silently rather than render.</item>
-///   <item>Pre-existing failures (<c>Snapshot_nginx_org_renders_match_golden</c>,
-///   <c>Underlined_link_emits_text_and_underline_fill</c>) are not regressions
-///   for this task — see the handoff doc.</item>
-/// </list>
 /// </summary>
 [TestClass]
 public sealed class GoogleSearchTests

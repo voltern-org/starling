@@ -27,8 +27,8 @@ public readonly record struct ScrollState(
 }
 
 /// <summary>
-/// The one shared scroll store for a document (see
-/// browser-plan/scroll-model.md). Keyed by <see cref="Element"/> because boxes
+/// The one shared scroll store for a document.
+/// Keyed by <see cref="Element"/> because boxes
 /// are rebuilt on every relayout while elements are stable — the same pattern
 /// the script-animation store uses. Holds, per scroll container: the clamped
 /// offset, the scrollport (padding box) and scrollable overflow from the last
@@ -126,7 +126,7 @@ public sealed class ScrollStateStore
     /// The paint-time sticky shift for <paramref name="element"/> at the
     /// current scroll offsets — pure arithmetic over the recorded
     /// <see cref="StickyConstraints"/> and the bound scroller's offset, no
-    /// layout (browser-plan/scroll-model.md). (0,0) for non-sticky elements.
+    /// layout. (0,0) for non-sticky elements.
     /// Shaped like <see cref="GetOffset"/> so paint/hit-test/rect paths can
     /// pre-bind it once. Runs per sticky box per scroll tick: two dictionary
     /// reads plus branches, nothing allocated.
@@ -558,8 +558,8 @@ public sealed class ScrollStateStore
 
     /// <summary>The scroll-model invariant, loud: nothing may write a scroll
     /// offset while layout is running — the offset is not a layout input, and
-    /// a write mid-pass means some layout code is reading it back in (see the
-    /// Risks section of browser-plan/scroll-model.md). Compiled out of release
+    /// a write mid-pass means some layout code is reading it back in.
+    /// Compiled out of release
     /// builds.</summary>
     [Conditional("DEBUG")]
     private void AssertNotInLayoutPass()
@@ -567,7 +567,7 @@ public sealed class ScrollStateStore
         if (_layoutPassDepth > 0)
         {
             throw new InvalidOperationException(
-                "ScrollStateStore offset write during a layout pass. Scroll offsets are paint/hit-test state; layout must never read or write them (browser-plan/scroll-model.md).");
+                "ScrollStateStore offset write during a layout pass. Scroll offsets are paint/hit-test state. Layout must never read or write them.");
         }
     }
 }

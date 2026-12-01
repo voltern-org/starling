@@ -9,7 +9,7 @@ namespace Starling.Paint;
 /// stylesheets have landed and their <c>url()</c> sources are fetched and
 /// loaded.
 /// <para>
-/// The engine paints through ImageSharp.Drawing 3, which owns its own
+/// The engine paints through ImageSharp.Drawing, which owns its own
 /// font collection. <see cref="ImageSharpFontLookup.LoadCollection(FontFaceRegistry?)"/>
 /// snapshots this registry at backend construction time, so any face
 /// registered before <c>Painter.RenderDocument</c> participates in

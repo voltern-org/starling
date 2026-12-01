@@ -21,9 +21,7 @@ namespace Starling.Paint;
 
 /// <summary>
 /// Paint façade for the full pipeline: parse → style → layout → display list →
-/// raster. ImageSharp.Drawing 3.0 is the sole paint backend after the
-/// Skia/Graphite native shim was removed; the engine is once again pure
-/// managed end-to-end.
+/// raster. CPU paint uses managed ImageSharp.Drawing.
 /// </summary>
 public sealed class Painter
 {
@@ -61,7 +59,7 @@ public sealed class Painter
 
     /// <summary>
     /// Run the full pipeline: build a box tree, lay it out, build a paint
-    /// display list, and rasterize it with ImageSharp.Drawing 3. The caller
+    /// display list, and rasterize it with ImageSharp.Drawing. The caller
     /// supplies a parsed <see cref="Document"/> and the viewport size in CSS
     /// px. Pass an <paramref name="images"/> resolver to render
     /// <c>&lt;img&gt;</c> elements; without one, every <c>&lt;img&gt;</c>
@@ -118,8 +116,7 @@ public sealed class Painter
 
         using (StarlingTelemetry.Span("paint", $"raster:{PaintBackendSelector.Selected.ToString().ToLowerInvariant()}"))
         {
-            // DisplayList is the renderer-neutral seam. ImageSharp.Drawing 3
-            // is the only backend after the Skia shim removal. When a clip
+            // DisplayList is the renderer-neutral seam. When a clip
             // viewport is supplied the bitmap is sized to it (and translated by
             // its offset); otherwise the full layout viewport is rendered.
             try

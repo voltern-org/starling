@@ -1051,7 +1051,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
     /// polygon( [fill-rule,]? vertex# ) — CSS Shapes 1 §4.4.
     /// Vertices are resolved as percentages / lengths against the reference box.
     /// ImageSharp's <see cref="Polygon"/> uses nonzero fill by default; for evenodd
-    /// we fall back to the same path (a known limitation — ImageSharp Drawing 3
+    /// we fall back to the same path (a known limitation — ImageSharp.Drawing
     /// does not expose per-fill-rule IPath construction; the fill rule is only
     /// observable for self-intersecting polygons).
     /// </summary>

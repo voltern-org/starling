@@ -5,9 +5,8 @@ namespace Starling.Layout.Scroll;
 
 /// <summary>
 /// Layout-time record for one <c>position: sticky</c> element — everything the
-/// scroll-time shift arithmetic needs, so no layout runs on a scroll tick
-/// (browser-plan/scroll-model.md, "Sticky: constraints at layout, offset at
-/// scroll"). All geometry is in the binding scroller's <em>padding-box space,
+/// scroll-time shift arithmetic needs, so no layout runs on a scroll tick.
+/// All geometry is in the binding scroller's <em>padding-box space,
 /// unscrolled</em>: the scrollport's origin is the scroller's padding-box
 /// corner, so the element's position in scrollport space at any instant is
 /// <c>Natural - scrollOffset</c>. For the root scroller that space is the

@@ -162,7 +162,7 @@ public static class WindowBinding
                 writable: true, enumerable: true, configurable: true));
         // CSSOM View §4 window.scrollX / scrollY: the viewport's scroll
         // offset, read live from the scroll store's root entry through the
-        // layout host (browser-plan/scroll-model.md). No host → 0, matching
+        // layout host. No host → 0, matching
         // a never-scrolled document. pageXOffset/pageYOffset are the spec'd
         // aliases. Readonly attributes per WebIDL: getter only.
         EventTargetBinding.DefineAccessor(realm, global, "scrollX",

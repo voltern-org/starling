@@ -6,5 +6,5 @@ namespace Starling.Js;
 /// </summary>
 public static class PlaceholderNote
 {
-    public const string Message = "Starling.Js is implemented. See browser-plan/09_JS_ENGINE.md.";
+    public const string Message = "Starling.Js is implemented. See docs/roadmap.md.";
 }

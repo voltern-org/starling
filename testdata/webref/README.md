@@ -6,11 +6,12 @@ Snapshot commit: `589264b15ca2172f2592c5578a857b4d0e2840c1`
 Fetched: 2026-05-19
 
 This directory contains a curated subset of the [W3C webref](https://github.com/w3c/webref)
-machine-readable specification data, used by `tools/Starling.SpecGen` to:
+machine-readable specification data, used by:
 
-1. Build the canonical CSS spec catalog (`tasks/SPEC_COVERAGE.md`).
-2. Generate stub `[PendingFact]` tests for each property / at-rule / value
-   defined by every in-scope spec.
+1. `tools/Starling.SpecGen` to print a CSS definition catalog.
+2. `tools/Starling.IdlGen` to generate DOM binding code and its surface manifest.
+
+Conformance tests record coverage through Spec attributes and assertions.
 
 ## Layout
 

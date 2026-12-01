@@ -4,9 +4,8 @@ using Starling.Css.Tokenizer;
 
 namespace Starling.Bench;
 
-// Pairs with the M1 exit (`css/css-syntax/` ≥ 80%, selectors ≥ 50%). The
-// tokenizer + parser are the cost on every page load and on every dynamic
-// `<style>` insertion; separating the two stages keeps regressions localized.
+// Tokenizing and parsing run on every page load and dynamic `<style>` insertion.
+// Separating the two stages keeps regressions localized.
 [MemoryDiagnoser]
 public class CssBench
 {

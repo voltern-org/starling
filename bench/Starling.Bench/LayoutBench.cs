@@ -7,9 +7,8 @@ using Starling.Layout;
 
 namespace Starling.Bench;
 
-// Layout cost on a real-world page (the offline nginx.org snapshot — the same
-// fixture the M2 golden gate uses). Box-tree construction + block + inline
-// formatting; M1-08 scope. Style is precomputed in Setup so this bench
+// Layout cost on the offline nginx.org snapshot: box-tree construction,
+// block formatting, and inline formatting. Style is precomputed in Setup so this bench
 // isolates the layout pass.
 [MemoryDiagnoser]
 public class LayoutBench

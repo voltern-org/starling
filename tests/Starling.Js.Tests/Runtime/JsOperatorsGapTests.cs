@@ -6,8 +6,7 @@ using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
-/// End-to-end coverage for the operator bundle gaps documented in
-/// <c>tasks/M3/google-com-handoff.md</c>:
+/// End-to-end operator coverage:
 /// <list type="bullet">
 ///   <item><b>gap:instanceof</b> — §13.10.2 with <c>@@hasInstance</c>
 ///         hook + OrdinaryHasInstance fallback (incl. bound-function

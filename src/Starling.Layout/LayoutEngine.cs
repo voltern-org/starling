@@ -57,7 +57,7 @@ public sealed class LayoutEngine
     public bool VerifyLayout { get; init; } = LayoutVerifier.Enabled;
 
     /// <summary>
-    /// Optional per-document scroll store (browser-plan/scroll-model.md WP1).
+    /// Optional per-document scroll store.
     /// When set, every <c>LayoutDocument</c> call runs under the store's
     /// layout gate (offset writes mid-pass throw in DEBUG), measures each
     /// scroll container's scrollport + scrollable overflow after the position

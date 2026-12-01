@@ -3,7 +3,7 @@ using SixLabors.ImageSharp;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// End-to-end coverage for the M5 animation frame loop: lay a page out once
+/// End-to-end coverage for the animation frame loop: lay a page out once
 /// and ask the engine to repaint at multiple timestamps. The compositor
 /// inside <see cref="StarlingEngine.RenderFrame"/> seeds and ticks the
 /// AnimationEngine + TransitionEngine, so the pixels we get back at

@@ -10,7 +10,7 @@ using Starling.Telemetry;
 namespace Starling.Headless;
 
 /// <summary>
-/// Agent-friendly CLI per browser-plan/02_PROJECT_SETUP.md §Headless CLI shape.
+/// CLI for static rendering and engine inspection.
 ///
 /// Static rendering and tokenizer inspection are implemented; <c>parse</c>,
 /// <c>style</c>, <c>layout</c>, and <c>js</c> still print a "not yet" message
@@ -523,7 +523,7 @@ internal static class Program
     private static int StubSubcommand(string name)
     {
         Console.Error.WriteLine(
-            $"`starling {name}` is not yet implemented. See browser-plan/13_MILESTONES.md.");
+            $"`starling {name}` is not yet implemented. See docs/roadmap.md.");
         return 2;
     }
 
@@ -547,11 +547,11 @@ internal static class Program
             "\n" +
             "usage:\n" +
             "  starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout]\n" +
-            "  starling tokenize <file>      (M1; partial — Data/tag/RCDATA/RAWTEXT/PLAINTEXT)\n" +
-            "  starling parse    <file>      (M1)\n" +
-            "  starling style    <file>      (M1)\n" +
-            "  starling layout   <file>      (M1)\n" +
-            "  starling js       <file>      (M3)\n");
+            "  starling tokenize <file>\n" +
+            "  starling parse    <file>      (not implemented)\n" +
+            "  starling style    <file>      (not implemented)\n" +
+            "  starling layout   <file>      (not implemented)\n" +
+            "  starling js       <file>      (not implemented)\n");
     }
 
     private static bool TryParseViewport(string s, out Size size)

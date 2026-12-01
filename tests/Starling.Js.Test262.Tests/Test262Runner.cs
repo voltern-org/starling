@@ -70,14 +70,14 @@ public sealed class Test262Runner
         // run and counted as failures.
         "source-phase-imports", "source-phase-import",
         "import-defer", "tail-call-optimization",
-        // Worker-only shared memory (browser-plan: M8+, out of v1 scope):
+        // Worker-only shared memory is outside this runner's scope:
         "Atomics", "SharedArrayBuffer",
         // ES2025+ library proposals:
         "set-methods", "Float16Array", "uint8array-base64",
         "regexp-duplicate-named-groups", "promise-try", "regexp-escape",
         "regexp-modifiers",
         "Array.fromAsync", "json-parse-with-source", "iterator-sequencing",
-        // ECMA-402 (Intl) — out of scope per 09_JS_ENGINE.md:
+        // ECMA-402 (Intl) is outside this runner's scope:
         "Intl.DurationFormat", "Intl-enumeration", "Intl.Locale-info",
     };
 
@@ -127,7 +127,7 @@ public sealed class Test262Runner
 
         // Skip tests that require a feature outside our targeted spec level
         // (ES2024 / ES15). These are post-ES2024 proposals or explicitly
-        // out-of-scope subsystems (see browser-plan/09_JS_ENGINE.md "Out") — an
+        // out-of-scope subsystems — an
         // ES2024 engine is not expected to pass them, so counting them would
         // understate conformance against the targeted surface.
         foreach (var f in meta.Features)

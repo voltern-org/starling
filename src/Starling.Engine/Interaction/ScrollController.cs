@@ -8,8 +8,8 @@ using LayoutBox = Starling.Layout.Box.Box;
 namespace Starling.Engine;
 
 /// <summary>
-/// Shared wheel-scroll routing for every shell (browser-plan/scroll-model.md,
-/// "Input and events"). Takes the hit-tested box under the pointer and a wheel
+/// Shared wheel-scroll routing for every host.
+/// Takes the hit-tested box under the pointer and a wheel
 /// delta, walks up the box tree for the deepest scroll container with room to
 /// move — latched per axis, so a diagonal delta can scroll one container
 /// vertically and an ancestor horizontally — writes the offsets into the

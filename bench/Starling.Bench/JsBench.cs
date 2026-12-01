@@ -6,12 +6,9 @@ using Starling.Js.Runtime;
 
 namespace Starling.Bench;
 
-// Backstops the M3 exit ("Hand-picked microbenchmarks within 10x of V8 on
-// simple loops") and the §C.5 "0 allocations per bytecode dispatch" budget.
 // The four stages (lex / parse / compile / run) are split so a regression
-// shows up in the affected one. Scripts stay inside the implemented surface:
-// no Math, no built-in array methods — only language features known to be
-// shipped (functions, closures, arithmetic, control flow, plain objects).
+// shows up in the affected one. Scripts use functions, closures, arithmetic,
+// control flow, and plain objects rather than built-in library methods.
 [MemoryDiagnoser]
 public class JsBench
 {

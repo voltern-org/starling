@@ -11,8 +11,8 @@ namespace Starling.SpecGen;
 ///             This is the upstream "what the spec defines" map; conformance
 ///             tests themselves live under tests/*.Tests/ and
 ///             tagged with [Spec]/[SpecFact]/[PendingFact].
-///   report    Not implemented yet. Will rebuild tasks/SPEC_COVERAGE.md from the catalog
-///             plus discovered test traits. Not implemented yet.
+///   report    Not implemented yet. See tests/Starling.Spec.Common/README.md
+///             for spec test instructions.
 ///
 /// Run from the repo root:
 ///   dotnet run --project tools/Starling.SpecGen -- catalog
@@ -80,7 +80,7 @@ public static class Program
     private static int RunReport()
     {
         Console.Error.WriteLine("report: not implemented yet.");
-        Console.Error.WriteLine("Update tasks/SPEC_COVERAGE.md by hand until then.");
+        Console.Error.WriteLine("See tests/Starling.Spec.Common/README.md for spec test instructions.");
         return 0;
     }
 

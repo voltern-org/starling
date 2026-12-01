@@ -3,15 +3,15 @@ using SixLabors.ImageSharp;
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// Live-network acceptance for the M2 exit demo:
+/// Live-network rendering check:
 /// <c>starling render https://example.com -o out.png</c>. Skipped by
 /// default; the dedicated <c>network-tests</c> CI job exports
 /// <c>STARLING_ALLOW_NETWORK=1</c> to opt in.
 ///
 /// The test renders <c>https://example.com</c> through the full engine
 /// (DNS, TLS 1.3, HTTP/1.1, parse, layout, paint, PNG encode) and
-/// compares the result to a checked-in golden via SSIM. The threshold
-/// (0.99) tracks the M2 milestone spec; if a future platform's font
+/// compares the result to a checked-in golden with a similarity score
+/// threshold of 0.99. If a future platform's font
 /// rasterisation pushes the score below it, narrow the golden by
 /// platform rather than relaxing the bar — the assertion is the point.
 /// </summary>

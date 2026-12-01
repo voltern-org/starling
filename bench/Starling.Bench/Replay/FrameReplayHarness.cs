@@ -20,7 +20,7 @@ public sealed record ReplayOptions
     public bool Incremental { get; init; } = true;
     public bool RunRaster { get; init; } = true;
     // Device pixel scale handed to the backend each frame. 1.0 = logical pixels;
-    // 2.0 is the Retina scale the GUI runs at, which quadruples the raster
+    // 2.0 doubles each dimension, which quadruples the raster
     // surface (and its GPU readback) — a real per-frame cost worth measuring.
     public float Scale { get; init; } = 1.0f;
 

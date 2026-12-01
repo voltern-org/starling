@@ -20,14 +20,18 @@ harnesses. The repo-level config is `.mcp.json`:
 Use that file when a harness can read repo MCP config. For harnesses that need
 manual setup, register an HTTP MCP server named `starling` with the same URL.
 
-## Starting It
+## Start the telemetry server
 
 The headless host starts its MCP server only when `STARLING_HEADLESS_MCP_URL`
-is set:
+is set. Run from the repo root:
 
 ```bash
-STARLING_HEADLESS_MCP_URL=http://127.0.0.1:3078/mcp
+STARLING_HEADLESS_MCP_URL=http://127.0.0.1:3078/mcp \
+  dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
+
+After rendering, the process keeps serving telemetry until Ctrl+C. This endpoint
+does not load or control live pages through MCP yet.
 
 The telemetry daemon defaults to:
 
@@ -48,8 +52,8 @@ The server exposes standard MCP discovery:
   is loaded.
 
 Telemetry tools and resources are shared by the headless host and the telemetry
-daemon. The browser-control tools have no host until they move into the
-headless host (phase 3 in `browser-plan/13_MILESTONES.md`).
+daemon. [PageSession](page-session.md) is available for embedding, but the
+browser-control tools have no host yet. See the [roadmap](roadmap.md) for planned integration.
 
 ## Transport
 

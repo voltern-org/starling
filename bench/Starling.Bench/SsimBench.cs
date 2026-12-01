@@ -3,10 +3,8 @@ using Starling.Common.Image;
 
 namespace Starling.Bench;
 
-// SSIM is the gate behind the M2 "rendered PNG matches expected within
-// SSIM 0.99" exit and the snapshot/live golden tests. The pure-managed
-// implementation in `Starling.Common.Image.Ssim` is on every CI run that
-// compares images, so its cost on a viewport-sized buffer matters.
+// The golden tests use the similarity score from `Starling.Common.Image.Ssim`.
+// Measure its cost on a viewport-sized buffer.
 [MemoryDiagnoser]
 public class SsimBench
 {

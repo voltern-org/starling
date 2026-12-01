@@ -6,8 +6,8 @@ using LayoutSize = Starling.Layout.Size;
 namespace Starling.Paint.Tests;
 
 /// <summary>
-/// End-to-end pixel probes for the x.com inline-style dark theme (Tier 2
-/// item 6, tasks/SITE_STYLING_PLAN.md). The snippet mirrors the markup of
+/// End-to-end pixel probes for the x.com inline-style dark theme.
+/// The snippet mirrors the markup of
 /// <c>testdata/sites/xcom-nasa/index.html</c>: a black page background on
 /// <c>&lt;body&gt;</c>, a pill button whose radius/width/style come from
 /// atomic classes while every color arrives via inline longhands, the 2px

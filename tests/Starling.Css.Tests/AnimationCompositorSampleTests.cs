@@ -9,7 +9,7 @@ namespace Starling.Css.Tests;
 
 /// <summary>
 /// <see cref="Starling.Css.Animations.AnimationCompositor.Sample"/> — the
-/// sampling-only compose the live GUI uses on pure animation ticks. It must
+/// sampling-only compose for pure animation ticks. It must
 /// produce the same animated values as the full <c>Compose</c> over the same
 /// base, and it must NOT poison the transition snapshots when the base carries
 /// baked mid-tween values (the box's last-relayout style).

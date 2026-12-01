@@ -1,6 +1,6 @@
 # Page sessions
 
-`Starling.Engine.PageSession` owns one live page without a window. Use it from a .NET app or a host that will expose commands. It handles navigation, input, page queries, logs and CPU frames. MCP and CLI integration is phase 3 work.
+`Starling.Engine.PageSession` owns one live page without a window. Use it from a .NET app or a host that will expose commands. It handles navigation, input, page queries, logs and CPU frames. MCP and CLI integration is planned in the [roadmap](roadmap.md).
 
 ## Load, inspect and draw a page
 
@@ -69,4 +69,4 @@ This is not a sandbox for hostile content. The embedding host must set its own c
 dotnet test tests/Starling.Engine.Tests --filter FullyQualifiedName~PageSessionTests
 ```
 
-These tests use disposable files and loopback HTTP fixtures. For demo-site checks, start the AppHost and use its `sites` resource at `http://localhost:8088/`. Do not substitute on-disk demo files. The Todo page can exercise text edits and captures. The Animations page can exercise frame advances and pause/resume clicks. Todo submission remains outside the input support above.
+These tests use disposable files and loopback HTTP fixtures. For demo-site checks, use the [Aspire HTTP harness](development.md#run-a-demo-through-http). The Todo page can exercise text edits and captures. The Animations page can exercise frame advances and pause/resume clicks. Todo submission remains outside the input support above.

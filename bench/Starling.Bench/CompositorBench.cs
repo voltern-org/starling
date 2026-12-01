@@ -10,8 +10,7 @@ using Starling.Paint.Compositor;
 
 namespace Starling.Bench;
 
-// Compositor cost — the layer-tree paint path the live GUI uses
-// (PageRendererHost.RenderViaLayerTree → Compositor.Render), split by cache
+// Compositor cost — the layer-tree paint path, split by cache
 // state. The fixture is a grid of promoted cards, each its own layer with a
 // persistent picture cache.
 //

@@ -1,6 +1,6 @@
 ---
 name: writing-style
-description: "Writing-style rules for any prose authored in this project — READMEs, design docs in browser-plan/, commit bodies, PR descriptions, status updates. USE WHEN about to write or edit prose (Markdown text, doc comments meant for humans, commit messages, PR bodies), or when reviewing prose for tone. Enforces: fifth-grade reading level (short sentences, common words), no semicolons unless truly required, no unclear abbreviations (spell out PSL, ALPN, HSTS, TDZ, SSIM, GA/gtag, VM, GC on first use), no verbose restating, no pointing out the obvious. Project-specific naming: never use the phrase 'hand-written' — name the Starling resource explicitly ('Starling JS engine', 'Starling DOM', 'Starling networking'). DO NOT USE FOR: code logic, identifier naming, or test assertions — only human-facing prose."
+description: "Applies Starling's plain-language rules when writing or reviewing documentation, human-facing comments, commit messages, PR descriptions and status updates. Not for code logic, identifiers or test assertions."
 ---
 
 # Writing style
@@ -36,8 +36,8 @@ Apply these rules to every paragraph of prose authored in this project.
      no information.
 6. **Never use the phrase "hand-written"** — code comments, READMEs,
    commit messages, anywhere. Name the Starling resource explicitly:
-   "the Starling JS engine", "Starling DOM", "Starling networking from
-   `System.Net.Sockets` up". Reads as marketing and obscures what we
+   "the Starling JS engine", "Starling DOM", "Starling networking".
+   The phrase reads as marketing and obscures what we
    actually mean.
 
 ## Workflow when invoked
@@ -59,13 +59,3 @@ Apply these rules to every paragraph of prose authored in this project.
 The user may add, remove, or change any rule. Treat this file as the
 source of truth — when memory or older guidance disagrees, follow what's
 here. To change a rule, edit this file directly.
-
-## Background
-
-Codified after the user flagged the same prose for three issues in one
-session:
-
-1. The phrase "hand-written" (caught twice).
-2. Filler lead-ins like "These tests are author-written".
-3. Verbose, semicolon-heavy prose with unclear abbreviations across nine
-   new READMEs.

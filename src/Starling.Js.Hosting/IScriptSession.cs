@@ -182,7 +182,7 @@ public interface IScriptSession : IDisposable
 
     /// <summary>HTML event loop "run the scroll steps": dispatch this frame's
     /// coalesced <c>scroll</c> events, drained from the engine session's scroll
-    /// store (browser-plan/scroll-model.md WP4). The engine's frame pump calls
+    /// store. The engine's frame pump calls
     /// this once per frame, before the rAF callbacks of the same frame fire.
     /// <paramref name="scrolledElements"/> are the element scrollers whose
     /// offset moved since the last drain (each fires a non-bubbling

@@ -3,14 +3,15 @@
 This project accepts human and AI-assisted contributions. The contributor is
 responsible for the change either way.
 
+Use [development instructions](docs/development.md) to build and test. Submit changes through a pull request with the behavior changed and the checks run. [AGENTS.md](AGENTS.md) holds coding and verification rules.
+
 ## Contributor License Agreement
 
 Contributions require a signed Contributor License Agreement. See [`CLA.md`](CLA.md).
 
-CLA Assistant checks pull requests and asks contributors to sign when needed.
+The [CLA workflow](.github/workflows/cla.yml) checks pull requests and asks contributors to sign when needed. It uses the agreements and signature record in [starling-cla](https://github.com/voltern-org/starling-cla).
 
-Direct commits to `main` should only be made by people who already have a CLA on
-file. Bots should be listed in the CLA Assistant allowlist.
+Contributors need a CLA on file before their work lands. Bots should be listed in the CLA Assistant allowlist.
 
 ## AI-Assisted Work
 
@@ -23,7 +24,7 @@ By submitting AI-assisted code, you certify that:
 - you reviewed the output for license, security, and correctness issues
 - you are responsible for the contribution under the CLA
 - generated ports, translated code, parser tables, large generated files, and
-  copied algorithms are disclosed in the PR or handoff log
+  copied algorithms are disclosed in the PR
 
 Small autocomplete-style suggestions do not need a disclosure.
 
