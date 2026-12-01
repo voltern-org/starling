@@ -70,6 +70,7 @@ public sealed class BackdropFilterLayerTests
     [TestMethod]
     public void Backdrop_blur_mixes_the_pixels_composited_under_the_element()
     {
+        GpuTests.SkipUnlessEnabled();
         if (GpuLayerCompositor.Shared is null)
         {
             Assert.Inconclusive("No GPU adapter available.");

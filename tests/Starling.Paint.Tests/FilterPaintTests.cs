@@ -355,6 +355,7 @@ public sealed class FilterPaintTests
     [Spec("css-filter-effects-1", "https://www.w3.org/TR/filter-effects-1/#FilterProperty", section: "10.1")]
     public void Promoted_filtered_layer_matches_the_flat_path()
     {
+        GpuTests.SkipUnlessEnabled();
         if (GpuLayerCompositor.Shared is null)
         {
             Assert.Inconclusive("No GPU adapter available.");

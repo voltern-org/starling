@@ -81,6 +81,7 @@ public sealed class LayerPromotionTests
     [TestMethod]
     public void Animated_transform_promoted_by_predicate_matches_the_flat_render()
     {
+        GpuTests.SkipUnlessEnabled();
         if (GpuLayerCompositor.Shared is null)
         {
             Assert.Inconclusive("No GPU adapter available.");

@@ -23,6 +23,7 @@ public sealed class BackdropFilterGpuRepeatTests
     [TestMethod]
     public void Backdrop_frame_renders_three_times_without_a_device_fault()
     {
+        GpuTests.SkipUnlessEnabled();
         if (GpuLayerCompositor.Shared is null)
         {
             Assert.Inconclusive("No WebGPU device available.");

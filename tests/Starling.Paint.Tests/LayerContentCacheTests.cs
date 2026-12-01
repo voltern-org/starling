@@ -20,6 +20,7 @@ public sealed class LayerContentCacheTests
     [TestInitialize]
     public void RequireGpu()
     {
+        GpuTests.SkipUnlessEnabled();
         if (GpuLayerCompositor.Shared is null)
         {
             Assert.Inconclusive("No GPU adapter available.");

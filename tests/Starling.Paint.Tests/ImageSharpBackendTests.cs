@@ -165,6 +165,7 @@ public sealed class ImageSharpBackendTests
     [TestMethod]
     public void Gpu_texture_render_uses_external_context()
     {
+        GpuTests.SkipUnlessEnabled();
         var engine = GpuBlendEngine.CreateOffscreen();
         if (engine is null)
         {
@@ -198,6 +199,7 @@ public sealed class ImageSharpBackendTests
     [TestMethod]
     public void Disposing_gpu_engine_removes_imagesharp_external_device_state()
     {
+        GpuTests.SkipUnlessEnabled();
         var engine = GpuBlendEngine.CreateOffscreen();
         if (engine is null)
         {

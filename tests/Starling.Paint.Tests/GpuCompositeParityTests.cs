@@ -31,6 +31,7 @@ public sealed class GpuCompositeParityTests
     [TestMethod]
     public void Gpu_blend_is_deterministic_under_cache_churn()
     {
+        GpuTests.SkipUnlessEnabled();
         if (GpuLayerCompositor.Shared is null)
         {
             Assert.Inconclusive("No GPU adapter available.");
@@ -76,6 +77,7 @@ public sealed class GpuCompositeParityTests
     [TestMethod]
     public void Gpu_texture_readback_blends_surface_overlays_on_top()
     {
+        GpuTests.SkipUnlessEnabled();
         if (GpuLayerCompositor.Shared is null)
         {
             Assert.Inconclusive("No GPU adapter available.");
@@ -102,6 +104,7 @@ public sealed class GpuCompositeParityTests
     [TestMethod]
     public void Gpu_blend_skips_fully_clipped_ops_without_losing_the_frame()
     {
+        GpuTests.SkipUnlessEnabled();
         if (GpuLayerCompositor.Shared is null)
         {
             Assert.Inconclusive("No GPU adapter available.");
