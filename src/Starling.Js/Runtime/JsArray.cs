@@ -104,6 +104,27 @@ public sealed class JsArray : JsObject
         }
     }
 
+    /// <summary>Create <paramref name="value"/> as the element at index
+    /// <c>length</c>: one element of an array literal, a spread, or an argument
+    /// list (§13.2.4.1 ArrayAccumulation). Unlike <see cref="Push"/> it appends
+    /// after trailing holes. Only valid on an array that the VM is still
+    /// building, which is extensible and has a writable length.</summary>
+    public void Append(JsValue value)
+    {
+        if (_length == (uint)_items.Count)
+        {
+            _items.Add(value);
+            _length++;
+            return;
+        }
+
+        SetIndexChecked(_length, value);
+    }
+
+    /// <summary>Leave the index at <c>length</c> empty: an elision in an array
+    /// literal. Same precondition as <see cref="Append"/>.</summary>
+    public void AppendHole() => _length++;
+
     /// <summary>Direct access to the element at <paramref name="index"/>. The
     /// getter falls back to the full [[Get]] (prototype chain included) when
     /// the array is not plainly dense.</summary>

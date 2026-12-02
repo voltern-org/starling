@@ -3186,10 +3186,21 @@ public sealed class JsVm
                             break;
                         }
 
-                        targetArr.Push(AbstractOperations.IteratorValue(this, step.Value));
+                        targetArr.Append(AbstractOperations.IteratorValue(this, step.Value));
                     }
                     break;
                 }
+            case Opcode.ArrayAppend:
+                {
+                    // Stack: [target, value] -> [target]
+                    var value = Pop(stack, ref sp);
+                    ((JsArray)stack[sp - 1].AsObject).Append(value);
+                    break;
+                }
+            case Opcode.ArrayAppendHole:
+                // Stack: [target] -> [target]
+                ((JsArray)stack[sp - 1].AsObject).AppendHole();
+                break;
             case Opcode.RestObject:
                 {
                     var excludedCount = ReadU16(code, ref ip);

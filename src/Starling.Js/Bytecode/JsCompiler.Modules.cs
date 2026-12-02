@@ -785,6 +785,7 @@ public sealed partial class JsCompiler
 
     private void EmitModuleFunctionValue(FunctionDeclaration fd)
     {
+        _b.SourcePosition = fd.Start;
         var sub = new JsCompiler(parent: this);
         sub._b.IsStrict = fd.Strict;
         sub.RunCaptureAnalysisForFunction(fd.Params, fd.Body.Body);

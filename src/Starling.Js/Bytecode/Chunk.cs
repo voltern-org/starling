@@ -226,6 +226,8 @@ public sealed class ChunkBuilder
     private readonly List<byte> _code = [];
     private readonly List<object?> _constants = [];
     private readonly Dictionary<string, int> _stringPool = new(StringComparer.Ordinal);
+    // Keyed by bit pattern, so +0 and -0 stay distinct and NaN matches itself.
+    private readonly Dictionary<long, int> _numberPool = [];
     private HashSet<int>? _capturedSlots;
     private List<(int Offset, int Line, int Col)>? _positions;
     public int LocalCount { get; private set; }
@@ -273,6 +275,9 @@ public sealed class ChunkBuilder
 
     public int Position => _code.Count;
 
+    /// <summary>Add <paramref name="value"/> to the constant pool and return
+    /// its index. Equal strings and equal numbers share one entry, so a large
+    /// table of literals costs only its distinct values.</summary>
     public int AddConstant(object? value)
     {
         if (value is string s && _stringPool.TryGetValue(s, out var idx))
@@ -280,15 +285,47 @@ public sealed class ChunkBuilder
             return idx;
         }
 
+        if (value is double d && _numberPool.TryGetValue(BitConverter.DoubleToInt64Bits(d), out idx))
+        {
+            return idx;
+        }
+
+        // Every operand that names a constant is 16 bits wide.
         var pos = _constants.Count;
+        if (pos > 0xFFFF)
+        {
+            throw TooLarge("more than 65536 constants");
+        }
+
         _constants.Add(value);
         if (value is string ss)
         {
             _stringPool[ss] = pos;
         }
+        else if (value is double number)
+        {
+            _numberPool[BitConverter.DoubleToInt64Bits(number)] = pos;
+        }
 
         return pos;
     }
+
+    /// <summary>The error for source that needs a wider operand than the
+    /// bytecode has. It is a <see cref="Parse.JsParseException"/> so that script
+    /// sees a SyntaxError; any other exception type would pass through the VM
+    /// where script cannot catch it.</summary>
+    internal static Parse.JsParseException TooLarge(string limit, Lex.JsPosition position)
+        => new("function is too large: " + limit, position);
+
+    /// <summary><see cref="TooLarge(string, Lex.JsPosition)"/> at
+    /// <see cref="SourcePosition"/>, for limits found while emitting.</summary>
+    internal Parse.JsParseException TooLarge(string limit) => TooLarge(limit, SourcePosition);
+
+    /// <summary>Start of the statement or expression that the compiler is
+    /// emitting. Unlike <see cref="RecordPosition"/>, which serves runtime
+    /// errors and is set only before throw-prone opcodes, this is always
+    /// current, so a limit error can name the source that crossed the limit.</summary>
+    internal Lex.JsPosition SourcePosition { get; set; }
 
     public int ReserveLocal()
     {
@@ -317,7 +354,7 @@ public sealed class ChunkBuilder
     {
         if (arg is < 0 or > 0xFFFF)
         {
-            throw new ArgumentOutOfRangeException(nameof(arg), arg, "operand exceeds u16 range");
+            throw TooLarge("a 16-bit operand cannot hold " + arg);
         }
 
         _code.Add((byte)op);
@@ -354,16 +391,14 @@ public sealed class ChunkBuilder
 
     /// <summary>Allocate a per-site cache id for a <see cref="Opcode.LoadRegExp"/>
     /// site so its compiled matcher is reused across re-evaluations. The id is
-    /// emitted as a u16 operand, so past 65535 regex-literal sites we throw an
-    /// explicit, located error rather than letting <see cref="EmitU16Raw"/> raise
-    /// a bare "operand exceeds u16 range" — consistent with the local-slot and
-    /// upvalue limits below.</summary>
+    /// emitted as a u16 operand, so more sites than that are reported with
+    /// <see cref="TooLarge(string)"/>, as the local-slot and upvalue limits
+    /// below are.</summary>
     public int AllocateRegexCache()
     {
         if (_regexCacheCount > 0xFFFF)
         {
-            throw new InvalidOperationException(
-                "regex-literal site count exceeds the u16 limit (65535); function has too many regex literals");
+            throw TooLarge("more than 65536 regular expression literals");
         }
 
         return _regexCacheCount++;
@@ -383,8 +418,7 @@ public sealed class ChunkBuilder
     {
         if (slot is < 0 or > 0xFFFF)
         {
-            throw new InvalidOperationException(
-                $"local slot {slot} exceeds the u16 limit (65535); function has too many locals");
+            throw TooLarge("more than 65536 local variables");
         }
 
         EmitU16(op, slot);
@@ -403,8 +437,7 @@ public sealed class ChunkBuilder
     {
         if (idx is < 0 or > 0xFFFF)
         {
-            throw new InvalidOperationException(
-                $"upvalue index {idx} exceeds the u16 limit (65535); function captures too many bindings");
+            throw TooLarge("more than 65536 captured variables");
         }
 
         EmitU16(op, idx);
@@ -450,7 +483,7 @@ public sealed class ChunkBuilder
     {
         if (value is < 0 or > 0xFFFF)
         {
-            throw new ArgumentOutOfRangeException(nameof(value));
+            throw TooLarge("a 16-bit operand cannot hold " + value);
         }
 
         _code.Add((byte)(value & 0xFF));
@@ -476,7 +509,7 @@ public sealed class ChunkBuilder
     {
         if (value is < 0 or > 0xFF)
         {
-            throw new ArgumentOutOfRangeException(nameof(value));
+            throw TooLarge("an 8-bit operand cannot hold " + value);
         }
 
         _code.Add((byte)value);

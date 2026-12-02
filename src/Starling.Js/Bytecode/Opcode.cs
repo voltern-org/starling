@@ -291,6 +291,8 @@ public enum Opcode : byte
     IteratorCloseForThrow, // pop iterator-record; invoke .return() if present (swallowing any return()-error so the in-flight throw wins, §7.4.10).
     IteratorCloseFinally,  // pop iterator-record; close iff the enclosing try-frame's pending completion is abrupt (skip on Normal). Swallows return()-errors only for a pending Throw. Used by the for-of synthetic finally (§7.4.8 / §14.7.5.6).
     SpreadIterable, // pop iterable + peek target JsArray; append all iterable's values to target via @@iterator
+    ArrayAppend,     // pop value + peek target JsArray; create it as the element at the array's length. One element of an array literal or an argument list.
+    ArrayAppendHole, // peek target JsArray; leave the index at the array's length empty (an elision in an array literal).
 
     // ----- Apply-style calls (B3-2: call with materialized args array) -----
     CallApply,        // pop args-array + callee; this=Undefined

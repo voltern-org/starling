@@ -243,6 +243,9 @@ public sealed partial class JsCompiler
     private JsCompiler(JsCompiler? parent)
     {
         _parent = parent;
+        // A limit reached before the body's first statement, such as too many
+        // hoisted locals, is reported at the function itself.
+        _b.SourcePosition = parent?._b.SourcePosition ?? default;
         // wp:M3-63 — inherit the enclosing script/module source path so every
         // nested function chunk (arrow / async / generator / method / ctor /
         // field-init / static-block) carries the SAME SourcePath as the
@@ -1229,6 +1232,7 @@ public sealed partial class JsCompiler
         {
             // Compile the body in a fresh sub-compiler parented to this one so
             // the body can resolve free identifiers as upvalues captured here.
+            _b.SourcePosition = fd.Start;
             var sub = new JsCompiler(parent: this);
             sub._b.IsStrict = fd.Strict;
             // §14.11 / §10.2.1 — a function declared lexically inside a `with`
@@ -1409,7 +1413,7 @@ public sealed partial class JsCompiler
 
         if (upvalues.Count > 65535)
         {
-            throw new NotSupportedException("more than 65535 captured variables not supported");
+            throw _b.TooLarge("more than 65535 captured variables");
         }
 
         // Push the captured cell, not its value, so the new closure aliases the
@@ -2145,6 +2149,7 @@ public sealed partial class JsCompiler
     private void EmitStatement(Statement s)
     {
         Parse.NestingGuard.Ensure(s);
+        _b.SourcePosition = s.Start;
         switch (s)
         {
             // EmptyStatement (`;`) has an EMPTY completion (§14.4): leave the
@@ -3710,6 +3715,7 @@ public sealed partial class JsCompiler
     private void EmitExpression(Expression e)
     {
         Parse.NestingGuard.Ensure(e);
+        _b.SourcePosition = e.Start;
         switch (e)
         {
             case NumericLiteral n:
@@ -3933,7 +3939,7 @@ public sealed partial class JsCompiler
         var argCount = 1 + quasi.Expressions.Count; // strings object + substitutions
         if (argCount > 255)
         {
-            throw new NotSupportedException("more than 255 tagged-template args not supported");
+            throw ChunkBuilder.TooLarge("more than 255 arguments in a tagged template", tte.Start);
         }
 
         // Emit the tag callee, mirroring EmitCall's this-binding: obj.tag`…` and
@@ -4325,7 +4331,7 @@ public sealed partial class JsCompiler
     {
         if (_upvalues.Count >= 65535)
         {
-            throw new NotSupportedException("more than 65535 upvalues per function not supported");
+            throw _b.TooLarge("more than 65535 captured variables");
         }
 
         var idx = _upvalues.Count;
@@ -5337,7 +5343,7 @@ public sealed partial class JsCompiler
     {
         if (call.Arguments.Count > 255)
         {
-            throw new NotSupportedException("more than 255 call args not supported");
+            throw ChunkBuilder.TooLarge("more than 255 arguments in a call", call.Start);
         }
 
         var hasSpread = false;
@@ -5632,35 +5638,20 @@ public sealed partial class JsCompiler
 
     private void EmitArgsAsArrayCore(IReadOnlyList<Expression> args)
     {
+        // §13.3.8.1 ArgumentListEvaluation builds a List, so each argument is
+        // created in the array, never assigned to it.
         _b.Emit(Opcode.NewArray);
-        var pushMode = false;
-        var nextIdx = 0;
         foreach (var arg in args)
         {
             if (arg is SpreadElement sp)
             {
                 EmitExpression(sp.Argument);    // [arr, iterable]
                 _b.Emit(Opcode.SpreadIterable); // [arr]
-                pushMode = true;
-                continue;
-            }
-            if (!pushMode)
-            {
-                _b.Emit(Opcode.Dup);            // [arr, arr]
-                EmitExpression(arg);            // [arr, arr, v]
-                _b.EmitProperty(Opcode.StoreProperty,
-                    _b.AddConstant(nextIdx.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-                _b.Emit(Opcode.Pop);            // [arr]
-                nextIdx++;
             }
             else
             {
-                _b.Emit(Opcode.Dup);            // [arr, arr]
-                _b.Emit(Opcode.Dup);            // [arr, arr, arr]
-                _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant("length")); // [arr, arr, len]
-                EmitExpression(arg);            // [arr, arr, len, v]
-                _b.Emit(Opcode.StoreComputed);  // [arr, v]
-                _b.Emit(Opcode.Pop);            // [arr]
+                EmitExpression(arg);            // [arr, value]
+                _b.Emit(Opcode.ArrayAppend);    // [arr]
             }
         }
     }
@@ -6990,64 +6981,28 @@ public sealed partial class JsCompiler
 
     private void EmitArrayLiteral(ArrayExpression ae)
     {
-        // B2-4: arrays are dense JsArray exotics, so the magic length slot is
-        // derived from indexed slots. Literal element creation uses
-        // CreateDataProperty semantics, not ordinary assignment, so inherited
-        // non-writable prototype indexes cannot block a fresh array's elements.
-        // B3-2: spread elements dispatch through SpreadIterable, which walks
-        // @@iterator and appends directly.
+        // §13.2.4.1 ArrayAccumulation. Every element lands at the array's
+        // current length, so no element needs its index: a plain element is
+        // created there (CreateDataProperty, so an inherited setter or a
+        // non-writable prototype index cannot interfere), an elision leaves
+        // the index empty, and a spread appends what its iterator yields.
         _b.Emit(Opcode.NewArray);
-        // Track the next dense index that a plain element should land at.
-        // Once a spread runs, subsequent plain elements use Array.prototype.push
-        // semantics via a length-derived index — implemented here by reading
-        // the current length back from the array. Track via a "pushMode"
-        // flag: once true, every plain element goes through the same length+
-        // index loop.
-        var pushMode = false;
-        for (var i = 0; i < ae.Elements.Count; i++)
+        foreach (var element in ae.Elements)
         {
-            var element = ae.Elements[i];
-            if (element is null)
+            switch (element)
             {
-                // Hole: skip but make sure length advances if it's the last hole.
-                continue;
+                case null:
+                    _b.Emit(Opcode.ArrayAppendHole);  // [arr]
+                    break;
+                case SpreadElement spread:
+                    EmitExpression(spread.Argument);  // [arr, iterable]
+                    _b.Emit(Opcode.SpreadIterable);   // [arr]
+                    break;
+                default:
+                    EmitExpression(element);          // [arr, value]
+                    _b.Emit(Opcode.ArrayAppend);      // [arr]
+                    break;
             }
-            if (element is SpreadElement spread)
-            {
-                // SpreadIterable peeks the target — no Dup needed.
-                EmitExpression(spread.Argument); // [arr, iterable]
-                _b.Emit(Opcode.SpreadIterable); // [arr]
-                pushMode = true;
-                continue;
-            }
-            if (!pushMode)
-            {
-                _b.Emit(Opcode.Dup);
-                EmitExpression(element);
-                _b.EmitU16(Opcode.DefineDataProperty, _b.AddConstant(i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-                _b.Emit(Opcode.Pop);
-            }
-            else
-            {
-                // Append via CreateDataProperty(arr, arr.length, value).
-                _b.Emit(Opcode.Dup);            // [arr, arr]
-                _b.Emit(Opcode.Dup);            // [arr, arr, arr]
-                _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant("length")); // [arr, arr, len]
-                EmitExpression(element);        // [arr, arr, len, value]
-                _b.Emit(Opcode.DefineDataComputed); // [arr, arr]
-                _b.Emit(Opcode.Pop);            // [arr]
-            }
-        }
-        // Pad trailing holes (null elements in the AST = elided slots) by
-        // bumping length up via the magic property. JsArray.SetLength handles
-        // grow-with-undefined. Skipped when pushMode is active since length
-        // already tracks pushed values.
-        if (!pushMode && ae.Elements.Count > 0 && ae.Elements[^1] is null)
-        {
-            _b.Emit(Opcode.Dup);
-            _b.EmitU16(Opcode.LoadConst, _b.AddConstant((double)ae.Elements.Count));
-            _b.EmitProperty(Opcode.StoreProperty, _b.AddConstant("length"));
-            _b.Emit(Opcode.Pop);
         }
     }
 
@@ -7082,7 +7037,7 @@ public sealed partial class JsCompiler
 
         if (ne.Arguments.Count > 255)
         {
-            throw new NotSupportedException("more than 255 new args not supported");
+            throw ChunkBuilder.TooLarge("more than 255 arguments in a new expression", ne.Start);
         }
 
         RecordPos(ne);
