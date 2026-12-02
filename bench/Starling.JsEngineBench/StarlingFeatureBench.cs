@@ -21,6 +21,9 @@ namespace Starling.JsEngineBench;
 /// <item>regex-exec — regex backend (System.Text vs Pike VM, per STARLING_REGEX_ENGINE).</item>
 /// <item>regex-split — regex per-match marshaling via the lean @@split path.</item>
 /// <item>regex-replace — regex @@replace path (the known remaining regex gap).</item>
+/// <item>wide-object — dictionary mode for objects used as hash maps.</item>
+/// <item>string-append — linear <c>s += x</c> through concatenation nodes.</item>
+/// <item>indexed-access — numeric-key fast path for dense arrays and string code units.</item>
 /// <item>bootstrap — realm bootstrap (lazy intrinsics + precomputed-shape core install).</item>
 /// </list>
 /// Each script ends in a numeric checksum so the loop body cannot be elided and
@@ -114,6 +117,35 @@ public class StarlingFeatureBench
             "var s = 0;\n" +
             "for (var i = 0; i < 100000; i++) { s += str.replace(/o/g, '0').length; }\n" +
             "s;",
+
+        // An object used as a hash map: 10k distinct keys added, then read back
+        // with for-in. Tracks the switch from shapes to dictionary mode for
+        // wide objects (quadratic before it).
+        ["wide-object"] =
+            "var o = {};\n" +
+            "for (var i = 0; i < 10000; i++) { o['k' + i] = i; }\n" +
+            "var s = 0;\n" +
+            "for (var i = 0; i < 10000; i++) { s += o['k' + i]; }\n" +
+            "s;",
+
+        // Building a long string with +=: concatenation nodes keep this linear
+        // (each append copied the whole prefix before them).
+        ["string-append"] =
+            "var str = '';\n" +
+            "for (var i = 0; i < 50000; i++) { str += 'ab'; }\n" +
+            "str.length + str.charCodeAt(99999);",
+
+        // Integer-keyed reads and writes on a dense array and reads of string
+        // code units: the numeric fast path in LoadComputed / StoreComputed.
+        ["indexed-access"] =
+            "var a = [];\n" +
+            "for (var i = 0; i < 1000; i++) { a.push(i); }\n" +
+            "var str = 'abcdefghij'.repeat(100);\n" +
+            "var s = 0;\n" +
+            "for (var k = 0; k < 100; k++) {\n" +
+            "  for (var i = 0; i < 1000; i++) { a[i] = a[i] + 1; if (str[i] === 'c') { s++; } }\n" +
+            "}\n" +
+            "s + a[999];",
 
         // Realm bootstrap: a fresh runtime is built per op, so a trivial script
         // measures lazy-intrinsic + precomputed-shape startup cost almost in

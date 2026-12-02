@@ -128,6 +128,51 @@ public sealed class JsVm
 
     private static string NullishLabel(JsValue value) => value.IsNull ? "null" : "undefined";
 
+    /// <summary><c>obj[i]</c> for an integer Number key that names a dense
+    /// array element or a string code unit. Both are own data properties, so
+    /// the read has no observable side effects and skips the number-to-string
+    /// key round trip and the descriptor walk.</summary>
+    private static bool TryLoadIndexed(JsValue obj, JsValue key, out JsValue value)
+    {
+        if (key.IsNumber)
+        {
+            var d = key.AsNumber;
+            var i = (int)d;
+            if (i >= 0 && i == d)
+            {
+                if (obj.IsObject)
+                {
+                    if (obj.AsObject is JsArray array && array.TryGetDense(i, out value))
+                    {
+                        return true;
+                    }
+                }
+                else if (obj.IsString && i < obj.StringLength)
+                {
+                    value = JsValue.String(obj.AsString[i].ToString());
+                    return true;
+                }
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    /// <summary><c>array[i] = v</c> overwriting an existing dense element: an
+    /// own writable data property, so no setter or prototype is consulted.</summary>
+    private static bool TryStoreIndexed(JsValue obj, JsValue key, JsValue value)
+    {
+        if (key.IsNumber && obj.IsObject && obj.AsObject is JsArray array)
+        {
+            var d = key.AsNumber;
+            var i = (int)d;
+            return i >= 0 && i == d && array.TryOverwriteDense(i, value);
+        }
+
+        return false;
+    }
+
     /// <summary>The prototype that hosts the methods of a primitive value, or
     /// null if not a primitive with a wrapper prototype. Used to resolve a
     /// property on a primitive without allocating a wrapper object.</summary>
@@ -1341,7 +1386,7 @@ public sealed class JsVm
                                 // named LoadProperty, so no box is ever needed here.
                                 if (obj.IsString && name == "length")
                                 {
-                                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(obj.AsString.Length));
+                                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(obj.StringLength));
                                 }
                                 else
                                 {
@@ -1443,6 +1488,12 @@ public sealed class JsVm
                         {
                             var key = Pop(stack, ref sp);
                             var obj = Pop(stack, ref sp);
+                            if (TryLoadIndexed(obj, key, out var indexed))
+                            {
+                                Push(frame, ref stack, ref sp, ref maxSp, indexed);
+                                break;
+                            }
+
                             // §6.2.5.5 GetValue — the base's coercibility check
                             // precedes ToPropertyKey, so `null[k]` throws its
                             // TypeError BEFORE k's toString can run.
@@ -1489,6 +1540,12 @@ public sealed class JsVm
                             var value = Pop(stack, ref sp);
                             var key = Pop(stack, ref sp);
                             var obj = Pop(stack, ref sp);
+                            if (TryStoreIndexed(obj, key, value))
+                            {
+                                Push(frame, ref stack, ref sp, ref maxSp, value);
+                                break;
+                            }
+
                             var pk = AbstractOperations.ToPropertyKey(this, key);
                             if (obj.IsNullish)
                             {
@@ -5255,7 +5312,7 @@ public sealed class JsVm
 
         if (a.IsString || b.IsString)
         {
-            return JsValue.String(JsValue.ToStringValue(a) + JsValue.ToStringValue(b));
+            return JsValue.Concat(a, b);
         }
 
         if (a.IsBigInt || b.IsBigInt)

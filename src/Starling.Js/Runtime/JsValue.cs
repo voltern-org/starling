@@ -63,6 +63,54 @@ public readonly struct JsValue : IEquatable<JsValue>
         (object)BigInteger.Parse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture));
     public static JsValue Symbol(JsSymbol symbol) => new(JsValueKind.Symbol, 0, symbol);
 
+    /// <summary>Concatenations shorter than this are copied at once; longer
+    /// ones become a <see cref="JsConcatString"/> that is flattened on first
+    /// read, so a loop of <c>s += x</c> stays linear.</summary>
+    private const int MinConcatNodeLength = 256;
+
+    /// <summary>The largest .NET string; above it <see cref="string.Concat(string, string)"/>
+    /// throws, as before concatenation nodes existed.</summary>
+    private const int MaxStringLength = 0x3FFFFFDF;
+
+    /// <summary>ToString(a) + ToString(b) for primitives (§13.15.3 step for
+    /// string concatenation). String operands are linked without copying.</summary>
+    internal static JsValue Concat(JsValue a, JsValue b)
+    {
+        var left = a.Kind == JsValueKind.String ? a._ref! : ToStringValue(a);
+        var right = b.Kind == JsValueKind.String ? b._ref! : ToStringValue(b);
+        if (LengthOf(left) == 0)
+        {
+            return new JsValue(JsValueKind.String, 0, right);
+        }
+
+        if (LengthOf(right) == 0)
+        {
+            return new JsValue(JsValueKind.String, 0, left);
+        }
+
+        var length = (long)LengthOf(left) + LengthOf(right);
+        if (length < MinConcatNodeLength || length > MaxStringLength)
+        {
+            return String(string.Concat(StringOf(left), StringOf(right)));
+        }
+
+        return new JsValue(JsValueKind.String, 0, new JsConcatString(left, right, (int)length));
+    }
+
+    private static int LengthOf(object s) => s is string str ? str.Length : ((JsConcatString)s).Length;
+
+    private static string StringOf(object s) => s as string ?? ((JsConcatString)s).Flatten();
+
+    /// <summary>The string payload of a String value, flattening a
+    /// concatenation node on first use.</summary>
+    private string Str => _ref as string ?? ((JsConcatString)_ref!).Flatten();
+
+    /// <summary>Length in UTF-16 code units of a String value, without
+    /// flattening a concatenation node.</summary>
+    internal int StringLength => Kind == JsValueKind.String
+        ? LengthOf(_ref!)
+        : throw new InvalidOperationException($"value is {Kind}, not String");
+
     public bool IsUndefined => Kind == JsValueKind.Undefined;
     public bool IsNull => Kind == JsValueKind.Null;
     public bool IsNullish => Kind is JsValueKind.Undefined or JsValueKind.Null;
@@ -80,7 +128,7 @@ public readonly struct JsValue : IEquatable<JsValue>
         ? _num != 0
         : throw new InvalidOperationException($"value is {Kind}, not Boolean");
     public string AsString => Kind == JsValueKind.String
-        ? (string)_ref!
+        ? Str
         : throw new InvalidOperationException($"value is {Kind}, not String");
     public JsObject AsObject => Kind == JsValueKind.Object
         ? (JsObject)_ref!
@@ -103,7 +151,7 @@ public readonly struct JsValue : IEquatable<JsValue>
         JsValueKind.Null => false,
         JsValueKind.Boolean => v._num != 0,
         JsValueKind.Number => v._num != 0 && !double.IsNaN(v._num),
-        JsValueKind.String => ((string)v._ref!).Length > 0,
+        JsValueKind.String => v.StringLength > 0,
         JsValueKind.Object => true,
         JsValueKind.BigInt => !((BigInteger)v._ref!).IsZero,
         JsValueKind.Symbol => true,
@@ -119,7 +167,7 @@ public readonly struct JsValue : IEquatable<JsValue>
         JsValueKind.Null => 0,
         JsValueKind.Boolean => v._num,
         JsValueKind.Number => v._num,
-        JsValueKind.String => ParseNumber((string)v._ref!),
+        JsValueKind.String => ParseNumber(v.Str),
         JsValueKind.Object => double.NaN, // simplified: real spec calls ToPrimitive then ToNumber
         JsValueKind.BigInt => throw new InvalidOperationException("can't convert BigInt to Number"),
         JsValueKind.Symbol => throw new InvalidOperationException("can't convert Symbol to Number"),
@@ -233,7 +281,7 @@ public readonly struct JsValue : IEquatable<JsValue>
         JsValueKind.Null => "null",
         JsValueKind.Boolean => v._num != 0 ? "true" : "false",
         JsValueKind.Number => NumberToString(v._num),
-        JsValueKind.String => (string)v._ref!,
+        JsValueKind.String => v.Str,
         JsValueKind.Object => "[object Object]", // simplified
         JsValueKind.BigInt => ((BigInteger)v._ref!).ToString(CultureInfo.InvariantCulture),
         JsValueKind.Symbol => ((JsSymbol)v._ref!).DescriptiveString,
@@ -342,7 +390,7 @@ public readonly struct JsValue : IEquatable<JsValue>
                 double.IsNaN(a._num) || double.IsNaN(b._num)
                     ? false
                     : a._num == b._num,
-            JsValueKind.String => string.Equals((string)a._ref!, (string)b._ref!, StringComparison.Ordinal),
+            JsValueKind.String => string.Equals(a.Str, b.Str, StringComparison.Ordinal),
             JsValueKind.Object => ReferenceEquals(a._ref, b._ref),
             JsValueKind.BigInt => ((BigInteger)a._ref!).Equals((BigInteger)b._ref!),
             JsValueKind.Symbol => ReferenceEquals(a._ref, b._ref),
@@ -365,12 +413,12 @@ public readonly struct JsValue : IEquatable<JsValue>
         // Number == String → coerce string to number.
         if (a.IsNumber && b.IsString)
         {
-            return !double.IsNaN(b._num /* unused */) && a._num == ParseNumber((string)b._ref!);
+            return !double.IsNaN(b._num /* unused */) && a._num == ParseNumber(b.Str);
         }
 
         if (a.IsString && b.IsNumber)
         {
-            return ParseNumber((string)a._ref!) == b._num;
+            return ParseNumber(a.Str) == b._num;
         }
         // §7.2.15 — BigInt cross-type loose equality (Number / String).
         if (a.IsBigInt && b.IsNumber)
@@ -385,12 +433,12 @@ public readonly struct JsValue : IEquatable<JsValue>
 
         if (a.IsBigInt && b.IsString)
         {
-            return BigIntEqualsString((BigInteger)a._ref!, (string)b._ref!);
+            return BigIntEqualsString((BigInteger)a._ref!, b.Str);
         }
 
         if (a.IsString && b.IsBigInt)
         {
-            return BigIntEqualsString((BigInteger)b._ref!, (string)a._ref!);
+            return BigIntEqualsString((BigInteger)b._ref!, a.Str);
         }
         // Boolean → Number (either side).
         if (a.IsBoolean)
@@ -437,7 +485,7 @@ public readonly struct JsValue : IEquatable<JsValue>
 
     public bool Equals(JsValue other) => StrictEquals(this, other);
     public override bool Equals(object? obj) => obj is JsValue v && Equals(v);
-    public override int GetHashCode() => HashCode.Combine(Kind, _num, _ref);
+    public override int GetHashCode() => HashCode.Combine(Kind, _num, Kind == JsValueKind.String ? Str : _ref);
 
     public override string ToString() => ToStringValue(this);
 }

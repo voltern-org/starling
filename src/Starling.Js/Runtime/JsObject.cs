@@ -140,12 +140,13 @@ public class JsObject
     /// its position.</summary>
     private void PutString(string name, PropertyDescriptor desc)
     {
-        if (!_properties!.ContainsKey(name))
+        ref var slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_properties!, name, out var exists);
+        if (!exists)
         {
             _stringKeyOrder!.Add(name);
         }
 
-        _properties[name] = desc;
+        slot = desc;
         BumpEpochIfPrototype();
     }
 
@@ -186,11 +187,26 @@ public class JsObject
         return f;
     }
 
+    /// <summary>Most string data properties an object keeps in fast (shape)
+    /// mode before it moves to dictionary mode.</summary>
+    private const int MaxFastProperties = 128;
+
     /// <summary>Append a new string data property in fast mode: transition to
     /// the child shape and store the value in its slot.</summary>
     private void AddFastProperty(string name, JsValue value, byte flags)
     {
-        var next = _shape!.Transition(name, flags);
+        // An object used as a hash map grows one fresh shape per key, and the
+        // first lookup on each fresh shape walks the whole transition chain,
+        // so N adds cost O(N^2). Past this width a dictionary is cheaper.
+        if (_shape!.SlotCount >= MaxFastProperties)
+        {
+            MigrateToDictionary();
+            PutString(name, PropertyDescriptor.Data(value,
+                (flags & Shape.Writable) != 0, (flags & Shape.Enumerable) != 0, (flags & Shape.Configurable) != 0));
+            return;
+        }
+
+        var next = _shape.Transition(name, flags);
         if (_slots.Length < next.SlotCount)
         {
             var cap = _slots.Length == 0 ? 4 : _slots.Length * 2;

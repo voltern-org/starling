@@ -32,6 +32,24 @@ public class ShapeHazardTests
     }
 
     [TestMethod]
+    public void Wide_object_keeps_order_values_and_attributes_past_dictionary_switch()
+    {
+        // Past 128 string properties an object leaves shape mode; adds after
+        // the switch must keep creation order and their exact attributes.
+        Eval(@"
+            var o = {};
+            for (var i = 0; i < 200; i++) { o['k' + i] = i; }
+            Object.defineProperty(o, 'ro', { value: 7, writable: false, enumerable: true, configurable: false });
+            Object.defineProperty(o, 'hidden', { value: 8, writable: true, enumerable: false, configurable: true });
+            o.ro = 99;
+            var keys = Object.keys(o);
+            var d = Object.getOwnPropertyDescriptor(o, 'hidden');
+            [keys.length, keys[0], keys[127], keys[128], keys[200], o.k150, o.ro,
+             d.writable, d.enumerable, d.configurable].join(',');
+        ").AsString.Should().Be("201,k0,k127,k128,ro,150,7,true,false,true");
+    }
+
+    [TestMethod]
     public void Key_order_integer_indices_hoist_ascending_before_string_keys()
     {
         Eval("Object.keys({2:'x',1:'y',b:'z',0:'w'}).join(',');")

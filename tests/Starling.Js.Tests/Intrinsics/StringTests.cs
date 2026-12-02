@@ -102,6 +102,27 @@ public class StringTests
     }
 
     [TestMethod]
+    public void Long_concatenations_keep_order_equality_and_map_identity()
+    {
+        // Strings past 256 code units are built from lazy concatenation
+        // nodes; this mixes prepends and appends, nodes of nodes, a length
+        // read before flattening, and a Map key built two different ways.
+        var r = Eval(@"
+            var s = '';
+            for (var i = 0; i < 300; i++) { s = (i % 10) + s + 'x'; }
+            var len = s.length;
+            var t = s + s;
+            var m = new Map();
+            m.set('k'.repeat(400), 1);
+            var k = '';
+            for (var j = 0; j < 400; j++) { k += 'k'; }
+            [len, s.slice(0, 12), s.slice(-3), t.length, t.indexOf('x9'), t === s.concat(s), m.get(k)].join('|');
+        ");
+
+        r.AsString.Should().Be("600|987654321098|xxx|1200|599|true|1");
+    }
+
+    [TestMethod]
     public void Slicing_and_substring_methods_clamp_and_swap_indices()
     {
         Eval("'abcdef'.slice(1, 4);").AsString.Should().Be("bcd");
