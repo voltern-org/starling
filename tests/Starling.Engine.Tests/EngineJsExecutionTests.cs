@@ -453,6 +453,76 @@ public sealed class EngineJsExecutionTests
         outcome.DisplayText.Should().NotContain("not-injected");
     }
 
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#parsing-html-fragments", "13.4 fragment parser sets script already started")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-innerhtml", "innerHTML scripts do not execute")]
+    public async Task Fragment_parsed_scripts_never_run_but_created_scripts_do()
+    {
+        // Scripts from innerHTML / outerHTML / insertAdjacentHTML are marked
+        // "already started" by the fragment parser and never execute, even when
+        // re-inserted. A createElement script runs
+        // once on its first connection and not again when moved.
+        var html = @"<!doctype html><html><body>
+            <div id='host'></div><div id='outer'></div>
+            <p id='log'></p>
+            <script>
+                window.ran = [];
+                var host = document.getElementById('host');
+                host.innerHTML = ""<script>ran.push('innerHTML')</"" + ""script>"";
+                host.insertAdjacentHTML('beforeend', ""<script>ran.push('adjacent')</"" + ""script>"");
+                document.getElementById('outer').outerHTML = ""<script>ran.push('outerHTML')</"" + ""script>"";
+                var parsed = host.querySelector('script');
+                document.body.appendChild(parsed);
+                var s = document.createElement('script');
+                s.textContent = ""ran.push('created')"";
+                document.body.appendChild(s);
+                host.appendChild(s);
+                document.getElementById('log').textContent = 'ran=' + ran.join(',') + ';';
+            </script>
+        </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+        outcome.DisplayText.Should().Contain("ran=created;");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-currentscript", "3.1.3 document.currentScript")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#execute-the-script-element", "4.12.1 execute the script element")]
+    public async Task Current_script_is_the_running_classic_script_element()
+    {
+        // Parser, external, injected inline, and injected external classic
+        // scripts see their own element; module scripts and code that runs
+        // after a script finished (load handler) see null.
+        await using var dir = TempDir.Create();
+        dir.WriteFile("ext.js", "log('ext=' + document.currentScript.id);");
+        dir.WriteFile("dyn.js", "log('dyn=' + document.currentScript.id);");
+        var html = @"<!doctype html><html><body>
+            <p id='log'></p>
+            <script id='first'>
+                window.log = function (m) { document.getElementById('log').textContent += m + ';'; };
+                log('inline=' + document.currentScript.id);
+                var s = document.createElement('script');
+                s.id = 'injected';
+                s.textContent = ""log('injected=' + document.currentScript.id)"";
+                document.body.appendChild(s);
+                log('restored=' + document.currentScript.id);
+                var d = document.createElement('script');
+                d.id = 'dyn';
+                d.src = 'dyn.js';
+                document.body.appendChild(d);
+                window.addEventListener('load', function () { log('load=' + document.currentScript); });
+            </script>
+            <script id='ext' src='ext.js'></script>
+            <script type='module'>log('module=' + document.currentScript);</script>
+        </body></html>";
+
+        var outcome = await RenderHtmlAsync(html, dir);
+        outcome.DisplayText.Should().Contain(
+            "inline=first;injected=injected;restored=first;ext=ext;module=null;");
+        outcome.DisplayText.Should().Contain("dyn=dyn;");
+        outcome.DisplayText.Should().Contain("load=null;");
+    }
+
     // -------------------------------------------------------------------
     // Dynamic <script src=…> — HTML §4.12.1 "prepare a script"
     // -------------------------------------------------------------------

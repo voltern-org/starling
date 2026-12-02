@@ -731,7 +731,9 @@ public abstract class Node : EventTarget
     private void NotifyConnected(Node inserted)
     {
         var document = OwnerDocument ?? (this as Document);
-        if (document?.NodeConnected is null)
+        // Insertion into a detached subtree (such as a fragment the HTML
+        // fragment parser is building) connects nothing.
+        if (document?.NodeConnected is null || !inserted.IsConnectedToDocument)
         {
             return;
         }

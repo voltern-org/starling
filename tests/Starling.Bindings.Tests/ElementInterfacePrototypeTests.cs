@@ -135,6 +135,31 @@ public sealed class ElementInterfacePrototypeTests
     }
 
     [TestMethod]
+    [Spec("svg", "https://www.w3.org/TR/SVG2/types.html#InterfaceSVGElement", "SVGElement")]
+    [Spec("mathml-core", "https://w3c.github.io/mathml-core/#dom-and-javascript", "MathMLElement")]
+    [Spec("dom", "https://dom.spec.whatwg.org/#interface-shadowroot", "4.8")]
+    public void Svg_and_MathML_elements_use_their_namespace_interfaces()
+    {
+        // Vue's mount runs `el instanceof SVGElement` on every root and its
+        // v-model runs `root instanceof ShadowRoot`; a missing interface object
+        // throws "Right-hand side of 'instanceof' is not an object".
+        Eval("""
+            var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            var math = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'math');
+            var div = document.createElement('div');
+            result =
+                Object.getPrototypeOf(svg) === SVGElement.prototype &&
+                (svg instanceof Element) && !(svg instanceof HTMLElement) &&
+                Object.getPrototypeOf(math) === MathMLElement.prototype &&
+                (math instanceof Element) && !(math instanceof SVGElement) &&
+                !(div instanceof SVGElement) &&
+                Object.getPrototypeOf(SVGElement.prototype) === Element.prototype &&
+                Object.getPrototypeOf(ShadowRoot.prototype) === DocumentFragment.prototype &&
+                !(document instanceof ShadowRoot);
+        """).AsBool.Should().BeTrue();
+    }
+
+    [TestMethod]
     public void Same_node_keeps_wrapper_identity_and_prototype()
     {
         Eval("""

@@ -271,6 +271,11 @@ public sealed class Document : Node
     /// </summary>
     public Element? FocusedElement { get; set; }
 
+    /// <summary>HTML <c>document.currentScript</c>: the classic script element
+    /// that is running, or null for module scripts and outside script
+    /// execution. The script host sets and restores it around each run.</summary>
+    public Element? CurrentScript { get; internal set; }
+
     private readonly Dictionary<string, List<string>> _autocompleteValues =
         new(StringComparer.OrdinalIgnoreCase);
 

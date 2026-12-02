@@ -34,6 +34,10 @@ public static class NodeBindings
     // The tuple holds (TextProto, CommentProto, CDataProto, DocFragProto, PIProto).
     private static readonly ConditionalWeakTable<JsRealm, CharDataProtos> CharDataProtosPerRealm = new();
 
+    // Per-realm prototypes for non-HTML element namespaces (SVGElement,
+    // MathMLElement), consulted by DomWrappers when wrapping an element.
+    internal static readonly ConditionalWeakTable<JsRealm, FrozenDictionary<string, JsObject>> ElementPrototypesByNamespace = new();
+
     internal static JsObject? CharDataProtoFor(JsRealm realm, Node node)
     {
         if (!CharDataProtosPerRealm.TryGetValue(realm, out var p))
@@ -1960,7 +1964,7 @@ public static class NodeBindings
         foreach (var (interfaceName, parent, tags) in HtmlElementInterfaces)
         {
             var parentProto = parent is null ? htmlElProto : protosByInterface[parent];
-            var proto = InstallHtmlElementConstructor(realm, parentProto, interfaceName);
+            var proto = InstallElementInterface(realm, parentProto, interfaceName);
             protosByInterface[interfaceName] = proto;
             foreach (var tag in tags)
             {
@@ -1976,7 +1980,17 @@ public static class NodeBindings
         }
 
         realm.HtmlUnknownElementPrototype =
-            InstallHtmlElementConstructor(realm, htmlElProto, "HTMLUnknownElement");
+            InstallElementInterface(realm, htmlElProto, "HTMLUnknownElement");
+
+        // SVG 2 SVGElement and MathML Core MathMLElement: the base
+        // interfaces of non-HTML elements. Frameworks test `el instanceof
+        // SVGElement` (Vue picks its SVG renderer that way), so both must exist
+        // even before their per-tag interfaces are modeled.
+        ElementPrototypesByNamespace.AddOrUpdate(realm, new Dictionary<string, JsObject>(StringComparer.Ordinal)
+        {
+            ["http://www.w3.org/2000/svg"] = InstallElementInterface(realm, elProto, "SVGElement", elCtor),
+            ["http://www.w3.org/1998/Math/MathML"] = InstallElementInterface(realm, elProto, "MathMLElement", elCtor),
+        }.ToFrozenDictionary(StringComparer.Ordinal));
         realm.HtmlInterfacePrototypesByTag = tagMap.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -2064,15 +2078,16 @@ public static class NodeBindings
         "sup", "u", "var", "wbr",
     };
 
-    private static JsObject InstallHtmlElementConstructor(
+    private static JsObject InstallElementInterface(
         JsRealm realm,
         JsObject parentPrototype,
-        string interfaceName)
+        string interfaceName,
+        JsObject? parentConstructor = null)
     {
         var proto = new JsObject(parentPrototype);
         var ctor = new JsNativeFunction(realm, interfaceName, 0, (_, _) =>
             throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
-        ctor.SetPrototypeOf(realm.HtmlElementConstructor ?? realm.ElementConstructor);
+        ctor.SetPrototypeOf(parentConstructor ?? realm.HtmlElementConstructor ?? realm.ElementConstructor);
         ctor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
         proto.DefineOwnProperty("constructor",
@@ -2264,6 +2279,11 @@ public static class NodeBindings
         });
         EventTargetBinding.DefineAccessor(realm, docProto, "readyState", (thisV, _) =>
             JsValue.String("complete"));
+        // HTML §3.1.3 document.currentScript — the running classic script's
+        // element; the script host maintains it.
+        EventTargetBinding.DefineAccessor(realm, docProto, "currentScript", (thisV, _) =>
+            DomWrappers.UnwrapDocument(thisV)?.CurrentScript is { } script
+                ? JsValue.Object(DomWrappers.Wrap(realm, script)) : JsValue.Null);
         // DOM §4.5 — character encoding accessors. characterSet is canonical;
         // charset and inputEncoding are historical aliases. The runner decodes
         // every page as UTF-8.
@@ -3780,6 +3800,19 @@ public static class NodeBindings
         realm.GlobalObject.DefineOwnProperty("DocumentFragment",
             PropertyDescriptor.Data(JsValue.Object(dfCtor), writable: true, enumerable: false, configurable: true));
 
+        // DOM §4.8 ShadowRoot interface object. This DOM has no shadow roots
+        // (no attachShadow), so it has no instances, but frameworks test
+        // `root instanceof ShadowRoot` unguarded (Vue's v-model does).
+        var shadowRootProto = new JsObject(dfProto);
+        var shadowRootCtor = MakeIllegalCtor(realm, "ShadowRoot");
+        shadowRootCtor.SetPrototypeOf(dfCtor);
+        shadowRootCtor.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(shadowRootProto), writable: false, enumerable: false, configurable: false));
+        shadowRootProto.DefineOwnProperty("constructor",
+            PropertyDescriptor.Data(JsValue.Object(shadowRootCtor), writable: true, enumerable: false, configurable: true));
+        realm.GlobalObject.DefineOwnProperty("ShadowRoot",
+            PropertyDescriptor.Data(JsValue.Object(shadowRootCtor), writable: true, enumerable: false, configurable: true));
+
         // DocumentType inherits from Node.prototype.
         var dtProto = new JsObject(realm.NodePrototype!);
         realm.DocumentTypePrototype = dtProto;
@@ -4014,7 +4047,18 @@ public static class NodeBindings
     private static DocumentFragment ParseFragment(Element context, string markup)
     {
         var ownerDocument = context.OwnerDocument ?? new Document();
-        return HtmlParsing.Backend.ParseFragment(markup, context, ownerDocument);
+        var fragment = HtmlParsing.Backend.ParseFragment(markup, context, ownerDocument);
+        // HTML §13.2.6.4.4: a script created by the fragment parser is marked
+        // "already started", so it never runs when the fragment is inserted.
+        foreach (var node in fragment.Descendants())
+        {
+            if (node is Element { LocalName: "script" } script)
+            {
+                script.ScriptAlreadyStarted = true;
+            }
+        }
+
+        return fragment;
     }
 
     /// <summary>Lookup a method on a parent prototype and call it bound to

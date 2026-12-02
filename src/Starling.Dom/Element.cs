@@ -59,6 +59,11 @@ public class Element : Node
 
     public string LocalName { get; }
 
+    /// <summary>HTML §4.12.1 "already started" flag of a <c>script</c> element.
+    /// Once set, the element never runs again. The fragment parser sets it on
+    /// every script it creates, so <c>innerHTML</c> scripts never run.</summary>
+    internal bool ScriptAlreadyStarted { get; set; }
+
     public string? Prefix { get; init; }
 
     public string Namespace { get; }

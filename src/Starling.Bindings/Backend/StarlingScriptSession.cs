@@ -121,7 +121,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     private static int s_scriptDumpSeq;
 
-    public void RunClassicScript(string source, string label)
+    public void RunClassicScript(string source, string label, Element? element = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         // Per-script span so `STARLING_DIAG_TRACE=1` reveals which inline tag
@@ -148,6 +148,12 @@ internal sealed class StarlingScriptSession : IScriptSession
                 StarlingScriptSessionLog.ScriptDumpFailed(_log, ex, dumpDir);
             }
         }
+        // HTML §8.1.4.4 "run a classic script" (via §4.12.1 "execute the script
+        // element"): document.currentScript is the element while it runs, then
+        // the previous value. Shadow-root scripts would report null, but this
+        // DOM has no shadow roots.
+        var previousScript = _document.CurrentScript;
+        _document.CurrentScript = element;
         try
         {
             Starling.Js.Bytecode.Chunk chunk;
@@ -172,6 +178,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             // (HTML §4.12.1 fires `error`); it must never escape as a native
             // exception that JS try/catch can't see.
             throw new ScriptThrow($"SyntaxError: {ex.Message}", jsStack: null, ex);
+        }
+        finally
+        {
+            _document.CurrentScript = previousScript;
         }
     }
 
@@ -213,6 +223,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         var isInline = string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal);
 
         Exception? captured = null;
+        // HTML §4.12.1 "execute the script element": currentScript is null
+        // while a module script runs.
+        var previousScript = _document.CurrentScript;
+        _document.CurrentScript = null;
         _runtime.WithActiveVm(() =>
         {
             try
@@ -231,6 +245,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             catch (JsThrow ex)
             {
                 captured = new ScriptThrow(DescribeThrow(ex.Value), jsStack: ExtractJsStack(ex.Value), ex);
+            }
+            finally
+            {
+                _document.CurrentScript = previousScript;
             }
         });
 
@@ -354,6 +372,14 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
+        // HTML §4.12.1 "prepare the script element" step 1: a started script
+        // (parser batch, fragment parser, or an earlier insertion) never runs
+        // again.
+        if (script.ScriptAlreadyStarted)
+        {
+            return;
+        }
+
         // Data blocks (ld+json etc.) and non-classic types never run here.
         if (!IsClassicJavascriptType(script))
         {
@@ -382,10 +408,11 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
+        script.ScriptAlreadyStarted = true;
         var label = "<injected inline>";
         try
         {
-            RunClassicScript(inline, label);
+            RunClassicScript(inline, label, script);
         }
         catch (ScriptThrow ex)
         {
@@ -399,7 +426,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         ArgumentNullException.ThrowIfNull(scriptEl);
         if (scriptEl is Element script)
         {
-            _dynamicRunner.MarkStarted(script);
+            script.ScriptAlreadyStarted = true;
         }
     }
 

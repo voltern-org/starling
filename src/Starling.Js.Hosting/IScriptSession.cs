@@ -89,8 +89,10 @@ public interface IScriptSession : IDisposable
     /// realm/global. JS throws are caught and normalized to
     /// <see cref="ScriptThrow"/> (then logged fail-soft by the caller); a bad
     /// script must not abort the render. <paramref name="label"/> is a
-    /// diagnostic source label (URL or <c>"&lt;inline&gt;"</c>).</summary>
-    void RunClassicScript(string source, string label);
+    /// diagnostic source label (URL or <c>"&lt;inline&gt;"</c>).
+    /// <paramref name="element"/> is the script element, exposed as
+    /// <c>document.currentScript</c> while the script runs.</summary>
+    void RunClassicScript(string source, string label, Element? element = null);
 
     /// <summary>Evaluate <paramref name="source"/> as the entry of an ES module
     /// graph rooted at <paramref name="url"/>. Imported modules are fetched via

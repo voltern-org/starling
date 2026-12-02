@@ -1564,7 +1564,7 @@ public sealed class StarlingEngine
         var label = script.IsInline ? "<inline>" : (script.BaseUrl?.ToString() ?? "<unknown>");
         try
         {
-            s.Session.RunClassicScript(script.Source, label);
+            s.Session.RunClassicScript(script.Source, label, script.Element);
             StarlingTelemetry.Counter("engine.script.ok", 1);
         }
         catch (ScriptThrow ex)

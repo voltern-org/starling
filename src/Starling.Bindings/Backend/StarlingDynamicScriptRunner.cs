@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common.Diagnostics;
@@ -35,9 +34,7 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly StarlingUrl _baseUrl;
     private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
 
-    private readonly ConditionalWeakTable<Element, object> _started = new();
     private readonly Queue<Element> _pending = new();
-    private static readonly object Marker = new();
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
@@ -51,11 +48,6 @@ internal sealed class StarlingDynamicScriptRunner
         _fetch = fetch;
     }
 
-    /// <summary>Mark a script element as "already started" so a later
-    /// <c>src</c> write does not re-run it. Called for every script the parser
-    /// batch executed.</summary>
-    public void MarkStarted(Element script) => _started.AddOrUpdate(script, Marker);
-
     /// <summary>True when at least one src-triggered script is waiting to be
     /// fetched+executed.</summary>
     public bool HasPending => _pending.Count > 0;
@@ -65,12 +57,12 @@ internal sealed class StarlingDynamicScriptRunner
     /// synchronously on the JS thread, so it only enqueues.</summary>
     public void OnSrcSet(Element script)
     {
-        if (_started.TryGetValue(script, out _))
+        if (script.ScriptAlreadyStarted)
         {
             return;
         }
 
-        _started.AddOrUpdate(script, Marker);
+        script.ScriptAlreadyStarted = true;
         _pending.Enqueue(script);
     }
 
@@ -134,10 +126,17 @@ internal sealed class StarlingDynamicScriptRunner
 
         var label = absolute.ToString();
         var ranOk = false;
+        var document = script.OwnerDocument;
         _runtime.WithActiveVm(() =>
         {
+            var previousScript = document?.CurrentScript;
             try
             {
+                if (document is not null)
+                {
+                    document.CurrentScript = script;
+                }
+
                 var program = new JsParser(source).ParseProgram();
                 var chunk = JsCompiler.Compile(program);
                 new JsVm(_runtime).Run(chunk);
@@ -154,6 +153,13 @@ internal sealed class StarlingDynamicScriptRunner
             {
                 StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
                 StarlingDynamicScriptRunnerLog.DynamicScriptRunFailed(_jsConsoleLog, ex, label);
+            }
+            finally
+            {
+                if (document is not null)
+                {
+                    document.CurrentScript = previousScript;
+                }
             }
         });
 
