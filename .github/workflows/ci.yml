@@ -42,6 +42,21 @@ jobs:
           name: test-results-${{ matrix.os }}
           path: '**/*.trx'
 
+  idlgen:
+    name: idlgen (linux)
+    # The generator reads checked-in files by path. Linux has a case-sensitive
+    # filesystem, so this job catches a path that only matches on macOS.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          # The tests target net10.0, and global.json pins the net11 SDK.
+          dotnet-version: 10.0.x
+          global-json-file: global.json
+      - name: Test (IdlGen)
+        run: dotnet test tests/Starling.IdlGen.Tests
+
   lint:
     name: lint (formatting + interop policy)
     runs-on: ubuntu-24.04
