@@ -7,7 +7,7 @@
   -->
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <PackageId>Voltern.Starling</PackageId>
+    <PackageId>Starling.Engine</PackageId>
     <Description>Starling, an experimental web engine written in .NET. Load, drive and render pages from a .NET app with PageSession. CPU paint only.</Description>
     <PackageTags>browser;web-engine;html;css;javascript;headless;rendering</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -37,7 +37,7 @@
     <PackageReference Include="AngleSharp" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\..\docs\packages\Voltern.Starling.md" Pack="true" PackagePath="README.md" Visible="false" />
+    <None Include="..\..\docs\packages\Starling.Engine.md" Pack="true" PackagePath="README.md" Visible="false" />
     <None Include="..\..\NOTICE" Pack="true" PackagePath="" Visible="false" />
     <None Include="..\..\THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" Visible="false" />
   </ItemGroup>

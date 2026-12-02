@@ -24,8 +24,8 @@ Two projects produce the published packages. They share the version in [Director
 
 | Package | Project | Contents |
 |---|---|---|
-| `Voltern.Starling` | [Starling.Package](../src/Starling.Package/Starling.Package.csproj) | Engine assemblies for embedding, with XML docs. The engine modules, including RegExp, are bundled in one package. |
-| `Voltern.Starling.Tool` | [Starling.Headless](../src/Starling.Headless/Starling.Headless.csproj) | The `starling` .NET tool. It contains all of its dependencies. |
+| `Starling.Engine` | [Starling.Package](../src/Starling.Package/Starling.Package.csproj) | Engine assemblies for embedding, with XML docs. The engine modules, including RegExp, are bundled in one package. |
+| `Starling` | [Starling.Headless](../src/Starling.Headless/Starling.Headless.csproj) | The `starling` .NET tool. It contains all of its dependencies. |
 
 ```bash
 dotnet pack src/Starling.Package -c Release -o artifacts/packages
@@ -34,14 +34,14 @@ dotnet pack src/Starling.Headless -c Release -o artifacts/packages
 
 Packing builds in Release, so it needs the Six Labors license described above. Consumers do not: the package dependencies exclude the Six Labors build-time license check.
 
-`Voltern.Starling` also produces a `.snupkg` symbol package. Its PDBs link to the sources on GitHub at the built commit, so pack from a commit that is pushed. The tool package keeps its PDBs inside the package.
+`Starling.Engine` also produces a `.snupkg` symbol package. Its PDBs link to the sources on GitHub at the built commit, so pack from a commit that is pushed. The tool package keeps its PDBs inside the package.
 
-`Voltern.Starling` lists the package dependencies of the bundled modules itself. When a module adds or removes a package reference, update the same list in `Starling.Package.csproj`. The tool package drops Android, iOS, tvOS, Mac Catalyst and browser native runtimes, because a .NET tool cannot run there.
+`Starling.Engine` lists the package dependencies of the bundled modules itself. When a module adds or removes a package reference, update the same list in `Starling.Package.csproj`. The tool package drops Android, iOS, tvOS, Mac Catalyst and browser native runtimes, because a .NET tool cannot run there.
 
 Check a package from a local feed before you publish it:
 
 ```bash
-dotnet tool install Voltern.Starling.Tool --version 0.1.0 --tool-path /tmp/starling-tool --add-source artifacts/packages
+dotnet tool install Starling --version 0.1.0 --tool-path /tmp/starling-tool --add-source artifacts/packages
 /tmp/starling-tool/starling render https://example.com -o example.png
 ```
 

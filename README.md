@@ -4,14 +4,14 @@ Starling is a web browser engine written in .NET. It has its own HTML parser, DO
 
 Use it from a .NET app or the command line:
 
-- **Embed it** with [page sessions](docs/page-session.md) for navigation, input, queries, and CPU frames. Install the `Voltern.Starling` NuGet package.
-- **Render pages from a script** with the `starling` command-line tool. Install the `Voltern.Starling.Tool` .NET tool.
+- **Embed it** with [page sessions](docs/page-session.md) for navigation, input, queries, and CPU frames. Install the `Starling.Engine` NuGet package.
+- **Render pages from a script** with the `starling` command-line tool. Install the `Starling` .NET tool.
 
 Both packages are version 0.1 previews and need .NET 11.
 
 ```bash
-dotnet add package Voltern.Starling
-dotnet tool install --global Voltern.Starling.Tool
+dotnet add package Starling.Engine
+dotnet tool install --global Starling
 starling render https://example.com -o example.png
 ```
 

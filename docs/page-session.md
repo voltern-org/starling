@@ -4,7 +4,7 @@
 
 ## Load, inspect and draw a page
 
-Install the `Voltern.Starling` NuGet package, or reference `src/Starling.Engine/Starling.Engine.csproj` from a source checkout. No desktop framework is required.
+Install the `Starling.Engine` NuGet package, or reference `src/Starling.Engine/Starling.Engine.csproj` from a source checkout. No desktop framework is required.
 
 ```csharp
 using Starling.Engine;

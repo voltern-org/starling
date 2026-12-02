@@ -6,13 +6,13 @@
     <IsPackable>true</IsPackable>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>starling</ToolCommandName>
-    <PackageId>Voltern.Starling.Tool</PackageId>
+    <PackageId>Starling</PackageId>
     <Description>The starling command-line tool. Renders web pages to PNG with the Starling web engine and inspects engine output.</Description>
     <PackageTags>browser;web-engine;headless;screenshot;rendering;cli</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="..\..\docs\packages\Voltern.Starling.Tool.md" Pack="true" PackagePath="README.md" Visible="false" />
+    <None Include="..\..\docs\packages\Starling.md" Pack="true" PackagePath="README.md" Visible="false" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" />

@@ -39,13 +39,13 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Pack Voltern.Starling
+      - name: Pack Starling.Engine
         run: dotnet pack src/Starling.Package -c Release -o artifacts/packages -p:Version=${{ steps.version.outputs.version }}
-      - name: Pack Voltern.Starling.Tool
+      - name: Pack Starling
         run: dotnet pack src/Starling.Headless -c Release -o artifacts/packages -p:Version=${{ steps.version.outputs.version }}
       - name: Check the tool runs
         run: |
-          dotnet tool install Voltern.Starling.Tool --version ${{ steps.version.outputs.version }} --tool-path "$RUNNER_TEMP/starling-tool" --add-source artifacts/packages
+          dotnet tool install Starling --version ${{ steps.version.outputs.version }} --tool-path "$RUNNER_TEMP/starling-tool" --add-source artifacts/packages
           "$RUNNER_TEMP/starling-tool/starling" --help
       - uses: actions/upload-artifact@v7
         with:

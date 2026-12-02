@@ -1,4 +1,4 @@
-# Voltern.Starling
+# Starling.Engine
 
 Starling is an experimental web engine written in .NET. It has its own HTML parser, DOM, CSS, layout, CPU paint and JavaScript engine. This package lets a .NET app load, drive and render pages without a window.
 

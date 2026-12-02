@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <!-- Starling.Package publishes under the package ID Starling.Engine. NuGet
+         restore fails when two projects share an ID, so this project takes
+         another one. Nothing publishes it. -->
+    <PackageId>Starling.Engine.Module</PackageId>
   </PropertyGroup>
   <ItemGroup>
     <!-- Engine.Tests exercises internal helpers like ExtractDisplayText. -->
