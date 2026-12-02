@@ -45,7 +45,7 @@ dotnet tool install Voltern.Starling.Tool --version 0.1.0 --tool-path /tmp/starl
 /tmp/starling-tool/starling render https://example.com -o example.png
 ```
 
-Pushing a `v*` tag, such as `v0.1.0`, runs the [pack workflow](../.github/workflows/pack.yml). It packs both packages with the tag's version and uploads them as a run artifact. It does not publish them.
+Pushing a `v*` tag, such as `v0.1.0`, runs the [pack workflow](../.github/workflows/pack.yml). It packs both packages with the tag's version, uploads them as a run artifact and publishes them to nuget.org.
 
 `dotnet nuget push` uploads a `.snupkg` that sits next to its `.nupkg`. On the nuget.org upload page, upload the symbol package separately.
 

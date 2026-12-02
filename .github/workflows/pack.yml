@@ -1,8 +1,11 @@
 name: pack
 
-# Packs the NuGet packages for a version tag, such as v0.1.0 or v0.2.0-preview.1.
-# The package version comes from the tag. Publishing stays manual: download the
-# packages from the run's artifacts.
+# Packs the NuGet packages for a version tag, such as v0.1.0 or v0.2.0-preview.1,
+# then publishes them to nuget.org. The package version comes from the tag.
+#
+# Publishing uses nuget.org Trusted Publishing, so no API key is stored. The
+# "starling-pack" policy on nuget.org names this repository and this file.
+# Renaming this file breaks publishing until the policy is updated.
 on:
   push:
     tags: ['v*']
@@ -13,6 +16,10 @@ permissions:
 jobs:
   pack:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Lets the job ask GitHub for the identity token that nuget.org trusts.
+      id-token: write
     env:
       # Packing builds in Release, which needs the Six Labors license.
       SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
@@ -45,3 +52,12 @@ jobs:
           name: packages-${{ steps.version.outputs.version }}
           path: artifacts/packages/
           if-no-files-found: error
+      # The key from this step lasts one hour, so it runs right before the push.
+      - name: Sign in to nuget.org
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          # The nuget.org profile name that made the policy, not an email address.
+          user: codymullins
+      - name: Publish to nuget.org
+        run: dotnet nuget push "artifacts/packages/*.nupkg" --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
