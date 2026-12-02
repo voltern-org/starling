@@ -16,6 +16,7 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 - For spec behavior, cite the relevant standard with `[Spec]`. Extend existing tests or promote a real `[PendingFact]` assertion instead of adding a duplicate. See [spec test attributes](tests/Starling.Spec.Common/README.md).
 - Put tests in the project for the behavior they exercise. Preserve cancellation and exception semantics.
 - Run targeted checks for local changes and broader checks for shared changes. Record failures and skipped corpora, not just a pass count.
+- Count the whole scope in every coverage floor, pass-rate floor and baseline: all that the spec or corpus defines, including what Starling does not implement. A true low number is better than a high number over a partial scope. When a more complete input lowers a percentage, set the floor to the measured value in the same change and state the counts before and after. Do not trim the input, skip cases or narrow the scope to keep a number. A fall in the passing count is a regression: fix it, do not lower the floor.
 - Test demo sites through Aspire's `sites` resource at `http://localhost:8088/`, never through on-disk files or a substitute server. Restart the resource after fixture edits. Check the container runtime, resource health and HTTP response if a page fails to load.
 - Use Aspire traces and structured logs for runtime diagnosis rather than adding console output. The AppHost must be running to serve telemetry.
 
