@@ -284,6 +284,44 @@ public class JsonTests
     // Helpers
     // ============================================================
 
+    // ============================================================
+    // Nesting deeper than the native stack can follow
+    // ============================================================
+
+    private const string CatchName = "var r; try { run(); r = 'returned'; } catch (e) { r = e.name; } r;";
+
+    [TestMethod]
+    public void Parse_of_very_deep_arrays_throws_a_RangeError()
+        => Eval("function run() { JSON.parse('['.repeat(200000) + ']'.repeat(200000)); }" + CatchName)
+            .AsString.Should().Be("RangeError");
+
+    [TestMethod]
+    public void Parse_of_very_deep_objects_throws_a_RangeError()
+        => Eval("function run() { JSON.parse('{\"a\":'.repeat(200000) + '1' + '}'.repeat(200000)); }" + CatchName)
+            .AsString.Should().Be("RangeError");
+
+    [TestMethod]
+    public void Parse_of_very_deep_arrays_with_a_reviver_throws_a_RangeError()
+        => Eval("function run() { JSON.parse('['.repeat(200000) + ']'.repeat(200000), function (k, v) { return v; }); }" + CatchName)
+            .AsString.Should().Be("RangeError");
+
+    [TestMethod]
+    public void Stringify_of_very_deep_arrays_throws_a_RangeError()
+        => Eval("var root = [], tip = root; for (var i = 0; i < 200000; i++) { var next = []; tip.push(next); tip = next; }" +
+                "function run() { JSON.stringify(root); }" + CatchName)
+            .AsString.Should().Be("RangeError");
+
+    [TestMethod]
+    public void Stringify_of_very_deep_objects_throws_a_RangeError()
+        => Eval("var root = {}, tip = root; for (var i = 0; i < 200000; i++) { tip.a = {}; tip = tip.a; }" +
+                "function run() { JSON.stringify(root, null, 1); }" + CatchName)
+            .AsString.Should().Be("RangeError");
+
+    [TestMethod]
+    public void Parse_and_stringify_round_trip_ordinary_nesting()
+        => Eval("JSON.stringify(JSON.parse('['.repeat(200) + '{\"a\":[1]}' + ']'.repeat(200))).length;")
+            .AsNumber.Should().Be(409);
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

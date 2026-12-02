@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Js.Runtime;
 
@@ -74,12 +75,24 @@ public static class JsonObj
                 writable: true, enumerable: false, configurable: true));
     }
 
+    // Parse, the reviver walk, and stringify recurse once per nesting level.
+    // Each level probes the native stack so that deep input raises a RangeError
+    // that script can catch; a stack overflow would end the host process.
+    private static void EnsureStackForNesting(JsRealm realm)
+    {
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new JsThrow(realm.NewRangeError("Maximum call stack size exceeded"));
+        }
+    }
+
     // ===========================================================
     // Reviver — §25.5.1.1 InternalizeJSONProperty
     // ===========================================================
 
     private static JsValue InternalizeJsonProperty(JsObject holder, string key, JsValue reviver, JsRealm realm)
     {
+        EnsureStackForNesting(realm);
         var val = holder.Get(key);
         if (val.IsObject)
         {
@@ -360,6 +373,7 @@ public static class JsonObj
 
         private JsValue ParseArray()
         {
+            EnsureStackForNesting(_realm);
             _pos++; // '['
             var arr = new JsonArray(_realm.ArrayPrototype);
             SkipWhitespace();
@@ -396,6 +410,7 @@ public static class JsonObj
 
         private JsValue ParseObject()
         {
+            EnsureStackForNesting(_realm);
             _pos++; // '{'
             var obj = _realm.NewOrdinaryObject();
             SkipWhitespace();
@@ -630,6 +645,7 @@ public static class JsonObj
 
         private string SerializeObject(JsObject obj)
         {
+            EnsureStackForNesting(_realm);
             if (!_stack.Add(obj))
             {
                 throw new JsThrow(_realm.NewTypeError("Converting circular structure to JSON"));
@@ -688,6 +704,7 @@ public static class JsonObj
 
         private string SerializeArray(JsObject arr)
         {
+            EnsureStackForNesting(_realm);
             if (!_stack.Add(arr))
             {
                 throw new JsThrow(_realm.NewTypeError("Converting circular structure to JSON"));

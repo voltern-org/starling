@@ -242,6 +242,7 @@ public ref partial struct JsParser
     // AssignmentExpression
     private Expression ParseAssignment()
     {
+        NestingGuard.Ensure(_current.Start);
         // B1b-2c — `yield` / `yield expr` / `yield* expr`. §14.4 restricts the
         // YieldExpression to generator bodies; OUTSIDE a generator `yield` is
         // an ordinary IdentifierReference (sloppy) or a reserved word (strict —
@@ -873,6 +874,7 @@ public ref partial struct JsParser
     // Unary prefix: typeof, void, delete, !, ~, +, -, ++, --, await.
     private Expression ParseUnary()
     {
+        NestingGuard.Ensure(_current.Start);
         switch (_current.Kind)
         {
             case JsTokenKind.Typeof:
@@ -1023,6 +1025,7 @@ public ref partial struct JsParser
 
     private Expression ParseNew()
     {
+        NestingGuard.Ensure(_current.Start);
         var start = _current.Start;
         RejectEscapedKeyword(_current);
         Advance(); // 'new'
@@ -1296,6 +1299,7 @@ public ref partial struct JsParser
     // -----------------------------------------------------------------------
     private Expression ParsePrimary()
     {
+        NestingGuard.Ensure(_current.Start);
         // A `/` or `/=` token at the start of a primary expression must be the
         // opening of a regex literal — the lexer is intentionally
         // context-free for these punctuators (§11.6 division-vs-regex

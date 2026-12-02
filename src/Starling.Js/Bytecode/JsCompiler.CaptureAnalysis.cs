@@ -123,6 +123,7 @@ internal static class CaptureAnalysis
 
     private static bool EvalCAStmt(Statement? s)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return false;
@@ -265,6 +266,7 @@ internal static class CaptureAnalysis
 
     private static bool EvalCAExpr(Expression? e)
     {
+        Parse.NestingGuard.Ensure(e);
         if (e is null)
         {
             return false;
@@ -429,6 +431,7 @@ internal static class CaptureAnalysis
     // BindingIdentifier named "arguments" anywhere within it.
     private static bool EvalCABindingTarget(Expression? p)
     {
+        Parse.NestingGuard.Ensure(p);
         if (p is null)
         {
             return false;
@@ -518,6 +521,7 @@ internal static class CaptureAnalysis
     // `this`, so we do NOT descend into them.
     private static bool FindArrowThisStmt(Statement? s)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return false;
@@ -613,6 +617,7 @@ internal static class CaptureAnalysis
 
     private static bool FindArrowThisExpr(Expression? e)
     {
+        Parse.NestingGuard.Ensure(e);
         if (e is null)
         {
             return false;
@@ -681,6 +686,7 @@ internal static class CaptureAnalysis
     // with `this` (not the `arguments` identifier) as the leaf.
     private static bool ThisRefStmt(Statement? s)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return false;
@@ -776,6 +782,7 @@ internal static class CaptureAnalysis
 
     private static bool ThisRefExpr(Expression? e)
     {
+        Parse.NestingGuard.Ensure(e);
         if (e is null)
         {
             return false;
@@ -844,6 +851,7 @@ internal static class CaptureAnalysis
 
     private static bool ArgRefStmt(Statement? s)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return false;
@@ -940,6 +948,7 @@ internal static class CaptureAnalysis
 
     private static bool ArgRefExpr(Expression? e)
     {
+        Parse.NestingGuard.Ensure(e);
         if (e is null)
         {
             return false;
@@ -1049,6 +1058,7 @@ internal static class CaptureAnalysis
 
     private static void WalkStatementInOuter(Statement? s, HashSet<string> captured)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return;
@@ -1191,6 +1201,7 @@ internal static class CaptureAnalysis
 
     private static void WalkExpressionInOuter(Expression? e, HashSet<string> captured)
     {
+        Parse.NestingGuard.Ensure(e);
         if (e is null)
         {
             return;
@@ -1437,6 +1448,7 @@ internal static class CaptureAnalysis
 
     private static void CollectVarHoistedBindings(Statement? s, HashSet<string> scope)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return;
@@ -1534,6 +1546,7 @@ internal static class CaptureAnalysis
 
     private static void AddBindingNames(Expression? pattern, HashSet<string> scope)
     {
+        Parse.NestingGuard.Ensure(pattern);
         if (pattern is null)
         {
             return;
@@ -1596,6 +1609,7 @@ internal static class CaptureAnalysis
 
     private static void InnerStatement(Statement? s, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return;
@@ -1801,6 +1815,7 @@ internal static class CaptureAnalysis
 
     private static void InnerExpression(Expression? e, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
     {
+        Parse.NestingGuard.Ensure(e);
         if (e is null)
         {
             return;

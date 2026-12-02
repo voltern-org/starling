@@ -383,6 +383,7 @@ public sealed partial class JsCompiler
     /// function-expression self-binding?</summary>
     private bool IsFnSelfNameResolved(string name)
     {
+        Parse.NestingGuard.Ensure();
         for (var i = _scopes.Count - 1; i >= 0; i--)
         {
             if (_scopes[i].ContainsKey(name))
@@ -483,6 +484,7 @@ public sealed partial class JsCompiler
     /// local can shadow a same-named module lexical binding.</summary>
     private bool IsLexicalUpvalue(int upIdx)
     {
+        Parse.NestingGuard.Ensure();
         if (ModuleBindingNameForUpvalue(upIdx) is { } moduleName)
         {
             return _moduleLexicalBindings is not null && _moduleLexicalBindings.Contains(moduleName);
@@ -505,6 +507,7 @@ public sealed partial class JsCompiler
     /// a shadowed module <c>const o</c>.</summary>
     private bool IsImmutableUpvalue(int upIdx)
     {
+        Parse.NestingGuard.Ensure();
         if (ModuleBindingNameForUpvalue(upIdx) is { } moduleName)
         {
             return _moduleImmutableBindings is not null && _moduleImmutableBindings.Contains(moduleName);
@@ -910,6 +913,7 @@ public sealed partial class JsCompiler
     /// patterns into their constituent identifier names.</summary>
     private static void CollectBoundNames(Expression target, List<string> into)
     {
+        Parse.NestingGuard.Ensure(target);
         switch (target)
         {
             case Identifier id:
@@ -1010,6 +1014,7 @@ public sealed partial class JsCompiler
     /// carries the lexical-name sets of the containers walked so far.</summary>
     private static void CollectAnnexBFnNames(Statement? s, List<string> into, bool topLevel, List<HashSet<string>> lexPath)
     {
+        Parse.NestingGuard.Ensure(s);
         switch (s)
         {
             case null:
@@ -1165,6 +1170,7 @@ public sealed partial class JsCompiler
 
     private void HoistFunctionDeclarations(IReadOnlyList<Statement> body)
     {
+        Parse.NestingGuard.Ensure(body.Count > 0 ? body[0] : null);
         // At the script top there is no enclosing function, so hoisted
         // function-declarations install themselves as globals (mirroring
         // §10.2.11 host-defined global object behavior). Inside a function,
@@ -1566,6 +1572,7 @@ public sealed partial class JsCompiler
 
     private void HoistVarDeclarationsInStatement(Statement? s)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return;
@@ -1665,6 +1672,7 @@ public sealed partial class JsCompiler
 
     private void HoistVarPattern(Expression? pattern)
     {
+        Parse.NestingGuard.Ensure(pattern);
         if (pattern is null)
         {
             return;
@@ -1745,6 +1753,7 @@ public sealed partial class JsCompiler
 
     private void PreallocateCapturedInStatement(Statement? s, bool inBlock = false)
     {
+        Parse.NestingGuard.Ensure(s);
         if (s is null)
         {
             return;
@@ -1862,6 +1871,7 @@ public sealed partial class JsCompiler
 
     private void PreallocateCapturedInPattern(Expression? pattern, bool lexical = false)
     {
+        Parse.NestingGuard.Ensure(pattern);
         if (pattern is null)
         {
             return;
@@ -1983,6 +1993,7 @@ public sealed partial class JsCompiler
     /// pattern traversal (identifier / array / object / rest / default).</summary>
     private void MarkConstNames(Expression pattern)
     {
+        Parse.NestingGuard.Ensure(pattern);
         switch (pattern)
         {
             case Identifier id: MarkConst(id.Name); return;
@@ -2035,6 +2046,7 @@ public sealed partial class JsCompiler
 
     private void HoistLexicalPattern(Expression pattern)
     {
+        Parse.NestingGuard.Ensure(pattern);
         switch (pattern)
         {
             case Identifier id: HoistLexicalName(id.Name); return;
@@ -2132,6 +2144,7 @@ public sealed partial class JsCompiler
 
     private void EmitStatement(Statement s)
     {
+        Parse.NestingGuard.Ensure(s);
         switch (s)
         {
             // EmptyStatement (`;`) has an EMPTY completion (§14.4): leave the
@@ -3696,6 +3709,7 @@ public sealed partial class JsCompiler
 
     private void EmitExpression(Expression e)
     {
+        Parse.NestingGuard.Ensure(e);
         switch (e)
         {
             case NumericLiteral n:
@@ -4280,6 +4294,7 @@ public sealed partial class JsCompiler
     /// </summary>
     private bool TryResolveUpvalue(string name, out int upIdx)
     {
+        Parse.NestingGuard.Ensure();
         upIdx = -1;
         if (_parent is null)
         {
@@ -6228,6 +6243,7 @@ public sealed partial class JsCompiler
 
     private static bool ParamBindsArguments(Expression? p)
     {
+        Parse.NestingGuard.Ensure(p);
         switch (p)
         {
             case null: return false;
@@ -6280,6 +6296,7 @@ public sealed partial class JsCompiler
     /// markers for the eval-inside-initializer ContainsArguments rule.</summary>
     private static bool HasParamDefault(Expression? p)
     {
+        Parse.NestingGuard.Ensure(p);
         switch (p)
         {
             case null:
@@ -6363,6 +6380,7 @@ public sealed partial class JsCompiler
     /// even at script/eval top level — never as global or eval-injected vars.</param>
     private void DeclarePatternBindings(Expression pattern, bool functionScoped = false, bool forceBlockLocal = false)
     {
+        Parse.NestingGuard.Ensure(pattern);
         switch (pattern)
         {
             case Identifier id:
@@ -6473,6 +6491,7 @@ public sealed partial class JsCompiler
 
     private void EmitPatternFromLocal(Expression pattern, int sourceSlot, bool isDeclaration)
     {
+        Parse.NestingGuard.Ensure(pattern);
         _b.EmitSlot(Opcode.LoadLocal, sourceSlot);
         EmitPatternFromStack(pattern, isDeclaration);
     }
@@ -6493,6 +6512,7 @@ public sealed partial class JsCompiler
 
     private void EmitPatternFromStack(Expression pattern, bool isDeclaration)
     {
+        Parse.NestingGuard.Ensure(pattern);
         switch (pattern)
         {
             case Identifier id:

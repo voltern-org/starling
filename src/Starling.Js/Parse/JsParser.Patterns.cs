@@ -7,6 +7,7 @@ public ref partial struct JsParser
 {
     private Expression ParseBindingTarget()
     {
+        NestingGuard.Ensure(_current.Start);
         if (Check(JsTokenKind.LBracket))
         {
             return ParseArrayBindingPattern();
@@ -288,6 +289,7 @@ public ref partial struct JsParser
 
     private ArrayPattern ReinterpretArrayPattern(ArrayExpression array)
     {
+        NestingGuard.Ensure(array);
         var elements = new List<ArrayPatternElement>();
         for (var i = 0; i < array.Elements.Count; i++)
         {
@@ -331,6 +333,7 @@ public ref partial struct JsParser
 
     private ObjectPattern ReinterpretObjectPattern(ObjectExpression obj)
     {
+        NestingGuard.Ensure(obj);
         // This object is becoming a destructuring pattern, so any
         // CoverInitializedName it carried is now legal — drop the pending error.
         _coverInitObjects.Remove(obj);

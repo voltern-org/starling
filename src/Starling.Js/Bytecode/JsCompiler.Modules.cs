@@ -162,6 +162,7 @@ public sealed partial class JsCompiler
 
     private static bool StatementHasTopLevelAwait(Statement s)
     {
+        Parse.NestingGuard.Ensure(s);
         switch (s)
         {
             // for await (… of …) — the loop itself is a top-level await.
@@ -277,6 +278,7 @@ public sealed partial class JsCompiler
 
     private static bool ExprHasTopLevelAwait(Expression e)
     {
+        Parse.NestingGuard.Ensure(e);
         switch (e)
         {
             case AwaitExpression:
@@ -613,6 +615,7 @@ public sealed partial class JsCompiler
 
     private static IEnumerable<string> PatternNames(Expression pattern)
     {
+        Parse.NestingGuard.Ensure(pattern);
         switch (pattern)
         {
             case Identifier id: yield return id.Name; break;

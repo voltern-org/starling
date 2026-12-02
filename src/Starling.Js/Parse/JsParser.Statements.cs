@@ -146,6 +146,7 @@ public ref partial struct JsParser
     // -----------------------------------------------------------------------
     private Statement ParseStatement()
     {
+        NestingGuard.Ensure(_current.Start);
         switch (_current.Kind)
         {
             case JsTokenKind.LBrace: return ParseBlock();

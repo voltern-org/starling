@@ -114,6 +114,7 @@ public ref partial struct JsParser
     /// <c>var</c>/<c>let</c>/<c>const</c> and catch-clause binding names.</summary>
     private void CheckPatternBindingNames(Expression target)
     {
+        NestingGuard.Ensure(target);
         if (!_strict)
         {
             return;
@@ -163,6 +164,7 @@ public ref partial struct JsParser
     /// <c>arguments</c>. No-op when not strict.</summary>
     private void CheckAssignmentTarget(Expression target, JsPosition pos)
     {
+        NestingGuard.Ensure(target);
         if (!_strict)
         {
             return;
@@ -231,6 +233,7 @@ public ref partial struct JsParser
 
     private void ValidateParameterElement(Expression p, bool strict, bool forbidDuplicates, HashSet<string>? seen)
     {
+        NestingGuard.Ensure(p);
         switch (p)
         {
             case Identifier id:
@@ -326,6 +329,7 @@ public ref partial struct JsParser
 
     private (BlockStatement Body, bool Strict) ParseFunctionBody()
     {
+        NestingGuard.Ensure(_current.Start);
         var start = _current.Start;
         Expect(JsTokenKind.LBrace, "{ expected");
         var savedNoIn = _disallowInDepth;

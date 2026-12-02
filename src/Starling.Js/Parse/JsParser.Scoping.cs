@@ -97,6 +97,7 @@ public ref partial struct JsParser
     /// patterns.</summary>
     private static void CheckLexicalBindingNotLet(Expression target)
     {
+        NestingGuard.Ensure(target);
         switch (target)
         {
             case Identifier { Name: "let" } id:
@@ -339,6 +340,7 @@ public ref partial struct JsParser
     /// introduce their own scope.</summary>
     private static void CollectVarNames(Statement stmt, HashSet<string> into)
     {
+        NestingGuard.Ensure(stmt);
         switch (stmt)
         {
             case VariableDeclaration vd when vd.Kind == "var":
@@ -516,6 +518,7 @@ public ref partial struct JsParser
 
     private static void CollectPatternNames(Expression target, List<(string Name, JsPosition Pos)> into)
     {
+        NestingGuard.Ensure(target);
         switch (target)
         {
             case Identifier id:

@@ -87,6 +87,7 @@ public ref partial struct JsParser
 
     private ClassBody ParseClassBody()
     {
+        NestingGuard.Ensure(_current.Start);
         var start = _current.Start;
         Expect(JsTokenKind.LBrace, "expected '{' to open class body");
 
