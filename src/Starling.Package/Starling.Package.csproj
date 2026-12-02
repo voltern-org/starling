@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Packs the embeddable engine as one NuGet package. The engine modules are not
+    published on their own, so this project packs their assemblies, XML docs and
+    symbols as its build output. It has no code; nothing else in the repository
+    references it.
+  -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Voltern.Starling</PackageId>
+    <Description>Starling, an experimental web engine written in .NET. Load, drive and render pages from a .NET app with PageSession. CPU paint only.</Description>
+    <PackageTags>browser;web-engine;html;css;javascript;headless;rendering</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeEngineModulesInPackage</TargetsForTfmSpecificBuildOutput>
+    <TargetsForTfmSpecificDebugSymbolsInPackage>$(TargetsForTfmSpecificDebugSymbolsInPackage);IncludeEngineModuleSymbolsInPackage</TargetsForTfmSpecificDebugSymbolsInPackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Private project references are bundled and stay out of the package
+         dependencies. Starling.Engine's other module references come with it. -->
+    <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Package dependencies of the bundled modules. A private project reference
+         does not flow its packages into the package dependencies, so list them
+         here. Keep this list in step with the modules' own references. -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="System.Text.Encoding.CodePages" NoWarn="NU1510" />
+    <PackageReference Include="SixLabors.ImageSharp" />
+    <PackageReference Include="SixLabors.Fonts" />
+    <PackageReference Include="SixLabors.ImageSharp.Drawing" />
+    <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" />
+    <PackageReference Include="Silk.NET.WebGPU" />
+    <PackageReference Include="Silk.NET.WebGPU.Extensions.WGPU" />
+    <PackageReference Include="Wasmtime" />
+    <PackageReference Include="AngleSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\docs\packages\Voltern.Starling.md" Pack="true" PackagePath="README.md" Visible="false" />
+    <None Include="..\..\NOTICE" Pack="true" PackagePath="" Visible="false" />
+    <None Include="..\..\THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" Visible="false" />
+  </ItemGroup>
+  <Target Name="ResolveBundledEngineModules" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <_BundledModule Include="@(ReferenceCopyLocalPaths)"
+                      Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="IncludeEngineModulesInPackage" DependsOnTargets="ResolveBundledEngineModules">
+    <ItemGroup>
+      <!-- Drop this project's own empty assembly and docs. -->
+      <BuiltProjectOutputGroupOutput Remove="@(BuiltProjectOutputGroupOutput)" />
+      <DocumentationProjectOutputGroupOutput Remove="@(DocumentationProjectOutputGroupOutput)" />
+      <BuildOutputInPackage Include="@(_BundledModule);@(_BundledModule->'%(RootDir)%(Directory)%(Filename).xml')" />
+    </ItemGroup>
+  </Target>
+  <Target Name="IncludeEngineModuleSymbolsInPackage" DependsOnTargets="ResolveBundledEngineModules">
+    <ItemGroup>
+      <DebugSymbolsProjectOutputGroupOutput Remove="@(DebugSymbolsProjectOutputGroupOutput)" />
+      <_BundledModulePdb Include="@(_BundledModule->'%(RootDir)%(Directory)%(Filename).pdb')" />
+      <TfmSpecificDebugSymbolsFile Include="@(_BundledModulePdb)"
+                                   TargetPath="%(_BundledModulePdb.Filename)%(_BundledModulePdb.Extension)"
+                                   TargetFramework="$(TargetFramework)" />
+    </ItemGroup>
+  </Target>
+</Project>

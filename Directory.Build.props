@@ -20,6 +20,7 @@
     <IsNet11Cone Condition=" '$(MSBuildProjectName)' == 'Starling.Bindings'
                           or '$(MSBuildProjectName)' == 'Starling.Engine'
                           or '$(MSBuildProjectName)' == 'Starling.Headless'
+                          or '$(MSBuildProjectName)' == 'Starling.Package'
                           or '$(MSBuildProjectName)' == 'Starling.E2E'
                           or '$(MSBuildProjectName)' == 'Starling.Bindings.Tests'
                           or '$(MSBuildProjectName)' == 'Starling.Engine.Tests'
@@ -48,6 +49,11 @@
     <Authors>Cody Mullins</Authors>
     <Copyright>Copyright 2026 Cody Mullins</Copyright>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <!-- Shared by the published packages: Voltern.Starling and
+         Voltern.Starling.Tool. -->
+    <Version>0.1.0</Version>
+    <PackageProjectUrl>https://github.com/voltern-org/starling</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/voltern-org/starling</RepositoryUrl>
 
     <!-- CI supplies the license via the SIXLABORS_LICENSE_KEY secret (exposed
          as an env var on the build jobs). MSBuild surfaces env vars as
