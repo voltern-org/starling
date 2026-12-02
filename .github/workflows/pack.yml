@@ -52,7 +52,7 @@ jobs:
       # The key from this step lasts one hour, so it runs right before the push.
       - name: Sign in to nuget.org
         id: nuget-login
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           # The nuget.org profile name that made the policy, not an email address.
           user: codymullins
