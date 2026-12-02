@@ -133,17 +133,101 @@ public class JsCompilerLimitTests
             .Which.Position.Line.Should().Be(1, "the error names the source that crossed the limit");
     }
 
-    // A call opcode holds its argument count in one byte.
+    // ---- Calls with more arguments than the 8-bit count of a call opcode -----
+
+    // The callee reports "count:matches", where matches is the number of
+    // arguments that hold their own 1-based position. A dropped, repeated or
+    // reordered argument changes it.
+    private const string CallPrelude = """
+        function check(a, from) {
+            var m = 0;
+            for (var k = from; k < a.length; k++) { if (a[k] === k - from + 1) { m++; } }
+            return (a.length - from) + ":" + m;
+        }
+        function f() { return check(arguments, 0); }
+        var o = { tag: "o", f: function () { return this.tag + ":" + check(arguments, 0); } };
+        function C() { this.r = check(arguments, 0); }
+        class B { m() { return this.tag + ":" + check(arguments, 0); } }
+
+        """;
+
+    // 255 is the last count the call opcodes hold. 2000 is more values than
+    // the evaluation stack of one frame holds.
+    private static readonly int[] ArgumentCounts = [255, 256, 300, 2000];
+
+    // ARGS is replaced with "1,2,…,N" and N with the count.
     [TestMethod]
-    [DataRow("f(ARGS);")]
-    [DataRow("o.f(ARGS);")]
-    [DataRow("new f(ARGS);")]
-    [DataRow("f`TEMPLATE`;")]
-    public void More_than_255_arguments_is_rejected(string source)
+    [DataRow("f(ARGS)", "N:N")]
+    [DataRow("f?.(ARGS)", "N:N")]
+    [DataRow("(0, f)(ARGS)", "N:N")]
+    [DataRow("f(...[1, 2], ARGS_FROM_3)", "N:N")]
+    [DataRow("o.f(ARGS)", "o:N:N")]
+    [DataRow("o['f'](ARGS)", "o:N:N")]
+    [DataRow("o?.f(ARGS)", "o:N:N")]
+    [DataRow("o.f?.(ARGS)", "o:N:N")]
+    [DataRow("(function () { with (o) { return f(ARGS); } })()", "o:N:N")]
+    [DataRow("new C(ARGS).r", "N:N")]
+    [DataRow("new (class extends B { tag = 'sub'; m() { return 'own'; } go() { return super.m(ARGS); } })().go()", "sub:N:N")]
+    [DataRow("new (class { tag = 'p'; #m() { return this.tag + ':' + check(arguments, 0); } go() { return this.#m(ARGS); } })().go()", "p:N:N")]
+    [DataRow("String((0, eval)('1 + 1', ARGS))", "2")]
+    public void Call_passes_every_argument_at_any_count(string expression, string expected)
     {
-        source = source
-            .Replace("ARGS", Repeat("1,", 299) + "1")
-            .Replace("TEMPLATE", Repeat("${1}", 300));
+        foreach (var count in ArgumentCounts)
+        {
+            var n = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var source = CallPrelude + expression
+                .Replace("ARGS_FROM_3", string.Join(",", Enumerable.Range(3, count - 2)))
+                .Replace("ARGS", string.Join(",", Enumerable.Range(1, count))) + ";";
+
+            Eval(source).AsString.Should().Be(expected.Replace("N", n), $"{expression} with {count} arguments");
+        }
+    }
+
+    [TestMethod]
+    public void Tagged_template_passes_every_substitution_at_any_count()
+    {
+        foreach (var count in ArgumentCounts)
+        {
+            var template = string.Concat(Enumerable.Range(1, count).Select(i => "${" + i + "}"));
+            var source = CallPrelude
+                + "function tag(strings) { return strings.length + ':' + strings.raw.length + ':' + check(arguments, 1); }"
+                + "var t = { tag: 't', m: function (strings) { return this.tag + ':' + check(arguments, 1); } };"
+                + "tag`" + template + "` + '|' + t.m`" + template + "`;";
+
+            Eval(source).AsString.Should().Be($"{count + 1}:{count + 1}:{count}:{count}|t:{count}:{count}",
+                $"a tagged template with {count} substitutions");
+        }
+    }
+
+    [TestMethod]
+    public void Many_arguments_are_evaluated_once_from_left_to_right_after_the_callee()
+        => Eval(CallPrelude + """
+            var i = 0;
+            function pick() { i = 1; return f; }
+            pick()(
+            """ + Repeat("i++,", 299) + "i++) + '|' + i;")
+            .AsString.Should().Be("300:300|301");
+
+    [TestMethod]
+    public void A_nullish_optional_call_does_not_evaluate_its_many_arguments()
+        => Eval("""
+            var i = 0, none = null, obj = {};
+            var a = none?.f(
+            """ + Repeat("i++,", 299) + "i++); var b = obj.f?.(" + Repeat("i++,", 299) + "i++);"
+              + "var c = none?.(" + Repeat("i++,", 299) + "i++); [a, b, c, i].join();")
+            .AsString.Should().Be(",,,0");
+
+    [TestMethod]
+    public void A_call_of_a_non_function_with_many_arguments_is_a_TypeError()
+        => Eval("var x = 1, r; try { x(" + Repeat("1,", 299) + "1); r = 'called'; } catch (e) { r = e.name; } r;")
+            .AsString.Should().Be("TypeError");
+
+    // A direct eval reads the caller's scope, so it cannot take the same route
+    // as the calls above. More than 255 arguments stay over a limit there.
+    [TestMethod]
+    public void Direct_eval_with_more_than_255_arguments_is_rejected()
+    {
+        var source = "eval('1'," + Repeat("1,", 299) + "1);";
 
         var compile = () => JsCompiler.CompileForEval(new JsParser(source).ParseProgram());
 
@@ -160,8 +244,8 @@ public class JsCompilerLimitTests
             }
             var strings = [];
             for (var i = 0; i < 70000; i++) { strings.push("'s" + i + "'"); }
-            [attempt("[" + strings.join() + "]"), attempt("f(" + "1,".repeat(299) + "1)")].join();
-            """).AsString.Should().Be("SyntaxError,SyntaxError");
+            [attempt("[" + strings.join() + "]"), attempt("eval('1'," + "1,".repeat(299) + "1)"), attempt("f(" + "1,".repeat(299) + "1)")].join();
+            """).AsString.Should().Be("SyntaxError,SyntaxError,evaluated");
 
     private static string Repeat(string part, int count) => string.Concat(Enumerable.Repeat(part, count));
 

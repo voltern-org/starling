@@ -3937,10 +3937,7 @@ public sealed partial class JsCompiler
     {
         var quasi = tte.Quasi;
         var argCount = 1 + quasi.Expressions.Count; // strings object + substitutions
-        if (argCount > 255)
-        {
-            throw ChunkBuilder.TooLarge("more than 255 arguments in a tagged template", tte.Start);
-        }
+        var argsAsArray = argCount > MaxDirectArguments;
 
         // Emit the tag callee, mirroring EmitCall's this-binding: obj.tag`…` and
         // obj[k]`…` leave [receiver, fn] for CallMethod; a bare tag leaves [fn]
@@ -3987,16 +3984,36 @@ public sealed partial class JsCompiler
             raw[i] = quasi.RawQuasis[i];
         }
 
+        if (argsAsArray)
+        {
+            _b.Emit(Opcode.NewArray);
+        }
+
         _b.EmitU16(Opcode.TemplateObject, _b.AddConstant(new TemplateObjectTemplate(cooked, raw)));
+        if (argsAsArray)
+        {
+            _b.Emit(Opcode.ArrayAppend);
+        }
 
         // args 1.. — the substitution values, in source order.
         foreach (var sub in quasi.Expressions)
         {
             EmitExpression(sub);
+            if (argsAsArray)
+            {
+                _b.Emit(Opcode.ArrayAppend);
+            }
         }
 
         RecordPos(tte);
-        _b.Emit(method ? Opcode.CallMethod : Opcode.Call, (byte)argCount);
+        if (argsAsArray)
+        {
+            _b.Emit(method ? Opcode.CallApplyMethod : Opcode.CallApply);
+        }
+        else
+        {
+            _b.Emit(method ? Opcode.CallMethod : Opcode.Call, (byte)argCount);
+        }
     }
 
     /// <summary>
@@ -5339,18 +5356,22 @@ public sealed partial class JsCompiler
         }
     }
 
+    /// <summary>Most arguments that <see cref="Opcode.Call"/>,
+    /// <see cref="Opcode.CallMethod"/> and <see cref="Opcode.New"/> take from
+    /// the stack: their count operand is one byte.</summary>
+    private const int MaxDirectArguments = 255;
+
     private void EmitCallCore(CallExpression call)
     {
-        if (call.Arguments.Count > 255)
-        {
-            throw ChunkBuilder.TooLarge("more than 255 arguments in a call", call.Start);
-        }
-
         var hasSpread = false;
         foreach (var arg in call.Arguments)
         {
             if (arg is SpreadElement) { hasSpread = true; break; }
         }
+
+        // A call opcode holds its argument count in one byte. A call with more
+        // arguments passes them as an array, as a call with a spread does.
+        var argsAsArray = hasSpread || call.Arguments.Count > MaxDirectArguments;
 
         // super.method(args) — must bind this=current this.
         if (call.Callee is SuperPropertyExpression sp)
@@ -5369,7 +5390,7 @@ public sealed partial class JsCompiler
                 var name = ((Identifier)sp.Property).Name;
                 _b.EmitU16(Opcode.LoadSuperProperty, _b.AddConstant(name));             // [this, fn]
             }
-            if (hasSpread)
+            if (argsAsArray)
             {
                 EmitArgsAsArray(call.Arguments);
                 RecordPos(call);
@@ -5447,7 +5468,7 @@ public sealed partial class JsCompiler
                 _b.PatchJump(fnNotNullish);                              // [obj, fn] (proceed)
             }
 
-            if (hasSpread)
+            if (argsAsArray)
             {
                 // Build args array first, then apply.
                 EmitArgsAsArray(call.Arguments);
@@ -5479,7 +5500,7 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.LoadUndefined);   // [undefined]
                 EmitIdLoadStatic(calleeId.Name); // [undefined, fn]
             });
-            if (hasSpread)
+            if (argsAsArray)
             {
                 EmitArgsAsArray(call.Arguments);
                 RecordPos(call);
@@ -5513,6 +5534,14 @@ public sealed partial class JsCompiler
             // wp:M3-72 — snapshot the calling function's variable environment so
             // the VM can build the caller scope the eval'd code reads/writes and
             // run the §19.2.1.3 EvalDeclarationInstantiation early-error checks.
+            // DirectEval takes its arguments from the stack with a one-byte
+            // count. The array route would make this an indirect eval, which
+            // reads the global scope, so more arguments stay over a limit.
+            if (call.Arguments.Count > MaxDirectArguments)
+            {
+                throw ChunkBuilder.TooLarge("more than 255 arguments in a direct eval", call.Start);
+            }
+
             var descIdx = _b.AddConstant(BuildEvalScopeDescriptor());
             // wp:M3-73 — this chunk lexically contains a direct eval, so a
             // non-strict frame built from it eagerly allocates a var store at
@@ -5547,7 +5576,7 @@ public sealed partial class JsCompiler
             _b.PatchJump(notNullish);                              // [callee] (proceed)
         }
 
-        if (hasSpread)
+        if (argsAsArray)
         {
             EmitArgsAsArray(call.Arguments);
             RecordPos(call);
@@ -7023,7 +7052,7 @@ public sealed partial class JsCompiler
             if (arg is SpreadElement) { hasSpread = true; break; }
         }
 
-        if (hasSpread)
+        if (hasSpread || ne.Arguments.Count > MaxDirectArguments)
         {
             EmitArgsAsArray(ne.Arguments);
             RecordPos(ne);
@@ -7033,11 +7062,6 @@ public sealed partial class JsCompiler
         foreach (var arg in ne.Arguments)
         {
             EmitExpression(arg);
-        }
-
-        if (ne.Arguments.Count > 255)
-        {
-            throw ChunkBuilder.TooLarge("more than 255 arguments in a new expression", ne.Start);
         }
 
         RecordPos(ne);
