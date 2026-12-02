@@ -227,6 +227,73 @@ public class IdlParserTests
     }
 
     [TestMethod]
+    public void Extended_attribute_with_a_string_or_number_value()
+    {
+        // html.idl: [Reflect="accept-charset"], [ReflectDefault=20], [ReflectDefault=1.0].
+        var iface = Single<IdlInterface>(
+            "interface X { [Reflect=\"accept-charset\"] attribute DOMString acceptCharset; " +
+            "[Reflect, ReflectDefault=20] attribute unsigned long cols; [ReflectDefault=-1.5] attribute double low; };");
+
+        var attrs = iface.Members.OfType<IdlAttribute>().ToList();
+        var reflect = attrs[0].ExtendedAttributes.Single();
+        reflect.Kind.Should().Be(IdlExtAttrKind.Literal);
+        reflect.Identifier.Should().Be("accept-charset");
+        attrs[1].ExtendedAttributes.Select(a => a.Kind).Should().Equal(IdlExtAttrKind.NoArgs, IdlExtAttrKind.Literal);
+        attrs[1].ExtendedAttributes[1].Identifier.Should().Be("20");
+        attrs[2].ExtendedAttributes.Single().Identifier.Should().Be("-1.5");
+    }
+
+    [TestMethod]
+    public void Extended_attribute_with_a_list_of_numbers()
+    {
+        // html.idl: [ReflectRange=(0, 8)].
+        var attr = Single<IdlInterface>("interface X { [ReflectRange=(0, 8)] attribute unsigned long size; };")
+            .Members.OfType<IdlAttribute>().Single();
+
+        var range = attr.ExtendedAttributes.Single();
+        range.Kind.Should().Be(IdlExtAttrKind.LiteralList);
+        range.Identifiers.Should().Equal("0", "8");
+    }
+
+    [TestMethod]
+    public void Identifier_list_stays_an_identifier_list()
+    {
+        var exposed = Single<IdlInterface>("[Exposed=(Window,Worker)] interface X {};").ExtendedAttributes.Single();
+
+        exposed.Kind.Should().Be(IdlExtAttrKind.IdentList);
+        exposed.Identifiers.Should().Equal("Window", "Worker");
+    }
+
+    [TestMethod]
+    public void Extended_attribute_on_a_union_member_type()
+    {
+        // webidl.idl: typedef (ArrayBuffer or SharedArrayBuffer or [AllowShared] ArrayBufferView) AllowSharedBufferSource;
+        var td = Single<IdlTypedef>("typedef (ArrayBuffer or [AllowShared] ArrayBufferView) AllowSharedBufferSource;");
+
+        td.Type.Union.Select(u => u.Name).Should().Equal("ArrayBuffer", "ArrayBufferView");
+        td.Type.Union[0].ExtendedAttributes.Should().BeEmpty();
+        td.Type.Union[1].ExtendedAttributes.Single().Name.Should().Be("AllowShared");
+    }
+
+    [TestMethod]
+    public void Async_iterable_declaration()
+    {
+        // streams.idl and fs.idl use the one-word form.
+        var iface = Parse(
+            "interface A { async_iterable<any>(optional ReadableStreamIteratorOptions options = {}); };" +
+            "interface B { async_iterable<USVString, FileSystemHandle>; };").Definitions.OfType<IdlInterface>().ToList();
+
+        var value = iface[0].Members.OfType<IdlIterable>().Single();
+        value.Async.Should().BeTrue();
+        value.KeyType.Should().BeNull();
+        value.Arguments.Single().Name.Should().Be("options");
+        var pair = iface[1].Members.OfType<IdlIterable>().Single();
+        pair.Async.Should().BeTrue();
+        pair.KeyType!.Name.Should().Be("USVString");
+        pair.ValueType.Name.Should().Be("FileSystemHandle");
+    }
+
+    [TestMethod]
     public void All_vendored_idl_parses()
     {
         // Smoke test: every vendored spec parses without error.

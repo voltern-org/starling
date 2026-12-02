@@ -12,6 +12,8 @@ namespace Starling.IdlGen;
 // Commands:
 //   parse   Parse every vendored IDL file and print a per-file summary. A smoke
 //           test for the parser. Exits non-zero if any file fails to parse.
+//           Takes an optional directory, to check a webref checkout before a
+//           refresh.
 //
 // Run from the repo root:
 //   dotnet run --project tools/Starling.IdlGen -- parse
@@ -25,7 +27,7 @@ public static class Program
         string command = args.Length > 0 ? args[0] : "help";
         return command switch
         {
-            "parse" => RunParse(idlDir),
+            "parse" => RunParse(args.Length > 1 ? args[1] : idlDir),
             "model" => RunModel(idlDir),
             "emit" => RunEmit(idlDir, repoRoot),
             "manifest" => RunManifest(idlDir, repoRoot),

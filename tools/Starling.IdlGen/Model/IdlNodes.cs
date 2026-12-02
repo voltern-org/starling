@@ -36,6 +36,8 @@ public enum IdlExtAttrKind
     ArgList,       // [Constructor(double x)]  (legacy)
     NamedArgList,  // [LegacyFactoryFunction=Image(DOMString src)]
     Wildcard,      // [Exposed=*]
+    Literal,       // [Reflect="rel"], [ReflectDefault=20]  (text in Identifier)
+    LiteralList,   // [ReflectRange=(0, 8)]  (texts in Identifiers)
 }
 
 public sealed record IdlExtendedAttribute

@@ -77,6 +77,22 @@ public sealed class IdlParser
         return Advance().Text;
     }
 
+    // The value of an extended attribute such as [Reflect="rel"], [ReflectDefault=1.0]
+    // or [ReflectRange=(0, 8)]: a string, integer or decimal token.
+    private bool IsLiteral() =>
+        Cur.Kind is IdlTokenKind.String or IdlTokenKind.Integer or IdlTokenKind.Decimal || IsPunct("-");
+
+    private string ExpectLiteral()
+    {
+        string sign = TryPunct("-") ? "-" : "";
+        if (Cur.Kind is not (IdlTokenKind.String or IdlTokenKind.Integer or IdlTokenKind.Decimal))
+        {
+            throw Error("expected a string or number");
+        }
+
+        return sign + Advance().Text;
+    }
+
     private IdlParseException Error(string what) =>
         new($"Web IDL parse error: {what} but found {Cur.Kind} '{Cur.Text}' at line {Cur.Line}, col {Cur.Col}");
 
@@ -333,6 +349,10 @@ public sealed class IdlParser
             Advance(); // "async"
             member = ParseIterable(async: true);
         }
+        else if (IsIdent("async_iterable"))
+        {
+            member = ParseIterable(async: true);
+        }
         else if (IsIdent("maplike"))
         {
             Advance();
@@ -462,10 +482,11 @@ public sealed class IdlParser
         if (IsPunct("("))
         {
             Advance();
-            var members = new List<IdlType> { ParseTypeInner() };
+            // A union member type can carry its own extended attributes.
+            var members = new List<IdlType> { ParseType() };
             while (TryIdent("or"))
             {
-                members.Add(ParseTypeInner());
+                members.Add(ParseType());
             }
 
             ExpectPunct(")");
@@ -627,14 +648,24 @@ public sealed class IdlParser
             if (IsPunct("("))
             {
                 Advance();
-                var ids = new List<string> { ExpectIdentifier() };
+                bool literals = IsLiteral();
+                var ids = new List<string> { literals ? ExpectLiteral() : ExpectIdentifier() };
                 while (TryPunct(","))
                 {
-                    ids.Add(ExpectIdentifier());
+                    ids.Add(literals ? ExpectLiteral() : ExpectIdentifier());
                 }
 
                 ExpectPunct(")");
-                return new IdlExtendedAttribute { Name = name, Kind = IdlExtAttrKind.IdentList, Identifiers = ids };
+                return new IdlExtendedAttribute
+                {
+                    Name = name,
+                    Kind = literals ? IdlExtAttrKind.LiteralList : IdlExtAttrKind.IdentList,
+                    Identifiers = ids,
+                };
+            }
+            if (IsLiteral())
+            {
+                return new IdlExtendedAttribute { Name = name, Kind = IdlExtAttrKind.Literal, Identifier = ExpectLiteral() };
             }
             if (TryPunct("*"))
             {
