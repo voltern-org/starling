@@ -6800,15 +6800,17 @@ public sealed partial class JsCompiler
         EmitArrayPatternIter(elems, isDeclaration);
     }
 
-    /// <summary>§8.5.3 IteratorBindingInitialization / §13.15.5.3
+    /// <summary>§8.6.3 IteratorBindingInitialization / §13.15.5.5
     /// IteratorDestructuringAssignmentEvaluation — lower an array pattern to the
     /// iterator protocol: <c>GetIterator</c> (TypeError on a non-iterable RHS),
-    /// step per element, then <c>IteratorClose</c> on completion. Closing fires
-    /// the iterator's <c>return()</c> when the pattern consumed fewer elements
-    /// than the iterator yields, or on an abrupt completion while binding (the
-    /// element-binding work is wrapped in a try region that closes the iterator
-    /// then rethrows). When the iterator is exhausted exactly (or a rest element
-    /// drains it) the record is already Done, so the close is a no-op.</summary>
+    /// step per element, then <c>IteratorClose</c> when the record is not Done.
+    /// The element work runs in a try region with a finalizer, so every abrupt
+    /// completion closes the iterator too: a throw (return()-errors are
+    /// swallowed so the throw wins) and a generator <c>return()</c> delivered at
+    /// a <c>yield</c> inside the pattern (return()-errors and non-object results
+    /// replace the completion, §7.4.11 IteratorClose). When the iterator is
+    /// exhausted exactly (or a rest element drains it) the record is already
+    /// Done, so the close is a no-op.</summary>
     private void EmitArrayPatternIter(List<ArrayElem> elems, bool isDeclaration)
     {
         // The RHS value is on the stack. GetIterator → handle in a local.
@@ -6816,13 +6818,10 @@ public sealed partial class JsCompiler
         var handleSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, handleSlot);
 
-        // Wrap the element-binding work in a try region so an abrupt completion
-        // (a default that throws, a nested pattern that throws, a non-object
-        // iterator-result, etc.) still runs IteratorClose before propagating.
         _b.Emit(Opcode.EnterTry);
-        var catchOperandPos = _b.Position;
-        _b.EmitI32Raw(-1);              // catch offset (patched below)
-        _b.EmitI32Raw(-1);              // finally offset (none → -1)
+        _b.EmitI32Raw(-1);              // no catch handler
+        var finallyOperandPos = _b.Position;
+        _b.EmitI32Raw(-1);              // finally offset (patched below)
 
         _tryDepth++;
         try
@@ -6838,9 +6837,21 @@ public sealed partial class JsCompiler
                         _b.Emit(Opcode.Pop);
                         break;
                     case ArrayElemKind.Rest:
-                        _b.EmitSlot(Opcode.LoadLocal, handleSlot);
-                        _b.Emit(Opcode.IteratorRest);
-                        EmitPatternFromStack(elem.Target!, isDeclaration);
+                        // §13.15.5.5 AssignmentRestElement — a member target's
+                        // reference is evaluated before the iterator is drained.
+                        if (!isDeclaration && elem.Target is MemberExpression restTarget)
+                        {
+                            var restRef = EmitMemberReference(restTarget);
+                            _b.EmitSlot(Opcode.LoadLocal, handleSlot);
+                            _b.Emit(Opcode.IteratorRest);
+                            EmitStoreToMemberReference(restRef, null);
+                        }
+                        else
+                        {
+                            _b.EmitSlot(Opcode.LoadLocal, handleSlot);
+                            _b.Emit(Opcode.IteratorRest);
+                            EmitPatternFromStack(elem.Target!, isDeclaration);
+                        }
                         break;
                     case ArrayElemKind.Element:
                         // §13.15.5.5 AssignmentElement — for an assignment
@@ -6850,7 +6861,10 @@ public sealed partial class JsCompiler
                         // throwing reference does not call next().
                         if (!isDeclaration && elem.Target is MemberExpression meTarget)
                         {
-                            EmitOrderedMemberElement(meTarget, elem.Default, handleSlot);
+                            var elemRef = EmitMemberReference(meTarget);
+                            _b.EmitSlot(Opcode.LoadLocal, handleSlot);
+                            _b.Emit(Opcode.IteratorBindNext);   // [value]
+                            EmitStoreToMemberReference(elemRef, elem.Default);
                         }
                         else
                         {
@@ -6875,31 +6889,31 @@ public sealed partial class JsCompiler
         }
 
         _b.Emit(Opcode.LeaveTry);
+
+        // Finalizer: close only for an abrupt pending completion (a Normal
+        // completion falls through EndFinally to the close below).
+        _b.PatchI32(finallyOperandPos, _b.Position - (finallyOperandPos + 4));
+        _b.EmitSlot(Opcode.LoadLocal, handleSlot);
+        _b.Emit(Opcode.IteratorCloseFinally);
+        _b.Emit(Opcode.EndFinally);
+
         // Normal completion: close the iterator if it is not already Done
         // (i.e. the pattern consumed fewer elements than the iterator yields).
         _b.EmitSlot(Opcode.LoadLocal, handleSlot);
         _b.Emit(Opcode.IteratorClose);
-        var jPastCatch = _b.EmitJump(Opcode.Jump);
-
-        // Catch: the thrown value is on the stack (sp reset to the try base).
-        // Close the iterator (swallowing return()-errors so the original throw
-        // wins) and rethrow.
-        var catchDelta = _b.Position - (catchOperandPos + 8);
-        _b.PatchI32(catchOperandPos, catchDelta);
-        _b.EmitSlot(Opcode.LoadLocal, handleSlot);  // [thrown, handle]
-        _b.Emit(Opcode.IteratorCloseForThrow);      // [thrown]
-        _b.Emit(Opcode.Throw);                       // rethrow
-
-        _b.PatchJump(jPastCatch);
     }
 
-    /// <summary>§13.15.5.5 AssignmentElement with a member-expression target:
-    /// evaluate the target reference (object, and the computed key) FIRST, then
-    /// step the iterator, apply any default, and store — so a throwing reference
-    /// expression aborts before <c>next()</c> is ever called.</summary>
-    private void EmitOrderedMemberElement(MemberExpression me, Expression? fallback, int handleSlot)
+    /// <summary>A destructuring member target whose reference was evaluated
+    /// ahead of the value it receives: the base object and, for a computed
+    /// member, the raw key expression value (ToPropertyKey runs at the store,
+    /// §13.15.5.6).</summary>
+    private readonly record struct MemberReference(MemberExpression Member, int ObjSlot, int KeySlot);
+
+    /// <summary>§13.15.5.5 / §13.15.5.6 — evaluate a member destructuring
+    /// target's reference (object, and the computed key) before the value it
+    /// receives is read, so a throwing reference aborts first.</summary>
+    private MemberReference EmitMemberReference(MemberExpression me)
     {
-        // Pre-evaluate the reference into temp slots.
         var objSlot = _b.ReserveLocal();
         EmitExpression(me.Object);
         _b.EmitSlot(Opcode.StoreLocal, objSlot);
@@ -6911,13 +6925,19 @@ public sealed partial class JsCompiler
             _b.EmitSlot(Opcode.StoreLocal, keySlot);
         }
 
-        // Step the iterator into a value temp.
+        return new MemberReference(me, objSlot, keySlot);
+    }
+
+    /// <summary>Store the value on the stack into a reference from
+    /// <see cref="EmitMemberReference"/>, applying <paramref name="fallback"/>
+    /// when the value is undefined. Consumes the value.</summary>
+    private void EmitStoreToMemberReference(MemberReference r, Expression? fallback)
+    {
+        var me = r.Member;
         var valueSlot = _b.ReserveLocal();
-        _b.EmitSlot(Opcode.LoadLocal, handleSlot);
-        _b.Emit(Opcode.IteratorBindNext);   // [value]
         _b.EmitSlot(Opcode.StoreLocal, valueSlot);
 
-        // Apply default when the stepped value is undefined.
+        // Apply default when the value is undefined.
         if (fallback is not null)
         {
             _b.EmitSlot(Opcode.LoadLocal, valueSlot);
@@ -6930,10 +6950,10 @@ public sealed partial class JsCompiler
         }
 
         // Store value into the pre-evaluated reference.
-        _b.EmitSlot(Opcode.LoadLocal, objSlot);
+        _b.EmitSlot(Opcode.LoadLocal, r.ObjSlot);
         if (me.Computed)
         {
-            _b.EmitSlot(Opcode.LoadLocal, keySlot);
+            _b.EmitSlot(Opcode.LoadLocal, r.KeySlot);
         }
 
         _b.EmitSlot(Opcode.LoadLocal, valueSlot);
@@ -6972,8 +6992,13 @@ public sealed partial class JsCompiler
                 continue;
             }
 
-            EmitObjectPatternPropertyLoad(srcSlot, prop.Key, prop.Computed, exclusions);
-            EmitPatternFromStack(prop.Value, isDeclaration);
+            var (target, fallback) = prop.Value switch
+            {
+                AssignmentExpression { Op: JsTokenKind.Eq } a => (a.Target, a.Value),
+                AssignmentPattern ap => (ap.Target, ap.Default),
+                _ => (prop.Value, (Expression?)null),
+            };
+            EmitObjectPatternProperty(srcSlot, prop.Key, prop.Computed, target, fallback, exclusions, isDeclaration);
         }
     }
 
@@ -6986,15 +7011,7 @@ public sealed partial class JsCompiler
         var exclusions = new List<RestExclusion>();
         foreach (var prop in obj.Properties)
         {
-            EmitObjectPatternPropertyLoad(srcSlot, prop.Key, prop.Computed, exclusions);
-            if (prop.Default is null)
-            {
-                EmitPatternFromStack(prop.Target, isDeclaration);
-            }
-            else
-            {
-                EmitDefaultedPattern(prop.Target, prop.Default, isDeclaration);
-            }
+            EmitObjectPatternProperty(srcSlot, prop.Key, prop.Computed, prop.Target, prop.Default, exclusions, isDeclaration);
         }
         if (obj.Rest is not null)
         {
@@ -7002,29 +7019,67 @@ public sealed partial class JsCompiler
         }
     }
 
-    private void EmitObjectPatternPropertyLoad(int srcSlot, Expression key, bool computed, List<RestExclusion> exclusions)
+    /// <summary>§13.15.5.6 KeyedDestructuringAssignmentEvaluation / §8.6.2
+    /// KeyedBindingInitialization — one property of an object pattern. Order:
+    /// the property name (a computed key runs ToPropertyKey here), then a
+    /// member target's reference, then the source Get, then any default, then
+    /// the store.</summary>
+    private void EmitObjectPatternProperty(
+        int srcSlot, Expression key, bool computed, Expression target, Expression? fallback,
+        List<RestExclusion> exclusions, bool isDeclaration)
     {
+        var keySlot = -1;
+        string? name = null;
         if (computed)
         {
-            var keySlot = _b.ReserveLocal();
+            keySlot = _b.ReserveLocal();
             EmitExpression(key);
+            _b.Emit(Opcode.ToPropertyKey);
             _b.EmitSlot(Opcode.StoreLocal, keySlot);
-            _b.EmitSlot(Opcode.LoadLocal, srcSlot);
-            _b.EmitSlot(Opcode.LoadLocal, keySlot);
-            _b.Emit(Opcode.LoadComputed);
             exclusions.Add(new RestExclusion(RestExclusionKind.Local, null, keySlot));
         }
         else
         {
-            var name = PropertyName(key);
-            _b.EmitSlot(Opcode.LoadLocal, srcSlot);
-            _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant(name));
+            name = PropertyName(key);
             exclusions.Add(new RestExclusion(RestExclusionKind.Constant, name, -1));
+        }
+
+        MemberReference? targetRef = !isDeclaration && target is MemberExpression me
+            ? EmitMemberReference(me)
+            : null;
+
+        _b.EmitSlot(Opcode.LoadLocal, srcSlot);
+        if (computed)
+        {
+            _b.EmitSlot(Opcode.LoadLocal, keySlot);
+            _b.Emit(Opcode.LoadComputed);
+        }
+        else
+        {
+            _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant(name!));
+        }
+
+        if (targetRef is { } r)
+        {
+            EmitStoreToMemberReference(r, fallback);
+        }
+        else if (fallback is null)
+        {
+            EmitPatternFromStack(target, isDeclaration);
+        }
+        else
+        {
+            EmitDefaultedPattern(target, fallback, isDeclaration);
         }
     }
 
     private void EmitObjectRest(int srcSlot, List<RestExclusion> exclusions, Expression target, bool isDeclaration)
     {
+        // §13.15.5.4 RestDestructuringAssignmentEvaluation — a member target's
+        // reference is evaluated before the properties are copied.
+        MemberReference? targetRef = !isDeclaration && target is MemberExpression me
+            ? EmitMemberReference(me)
+            : null;
         _b.EmitSlot(Opcode.LoadLocal, srcSlot);
         foreach (var ex in exclusions)
         {
@@ -7038,7 +7093,14 @@ public sealed partial class JsCompiler
             }
         }
         _b.EmitU16(Opcode.RestObject, exclusions.Count);
-        EmitPatternFromStack(target, isDeclaration);
+        if (targetRef is { } r)
+        {
+            EmitStoreToMemberReference(r, null);
+        }
+        else
+        {
+            EmitPatternFromStack(target, isDeclaration);
+        }
     }
 
     private void EmitArrayLiteral(ArrayExpression ae)

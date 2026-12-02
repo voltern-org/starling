@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -200,6 +201,123 @@ public class JsDestructuringTests
             .AsNumber.Should().Be(3);
         Eval("var o = { m() { var f = () => this; return f() === this; } }; o.m();")
             .AsBool.Should().BeTrue();
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-iteratorbindinginitialization", "8.6.3 IteratorBindingInitialization")]
+    public void Array_destructuring_in_a_loop_leaves_the_operand_stack_balanced()
+    {
+        // Each element step and each rest element must consume the iterator
+        // record it reads. A leaked operand per destructuring overflows the
+        // JS stack after about a thousand iterations.
+        Eval("""
+            var x = [1, 2, 3], sum = 0;
+            for (var i = 0; i < 5000; i++) {
+                var [a, b] = x;
+                var [, c, ...r] = x;
+                [a, ...b] = x;
+                sum += a + c + r[0] + b.length;
+            }
+            sum;
+            """).AsNumber.Should().Be(5000 * 8);
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-destructuringassignmentevaluation", "13.15.5.2 DestructuringAssignmentEvaluation")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-iteratorclose", "7.4.11 IteratorClose")]
+    public void Array_assignment_pattern_closes_the_iterator_on_return_completion()
+    {
+        const string Iterable = """
+            var log = [];
+            var iterable = {};
+            iterable[Symbol.iterator] = function () {
+                return {
+                    next() { log.push('next'); return { done: false }; },
+                    return() { log.push('return'); return RET; },
+                };
+            };
+            """;
+        // A generator return() while the pattern is suspended in a default
+        // or a target is a return completion: IteratorClose calls return().
+        Eval(Iterable.Replace("RET", "{}", StringComparison.Ordinal) + """
+            function* g() { [ {} = yield ] = iterable; log.push('unreachable'); }
+            var it = g(); it.next();
+            var r = it.return(7);
+            log.join() + ':' + r.value + ':' + r.done;
+            """).AsString.Should().Be("next,return:7:true");
+        Eval(Iterable.Replace("RET", "{}", StringComparison.Ordinal) + """
+            function* g() { [ {}[yield] ] = iterable; }
+            var it = g(); it.next(); it.return(7);
+            log.join();
+            """).AsString.Should().Be("return");
+        // For a return completion, an error from return() and a non-object
+        // result replace the completion.
+        Eval(Iterable.Replace("RET", "null", StringComparison.Ordinal) + """
+            function* g() { [ x = yield ] = iterable; }
+            var x, it = g(); it.next();
+            try { it.return(7); 'no error'; } catch (e) { e.constructor.name; }
+            """).AsString.Should().Be("TypeError");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-iteratordestructuringassignmentevaluation", "13.15.5.5 IteratorDestructuringAssignmentEvaluation")]
+    public void Array_rest_member_target_is_evaluated_before_the_iterator_is_drained()
+    {
+        const string Iterable = """
+            var nextCount = 0, returnCount = 0, x;
+            var iterable = {};
+            iterable[Symbol.iterator] = function () {
+                return {
+                    next() { nextCount++; return { done: nextCount > 10 }; },
+                    return() { returnCount++; return {}; },
+                };
+            };
+            function thrower() { throw new Error('target'); }
+            """;
+        Eval(Iterable + """
+            try { [...{}[thrower()]] = iterable; } catch (e) { }
+            nextCount + ':' + returnCount;
+            """).AsString.Should().Be("0:1");
+        Eval(Iterable + """
+            try { [x, ...{}[thrower()]] = iterable; } catch (e) { }
+            nextCount + ':' + returnCount;
+            """).AsString.Should().Be("1:1");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-keyeddestructuringassignmentevaluation", "13.15.5.6 KeyedDestructuringAssignmentEvaluation")]
+    public void Object_assignment_pattern_evaluates_the_target_before_reading_the_source()
+    {
+        Eval("""
+            var log = [];
+            function key(name, value) { log.push(name); return { toString() { log.push(name + '-tostring'); return value; } }; }
+            var source = { get p() { log.push('get'); } };
+            var target = { set q(v) { log.push('set'); } };
+            ({ [key('source-key', 'p')]: (log.push('target'), target)[key('target-key', 'q')] } = source);
+            log.join();
+            """).AsString.Should().Be("source-key,source-key-tostring,target,target-key,get,target-key-tostring,set");
+        // Object rest: the target reference is evaluated before the copy.
+        Eval("""
+            var log = [];
+            var source = { get p() { log.push('get'); return 1; } };
+            ({ ...(log.push('target'), {}).r } = source);
+            log.join();
+            """).AsString.Should().Be("target,get");
+        // `this` in a derived constructor before super() throws before the
+        // getter runs.
+        Eval("""
+            var log = [];
+            class C extends Object {
+                #f;
+                constructor() {
+                    var o = { get a() { log.push('get'); } };
+                    try { ({ a: this.#f } = o); } catch (e) { log.push(e.constructor.name); }
+                    return {};
+                }
+            }
+            new C();
+            log.join();
+            """).AsString.Should().Be("ReferenceError");
     }
 
     private static JsValue Eval(string src)

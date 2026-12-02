@@ -1992,11 +1992,11 @@ public sealed class JsVm
 
                     case Opcode.IteratorBindNext:
                         {
-                            // §8.5.3 IteratorBindingInitialization for a single array-
-                            // pattern element. Peek the record (kept across elements).
-                            // Once the record is Done, further elements bind undefined
-                            // WITHOUT calling next() again.
-                            var top = stack[sp - 1];
+                            // §8.6.3 IteratorBindingInitialization for a single array-
+                            // pattern element. Pop the record handle (the compiler reloads
+                            // it from a local for each element). Once the record is Done,
+                            // further elements bind undefined WITHOUT calling next() again.
+                            var top = Pop(stack, ref sp);
                             if (!top.IsObject || top.AsObject is not Starling.Js.Intrinsics.JsIteratorRecordHandle handle)
                             {
                                 throw new InvalidOperationException("IteratorBindNext expects an iterator-record handle on the stack");
@@ -3000,8 +3000,9 @@ public sealed class JsVm
             case Opcode.IteratorRest:
                 {
                     // §8.5.3 BindingRestElement — collect every remaining value
-                    // into a fresh dense array, driving the iterator to Done.
-                    var top = stack[sp - 1];
+                    // into a fresh dense array, driving the iterator to Done. Pops
+                    // the record handle like IteratorBindNext.
+                    var top = Pop(stack, ref sp);
                     if (!top.IsObject || top.AsObject is not Starling.Js.Intrinsics.JsIteratorRecordHandle handle)
                     {
                         throw new InvalidOperationException("IteratorRest expects an iterator-record handle on the stack");
@@ -3017,8 +3018,19 @@ public sealed class JsVm
                             break;
                         }
 
-                        rest.Set(n.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                            AbstractOperations.IteratorValue(this, step.Value));
+                        // §7.4.8 IteratorStepValue — an abrupt `value` read marks
+                        // the record Done, so the surrounding close skips return().
+                        JsValue v;
+                        try
+                        {
+                            v = AbstractOperations.IteratorValue(this, step.Value);
+                        }
+                        catch
+                        {
+                            handle.Record = handle.Record with { Done = true };
+                            throw;
+                        }
+                        rest.Set(n.ToString(System.Globalization.CultureInfo.InvariantCulture), v);
                         n++;
                     }
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(rest));
