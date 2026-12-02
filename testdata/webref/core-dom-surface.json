@@ -350,6 +350,21 @@
     },
     {
       "interface": "Document",
+      "name": "activeElement",
+      "kind": "attribute",
+      "static": false,
+      "type": "Element?",
+      "nullable": true,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "activeViewTransition",
       "kind": "attribute",
       "static": false,
@@ -397,6 +412,51 @@
     },
     {
       "interface": "Document",
+      "name": "alinkColor",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "all",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLAllCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "anchors",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "append",
       "kind": "operation",
       "static": false,
@@ -414,6 +474,53 @@
     },
     {
       "interface": "Document",
+      "name": "applets",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ariaNotify",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 2,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "bgColor",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "body",
       "kind": "attribute",
       "static": false,
@@ -424,6 +531,23 @@
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "captureEvents",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
         "configurable": true
       }
     },
@@ -506,6 +630,40 @@
     },
     {
       "interface": "Document",
+      "name": "clear",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "close",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "compatMode",
       "kind": "attribute",
       "static": false,
@@ -582,6 +740,21 @@
         "kind": "method",
         "writable": true,
         "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "cookie",
+      "kind": "attribute",
+      "static": false,
+      "type": "USVString",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
         "configurable": true
       }
     },
@@ -842,12 +1015,72 @@
     },
     {
       "interface": "Document",
+      "name": "currentScript",
+      "kind": "attribute",
+      "static": false,
+      "type": "(HTMLScriptElement or SVGScriptElement)?",
+      "nullable": true,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "customElementRegistry",
       "kind": "attribute",
       "static": false,
       "type": "CustomElementRegistry?",
       "nullable": true,
       "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "defaultView",
+      "kind": "attribute",
+      "static": false,
+      "type": "WindowProxy?",
+      "nullable": true,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "designMode",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "dir",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "readonly": false,
       "required": false,
       "descriptor": {
         "kind": "accessor",
@@ -902,6 +1135,21 @@
     },
     {
       "interface": "Document",
+      "name": "domain",
+      "kind": "attribute",
+      "static": false,
+      "type": "USVString",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "elementFromPoint",
       "kind": "operation",
       "static": false,
@@ -936,6 +1184,21 @@
     },
     {
       "interface": "Document",
+      "name": "embeds",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "evaluate",
       "kind": "operation",
       "static": false,
@@ -948,6 +1211,55 @@
         "kind": "method",
         "writable": true,
         "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "execCommand",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 3,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "exitFullscreen",
+      "kind": "operation",
+      "static": false,
+      "type": "Promise\u003Cundefined\u003E",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "fgColor",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
         "configurable": true
       }
     },
@@ -972,6 +1284,66 @@
       "kind": "attribute",
       "static": false,
       "type": "FontFaceSet",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "forms",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "fullscreen",
+      "kind": "attribute",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "fullscreenElement",
+      "kind": "attribute",
+      "static": false,
+      "type": "Element?",
+      "nullable": true,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "fullscreenEnabled",
+      "kind": "attribute",
+      "static": false,
+      "type": "boolean",
       "nullable": false,
       "readonly": true,
       "required": false,
@@ -1102,6 +1474,40 @@
     },
     {
       "interface": "Document",
+      "name": "getSelection",
+      "kind": "operation",
+      "static": false,
+      "type": "Selection?",
+      "nullable": true,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "hasFocus",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "head",
       "kind": "attribute",
       "static": false,
@@ -1109,6 +1515,36 @@
       "nullable": true,
       "readonly": true,
       "required": true,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "hidden",
+      "kind": "attribute",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "images",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -1168,6 +1604,66 @@
       "kind": "attribute",
       "static": false,
       "type": "Element?",
+      "nullable": true,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "lastModified",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "linkColor",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "links",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "location",
+      "kind": "attribute",
+      "static": false,
+      "type": "Location?",
       "nullable": true,
       "readonly": true,
       "required": false,
@@ -1245,6 +1741,1677 @@
     },
     {
       "interface": "Document",
+      "name": "onabort",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onanimationcancel",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onanimationend",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onanimationiteration",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onanimationstart",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onauxclick",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onbeforeinput",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onbeforematch",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onbeforetoggle",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onblur",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncancel",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncanplay",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncanplaythrough",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onchange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onclick",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onclose",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncommand",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncontextlost",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncontextmenu",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncontextrestored",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncopy",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncuechange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oncut",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondblclick",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondrag",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondragend",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondragenter",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondragleave",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondragover",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondragstart",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondrop",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ondurationchange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onemptied",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onended",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onerror",
+      "kind": "attribute",
+      "static": false,
+      "type": "OnErrorEventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onfocus",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onformdata",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onfullscreenchange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onfullscreenerror",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ongotpointercapture",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oninput",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "oninvalid",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onkeydown",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onkeypress",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onkeyup",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onload",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onloadeddata",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onloadedmetadata",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onloadstart",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onlostpointercapture",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onmousedown",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onmouseenter",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onmouseleave",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onmousemove",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onmouseout",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onmouseover",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onmouseup",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpaste",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpause",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onplay",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onplaying",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointercancel",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointerdown",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointerenter",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointerleave",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointermove",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointerout",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointerover",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointerrawupdate",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onpointerup",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onprogress",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onratechange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onreadystatechange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onreset",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onresize",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onscroll",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onscrollend",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onsecuritypolicyviolation",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onseeked",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onseeking",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onselect",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onselectionchange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onselectstart",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onslotchange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onsnapchanged",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onsnapchanging",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onstalled",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onsubmit",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onsuspend",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontimeupdate",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontoggle",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontouchcancel",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontouchend",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontouchmove",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontouchstart",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontransitioncancel",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontransitionend",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontransitionrun",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "ontransitionstart",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onvisibilitychange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onvolumechange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onwaiting",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onwebkitanimationend",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onwebkitanimationiteration",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onwebkitanimationstart",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onwebkittransitionend",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "onwheel",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "open",
+      "kind": "operation",
+      "static": false,
+      "type": "Document",
+      "nullable": false,
+      "argumentCount": 2,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "open",
+      "kind": "operation",
+      "static": false,
+      "type": "WindowProxy?",
+      "nullable": true,
+      "argumentCount": 3,
+      "requiredArguments": 3,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "parseHTMLUnsafe",
+      "kind": "operation",
+      "static": true,
+      "type": "Document",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "plugins",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "prepend",
       "kind": "operation",
       "static": false,
@@ -1252,6 +3419,91 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "queryCommandEnabled",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "queryCommandIndeterm",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "queryCommandState",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "queryCommandSupported",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "queryCommandValue",
+      "kind": "operation",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
       "required": false,
       "descriptor": {
         "kind": "method",
@@ -1296,6 +3548,53 @@
     },
     {
       "interface": "Document",
+      "name": "readyState",
+      "kind": "attribute",
+      "static": false,
+      "type": "DocumentReadyState",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "referrer",
+      "kind": "attribute",
+      "static": false,
+      "type": "USVString",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "releaseEvents",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 0,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
       "name": "replaceChildren",
       "kind": "operation",
       "static": false,
@@ -1308,6 +3607,36 @@
         "kind": "method",
         "writable": true,
         "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "rootElement",
+      "kind": "attribute",
+      "static": false,
+      "type": "SVGSVGElement?",
+      "nullable": true,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "scripts",
+      "kind": "attribute",
+      "static": false,
+      "type": "HTMLCollection",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
         "configurable": true
       }
     },
@@ -1385,6 +3714,70 @@
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "visibilityState",
+      "kind": "attribute",
+      "static": false,
+      "type": "DocumentVisibilityState",
+      "nullable": false,
+      "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "vlinkColor",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "write",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Document",
+      "name": "writeln",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
         "configurable": true
       }
     },
@@ -1743,6 +4136,788 @@
         "kind": "method",
         "writable": true,
         "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaActiveDescendantElement",
+      "kind": "attribute",
+      "static": false,
+      "type": "Element?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaAtomic",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaAutoComplete",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaBrailleLabel",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaBrailleRoleDescription",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaBusy",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaChecked",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaColCount",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaColIndex",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaColIndexText",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaColSpan",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaControlsElements",
+      "kind": "attribute",
+      "static": false,
+      "type": "FrozenArray\u003CElement\u003E?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaCurrent",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaDescribedByElements",
+      "kind": "attribute",
+      "static": false,
+      "type": "FrozenArray\u003CElement\u003E?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaDescription",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaDetailsElements",
+      "kind": "attribute",
+      "static": false,
+      "type": "FrozenArray\u003CElement\u003E?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaDisabled",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaErrorMessageElements",
+      "kind": "attribute",
+      "static": false,
+      "type": "FrozenArray\u003CElement\u003E?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaExpanded",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaFlowToElements",
+      "kind": "attribute",
+      "static": false,
+      "type": "FrozenArray\u003CElement\u003E?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaHasPopup",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaHidden",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaInvalid",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaKeyShortcuts",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaLabel",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaLabelledByElements",
+      "kind": "attribute",
+      "static": false,
+      "type": "FrozenArray\u003CElement\u003E?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaLevel",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaLive",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaModal",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaMultiLine",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaMultiSelectable",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaNotify",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 2,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaOrientation",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaOwnsElements",
+      "kind": "attribute",
+      "static": false,
+      "type": "FrozenArray\u003CElement\u003E?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaPlaceholder",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaPosInSet",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaPressed",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaReadOnly",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaRelevant",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaRequired",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaRoleDescription",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaRowCount",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaRowIndex",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaRowIndexText",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaRowSpan",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaSelected",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaSetSize",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaSort",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaValueMax",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaValueMin",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaValueNow",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "ariaValueText",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
         "configurable": true
       }
     },
@@ -2300,6 +5475,23 @@
     },
     {
       "interface": "Element",
+      "name": "getHTML",
+      "kind": "operation",
+      "static": false,
+      "type": "DOMString",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
       "name": "getRegionFlowRanges",
       "kind": "operation",
       "static": false,
@@ -2385,6 +5577,23 @@
     },
     {
       "interface": "Element",
+      "name": "hasPointerCapture",
+      "kind": "operation",
+      "static": false,
+      "type": "boolean",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
       "name": "id",
       "kind": "attribute",
       "static": false,
@@ -2400,11 +5609,43 @@
     },
     {
       "interface": "Element",
+      "name": "innerHTML",
+      "kind": "attribute",
+      "static": false,
+      "type": "(TrustedHTML or DOMString)",
+      "nullable": false,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
       "name": "insertAdjacentElement",
       "kind": "operation",
       "static": false,
       "type": "Element?",
       "nullable": true,
+      "argumentCount": 2,
+      "requiredArguments": 2,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "insertAdjacentHTML",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
       "required": false,
@@ -2519,6 +5760,51 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "onfullscreenchange",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "onfullscreenerror",
+      "kind": "attribute",
+      "static": false,
+      "type": "EventHandlerNonNull?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "outerHTML",
+      "kind": "attribute",
+      "static": false,
+      "type": "(TrustedHTML or DOMString)",
+      "nullable": false,
+      "readonly": false,
       "required": false,
       "descriptor": {
         "kind": "accessor",
@@ -2656,6 +5942,23 @@
     },
     {
       "interface": "Element",
+      "name": "releasePointerCapture",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
       "name": "remove",
       "kind": "operation",
       "static": false,
@@ -2753,6 +6056,38 @@
         "kind": "method",
         "writable": true,
         "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "requestFullscreen",
+      "kind": "operation",
+      "static": false,
+      "type": "Promise\u003Cundefined\u003E",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 0,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "role",
+      "kind": "attribute",
+      "static": false,
+      "type": "DOMString?",
+      "nullable": true,
+      "readonly": false,
+      "required": false,
+      "descriptor": {
+        "kind": "accessor",
+        "enumerable": true,
         "configurable": true
       }
     },
@@ -2993,6 +6328,40 @@
       "static": false,
       "type": "Attr?",
       "nullable": true,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "setHTMLUnsafe",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
+      "argumentCount": 1,
+      "requiredArguments": 1,
+      "required": false,
+      "descriptor": {
+        "kind": "method",
+        "writable": true,
+        "enumerable": false,
+        "configurable": true
+      }
+    },
+    {
+      "interface": "Element",
+      "name": "setPointerCapture",
+      "kind": "operation",
+      "static": false,
+      "type": "undefined",
+      "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 1,
       "required": false,

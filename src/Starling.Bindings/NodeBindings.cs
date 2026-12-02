@@ -1401,11 +1401,6 @@ public static class NodeBindings
         });
         EventTargetBinding.DefineAccessor(realm, docProto, "readyState", (thisV, _) =>
             JsValue.String("complete"));
-        // HTML §3.1.3 document.currentScript — the running classic script's
-        // element; the script host maintains it.
-        EventTargetBinding.DefineAccessor(realm, docProto, "currentScript", (thisV, _) =>
-            DomWrappers.UnwrapDocument(thisV)?.CurrentScript is { } script
-                ? JsValue.Object(DomWrappers.Wrap(realm, script)) : JsValue.Null);
         // DOM §4.5 — character encoding accessors. characterSet is canonical;
         // charset and inputEncoding are historical aliases. The runner decodes
         // every page as UTF-8.

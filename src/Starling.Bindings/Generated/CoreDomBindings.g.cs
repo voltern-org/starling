@@ -438,6 +438,8 @@ internal static class CoreDomBindingsGenerated
             (thisV, _) => DomWrappers.UnwrapAs<Document>(thisV) is { } h && h.Doctype is { } v ? JsValue.Object(DomWrappers.Wrap(realm, v)) : JsValue.Null);
         EventTargetBinding.DefineAccessor(realm, proto, "documentElement",
             (thisV, _) => DomWrappers.UnwrapAs<Document>(thisV) is { } h && h.DocumentElement is { } v ? JsValue.Object(DomWrappers.Wrap(realm, v)) : JsValue.Null);
+        EventTargetBinding.DefineAccessor(realm, proto, "currentScript",
+            (thisV, _) => DomWrappers.UnwrapAs<Document>(thisV) is { } h && h.CurrentScript is { } v ? JsValue.Object(DomWrappers.Wrap(realm, v)) : JsValue.Null);
         EventTargetBinding.DefineAccessor(realm, proto, "children",
             (thisV, _) => DomWrappers.UnwrapAs<Document>(thisV) is { } d ? IdlMarshal.WrapHtmlCollection(realm, () => d.ChildElements()) : JsValue.Null);
         EventTargetBinding.DefineAccessor(realm, proto, "firstElementChild",

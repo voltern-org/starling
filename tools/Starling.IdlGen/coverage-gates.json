@@ -3,8 +3,8 @@
   "gates": {
     "EventTarget": 100,
     "Node": 97,
-    "Element": 51,
-    "Document": 50,
+    "Element": 31,
+    "Document": 15,
     "CharacterData": 100,
     "Comment": 100,
     "Text": 28,
