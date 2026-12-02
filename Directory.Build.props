@@ -54,18 +54,6 @@
     <PackageProjectUrl>https://github.com/voltern-org/starling</PackageProjectUrl>
     <RepositoryUrl>https://github.com/voltern-org/starling</RepositoryUrl>
 
-    <!-- CI supplies the license via the SIXLABORS_LICENSE_KEY secret (exposed
-         as an env var on the build jobs). MSBuild surfaces env vars as
-         properties, but only when the names match exactly — the SixLabors
-         targets read $(SixLaborsLicenseKey), so bridge the secret's name here.
-         When the key is set, the targets ignore the license-file glob below,
-         so this takes precedence over the repo-root sixlabors.lic on CI. -->
-    <SixLaborsLicenseKey Condition="'$(SixLaborsLicenseKey)' == ''">$(SIXLABORS_LICENSE_KEY)</SixLaborsLicenseKey>
-
-    <!-- Local dev: the Six Labors license FILE is resolved from the shared
-         org-root Starling.Org.props, imported below. -->
-
-
     <!--
       Strict-on-purpose, but a handful of CA / RCS rules are noisy on
       engine-internal code (no localization, lots of framework-instantiated
@@ -84,18 +72,13 @@
   </PropertyGroup>
 
   <!--
-    Six Labors license: prefer the shared copy at the org root folder,
-    declared once in Starling.Org.props (found by walking up the folder tree, so
-    it resolves from nested checkouts too). Fall back to a repo-local
-    sixlabors.lic for standalone clones. CI finds neither and uses
-    SIXLABORS_LICENSE_KEY above.
+    The committed key is assembly-scoped: it validates only the assemblies
+    named when it was issued, Starling.Paint and Starling.Package. The Six
+    Labors targets search downward from each project folder, so point them at
+    the repo root.
   -->
   <PropertyGroup>
-    <StarlingOrgProps>$([MSBuild]::GetPathOfFileAbove('Starling.Org.props', '$(MSBuildThisFileDirectory)'))</StarlingOrgProps>
-  </PropertyGroup>
-  <Import Project="$(StarlingOrgProps)" Condition="'$(StarlingOrgProps)' != ''" />
-  <PropertyGroup>
-    <SixLaborsLicenseFile Condition="'$(SixLaborsLicenseFile)' == '' And Exists('$(MSBuildThisFileDirectory)sixlabors.lic')">$(MSBuildThisFileDirectory)sixlabors.lic</SixLaborsLicenseFile>
+    <SixLaborsLicenseFile Condition="'$(SixLaborsLicenseFile)' == ''">$(MSBuildThisFileDirectory)sixlabors.lic</SixLaborsLicenseFile>
   </PropertyGroup>
 
   <!--

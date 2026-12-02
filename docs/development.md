@@ -12,7 +12,9 @@ dotnet build -c Debug
 dotnet test -c Debug
 ```
 
-Debug builds do not need a Six Labors license. Release builds need a valid license through `SIXLABORS_LICENSE_KEY`, a repo-local `sixlabors.lic`, or the optional shared `Starling.Org.props` configuration. Do not commit license credentials.
+Release builds validate the Six Labors license in [sixlabors.lic](../sixlabors.lic). Debug builds skip the check.
+
+The key is an assembly-scoped community key, which Six Labors permits in a public repository. It covers two assemblies, `Starling.Paint` and `Starling.Package`, and expires on 2028-03-01. A Release build fails for any other project that references a Six Labors package directly, and for either project if its assembly name changes. Adding an assembly needs a new key from [Six Labors licensing](https://licensing.sixlabors.com/). Do not commit an unrestricted or commercial key.
 
 If a sandbox prevents apphost replacement, add `-p:UseAppHost=false`. Linux image decoding needs libpng, libjpeg and libwebp at runtime. Build and runtime prerequisites are different.
 
@@ -32,7 +34,7 @@ dotnet pack src/Starling.Package -c Release -o artifacts/packages
 dotnet pack src/Starling.Headless -c Release -o artifacts/packages
 ```
 
-Packing builds in Release, so it needs the Six Labors license described above. Consumers do not: the package dependencies exclude the Six Labors build-time license check.
+Packing builds in Release and uses the Six Labors license described above. Consumers need no key: the package dependencies exclude the Six Labors build-time license check.
 
 `Starling.Engine` also produces a `.snupkg` symbol package. Its PDBs link to the sources on GitHub at the built commit, so pack from a commit that is pushed. The tool package keeps its PDBs inside the package.
 

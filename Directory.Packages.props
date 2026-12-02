@@ -7,9 +7,9 @@
 
   <ItemGroup>
     <!-- Rendering. After the Skia/Graphite shim removal the engine paints via
-         ImageSharp.Drawing 3 / Fonts 3 / ImageSharp 4 only. The whole SixLabors
-         stack requires a Six Labors license key (repo-root sixlabors.lic,
-         picked up via Directory.Build.props' SixLaborsLicenseFile property). -->
+         ImageSharp.Drawing 3 / Fonts 3 / ImageSharp 4 only. Release builds of
+         projects that reference these directly validate the repo-root
+         sixlabors.lic. -->
     <PackageVersion Include="SixLabors.ImageSharp" Version="4.1.4" />
     <PackageVersion Include="SixLabors.ImageSharp.Drawing" Version="3.1.3" />
     <PackageVersion Include="SixLabors.ImageSharp.Drawing.WebGPU" Version="1.1.3" />

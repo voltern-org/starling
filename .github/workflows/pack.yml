@@ -20,9 +20,6 @@ jobs:
       contents: read
       # Lets the job ask GitHub for the identity token that nuget.org trusts.
       id-token: write
-    env:
-      # Packing builds in Release, which needs the Six Labors license.
-      SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
     steps:
       - uses: actions/checkout@v6
         with:

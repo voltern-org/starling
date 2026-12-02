@@ -28,8 +28,10 @@ Packages:
 License: Six Labors Split License, Version 1.0, plus any commercial terms that
 apply to your use.
 
-The current paint path directly references these packages. Building Starling
-requires a valid Six Labors license key. The repo does not ship that key.
+The current paint path directly references these packages. Release builds
+require a valid Six Labors license key. The repo ships an assembly-scoped
+community key in `sixlabors.lic`. It is valid only for the `Starling.Paint` and
+`Starling.Package` assemblies.
 
 ## Open Sans
 
