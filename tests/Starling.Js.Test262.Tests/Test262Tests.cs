@@ -36,7 +36,7 @@ public class Test262Tests
 
     // Ratchet floors, percent. Raise deliberately after a measured improvement;
     // never lower. 0 = report-only (bucket not yet baselined).
-    private const double LanguageFloor = 98.8d; // 98.88% each — parser early errors + class scope/super/private-method semantics (2026-12-02)
+    private const double LanguageFloor = 99.4d; // 99.54% — destructuring IteratorClose and target order, with/eval scope, ToNumeric updates, delete bindings, arrow new/this (2026-12-02)
     private const double BuiltInsFloor = 95.9d; // 96.02% — Iterator 5.7->100, Promise 71.5->100, Function 77.5->99.6 (2026-07-07)
     private const double Intl402Floor = 99.5d;  // 99.81% — DateTimeFormat/Collator/Locale/ListFormat/RelativeTimeFormat/Segmenter/PluralRules/DisplayNames engines (2026-07-07)
     private const double AnnexBFloor = 85d;   // 85.38% — + catch-pattern bindings forced catch-local in eval/script tops (2026-07-06)
