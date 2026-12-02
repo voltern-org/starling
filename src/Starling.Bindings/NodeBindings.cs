@@ -123,75 +123,6 @@ public static class NodeBindings
         var nodeProto = new JsObject(realm.EventTargetPrototype);
         realm.NodePrototype = nodeProto;
 
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "nodeType",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV) is { } n ? JsValue.Number((int)NodeTypeFromKind(n.Kind)) : JsValue.Number(0));
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "nodeName",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV) is { } n ? JsValue.String(NormalizeNodeName(n)) : JsValue.String(""));
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "nodeValue",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV)?.NodeValue is { } s ? JsValue.String(s) : JsValue.Null,
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapNode(thisV) is { } n && args.Length > 0)
-                {
-                    n.NodeValue = args[0].IsNullish ? null : JsValue.ToStringValue(args[0]);
-                }
-
-                return JsValue.Undefined;
-            });
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "textContent",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV) is { } n ? JsValue.String(n.TextContent) : JsValue.String(""),
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapNode(thisV) is { } n)
-                {
-                    n.TextContent = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-                }
-
-                return JsValue.Undefined;
-            });
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "parentNode",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV)?.ParentNode is { } p
-                ? JsValue.Object(DomWrappers.Wrap(realm, p)) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "parentElement",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV)?.ParentNode is Element pe
-                ? JsValue.Object(DomWrappers.Wrap(realm, pe)) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "firstChild",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV)?.FirstChild is { } c
-                ? JsValue.Object(DomWrappers.Wrap(realm, c)) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "lastChild",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV)?.LastChild is { } c
-                ? JsValue.Object(DomWrappers.Wrap(realm, c)) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "nextSibling",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV)?.NextSibling is { } c
-                ? JsValue.Object(DomWrappers.Wrap(realm, c)) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "previousSibling",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV)?.PreviousSibling is { } c
-                ? JsValue.Object(DomWrappers.Wrap(realm, c)) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "childNodes", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not { } n)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var items = new List<JsValue>();
-            foreach (var c in n.ChildNodes)
-            {
-                items.Add(JsValue.Object(DomWrappers.Wrap(realm, c)));
-            }
-
-            return MakeArray(realm, items);
-        });
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "ownerDocument", (thisV, _) =>
-        {
-            var n = DomWrappers.UnwrapNode(thisV);
-            if (n is Document)
-            {
-                return JsValue.Null; // documents have no owner
-            }
-
-            return n?.OwnerDocument is { } d ? JsValue.Object(DomWrappers.Wrap(realm, d)) : JsValue.Null;
-        });
         EventTargetBinding.DefineAccessor(realm, nodeProto, "baseURI", (thisV, _) =>
         {
             var n = DomWrappers.UnwrapNode(thisV);
@@ -199,114 +130,6 @@ public static class NodeBindings
             return d is { } ? JsValue.String(DocumentBaseUri(realm, d)) : JsValue.String("");
         });
 
-        EventTargetBinding.DefineMethod(realm, nodeProto, "appendChild", (thisV, args) =>
-        {
-            var parent = DomWrappers.UnwrapNode(thisV);
-            if (parent is null)
-            {
-                throw new JsThrow(realm.NewTypeError("appendChild called on non-Node"));
-            }
-
-            if (args.Length == 0 || !args[0].IsObject || DomWrappers.UnwrapNode(args[0]) is null)
-            {
-                throw new JsThrow(realm.NewTypeError("appendChild requires a Node argument"));
-            }
-
-            var child = DomWrappers.UnwrapNode(args[0])!;
-            // DOM §4.4.3 — Attr nodes cannot be inserted into a normal node tree.
-            if (child is AttrNode)
-            {
-                throw DomExceptionBinding.Throw(realm, "HierarchyRequestError", "Cannot insert an Attr into a node tree.");
-            }
-
-            ValidatePreInsert(realm, parent, child, null);
-            parent.AppendChild(child);
-            return args[0];
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "removeChild", (thisV, args) =>
-        {
-            var parent = DomWrappers.UnwrapNode(thisV);
-            if (parent is null)
-            {
-                throw new JsThrow(realm.NewTypeError("removeChild called on non-Node"));
-            }
-
-            if (args.Length == 0 || !args[0].IsObject || DomWrappers.UnwrapNode(args[0]) is null)
-            {
-                throw new JsThrow(realm.NewTypeError("removeChild requires a Node argument"));
-            }
-
-            var child = DomWrappers.UnwrapNode(args[0])!;
-            if (!ReferenceEquals(child.ParentNode, parent))
-            {
-                throw DomExceptionBinding.Throw(realm, "NotFoundError", "The node to be removed is not a child of this node");
-            }
-
-            parent.RemoveChild(child);
-            return args[0];
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "insertBefore", (thisV, args) =>
-        {
-            var parent = DomWrappers.UnwrapNode(thisV);
-            if (parent is null)
-            {
-                throw new JsThrow(realm.NewTypeError("insertBefore called on non-Node"));
-            }
-
-            if (args.Length == 0 || !args[0].IsObject || DomWrappers.UnwrapNode(args[0]) is null)
-            {
-                throw new JsThrow(realm.NewTypeError("insertBefore requires a Node argument"));
-            }
-
-            var child = DomWrappers.UnwrapNode(args[0])!;
-            var refChild = args.Length > 1 && !args[1].IsNullish ? DomWrappers.UnwrapNode(args[1]) : null;
-            // DOM §4.4.3 — Attr nodes cannot be inserted into a normal node tree.
-            if (child is AttrNode)
-            {
-                throw DomExceptionBinding.Throw(realm, "HierarchyRequestError", "Cannot insert an Attr into a node tree.");
-            }
-
-            if (refChild is not null && !ReferenceEquals(refChild.ParentNode, parent))
-            {
-                throw DomExceptionBinding.Throw(realm, "NotFoundError", "The reference node is not a child of this node");
-            }
-
-            ValidatePreInsert(realm, parent, child, refChild);
-            parent.InsertBefore(child, refChild);
-            return args[0];
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "replaceChild", (thisV, args) =>
-        {
-            var parent = DomWrappers.UnwrapNode(thisV);
-            if (parent is null)
-            {
-                throw new JsThrow(realm.NewTypeError("replaceChild called on non-Node"));
-            }
-
-            if (args.Length < 2 || !args[0].IsObject || !args[1].IsObject
-                || DomWrappers.UnwrapNode(args[0]) is null || DomWrappers.UnwrapNode(args[1]) is null)
-            {
-                throw new JsThrow(realm.NewTypeError("replaceChild requires two Node arguments"));
-            }
-
-            var newChild = DomWrappers.UnwrapNode(args[0])!;
-            var oldChild = DomWrappers.UnwrapNode(args[1])!;
-            // DOM §4.4.3 — Attr nodes cannot be inserted into a normal node tree.
-            if (newChild is AttrNode)
-            {
-                throw DomExceptionBinding.Throw(realm, "HierarchyRequestError", "Cannot insert an Attr into a node tree.");
-            }
-
-            if (!ReferenceEquals(oldChild.ParentNode, parent))
-            {
-                throw DomExceptionBinding.Throw(realm, "NotFoundError", "The child to be replaced is not a child of this node");
-            }
-
-            parent.ReplaceChild(newChild, oldChild);
-            return args[1];
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "hasChildNodes",
-            (thisV, _) => JsValue.Boolean(DomWrappers.UnwrapNode(thisV)?.FirstChild is not null), length: 0);
         // DOM §4.4.4 — cloneNode. Defined on Node so all node types can use it.
         EventTargetBinding.DefineMethod(realm, nodeProto, "cloneNode", (thisV, args) =>
         {
@@ -319,40 +142,6 @@ public static class NodeBindings
             var clone = CloneNode(realm, n, deep);
             return JsValue.Object(DomWrappers.Wrap(realm, clone));
         }, length: 0);
-        // DOM §4.4 — normalize: merge adjacent text nodes, remove empty texts.
-        EventTargetBinding.DefineMethod(realm, nodeProto, "normalize", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is { } n)
-            {
-                NormalizeNode(n);
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "contains", (thisV, args) =>
-        {
-            var self = DomWrappers.UnwrapNode(thisV);
-            if (self is null || args.Length == 0)
-            {
-                return JsValue.False;
-            }
-
-            var other = DomWrappers.UnwrapNode(args[0]);
-            if (other is null)
-            {
-                return JsValue.False;
-            }
-
-            for (var n = other; n is not null; n = n.ParentNode)
-            {
-                if (ReferenceEquals(n, self))
-                {
-                    return JsValue.True;
-                }
-            }
-
-            return JsValue.False;
-        }, length: 1);
 
         // ---- ChildNode + ParentNode mixins (DOM §4.2.1). Defined on Node.prototype
         // so Element/CharacterData/etc. inherit them; node-or-string args coerce to
@@ -454,48 +243,6 @@ public static class NodeBindings
             }
             return JsValue.Undefined;
         }, length: 2);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "lookupNamespaceURI", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not { } n)
-            {
-                return JsValue.Null;
-            }
-
-            var r = n.LookupNamespaceURI(args.Length > 0 && !args[0].IsNullish ? JsValue.ToStringValue(args[0]) : null);
-            return r is null ? JsValue.Null : JsValue.String(r);
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "isDefaultNamespace", (thisV, args) =>
-            DomWrappers.UnwrapNode(thisV) is { } n
-                ? JsValue.Boolean(n.IsDefaultNamespace(args.Length > 0 && !args[0].IsNullish ? JsValue.ToStringValue(args[0]) : null))
-                : JsValue.False, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "lookupPrefix", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not { } n)
-            {
-                return JsValue.Null;
-            }
-
-            var r = n.LookupPrefix(args.Length > 0 && !args[0].IsNullish ? JsValue.ToStringValue(args[0]) : null);
-            return r is null ? JsValue.Null : JsValue.String(r);
-        }, length: 1);
-
-        // DOM §4.4 — getRootNode: climb parent chain to the topmost node (WPT-03).
-        EventTargetBinding.DefineMethod(realm, nodeProto, "getRootNode", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not { } n)
-            {
-                return JsValue.Null;
-            }
-
-            _ = args.Length > 0 && args[0].IsObject && JsValue.ToBoolean(args[0].AsObject.Get("composed"));
-            var root = n;
-            while (root.ParentNode is { } p)
-            {
-                root = p;
-            }
-
-            return JsValue.Object(DomWrappers.Wrap(realm, root));
-        }, length: 0);
 
         // ---- CharacterData mixin (DOM §4.9) — exposed on Node.prototype so
         // Text/Comment/CData/ProcessingInstruction inherit them. Methods that
@@ -649,78 +396,6 @@ public static class NodeBindings
             nodeProto.DefineOwnProperty(name, PropertyDescriptor.Data(v, writable: false, enumerable: true, configurable: false));
         }
 
-        // DOM §4.4.4 compareDocumentPosition(other) — returns a bitmask indicating
-        // the relative position of `other` with respect to `this`.
-        EventTargetBinding.DefineMethod(realm, nodeProto, "compareDocumentPosition", (thisV, args) =>
-        {
-            var self = DomWrappers.UnwrapNode(thisV);
-            var other = args.Length > 0 ? DomWrappers.UnwrapNode(args[0]) : null;
-            if (self is null || other is null)
-            {
-                return JsValue.Number(0);
-            }
-
-            if (ReferenceEquals(self, other))
-            {
-                return JsValue.Number(0);
-            }
-            // Find the roots; if different, return DISCONNECTED | IMPLEMENTATION_SPECIFIC.
-            var rootSelf = NodeRoot(self);
-            var rootOther = NodeRoot(other);
-            if (!ReferenceEquals(rootSelf, rootOther))
-            {
-                // DOM §4.4.5: must also set PRECEDING or FOLLOWING consistently.
-                // Use a stable implementation-defined order (hash code of the root, then
-                // of the node itself) so the comparison is at least internally consistent.
-                var selfHash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(self);
-                var otherHash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(other);
-                // If other "precedes" (by hash order), set PRECEDING; else FOLLOWING.
-                var precOrFollow = (otherHash < selfHash || (otherHash == selfHash && self.GetHashCode() < other.GetHashCode())) ? 2 : 4;
-                return JsValue.Number(1 | 32 | precOrFollow); // DISCONNECTED | IMPLEMENTATION_SPECIFIC | (PRECEDING|FOLLOWING)
-            }
-            // Check containment.
-            var selfContainsOther = IsAncestor(self, other);
-            var otherContainsSelf = IsAncestor(other, self);
-            int bits = 0;
-            if (selfContainsOther)
-            {
-                bits |= 16; // CONTAINED_BY (other is contained by self)
-            }
-
-            if (otherContainsSelf)
-            {
-                bits |= 8; // CONTAINS (self is contained by other, i.e. other contains self)
-            }
-            // Determine PRECEDING/FOLLOWING by pre-order walk.
-            // "preceding" = other comes before self in tree order.
-            if (IsBeforeInTreeOrder(other, self))
-            {
-                bits |= 2; // PRECEDING (other precedes self, so self is after other)
-            }
-            else
-            {
-                bits |= 4; // FOLLOWING (other follows self)
-            }
-
-            return JsValue.Number(bits);
-        }, length: 1);
-
-        // DOM §4.4.3 isSameNode(other) — same as ===.
-        EventTargetBinding.DefineMethod(realm, nodeProto, "isSameNode", (thisV, args) =>
-        {
-            var self = DomWrappers.UnwrapNode(thisV);
-            var other = args.Length > 0 ? DomWrappers.UnwrapNode(args[0]) : null;
-            return JsValue.Boolean(self is not null && ReferenceEquals(self, other));
-        }, length: 1);
-
-        // DOM §4.4.3 isEqualNode(other) — structural equality.
-        EventTargetBinding.DefineMethod(realm, nodeProto, "isEqualNode", (thisV, args) =>
-        {
-            var self = DomWrappers.UnwrapNode(thisV);
-            var other = args.Length > 0 ? DomWrappers.UnwrapNode(args[0]) : null;
-            return JsValue.Boolean(AreEqual(self, other));
-        }, length: 1);
-
         realm.NodeConstructor = nodeCtor;
         realm.GlobalObject.DefineOwnProperty("Node",
             PropertyDescriptor.Data(JsValue.Object(nodeCtor), writable: true, enumerable: false, configurable: true));
@@ -741,28 +416,6 @@ public static class NodeBindings
         {
             EventTargetBinding.DefineEventHandlerAccessor(realm, elProto, type);
         }
-
-        EventTargetBinding.DefineAccessor(realm, elProto, "tagName",
-            (thisV, _) =>
-            {
-                if (DomWrappers.UnwrapElement(thisV) is not { } e)
-                {
-                    return JsValue.String("");
-                }
-                // DOM §4.9 — tagName is ASCII-uppercased only for HTML-namespace
-                // elements in an HTML document. SVG/MathML/other namespaces keep
-                // their original case.
-                return JsValue.String(e.Namespace == Element.HtmlNamespace ? e.TagName.ToUpperInvariant() : e.TagName);
-            });
-        EventTargetBinding.DefineAccessor(realm, elProto, "localName",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.String(e.LocalName) : JsValue.String(""));
-        // DOM §4.9 — Element.prefix is the namespace prefix or null; namespaceURI
-        // is the element's namespace or null. The data is on the Element model;
-        // these accessors expose it (mirrors the Attr accessors below).
-        EventTargetBinding.DefineAccessor(realm, elProto, "prefix",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { Prefix: { } p } ? JsValue.String(p) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, elProto, "namespaceURI",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e && !string.IsNullOrEmpty(e.Namespace) ? JsValue.String(e.Namespace) : JsValue.Null);
 
         // WPT-07: HTMLIFrameElement.contentDocument / contentWindow live on
         // ElementPrototype (same shape as HTMLInputElement.value, below) so
@@ -794,28 +447,6 @@ public static class NodeBindings
         EventTargetBinding.DefineAccessor(realm, elProto, "content", (thisV, _) =>
             DomWrappers.UnwrapElement(thisV) is HtmlTemplateElement t
                 ? JsValue.Object(DomWrappers.Wrap(realm, t.Content)) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, elProto, "id",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.String(e.Id) : JsValue.String(""),
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapElement(thisV) is { } e)
-                {
-                    e.Id = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-                }
-
-                return JsValue.Undefined;
-            });
-        EventTargetBinding.DefineAccessor(realm, elProto, "className",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.String(e.GetAttribute("class") ?? "") : JsValue.String(""),
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapElement(thisV) is { } e)
-                {
-                    e.SetAttribute("class", args.Length > 0 ? JsValue.ToStringValue(args[0]) : "");
-                }
-
-                return JsValue.Undefined;
-            });
         // HTMLInputElement / HTMLTextAreaElement `value` IDL attribute. Reads
         // the live value (typed text or a prior assignment), falling back to the
         // `value` content attribute as the initial value. Writing updates the
@@ -897,141 +528,6 @@ public static class NodeBindings
                 parent.RemoveChild(e);
                 return JsValue.Undefined;
             });
-        EventTargetBinding.DefineAccessor(realm, elProto, "children", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            return BuildHtmlCollection(realm, () =>
-            {
-                var list = new List<Element>();
-                for (var n = e.FirstChild; n is not null; n = n.NextSibling)
-                {
-                    if (n is Element child)
-                    {
-                        list.Add(child);
-                    }
-                }
-
-                return list;
-            });
-        });
-        EventTargetBinding.DefineAccessor(realm, elProto, "firstElementChild", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return JsValue.Null;
-            }
-
-            for (var n = e.FirstChild; n is not null; n = n.NextSibling)
-            {
-                if (n is Element c)
-                {
-                    return JsValue.Object(DomWrappers.Wrap(realm, c));
-                }
-            }
-
-            return JsValue.Null;
-        });
-        EventTargetBinding.DefineAccessor(realm, elProto, "lastElementChild", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return JsValue.Null;
-            }
-
-            for (var n = e.LastChild; n is not null; n = n.PreviousSibling)
-            {
-                if (n is Element c)
-                {
-                    return JsValue.Object(DomWrappers.Wrap(realm, c));
-                }
-            }
-
-            return JsValue.Null;
-        });
-        EventTargetBinding.DefineAccessor(realm, elProto, "nextElementSibling", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return JsValue.Null;
-            }
-
-            for (var n = e.NextSibling; n is not null; n = n.NextSibling)
-            {
-                if (n is Element s)
-                {
-                    return JsValue.Object(DomWrappers.Wrap(realm, s));
-                }
-            }
-
-            return JsValue.Null;
-        });
-        EventTargetBinding.DefineAccessor(realm, elProto, "previousElementSibling", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return JsValue.Null;
-            }
-
-            for (var n = e.PreviousSibling; n is not null; n = n.PreviousSibling)
-            {
-                if (n is Element s)
-                {
-                    return JsValue.Object(DomWrappers.Wrap(realm, s));
-                }
-            }
-
-            return JsValue.Null;
-        });
-        EventTargetBinding.DefineAccessor(realm, elProto, "childElementCount", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return JsValue.Number(0);
-            }
-
-            var count = 0;
-            for (var n = e.FirstChild; n is not null; n = n.NextSibling)
-            {
-                if (n is Element)
-                {
-                    count++;
-                }
-            }
-
-            return JsValue.Number(count);
-        });
-
-        // ---- attributes (NamedNodeMap exotic JS object) --------------------
-        // DOM §4.9 — element.attributes is a live NamedNodeMap. We build a
-        // JsNamedNodeMapObject (exotic) cached on the element wrapper.
-        EventTargetBinding.DefineAccessor(realm, elProto, "attributes", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return JsValue.Null;
-            }
-
-            var wrapper = thisV.IsObject ? thisV.AsObject : null;
-            if (wrapper is null)
-            {
-                return JsValue.Null;
-            }
-
-            const string cacheKey = "__attributes__";
-            var cached = wrapper.Get(cacheKey);
-            if (!cached.IsUndefined)
-            {
-                return cached;
-            }
-
-            var nmObj = new JsNamedNodeMapObject(realm, e);
-            wrapper.Set(cacheKey, JsValue.Object(nmObj));
-            return JsValue.Object(nmObj);
-        });
 
         // ---- getAttributeNode / setAttributeNode / removeAttributeNode ----
         EventTargetBinding.DefineMethod(realm, elProto, "getAttributeNode", (thisV, args) =>
@@ -1107,16 +603,6 @@ public static class NodeBindings
             return JsValue.Object(DomWrappers.WrapAttr(realm, attr));
         }, length: 1);
 
-        EventTargetBinding.DefineMethod(realm, elProto, "getAttribute", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return JsValue.Null;
-            }
-
-            var v = e.GetAttribute(JsValue.ToStringValue(args[0]));
-            return v is null ? JsValue.Null : JsValue.String(v);
-        }, length: 1);
         // NOTE: `setAttribute` is emitted by the Web IDL generator (mechanical
         // attribute write + arity/exception marshalling). The HTML §4.12.1
         // "prepare a script" hook it can't know about is re-layered on top after
@@ -1165,103 +651,6 @@ public static class NodeBindings
                 }
                 return JsValue.Undefined;
             });
-        EventTargetBinding.DefineMethod(realm, elProto, "hasAttribute", (thisV, args) =>
-            DomWrappers.UnwrapElement(thisV) is { } e && args.Length > 0
-                ? JsValue.Boolean(e.HasAttribute(JsValue.ToStringValue(args[0])))
-                : JsValue.False, length: 1);
-        // DOM §4.9 hasAttributes — true when element has one or more attributes.
-        EventTargetBinding.DefineMethod(realm, elProto, "hasAttributes", (thisV, _) =>
-            JsValue.Boolean(DomWrappers.UnwrapElement(thisV) is { } e && e.Attributes.Count > 0), length: 0);
-        // DOM §4.9 getAttributeNames — returns an array of qualified attribute names.
-        EventTargetBinding.DefineMethod(realm, elProto, "getAttributeNames", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var names = new List<JsValue>(e.Attributes.Count);
-            foreach (var attr in e.Attributes)
-            {
-                names.Add(JsValue.String(attr.Name));
-            }
-
-            return MakeArray(realm, names);
-        }, length: 0);
-        // DOM §4.9 toggleAttribute(name[, force]) — toggles a boolean attribute.
-        EventTargetBinding.DefineMethod(realm, elProto, "toggleAttribute", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return JsValue.False;
-            }
-
-            var name = JsValue.ToStringValue(args[0]);
-            bool result;
-            if (args.Length > 1 && !args[1].IsUndefined)
-            {
-                var force = JsValue.ToBoolean(args[1]);
-                if (force) { e.SetAttribute(name, ""); result = true; }
-                else { e.RemoveAttribute(name); result = false; }
-            }
-            else if (e.HasAttribute(name)) { e.RemoveAttribute(name); result = false; }
-            else { e.SetAttribute(name, ""); result = true; }
-            return JsValue.Boolean(result);
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, elProto, "removeAttribute", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is { } e && args.Length > 0)
-            {
-                e.RemoveAttribute(JsValue.ToStringValue(args[0]));
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-        // ---- Namespace-aware attribute methods (DOM §4.9).
-        EventTargetBinding.DefineMethod(realm, elProto, "getAttributeNS", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length < 2)
-            {
-                return JsValue.Null;
-            }
-
-            var v = e.GetAttributeNS(args[0].IsNullish ? null : JsValue.ToStringValue(args[0]), JsValue.ToStringValue(args[1]));
-            return v is null ? JsValue.Null : JsValue.String(v);
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, elProto, "setAttributeNS", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is { } e && args.Length >= 3)
-            {
-                e.SetAttributeNS(args[0].IsNullish ? null : JsValue.ToStringValue(args[0]),
-                    JsValue.ToStringValue(args[1]), JsValue.ToStringValue(args[2]));
-            }
-
-            return JsValue.Undefined;
-        }, length: 3);
-        EventTargetBinding.DefineMethod(realm, elProto, "hasAttributeNS", (thisV, args) =>
-            DomWrappers.UnwrapElement(thisV) is { } e && args.Length >= 2
-                ? JsValue.Boolean(e.HasAttributeNS(args[0].IsNullish ? null : JsValue.ToStringValue(args[0]), JsValue.ToStringValue(args[1])))
-                : JsValue.False, length: 2);
-        EventTargetBinding.DefineMethod(realm, elProto, "removeAttributeNS", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is { } e && args.Length >= 2)
-            {
-                e.RemoveAttributeNS(args[0].IsNullish ? null : JsValue.ToStringValue(args[0]), JsValue.ToStringValue(args[1]));
-            }
-
-            return JsValue.Undefined;
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, elProto, "getElementsByTagNameNS", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length < 2)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var ns = args[0].IsNullish ? null : JsValue.ToStringValue(args[0]);
-            var local = JsValue.ToStringValue(args[1]);
-            return BuildHtmlCollection(realm, () => e.GetElementsByTagNameNS(ns, local).ToList());
-        }, length: 2);
         EventTargetBinding.DefineMethod(realm, elProto, "appendChild", (thisV, args) =>
         {
             // Inherits from Node — re-stamped here so JS-level instanceof tests
@@ -1293,50 +682,6 @@ public static class NodeBindings
             return JsValue.Object(BuildCanvas2dContext(realm));
         }, length: 1);
 
-        EventTargetBinding.DefineMethod(realm, elProto, "querySelector", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return JsValue.Null;
-            }
-
-            var match = QuerySelectorEngine.First(e, JsValue.ToStringValue(args[0]), realm);
-            return match is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, match));
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, elProto, "querySelectorAll", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var items = new List<JsValue>();
-            foreach (var m in QuerySelectorEngine.All(e, JsValue.ToStringValue(args[0]), realm))
-            {
-                items.Add(JsValue.Object(DomWrappers.Wrap(realm, m)));
-            }
-
-            return MakeArray(realm, items);
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, elProto, "matches", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return JsValue.False;
-            }
-
-            return JsValue.Boolean(QuerySelectorEngine.Matches(e, JsValue.ToStringValue(args[0]), realm));
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, elProto, "closest", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return JsValue.Null;
-            }
-
-            var match = QuerySelectorEngine.Closest(e, JsValue.ToStringValue(args[0]), realm);
-            return match is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, match));
-        }, length: 1);
         // HTMLElement.click() — fire a synthetic click MouseEvent (HTML §click()).
         EventTargetBinding.DefineMethod(realm, elProto, "click", (thisV, _) =>
         {
@@ -1349,63 +694,6 @@ public static class NodeBindings
 
             return JsValue.Undefined;
         }, length: 0);
-        EventTargetBinding.DefineMethod(realm, elProto, "getElementsByTagName", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var name = JsValue.ToStringValue(args[0]);
-            return BuildHtmlCollection(realm, () =>
-            {
-                var list = new List<Element>();
-                foreach (var d in e.DescendantElements())
-                {
-                    if (name == "*" || d.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        list.Add(d);
-                    }
-                }
-
-                return list;
-            });
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, elProto, "getElementsByClassName", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var classes = JsValue.ToStringValue(args[0])
-                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return BuildHtmlCollection(realm, () =>
-            {
-                var list = new List<Element>();
-                foreach (var d in e.DescendantElements())
-                {
-                    if (classes.Length > 0 && classes.All(d.ClassList.Contains))
-                    {
-                        list.Add(d);
-                    }
-                }
-
-                return list;
-            });
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, elProto, "remove", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is { } e)
-            {
-                e.RemoveFromParent();
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-        // DOM §4.9 — Element.hasAttributes().
-        EventTargetBinding.DefineMethod(realm, elProto, "hasAttributes", (thisV, _) =>
-            JsValue.Boolean(DomWrappers.UnwrapElement(thisV) is { } e && e.Attributes.Count > 0), length: 0);
         // DOM §4.9 — Element.getAttributeNode(name) → Attr | null.
         EventTargetBinding.DefineMethod(realm, elProto, "getAttributeNode", (thisV, args) =>
         {
@@ -1431,47 +719,6 @@ public static class NodeBindings
             var attr = e.Attributes.GetNamedItemNS(ns, localName);
             return attr is null ? JsValue.Null : JsValue.Object(DomWrappers.WrapAttr(realm, attr));
         }, length: 2);
-        // DOM §4.9 — Element.toggleAttribute(qualifiedName[, force]).
-        EventTargetBinding.DefineMethod(realm, elProto, "toggleAttribute", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e || args.Length == 0)
-            {
-                return JsValue.False;
-            }
-
-            var name = JsValue.ToStringValue(args[0]);
-            if (!IsValidName(name))
-            {
-                throw DomExceptionBinding.Throw(realm, "InvalidCharacterError", $"'{name}' is not a valid attribute name");
-            }
-
-            var force = args.Length > 1 && !args[1].IsUndefined ? (bool?)JsValue.ToBoolean(args[1]) : null;
-            var has = e.HasAttribute(name);
-            if (force.HasValue)
-            {
-                if (force.Value) { if (!has) { e.SetAttribute(name, ""); } return JsValue.True; }
-                else { if (has) { e.RemoveAttribute(name); } return JsValue.False; }
-            }
-            if (has) { e.RemoveAttribute(name); return JsValue.False; }
-            e.SetAttribute(name, "");
-            return JsValue.True;
-        }, length: 1);
-        // DOM §4.9 — Element.getAttributeNames().
-        EventTargetBinding.DefineMethod(realm, elProto, "getAttributeNames", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var items = new List<JsValue>();
-            foreach (var attr in e.Attributes)
-            {
-                items.Add(JsValue.String(attr.Name));
-            }
-
-            return MakeArray(realm, items);
-        }, length: 0);
         EventTargetBinding.DefineMethod(realm, elProto, "insertAdjacentHTML", (thisV, args) =>
         {
             if (DomWrappers.UnwrapElement(thisV) is not { } e)
@@ -1599,92 +846,6 @@ public static class NodeBindings
             return JsValue.Object(DomWrappers.Wrap(realm, clone));
         }, length: 0);
 
-        // ---- before / after / prepend / append ------------------------------
-        // DOM Living Standard — ParentNode / ChildNode mixins.
-        // `prepend` / `append` insert at start/end of *this* (treating this as
-        // the parent); `before` / `after` insert adjacent to *this* inside its
-        // parent. String args become Text nodes.
-        EventTargetBinding.DefineMethod(realm, elProto, "prepend", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not { } parent)
-            {
-                return JsValue.Undefined;
-            }
-
-            var refChild = parent.FirstChild;
-            foreach (var arg in args)
-            {
-                InsertAdjacentNode(realm, parent, arg, before: refChild);
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, elProto, "append", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not { } parent)
-            {
-                return JsValue.Undefined;
-            }
-
-            foreach (var arg in args)
-            {
-                InsertAdjacentNode(realm, parent, arg, before: null);
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, elProto, "before", (thisV, args) =>
-        {
-            var self = DomWrappers.UnwrapNode(thisV);
-            if (self?.ParentNode is not { } parent)
-            {
-                return JsValue.Undefined;
-            }
-
-            foreach (var arg in args)
-            {
-                InsertAdjacentNode(realm, parent, arg, before: self);
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, elProto, "after", (thisV, args) =>
-        {
-            var self = DomWrappers.UnwrapNode(thisV);
-            if (self?.ParentNode is not { } parent)
-            {
-                return JsValue.Undefined;
-            }
-
-            var refChild = self.NextSibling;
-            foreach (var arg in args)
-            {
-                InsertAdjacentNode(realm, parent, arg, before: refChild);
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-
-        // ---- replaceWith(...nodes) ------------------------------------------
-        // Replaces this node with one or more nodes / strings.
-        EventTargetBinding.DefineMethod(realm, elProto, "replaceWith", (thisV, args) =>
-        {
-            var self = DomWrappers.UnwrapNode(thisV);
-            if (self?.ParentNode is not { } parent)
-            {
-                return JsValue.Undefined;
-            }
-
-            var refChild = self.NextSibling;
-            foreach (var arg in args)
-            {
-                InsertAdjacentNode(realm, parent, arg, before: refChild);
-            }
-
-            self.RemoveFromParent();
-            return JsValue.Undefined;
-        }, length: 0);
-
         // ---- innerText getter / setter -------------------------------------
         // HTML §6.1.6.1 — for our purposes the getter returns the rendered
         // text content (same as textContent minus non-text nodes) and the
@@ -1729,38 +890,6 @@ public static class NodeBindings
             var dsObj = BuildDataset(realm, e);
             wrapper.Set(cacheKey, JsValue.Object(dsObj));
             return JsValue.Object(dsObj);
-        });
-
-        // ---- classList ------------------------------------------------------
-        // DOM §7.1 DOMTokenList, exposed via Element.classList. The C# backing
-        // object (DomTokenList) already implements add/remove/toggle/contains.
-        // Here we build a JS-visible DOMTokenList wrapper per element. The
-        // wrapper is lazily created once and cached on the element wrapper so
-        // `el.classList === el.classList` holds.
-        EventTargetBinding.DefineAccessor(realm, elProto, "classList", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { } e)
-            {
-                return JsValue.Null;
-            }
-            // Cache the DOMTokenList wrapper on the JS element wrapper object
-            // so identity is stable across multiple reads.
-            var wrapper = thisV.IsObject ? thisV.AsObject : null;
-            if (wrapper is null)
-            {
-                return JsValue.Null;
-            }
-
-            const string cacheKey = "__classList__";
-            var cached = wrapper.Get(cacheKey);
-            if (!cached.IsUndefined)
-            {
-                return cached;
-            }
-
-            var clObj = BuildDomTokenList(realm, e);
-            wrapper.Set(cacheKey, JsValue.Object(clObj));
-            return JsValue.Object(clObj);
         });
 
         // Per-interface reflected DOMTokenList attributes (HTML): relList (a,
@@ -2110,13 +1239,6 @@ public static class NodeBindings
         EventTargetBinding.DefineMethod(realm, docProto, "getAnimations", (_, _) =>
             WebAnimationsBinding.GetAnimations(realm, null), length: 0);
 
-        EventTargetBinding.DefineAccessor(realm, docProto, "documentElement", (thisV, _) =>
-            DomWrappers.UnwrapDocument(thisV)?.DocumentElement is { } e
-                ? JsValue.Object(DomWrappers.Wrap(realm, e)) : JsValue.Null);
-        // DOM §4.5 document.doctype — the DocumentType child, or null.
-        EventTargetBinding.DefineAccessor(realm, docProto, "doctype", (thisV, _) =>
-            DomWrappers.UnwrapDocument(thisV)?.DocType is { } dt
-                ? JsValue.Object(DomWrappers.Wrap(realm, dt)) : JsValue.Null);
         // HTML §3.1.5 document.body: the first child of the html element that is
         // a body or frameset element in the HTML namespace — where the html
         // element is the document element only when it is itself an HTML-namespace
@@ -2290,38 +1412,10 @@ public static class NodeBindings
         EventTargetBinding.DefineAccessor(realm, docProto, "characterSet", (_, _) => JsValue.String("UTF-8"));
         EventTargetBinding.DefineAccessor(realm, docProto, "charset", (_, _) => JsValue.String("UTF-8"));
         EventTargetBinding.DefineAccessor(realm, docProto, "inputEncoding", (_, _) => JsValue.String("UTF-8"));
-        // DOM §4.5 — document.contentType: "text/html" for an HTML document,
-        // "application/xml" for one made by createDocument / XML parsing.
-        EventTargetBinding.DefineAccessor(realm, docProto, "contentType", (thisV, _) =>
-        {
-            var d = DomWrappers.UnwrapDocument(thisV);
-            // An explicit ContentType (set by createDocument from the root
-            // namespace) wins; otherwise fall back to the HTML/XML default.
-            var ct = d?.ContentType ?? (d is { IsHtml: false } ? "application/xml" : "text/html");
-            return JsValue.String(ct);
-        });
         // DOM §4.4 — a Document node's textContent is null (overrides Node's
         // descendant-text concatenation); setting it is a no-op.
         EventTargetBinding.DefineAccessor(realm, docProto, "textContent",
             (_, _) => JsValue.Null, (_, _) => JsValue.Undefined);
-        // DOM §4.5 — document.doctype: the DocumentType child of the document, or null.
-        EventTargetBinding.DefineAccessor(realm, docProto, "doctype", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d)
-            {
-                return JsValue.Null;
-            }
-
-            for (var c = d.FirstChild; c is not null; c = c.NextSibling)
-            {
-                if (c is DocumentType dt)
-                {
-                    return JsValue.Object(DomWrappers.Wrap(realm, dt));
-                }
-            }
-
-            return JsValue.Null;
-        });
         // HTML §8.4.1 — document.compatMode returns "CSS1Compat" when the
         // document is in no-quirks or limited-quirks mode. jQuery 1.x reads
         // this on boot to decide the scrollSize calculation branch.
@@ -2372,55 +1466,6 @@ public static class NodeBindings
             return JsValue.Object(impl);
         });
 
-        EventTargetBinding.DefineMethod(realm, docProto, "getElementById", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d || args.Length == 0)
-            {
-                return JsValue.Null;
-            }
-
-            var id = JsValue.ToStringValue(args[0]);
-            // The empty string never matches an id (elements with no id attribute
-            // would otherwise match spuriously).
-            if (id.Length == 0)
-            {
-                return JsValue.Null;
-            }
-
-            return d.GetElementById(id) is { } e
-                ? JsValue.Object(DomWrappers.Wrap(realm, e)) : JsValue.Null;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, docProto, "getElementsByTagName", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d || args.Length == 0)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var name = JsValue.ToStringValue(args[0]);
-            return BuildHtmlCollection(realm, () => d.GetElementsByTagName(name));
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, docProto, "getElementsByTagNameNS", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d || args.Length < 2)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var ns = args[0].IsNullish ? null : JsValue.ToStringValue(args[0]);
-            var local = JsValue.ToStringValue(args[1]);
-            return BuildHtmlCollection(realm, () => d.GetElementsByTagNameNS(ns, local));
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, docProto, "getElementsByClassName", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d || args.Length == 0)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var cls = JsValue.ToStringValue(args[0]);
-            return BuildHtmlCollection(realm, () => d.GetElementsByClassName(cls));
-        }, length: 1);
         // HTML §3.1.5 — document.getElementsByName(name): a live NodeList of all
         // elements (any namespace) whose `name` content attribute equals name, in
         // tree order.
@@ -2453,31 +1498,6 @@ public static class NodeBindings
         DefineDocCollection("links", e => e.LocalName is "a" or "area" && e.HasAttribute("href"));
         // anchors: a elements that have a name attribute.
         DefineDocCollection("anchors", e => e.LocalName == "a" && e.HasAttribute("name"));
-        EventTargetBinding.DefineMethod(realm, docProto, "querySelector", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d || args.Length == 0)
-            {
-                return JsValue.Null;
-            }
-
-            var match = QuerySelectorEngine.First(d, JsValue.ToStringValue(args[0]), realm);
-            return match is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, match));
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, docProto, "querySelectorAll", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d || args.Length == 0)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var items = new List<JsValue>();
-            foreach (var m in QuerySelectorEngine.All(d, JsValue.ToStringValue(args[0]), realm))
-            {
-                items.Add(JsValue.Object(DomWrappers.Wrap(realm, m)));
-            }
-
-            return MakeArray(realm, items);
-        }, length: 1);
         // ---- DOM §4.9 createAttribute / createAttributeNS -----------------
         EventTargetBinding.DefineMethod(realm, docProto, "createAttribute", (thisV, args) =>
         {
@@ -2563,36 +1583,6 @@ public static class NodeBindings
 
             return EventTargetBinding.CreateLegacyEvent(realm, args.Length > 0 ? JsValue.ToStringValue(args[0]) : "");
         }, length: 1);
-        EventTargetBinding.DefineMethod(realm, docProto, "createTextNode", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d)
-            {
-                throw new JsThrow(realm.NewTypeError("createTextNode called on non-Document"));
-            }
-
-            var t = d.CreateTextNode(args.Length > 0 ? JsValue.ToStringValue(args[0]) : "");
-            return JsValue.Object(DomWrappers.Wrap(realm, t));
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, docProto, "createProcessingInstruction", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d || args.Length < 2)
-            {
-                throw new JsThrow(realm.NewTypeError("createProcessingInstruction requires (target, data)"));
-            }
-
-            return JsValue.Object(DomWrappers.Wrap(realm,
-                d.CreateProcessingInstruction(JsValue.ToStringValue(args[0]), JsValue.ToStringValue(args[1]))));
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, docProto, "createComment", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d)
-            {
-                throw new JsThrow(realm.NewTypeError("createComment called on non-Document"));
-            }
-
-            var c = d.CreateComment(args.Length > 0 ? JsValue.ToStringValue(args[0]) : "");
-            return JsValue.Object(DomWrappers.Wrap(realm, c));
-        }, length: 1);
         // DOM §4.6 — createCDATASection(data). Only valid in XML documents per spec;
         // this binding accepts it unconditionally (browsers do the same in non-strict mode).
         EventTargetBinding.DefineMethod(realm, docProto, "createCDATASection", (thisV, args) =>
@@ -2610,15 +1600,6 @@ public static class NodeBindings
 
             return JsValue.Object(DomWrappers.Wrap(realm, d.CreateCDataSection(data)));
         }, length: 1);
-        EventTargetBinding.DefineMethod(realm, docProto, "createDocumentFragment", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapDocument(thisV) is not { } d)
-            {
-                throw new JsThrow(realm.NewTypeError("createDocumentFragment called on non-Document"));
-            }
-
-            return JsValue.Object(DomWrappers.Wrap(realm, d.CreateDocumentFragment()));
-        }, length: 0);
         // DOM §4.5 — document.adoptNode(node): moves a node from its document into this one.
         EventTargetBinding.DefineMethod(realm, docProto, "adoptNode", (thisV, args) =>
         {
@@ -3197,251 +2178,6 @@ public static class NodeBindings
         return list;
     }
 
-    // -------------------------------------------------------------------------
-    // DOM tree helpers (used by compareDocumentPosition / isEqualNode)
-    // -------------------------------------------------------------------------
-
-    /// <summary>Walk up to the tree root of <paramref name="n"/> (no owner doc).</summary>
-    private static Node NodeRoot(Node n)
-    {
-        while (n.ParentNode is { } p)
-        {
-            n = p;
-        }
-
-        return n;
-    }
-
-    /// <summary>True when <paramref name="ancestor"/> is an inclusive ancestor
-    /// of <paramref name="descendant"/> (i.e. same node or a proper ancestor).</summary>
-    private static bool IsAncestor(Node ancestor, Node descendant)
-    {
-        var cur = descendant;
-        while (cur is not null)
-        {
-            if (ReferenceEquals(cur, ancestor))
-            {
-                return true;
-            }
-
-            cur = cur.ParentNode;
-        }
-        return false;
-    }
-
-    /// <summary>Returns true when <paramref name="a"/> precedes
-    /// <paramref name="b"/> in tree pre-order (depth-first, left-to-right).
-    /// Both nodes must share the same root.</summary>
-    private static bool IsBeforeInTreeOrder(Node a, Node b)
-    {
-        // Collect ancestors-from-root for each node (including the node itself).
-        static System.Collections.Generic.List<Node> Path(Node n)
-        {
-            var path = new System.Collections.Generic.List<Node>();
-            for (var cur = n; cur is not null; cur = cur.ParentNode)
-            {
-                path.Insert(0, cur);
-            }
-
-            return path;
-        }
-        var pa = Path(a);
-        var pb = Path(b);
-        // Find the first divergence point.
-        var min = Math.Min(pa.Count, pb.Count);
-        for (var i = 0; i < min; i++)
-        {
-            if (!ReferenceEquals(pa[i], pb[i]))
-            {
-                // pa[i-1] is the common ancestor; find sibling index.
-                var parent = i > 0 ? pa[i - 1] : null;
-                if (parent is null)
-                {
-                    return false;
-                }
-
-                for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
-                {
-                    if (ReferenceEquals(child, pa[i]))
-                    {
-                        return true;   // a's branch comes first
-                    }
-
-                    if (ReferenceEquals(child, pb[i]))
-                    {
-                        return false;  // b's branch comes first
-                    }
-                }
-                return false;
-            }
-        }
-        // One is a prefix of the other; the shorter path (ancestor) comes first.
-        return pa.Count < pb.Count;
-    }
-
-    /// <summary>Structural (deep) equality per DOM §4.4.3 isEqualNode algorithm.</summary>
-    private static bool AreEqual(Node? a, Node? b)
-    {
-        if (a is null && b is null)
-        {
-            return true;
-        }
-
-        if (a is null || b is null)
-        {
-            return false;
-        }
-
-        if (a.Kind != b.Kind)
-        {
-            return false;
-        }
-        // Check node-type-specific attributes.
-        switch (a)
-        {
-            case Element ea when b is Element eb:
-                if (ea.TagName != eb.TagName || ea.Namespace != eb.Namespace)
-                {
-                    return false;
-                }
-                // Compare attributes (order-independent).
-                var attrsA = ea.Attributes;
-                var attrsB = eb.Attributes;
-                if (attrsA.Count != attrsB.Count)
-                {
-                    return false;
-                }
-
-                for (var i = 0; i < attrsA.Count; i++)
-                {
-                    var atA = attrsA[i];
-                    var localName = NamedNodeMap.LocalNameOf(atA.Name);
-                    var atB = eb.GetAttributeNS(atA.Namespace, localName);
-                    if (atB is null || atA.Value != atB)
-                    {
-                        return false;
-                    }
-                }
-                break;
-            case Text ta when b is Text tb:
-                if (ta.Data != tb.Data)
-                {
-                    return false;
-                }
-
-                break;
-            case Comment ca when b is Comment cb:
-                if (ca.Data != cb.Data)
-                {
-                    return false;
-                }
-
-                break;
-            case ProcessingInstruction pia when b is ProcessingInstruction pib:
-                if (pia.Target != pib.Target || pia.Data != pib.Data)
-                {
-                    return false;
-                }
-
-                break;
-            case Document:
-                break; // Documents are equal iff children are equal (checked below).
-            case DocumentType dta when b is DocumentType dtb:
-                if (dta.Name != dtb.Name)
-                {
-                    return false;
-                }
-
-                break;
-        }
-        // Recurse into children.
-        var ac = a.FirstChild;
-        var bc = b.FirstChild;
-        while (ac is not null && bc is not null)
-        {
-            if (!AreEqual(ac, bc))
-            {
-                return false;
-            }
-
-            ac = ac.NextSibling;
-            bc = bc.NextSibling;
-        }
-        return ac is null && bc is null;
-    }
-
-    /// <summary>DOM §4.4 — structural equality between two nodes (isEqualNode).
-    /// Two nodes are equal when they have the same type, the same qualifying data
-    /// (tag/data/etc.), the same attributes, and the same children — recursively.</summary>
-    private static bool NodesEqual(Node a, Node b)
-    {
-        if (a.Kind != b.Kind)
-        {
-            return false;
-        }
-
-        switch (a)
-        {
-            case DocumentType dta when b is DocumentType dtb:
-                if (dta.Name != dtb.Name || dta.PublicId != dtb.PublicId || dta.SystemId != dtb.SystemId)
-                {
-                    return false;
-                }
-
-                break;
-            case Element ea when b is Element eb:
-                if (ea.Namespace != eb.Namespace || ea.LocalName != eb.LocalName)
-                {
-                    return false;
-                }
-                // Compare attributes (order-independent per spec).
-                var attrsA = ea.Attributes.ToList();
-                var attrsB = eb.Attributes.ToList();
-                if (attrsA.Count != attrsB.Count)
-                {
-                    return false;
-                }
-
-                foreach (var attr in attrsA)
-                {
-                    var matchIdx = attrsB.FindIndex(x => x.Name == attr.Name && x.Namespace == attr.Namespace);
-                    if (matchIdx < 0 || attrsB[matchIdx].Value != attr.Value)
-                    {
-                        return false;
-                    }
-                }
-                break;
-            case ProcessingInstruction pia when b is ProcessingInstruction pib:
-                if (pia.Target != pib.Target || pia.Data != pib.Data)
-                {
-                    return false;
-                }
-
-                break;
-            case CharacterData cda when b is CharacterData cdb:
-                if (cda.Data != cdb.Data)
-                {
-                    return false;
-                }
-
-                break;
-        }
-        // Recursively compare children.
-        var ca = a.FirstChild;
-        var cb = b.FirstChild;
-        while (ca is not null && cb is not null)
-        {
-            if (!NodesEqual(ca, cb))
-            {
-                return false;
-            }
-
-            ca = ca.NextSibling;
-            cb = cb.NextSibling;
-        }
-        return ca is null && cb is null;
-    }
-
     // =====================================================================
     //                          CharacterData
     // =====================================================================
@@ -3465,23 +2201,6 @@ public static class NodeBindings
         var cdProto = new JsObject(realm.NodePrototype!);
         realm.CharacterDataPrototype = cdProto;
 
-        // CharacterData.data setter is spec-equivalent to replaceData(0, length, value)
-        // — so live Ranges adjust the same way.
-        EventTargetBinding.DefineAccessor(realm, cdProto, "data",
-            (thisV, _) => DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd ? JsValue.String(cd.Data) : JsValue.String(""),
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
-                {
-                    var s = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-                    var oldLen = cd.Data.Length;
-                    cd.Data = s;
-                    Starling.Dom.DomRange.OnReplaceData(cd, 0, oldLen, s.Length);
-                }
-                return JsValue.Undefined;
-            });
-        EventTargetBinding.DefineAccessor(realm, cdProto, "length",
-            (thisV, _) => DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd ? JsValue.Number(cd.Data.Length) : JsValue.Number(0));
         EventTargetBinding.DefineAccessor(realm, cdProto, "nodeValue",
             (thisV, _) => DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd ? JsValue.String(cd.Data) : JsValue.Null,
             (thisV, args) =>
@@ -3509,139 +2228,6 @@ public static class NodeBindings
                 return JsValue.Undefined;
             });
 
-        // DOM §4.8 CharacterData.substringData(offset, count) → string.
-        EventTargetBinding.DefineMethod(realm, cdProto, "substringData", (thisV, args) =>
-        {
-            var cd = DomWrappers.UnwrapAs<CharacterData>(thisV);
-            if (cd is null)
-            {
-                return JsValue.String("");
-            }
-
-            if (args.Length < 2)
-            {
-                throw new JsThrow(realm.NewTypeError("substringData requires 2 arguments"));
-            }
-
-            var offset = CdataOffset(args[0]);
-            var count = CdataOffset(args[1]);
-            var len = cd.Data.Length;
-            if (offset > len)
-            {
-                throw DomExceptionBinding.Throw(realm, "IndexSizeError", $"Offset {offset} is outside the data length {len}");
-            }
-
-            var o = (int)offset;
-            var realCount = (int)Math.Min(count, len - o);
-            return JsValue.String(cd.Data.Substring(o, realCount));
-        }, length: 2);
-
-        // DOM §4.8 CharacterData.appendData(data). Routed through the
-        // replace-data primitive so live Ranges adjust per §5.3.4.
-        EventTargetBinding.DefineMethod(realm, cdProto, "appendData", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
-            {
-                if (args.Length < 1)
-                {
-                    throw new JsThrow(realm.NewTypeError("appendData requires 1 argument"));
-                }
-
-                var data = JsValue.ToStringValue(args[0]);
-                var pos = cd.Data.Length;
-                cd.Data += data;
-                Starling.Dom.DomRange.OnReplaceData(cd, pos, 0, data.Length);
-            }
-            return JsValue.Undefined;
-        }, length: 1);
-
-        // DOM §4.8 CharacterData.insertData(offset, data).
-        EventTargetBinding.DefineMethod(realm, cdProto, "insertData", (thisV, args) =>
-        {
-            var cd = DomWrappers.UnwrapAs<CharacterData>(thisV);
-            if (cd is null)
-            {
-                return JsValue.Undefined;
-            }
-
-            if (args.Length < 2)
-            {
-                throw new JsThrow(realm.NewTypeError("insertData requires 2 arguments"));
-            }
-
-            var offset = CdataOffset(args[0]);
-            var data = JsValue.ToStringValue(args[1]);
-            var len = cd.Data.Length;
-            if (offset > len)
-            {
-                throw DomExceptionBinding.Throw(realm, "IndexSizeError", $"Offset {offset} is outside the data length {len}");
-            }
-
-            var o = (int)offset;
-            cd.Data = cd.Data[..o] + data + cd.Data[o..];
-            Starling.Dom.DomRange.OnReplaceData(cd, o, 0, data.Length);
-            return JsValue.Undefined;
-        }, length: 2);
-
-        // DOM §4.8 CharacterData.deleteData(offset, count).
-        EventTargetBinding.DefineMethod(realm, cdProto, "deleteData", (thisV, args) =>
-        {
-            var cd = DomWrappers.UnwrapAs<CharacterData>(thisV);
-            if (cd is null)
-            {
-                return JsValue.Undefined;
-            }
-
-            if (args.Length < 2)
-            {
-                throw new JsThrow(realm.NewTypeError("deleteData requires 2 arguments"));
-            }
-
-            var offset = CdataOffset(args[0]);
-            var count = CdataOffset(args[1]);
-            var len = cd.Data.Length;
-            if (offset > len)
-            {
-                throw DomExceptionBinding.Throw(realm, "IndexSizeError", $"Offset {offset} is outside the data length {len}");
-            }
-
-            var o = (int)offset;
-            var realCount = (int)Math.Min(count, len - o);
-            cd.Data = cd.Data[..o] + cd.Data[(o + realCount)..];
-            Starling.Dom.DomRange.OnReplaceData(cd, o, realCount, 0);
-            return JsValue.Undefined;
-        }, length: 2);
-
-        // DOM §4.8 CharacterData.replaceData(offset, count, data).
-        EventTargetBinding.DefineMethod(realm, cdProto, "replaceData", (thisV, args) =>
-        {
-            var cd = DomWrappers.UnwrapAs<CharacterData>(thisV);
-            if (cd is null)
-            {
-                return JsValue.Undefined;
-            }
-
-            if (args.Length < 3)
-            {
-                throw new JsThrow(realm.NewTypeError("replaceData requires 3 arguments"));
-            }
-
-            var offset = CdataOffset(args[0]);
-            var count = CdataOffset(args[1]);
-            var data = JsValue.ToStringValue(args[2]);
-            var len = cd.Data.Length;
-            if (offset > len)
-            {
-                throw DomExceptionBinding.Throw(realm, "IndexSizeError", $"Offset {offset} is outside the data length {len}");
-            }
-
-            var o = (int)offset;
-            var realCount = (int)Math.Min(count, len - o);
-            cd.Data = cd.Data[..o] + data + cd.Data[(o + realCount)..];
-            Starling.Dom.DomRange.OnReplaceData(cd, o, realCount, data.Length);
-            return JsValue.Undefined;
-        }, length: 3);
-
         // CharacterData interface constructor (illegal per spec — abstract type).
         var cdCtor = new JsNativeFunction(realm, "CharacterData", 0, (_, _) =>
             throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
@@ -3656,56 +2242,6 @@ public static class NodeBindings
         // Text prototype inherits from CharacterData.prototype.
         var textProto = new JsObject(cdProto);
         realm.TextPrototype = textProto;
-        // Text.splitText(offset) — splits a text node at offset.
-        EventTargetBinding.DefineMethod(realm, textProto, "splitText", (thisV, args) =>
-        {
-            var text = DomWrappers.UnwrapAs<Text>(thisV);
-            if (text is null)
-            {
-                throw new JsThrow(realm.NewTypeError("splitText called on non-Text node"));
-            }
-
-            var offset = args.Length > 0 ? (int)JsValue.ToNumber(args[0]) : 0;
-            var len = text.Data.Length;
-            if (offset < 0 || offset > len)
-            {
-                throw DomExceptionBinding.Throw(realm, "IndexSizeError", $"Offset {offset} is outside the text length {len}");
-            }
-
-            var newText = new Text(text.Data[offset..]);
-            text.Data = text.Data[..offset];
-            if (text.ParentNode is { } parent)
-            {
-                parent.InsertBefore(newText, text.NextSibling);
-            }
-
-            return JsValue.Object(DomWrappers.Wrap(realm, newText));
-        }, length: 1);
-        // Text.wholeText — concatenates text node and adjacent text siblings.
-        EventTargetBinding.DefineAccessor(realm, textProto, "wholeText", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapAs<Text>(thisV) is not { } t)
-            {
-                return JsValue.String("");
-            }
-
-            var sb = new System.Text.StringBuilder();
-            // Walk backwards to find start
-            Node cur = t;
-            while (cur.PreviousSibling is Text prev)
-            {
-                cur = prev;
-            }
-            // Concatenate
-            while (cur is Text txt)
-            {
-                sb.Append(txt.Data); cur = cur.NextSibling!; if (cur is null)
-                {
-                    break;
-                }
-            }
-            return JsValue.String(sb.ToString());
-        });
 
         var textCtor = new JsNativeFunction(realm, "Text", 1, (_, args) =>
         {
@@ -3745,8 +2281,6 @@ public static class NodeBindings
         // ProcessingInstruction prototype inherits from CharacterData.prototype.
         var piProto = new JsObject(cdProto);
         realm.ProcessingInstructionPrototype = piProto;
-        EventTargetBinding.DefineAccessor(realm, piProto, "target",
-            (thisV, _) => DomWrappers.UnwrapAs<ProcessingInstruction>(thisV) is { } pi ? JsValue.String(pi.Target) : JsValue.String(""));
         var piCtor = new JsNativeFunction(realm, "ProcessingInstruction", 0, (_, _) =>
             throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
         piCtor.SetPrototypeOf(cdCtor);
@@ -3760,31 +2294,6 @@ public static class NodeBindings
         // DocumentFragment inherits from Node.prototype.
         var dfProto = new JsObject(realm.NodePrototype!);
         realm.DocumentFragmentPrototype = dfProto;
-        EventTargetBinding.DefineMethod(realm, dfProto, "querySelector", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapAs<DocumentFragment>(thisV) is not { } df || args.Length == 0)
-            {
-                return JsValue.Null;
-            }
-
-            var match = QuerySelectorEngine.First(df, JsValue.ToStringValue(args[0]), realm);
-            return match is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, match));
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, dfProto, "querySelectorAll", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapAs<DocumentFragment>(thisV) is not { } df || args.Length == 0)
-            {
-                return MakeArray(realm, Array.Empty<JsValue>());
-            }
-
-            var items = new List<JsValue>();
-            foreach (var m in QuerySelectorEngine.All(df, JsValue.ToStringValue(args[0]), realm))
-            {
-                items.Add(JsValue.Object(DomWrappers.Wrap(realm, m)));
-            }
-
-            return MakeArray(realm, items);
-        }, length: 1);
         var dfCtor = new JsNativeFunction(realm, "DocumentFragment", 0, (_, _) =>
         {
             // DOM §4.7 — the DocumentFragment constructor creates a detached fragment.
@@ -3816,12 +2325,6 @@ public static class NodeBindings
         // DocumentType inherits from Node.prototype.
         var dtProto = new JsObject(realm.NodePrototype!);
         realm.DocumentTypePrototype = dtProto;
-        EventTargetBinding.DefineAccessor(realm, dtProto, "name",
-            (thisV, _) => DomWrappers.UnwrapAs<DocumentType>(thisV) is { } dt ? JsValue.String(dt.Name) : JsValue.String(""));
-        EventTargetBinding.DefineAccessor(realm, dtProto, "publicId",
-            (thisV, _) => DomWrappers.UnwrapAs<DocumentType>(thisV) is { } dt ? JsValue.String(dt.PublicId) : JsValue.String(""));
-        EventTargetBinding.DefineAccessor(realm, dtProto, "systemId",
-            (thisV, _) => DomWrappers.UnwrapAs<DocumentType>(thisV) is { } dt ? JsValue.String(dt.SystemId) : JsValue.String(""));
         var dtCtor = new JsNativeFunction(realm, "DocumentType", 0, (_, _) =>
             throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
         dtCtor.SetPrototypeOf(realm.NodeConstructor!);
@@ -3832,35 +2335,6 @@ public static class NodeBindings
         realm.DocumentTypeConstructor = dtCtor;
         realm.GlobalObject.DefineOwnProperty("DocumentType",
             PropertyDescriptor.Data(JsValue.Object(dtCtor), writable: true, enumerable: false, configurable: true));
-    }
-
-    /// <summary>DOM §4.4 — pre-insert validation. Throws HierarchyRequestError for:
-    /// (1) parent is not a valid container type (Document, Element, DocumentFragment),
-    /// (2) child is an ancestor of parent, (3) child is a Document in a non-Document parent,
-    /// (4) inserting a node type that is not allowed in the parent type.</summary>
-    private static void ValidatePreInsert(JsRealm realm, Node parent, Node child, Node? refChild)
-    {
-        // Parent must be able to have children.
-        if (parent is not (Document or Element or DocumentFragment))
-        {
-            throw DomExceptionBinding.Throw(realm, "HierarchyRequestError",
-                $"Node of type '{parent.GetType().Name}' cannot have children");
-        }
-        // Child must not be an ancestor of parent (cycle check).
-        for (var p = parent; p is not null; p = p.ParentNode)
-        {
-            if (ReferenceEquals(p, child))
-            {
-                throw DomExceptionBinding.Throw(realm, "HierarchyRequestError",
-                    "The new child element contains the parent");
-            }
-        }
-        // A document cannot be inserted as a child (unless it's already there somehow).
-        if (child is Document && parent is not Document)
-        {
-            throw DomExceptionBinding.Throw(realm, "HierarchyRequestError",
-                "Documents cannot be inserted as a child node");
-        }
     }
 
     // Browsers (and the WPT name-validity tests) accept any non-ASCII code point
@@ -4545,8 +3019,6 @@ public static class NodeBindings
         }
     }
 
-    private static int NodeTypeFromKind(NodeKind kind) => (int)kind;
-
     // Internal so the generated nodeName override binding can reuse it.
     internal static string NormalizeNodeName(Node n) => n switch
     {
@@ -4603,66 +3075,6 @@ public static class NodeBindings
         }
 
         return clone;
-    }
-
-    /// <summary>Helper for before/after/prepend/append: inserts <paramref name="arg"/>
-    /// (a JS Node wrapper or a string) before <paramref name="before"/> in
-    /// <paramref name="parent"/>. A null <paramref name="before"/> means
-    /// append at the end.</summary>
-    private static void InsertAdjacentNode(JsRealm realm, Node parent, JsValue arg, Node? before)
-    {
-        Node child;
-        if (arg.IsString)
-        {
-            var doc = parent.OwnerDocument ?? (parent as Document);
-            child = doc?.CreateTextNode(JsValue.ToStringValue(arg)) ?? new Text(JsValue.ToStringValue(arg));
-        }
-        else if (DomWrappers.UnwrapNode(arg) is { } n)
-        {
-            child = n;
-        }
-        else
-        {
-            // Non-node, non-string: coerce to string, make text node.
-            var s = JsValue.ToStringValue(arg);
-            var doc = parent.OwnerDocument ?? (parent as Document);
-            child = doc?.CreateTextNode(s) ?? new Text(s);
-        }
-        parent.InsertBefore(child, before);
-    }
-
-    /// <summary>DOM §4.2.6 normalize: removes empty Text nodes and merges
-    /// adjacent Text sibling nodes. Operates on the node's subtree.</summary>
-    private static void NormalizeNode(Node n)
-    {
-        var child = n.FirstChild;
-        while (child is not null)
-        {
-            var next = child.NextSibling;
-            if (child is Text t)
-            {
-                if (string.IsNullOrEmpty(t.Data))
-                {
-                    n.RemoveChild(child);
-                }
-                else
-                {
-                    // Merge subsequent adjacent text nodes.
-                    while (next is Text t2)
-                    {
-                        var following = t2.NextSibling;
-                        t.Data += t2.Data;
-                        n.RemoveChild(t2);
-                        next = following;
-                    }
-                }
-            }
-            else
-            {
-                NormalizeNode(child);
-            }
-            child = next;
-        }
     }
 
     /// <summary>DOM §7.1 token validation for DOMTokenList add/remove/toggle/replace:
@@ -5260,35 +3672,9 @@ public static class NodeBindings
         var attrProto = new JsObject(realm.NodePrototype);
         realm.AttrPrototype = attrProto;
 
-        // Attr interface properties — all read-only getters except value.
-        EventTargetBinding.DefineAccessor(realm, attrProto, "name",
-            (thisV, _) => DomWrappers.UnwrapAttr(thisV) is { } a ? JsValue.String(a.Name) : JsValue.String(""));
-        EventTargetBinding.DefineAccessor(realm, attrProto, "localName",
-            (thisV, _) => DomWrappers.UnwrapAttr(thisV) is { } a ? JsValue.String(a.LocalName) : JsValue.String(""));
         EventTargetBinding.DefineAccessor(realm, attrProto, "namespaceURI",
             (thisV, _) => DomWrappers.UnwrapAttr(thisV) is { } a && a.Namespace is { } ns
                 ? JsValue.String(ns) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, attrProto, "prefix",
-            (thisV, _) => DomWrappers.UnwrapAttr(thisV) is { } a && a.Prefix is { } p
-                ? JsValue.String(p) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, attrProto, "value",
-            (thisV, _) => DomWrappers.UnwrapAttr(thisV) is { } a ? JsValue.String(a.Value) : JsValue.String(""),
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapAttr(thisV) is { } a)
-                {
-                    a.Value = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-                }
-
-                return JsValue.Undefined;
-            });
-        // DOM §4.9 ownerElement
-        EventTargetBinding.DefineAccessor(realm, attrProto, "ownerElement",
-            (thisV, _) => DomWrappers.UnwrapAttr(thisV) is { } a && a.OwnerElement is { } el
-                ? JsValue.Object(DomWrappers.Wrap(realm, el)) : JsValue.Null);
-        // specified is always true per DOM spec (compat)
-        EventTargetBinding.DefineAccessor(realm, attrProto, "specified",
-            (thisV, _) => JsValue.True);
 
         // Attr constructor — illegal to call directly.
         var attrCtor = new JsNativeFunction(realm, "Attr", 0, (_, _) =>
@@ -5477,21 +3863,6 @@ public static class NodeBindings
 
         // CharacterData.prototype (§4.10) — inherits from Node.
         var cdProto = new JsObject(nodeProto);
-        EventTargetBinding.DefineAccessor(realm, cdProto, "data",
-            (thisV, _) => DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd
-                ? JsValue.String(cd.Data) : JsValue.String(""),
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
-                {
-                    cd.Data = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-                }
-
-                return JsValue.Undefined;
-            });
-        EventTargetBinding.DefineAccessor(realm, cdProto, "length",
-            (thisV, _) => DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd
-                ? JsValue.Number(cd.Data.Length) : JsValue.Number(0));
         var cdCtor = MakeIllegalCtor(realm, "CharacterData");
         cdCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(cdProto), writable: false, enumerable: false, configurable: false));
@@ -5502,9 +3873,6 @@ public static class NodeBindings
 
         // Text.prototype — inherits from CharacterData.
         var textProto = new JsObject(cdProto);
-        EventTargetBinding.DefineAccessor(realm, textProto, "wholeText",
-            (thisV, _) => DomWrappers.UnwrapAs<Text>(thisV) is { } t
-                ? JsValue.String(t.Data) : JsValue.String(""));
         var textCtor = MakeIllegalCtor(realm, "Text");
         textCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(textProto), writable: false, enumerable: false, configurable: false));
@@ -5535,9 +3903,6 @@ public static class NodeBindings
 
         // ProcessingInstruction.prototype — inherits from CharacterData.
         var piProto = new JsObject(cdProto);
-        EventTargetBinding.DefineAccessor(realm, piProto, "target",
-            (thisV, _) => DomWrappers.UnwrapAs<ProcessingInstruction>(thisV) is { } pi
-                ? JsValue.String(pi.Target) : JsValue.String(""));
         var piCtor = MakeIllegalCtor(realm, "ProcessingInstruction");
         piCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(piProto), writable: false, enumerable: false, configurable: false));
