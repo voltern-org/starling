@@ -23,9 +23,8 @@
     <ProjectReference Include="..\Starling.Css\Starling.Css.csproj" />
   </ItemGroup>
   <!-- ImageSharp.Drawing 3.0 is the sole paint backend after the Skia/Graphite
-       native shim was removed. ImageSharp 4 + Drawing 3 + Fonts 3 require a
-       Six Labors license key at build time; the repo-root sixlabors.lic is
-       picked up via Directory.Build.props' SixLaborsLicenseFile property. The
+       native shim was removed. The repo-root sixlabors.lic is scoped to this
+       assembly name, so renaming the assembly breaks Release builds. The
        WebGPU package supplies the compute-shader raster target (WebGPURenderTarget);
        the on-screen present is handled by Starling's own Silk.NET.WebGPU compositor
        (GpuSurfacePresenter), so no patched/local SixLabors source is needed. -->

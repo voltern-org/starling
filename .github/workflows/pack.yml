@@ -13,9 +13,6 @@ permissions:
 jobs:
   pack:
     runs-on: ubuntu-24.04
-    env:
-      # Packing builds in Release, which needs the Six Labors license.
-      SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
     steps:
       - uses: actions/checkout@v6
         with:

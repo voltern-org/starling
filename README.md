@@ -27,7 +27,7 @@ dotnet build
 dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
 
-Debug builds work without a Six Labors license key. Release builds require one. See [build and test instructions](docs/development.md) and [Six Labors licensing](https://licensing.sixlabors.com/).
+The repo includes the Six Labors license key that Release builds need. See [build and test instructions](docs/development.md).
 
 ## Docs
 

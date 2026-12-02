@@ -1,8 +1,7 @@
 # Benchmarks
 
 Run from the repo root with the SDK in [global.json](../global.json). Use
-Release builds. Projects that use Six Labors packages need `sixlabors.lic` at
-the repo root.
+Release builds.
 
 ## Microbenchmarks
 
