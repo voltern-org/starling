@@ -216,6 +216,27 @@ public class ComputedSuperTests
         ").AsString.Should().Be("ReferenceError");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    public void Computed_super_reads_the_super_base_after_the_key_expression()
+    {
+        // MakeSuperPropertyReference runs GetSuperBase after the key Expression
+        // is evaluated, so a key expression that relinks the home object's
+        // prototype decides which object the read, write and call use.
+        Eval(@"
+            class A { get x() { return 'A'; } f() { return 'A'; } }
+            class R extends A { m() { return super[(Object.setPrototypeOf(R.prototype, { x: 'N' }), 'x')]; } }
+            class W extends A {
+                m() {
+                    super[(Object.setPrototypeOf(W.prototype, { set x(v) { this.viaN = v; } }), 'x')] = 5;
+                    return this.viaN + ':' + Object.hasOwn(this, 'x');
+                }
+            }
+            class C extends A { m() { return super[(Object.setPrototypeOf(C.prototype, { f() { return 'N'; } }), 'f')](); } }
+            [new R().m(), new W().m(), new C().m()].join();
+        ").AsString.Should().Be("N,5:false,N");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

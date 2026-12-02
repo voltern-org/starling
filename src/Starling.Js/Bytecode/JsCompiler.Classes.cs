@@ -61,6 +61,19 @@ public sealed partial class JsCompiler
         EmitClassValue(ce.Name, ce.BaseClass, ce.Body);
     }
 
+    /// <summary>§13.3.7.1 — the two halves of a <c>super[expr]</c> reference
+    /// around its key: the this binding is read first (ReferenceError before
+    /// super()), then the key expression runs, then MakeSuperPropertyReference
+    /// reads GetSuperBase. Stack: [...] → [..., base, key].</summary>
+    private void EmitSuperBaseAndKey(Expression key)
+    {
+        _b.Emit(Opcode.LoadSuperBase);   // this-binding check only
+        _b.Emit(Opcode.Pop);
+        EmitExpression(key);             // [key]
+        _b.Emit(Opcode.LoadSuperBase);   // [key, base]
+        _b.Emit(Opcode.Swap);            // [base, key]
+    }
+
     private void EmitClassValue(Identifier? name, Expression? baseExpr, ClassBody body,
         bool bindNameToGlobal = false, string? inferredName = null)
     {
@@ -558,8 +571,7 @@ public sealed partial class JsCompiler
         {
             // wp:M3-04h — super[expr]: evaluate the key, then resolve through the
             // home object's prototype with `this` as the receiver at runtime.
-            _b.Emit(Opcode.LoadSuperBase);
-            EmitExpression(sp.Property);
+            EmitSuperBaseAndKey(sp.Property);
             _b.Emit(Opcode.LoadSuperComputed);
             return;
         }

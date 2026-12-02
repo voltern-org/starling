@@ -4517,8 +4517,7 @@ public sealed partial class JsCompiler
             }
             else
             {
-                _b.Emit(Opcode.LoadSuperBase);                      // [base]
-                EmitExpression(sup.Property);                       // [base, key]
+                EmitSuperBaseAndKey(sup.Property);
                 _b.Emit(Opcode.ToPropertyKey);
                 _b.Emit(Opcode.Dup2);                               // [base, key, base, key]
                 _b.Emit(Opcode.LoadSuperComputed);                  // [base, key, oldVal]
@@ -4821,8 +4820,7 @@ public sealed partial class JsCompiler
             {
                 // Compound `super[k] op= v`: evaluate the key once, dup it for the
                 // read, apply the op, then store back to `this`.
-                _b.Emit(Opcode.LoadSuperBase);       // [base]
-                EmitExpression(sptarget.Property);   // [base, key]
+                EmitSuperBaseAndKey(sptarget.Property);
                 _b.Emit(Opcode.ToPropertyKey);
                 _b.Emit(Opcode.Dup2);                // [base, key, base, key]
                 _b.Emit(Opcode.LoadSuperComputed);   // [base, key, oldVal]
@@ -4831,8 +4829,7 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.StoreSuperComputed);  // [newVal]
                 return;
             }
-            _b.Emit(Opcode.LoadSuperBase);            // [base]
-            EmitExpression(sptarget.Property);        // [base, key]
+            EmitSuperBaseAndKey(sptarget.Property);
             EmitExpression(a.Value);                  // [base, key, value]
             _b.Emit(Opcode.StoreSuperComputed);       // [value]
             return;
@@ -5040,8 +5037,7 @@ public sealed partial class JsCompiler
             }
 
             // Computed: evaluate the key exactly once, keep it for the store.
-            _b.Emit(Opcode.LoadSuperBase);       // [base]
-            EmitExpression(slog.Property);       // [base, key]
+            EmitSuperBaseAndKey(slog.Property);
             _b.Emit(Opcode.ToPropertyKey);
             _b.Emit(Opcode.Dup2);                // [base, key, base, key]
             _b.Emit(Opcode.LoadSuperComputed);   // [base, key, cur]
@@ -5383,8 +5379,7 @@ public sealed partial class JsCompiler
             {
                 // wp:M3-04h — super[expr](args): evaluate the key and resolve via
                 // LoadSuperComputed, leaving [this, fn] for the method dispatch.
-                _b.Emit(Opcode.LoadSuperBase);                                          // [this, base]
-                EmitExpression(sp.Property);                                            // [this, base, key]
+                EmitSuperBaseAndKey(sp.Property);
                 _b.Emit(Opcode.LoadSuperComputed);                                      // [this, fn]
             }
             else
