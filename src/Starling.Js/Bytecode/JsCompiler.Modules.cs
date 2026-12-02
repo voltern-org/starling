@@ -740,6 +740,9 @@ public sealed partial class JsCompiler
                         case ClassExpression { Name: { } dcn }:
                             AddLex(dcn.Name);
                             break;
+                        case FunctionExpression { IsParenthesized: false }:
+                            Add(DefaultBindingName); // anonymous hoisted function
+                            break;
                         default:
                             AddLex(DefaultBindingName);
                             break;
@@ -775,6 +778,15 @@ public sealed partial class JsCompiler
             };
             if (fd is null)
             {
+                // §16.2.1.6.4 — `export default function () {}` is a
+                // HoistableDeclaration bound to *default*, named "default".
+                if (s is ExportDefaultDeclaration { Declaration: FunctionExpression { IsParenthesized: false } anon })
+                {
+                    EmitExpression(anon);
+                    _b.EmitU16(Opcode.SetFunctionName, _b.AddConstant("default"));
+                    StoreModuleBinding(DefaultBindingName);
+                }
+
                 continue;
             }
 
@@ -864,9 +876,10 @@ public sealed partial class JsCompiler
         switch (def.Declaration)
         {
             case FunctionExpression { Name: not null }:
-                // Named default function: hoisted with the module's other
-                // function declarations under its OWN binding; nothing to emit
-                // at the textual position.
+            case FunctionExpression { IsParenthesized: false }:
+                // A default function declaration (named or anonymous) is
+                // hoisted with the module's other function declarations;
+                // nothing to emit at the textual position.
                 return;
             case FunctionExpression fe:
                 EmitExpression(fe);
@@ -880,8 +893,7 @@ public sealed partial class JsCompiler
                 StoreModuleBinding(className.Name);
                 return;
             case ClassExpression ce:
-                EmitExpression(ce);
-                _b.EmitU16(Opcode.SetFunctionName, _b.AddConstant("default"));
+                EmitNamedEvaluation(ce, "default");
                 StoreModuleBinding(DefaultBindingName);
                 return;
             case Expression expr:

@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Js.Modules;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Modules;
 
@@ -62,6 +63,33 @@ public class JsModuleTests
             ["main"] = "import dbl from 'lib'; report(dbl(21));",
         };
         RunGraph(modules, "main", "").AsNumber.Should().Be(42);
+    }
+
+    // An anonymous `export default function` is a HoistableDeclaration: its
+    // binding is initialized when the module environment is created, so the
+    // module's own code can call it through a self-import before the export.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-source-text-module-record-initialize-environment", "16.2.1.6.4 InitializeEnvironment")]
+    [SpecFact]
+    public void Anonymous_default_function_export_is_hoisted()
+    {
+        var modules = new Dictionary<string, string>
+        {
+            ["main"] = "import f from 'main'; report(f() + ':' + f.name); export default function() { return 23; }",
+        };
+        RunGraph(modules, "main", "").AsString.Should().Be("23:default");
+    }
+
+    // A parenthesized function is an AssignmentExpression, not a declaration,
+    // so its default binding stays in the TDZ until the export statement runs.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-exports-runtime-semantics-evaluation", "16.2.3.7 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Parenthesized_default_function_export_is_not_hoisted()
+    {
+        var modules = new Dictionary<string, string>
+        {
+            ["main"] = "import f from 'main'; var r; try { f(); r = 'hoisted'; } catch (e) { r = e.constructor.name; } report(r); export default (function() { return 23; });",
+        };
+        RunGraph(modules, "main", "").AsString.Should().Be("ReferenceError");
     }
 
     [TestMethod]

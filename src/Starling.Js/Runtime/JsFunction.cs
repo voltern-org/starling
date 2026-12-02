@@ -134,6 +134,16 @@ public sealed class JsFunction : JsObject
     /// creating frame's initializer depth is non-zero. False otherwise.</summary>
     internal bool InInitializer { get; set; }
 
+    /// <summary>§15.3.4 — an arrow's new.target, taken from the frame that
+    /// created it. Arrows have no own new.target binding.</summary>
+    internal JsObject? LexicalNewTarget { get; set; }
+
+    /// <summary>§13.3.7.1 — for an arrow created (directly or through enclosing
+    /// arrows) in a derived class constructor: that constructor's frame. A
+    /// <c>super()</c> in the arrow constructs through it and binds its
+    /// <c>this</c>.</summary>
+    internal CallFrame? LexicalCtorFrame { get; set; }
+
     public JsFunction(string name, Chunk body, int arityDeclared)
         : this(name, body, arityDeclared, Array.Empty<JsValue>())
     {

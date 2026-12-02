@@ -99,6 +99,10 @@ public sealed partial class JsCompiler
     /// <see cref="Starling.Js.Runtime.Cell"/> storage.</summary>
     private HashSet<string> _capturedNames = new(StringComparer.Ordinal);
 
+    /// <summary>Captured names that <see cref="RunCaptureAnalysisForScript"/>
+    /// removed because they bind globally at script top.</summary>
+    private HashSet<string>? _scriptGlobalCapturedNames;
+
     /// <summary>§10.2.1.1 / §13.2.5 — synthetic binding name for the captured
     /// lexical <c>this</c>. An arrow function resolves <c>this</c> to the
     /// nearest enclosing ordinary function's <c>this</c>; the enclosing function
@@ -319,7 +323,11 @@ public sealed partial class JsCompiler
 
     /// <summary>Is this name marked for shared-cell storage in the current
     /// function?</summary>
-    private bool IsNameCaptured(string name) => _capturedNames.Contains(name);
+    // A script-global name dropped from _capturedNames still needs a cell when
+    // a nested scope (block, case block, catch, loop head) redeclares it.
+    private bool IsNameCaptured(string name)
+        => _capturedNames.Contains(name)
+            || (_scopes.Count > 1 && _scriptGlobalCapturedNames is { } g && g.Contains(name));
 
     /// <summary>Did the compiler box the local at this slot? Used by load and
     /// store emission sites.</summary>
@@ -664,17 +672,25 @@ public sealed partial class JsCompiler
     private void RunCaptureAnalysisForScript(Program program)
     {
         var captured = CaptureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
+        var globalNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(program))
         {
-            captured.Remove(vn);
+            if (captured.Remove(vn))
+            {
+                globalNames.Add(vn);
+            }
         }
 
         foreach (var ln in Parse.JsParser.EvalLexicallyDeclaredNames(program))
         {
-            captured.Remove(ln);
+            if (captured.Remove(ln))
+            {
+                globalNames.Add(ln);
+            }
         }
 
         _capturedNames = captured;
+        _scriptGlobalCapturedNames = globalNames;
     }
 
     /// <summary>Populate <see cref="_capturedNames"/> for a function body. Run
@@ -1481,6 +1497,12 @@ public sealed partial class JsCompiler
     /// resulting function/class. The leaves the value on the stack either way.</summary>
     private void EmitNamedEvaluation(Expression rhs, string name)
     {
+        if (rhs is ClassExpression { Name: null, IsParenthesized: false } anonClass)
+        {
+            EmitClassValue(null, anonClass.BaseClass, anonClass.Body, inferredName: name);
+            return;
+        }
+
         EmitExpression(rhs);
         if (IsAnonymousFunctionDefinition(rhs))
         {
@@ -1845,9 +1867,11 @@ public sealed partial class JsCompiler
             case SwitchStatement sw:
                 foreach (var c in sw.Cases)
                 {
+                    // A case block and a catch block are lexical scopes, like a
+                    // BlockStatement: their let/const get a cell at scope entry.
                     foreach (var s2 in c.Consequent)
                     {
-                        PreallocateCapturedInStatement(s2);
+                        PreallocateCapturedInStatement(s2, inBlock: true);
                     }
                 }
 
@@ -1858,7 +1882,7 @@ public sealed partial class JsCompiler
                 {
                     foreach (var s2 in tr.Handler.Body.Body)
                     {
-                        PreallocateCapturedInStatement(s2);
+                        PreallocateCapturedInStatement(s2, inBlock: true);
                     }
                 }
 
@@ -4520,12 +4544,14 @@ public sealed partial class JsCompiler
             }
             else
             {
-                EmitExpression(sup.Property);                       // [key]
-                _b.Emit(Opcode.Dup);                                // [key, key]
-                _b.Emit(Opcode.LoadSuperComputed);                  // [key, oldVal]
-                _b.Emit(Opcode.UnaryPlus);                          // [key, oldNum]
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));  // [key, oldNum, 1]
-                _b.Emit(isInc ? Opcode.Add : Opcode.Sub);           // [key, newVal]
+                _b.Emit(Opcode.LoadSuperBase);                      // [base]
+                EmitExpression(sup.Property);                       // [base, key]
+                _b.Emit(Opcode.ToPropertyKey);
+                _b.Emit(Opcode.Dup2);                               // [base, key, base, key]
+                _b.Emit(Opcode.LoadSuperComputed);                  // [base, key, oldVal]
+                _b.Emit(Opcode.UnaryPlus);                          // [base, key, oldNum]
+                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));  // [base, key, oldNum, 1]
+                _b.Emit(isInc ? Opcode.Add : Opcode.Sub);           // [base, key, newVal]
                 _b.Emit(Opcode.StoreSuperComputed);                 // [newVal]
             }
 
@@ -4826,16 +4852,19 @@ public sealed partial class JsCompiler
             {
                 // Compound `super[k] op= v`: evaluate the key once, dup it for the
                 // read, apply the op, then store back to `this`.
-                EmitExpression(sptarget.Property);   // [key]
-                _b.Emit(Opcode.Dup);                 // [key, key]
-                _b.Emit(Opcode.LoadSuperComputed);   // [key, oldVal]
-                EmitExpression(a.Value);             // [key, oldVal, rhs]
-                _b.Emit(CompoundOpToBinaryOpcode(a.Op)); // [key, newVal]
+                _b.Emit(Opcode.LoadSuperBase);       // [base]
+                EmitExpression(sptarget.Property);   // [base, key]
+                _b.Emit(Opcode.ToPropertyKey);
+                _b.Emit(Opcode.Dup2);                // [base, key, base, key]
+                _b.Emit(Opcode.LoadSuperComputed);   // [base, key, oldVal]
+                EmitExpression(a.Value);             // [base, key, oldVal, rhs]
+                _b.Emit(CompoundOpToBinaryOpcode(a.Op)); // [base, key, newVal]
                 _b.Emit(Opcode.StoreSuperComputed);  // [newVal]
                 return;
             }
-            EmitExpression(sptarget.Property);        // [key]
-            EmitExpression(a.Value);                  // [key, value]
+            _b.Emit(Opcode.LoadSuperBase);            // [base]
+            EmitExpression(sptarget.Property);        // [base, key]
+            EmitExpression(a.Value);                  // [base, key, value]
             _b.Emit(Opcode.StoreSuperComputed);       // [value]
             return;
         }
@@ -5042,20 +5071,23 @@ public sealed partial class JsCompiler
             }
 
             // Computed: evaluate the key exactly once, keep it for the store.
-            EmitExpression(slog.Property);       // [key]
-            _b.Emit(Opcode.Dup);                 // [key, key]
-            _b.Emit(Opcode.LoadSuperComputed);   // [key, cur]
-            _b.Emit(Opcode.Dup);                 // [key, cur, cur]
+            _b.Emit(Opcode.LoadSuperBase);       // [base]
+            EmitExpression(slog.Property);       // [base, key]
+            _b.Emit(Opcode.ToPropertyKey);
+            _b.Emit(Opcode.Dup2);                // [base, key, base, key]
+            _b.Emit(Opcode.LoadSuperComputed);   // [base, key, cur]
+            _b.Emit(Opcode.Dup);                 // [base, key, cur, cur]
             var jsc = _b.EmitJump(jmp);          // pops one cur
-            _b.Emit(Opcode.Pop);                 // [key]
-            EmitExpression(a.Value);             // [key, rhs]
+            _b.Emit(Opcode.Pop);                 // [base, key]
+            EmitExpression(a.Value);             // [base, key, rhs]
             _b.Emit(Opcode.StoreSuperComputed);  // [rhs]
             var jscEnd = _b.EmitJump(Opcode.Jump);
-            // Short-circuit path: [key, cur] — drop the dup'd key from
-            // underneath cur via a temp local.
+            // Short-circuit path: [base, key, cur] — drop the dup'd base and
+            // key from underneath cur via a temp local.
             _b.PatchJump(jsc);
             var stmp = _b.ReserveLocal();
-            EmitStoreLocalSlot(stmp);            // [key]
+            EmitStoreLocalSlot(stmp);            // [base, key]
+            _b.Emit(Opcode.Pop);                 // [base]
             _b.Emit(Opcode.Pop);                 // []
             EmitLoadLocalSlot(stmp);             // [cur]
             _b.PatchJump(jscEnd);                // merge: [rhs] or [cur]
@@ -5382,7 +5414,8 @@ public sealed partial class JsCompiler
             {
                 // wp:M3-04h — super[expr](args): evaluate the key and resolve via
                 // LoadSuperComputed, leaving [this, fn] for the method dispatch.
-                EmitExpression(sp.Property);                                            // [this, key]
+                _b.Emit(Opcode.LoadSuperBase);                                          // [this, base]
+                EmitExpression(sp.Property);                                            // [this, base, key]
                 _b.Emit(Opcode.LoadSuperComputed);                                      // [this, fn]
             }
             else

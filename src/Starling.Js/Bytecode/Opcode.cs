@@ -333,17 +333,18 @@ public enum Opcode : byte
     /// (per spec, <c>super.name = v</c> sets the property on the receiver,
     /// not the prototype). Pushes the assigned value back.</summary>
     StoreSuperProperty,
-    /// <summary>[no operand] — pop key; push the property looked up on
-    /// <c>[[HomeObject]].[[Prototype]]</c> with the current frame's
-    /// <c>this</c> as the receiver for accessor getters. Lowering for
-    /// <c>super[expr]</c> reads (wp:M3-04h). The key is run through
-    /// <c>ToPropertyKey</c> at runtime (supports string and Symbol keys).
-    /// Stack: [..., key] → [..., value].</summary>
+    /// <summary>[no operand] — pop key, pop super base (from
+    /// <see cref="LoadSuperBase"/>); push the property looked up on the base
+    /// with the current frame's <c>this</c> as the receiver for accessor
+    /// getters. Lowering for <c>super[expr]</c> reads (wp:M3-04h). The key is
+    /// run through <c>ToPropertyKey</c> at runtime (supports string and Symbol
+    /// keys). Stack: [..., base, key] → [..., value].</summary>
     LoadSuperComputed,
-    /// <summary>[no operand] — pop value, pop key; write to
-    /// <c>this[ToPropertyKey(key)]</c> (per spec, <c>super[expr] = v</c> sets
-    /// the property on the receiver <c>this</c>, not the prototype) — wp:M3-04h.
-    /// Pushes the assigned value back. Stack: [..., key, value] → [..., value].</summary>
+    /// <summary>[no operand] — pop value, pop key, pop super base; [[Set]]
+    /// <c>base[ToPropertyKey(key)]</c> with receiver <c>this</c> (per spec,
+    /// <c>super[expr] = v</c> creates the property on <c>this</c>, not the
+    /// prototype) — wp:M3-04h. Pushes the assigned value back.
+    /// Stack: [..., base, key, value] → [..., value].</summary>
     StoreSuperComputed,
     /// <summary>[u16 mangledNameIdx] — pop receiver, push the value of the
     /// private slot. Throws TypeError if the receiver lacks the slot
@@ -653,6 +654,12 @@ public enum Opcode : byte
     /// <see cref="EnterInitializer"/>. Decrements the frame-local initializer
     /// depth; no stack effect.</summary>
     ExitInitializer,
+
+    /// <summary>§13.3.7.1 — first half of a <c>super[expr]</c> reference:
+    /// read the this binding (ReferenceError before super()), then push
+    /// GetSuperBase (<c>[[HomeObject]].[[Prototype]]</c>, or null) before the
+    /// key expression runs. No operand. Stack: [...] → [..., base].</summary>
+    LoadSuperBase,
 
     Halt,           // end-of-program sentinel
 }

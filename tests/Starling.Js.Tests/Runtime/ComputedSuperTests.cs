@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Runtime;
 
@@ -184,6 +185,35 @@ public class ComputedSuperTests
             class B extends A { read() { return super.who; } }
             new B().read();
         ").AsString.Should().Be("base");
+    }
+
+    // §13.3.7.1 — super[expr] reads the this binding before evaluating expr,
+    // and the reference's base (GetSuperBase) is fixed before ToPropertyKey.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Computed_super_base_is_read_before_key_conversion()
+    {
+        Eval(@"
+            var proto = { p: 1 }, proto2 = { p: -1 };
+            var obj = { __proto__: proto, get() { return super[key]; }, inc() { return super[key] += 1; } };
+            var key = { toString() { Object.setPrototypeOf(obj, proto2); return 'p'; } };
+            var r1 = obj.get();
+            Object.setPrototypeOf(obj, proto);
+            r1 + ',' + obj.inc();
+        ").AsString.Should().Be("1,2");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Computed_super_checks_this_before_evaluating_key()
+    {
+        Eval(@"
+            class Base { constructor() { throw new TypeError('base ran'); } }
+            class Derived extends Base { constructor() { super[super()] = 0; } }
+            var r;
+            try { new Derived(); } catch (e) { r = e.constructor.name; }
+            r;
+        ").AsString.Should().Be("ReferenceError");
     }
 
     private static JsValue Eval(string src)

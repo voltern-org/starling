@@ -141,5 +141,7 @@ public sealed record FieldEntry(
     bool IsComputed = false);
 
 /// <summary>One <c>static { ... }</c> initialization block. Compiled as a
-/// zero-arg <see cref="JsFunction"/> whose <c>this</c> is the constructor.</summary>
-public sealed record StaticBlockEntry(JsFunction Template, int UpvalueCount);
+/// zero-arg <see cref="JsFunction"/> whose <c>this</c> is the constructor.
+/// <see cref="PrecedingStaticFields"/> counts the static fields declared
+/// before the block, so blocks and static fields run in source order.</summary>
+public sealed record StaticBlockEntry(JsFunction Template, int UpvalueCount, int PrecedingStaticFields = 0);

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -526,6 +527,163 @@ public class JsClassTests
     public void Private_name_in_direct_eval_wrong_receiver_throws()
     {
         ExpectTypeError("class C { #m = 44; getWithEval() { return eval('this.#m'); } } class D { #m = 44; } var c = new C(); var d = new D(); c.getWithEval.call(d);");
+    }
+
+    // An arrow function has no own super binding, new.target or this: a
+    // super() call inside it constructs through the enclosing derived
+    // constructor and binds that constructor's this.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Super_call_in_arrow_binds_enclosing_constructor_this()
+    {
+        Eval(@"
+            var count = 0;
+            class A { constructor() { count++; this.a = 1; } }
+            class B extends A {
+                f = 'field';
+                constructor() { (() => super())(); this.after = this.a + 1; }
+            }
+            var b = new B();
+            [count, b.a, b.after, b.f, b instanceof B].join(',');
+        ").AsString.Should().Be("1,1,2,field,true");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-bindthisvalue", "9.1.1.3.1 BindThisValue")]
+    [SpecFact]
+    public void Second_super_call_throws_reference_error_after_constructing_parent()
+    {
+        Eval(@"
+            var count = 0;
+            class A { constructor() { count++; } }
+            class B extends A { constructor() { super(); try { super(); } catch (e) { this.err = e.constructor.name; } } }
+            var b = new B();
+            b.err + ',' + count;
+        ").AsString.Should().Be("ReferenceError,2");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-arrow-function-definitions-runtime-semantics-evaluation", "15.3.4 Runtime Semantics: InstantiateArrowFunctionExpression")]
+    [SpecFact]
+    public void Arrow_reads_enclosing_new_target()
+    {
+        Eval(@"
+            function F() { return () => new.target; }
+            var arrow = new F();
+            (arrow() === F) + ',' + (F()() === undefined);
+        ").AsString.Should().Be("true,true");
+    }
+
+    // A named class has its own immutable inner binding: reassigning the
+    // outer declaration does not change what the class body sees, writing the
+    // inner name is a TypeError, and the heritage expression sees it in TDZ.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Class_inner_name_binding_is_separate_and_immutable()
+    {
+        Eval(@"
+            function f() {
+                class C { m() { return C; } w() { C = 1; } }
+                var cls = C;
+                C = null;
+                var err;
+                try { cls.prototype.w(); } catch (e) { err = e.constructor.name; }
+                return [cls.prototype.m() === cls, err].join(',');
+            }
+            class D { m() { return D; } }
+            var d = D;
+            D = null;
+            f() + ',' + (d.prototype.m() === d);
+        ").AsString.Should().Be("true,TypeError,true");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Class_heritage_reads_inner_name_in_tdz()
+    {
+        Eval(@"
+            var r;
+            try { var x = (class x extends x {}); } catch (e) { r = e.constructor.name; }
+            r;
+        ").AsString.Should().Be("ReferenceError");
+    }
+
+    // §7.3.31 PrivateMethodOrAccessorAdd — installing a private method brand
+    // twice on one object, or on a non-extensible object, is a TypeError.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-privatemethodoraccessoradd", "7.3.31 PrivateMethodOrAccessorAdd")]
+    [SpecFact]
+    public void Private_method_brand_rejects_reinstall_and_non_extensible_target()
+    {
+        Eval(@"
+            class Base { constructor(o) { return o; } }
+            class C extends Base { #m() { return 1; } has(o) { return #m in o; } }
+            var obj = {};
+            new C(obj);
+            var twice;
+            try { new C(obj); } catch (e) { twice = e.constructor.name; }
+            var sealed = Object.preventExtensions({}), sealedErr;
+            try { new C(sealed); } catch (e) { sealedErr = e.constructor.name; }
+            [twice, sealedErr, C.prototype.has(sealed)].join(',');
+        ").AsString.Should().Be("TypeError,TypeError,false");
+    }
+
+    // §7.3.27 PrivateElementFind — a private method is found through the
+    // receiver's own private elements, not its prototype chain or a Proxy trap.
+    // A private method is not writable, static or not.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-privateelementfind", "7.3.27 PrivateElementFind")]
+    [SpecFact]
+    public void Private_method_lookup_does_not_use_receiver_prototype_or_proxy()
+    {
+        Eval(@"
+            var trapped = [];
+            class Base { constructor(o) { return o; } }
+            class C extends Base { #m() { return 42; } static call(o) { return o.#m(); } }
+            class P { constructor() { return new Proxy(this, { get(t, k) { trapped.push(k); return t[k]; } }); } }
+            class D extends P { get #g() { return 3; } read() { return this.#g; } }
+            class S { static #s() {} static write() { this.#s = 0; } }
+            var w;
+            try { S.write(); } catch (e) { w = e.constructor.name; }
+            [C.call(new C({})), new D().read(), trapped.join('|'), w].join(',');
+        ").AsString.Should().Be("42,3,read,TypeError");
+    }
+
+    // §15.7.14 / §15.7.10 — accessors are named "get x"/"set x", anonymous
+    // functions in field initializers take the field name, and an anonymous
+    // class receives its inferred name before its static elements run.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classfielddefinitionevaluation", "15.7.10 ClassFieldDefinitionEvaluation")]
+    [SpecFact]
+    public void Class_element_functions_get_spec_names()
+    {
+        Eval(@"
+            var seen;
+            class A {
+                get id() {} set id(v) {}
+                f = () => 1;
+                static #p = function() {};
+                static g = class {};
+                static p() { return A.#p.name; }
+            }
+            var C = class { static { seen = this.name; } };
+            var d = Object.getOwnPropertyDescriptor(A.prototype, 'id');
+            [d.get.name, d.set.name, new A().f.name, A.p(), A.g.name, seen].join(',');
+        ").AsString.Should().Be("get id,set id,f,#p,g,C");
+    }
+
+    // §15.7.14 steps 31-34 — every instance field is registered before static
+    // elements run, and static fields and static blocks run in source order.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Static_fields_and_blocks_run_in_source_order()
+    {
+        Eval(@"
+            var log = [];
+            class C {
+                static a = log.push('a');
+                static { log.push('block1'); }
+                static b = log.push('b:' + new C().late);
+                static { log.push('block2'); }
+                late = 'late';
+            }
+            log.join(',');
+        ").AsString.Should().Be("a,block1,b:late,block2");
     }
 
     // ----------------------------------------------------- Helpers

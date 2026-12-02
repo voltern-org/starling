@@ -277,21 +277,31 @@ public class JsObject
     /// or a Proxy — which do not carry the brand — correctly throw a TypeError
     /// per §13.3.4 PrivateGet/PrivateSet/PrivateElementFind. Null until the
     /// first brand is added, to keep ordinary objects allocation-free.</summary>
-    private HashSet<string>? _privateBrands;
+    private Dictionary<string, JsObject?>? _privateBrands;
 
     /// <summary>True iff this object itself carries the brand for the given
     /// mangled private-name key (see <see cref="_privateBrands"/>). Does NOT
     /// walk the prototype chain — a derived/other-receiver constructor or a
     /// Proxy lacks the brand and must throw a TypeError on private access.</summary>
     public bool HasPrivateBrand(string mangledName)
-        => _privateBrands is not null && _privateBrands.Contains(mangledName);
+        => _privateBrands is not null && _privateBrands.ContainsKey(mangledName);
+
+    /// <summary>The object that holds the private method or accessor for this
+    /// brand (the class prototype, or the constructor for a static member).
+    /// Null for a private field, which is an own property of this object.</summary>
+    internal JsObject? PrivateMethodHolder(string mangledName)
+        => _privateBrands is not null && _privateBrands.TryGetValue(mangledName, out var holder) ? holder : null;
 
     /// <summary>Install the brand for a mangled private-name key on this object
     /// (idempotent). Called when a private field is defined and when an
     /// instance is initialized with private methods/accessors, or to brand a
     /// constructor with its static private members.</summary>
-    public void AddPrivateBrand(string mangledName)
-        => (_privateBrands ??= new HashSet<string>(StringComparer.Ordinal)).Add(mangledName);
+    public void AddPrivateBrand(string mangledName) => AddPrivateBrand(mangledName, null);
+
+    /// <summary>Install a private method or accessor brand whose function lives
+    /// on <paramref name="methodHolder"/> rather than on this object.</summary>
+    internal void AddPrivateBrand(string mangledName, JsObject? methodHolder)
+        => (_privateBrands ??= new Dictionary<string, JsObject?>(StringComparer.Ordinal)).TryAdd(mangledName, methodHolder);
 
     public JsObject() { }
 

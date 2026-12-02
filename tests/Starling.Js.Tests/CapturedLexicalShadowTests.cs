@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests;
 
 /// <summary>
@@ -144,5 +145,50 @@ public class CapturedLexicalShadowTests
                     return inside + '|' + outside;
                 })();")
             .Should().Be("blk|function");
+    }
+
+    // Issue #73: a captured let/const declared directly in a catch block or a
+    // switch case is scoped to that block. It must not leave an uninitialized
+    // function-level binding that shadows the same name for other closures.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-catchclauseevaluation", "14.15.2 CatchClauseEvaluation")]
+    [SpecFact]
+    public void Captured_catch_block_let_does_not_shadow_outer_binding()
+    {
+        Eval(@"var g = 'global-ok';
+               function factory() {
+                   try { throw 0; } catch { let g = 1; (() => g)(); }
+                   return () => g;
+               }
+               globalThis.__r = factory()();")
+            .Should().Be("global-ok");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-switch-statement-runtime-semantics-evaluation", "14.12.4 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Captured_switch_case_const_does_not_shadow_outer_binding()
+    {
+        Eval(@"var g = 'global-ok';
+               function factory(v) {
+                   switch (v) { case 1: const g = 5; (() => g)(); }
+                   return () => g;
+               }
+               globalThis.__r = factory(2)() + ',' + factory(1)();")
+            .Should().Be("global-ok,global-ok");
+    }
+
+    // A script-top binding name is a global, so script capture analysis drops
+    // it. A block-level let/const that shadows it still needs a shared cell, or
+    // a closure created before the declaration snapshots the TDZ sentinel.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-blockdeclarationinstantiation", "14.2.3 BlockDeclarationInstantiation")]
+    [SpecFact]
+    public void Script_block_lexical_shadowing_global_lexical_is_shared_with_closure()
+    {
+        Eval(@"let x = 'outside';
+               var p1, p2, p3;
+               { p1 = function() { return x; }; let x = 'blk'; }
+               switch (0) { case 0: p2 = function() { return x; }; let x = 'sw'; }
+               try { throw 0; } catch (e) { p3 = function() { return x; }; let x = 'catch'; }
+               globalThis.__r = [p1(), p2(), p3(), x].join(',');")
+            .Should().Be("blk,sw,catch,outside");
     }
 }

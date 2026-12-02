@@ -27,12 +27,7 @@ public sealed partial class JsCompiler
             // Function/block class declarations are lexical. Keep their binding
             // local so a nested IIFE class cannot resolve to a same-named outer
             // function declaration.
-            EmitClassValue(
-                cd.Name,
-                cd.BaseClass,
-                cd.Body,
-                bindNameToGlobal: false,
-                selfNameSlotOverride: IsSlotCaptured(localSlot) ? localSlot : -1);
+            EmitClassValue(cd.Name, cd.BaseClass, cd.Body, bindNameToGlobal: false);
             _b.Emit(Opcode.Dup);
             EmitStoreLocalSlot(localSlot);
             _b.Emit(Opcode.Pop);
@@ -67,8 +62,26 @@ public sealed partial class JsCompiler
     }
 
     private void EmitClassValue(Identifier? name, Expression? baseExpr, ClassBody body,
-        bool bindNameToGlobal = false, int selfNameSlotOverride = -1)
+        bool bindNameToGlobal = false, string? inferredName = null)
     {
+        // §15.7.14 ClassDefinitionEvaluation steps 3-4 — a named class (declaration
+        // or expression) gets its own immutable inner binding in a class scope.
+        // It is uninitialized while the heritage is evaluated and is initialized
+        // to the constructor once built (the VM also stores it before static
+        // elements run). Methods and the constructor capture it as an upvalue.
+        // A declaration's outer binding is a separate binding the caller writes.
+        var selfNameSlot = -1;
+        if (name is not null)
+        {
+            selfNameSlot = _b.ReserveLocal();
+            _b.MarkCaptured(selfNameSlot);
+            _b.EmitSlot(Opcode.InitCellLocalTdz, selfNameSlot);
+            PushScope();
+            _scopes[^1][name.Name] = selfNameSlot;
+            MarkLexical(name.Name);
+            MarkConst(name.Name);
+        }
+
         // Evaluate the base class first (if any) so it's on the stack before
         // method upvalues.
         if (baseExpr is not null)
@@ -77,33 +90,6 @@ public sealed partial class JsCompiler
         }
 
         var classId = ClassTemplate.NextClassId();
-
-        // §15.7.14 ClassDefinitionEvaluation — a class expression with a name
-        // creates an inner immutable binding of that name, scoped to the class
-        // body and initialized to the constructor once built, so methods/the
-        // constructor can refer to the class itself (e.g.
-        // `class C extends Array { constructor(){ super(); Object.setProtoOf(this, C.prototype); } }`).
-        // The declaration path instead binds the name to a global (handled by
-        // the caller), so only do this for expressions whose name a nested
-        // member actually captures. Without it `C` inside the body resolves to
-        // an undefined free global. We back the binding with a captured Cell so
-        // the method/ctor closures observe it as an upvalue.
-        // At script top-level the captured-name set is empty (top-level names
-        // are globals), so also bind when there is no parent compiler — the
-        // class methods are nested functions that capture this script frame.
-        var selfNameSlot = selfNameSlotOverride;
-        var pushedSelfNameScope = false;
-        if (selfNameSlot < 0 && !bindNameToGlobal && name is not null
-            && (IsNameCaptured(name.Name) || _parent is null))
-        {
-            selfNameSlot = _b.ReserveLocal();
-            _b.MarkCaptured(selfNameSlot);
-            _b.EmitSlot(Opcode.InitCellLocal, selfNameSlot);
-            PushScope();
-            pushedSelfNameScope = true;
-            _scopes[^1][name.Name] = selfNameSlot;
-            _lexicalScopes[^1].Add(name.Name);
-        }
 
         // Push a private-name scope so method bodies inside this class can
         // resolve `#x` to its mangled own-property name.
@@ -161,13 +147,17 @@ public sealed partial class JsCompiler
             var staticBlockEntries = new List<StaticBlockEntry>();
             for (var i = 0; i < body.StaticBlocks.Count; i++)
             {
-                var (entry, sbUps) = CompileStaticBlockEntry(body.StaticBlocks[i]);
-                staticBlockEntries.Add(entry);
+                var block = body.StaticBlocks[i];
+                var (entry, sbUps) = CompileStaticBlockEntry(block);
+                var preceding = body.Fields.Count(f => f.IsStatic && f.Start.Offset < block.Start.Offset);
+                staticBlockEntries.Add(entry with { PrecedingStaticFields = preceding });
                 EmitUpvaluePushes(sbUps);
             }
 
+            // §15.7.14 — an anonymous class from NamedEvaluation gets its
+            // name before static elements run, so pass it to BuildClass.
             var template = new ClassTemplate(
-                name?.Name ?? "",
+                name?.Name ?? inferredName ?? "",
                 ctorTemplate,
                 ctorUpvalues.Count,
                 hasExtends: baseExpr is not null,
@@ -191,7 +181,7 @@ public sealed partial class JsCompiler
         finally
         {
             _privateScopes.Pop();
-            if (pushedSelfNameScope)
+            if (name is not null)
             {
                 PopScope();
             }
@@ -489,7 +479,9 @@ public sealed partial class JsCompiler
         else
         {
             sub._b.Emit(Opcode.LoadThis);
-            sub.EmitExpression(field.Initializer);
+            // §15.7.10 step 3 — NamedEvaluation with the field's name.
+            sub.EmitNamedEvaluation(field.Initializer,
+                field.Key is PrivateNameExpression fieldPrivate ? fieldPrivate.Name : staticKey!);
             if (mangled is not null)
             {
                 sub._b.EmitU16(Opcode.DefinePrivateField, sub._b.AddConstant(mangled));
@@ -566,6 +558,7 @@ public sealed partial class JsCompiler
         {
             // wp:M3-04h — super[expr]: evaluate the key, then resolve through the
             // home object's prototype with `this` as the receiver at runtime.
+            _b.Emit(Opcode.LoadSuperBase);
             EmitExpression(sp.Property);
             _b.Emit(Opcode.LoadSuperComputed);
             return;
@@ -585,6 +578,13 @@ public sealed partial class JsCompiler
         // §10.2.1.1 — `this` is now bound; refresh the lexical-this Cell so any
         // arrow created after super() observes the constructed instance.
         StoreLexicalThisCell();
+        // In an arrow, `this` reads go through the enclosing constructor's
+        // lexical-this cell; refresh it with the bound value.
+        if (_b.IsArrow && TryResolveUpvalue(LexicalThisName, out var thisUp))
+        {
+            _b.Emit(Opcode.LoadThis);
+            _b.EmitUpvalue(Opcode.StoreUpvalue, thisUp);
+        }
         // Run instance field initializers immediately after super() per spec.
         _b.Emit(Opcode.RunFieldInits);
         // The value of `super(...)` as an expression is the constructed

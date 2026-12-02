@@ -738,7 +738,7 @@ public sealed class JsVm
             // throws) and strict Set/delete failures.
             FrameStrict = chunk.IsStrict,
             CurrentFunction = currentFunction,
-            NewTarget = newTarget,
+            NewTarget = newTarget ?? (chunk.IsArrow ? currentFunction?.LexicalNewTarget : null),
             EvalScope = evalScope,
             FrameVarStore = frameVarStore,
             Suspension = suspension,
@@ -1605,6 +1605,10 @@ public sealed class JsVm
                             {
                                 fn.HomeObject = h1;
                             }
+                            if (template.Body.IsArrow)
+                            {
+                                StampArrowLexicalContext(fn, frame);
+                            }
                             // wp:M3-81 — §sec-performeval-rules-in-initializer: an arrow
                             // created while this frame is inside an initializer region (a
                             // parameter default or a field/static initializer) inherits the
@@ -1661,6 +1665,10 @@ public sealed class JsVm
                             if (template.Body.IsArrow && frame.CurrentFunction?.HomeObject is { } h2)
                             {
                                 closure.HomeObject = h2;
+                            }
+                            if (template.Body.IsArrow)
+                            {
+                                StampArrowLexicalContext(closure, frame);
                             }
                             // wp:M3-81 — an arrow closure created inside an initializer
                             // region inherits the inside-initializer status (see
@@ -2103,8 +2111,21 @@ public sealed class JsVm
                             // wp:M3-84 Stage B — the derived-ctor bound-this lives
                             // on the frame (was a VM-wide side channel); the frame
                             // pop's construct coercion reads it.
-                            frame.ThisV = Pop(stack, ref sp);
-                            frame.DerivedThis = frame.ThisV;
+                            // §9.1.1.3.1 BindThisValue — a second super() has
+                            // already constructed the parent; binding again is a
+                            // ReferenceError. An arrow binds its enclosing
+                            // constructor's this.
+                            var bound = Pop(stack, ref sp);
+                            var ctorFrame = frame.CurrentFunction?.LexicalCtorFrame ?? frame;
+                            if (ctorFrame.DerivedThis is not null)
+                            {
+                                throw new JsThrow(_runtime.Realm.NewReferenceError(
+                                    "Super constructor may only be called once"));
+                            }
+
+                            ctorFrame.ThisV = bound;
+                            ctorFrame.DerivedThis = bound;
+                            frame.ThisV = bound;
                             break;
                         }
 
@@ -2283,6 +2304,16 @@ public sealed class JsVm
         }
     }
 
+
+    /// <summary>§15.3.4 — an arrow inherits new.target and, inside a derived
+    /// constructor, the constructor frame that its <c>super()</c> binds.</summary>
+    private static void StampArrowLexicalContext(JsFunction arrow, CallFrame frame)
+    {
+        arrow.LexicalNewTarget = frame.NewTarget;
+        arrow.LexicalCtorFrame = frame.CurrentFunction is { } cur
+            ? cur.LexicalCtorFrame ?? (cur.ConstructorKind == ClassConstructorKind.Derived ? frame : null)
+            : null;
+    }
 
     /// <summary>§9.1.1.3.4 GetThisBinding on a function environment whose
     /// [[ThisBindingStatus]] is "uninitialized" — a super property access in a
@@ -3540,20 +3571,23 @@ public sealed class JsVm
                     // home object is the constructor's prototype object.
                     // The super-ctor is the [[Prototype]] of the *constructor*
                     // itself — and currentFunction IS the constructor here.
-                    if (frame.CurrentFunction is null)
+                    // §13.3.7.1 — in an arrow, GetSuperConstructor and
+                    // new.target come from the enclosing derived constructor.
+                    var ctorFrame = frame.CurrentFunction?.LexicalCtorFrame ?? frame;
+                    if (ctorFrame.CurrentFunction is null)
                     {
                         throw new JsThrow(_runtime.Realm.NewSyntaxError(
                             "'super(...)' may only be used inside a derived class constructor"));
                     }
 
-                    var superCtor = frame.CurrentFunction.Prototype; // [[Prototype]] of the function
+                    var superCtor = ctorFrame.CurrentFunction.Prototype; // [[Prototype]] of the function
                     if (superCtor is null || !AbstractOperations.IsConstructor(JsValue.Object(superCtor)))
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(
                             "Super constructor is not a constructor"));
                     }
 
-                    var nt = frame.NewTarget ?? frame.CurrentFunction;
+                    var nt = ctorFrame.NewTarget ?? ctorFrame.CurrentFunction;
                     // wp:M3-84 Stage B — a plain same-realm parent constructor is
                     // trampolined like New. The dispatch loop detects the frame
                     // switch after DispatchCold returns (t_current changed) and
@@ -3621,25 +3655,33 @@ public sealed class JsVm
                     Push(frame, ref stack, ref sp, ref maxSp, value);
                     break;
                 }
+            case Opcode.LoadSuperBase:
+                {
+                    if (frame.CurrentFunction?.HomeObject is not { } home)
+                    {
+                        throw new JsThrow(_runtime.Realm.NewSyntaxError("'super' keyword unexpected here"));
+                    }
+
+                    ThrowIfThisUninitialized(frame);
+                    Push(frame, ref stack, ref sp, ref maxSp,
+                        home.Prototype is { } superBase ? JsValue.Object(superBase) : JsValue.Null);
+                    break;
+                }
             case Opcode.LoadSuperComputed:
                 {
                     // wp:M3-04h — super[expr] read. Like LoadSuperProperty but the
                     // key is taken from the stack and coerced via ToPropertyKey
                     // (§13.3.7.2 GetSuperBase + §13.3.4 MakeSuperPropertyReference).
                     var key = Pop(stack, ref sp);
-                    if (frame.CurrentFunction?.HomeObject is null)
-                    {
-                        throw new JsThrow(_runtime.Realm.NewSyntaxError("'super' keyword unexpected here"));
-                    }
-
-                    ThrowIfThisUninitialized(frame);
-                    var propertyKey = AbstractOperations.ToPropertyKey(this, key);
+                    var baseValue = Pop(stack, ref sp);
                     // §13.3.7.3 / RequireObjectCoercible — see LoadSuperProperty.
-                    var superProto = frame.CurrentFunction.HomeObject.Prototype;
-                    if (superProto is null)
+                    if (!baseValue.IsObject)
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError("Cannot read properties of undefined (reading super base)"));
                     }
+
+                    var superProto = baseValue.AsObject;
+                    var propertyKey = AbstractOperations.ToPropertyKey(this, key);
                     Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, superProto, propertyKey, frame.ThisV));
                     break;
                 }
@@ -3651,15 +3693,14 @@ public sealed class JsVm
                     // via ToPropertyKey.
                     var value = Pop(stack, ref sp);
                     var key = Pop(stack, ref sp);
-                    if (frame.CurrentFunction?.HomeObject is null)
+                    var baseValue = Pop(stack, ref sp);
+                    if (!baseValue.IsObject)
                     {
-                        throw new JsThrow(_runtime.Realm.NewSyntaxError("'super' keyword unexpected here"));
+                        throw new JsThrow(_runtime.Realm.NewTypeError("Cannot set properties of undefined (setting super base)"));
                     }
 
-                    ThrowIfThisUninitialized(frame);
+                    var superBase = baseValue.AsObject;
                     var propertyKey = AbstractOperations.ToPropertyKey(this, key);
-                    var superBase = frame.CurrentFunction.HomeObject.Prototype
-                        ?? throw new JsThrow(_runtime.Realm.NewTypeError("Cannot set properties of undefined (setting super base)"));
                     var storeOk = AbstractOperations.Set(this, superBase, propertyKey, value, frame.ThisV);
                     if (!storeOk && frame.FrameStrict)
                     {
@@ -3693,7 +3734,7 @@ public sealed class JsVm
                     // invokes any getter; a §13.3.4 get on a set-only accessor is
                     // a TypeError.
                     var obj = receiver.AsObject;
-                    var (getDesc, _) = FindPrivateDescriptor(obj, name);
+                    var (getDesc, _) = FindPrivateDescriptor(obj, name, ResolvePrivateBrand(frame, name));
                     if (getDesc is { IsAccessor: true } ga)
                     {
                         if (ga.Getter is null)
@@ -3706,7 +3747,7 @@ public sealed class JsVm
                     }
                     else
                     {
-                        Push(frame, ref stack, ref sp, ref maxSp, getDesc?.Value ?? obj.Get(name));
+                        Push(frame, ref stack, ref sp, ref maxSp, getDesc?.Value ?? JsValue.Undefined);
                     }
                     break;
                 }
@@ -3729,7 +3770,7 @@ public sealed class JsVm
                     // private method is a TypeError. A private field writes its
                     // own slot directly.
                     var sobj = receiver.AsObject;
-                    var (setDesc, ownsField) = FindPrivateDescriptor(sobj, name);
+                    var (setDesc, ownsField) = FindPrivateDescriptor(sobj, name, ResolvePrivateBrand(frame, name));
                     if (setDesc is { IsAccessor: true } sa)
                     {
                         if (sa.Setter is null)
@@ -3828,15 +3869,29 @@ public sealed class JsVm
                     // Install instance private method/accessor brands first: their
                     // bodies live on the shared prototype, but each instance must
                     // carry the brand in its own [[PrivateElements]] set.
-                    if (frame.CurrentFunction?.InstancePrivateBrands is { } brands && frame.ThisV.IsObject)
+                    var fieldFn = (frame.CurrentFunction?.LexicalCtorFrame ?? frame).CurrentFunction;
+                    if (fieldFn?.InstancePrivateBrands is { } brands && frame.ThisV.IsObject)
                     {
                         var brandObj = frame.ThisV.AsObject;
                         foreach (var b in brands)
                         {
-                            brandObj.AddPrivateBrand(b);
+                            // §7.3.31 PrivateMethodOrAccessorAdd steps 2-4.
+                            if (brandObj.HasPrivateBrand(b))
+                            {
+                                throw new JsThrow(_runtime.Realm.NewTypeError(
+                                    "Cannot initialize the same private member twice on the same object"));
+                            }
+
+                            if (!brandObj.Extensible)
+                            {
+                                throw new JsThrow(_runtime.Realm.NewTypeError(
+                                    "Cannot add a private method to a non-extensible object"));
+                            }
+
+                            brandObj.AddPrivateBrand(b, fieldFn!.HomeObject);
                         }
                     }
-                    var inits = frame.CurrentFunction?.InstanceFieldInitializers;
+                    var inits = fieldFn?.InstanceFieldInitializers;
                     if (inits is not null)
                     {
                         foreach (var init in inits)
@@ -5649,6 +5704,17 @@ public sealed class JsVm
             else
             {
                 var keyForInstall = m.MangledPrivateKey ?? m.StaticKey!;
+                // §10.2.9 SetFunctionName — accessors carry a "get "/"set " prefix.
+                if (m.Kind != Starling.Js.Bytecode.ClassMethodKind.Method)
+                {
+                    var baseName = fnInstance.GetOwnPropertyDescriptor("name") is { IsData: true } nd && nd.Value.IsString
+                        ? nd.Value.AsString
+                        : "";
+                    fnInstance.DefineOwnProperty("name", PropertyDescriptor.Data(
+                        JsValue.String((m.Kind == Starling.Js.Bytecode.ClassMethodKind.Get ? "get " : "set ") + baseName),
+                        writable: false, enumerable: false, configurable: true));
+                }
+
                 InstallMethodOrAccessor(owner, keyForInstall, m.Kind, fnInstance);
                 if (m.MangledPrivateKey is { } mangledMethod)
                 {
@@ -5659,11 +5725,16 @@ public sealed class JsVm
                     {
                         // §15.7.10 — only the constructor object carries the brand
                         // for a static private method/accessor.
-                        ctorInstance.AddPrivateBrand(brandName);
+                        ctorInstance.AddPrivateBrand(brandName, ctorInstance);
                     }
                     else
                     {
-                        (instancePrivateBrands ??= new List<string>()).Add(brandName);
+                        // A private getter and setter pair shares one brand.
+                        instancePrivateBrands ??= new List<string>();
+                        if (!instancePrivateBrands.Contains(brandName))
+                        {
+                            instancePrivateBrands.Add(brandName);
+                        }
                     }
                 }
             }
@@ -5712,67 +5783,22 @@ public sealed class JsVm
         // Static fields + static blocks: run in interleaved declaration order
         // per ES2022. Field thunks and static-block thunks both invoked with
         // this = constructor.
-        // Walk fields & static blocks in declaration order. For simplicity
-        // here we run all static fields then all static blocks; the spec
-        // interleaves them but the test suite for B1b-2a doesn't depend on
-        // the interleaving across both kinds. Pin a follow-up if Google's
-        // bundles depend on the spec ordering.
+        // §15.7.14 steps 31-34 — register every instance field first, then run
+        // static fields and static blocks interleaved in source order.
         var instanceFieldInits = new List<InstanceFieldInit>();
         for (var i = 0; i < template.Fields.Count; i++)
         {
             var f = template.Fields[i];
+            if (f.IsStatic)
+            {
+                continue;
+            }
+
             // wp:M3-04f — computed key resolved at class-definition time.
             JsPropertyKey? computedKey = f.IsComputed
                 ? AbstractOperations.ToPropertyKey(this, fieldComputedKeys[i])
                 : (JsPropertyKey?)null;
-            if (f.IsStatic)
-            {
-                if (computedKey is { } sck)
-                {
-                    // §15.7.10 — a static field may not be named "prototype".
-                    if (sck.IsString && sck.AsString == "prototype")
-                    {
-                        throw new JsThrow(realm.NewTypeError(
-                            "Classes may not have a static property named 'prototype'"));
-                    }
-                    // Static computed field: the thunk (when present) returns the
-                    // initializer value; absent initializer ⇒ undefined.
-                    var value = JsValue.Undefined;
-                    if (f.InitializerTemplate is not null)
-                    {
-                        var initFnC = JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i]);
-                        initFnC.PrivateNameMap = evalPrivateMap;
-                        initFnC.HomeObject = ctorInstance;
-                        value = AbstractOperations.Call(this, JsValue.Object(initFnC), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
-                    }
-                    ctorInstance.DefineOwnProperty(sck,
-                        PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
-                    continue;
-                }
-                if (f.InitializerTemplate is null)
-                {
-                    var key = f.MangledPrivateKey ?? f.StaticKey!;
-                    if (f.MangledPrivateKey is not null)
-                    {
-                        ctorInstance.DefineOwnProperty(key,
-                            PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: false, configurable: false));
-                        // §15.7.10 — only the constructor object carries the brand
-                        // for a static private field.
-                        ctorInstance.AddPrivateBrand(evalPrivateMap is not null && evalPrivateMap.TryGetValue(key, out var fUniq) ? fUniq : key);
-                    }
-                    else
-                    {
-                        ctorInstance.DefineOwnProperty(key,
-                            PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: true, configurable: true));
-                    }
-                    continue;
-                }
-                var initFn = JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i]);
-                initFn.PrivateNameMap = evalPrivateMap;
-                initFn.HomeObject = ctorInstance;
-                AbstractOperations.Call(this, JsValue.Object(initFn), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
-            }
-            else if (computedKey is { } ick)
+            if (computedKey is { } ick)
             {
                 // Instance computed field: defer the (already-coerced) key + the
                 // initializer thunk to construction time. The thunk returns the
@@ -5821,17 +5847,89 @@ public sealed class JsVm
             ctorInstance.InstanceFieldInitializers = instanceFieldInits;
         }
 
-        // Static blocks — run with this=constructor.
-        for (var i = 0; i < template.StaticBlocks.Count; i++)
+        var nextBlock = 0;
+        var staticFieldsRun = 0;
+        for (var i = 0; i < template.Fields.Count; i++)
         {
-            var sb = template.StaticBlocks[i];
-            var sbFn = JsFunction.CreateInstance(realm, sb.Template, staticBlockUpvalues[i]);
-            sbFn.PrivateNameMap = evalPrivateMap;
-            sbFn.HomeObject = ctorInstance;
-            AbstractOperations.Call(this, JsValue.Object(sbFn), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
+            if (!template.Fields[i].IsStatic)
+            {
+                continue;
+            }
+
+            RunStaticBlocksUpTo(staticFieldsRun);
+            RunStaticField(i);
+            staticFieldsRun++;
         }
 
+        RunStaticBlocksUpTo(int.MaxValue);
         return JsValue.Object(ctorInstance);
+
+        // Static blocks run with this = constructor.
+        void RunStaticBlocksUpTo(int staticFieldCount)
+        {
+            for (; nextBlock < template.StaticBlocks.Count
+                && template.StaticBlocks[nextBlock].PrecedingStaticFields <= staticFieldCount; nextBlock++)
+            {
+                var sb = template.StaticBlocks[nextBlock];
+                var sbFn = JsFunction.CreateInstance(realm, sb.Template, staticBlockUpvalues[nextBlock]);
+                sbFn.PrivateNameMap = evalPrivateMap;
+                sbFn.HomeObject = ctorInstance;
+                AbstractOperations.Call(this, JsValue.Object(sbFn), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
+            }
+        }
+
+        void RunStaticField(int i)
+        {
+            var f = template.Fields[i];
+            JsPropertyKey? computedKey = f.IsComputed
+                ? AbstractOperations.ToPropertyKey(this, fieldComputedKeys[i])
+                : (JsPropertyKey?)null;
+            if (computedKey is { } sck)
+            {
+                // §15.7.10 — a static field may not be named "prototype".
+                if (sck.IsString && sck.AsString == "prototype")
+                {
+                    throw new JsThrow(realm.NewTypeError(
+                        "Classes may not have a static property named 'prototype'"));
+                }
+                // Static computed field: the thunk (when present) returns the
+                // initializer value; absent initializer ⇒ undefined.
+                var value = JsValue.Undefined;
+                if (f.InitializerTemplate is not null)
+                {
+                    var initFnC = JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i]);
+                    initFnC.PrivateNameMap = evalPrivateMap;
+                    initFnC.HomeObject = ctorInstance;
+                    value = AbstractOperations.Call(this, JsValue.Object(initFnC), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
+                }
+                ctorInstance.DefineOwnProperty(sck,
+                    PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
+                return;
+            }
+            if (f.InitializerTemplate is null)
+            {
+                var key = f.MangledPrivateKey ?? f.StaticKey!;
+                if (f.MangledPrivateKey is not null)
+                {
+                    ctorInstance.DefineOwnProperty(key,
+                        PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: false, configurable: false));
+                    // §15.7.10 — only the constructor object carries the brand
+                    // for a static private field.
+                    ctorInstance.AddPrivateBrand(evalPrivateMap is not null && evalPrivateMap.TryGetValue(key, out var fUniq) ? fUniq : key);
+                }
+                else
+                {
+                    ctorInstance.DefineOwnProperty(key,
+                        PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: true, configurable: true));
+                }
+                return;
+            }
+            var initFn = JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i]);
+            initFn.PrivateNameMap = evalPrivateMap;
+            initFn.HomeObject = ctorInstance;
+            AbstractOperations.Call(this, JsValue.Object(initFn), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
+        }
+
     }
 
     /// <summary>§13.2.8.4 — materialise a tagged template's frozen strings
@@ -5890,23 +5988,18 @@ public sealed class JsVm
     /// descriptor and whether it was found as an own property of
     /// <paramref name="obj"/> (i.e. a field, which the caller may write
     /// directly).</summary>
-    private static (PropertyDescriptor? Desc, bool Own) FindPrivateDescriptor(JsObject obj, string name)
+    /// <summary>§7.3.27 PrivateElementFind — a private method or accessor is
+    /// read from the object that holds it (never through the receiver, which
+    /// may be a Proxy or an object that does not inherit the class prototype);
+    /// a private field is an own property of the receiver.</summary>
+    private static (PropertyDescriptor? Desc, bool Own) FindPrivateDescriptor(JsObject obj, string name, string brand)
     {
-        var own = obj.GetOwnPropertyDescriptor(name);
-        if (own is not null)
+        if (obj.PrivateMethodHolder(brand) is { } holder)
         {
-            return (own, true);
+            return (holder.GetOwnPropertyDescriptor(name), false);
         }
 
-        for (var o = obj.Prototype; o is not null; o = o.Prototype)
-        {
-            var d = o.GetOwnPropertyDescriptor(name);
-            if (d is not null)
-            {
-                return (d, false);
-            }
-        }
-        return (null, false);
+        return (obj.GetOwnPropertyDescriptor(name), true);
     }
 
     private static void InstallMethodOrAccessor(JsObject owner, string key, Starling.Js.Bytecode.ClassMethodKind kind, JsFunction fn)
