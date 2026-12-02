@@ -597,9 +597,38 @@ public static class TypedArrayCtors
     private static JsValue Fill(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
+        // Immutable ArrayBuffer proposal — mutability is checked before any
+        // argument is read.
+        if (ta.Buffer.IsImmutable)
+        {
+            throw new JsThrow(realm.NewTypeError("Cannot fill a TypedArray over an immutable ArrayBuffer"));
+        }
+
+        // §23.2.3.9 step 3 — the relative indices use the length at entry, even
+        // when a coercion below resizes the buffer.
+        var len = ta.Length;
         var value = args.Length > 0 ? args[0] : JsValue.Undefined;
-        var start = RelativeIndex(realm, args.Length > 1 ? args[1] : JsValue.Undefined, ta.Length);
-        var end = RelativeIndex(realm, args.Length > 2 ? args[2] : JsValue.Undefined, ta.Length, defaultEnd: true);
+        // Steps 4-5 — coerce the value once, before start and end are read, so
+        // a valueOf side effect runs once and in argument order.
+        if (ta.IsBigIntKind)
+        {
+            value = JsValue.BigInt(AbstractOperations.ToBigInt(realm, value));
+        }
+        else
+        {
+            value = AbstractOperations.ToNumeric(realm, value);
+            if (value.IsBigInt)
+            {
+                throw new JsThrow(realm.NewTypeError("Cannot convert a BigInt value to a number"));
+            }
+        }
+
+        var start = RelativeIndex(realm, args.Length > 1 ? args[1] : JsValue.Undefined, len);
+        var end = RelativeIndex(realm, args.Length > 2 ? args[2] : JsValue.Undefined, len, defaultEnd: true);
+        // Steps 12-14 — the coercions may have detached or shrunk the buffer:
+        // re-validate, then clamp the end to the current length.
+        ThisTA(realm, thisV);
+        end = Math.Min(end, ta.Length);
         for (var i = start; i < end; i++)
         {
             ta.SetElement(i, value, realm);

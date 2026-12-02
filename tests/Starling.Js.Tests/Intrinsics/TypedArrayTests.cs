@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 [TestClass]
@@ -119,6 +120,35 @@ public class TypedArrayTests
     {
         Eval("var a = new Uint8Array({0:1,1:2,2:3,length:3}); var s = a.subarray(1); s[0] = 9; a[1];").AsNumber.Should().Be(9);
         Eval("var a = new Uint8Array({0:1,1:2,2:3,length:3}); var s = a.slice(1); s[0] = 9; a[1];").AsNumber.Should().Be(2);
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-%typedarray%.prototype.fill", "23.2.3.9 %TypedArray%.prototype.fill")]
+    public void Fill_converts_the_value_once_before_the_range_arguments()
+    {
+        // Steps 4-5 coerce value once; steps 6-11 then read start and end.
+        Eval("var n = 1; var a = new Float64Array(2); a.fill({ valueOf() { return n++; } }); n * 100 + a[0] * 10 + a[1];").AsNumber.Should().Be(211);
+        Eval("var n = 1n; var a = new BigInt64Array(2); a.fill({ valueOf() { return n++; } }); n === 2n && a[0] === 1n && a[1] === 1n;").AsBool.Should().BeTrue();
+        Eval("var log = []; new Uint8Array(2).fill({ valueOf() { log.push('value'); return 1; } }, { valueOf() { log.push('start'); return 0; } }, { valueOf() { log.push('end'); return 2; } }); log.join();").AsString.Should().Be("value,start,end");
+        Action bigIntIntoNumberArray = () => Eval("new Uint8Array(1).fill(1n);");
+        bigIntIntoNumberArray.Should().Throw<JsThrow>();
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-%typedarray%.prototype.fill", "23.2.3.9 %TypedArray%.prototype.fill")]
+    public void Fill_revalidates_the_view_after_coercing_its_arguments()
+    {
+        // Step 3 fixes len at entry: a grow during valueOf does not widen the fill.
+        Eval("var rab = new ArrayBuffer(1, { maxByteLength: 4 }); var ta = new Int8Array(rab); ta.fill({ valueOf() { rab.resize(4); return 123; } }); ta.length * 1000 + ta[0] + ta[1] + ta[2] + ta[3];").AsNumber.Should().Be(4123);
+        // Steps 13-14 clamp to the shrunken length instead of writing past it.
+        Eval("var rab = new ArrayBuffer(4, { maxByteLength: 4 }); var ta = new Int8Array(rab); ta.fill(7, { valueOf() { rab.resize(2); return 0; } }); ta.length * 100 + ta[0] + ta[1];").AsNumber.Should().Be(214);
+        // Step 12 re-validates: a detach or an out-of-bounds fixed-length view is a TypeError.
+        Action detachedInStart = () => Eval("var b = new ArrayBuffer(4); var ta = new Uint8Array(b); ta.fill(1, { valueOf() { b.transfer(); return 0; } });");
+        detachedInStart.Should().Throw<JsThrow>();
+        Action shrunkUnderFixedView = () => Eval("var rab = new ArrayBuffer(4, { maxByteLength: 8 }); var ta = new Uint8Array(rab, 0, 4); ta.fill({ valueOf() { rab.resize(2); return 3; } }, 1, 2);");
+        shrunkUnderFixedView.Should().Throw<JsThrow>();
+        // An immutable buffer is rejected before any argument is coerced.
+        Eval("var ta = new Uint8Array(new ArrayBuffer(4).transferToImmutable()); var calls = 0; try { ta.fill({ valueOf() { calls++; return 8; } }); } catch (e) { calls += e instanceof TypeError ? 10 : 100; } calls;").AsNumber.Should().Be(10);
     }
 
     [TestMethod]
