@@ -23,7 +23,7 @@ dotnet run --project tools/Starling.IdlGen -- emit
   argument counts, nullability, and property descriptors for binding tests.
 
 The generator maps IDL members to C# members in `Starling.Dom`.
-`Overrides/overrides.json` contains entries for members that need custom binding code. The generator currently looks for lowercase `overrides/`, so it misses this file on case-sensitive filesystems. Do not use that output to replace checked-in bindings without resolving the path mismatch. Review generated diffs after `emit`.
+`Overrides/overrides.json` contains entries for members that need custom binding code. The generator fails if this file is missing. Review generated diffs after `emit`.
 
 ```bash
 dotnet build src/Starling.Bindings/Starling.Bindings.csproj

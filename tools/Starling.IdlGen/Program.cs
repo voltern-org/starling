@@ -45,7 +45,7 @@ public static class Program
     private static int RunCoverage(string idlDir, string repoRoot, bool notes = false)
     {
         var model = LoadModel(idlDir);
-        string overridesPath = Path.Combine(repoRoot, "tools", "Starling.IdlGen", "overrides", "overrides.json");
+        string overridesPath = OverrideSet.RepoPath(repoRoot);
         var emitter = new BindingsEmitter(model, new ClrMap(), OverrideSet.Load(overridesPath));
         emitter.Emit(BindingsEmitter.CoreDomInterfaces, out var stats);
 
@@ -131,7 +131,7 @@ public static class Program
     private static int RunEmit(string idlDir, string repoRoot)
     {
         var model = LoadModel(idlDir);
-        string overridesPath = Path.Combine(repoRoot, "tools", "Starling.IdlGen", "overrides", "overrides.json");
+        string overridesPath = OverrideSet.RepoPath(repoRoot);
         var emitter = new BindingsEmitter(model, new ClrMap(), OverrideSet.Load(overridesPath));
         string code = emitter.Emit(BindingsEmitter.CoreDomInterfaces, out var stats);
 
@@ -176,7 +176,7 @@ public static class Program
     private static int RunManifest(string idlDir, string repoRoot)
     {
         var model = LoadModel(idlDir);
-        string overridesPath = Path.Combine(repoRoot, "tools", "Starling.IdlGen", "overrides", "overrides.json");
+        string overridesPath = OverrideSet.RepoPath(repoRoot);
         string manifestPath = WriteSurfaceManifest(model, repoRoot, overridesPath);
         Console.WriteLine($"Wrote {manifestPath}");
         return 0;

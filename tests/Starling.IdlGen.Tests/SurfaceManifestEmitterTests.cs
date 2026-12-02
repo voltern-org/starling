@@ -39,7 +39,7 @@ public sealed class SurfaceManifestEmitterTests
         var model = IdlMerger.Merge(Directory.EnumerateFiles(idlDir, "*.idl")
             .OrderBy(p => p, StringComparer.Ordinal)
             .Select(p => IdlParser.Parse(File.ReadAllText(p))));
-        var overrides = OverrideSet.Load(Path.Combine(root, "tools", "Starling.IdlGen", "overrides", "overrides.json"));
+        var overrides = OverrideSet.Load(OverrideSet.RepoPath(root));
         return new SurfaceManifestEmitter(model, overrides).Emit(BindingsEmitter.CoreDomInterfaces);
     }
 

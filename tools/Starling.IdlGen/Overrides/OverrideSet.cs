@@ -84,8 +84,12 @@ public sealed class OverrideSet
     public AttributeOverride? AttributeOverrideFor(string iface, string member) =>
         _attrOverrides.GetValueOrDefault($"{iface}.{member}");
 
-    public static OverrideSet Load(string path) =>
-        File.Exists(path) ? Parse(File.ReadAllText(path)) : Empty;
+    /// <summary>The checked-in overrides file. The directory name is case-sensitive on Linux.</summary>
+    public static string RepoPath(string repoRoot) =>
+        Path.Combine(repoRoot, "tools", "Starling.IdlGen", "Overrides", "overrides.json");
+
+    // A missing file is an error: an empty set silently changes the generated output.
+    public static OverrideSet Load(string path) => Parse(File.ReadAllText(path));
 
     public static OverrideSet Parse(string json)
     {
