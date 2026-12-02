@@ -3302,6 +3302,11 @@ public sealed class JsVm
                         throw new InvalidOperationException("SpreadIterable target must be a JsArray");
                     }
 
+                    if (targetArr.TryAppendSpread(iterable))
+                    {
+                        break;
+                    }
+
                     var record = AbstractOperations.GetIterator(_runtime.Realm, this, iterable);
                     while (true)
                     {

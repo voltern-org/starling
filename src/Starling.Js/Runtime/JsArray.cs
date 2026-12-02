@@ -26,7 +26,7 @@ namespace Starling.Js.Runtime;
 /// </remarks>
 public sealed class JsArray : JsObject
 {
-    private readonly List<JsValue> _items = new();
+    private readonly ElementStore _items = new();
     private readonly JsRealm _realm;
     private uint _length;
 
@@ -46,6 +46,9 @@ public sealed class JsArray : JsObject
     /// defineProperty; a non-writable length rejects value changes and pins
     /// index growth.</summary>
     private bool _lengthWritable = true;
+
+    /// <summary>Set only on arrays used as prototypes.</summary>
+    private PrototypeCache? _protoCache;
 
     /// <summary>Sparse writes beyond this gap go to the property bag instead
     /// of materializing dense hole placeholders.</summary>
@@ -74,7 +77,7 @@ public sealed class JsArray : JsObject
         DisableInlineCache();
         if (capacity > 0)
         {
-            _items.Capacity = capacity;
+            _items.EnsureCapacity(capacity);
         }
     }
 
@@ -82,7 +85,12 @@ public sealed class JsArray : JsObject
     {
         _realm = realm;
         DisableInlineCache();
-        _items.AddRange(items);
+        _items.EnsureCapacity(items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            _items.Add(items[i]);
+        }
+
         _length = (uint)_items.Count;
     }
 
@@ -206,6 +214,209 @@ public sealed class JsArray : JsObject
         }
 
         return true;
+    }
+
+    /// <summary>True when every index below <c>length</c> is an own, writable,
+    /// enumerable, configurable data element in the dense store. Element reads
+    /// and overwrites below <c>length</c> then never reach the prototype chain
+    /// or run user code.</summary>
+    private bool IsPlainDense => !_slow && _length == (uint)_items.Count;
+
+    /// <summary>Array.prototype.push on a plain dense array. Appending creates
+    /// new indices, so [[Set]] would consult the prototype chain; the fast
+    /// path requires a chain without indexed properties. Returns false when
+    /// the caller must take the spec path.</summary>
+    internal bool TryPushDense(ReadOnlySpan<JsValue> values)
+    {
+        if (!IsPlainDense || !Extensible || !_lengthWritable
+            || _items.Count > Array.MaxLength - values.Length
+            || !PrototypeChainHasNoIndices())
+        {
+            return false;
+        }
+
+        _items.Splice(_items.Count, 0, values);
+        _length = (uint)_items.Count;
+        return true;
+    }
+
+    /// <summary>Array.prototype.shift on a plain dense array. Every move
+    /// overwrites an own data element and the last one is deleted, so the
+    /// prototype chain is never consulted.</summary>
+    internal bool TryShiftDense(out JsValue first)
+    {
+        if (!IsPlainDense || _length == 0 || !_lengthWritable)
+        {
+            first = JsValue.Undefined;
+            return false;
+        }
+
+        first = _items[0];
+        _items.Splice(0, 1, default);
+        _length--;
+        return true;
+    }
+
+    /// <summary>Array.prototype.splice element moves on a plain dense array of
+    /// length <paramref name="len"/>, after the removed elements were copied.
+    /// Growth creates new indices, so it needs an extensible array and a
+    /// prototype chain without indexed properties. Unshift is a splice at 0.</summary>
+    internal bool TrySpliceDense(long len, long start, long deleteCount, ReadOnlySpan<JsValue> insert)
+    {
+        if (!IsPlainDense || len != _length || !_lengthWritable)
+        {
+            return false;
+        }
+
+        if (insert.Length > deleteCount
+            && (!Extensible
+                || _items.Count > Array.MaxLength - (insert.Length - (int)deleteCount)
+                || !PrototypeChainHasNoIndices()))
+        {
+            return false;
+        }
+
+        _items.Splice((int)start, (int)deleteCount, insert);
+        _length = (uint)_items.Count;
+        return true;
+    }
+
+    /// <summary>The elements of a plain dense array, or false. The span is a
+    /// view of live storage: copy it before running user code.</summary>
+    internal bool TryGetDenseSpan(out ReadOnlySpan<JsValue> items)
+    {
+        if (!IsPlainDense)
+        {
+            items = default;
+            return false;
+        }
+
+        items = _items.AsSpan();
+        return true;
+    }
+
+    /// <summary>Spread (<c>[...src]</c>, <c>f(...src)</c>) of a plain dense
+    /// array whose iteration is the unmodified %Array.prototype.values% with
+    /// %ArrayIteratorPrototype%.next. That iteration reads each element in
+    /// order and runs no user code, so copying the elements gives the same
+    /// result without iterator and result objects.</summary>
+    internal bool TryAppendSpread(JsValue iterable)
+    {
+        if (!iterable.IsObject || iterable.AsObject is not JsArray src || ReferenceEquals(src, this)
+            || !src.IsPlainDense || !src.UsesIntrinsicIteration())
+        {
+            return false;
+        }
+
+        var items = src._items.AsSpan();
+        if (IsPlainDense && Extensible && _lengthWritable && _items.Count <= Array.MaxLength - items.Length)
+        {
+            _items.Splice(_items.Count, 0, items);
+            _length = (uint)_items.Count;
+            return true;
+        }
+
+        foreach (var v in items)
+        {
+            Append(v);
+        }
+
+        return true;
+    }
+
+    private bool UsesIntrinsicIteration()
+    {
+        if (Prototype is not JsArray proto || proto._protoCache is not { ValuesFn: { } values, IteratorNext: { } next })
+        {
+            return false;
+        }
+
+        if (GetOwnPropertyDescriptor(Intrinsics.SymbolCtor.Iterator) is not null)
+        {
+            return false;
+        }
+
+        return proto.GetOwnPropertyDescriptor(Intrinsics.SymbolCtor.Iterator) is { IsAccessor: false } iter
+            && iter.Value.IsObject && ReferenceEquals(iter.Value.AsObject, values)
+            && proto._realm.ArrayIteratorPrototype.GetOwnPropertyDescriptor("next") is { IsAccessor: false } nx
+            && nx.Value.IsObject && ReferenceEquals(nx.Value.AsObject, next);
+    }
+
+    /// <summary>Record the intrinsic iteration functions on %Array.prototype%
+    /// so <see cref="TryAppendSpread"/> can detect a modified protocol.</summary>
+    internal void SetIntrinsicValues(JsObject valuesFn) => (_protoCache ??= new()).ValuesFn = valuesFn;
+
+    internal void SetIntrinsicIteratorNext(JsObject next) => (_protoCache ??= new()).IteratorNext = next;
+
+    /// <summary>True when no prototype can hold an array index: the chain is
+    /// arrays without elements followed only by ordinary objects without
+    /// index keys. A [[Set]] that appends then creates an own data element
+    /// without meeting an inherited setter or non-writable element.</summary>
+    private bool PrototypeChainHasNoIndices()
+    {
+        for (var o = Prototype; o is not null; o = o.Prototype)
+        {
+            if (o is not JsArray pa || pa._items.Count != 0 || pa._bagIndices is { Count: > 0 })
+            {
+                return false;
+            }
+
+            if (pa.OrdinaryAncestorsHaveNoIndices())
+            {
+                return true;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether every ancestor of this array is an ordinary object
+    /// without index keys. Cached per <see cref="JsObject.ProtoEpoch"/>: an
+    /// ancestor that is used as a prototype bumps the epoch when it gains a
+    /// key or is relinked.</summary>
+    private bool OrdinaryAncestorsHaveNoIndices()
+    {
+        var cache = _protoCache ??= new();
+        if (!cache.CheckedValid || cache.CheckedEpoch != ProtoEpoch)
+        {
+            cache.NoIndices = ScanOrdinaryAncestors();
+            cache.CheckedEpoch = ProtoEpoch;
+            cache.CheckedValid = true;
+        }
+
+        return cache.NoIndices;
+    }
+
+    private bool ScanOrdinaryAncestors()
+    {
+        for (var o = Prototype; o is not null; o = o.Prototype)
+        {
+            if (o.GetType() != typeof(JsObject))
+            {
+                return false;
+            }
+
+            foreach (var key in o.Keys)
+            {
+                if (IsArrayIndex(key, out _))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>State kept only on arrays that serve as prototypes, such as
+    /// %Array.prototype%.</summary>
+    private sealed class PrototypeCache
+    {
+        public JsObject? ValuesFn;
+        public JsObject? IteratorNext;
+        public int CheckedEpoch;
+        public bool CheckedValid;
+        public bool NoIndices;
     }
 
     /// <summary>§7.2.2 IsArray. Proxies around arrays unwrap recursively and
@@ -893,7 +1104,7 @@ public sealed class JsArray : JsObject
     {
         if (newLen < (uint)_items.Count)
         {
-            _items.RemoveRange((int)newLen, _items.Count - (int)newLen);
+            _items.Splice((int)newLen, _items.Count - (int)newLen, default);
         }
 
         _holes?.RemoveWhere(i => i >= newLen);
@@ -923,4 +1134,148 @@ public sealed class JsArray : JsObject
     }
 
     public override string ToString() => "[object Array]";
+
+    /// <summary>The dense element store: a contiguous run inside a buffer with
+    /// free slots at both ends. Removing or inserting near either end moves
+    /// the shorter side, so shift and unshift are amortized O(1) like push.
+    /// Callers bound every index by <see cref="Count"/>.</summary>
+    private sealed class ElementStore
+    {
+        private JsValue[] _buf = [];
+        private int _head;
+
+        public int Count { get; private set; }
+
+        public JsValue this[int index]
+        {
+            get => _buf[_head + index];
+            set => _buf[_head + index] = value;
+        }
+
+        public ReadOnlySpan<JsValue> AsSpan() => _buf.AsSpan(_head, Count);
+
+        public void EnsureCapacity(int capacity)
+        {
+            if (capacity > _buf.Length - _head)
+            {
+                ReserveTail(capacity - Count);
+            }
+        }
+
+        public void Add(JsValue value)
+        {
+            if (_head + Count == _buf.Length)
+            {
+                ReserveTail(1);
+            }
+
+            _buf[_head + Count] = value;
+            Count++;
+        }
+
+        /// <summary>Replace <paramref name="deleteCount"/> elements at
+        /// <paramref name="start"/> with <paramref name="insert"/>, which must
+        /// not alias this store.</summary>
+        public void Splice(int start, int deleteCount, ReadOnlySpan<JsValue> insert)
+        {
+            var tail = Count - start - deleteCount;
+            var delta = insert.Length - deleteCount;
+            if (delta != 0)
+            {
+                if (start < tail)
+                {
+                    // Move the prefix instead of the longer suffix.
+                    if (delta > _head)
+                    {
+                        ReserveHead(delta);
+                    }
+
+                    var newHead = _head - delta;
+                    Array.Copy(_buf, _head, _buf, newHead, start);
+                    if (delta < 0)
+                    {
+                        Array.Clear(_buf, _head, -delta);
+                    }
+
+                    _head = newHead;
+                }
+                else
+                {
+                    if (delta > 0 && _head + Count + delta > _buf.Length)
+                    {
+                        ReserveTail(delta);
+                    }
+
+                    Array.Copy(_buf, _head + start + deleteCount, _buf, _head + start + insert.Length, tail);
+                    if (delta < 0)
+                    {
+                        Array.Clear(_buf, _head + Count + delta, -delta);
+                    }
+                }
+
+                Count += delta;
+            }
+
+            insert.CopyTo(_buf.AsSpan(_head + start));
+            if (Count == 0)
+            {
+                _head = 0;
+            }
+        }
+
+        /// <summary>Make room for <paramref name="extra"/> elements after the
+        /// run. Reuses front slack when at least half the buffer is free.</summary>
+        private void ReserveTail(int extra)
+        {
+            var needed = Count + extra;
+            if (needed <= _buf.Length / 2)
+            {
+                Array.Copy(_buf, _head, _buf, 0, Count);
+                Array.Clear(_buf, Math.Max(Count, _head), _head + Count - Math.Max(Count, _head));
+                _head = 0;
+                return;
+            }
+
+            var next = new JsValue[Grow(needed)];
+            Array.Copy(_buf, _head, next, 0, Count);
+            _buf = next;
+            _head = 0;
+        }
+
+        /// <summary>Make room for <paramref name="extra"/> elements before the
+        /// run, keeping the old tail slack and adding as much again in front.</summary>
+        private void ReserveHead(int extra)
+        {
+            var needed = Count + extra;
+            if (needed <= _buf.Length / 2)
+            {
+                // Enough room already: slide the run toward the end and keep
+                // half of the free slots in front, instead of growing.
+                var slid = extra + ((_buf.Length - needed) / 2);
+                Array.Copy(_buf, _head, _buf, slid, Count);
+                Array.Clear(_buf, _head, Math.Min(Count, slid - _head));
+                _head = slid;
+                return;
+            }
+
+            var tailSlack = _buf.Length - _head - Count;
+            var capacity = Grow(needed + tailSlack);
+            var next = new JsValue[capacity];
+            var newHead = capacity - tailSlack - Count;
+            Array.Copy(_buf, _head, next, newHead, Count);
+            _buf = next;
+            _head = newHead;
+        }
+
+        private int Grow(int needed)
+        {
+            var capacity = Math.Max(4, _buf.Length * 2L);
+            if (capacity > Array.MaxLength)
+            {
+                capacity = Array.MaxLength;
+            }
+
+            return (int)Math.Max(capacity, needed);
+        }
+    }
 }

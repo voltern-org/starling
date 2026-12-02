@@ -25,6 +25,9 @@ namespace Starling.JsEngineBench;
 /// <item>string-append — linear <c>s += x</c> through concatenation nodes.</item>
 /// <item>indexed-access — numeric-key fast path for dense arrays and string code units.</item>
 /// <item>bootstrap — realm bootstrap (lazy intrinsics + precomputed-shape core install).</item>
+/// <item>arr-push / arr-shift / arr-unshift / arr-splice — dense Array mutators that move the backing store.</item>
+/// <item>arr-sort — Array.prototype.sort with a JS comparator.</item>
+/// <item>spread-args — call spread of a plain array (no iterator objects).</item>
 /// </list>
 /// Each script ends in a numeric checksum so the loop body cannot be elided and
 /// the returned value is consumed by BenchmarkDotNet. Run just these with
@@ -151,6 +154,49 @@ public class StarlingFeatureBench
         // measures lazy-intrinsic + precomputed-shape startup cost almost in
         // isolation.
         ["bootstrap"] = "1 + 1;",
+
+        // Dense Array mutators: push appends without a prototype walk; shift,
+        // unshift, and splice move the backing store instead of per-element
+        // [[Get]]/[[Set]] with string keys.
+        ["arr-push"] =
+            "var a = [];\n" +
+            "for (var i = 0; i < 1000000; i++) { a.push(i); }\n" +
+            "a.length;",
+
+        ["arr-shift"] =
+            "var a = [];\n" +
+            "for (var i = 0; i < 50000; i++) a.push(i);\n" +
+            "var s = 0;\n" +
+            "while (a.length) s += a.shift();\n" +
+            "s;",
+
+        ["arr-unshift"] =
+            "var a = [];\n" +
+            "for (var i = 0; i < 20000; i++) a.unshift(i);\n" +
+            "a.length;",
+
+        ["arr-splice"] =
+            "var a = [];\n" +
+            "for (var i = 0; i < 20000; i++) a.push(i);\n" +
+            "for (var i = 0; i < 10000; i++) a.splice(5, 1);\n" +
+            "a.length;",
+
+        // Sort with a JS comparator: allocation is the per-call cost of the
+        // comparator, not per-comparison argument arrays.
+        ["arr-sort"] =
+            "var a = [];\n" +
+            "for (var i = 0; i < 100000; i++) a.push((i * 7919) % 100003);\n" +
+            "a.sort(function (x, y) { return x - y; });\n" +
+            "a[5];",
+
+        // Call spread of a plain array: copies the elements without iterator
+        // and iterator-result objects.
+        ["spread-args"] =
+            "function f() { return arguments.length; }\n" +
+            "var a = [1, 2, 3, 4];\n" +
+            "var s = 0;\n" +
+            "for (var i = 0; i < 200000; i++) { s += f(...a); }\n" +
+            "s;",
     };
 
     [ParamsSource(nameof(Cases))]

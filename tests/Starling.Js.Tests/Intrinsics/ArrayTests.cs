@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>
@@ -597,6 +598,65 @@ public class ArrayTests
         JsArray.IsArrayIndex("foo", out _).Should().BeFalse();
         JsArray.IsArrayIndex("", out _).Should().BeFalse();
         JsArray.IsArrayIndex("4294967295", out _).Should().BeFalse(); // 2^32-1 reserved
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-array.prototype.push", "23.1.3.23 Array.prototype.push")]
+    [SpecFact]
+    public void Push_unshift_and_splice_call_an_index_setter_added_after_earlier_pushes()
+    {
+        // The first pushes find no indexed prototype properties; the setters
+        // added later must still run on the following appends.
+        var r = Eval(
+            "var log = []; var a = []; a.push(0); a.push(1);" +
+            "Object.defineProperty(Object.prototype, '2', { set: function (v) { log.push('o' + v); }, configurable: true });" +
+            "a.push(2); delete Object.prototype[2];" +
+            "Object.defineProperty(Array.prototype, '3', { set: function (v) { log.push('a' + v); }, configurable: true });" +
+            "var b = [0, 1, 2]; b.unshift(9); var c = [0, 1, 2]; c.splice(1, 0, 8); delete Array.prototype[3];" +
+            "log.join() + '|' + a.length + (2 in a) + '|' + b.length + (3 in b) + '|' + c.length + (3 in c);");
+        r.AsString.Should().Be("o2,a2,a2|3false|4false|4false");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-arrayaccumulation", "13.2.4.1 ArrayAccumulation")]
+    [SpecFact]
+    public void Spread_uses_a_replaced_array_iterator_next_after_earlier_spreads()
+    {
+        var r = Eval(
+            "var a = [1, 2, 3]; var first = [...a].join();" +
+            "var proto = Object.getPrototypeOf([][Symbol.iterator]()); var next = proto.next;" +
+            "proto.next = function () { var r = next.call(this); if (!r.done) { r.value *= 10; } return r; };" +
+            "first + '|' + [...a].join();");
+        r.AsString.Should().Be("1,2,3|10,20,30");
+    }
+
+    [TestMethod]
+    public void Mixed_shift_unshift_push_and_splice_keep_element_order()
+    {
+        // Expected value from Node.js for the same script.
+        var r = Eval(
+            "var a = []; for (var i = 0; i < 100; i++) a.unshift(i);" +
+            "for (var i = 0; i < 50; i++) a.shift();" +
+            "for (var i = 0; i < 30; i++) a.push(-i);" +
+            "a.splice(10, 5, 'a', 'b'); a.splice(60, 0, 1, 2, 3, 4, 5, 6, 7); a.splice(2, 3);" +
+            "a.length + ':' + a.join();");
+        r.AsString.Should().Be("81:49,48,44,43,42,41,40,a,b,34,33,32,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0,0,-1,-2,-3,-4,-5,-6,-7,-8,-9,-10,-11,-12,1,2,3,4,5,6,7,-13,-14,-15,-16,-17,-18,-19,-20,-21,-22,-23,-24,-25,-26,-27,-28,-29");
+    }
+
+    [TestMethod]
+    public void Front_inserts_after_the_array_empties_reuse_the_element_buffer()
+    {
+        // Two front inserts followed by removals back to empty, repeated: the
+        // element store must reuse its buffer. Doubling it on every cycle
+        // reaches gigabytes in under 30 cycles.
+        var program = new JsParser(
+            "var a = []; for (var i = 0; i < 16; i++) { a.unshift(1); a.unshift(2); a.pop(); a.pop(); } a.length;").ParseProgram();
+        var chunk = JsCompiler.CompileForEval(program);
+        var vm = new JsVm(new JsRuntime());
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var r = vm.Run(chunk);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        r.AsNumber.Should().Be(0);
+        allocated.Should().BeLessThan(2 * 1024 * 1024);
     }
 
     // ------------------------------------------------------------- Helpers

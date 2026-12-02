@@ -112,6 +112,7 @@ public static class ArrayCtor
         var values = proto.Get("values");
         proto.DefineOwnProperty(SymbolCtor.Iterator,
             PropertyDescriptor.BuiltinMethod(values));
+        ((JsArray)proto).SetIntrinsicValues(values.AsObject);
 
         // §23.1.3.38 Array.prototype[@@unscopables] — an ordinary null-proto
         // object marking the post-ES6 additions invisible to `with` blocks.
@@ -486,6 +487,11 @@ public static class ArrayCtor
 
     private static JsValue Push(JsRealm realm, JsValue thisV, JsValue[] args)
     {
+        if (thisV.IsObject && thisV.AsObject is JsArray dense && dense.TryPushDense(args))
+        {
+            return JsValue.Number(dense.LengthLong);
+        }
+
         var obj = ThisObject(realm, thisV);
         var len = ToLength(realm, obj);
         if (len + args.Length > MaxSafeLength)
@@ -527,6 +533,12 @@ public static class ArrayCtor
             SetLengthThrow(realm, obj, 0);
             return JsValue.Undefined;
         }
+
+        if (obj is JsArray dense && dense.TryShiftDense(out var shifted))
+        {
+            return shifted;
+        }
+
         var first = GetElement(realm, obj, 0);
         for (long i = 1; i < len; i++)
         {
@@ -555,6 +567,11 @@ public static class ArrayCtor
             if (len + count > MaxSafeLength)
             {
                 throw new JsThrow(realm.NewTypeError("Unshifting would exceed the maximum array-like length"));
+            }
+
+            if (obj is JsArray dense && dense.TrySpliceDense(len, 0, 0, args))
+            {
+                return JsValue.Number(dense.LengthLong);
             }
 
             for (var i = len - 1; i >= 0; i--)
@@ -617,6 +634,12 @@ public static class ArrayCtor
         SetLengthThrow(realm, removed, deleteCount);
 
         var newLen = len - deleteCount + insertCount;
+        if (obj is JsArray dense
+            && dense.TrySpliceDense(len, start, deleteCount, args.Length > 2 ? args.AsSpan(2) : default))
+        {
+            return JsValue.Object(removed);
+        }
+
         if (insertCount < deleteCount)
         {
             for (var i = start; i < len - deleteCount; i++)
@@ -727,8 +750,10 @@ public static class ArrayCtor
     }
 
     /// <summary>§23.1.3.30.2 SortCompare. Undefineds sort last regardless of
-    /// the comparator; a NaN comparator result counts as equal.</summary>
-    private static double SortCompare(JsRealm realm, JsValue a, JsValue b, JsValue cmpFn)
+    /// the comparator; a NaN comparator result counts as equal.
+    /// <paramref name="callArgs"/> is a reusable two-slot argument array, or
+    /// null to allocate one per call.</summary>
+    private static double SortCompare(JsRealm realm, JsValue a, JsValue b, JsValue cmpFn, JsValue[]? callArgs = null)
     {
         var aIsU = a.IsUndefined;
         var bIsU = b.IsUndefined;
@@ -749,7 +774,10 @@ public static class ArrayCtor
 
         if (!cmpFn.IsUndefined)
         {
-            var r = AbstractOperations.Call(realm.ActiveVm, cmpFn, JsValue.Undefined, new[] { a, b });
+            var args = callArgs ?? new JsValue[2];
+            args[0] = a;
+            args[1] = b;
+            var r = AbstractOperations.Call(realm.ActiveVm, cmpFn, JsValue.Undefined, args);
             var prim = AbstractOperations.ToPrimitive(realm.ActiveVm, r, "number");
             var n = JsValue.ToNumber(prim);
             return double.IsNaN(n) ? 0 : n;
@@ -759,9 +787,10 @@ public static class ArrayCtor
             AbstractOperations.ToStringJs(realm.ActiveVm, b));
     }
 
-    /// <summary>Bottom-up merge sort: stable, and — unlike the BCL introsort —
-    /// tolerant of inconsistent user comparators (the spec leaves the order
-    /// implementation-defined then, but it must not crash).</summary>
+    /// <summary>An element with its default-order string key, computed once
+    /// when ToString is unobservable (a primitive other than a Symbol).</summary>
+    private readonly record struct SortEntry(JsValue Value, string? Key);
+
     private static void StableSort(JsRealm realm, JsValue[] items, JsValue cmpFn)
     {
         var n = items.Length;
@@ -770,8 +799,40 @@ public static class ArrayCtor
             return;
         }
 
+        if (!cmpFn.IsUndefined)
+        {
+            // A normal JS function's frame does not keep its argument array
+            // after it returns, so one array serves every comparison.
+            var callArgs = cmpFn.AsObject is JsFunction { Kind: JsFunctionKind.Normal } ? new JsValue[2] : null;
+            MergeSort(items, (a, b) => SortCompare(realm, a, b, cmpFn, callArgs));
+            return;
+        }
+
+        var entries = new SortEntry[n];
+        for (var i = 0; i < n; i++)
+        {
+            var v = items[i];
+            var key = v.IsObject || v.IsSymbol || v.IsUndefined ? null : AbstractOperations.ToStringJs(realm.ActiveVm, v);
+            entries[i] = new SortEntry(v, key);
+        }
+
+        MergeSort(entries, (a, b) => a.Key is not null && b.Key is not null
+            ? string.CompareOrdinal(a.Key, b.Key)
+            : SortCompare(realm, a.Value, b.Value, JsValue.Undefined));
+        for (var i = 0; i < n; i++)
+        {
+            items[i] = entries[i].Value;
+        }
+    }
+
+    /// <summary>Bottom-up merge sort: stable, and — unlike the BCL introsort —
+    /// tolerant of inconsistent user comparators (the spec leaves the order
+    /// implementation-defined then, but it must not crash).</summary>
+    private static void MergeSort<T>(T[] items, Func<T, T, double> compare)
+    {
+        var n = items.Length;
         var src = items;
-        var dst = new JsValue[n];
+        var dst = new T[n];
         for (var width = 1; width < n; width *= 2)
         {
             for (var lo = 0; lo < n; lo += 2 * width)
@@ -781,7 +842,7 @@ public static class ArrayCtor
                 int i = lo, j = mid, k = lo;
                 while (i < mid && j < hi)
                 {
-                    dst[k++] = SortCompare(realm, src[i], src[j], cmpFn) <= 0 ? src[i++] : src[j++];
+                    dst[k++] = compare(src[i], src[j]) <= 0 ? src[i++] : src[j++];
                 }
 
                 while (i < mid)

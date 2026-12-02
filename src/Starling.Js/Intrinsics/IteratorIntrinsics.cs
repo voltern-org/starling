@@ -30,6 +30,7 @@ public static class IteratorIntrinsics
             (thisV, _) => ArrayIteratorNext(realm, thisV), isConstructor: false);
         arrIterProto.DefineOwnProperty("next",
             PropertyDescriptor.BuiltinMethod(JsValue.Object(arrayNext)));
+        ((JsArray)realm.ArrayPrototype).SetIntrinsicIteratorNext(arrayNext);
         arrIterProto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Array Iterator"), writable: false, enumerable: false, configurable: true));
 
