@@ -714,6 +714,16 @@ public class JsLexerTests
         str.Value.Should().Be("plain");
     }
 
+    [TestMethod]
+    public void RegExp_token_splits_pattern_and_flags_after_slashes_in_pattern()
+    {
+        var lex = new JsLexer(@"/a\/[/]b/gu");
+
+        var regex = lex.ScanRegExp();
+        regex.Kind.Should().Be(JsTokenKind.RegExpLiteral);
+        regex.RegExpPatternAndFlags().Should().Be((@"a\/[/]b", "gu"));
+    }
+
     // ----- Numeric separator early errors ----------------------------------
 
     [Spec("ecma262", "https://tc39.es/ecma262/#prod-NumericLiteralSeparator", "12.9.3 Numeric Literals")]

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 
@@ -38,7 +39,9 @@ public ref struct JsLexer
     private int _i;
     private int _line = 1;
     private int _col = 1;
-    private JsToken? _peeked;
+    // A non-nullable slot plus a flag: reading a Nullable<JsToken> copies the whole token.
+    private JsToken _peeked;
+    private bool _hasPeeked;
     private bool _precedingLineTerm;
     /// <summary>§B.1.2 — set by <see cref="ScanEscape"/> when the escape it
     /// just consumed was a legacy octal escape (<c>\1</c>…<c>\377</c>) or a
@@ -83,15 +86,26 @@ public ref struct JsLexer
     /// <summary>Return the next token, advancing the stream. EOF is sticky.</summary>
     public JsToken Next()
     {
-        if (_peeked is { } p) { _peeked = null; return p; }
+        if (_hasPeeked)
+        {
+            _hasPeeked = false;
+            return _peeked;
+        }
+
         return Scan();
     }
 
     /// <summary>One-token lookahead.</summary>
-    public JsToken Peek()
+    [UnscopedRef]
+    public ref readonly JsToken Peek()
     {
-        _peeked ??= Scan();
-        return _peeked.Value;
+        if (!_hasPeeked)
+        {
+            _peeked = Scan();
+            _hasPeeked = true;
+        }
+
+        return ref _peeked;
     }
 
     /// <summary>Push a previously-consumed token back into the lookahead slot.
@@ -100,12 +114,13 @@ public ref struct JsLexer
     /// peeked-slash rollback fixes the underlying byte position).</summary>
     public void PushBack(JsToken token)
     {
-        if (_peeked is not null)
+        if (_hasPeeked)
         {
             throw new InvalidOperationException("PushBack called with a token already peeked");
         }
 
         _peeked = token;
+        _hasPeeked = true;
     }
 
     /// <summary>B1b-2c — disambiguate <c>async ( ... )</c>. Look ahead at the
@@ -324,14 +339,14 @@ public ref struct JsLexer
     /// tuple <c>(pattern: string, flags: string)</c>.</summary>
     public JsToken ScanRegExp()
     {
-        if (_peeked is { } pq && (pq.Kind == JsTokenKind.Slash || pq.Kind == JsTokenKind.SlashEq))
+        if (_hasPeeked && (_peeked.Kind == JsTokenKind.Slash || _peeked.Kind == JsTokenKind.SlashEq))
         {
             // Roll back the peeked `/` (or `/=`) — we're going to re-lex it
             // as a regex; the lexeme that follows the leading slash is part
             // of the regex pattern.
-            _i -= pq.Length;
-            _col -= pq.Length;
-            _peeked = null;
+            _i -= _peeked.Length;
+            _col -= _peeked.Length;
+            _hasPeeked = false;
         }
         SkipWhitespaceAndComments();
         var start = CurrentPos();
@@ -344,7 +359,6 @@ public ref struct JsLexer
         }
 
         Advance(); // opening /
-        var patternStart = _i;
         var inClass = false;
         while (_i < _src.Length)
         {
@@ -387,9 +401,7 @@ public ref struct JsLexer
             _errors.Report(JsLexError.UnterminatedRegExp, start, "unterminated regular expression");
             return MakeSourceToken(JsTokenKind.Invalid, start.Offset, _i - start.Offset, start, CurrentPos(), precededByLT);
         }
-        var patternEnd = _i;
         Advance(); // closing /
-        var flagsStart = _i;
         while (_i < _src.Length && IsIdPart(_src[_i]))
         {
             Advance();
@@ -399,10 +411,6 @@ public ref struct JsLexer
             _srcMemory,
             start.Offset,
             _i - start.Offset,
-            patternStart,
-            patternEnd - patternStart,
-            flagsStart,
-            _i - flagsStart,
             start,
             CurrentPos(),
             precededByLT);
@@ -414,7 +422,7 @@ public ref struct JsLexer
     /// <see cref="JsTokenKind.TemplateTail"/> (closing backtick).</summary>
     public JsToken ScanTemplateContinuation()
     {
-        _peeked = null;
+        _hasPeeked = false;
         var start = CurrentPos();
         return ScanTemplateBody(start, precededByLT: false, head: false);
     }
@@ -902,7 +910,7 @@ public ref struct JsLexer
 
             Advance(); // consume n
             CheckNoIdentifierAfterNumber(start);
-            return JsToken.BigIntLiteral(_srcMemory, begin, _i - begin, begin, _i - begin - 1,
+            return JsToken.BigIntLiteral(_srcMemory, begin, _i - begin,
                 start, CurrentPos(), precededByLT);
         }
 
@@ -1048,7 +1056,7 @@ public ref struct JsLexer
             Advance();
             CheckNoIdentifierAfterNumber(start);
             _ = rawBi;
-            return JsToken.BigIntLiteral(_srcMemory, begin, _i - begin, digitStart, _i - digitStart - 1,
+            return JsToken.BigIntLiteral(_srcMemory, begin, _i - begin,
                 start, CurrentPos(), precededByLT);
         }
         var rawDigits = _src.Slice(digitStart, _i - digitStart);
@@ -1205,8 +1213,6 @@ public ref struct JsLexer
                         _srcMemory,
                         begin,
                         _i - begin,
-                        valueBegin,
-                        _i - valueBegin - 1,
                         start,
                         CurrentPos(),
                         precededByLT);
