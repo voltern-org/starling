@@ -14,5 +14,7 @@
     <ProjectReference Include="..\..\src\Starling.Html\Starling.Html.csproj" />
     <ProjectReference Include="..\..\src\Starling.Net\Starling.Net.csproj" />
     <ProjectReference Include="..\..\src\Starling.Url\Starling.Url.csproj" />
+    <!-- The Web IDL parser and surface model that WindowSurfaceTests reads. -->
+    <ProjectReference Include="..\..\tools\Starling.IdlGen\Starling.IdlGen.csproj" />
   </ItemGroup>
 </Project>
