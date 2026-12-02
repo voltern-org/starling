@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -152,6 +153,25 @@ public class JsClosureTests
             c1() + c2() + c1();  // 100 + 200 + 100
         ");
         r.AsNumber.Should().Be(400);
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    public void Hoisted_function_sees_later_assignment_used_only_in_for_init()
+    {
+        // Preact's diff loop: `for(u=D(...),a=0;...)` inside a hoisted function
+        // declaration is the only reference to `D`. The closure is created at
+        // function entry, before `D` is assigned, so `D` must be a shared
+        // binding, not a snapshot of its initial undefined value.
+        var r = Eval(@"
+            function outer() {
+                var D = function() { return 'ok'; };
+                function P() { var u; for (u = D(), 0; false;); return u; }
+                return P();
+            }
+            outer();
+        ");
+        r.AsString.Should().Be("ok");
     }
 
     private static JsValue Eval(string src)

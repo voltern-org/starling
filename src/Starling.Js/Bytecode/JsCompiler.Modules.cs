@@ -114,6 +114,14 @@ public sealed partial class JsCompiler
                 isLexical: true);
         }
 
+        // Box locals that nested functions capture (block lexicals, catch
+        // parameters, class inner names). Top-level and imported names already
+        // live in module cells, so strip them as the script path strips globals.
+        _capturedNames = CaptureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
+        _scriptGlobalCapturedNames = new HashSet<string>(_capturedNames, StringComparer.Ordinal);
+        _scriptGlobalCapturedNames.IntersectWith(_moduleBindingUpvalues!.Keys);
+        _capturedNames.ExceptWith(_moduleBindingUpvalues!.Keys);
+
         // Hoist module-top function declarations (they bind into the upvalue
         // cell so importers see them, and so they are callable before their
         // textual position).

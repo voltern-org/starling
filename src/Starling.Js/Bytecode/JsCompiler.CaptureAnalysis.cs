@@ -1678,6 +1678,11 @@ internal static class CaptureAnalysis
                         }
                     }
                 }
+                else if (f.Init is Statement initS)
+                {
+                    // The parser wraps an expression init in an ExpressionStatement.
+                    InnerStatement(initS, scopes, outerCaptured);
+                }
                 else if (f.Init is Expression initE)
                 {
                     InnerExpression(initE, scopes, outerCaptured);

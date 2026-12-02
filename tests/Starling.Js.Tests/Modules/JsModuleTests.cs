@@ -413,4 +413,61 @@ public class JsModuleTests
         // non-configurable, so [[Delete]] returns false → strict delete throws.
         RunGraph(modules, "main", "").AsString.Should().Be("threw/true");
     }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    public void Module_top_level_class_bodies_see_the_class_inner_name()
+    {
+        // Angular's `var Ae=class e{static \u0275prov=D({token:e,...})}` at module
+        // top level: the class's inner binding must be visible to static fields,
+        // methods and the constructor. A declaration's static field must see it
+        // too, before the outer module binding leaves its TDZ.
+        var modules = new Dictionary<string, string>
+        {
+            ["main"] = """
+                var A = class e { static p = e; m() { return e; } constructor() { this.c = e; } };
+                class B { static p = B; }
+                report([A.p === A, new A().m() === A, new A().c === A, B.p === B].join());
+                """,
+        };
+        RunGraph(modules, "main", "").AsString.Should().Be("true,true,true,true");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-blockdeclarationinstantiation", "14.2.3 BlockDeclarationInstantiation")]
+    public void Module_block_lexicals_captured_by_closures_are_shared_bindings()
+    {
+        // A closure over a block-scoped `let` in module code must observe later
+        // writes, and a hoisted block function must see the `let` once initialized.
+        var modules = new Dictionary<string, string>
+        {
+            ["main"] = """
+                { let x = 1; var f = () => x; x = 2; }
+                { function h() { return k; } let k = 5; var g = h; }
+                report(f() + ',' + g());
+                """,
+        };
+        RunGraph(modules, "main", "").AsString.Should().Be("2,5");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-blockdeclarationinstantiation", "14.2.3 BlockDeclarationInstantiation")]
+    public void Module_block_lexical_shadowing_a_top_level_binding_is_shared_with_closures()
+    {
+        // Module capture analysis drops top-level names because they live in
+        // module cells. A block-level let that shadows one still needs its own
+        // shared cell, or closures snapshot it and closure writes fail.
+        var modules = new Dictionary<string, string>
+        {
+            ["main"] = """
+                const e = 'top'; let inc, get;
+                { let e = 1; inc = () => { e++; }; get = () => e; }
+                inc();
+                const t = 'top'; const out = [];
+                for (const k of [1, 2]) { let t = k; out.push(() => t); t += 10; }
+                report(get() + ':' + e + '|' + out.map(f => f()).join() + t);
+                """,
+        };
+        RunGraph(modules, "main", "").AsString.Should().Be("2:top|11,12top");
+    }
 }
