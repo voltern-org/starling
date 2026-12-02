@@ -4,9 +4,8 @@
     <LangVersion>14.0</LangVersion>
 
     <!--
-      net11 cone. The generated Web IDL bindings use C# union types, which need
-      net11 and the preview language version. So Starling.Bindings and every
-      project that consumes it move to net11. Projects below Bindings (Dom, Js,
+      net11 cone. Starling.Bindings and every project that consumes it target
+      net11 with the preview language version. Projects below Bindings (Dom, Js,
       Common, and so on) stay on net10 and are referenced downlevel, which the
       runtime allows. Dom.Tests stays on net10, so the core DOM tests run
       unchanged.

@@ -141,34 +141,10 @@ public static class Program
         string outPath = Path.Combine(genDir, "CoreDomBindings.g.cs");
         File.WriteAllText(outPath, code);
 
-        var unionEmitter = new UnionEmitter(model, new TypeMapper(model), new ClrMap());
-        string unions = unionEmitter.Emit(BindingsEmitter.CoreDomInterfaces, out int unionCount);
-        string unionsPath = Path.Combine(genDir, "Unions.g.cs");
-        File.WriteAllText(unionsPath, unions);
-
-        var enumEmitter = new EnumEmitter(model);
-        string enums = enumEmitter.Emit(BindingsEmitter.CoreDomInterfaces, out int enumCount);
-        string enumsPath = Path.Combine(genDir, "Enums.g.cs");
-        File.WriteAllText(enumsPath, enums);
-
-        var dictEmitter = new DictionaryEmitter(model, new TypeMapper(model), new ClrMap());
-        string dicts = dictEmitter.Emit(BindingsEmitter.CoreDomInterfaces, out int dictCount);
-        string dictsPath = Path.Combine(genDir, "Dictionaries.g.cs");
-        File.WriteAllText(dictsPath, dicts);
-
-        var callbackEmitter = new CallbackEmitter(model, new TypeMapper(model), new ClrMap());
-        string callbacks = callbackEmitter.Emit(BindingsEmitter.CoreDomInterfaces, out int callbackCount);
-        string callbacksPath = Path.Combine(genDir, "Callbacks.g.cs");
-        File.WriteAllText(callbacksPath, callbacks);
-
         string manifestPath = WriteSurfaceManifest(model, repoRoot, overridesPath);
 
         Console.WriteLine($"Wrote {outPath}");
         Console.WriteLine($"  accessors={stats.Accessors} setters={stats.Setters} methods={stats.Methods} constants={stats.Constants} skipped={stats.SkippedMembers}");
-        Console.WriteLine($"Wrote {unionsPath}  unions={unionCount}");
-        Console.WriteLine($"Wrote {enumsPath}  enums={enumCount}");
-        Console.WriteLine($"Wrote {dictsPath}  dictionaries={dictCount}");
-        Console.WriteLine($"Wrote {callbacksPath}  callbacks={callbackCount}");
         Console.WriteLine($"Wrote {manifestPath}");
         return 0;
     }

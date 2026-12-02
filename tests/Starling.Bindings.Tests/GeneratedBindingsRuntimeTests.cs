@@ -262,28 +262,6 @@ public sealed class GeneratedBindingsRuntimeTests
         """).AsString.Should().Be("TypeError");
     }
 
-    [TestMethod]
-    public void Generated_dotnet11_union_type_works()
-    {
-        // NodeOrString is a generated .NET 11 union type from IDL (Node or DOMString).
-        // Implicit conversion in, then an exhaustive switch over the case types.
-        Starling.Bindings.Generated.NodeOrString fromString = "hello";
-        string s = fromString switch
-        {
-            Starling.Dom.Node => "node",
-            string str => str,
-        };
-        s.Should().Be("hello");
-
-        Starling.Bindings.Generated.NodeOrString fromNode = new Document();
-        string n = fromNode switch
-        {
-            Starling.Dom.Node => "node",
-            string str => str,
-        };
-        n.Should().Be("node");
-    }
-
     private static (JsRuntime, Document) BuildEnvWithGenerated()
     {
         var doc = new Document();

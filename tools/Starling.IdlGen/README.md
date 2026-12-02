@@ -16,9 +16,9 @@ dotnet run --project tools/Starling.IdlGen -- emit
 - `model` merges partial interfaces and mixins, then lists unresolved includes.
 - `coverage` reports generated members and gaps. `--notes` lists gap members.
   It exits non-zero if the configured per-interface minimums are not met.
-- `emit` writes binding installers, unions, dictionaries, enums, and callbacks
-  to `src/Starling.Bindings/Generated/`. It also writes the surface manifest to
-  `testdata/webref/core-dom-surface.json`.
+- `emit` writes the binding installers to
+  `src/Starling.Bindings/Generated/CoreDomBindings.g.cs`. It also writes the
+  surface manifest to `testdata/webref/core-dom-surface.json`.
 - `manifest` writes only the surface manifest. It records member names,
   argument counts, nullability, and property descriptors for binding tests.
 
