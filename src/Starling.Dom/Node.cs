@@ -707,8 +707,13 @@ public abstract class Node : EventTarget
         }
 
         // DOM §5.3.4 "insert": update live Range boundary points now that the
-        // child is linked into the tree.
-        DomRange.OnNodeInserted(this, DomRange.IndexOf(child), 1);
+        // child is linked into the tree. An appended child lands at the old
+        // child count, and no boundary offset on this node can exceed that, so
+        // an append moves no boundary and skips the index lookup.
+        if (referenceChild is not null)
+        {
+            DomRange.OnChildInserted(this, child);
+        }
 
         var childAffectsLayout = !IsLayoutInvariantElement(child);
         OnTreeMutated(affectsLayout: childAffectsLayout);
@@ -792,7 +797,7 @@ public abstract class Node : EventTarget
 
         // DOM §5.3.4 "remove": update live Range boundary points before the
         // node is unlinked (needs the old parent and old index).
-        DomRange.OnNodeRemoved(this, parent, DomRange.IndexOf(this));
+        DomRange.OnChildRemoving(this, parent);
 
         // Capture the old siblings for the childList MutationRecord before unlinking.
         var oldPrev = PreviousSibling;

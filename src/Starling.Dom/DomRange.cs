@@ -183,6 +183,43 @@ public sealed class DomRange
         }
     }
 
+    // Tree mutations report the node, not its index: finding an index walks
+    // the sibling list, so it is only done for a document that has live ranges.
+
+    /// <summary>Tree-mutation form of <see cref="OnNodeInserted"/> for one
+    /// <paramref name="child"/> already linked into <paramref name="parent"/>.</summary>
+    internal static void OnChildInserted(Node parent, Node child)
+    {
+        if (HasLiveRanges(parent))
+        {
+            OnNodeInserted(parent, IndexOf(child), 1);
+        }
+    }
+
+    /// <summary>Tree-mutation form of <see cref="OnNodeRemoved"/> for a
+    /// <paramref name="node"/> still linked into <paramref name="oldParent"/>.</summary>
+    internal static void OnChildRemoving(Node node, Node oldParent)
+    {
+        if (HasLiveRanges(oldParent))
+        {
+            OnNodeRemoved(node, oldParent, IndexOf(node));
+        }
+    }
+
+    private static bool HasLiveRanges(Node node)
+    {
+        var doc = node.OwnerDocument ?? node as Document;
+        if (doc is null || !LiveRanges.TryGetValue(doc, out var list))
+        {
+            return false;
+        }
+
+        lock (list)
+        {
+            return list.Count > 0;
+        }
+    }
+
     /// <summary>DOM §5.3.4 "insert" — after a node has been
     /// inserted into <paramref name="parent"/> at <paramref name="index"/>
     /// (inserting <paramref name="count"/> child nodes), shift any live Range
@@ -254,6 +291,10 @@ public sealed class DomRange
             }
 
             range.ShiftForNodeRemoval(node, oldParent, oldIndex);
+        }
+        lock (list)
+        {
+            list.RemoveAll(w => !w.TryGetTarget(out _));
         }
     }
 

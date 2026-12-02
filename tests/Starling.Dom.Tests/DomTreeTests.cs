@@ -391,4 +391,73 @@ public class DomTreeTests
         el.ClassList.Add("c");
         el.GetAttribute("class").Should().Be("a b c");
     }
+
+    // A parser or script that builds a long sibling list calls AppendChild once
+    // per node. Each call must cost the same whatever the list length, so the
+    // tests give a fixed time budget to a count that a per-insert sibling walk
+    // misses by a wide margin.
+    private const int ManySiblings = 50_000;
+    private static readonly TimeSpan ManySiblingsBudget = TimeSpan.FromSeconds(3);
+
+    [TestMethod]
+    public void AppendChild_cost_does_not_grow_with_the_sibling_count()
+    {
+        var doc = new Document();
+        var root = doc.CreateElement("div");
+        doc.AppendChild(root);
+
+        var appended = AppendWithinBudget(doc, root);
+
+        appended.Should().Be(ManySiblings, "every append must finish inside the time budget");
+    }
+
+    [TestMethod]
+    public void AppendChild_cost_does_not_grow_with_the_sibling_count_when_a_range_is_live()
+    {
+        var doc = new Document();
+        var root = doc.CreateElement("div");
+        doc.AppendChild(root);
+        var range = new DomRange(doc);
+        range.SelectNodeContents(root);
+
+        var appended = AppendWithinBudget(doc, root);
+
+        appended.Should().Be(ManySiblings, "every append must finish inside the time budget");
+        GC.KeepAlive(range);
+    }
+
+    [TestMethod]
+    public void Removing_the_last_child_does_not_grow_with_the_sibling_count()
+    {
+        var doc = new Document();
+        var root = doc.CreateElement("div");
+        doc.AppendChild(root);
+        for (var i = 0; i < ManySiblings; i++)
+        {
+            root.AppendChild(doc.CreateElement("p"));
+        }
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var removed = 0;
+        while (root.LastChild is { } last && clock.Elapsed < ManySiblingsBudget)
+        {
+            root.RemoveChild(last);
+            removed++;
+        }
+
+        removed.Should().Be(ManySiblings, "every removal must finish inside the time budget");
+    }
+
+    private static int AppendWithinBudget(Document doc, Element parent)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var appended = 0;
+        while (appended < ManySiblings && clock.Elapsed < ManySiblingsBudget)
+        {
+            parent.AppendChild(doc.CreateElement("p"));
+            appended++;
+        }
+
+        return appended;
+    }
 }
