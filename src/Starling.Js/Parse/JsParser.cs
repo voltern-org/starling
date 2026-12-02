@@ -41,15 +41,24 @@ public ref partial struct JsParser
     /// ObjectAssignmentPattern / ObjectBindingPattern (§13.2.5.1). Recorded by
     /// reference identity at parse time and cleared by the reinterpret pass; any
     /// object still present at the end of the parse was used as a value and is an
-    /// early SyntaxError.</summary>
-    private readonly HashSet<Expression> _coverInitObjects =
+    /// early SyntaxError. A duplicate <c>__proto__</c> data property (B.3.1) is
+    /// deferred the same way, since an assignment pattern may repeat it. The value
+    /// is the error message.</summary>
+    private readonly Dictionary<Expression, string> _coverInitObjects =
         new(ReferenceEqualityComparer.Instance);
-    /// <summary>Nesting depth of ordinary (non-arrow) function bodies. Arrow
-    /// functions do NOT have their own <c>new.target</c>; they inherit the
-    /// enclosing function's, so they don't bump this. <c>new.target</c> is an
-    /// early SyntaxError when this is 0 (top-level script / eval / module
-    /// global code) — §13.3.12.</summary>
+    /// <summary>Nesting depth of function bodies, including arrow bodies. A
+    /// <c>return</c> is an early SyntaxError when this is 0 (§13.10.1).</summary>
     private int _functionDepth;
+
+    /// <summary>Nesting depth of scopes that provide a <c>new.target</c>
+    /// binding: non-arrow function bodies, class static blocks, and class field
+    /// initializers. Arrows inherit the enclosing value. <c>new.target</c> is an
+    /// early SyntaxError when this is 0 (§13.3.12.1).</summary>
+    private int _newTargetDepth;
+
+    /// <summary>Labels of the LabelledStatements enclosing the current statement,
+    /// within the current function body or class static block (§14.13.1).</summary>
+    private List<string> _activeLabels = [];
 
     /// <summary>ES strict mode. True while the parser is inside a strict scope
     /// (a script/function whose directive prologue had <c>"use strict"</c>, code
@@ -356,7 +365,8 @@ public ref partial struct JsParser
                                     break;
                                 }
                                 ps.Add(ParseParameter());
-                                if (!Match(JsTokenKind.Comma))
+                                // §15.9 — `async (a,) =>` allows one trailing comma.
+                                if (!Match(JsTokenKind.Comma) || Check(JsTokenKind.RParen))
                                 {
                                     break;
                                 }
@@ -524,11 +534,14 @@ public ref partial struct JsParser
             // An arrow body is never the Module's [+Await] top level (its
             // ConciseBody is [~Await] unless the arrow itself is async), so a
             // non-async arrow at module top level does NOT inherit module await.
-            _inAsync = async || _inAsync;
+            // §15.7.1 — a class static block's [+Await] does not reach into a
+            // nested arrow body (ConciseBody is [~Await]), so `() => { let await; }`
+            // is valid there.
+            _inAsync = async || (_inAsync && !_inStaticBlock);
             _moduleTopAwait = false;
             if (Check(JsTokenKind.LBrace))
             {
-                var (block, strict) = ParseFunctionBody();
+                var (block, strict) = ParseFunctionBody(arrow: true);
                 // §15.3.1 — arrow parameter early errors use the arrow's own
                 // strictness; arrow param lists are always checked for dups.
                 CheckUseStrictSimpleParams(@params, start);
@@ -663,7 +676,13 @@ public ref partial struct JsParser
         var test = ParseNullishCoalescing();
         if (Match(JsTokenKind.Question))
         {
-            var cons = ParseAssignment();
+            // §13.14 — the consequent is AssignmentExpression[+In], so `in` is
+            // allowed there even inside a for-header [NoIn] initializer.
+            var savedNoIn = _disallowInDepth;
+            _disallowInDepth = 0;
+            Expression cons;
+            try { cons = ParseAssignment(); }
+            finally { _disallowInDepth = savedNoIn; }
             Expect(JsTokenKind.Colon, "expected ':' in conditional");
             var alt = ParseAssignment();
             return new ConditionalExpression(test, cons, alt, test.Start, alt.End);
@@ -929,12 +948,24 @@ public ref partial struct JsParser
                     // An escaped `await` is never the keyword (handled by the
                     // ContainsEscape guard above → falls through to ParsePrimary,
                     // which yields a SyntaxError in await contexts).
+                    // A following token that cannot start a UnaryExpression
+                    // (`await instanceof F`, `await in o`, `await ? a : b`) also
+                    // marks `await` as an identifier.
                     var next = _lex.Peek().Kind;
-                    if (!AwaitIsKeyword && (next == JsTokenKind.Eq || next == JsTokenKind.Comma
-                        || next == JsTokenKind.Semicolon || next == JsTokenKind.RParen
-                        || next == JsTokenKind.RBrace || next == JsTokenKind.RBracket
-                        || next == JsTokenKind.Dot || next == JsTokenKind.Arrow
-                        || next == JsTokenKind.LParen))
+                    if (!AwaitIsKeyword && next is JsTokenKind.Eq or JsTokenKind.Comma
+                        or JsTokenKind.Semicolon or JsTokenKind.RParen
+                        or JsTokenKind.RBrace or JsTokenKind.RBracket
+                        or JsTokenKind.Dot or JsTokenKind.Arrow
+                        or JsTokenKind.LParen or JsTokenKind.EndOfFile
+                        or JsTokenKind.In or JsTokenKind.Instanceof
+                        or JsTokenKind.Question or JsTokenKind.QuestionDot or JsTokenKind.Colon
+                        or JsTokenKind.Lt or JsTokenKind.Gt or JsTokenKind.LtEq or JsTokenKind.GtEq
+                        or JsTokenKind.EqEq or JsTokenKind.BangEq or JsTokenKind.EqEqEq or JsTokenKind.BangEqEq
+                        or JsTokenKind.Star or JsTokenKind.Percent or JsTokenKind.StarStar
+                        or JsTokenKind.LtLt or JsTokenKind.GtGt or JsTokenKind.GtGtGt
+                        or JsTokenKind.Amp or JsTokenKind.Pipe or JsTokenKind.Caret
+                        or JsTokenKind.AmpAmp or JsTokenKind.PipePipe or JsTokenKind.QuestionQuestion
+                        || (!AwaitIsKeyword && IsAssignmentOp(next)))
                     {
                         // `await` used as identifier (legacy). Fall through.
                         return ParseUpdate();
@@ -1040,8 +1071,13 @@ public ref partial struct JsParser
                     $"the only valid meta-property for new is 'new.target' (got 'new.{meta.Lexeme}')",
                     meta.Start);
             }
+            if (meta.ContainsEscape)
+            {
+                throw new JsParseException("'target' of new.target must not contain escape sequences", meta.Start);
+            }
+
             // §13.3.12 — `new.target` is an early SyntaxError outside a function.
-            if (_functionDepth == 0)
+            if (_newTargetDepth == 0)
             {
                 throw new JsParseException(
                     "'new.target' is only valid inside a function", start);
@@ -1055,8 +1091,9 @@ public ref partial struct JsParser
             : ParseCallAndMemberTailNoCall(ParsePrimary());
         // §13.3 — ImportCall is a CallExpression, not a MemberExpression, so it
         // may never be the callee of a NewExpression (`new import(x)` is an early
-        // SyntaxError). A leading `import.meta`/member tail off it is fine.
-        if (callee is ImportCallExpression)
+        // SyntaxError). A leading `import.meta`/member tail off it is fine, and
+        // so is a parenthesized one (`new (import(x))`).
+        if (callee is ImportCallExpression && !_parenthesized.Contains(callee))
         {
             throw new JsParseException(
                 "'import(...)' (ImportCall) may not be preceded by 'new'", start);
@@ -1235,7 +1272,7 @@ public ref partial struct JsParser
     }
 
     /// <summary>Parse an Expression that appears between square brackets (a
-    /// computed member key / index). §13.3 uses <c>Expression</c>, which
+    /// computed member key / index) or in a template substitution. §13.3 uses <c>Expression</c>, which
     /// includes the comma/sequence operator (e.g. <c>a[b, c]</c>), so collect a
     /// SequenceExpression exactly as <see cref="ParseExpression"/> does. Such an
     /// expression is always <c>[+In]</c> per the grammar, so any active
@@ -1387,6 +1424,15 @@ public ref partial struct JsParser
                         t.Start);
                 }
 
+                // §15.7.1 — ContainsArguments of a ClassStaticBlockBody is an
+                // early error; it looks through arrows and class computed keys
+                // but not into nested function bodies (which reset the flag).
+                if (_inStaticBlock && t.TextEquals("arguments"))
+                {
+                    throw new JsParseException(
+                        "'arguments' may not be used in a class static block", t.Start);
+                }
+
                 Advance();
                 return new Identifier(t.Lexeme, t.Start, t.End);
             case JsTokenKind.Yield:
@@ -1499,7 +1545,9 @@ public ref partial struct JsParser
         Advance();
         while (true)
         {
-            expressions.Add(ParseAssignment());
+            // §13.2.8 — each substitution is `${ Expression[+In] }`, so it may be a
+            // comma sequence and may use `in` even inside a for-header.
+            expressions.Add(ParseBracketedExpressionAllowingIn());
             // The substitution must close on `}`; we consume it then re-enter
             // template-mode via the lexer's continuation entry point.
             if (_current.Kind != JsTokenKind.RBrace)
@@ -1630,6 +1678,7 @@ public ref partial struct JsParser
         Expect(JsTokenKind.LBrace, "{ expected");
         var props = new List<ObjectProperty>();
         bool sawProtoData = false;
+        bool dupProtoData = false;
         while (!Check(JsTokenKind.RBrace))
         {
             // Object spread: { ...other }
@@ -1648,13 +1697,7 @@ public ref partial struct JsParser
                 var prop = ParseObjectProperty();
                 if (_lastPropertyWasProtoData)
                 {
-                    if (sawProtoData)
-                    {
-                        throw new JsParseException(
-                            "duplicate __proto__ fields are not allowed in object literals",
-                            prop.Start);
-                    }
-
+                    dupProtoData |= sawProtoData;
                     sawProtoData = true;
                 }
                 props.Add(prop);
@@ -1674,9 +1717,16 @@ public ref partial struct JsParser
         {
             if (p.Shorthand && p.Value is AssignmentExpression { Op: JsTokenKind.Eq })
             {
-                _coverInitObjects.Add(objExpr);
+                _coverInitObjects.Add(objExpr,
+                    "shorthand property with initializer is only valid in a destructuring pattern");
                 break;
             }
+        }
+        // B.3.1 — duplicate `__proto__` data properties are an error in an
+        // object literal but allowed in an ObjectAssignmentPattern.
+        if (dupProtoData)
+        {
+            _coverInitObjects.TryAdd(objExpr, "duplicate __proto__ fields are not allowed in object literals");
         }
 
         return objExpr;
@@ -1833,6 +1883,11 @@ public ref partial struct JsParser
         {
             var t = Advance();
             return (new NumericLiteral((double)t.Value!, t.Start, t.End), false);
+        }
+        if (_current.Kind == JsTokenKind.BigIntLiteral)
+        {
+            var t = Advance();
+            return (BigIntPropertyKey(t), false);
         }
         if (_current.Kind == JsTokenKind.Identifier
             || IsReservedNameAllowedAsPropertyName(_current.Kind))
@@ -2018,6 +2073,12 @@ public ref partial struct JsParser
     /// <summary>B4-3 — decode a BigInt lexeme into a
     /// <see cref="System.Numerics.BigInteger"/>. The lexeme is the raw source
     /// slice, including any radix prefix and the trailing <c>n</c>.</summary>
+    /// <summary>§13.2.5.4 — a BigInt literal property name is the decimal
+    /// string of its value (`{ 0x10n: 1 }` defines "16").</summary>
+    private static StringLiteral BigIntPropertyKey(in JsToken token)
+        => new(ParseBigIntToken(token).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            token.Start, token.End);
+
     private static System.Numerics.BigInteger ParseBigIntToken(in JsToken token)
     {
         var lexeme = token.LexemeSpan;

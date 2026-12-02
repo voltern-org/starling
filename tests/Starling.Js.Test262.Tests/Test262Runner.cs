@@ -311,6 +311,23 @@ public sealed class Test262Runner
         }
         catch (Exception ex) when (IsParseLevel(ex))
         {
+            // A [module] test with `negative: phase: resolution, type: SyntaxError`
+            // expects a fixture it imports to fail to parse. The loader reports
+            // that fixture's parse error as a host-level exception; it passes
+            // when the test's own body is a valid module.
+            if (meta.IsModule && meta.NegativePhase == "resolution" && meta.NegativeType == "SyntaxError")
+            {
+                try
+                {
+                    _ = new JsParser(source).ParseModule();
+                    return (Outcome.Pass, null);
+                }
+                catch (Exception bodyEx) when (IsParseLevel(bodyEx))
+                {
+                    return (Outcome.Fail, "parse:" + Truncate(bodyEx.Message));
+                }
+            }
+
             // Unexpected parse failure on a runnable test.
             return (Outcome.Fail, "parse:" + Truncate(ex.Message));
         }

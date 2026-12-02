@@ -64,7 +64,12 @@ public ref partial struct JsParser
         Expression? baseClass = null;
         if (Match(JsTokenKind.Extends))
         {
-            baseClass = ParseLeftHandSide();
+            // §11.2.2 — every part of a ClassDeclaration or ClassExpression,
+            // including its ClassHeritage, is strict mode code.
+            var savedStrict = _strict;
+            _strict = true;
+            try { baseClass = ParseLeftHandSide(); }
+            finally { _strict = savedStrict; }
         }
         if (baseClass is not null)
         {
@@ -269,10 +274,18 @@ public ref partial struct JsParser
                     var (sbAsync, sbGen) = (_inAsync, _inGenerator);
                     var sbDepth = _functionDepth;
                     var sbStatic = _inStaticBlock;
+                    var (sbNewTarget, sbSuper) = (_newTargetDepth, _superPropertyDepth);
                     _inAsync = true;
                     _inGenerator = false;
                     _functionDepth = 0;
                     _inStaticBlock = true;
+                    // §15.7.1 — a static block is evaluated like a method of the
+                    // class constructor: `new.target` (undefined) and a
+                    // SuperProperty are both valid there.
+                    _newTargetDepth = sbNewTarget + 1;
+                    _superPropertyDepth = sbSuper + 1;
+                    var sbLabels = _activeLabels;
+                    _activeLabels = [];
                     try
                     {
                         var block = ParseBlock();
@@ -283,6 +296,8 @@ public ref partial struct JsParser
                         (_inAsync, _inGenerator) = (sbAsync, sbGen);
                         _functionDepth = sbDepth;
                         _inStaticBlock = sbStatic;
+                        (_newTargetDepth, _superPropertyDepth) = (sbNewTarget, sbSuper);
+                        _activeLabels = sbLabels;
                     }
                     return;
                 }
@@ -318,7 +333,10 @@ public ref partial struct JsParser
         {
             var peek = _lex.Peek();
             // `get name(...)` is an accessor; `get(...)` is a method named "get".
+            // `get` before `*` is a field named "get": `*` cannot start an
+            // accessor name, so `get\n*a(){}` is a field followed by ASI.
             if (peek.Kind != JsTokenKind.LParen
+                && peek.Kind != JsTokenKind.Star
                 && peek.Kind != JsTokenKind.Eq
                 && peek.Kind != JsTokenKind.Semicolon
                 && peek.Kind != JsTokenKind.RBrace
@@ -353,10 +371,12 @@ public ref partial struct JsParser
                 // SuperProperty inside it (incl. inside a direct eval) is legal.
                 var savedFieldModuleAwait = _moduleTopAwait;
                 var savedFieldSuper = _superPropertyDepth;
+                var savedFieldNewTarget = _newTargetDepth;
                 _moduleTopAwait = false;
                 _superPropertyDepth = savedFieldSuper + 1;
+                _newTargetDepth = savedFieldNewTarget + 1;
                 try { init = ParseAssignment(); }
-                finally { _moduleTopAwait = savedFieldModuleAwait; _superPropertyDepth = savedFieldSuper; }
+                finally { _moduleTopAwait = savedFieldModuleAwait; _superPropertyDepth = savedFieldSuper; _newTargetDepth = savedFieldNewTarget; }
             }
             var fieldEnd = _current.End;
             ConsumeSemicolonOrAsi();
@@ -541,6 +561,11 @@ public ref partial struct JsParser
         {
             var t = Advance();
             return (new NumericLiteral((double)t.Value!, t.Start, t.End), false, false);
+        }
+        if (_current.Kind == JsTokenKind.BigIntLiteral)
+        {
+            var t = Advance();
+            return (BigIntPropertyKey(t), false, false);
         }
         if (_current.Kind == JsTokenKind.Identifier
             || IsReservedNameAllowedAsPropertyName(_current.Kind))

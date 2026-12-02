@@ -327,7 +327,7 @@ public ref partial struct JsParser
     /// <see cref="ParseFunctionBody"/> to enforce the simple-parameter-list
     /// rule, independent of any inherited strictness.</summary>
 
-    private (BlockStatement Body, bool Strict) ParseFunctionBody()
+    private (BlockStatement Body, bool Strict) ParseFunctionBody(bool arrow = false)
     {
         NestingGuard.Ensure(_current.Start);
         var start = _current.Start;
@@ -346,6 +346,14 @@ public ref partial struct JsParser
         _inStaticBlock = false;
         // An ordinary function body provides a `new.target` binding (§13.3.12).
         _functionDepth++;
+        var savedNewTarget = _newTargetDepth;
+        var savedLabels = _activeLabels;
+        _activeLabels = [];
+        if (!arrow)
+        {
+            _newTargetDepth++;
+        }
+
         try
         {
             var body = new List<Statement>();
@@ -367,6 +375,8 @@ public ref partial struct JsParser
         {
             _disallowInDepth = savedNoIn;
             _functionDepth--;
+            _newTargetDepth = savedNewTarget;
+            _activeLabels = savedLabels;
             _prologueHadUseStrict = savedPrologueUseStrict;
             _inFormalParameters = savedInParams;
             _inStaticBlock = savedInStatic;

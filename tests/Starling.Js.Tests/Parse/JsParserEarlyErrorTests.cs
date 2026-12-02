@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Js.Parse;
+using Starling.Spec;
 namespace Starling.Js.Tests.Parse;
 
 // wp:M3-69 — parse-phase early errors added in a batch (return outside a
@@ -20,6 +21,18 @@ public class JsParserEarlyErrorTests
     private static void Ok(string src)
     {
         Action act = () => new JsParser(src).ParseProgram();
+        act.Should().NotThrow(src);
+    }
+
+    private static void BadModule(string src)
+    {
+        Action act = () => new JsParser(src).ParseModule();
+        act.Should().Throw<JsParseException>(src);
+    }
+
+    private static void OkModule(string src)
+    {
+        Action act = () => new JsParser(src).ParseModule();
         act.Should().NotThrow(src);
     }
 
@@ -267,5 +280,195 @@ public class JsParserEarlyErrorTests
         Bad("'use strict'; ({ static });");
         Ok("({ let });");                              // sloppy — legal
         Ok("'use strict'; ({ foo });");
+    }
+
+    // ----- Test262 language/ parser gaps (2026-12) --------------------------
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-__proto__-property-names-in-object-initializers", "B.3.1 __proto__ Property Names in Object Initializers")]
+    public void Duplicate_proto_is_allowed_only_in_assignment_patterns()
+    {
+        Ok("var x, y; ({ __proto__: x, __proto__: y } = {});");
+        Ok("var x, y; [{ __proto__: x, __proto__: y }] = [{}];");
+        Ok("({ __proto__: x, __proto__: y }) => 0;");
+        Bad("({ __proto__: 1, __proto__: 2 });");
+        Bad("f({ __proto__: 1, '__proto__': 2 });");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-async-arrow-function-definitions", "15.9 Async Arrow Function Definitions")]
+    public void Async_arrow_parameters_allow_a_trailing_comma()
+    {
+        Ok("async (a,) => {};");
+        Ok("async (a, b = 39,) => a;");
+        Bad("async (,) => {};");
+        Bad("async (a,,) => {};");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-function-definitions", "15.2 Function Definitions")]
+    public void Function_declaration_name_uses_the_enclosing_await_context()
+    {
+        Bad("async function f() { function await() {} }");
+        Bad("class C { static { function await() {} } }");
+        Ok("async function await() { return 1 }");
+        Ok("function f() { function await() {} }");
+        Ok("function* yield() {}");
+        Bad("function* g() { function* yield() {} }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-class-definitions-static-semantics-early-errors", "15.7.1 Static Semantics: Early Errors")]
+    public void Arrow_body_in_static_block_is_not_an_await_context()
+    {
+        Ok("class C { static { (() => { let await; }); } }");
+        Ok("class C { static { (() => { class await {} }); } }");
+        Ok("class C { static { (() => { var [await] = []; }); } }");
+        Ok("class C { static { (() => { var {await} = {}; }); } }");
+        Ok("class C { static { (() => { try {} catch (await) {} }); } }");
+        Ok("class C { static { (() => ({ await })); } }");
+        Bad("class C { static { let await; } }");
+        Bad("class C { static { (await) => 0; } }");
+        Bad("async function f() { let await; }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-class-definitions-static-semantics-early-errors", "15.7.1 Static Semantics: Early Errors")]
+    public void Static_block_allows_new_target_and_super_property()
+    {
+        Ok("class C { static { new.target; } }");
+        Ok("class C extends Object { static { super.x; } }");
+        Bad("class C { static { super(); } }");
+        Bad("class C { static { (class { [arguments]() {} }); } }");
+        Bad("class C { static { () => arguments; } }");
+        Ok("class C { static { (function (a = arguments) { arguments; }); } }");
+        Ok("class C { static { (class { m(a = arguments) { arguments; } }); } }");
+        Bad("class C { static { x: x: 0; } }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-await", "15.8 Async Function Definitions")]
+    public void Await_is_an_identifier_reference_in_script_code()
+    {
+        Ok("async function await() {} await instanceof Function;");
+        Ok("var await; await in {};");
+        Ok("var await; await ? 1 : 2;");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-conditional-operator", "13.14 Conditional Operator")]
+    public void Conditional_consequent_allows_in_inside_for_header()
+    {
+        Ok("for (true ? '' in {} : 0; false; ) ;");
+        Bad("for (true ? 0 : '' in {}; false; ) ;");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-keywords-and-reserved-words", "12.7.2 Keywords and Reserved Words")]
+    public void Escaped_contextual_keywords_are_not_keywords()
+    {
+        Bad(@"im\u0070ort('x');");
+        BadModule(@"im\u0070ort.meta;");
+        Bad(@"function f() { new.t\u0061rget; }");
+        Bad(@"\u0061sync function f(){}");
+        Ok(@"var async; for (\u0061sync of [7]);");
+        Ok("var async; for ((async) of [7]);");
+        Ok("var async; async function f() { for await (async of [7]); }");
+        Bad("var async; for (async of [7]);");
+        Ok("this.let = 0; l\\u0065t // ASI\na;\nvar a;");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-labelled-statements-static-semantics-early-errors", "14.13.1 Static Semantics: Early Errors")]
+    public void Label_identifier_rules()
+    {
+        Ok("yield: 1;");
+        Ok(@"yi\u0065ld: 1;");
+        BadModule("await: 1;");
+        BadModule(@"aw\u0061it: 1;");
+        BadModule("label: { label: 0; }");
+        Bad("label: { label: 0; }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-switch-statement-static-semantics-early-errors", "14.12.1 Static Semantics: Early Errors")]
+    public void Switch_with_two_default_clauses_is_error()
+    {
+        Bad("switch (0) { default: break; default: break; }");
+        Bad("switch (0) { default: case 1: default: }");
+        Ok("switch (0) { case 0: default: case 1: }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-built-in-function-objects", "13.3.12 Meta Properties")]
+    public void New_target_in_top_level_arrow_is_error()
+    {
+        Bad("() => { new.target; };");
+        Bad("() => new.target;");
+        Ok("function f() { () => new.target; }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1 PerformEval")]
+    public void Direct_eval_in_a_function_allows_new_target_but_not_return()
+    {
+        var inFunction = new JsParser.DirectEvalContext(
+            CallerStrict: false, InFunction: true, InMethod: false, InDerivedConstructor: false);
+        Action ret = () => new JsParser("return;").ParseProgram(inFunction);
+        ret.Should().Throw<JsParseException>();
+        Action nt = () => new JsParser("new.target;").ParseProgram(inFunction);
+        nt.Should().NotThrow();
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-import-calls", "13.3.10 Import Calls")]
+    public void Parenthesized_import_call_may_follow_new()
+    {
+        Ok("new (import(''));");
+        Ok("new (function() {}, import(''));");
+        Bad("new import('');");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-object-initializer", "13.2.5 Object Initializer")]
+    public void BigInt_literal_is_a_property_name()
+    {
+        Ok("({ 999999999999999999n: true, 1n() {} });");
+        Ok("class C { 1n() {} static 2n = 1; }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-literals-string-literals", "12.9.4 String Literals")]
+    public void String_literal_may_contain_line_and_paragraph_separators()
+    {
+        Ok("'\u2028';");
+        Ok("\"\u2029\";");
+        Bad("'\n';");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-class-definitions", "15.7 Class Definitions")]
+    public void Class_heritage_is_strict_code()
+        => Bad("class C extends (function B() { with ({}); return B; }()) {}");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-class-definitions", "15.7 Class Definitions")]
+    public void Field_named_get_or_set_before_generator_method_uses_asi()
+    {
+        Ok("class A { get\n*a() {} }");
+        Ok("class B { static set\n*a(x) {} }");
+        Bad("class A { get *a() {} }");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-module-semantics-static-semantics-early-errors", "16.2.1.1 Static Semantics: Early Errors")]
+    public void Module_export_names_must_be_well_formed()
+    {
+        BadModule("export { \"\\uD83D\" } from 'x';");
+        BadModule("export { \"a\" as \"\\uD83D\" } from 'x';");
+        BadModule("import { \"\\uD83D\" as foo } from 'x';");
+        BadModule("function Foo() {} export { Foo as \"\\uD83D\" }");
+        OkModule("export * as \"All\" from 'x';");
+        OkModule("export { \"\\uD83D\\uDE00\" as x } from 'x';");
     }
 }

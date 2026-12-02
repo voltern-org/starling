@@ -1214,7 +1214,9 @@ public ref struct JsLexer
                 return MakeSourceToken(JsTokenKind.StringLiteral, begin, _i - begin,
                     start, CurrentPos(), precededByLT, sb?.ToString() ?? string.Empty, legacyOctal);
             }
-            if (IsLineTerminator(c))
+            // §12.9.4 — since ES2019 a string literal may contain a raw U+2028
+            // LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR; only CR and LF end it.
+            if (c is '\n' or '\r')
             {
                 sb ??= new StringBuilder(_src.Slice(valueBegin, _i - valueBegin).ToString());
                 _errors.Report(JsLexError.UnterminatedString, start,

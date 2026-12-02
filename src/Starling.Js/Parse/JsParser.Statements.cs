@@ -26,7 +26,9 @@ public ref partial struct JsParser
 
         if (ctx.InFunction)
         {
-            _functionDepth = 1;       // §13.3.12 — new.target legal
+            // §13.3.12 — new.target is legal; `return` stays an error because
+            // eval code is never a FunctionBody (§19.2.1.1).
+            _newTargetDepth = 1;
         }
 
         if (ctx.InMethod)
@@ -73,11 +75,9 @@ public ref partial struct JsParser
     /// destructuring pattern.</summary>
     private void CheckNoPendingCoverInit()
     {
-        foreach (var obj in _coverInitObjects)
+        foreach (var (obj, message) in _coverInitObjects)
         {
-            throw new JsParseException(
-                "shorthand property with initializer is only valid in a destructuring pattern",
-                obj.Start);
+            throw new JsParseException(message, obj.Start);
         }
     }
 
@@ -176,15 +176,19 @@ public ref partial struct JsParser
             return ParseVar("let");
         }
         // B1b-2c — `async function` at statement level → async function decl.
+        // §12.7.2 — an escaped `async` is never the keyword.
         if (_current.Kind == JsTokenKind.Identifier && _current.TextEquals("async")
-            && _lex.Peek().Kind == JsTokenKind.Function)
+            && !_current.ContainsEscape && _lex.Peek().Kind == JsTokenKind.Function)
         {
             var asyncStart = _current.Start;
             Advance(); // async
             return ParseFunctionDeclaration(asyncStart, isAsync: true);
         }
         // §14.13 LabeledStatement — `identifier : Statement`
-        if (_current.Kind == JsTokenKind.Identifier && _lex.Peek().Kind == JsTokenKind.Colon)
+        // Outside strict code and generators `yield` is a LabelIdentifier too.
+        if ((_current.Kind == JsTokenKind.Identifier
+                || (_current.Kind == JsTokenKind.Yield && !_strict && !_inGenerator))
+            && _lex.Peek().Kind == JsTokenKind.Colon)
         {
             return ParseLabeledStatement();
         }
@@ -201,6 +205,13 @@ public ref partial struct JsParser
     /// </summary>
     private bool IsLetDeclarationStart()
     {
+        // §12.7.2 — an escaped `l\u0065t` is an identifier, never the
+        // declaration keyword (strict code rejects it as a reserved word).
+        if (_current.ContainsEscape)
+        {
+            return false;
+        }
+
         var next = _lex.Peek();
         // `let yield` is a lexical declaration in sloppy non-generator code —
         // the lexer always classifies `yield` as its keyword token, so the
@@ -410,6 +421,7 @@ public ref partial struct JsParser
                 }
                 else
                 {
+                    var headTok = _current;
                     var expr = ParseExpressionNoIn();
                     if (Check(JsTokenKind.In))
                     {
@@ -421,8 +433,11 @@ public ref partial struct JsParser
                         // §14.7.5 — a for-of LeftHandSide may not be the single
                         // token `async` (`for (async of …)` has a
                         // [lookahead ≠ async of] restriction to keep it distinct
-                        // from `for await`). The bare `async` here is an error.
-                        if (expr is Identifier { Name: "async" })
+                        // from `for await`). The bare `async` here is an error;
+                        // an escaped or parenthesized `async`, or `for await
+                        // (async of …)`, is not restricted.
+                        if (!isAwait && expr is Identifier { Name: "async" }
+                            && headTok.Kind == JsTokenKind.Identifier && !headTok.ContainsEscape)
                         {
                             throw new JsParseException(
                                 "'async' may not be the left-hand side of a for-of loop", expr.Start);
@@ -699,10 +714,17 @@ public ref partial struct JsParser
         // context, and `yield` may not be one in a generator (it arrives here as
         // an Identifier only outside a generator; the in-generator `yield:` form
         // is rejected earlier as a yield expression).
-        if (_inAsync && label == "await")
+        if ((_inAsync || _module) && label == "await")
         {
             throw new JsParseException(
-                "'await' may not be used as a label in an async context", start);
+                "'await' may not be used as a label in an async context or module", start);
+        }
+
+        // §14.13.1 — ContainsDuplicateLabels: a label may not be reused inside
+        // its own body (function bodies and static blocks start a new set).
+        if (_activeLabels.Contains(label))
+        {
+            throw new JsParseException($"label '{label}' has already been declared", start);
         }
 
         Advance(); // identifier
@@ -729,8 +751,13 @@ public ref partial struct JsParser
         }
 
         Statement body;
+        _activeLabels.Add(label);
         try { body = ParseSubStatement(allowSloppyFunction: allowFn); }
-        finally { _forbidLabelledFunction = savedForbid; }
+        finally
+        {
+            _forbidLabelledFunction = savedForbid;
+            _activeLabels.RemoveAt(_activeLabels.Count - 1);
+        }
         return new LabeledStatement(label, body, start, body.End);
     }
 
@@ -747,6 +774,7 @@ public ref partial struct JsParser
         Expect(JsTokenKind.RParen, "expected ')'");
         Expect(JsTokenKind.LBrace, "expected '{' to open switch body");
         var cases = new List<SwitchCase>();
+        var sawDefault = false;
         while (!Check(JsTokenKind.RBrace) && !Check(JsTokenKind.EndOfFile))
         {
             var cstart = _current.Start;
@@ -758,6 +786,13 @@ public ref partial struct JsParser
             else
             {
                 Expect(JsTokenKind.Default, "expected 'case' or 'default'");
+                // §14.12.1 — a CaseBlock may have at most one DefaultClause.
+                if (sawDefault)
+                {
+                    throw new JsParseException("more than one default clause in switch statement", cstart);
+                }
+
+                sawDefault = true;
                 test = null;
             }
             Expect(JsTokenKind.Colon, "expected ':' after case label");
@@ -961,7 +996,19 @@ public ref partial struct JsParser
     {
         Advance(); // function
         var generator = Match(JsTokenKind.Star);
-        var nameTok = Expect(JsTokenKind.Identifier, "function name expected");
+        // §15.2 — a declaration's BindingIdentifier uses the ENCLOSING
+        // [Yield, Await] context, not the function's own: `function* yield(){}`
+        // is valid sloppy script code, `function await(){}` is not valid in an
+        // async body or a class static block.
+        var nameTok = !_strict && !_inGenerator && Check(JsTokenKind.Yield)
+            ? Advance()
+            : Expect(JsTokenKind.Identifier, "function name expected");
+        if ((_inAsync || _module) && nameTok.TextEquals("await"))
+        {
+            throw new JsParseException(
+                "'await' may not be used as a binding identifier in an await context", nameTok.Start);
+        }
+
         var name = new Identifier(nameTok.Lexeme, nameTok.Start, nameTok.End);
         var savedStrict = _strict;
         var (savedAsync, savedGen) = (_inAsync, _inGenerator);
@@ -1008,6 +1055,10 @@ public ref partial struct JsParser
         // list so a yield/await expression inside a default value is rejected.
         var savedInParams = _inFormalParameters;
         _inFormalParameters = true;
+        // A function's parameters are past the function boundary, so the
+        // enclosing class static block's `arguments`/`await` rules end here.
+        var savedInStatic = _inStaticBlock;
+        _inStaticBlock = false;
         try
         {
             while (!Check(JsTokenKind.RParen))
@@ -1027,7 +1078,11 @@ public ref partial struct JsParser
                 }
             }
         }
-        finally { _inFormalParameters = savedInParams; }
+        finally
+        {
+            _inFormalParameters = savedInParams;
+            _inStaticBlock = savedInStatic;
+        }
         return parameters;
     }
 

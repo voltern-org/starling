@@ -214,6 +214,11 @@ public ref partial struct JsParser
             var t = Advance();
             return (new NumericLiteral((double)t.Value!, t.Start, t.End), false);
         }
+        if (_current.Kind == JsTokenKind.BigIntLiteral)
+        {
+            var t = Advance();
+            return (BigIntPropertyKey(t), false);
+        }
         if (_current.Kind == JsTokenKind.Identifier || IsReservedNameAllowedAsPropertyName(_current.Kind))
         {
             var t = Advance();

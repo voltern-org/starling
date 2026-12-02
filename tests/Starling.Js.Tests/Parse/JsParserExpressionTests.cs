@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Ast;
 using Starling.Js.Lex;
 using Starling.Js.Parse;
+using Starling.Spec;
 namespace Starling.Js.Tests.Parse;
 
 [TestClass]
@@ -277,6 +278,27 @@ public class JsParserExpressionTests
     {
         var s = Parse("a, b, c").Should().BeOfType<SequenceExpression>().Subject;
         s.Expressions.Should().HaveCount(3);
+    }
+
+    // ----- Template literals ----------------------------------------------
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-template-literals", "13.2.8 Template Literals")]
+    public void Template_substitution_accepts_comma_expression()
+    {
+        // GitHub #75: `${1,2}` is `${ Expression[+In] }`, so the comma operator is allowed.
+        var tpl = Parse("`x${1,2}y${3}`").Should().BeOfType<TemplateLiteral>().Subject;
+        tpl.Expressions.Should().HaveCount(2);
+        tpl.Expressions[0].Should().BeOfType<SequenceExpression>()
+            .Which.Expressions.Should().HaveCount(2);
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-template-literals", "13.2.8 Template Literals")]
+    public void Template_substitution_allows_in_inside_for_header()
+    {
+        var act = () => new JsParser("for (var s = `${'a' in {}, 1}`; false;) {}").ParseProgram();
+        act.Should().NotThrow();
     }
 
     // ----- Errors ---------------------------------------------------------

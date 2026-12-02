@@ -59,6 +59,7 @@ public ref partial struct JsParser
     private Expression ParseImportExpression()
     {
         var start = _current.Start;
+        RejectEscapedKeyword(_current);
         Advance(); // import
 
         if (Check(JsTokenKind.Dot))
@@ -251,7 +252,8 @@ public ref partial struct JsParser
             JsTokenKind.Class => ParseClassDeclarationWithExtendsTracking(),
             _ when _current.Kind == JsTokenKind.Identifier && _current.TextEquals("let") && IsLetDeclarationStart()
                 => ParseVar("let"),
-            _ when _current.Kind == JsTokenKind.Identifier && _current.TextEquals("async") && _lex.Peek().Kind == JsTokenKind.Function
+            _ when _current.Kind == JsTokenKind.Identifier && _current.TextEquals("async") && !_current.ContainsEscape
+                && _lex.Peek().Kind == JsTokenKind.Function
                 => ParseAsyncFunctionDeclaration(),
             _ => throw new JsParseException("expected declaration, 'default', '*', or named export list after 'export'", _current.Start),
         };
@@ -276,7 +278,8 @@ public ref partial struct JsParser
         {
             declaration = ParseClassExpression();
         }
-        else if (_current.Kind == JsTokenKind.Identifier && _current.TextEquals("async") && _lex.Peek().Kind == JsTokenKind.Function)
+        else if (_current.Kind == JsTokenKind.Identifier && _current.TextEquals("async") && !_current.ContainsEscape
+            && _lex.Peek().Kind == JsTokenKind.Function)
         {
             var asyncStart = _current.Start;
             Advance(); // async
@@ -300,8 +303,17 @@ public ref partial struct JsParser
         Identifier? exportedName = null;
         if (MatchContextualIdentifier("as"))
         {
-            var name = ExpectIdentifierName("expected exported namespace name after 'as'");
-            exportedName = new Identifier(name.Lexeme, name.Start, name.End);
+            if (Check(JsTokenKind.StringLiteral))
+            {
+                // §16.2.3 — `export * as "name" from …` takes a string ModuleExportName.
+                var str = ParseStringModuleExportName();
+                exportedName = new Identifier(str.Value, str.Start, str.End);
+            }
+            else
+            {
+                var name = ExpectIdentifierName("expected exported namespace name after 'as'");
+                exportedName = new Identifier(name.Lexeme, name.Start, name.End);
+            }
         }
         ExpectContextualIdentifier("from", "expected 'from' after export *");
         var (source, end) = ParseModuleSpecifierString();
@@ -358,11 +370,30 @@ public ref partial struct JsParser
     {
         if (Check(JsTokenKind.StringLiteral))
         {
-            var tok = Advance();
-            return new StringLiteral((string)tok.Value!, tok.Start, tok.End);
+            return ParseStringModuleExportName();
         }
         var name = ExpectIdentifierName(message);
         return new Identifier(name.Lexeme, name.Start, name.End);
+    }
+
+    /// <summary>§16.2.1.1 — a string ModuleExportName must be well-formed
+    /// Unicode (no unpaired surrogate).</summary>
+    private StringLiteral ParseStringModuleExportName()
+    {
+        var tok = Advance();
+        var value = (string)tok.Value!;
+        ReadOnlySpan<char> rest = value;
+        while (!rest.IsEmpty)
+        {
+            if (System.Text.Rune.DecodeFromUtf16(rest, out _, out var consumed) != System.Buffers.OperationStatus.Done)
+            {
+                throw new JsParseException("module export name must not contain an unpaired surrogate", tok.Start);
+            }
+
+            rest = rest[consumed..];
+        }
+
+        return new StringLiteral(value, tok.Start, tok.End);
     }
 
     private (string Source, JsPosition End) ParseModuleSpecifierString()
