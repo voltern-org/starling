@@ -1,0 +1,47 @@
+name: pack
+
+# Packs the NuGet packages for a version tag, such as v0.1.0 or v0.2.0-preview.1.
+# The package version comes from the tag. Publishing stays manual: download the
+# packages from the run's artifacts.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    env:
+      # Packing builds in Release, which needs the Six Labors license.
+      SIXLABORS_LICENSE_KEY: ${{ secrets.SIXLABORS_LICENSE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Read version from tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not v<major>.<minor>.<patch>[-prerelease]."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Pack Voltern.Starling
+        run: dotnet pack src/Starling.Package -c Release -o artifacts/packages -p:Version=${{ steps.version.outputs.version }}
+      - name: Pack Voltern.Starling.Tool
+        run: dotnet pack src/Starling.Headless -c Release -o artifacts/packages -p:Version=${{ steps.version.outputs.version }}
+      - name: Check the tool runs
+        run: |
+          dotnet tool install Voltern.Starling.Tool --version ${{ steps.version.outputs.version }} --tool-path "$RUNNER_TEMP/starling-tool" --add-source artifacts/packages
+          "$RUNNER_TEMP/starling-tool/starling" --help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ steps.version.outputs.version }}
+          path: artifacts/packages/
+          if-no-files-found: error
