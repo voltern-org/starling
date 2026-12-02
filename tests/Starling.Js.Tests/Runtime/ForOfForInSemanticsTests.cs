@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -36,6 +37,32 @@ public class ForOfForInSemanticsTests
         ");
         v.AsString.Should().Be("a,b,c");
     }
+
+    // ----- strict eval code: var loop heads bind in the eval's own var env -----
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-evaldeclarationinstantiation", "19.2.1.3 EvalDeclarationInstantiation")]
+    public void Strict_eval_code_var_loop_heads_bind_locally()
+        // Strict eval code gets its own variable environment, which holds the
+        // for-in / for-of `var` names before the loop runs.
+        => Eval("""
+            "use strict";
+            var r = typeof k + typeof v + ':';
+            for (var k in { a: 1, b: 2 }) { r += k; }
+            for (var v of [1, 2]) { r += v; }
+            r + ':' + k + v + ':' + typeof globalThis.k;
+            """).AsString.Should().Be("undefinedundefined:ab12:b2:undefined");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-evaldeclarationinstantiation", "19.2.1.3 EvalDeclarationInstantiation")]
+    public void Strict_direct_eval_var_loop_heads_bind_locally()
+        // webpack's eval devtool wraps each strict module in a direct eval.
+        => Eval("""
+            function run() {
+                return eval('"use strict"; var r = ""; for (var k in { a: 1 }) { r += k; } for (var [x] of [[2]]) { r += x; } r + k + x;');
+            }
+            run();
+            """).AsString.Should().Be("a2a2");
 
     // ----- IteratorClose on abrupt completion -----
 

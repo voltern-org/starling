@@ -215,7 +215,7 @@ public class JsCompilerTests
     public void Postfix_increment_on_local_dups_before_mutation()
     {
         var d = DisassembleNestedFunction(Compile("function f(){ var x = 0; x++; return x; }"));
-        d.Should().Contain("Dup").And.Contain("Add").And.Contain("StoreLocal");
+        d.Should().Contain("Dup").And.Contain("Inc").And.Contain("StoreLocal");
     }
 
     [TestMethod]
@@ -224,7 +224,7 @@ public class JsCompilerTests
         // gap:script-top-var-not-global — `x++` for a script-top var now
         // loads/stores through the global object.
         var d = Disassembler.Disassemble(Compile("var x = 0; x++;"));
-        d.Should().Contain("LoadGlobal").And.Contain("Add").And.Contain("StoreGlobal");
+        d.Should().Contain("LoadGlobal").And.Contain("Inc").And.Contain("StoreGlobal");
     }
 
     [TestMethod]

@@ -168,6 +168,12 @@ public enum Opcode : byte
     // ----- Arithmetic -----
     Add, Sub, Mul, Div, Mod, Pow,
     Neg, UnaryPlus,
+    /// <summary>§7.1.3 ToNumeric — pop a value, push its Number or BigInt.
+    /// Postfix update expressions use it for their result.</summary>
+    ToNumeric,
+    /// <summary>§13.4.4.1 / §13.4.5.1 — pop a value, apply ToNumeric, push
+    /// Number::add(n, 1) or BigInt::add(n, 1n) (<c>Dec</c> subtracts).</summary>
+    Inc, Dec,
 
     // ----- Bitwise -----
     BitOr, BitAnd, BitXor, BitNot, Shl, Shr, Ushr,
@@ -255,6 +261,11 @@ public enum Opcode : byte
     /// true). Emitted for <c>delete name</c> in code that may carry such a
     /// store.</summary>
     DeleteEvalVar,  // [u16 nameIdx]
+    /// <summary>[u16 nameIdx] — §9.1.1.4.7 DeleteBinding for a free identifier:
+    /// push false for a global lexical binding, the [[Delete]] result for an own
+    /// global-object property, and true otherwise. A name in this frame's
+    /// eval-introduced var store is removed from it first (true).</summary>
+    DeleteGlobal,   // [u16 nameIdx]
 
     New,            // [u8 argc]
     Return,         // pop and return
@@ -613,6 +624,12 @@ public enum Opcode : byte
     /// with-base), fall through to the static store, which consumes the top
     /// value. Either way one value (the result) remains on the stack.</summary>
     WithCompoundStore,
+    /// <summary>§13.15.2 / §9.1.1.2 — resolve a plain assignment's Reference
+    /// before its RHS runs. Operand layout <c>[u16 nameIdx][u16 baseSlot]</c>.
+    /// Stores the innermost with object that HasBinding(name) into
+    /// <c>locals[baseSlot]</c>, or <c>undefined</c> when none does; no stack
+    /// effect. A following <see cref="WithCompoundStore"/> writes through it.</summary>
+    WithResolve,
 
     /// <summary>§13.15.2 / §13.3.3 — resolve a computed member's property key
     /// ONCE for a compound assignment <c>base[key] op= v</c>. Stack on entry:

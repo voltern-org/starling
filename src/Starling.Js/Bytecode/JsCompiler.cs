@@ -166,6 +166,11 @@ public sealed partial class JsCompiler
     /// <c>with</c>; that nesting is handled by the parent's upvalue capture).</summary>
     private int _withDepth;
 
+    /// <summary>§9.1.1.2 — <see cref="_scopes"/> count when the innermost
+    /// <c>with</c> body of this function began. A local declared in a later
+    /// scope sits inside that body, so the with object cannot shadow it.</summary>
+    private int _withScopeCount = int.MaxValue;
+
     /// <summary>wp:M3-72 — when this is the top-level compiler for direct-eval
     /// source, the set of binding names visible in the calling function's
     /// variable environment. A free identifier in the eval'd code that would
@@ -273,15 +278,15 @@ public sealed partial class JsCompiler
 
     /// <summary>§14.11 / §10.2.1 — configure this (child) compiler to inherit the
     /// enclosing <c>with</c> environment. When the parent was inside a
-    /// <c>with</c> (<paramref name="enclosingWithDepth"/> &gt; 0) and this body
-    /// is NOT strict (a strict body cannot reference a `with`, since `with` is
-    /// sloppy-only — but a nested strict function still severs the dynamic
-    /// scope), free identifiers route through the with-aware opcodes and the
-    /// chunk is flagged so the VM seeds the callee frame's with-stack from the
-    /// captured snapshot.</summary>
-    private void ConfigureWithCapture(int enclosingWithDepth, bool bodyIsStrict)
+    /// <c>with</c> (<paramref name="enclosingWithDepth"/> &gt; 0), free
+    /// identifiers route through the with-aware opcodes and the chunk is
+    /// flagged so the VM seeds the callee frame's with-stack from the captured
+    /// snapshot. §9.1.1.2 — this holds for a strict body too: strict code
+    /// cannot contain a <c>with</c> statement, but its outer environment is
+    /// still the enclosing object Environment Record.</summary>
+    private void ConfigureWithCapture(int enclosingWithDepth)
     {
-        if (enclosingWithDepth <= 0 || bodyIsStrict)
+        if (enclosingWithDepth <= 0)
         {
             return;
         }
@@ -313,9 +318,12 @@ public sealed partial class JsCompiler
             return false;
         }
 
-        if (TryResolveLocal(name, out _))
+        for (var i = _scopes.Count - 1; i >= 0; i--)
         {
-            return _withDepth > _capturedWithBase;
+            if (_scopes[i].ContainsKey(name))
+            {
+                return _withDepth > _capturedWithBase && i < _withScopeCount;
+            }
         }
 
         return true;
@@ -785,6 +793,21 @@ public sealed partial class JsCompiler
         // hoisting, so a hoisted function body resolves a captured name to the
         // parent's local cell instead of falling through to LoadGlobal/StoreGlobal.
         PreallocateCapturedVarBindings(p.Body);
+        // §19.2.1.3 EvalDeclarationInstantiation — strict eval code owns its
+        // variable environment, so every VarDeclaredName, including for-in /
+        // for-of `var` heads that have no declare site of their own, binds
+        // there before the body runs.
+        if (_directEvalLocalVars)
+        {
+            HoistVarDeclarations(p.Body);
+        }
+        // §10.2.1.2 — an arrow created at script or eval top level reads this
+        // code's `this`, not the thisArgument it is later called with.
+        if (CaptureAnalysis.ReferencesThisInNestedArrow(Array.Empty<Expression>(), p.Body))
+        {
+            _capturedNames.Add(LexicalThisName);
+            MaybeBindLexicalThis();
+        }
         // §16.1.7 GlobalDeclarationInstantiation step 18: every VarDeclaredName
         // gets a global property (value undefined) before the body runs, so a
         // read before the textual `var` sees undefined instead of throwing.
@@ -1253,7 +1276,7 @@ public sealed partial class JsCompiler
             sub._b.IsStrict = fd.Strict;
             // §14.11 / §10.2.1 — a function declared lexically inside a `with`
             // inherits the enclosing object Environment Records.
-            sub.ConfigureWithCapture(_withDepth, fd.Strict);
+            sub.ConfigureWithCapture(_withDepth);
             sub.RunCaptureAnalysisForFunction(fd.Params, fd.Body.Body);
             sub.EmitFunctionBody(fd);
             var chunk = sub._b.Build(fd.Name.Name);
@@ -2473,12 +2496,15 @@ public sealed partial class JsCompiler
 
         _tryDepth++;
         _withDepth++;
+        var prevWithScopeCount = _withScopeCount;
+        _withScopeCount = _scopes.Count;
         try
         {
             EmitStatement(ws.Body);
         }
         finally
         {
+            _withScopeCount = prevWithScopeCount;
             _withDepth--;
             _tryDepth--;
         }
@@ -4094,22 +4120,42 @@ public sealed partial class JsCompiler
     /// load/store fallback (so a name that does not live on any with-object
     /// behaves exactly as the non-with compound path).</summary>
     private void EmitWithCompoundAssignment(string name, AssignmentExpression a)
+        => EmitWithReferenceUpdate(name, () =>
+        {
+            EmitExpression(a.Value);                      // [oldVal, rhs]
+            _b.Emit(CompoundOpToBinaryOpcode(a.Op));      // [newVal]
+            _b.Emit(Opcode.Dup);                          // [newVal, newVal] (result + store copy)
+        });
+
+    /// <summary>Read-modify-write of <paramref name="name"/> through a once-resolved
+    /// <c>with</c> Reference (see <see cref="EmitWithCompoundAssignment"/>).
+    /// <paramref name="emitUpdate"/> turns <c>[oldVal]</c> into
+    /// <c>[result, newVal]</c>; the store consumes <c>newVal</c>. Without
+    /// <paramref name="read"/> the Reference is only resolved, and
+    /// <paramref name="emitUpdate"/> pushes <c>[result, newVal]</c> itself.</summary>
+    private void EmitWithReferenceUpdate(string name, Action emitUpdate, bool read = true)
     {
         var nameIdx = _b.AddConstant(name);
         var baseSlot = _b.ReserveLocal();
 
-        // WithCompoundLoad: hit → [oldVal] (base parked in baseSlot), jump past
-        // the static fallback load; miss → fall through to the static load.
-        _b.EmitU16(Opcode.WithCompoundLoad, nameIdx);
-        _b.EmitU16Raw(baseSlot);
-        var loadMissPos = _b.Position;
-        _b.EmitI32Raw(0);
-        EmitIdLoadStatic(name);                       // static fallback load
-        _b.PatchI32(loadMissPos, _b.Position - (loadMissPos + 4));
+        if (read)
+        {
+            // WithCompoundLoad: hit → [oldVal] (base parked in baseSlot), jump past
+            // the static fallback load; miss → fall through to the static load.
+            _b.EmitU16(Opcode.WithCompoundLoad, nameIdx);
+            _b.EmitU16Raw(baseSlot);
+            var loadMissPos = _b.Position;
+            _b.EmitI32Raw(0);
+            EmitIdLoadStatic(name);                   // static fallback load
+            _b.PatchI32(loadMissPos, _b.Position - (loadMissPos + 4));
+        }
+        else
+        {
+            _b.EmitU16(Opcode.WithResolve, nameIdx);
+            _b.EmitU16Raw(baseSlot);
+        }
 
-        EmitExpression(a.Value);                      // [oldVal, rhs]
-        _b.Emit(CompoundOpToBinaryOpcode(a.Op));      // [newVal]
-        _b.Emit(Opcode.Dup);                          // [newVal, newVal] (result + store copy)
+        emitUpdate();                                 // [result, newVal]
 
         // WithCompoundStore: hit → pop the top copy, Set on the parked base,
         // jump past the static fallback store (leaving the result copy); miss →
@@ -4118,9 +4164,9 @@ public sealed partial class JsCompiler
         _b.EmitU16Raw(baseSlot);
         var storeMissPos = _b.Position;
         _b.EmitI32Raw(0);
-        // The leading read already proved the binding exists (or fell back to a
-        // static read), so the static store needs no TDZ check.
-        EmitIdStoreStatic(name, needsTdzCheck: false); // static fallback store
+        // A leading read already proved the binding exists (or fell back to a
+        // static read), so only a plain store needs the TDZ check.
+        EmitIdStoreStatic(name, needsTdzCheck: !read); // static fallback store
         _b.PatchI32(storeMissPos, _b.Position - (storeMissPos + 4));
     }
 
@@ -4189,14 +4235,18 @@ public sealed partial class JsCompiler
     {
         // §15.2.5 — the function-expression self-name is an immutable
         // binding: strict writes throw TypeError, sloppy writes are silently
-        // dropped (the assigned value stays as the expression result on the
-        // stack; no store happens). Checked BEFORE branch selection so a
-        // nested closure's UPVALUE write to the name gets the same treatment.
+        // dropped (the store consumes its value without writing it). Checked
+        // BEFORE branch selection so a nested closure's UPVALUE write to the
+        // name gets the same treatment.
         if (IsFnSelfName(name))
         {
             if (_b.IsStrict)
             {
                 _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(name));
+            }
+            else
+            {
+                _b.Emit(Opcode.Pop);
             }
 
             return;
@@ -4403,31 +4453,34 @@ public sealed partial class JsCompiler
     {
         if (up.Argument is Identifier id)
         {
-            // §14.11 — inside a `with`, route the read and the write through the
-            // with-aware load/store so an enclosing object Environment Record
-            // is consulted first. Mirror the Dup ordering of the static arms:
-            // postfix returns the (numeric-coerced) old value, prefix the new.
-            if (ShouldRouteWith(id.Name))
+            // §13.4.2.1–§13.4.5.1 — oldValue = ToNumeric(GetValue(lhs)); the
+            // new value is Number::add / BigInt::add (Inc/Dec). Postfix yields
+            // oldValue, prefix the new value. The emitted step turns [old] into
+            // [result, newVal] so the store consumes newVal.
+            void EmitStep()
             {
-                EmitIdLoad(id.Name);                            // [old]
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(0.0));
-                _b.Emit(Opcode.Add);                            // [ToNumber(old)]
-                if (!up.Prefix)
-                {
-                    _b.Emit(Opcode.Dup);            // postfix: keep old
-                }
-
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));
-                _b.Emit(up.Op == JsTokenKind.PlusPlus ? Opcode.Add : Opcode.Sub);
                 if (up.Prefix)
                 {
-                    _b.Emit(Opcode.Dup);             // prefix: keep new
+                    _b.Emit(up.Op == JsTokenKind.PlusPlus ? Opcode.Inc : Opcode.Dec);
+                    _b.Emit(Opcode.Dup);
                 }
+                else
+                {
+                    _b.Emit(Opcode.ToNumeric);
+                    _b.Emit(Opcode.Dup);
+                    _b.Emit(up.Op == JsTokenKind.PlusPlus ? Opcode.Inc : Opcode.Dec);
+                }
+            }
 
-                EmitIdStore(id.Name, needsTdzCheck: false);
+            // §13.15.2 / §9.1.1.2.5 — inside a `with`, resolve the Reference
+            // once so the write lands on the object the read used, even when a
+            // getter deletes the binding.
+            if (ShouldRouteWith(id.Name))
+            {
+                EmitWithReferenceUpdate(id.Name, EmitStep);
                 return;
             }
-            // §13.4.2.1 — ++/-- on a const binding is a runtime TypeError
+            // §13.4.1 — ++/-- on a const binding is a runtime TypeError
             // (after the old value is read and coerced, per evaluation order,
             // but compile-time emission of the throw matches the observable
             // behavior for a resolvable const local).
@@ -4435,93 +4488,16 @@ public sealed partial class JsCompiler
             {
                 // Evaluate the read (for its TDZ check), coerce, then throw.
                 EmitIdLoad(id.Name);
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(0.0));
-                _b.Emit(Opcode.Add);
+                _b.Emit(Opcode.ToNumeric);
                 _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(id.Name));
                 return;
             }
 
-            // Try local first, then upvalue, then global.
-            if (TryResolveLocal(id.Name, out var slot))
-            {
-                // TDZ — the load checks the sentinel (throws if read before
-                // init); the subsequent store can be unchecked since a
-                // successful load proves the binding is initialized.
-                var lexical = IsLexicalLocal(id.Name);
-                if (lexical)
-                {
-                    _b.EmitSlot(IsSlotCaptured(slot)
-                    ? Opcode.LoadCellLocalChecked : Opcode.LoadLocalChecked, slot);
-                }
-                else
-                {
-                    EmitLoadLocalSlot(slot);
-                }
-
-                if (!up.Prefix)
-                {
-                    _b.Emit(Opcode.Dup);
-                }
-
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));
-                _b.Emit(up.Op == JsTokenKind.PlusPlus ? Opcode.Add : Opcode.Sub);
-                if (up.Prefix)
-                {
-                    _b.Emit(Opcode.Dup);
-                }
-
-                EmitStoreLocalSlot(slot);
-                return;
-            }
-            if (TryResolveUpvalue(id.Name, out var upIdx))
-            {
-                _b.EmitUpvalue(IsLexicalUpvalue(upIdx)
-                    ? Opcode.LoadUpvalueChecked : Opcode.LoadUpvalue, upIdx);
-                if (!up.Prefix)
-                {
-                    _b.Emit(Opcode.Dup);
-                }
-
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));
-                _b.Emit(up.Op == JsTokenKind.PlusPlus ? Opcode.Add : Opcode.Sub);
-                if (up.Prefix)
-                {
-                    _b.Emit(Opcode.Dup);
-                }
-                // §16.2.1.6.2 — `import++`/`--` writes to an immutable binding.
-                if (IsImmutableUpvalue(upIdx))
-                {
-                    _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(id.Name));
-                }
-                else
-                {
-                    _b.EmitUpvalue(Opcode.StoreUpvalue, upIdx);
-                }
-
-                return;
-            }
-            // gap:script-top-var-not-global — `x++` where `x` is a global
-            // (e.g. a script-top `var`) does Load, ±1, Store through the
-            // global object. The `Dup` ordering mirrors the local/upvalue
-            // arms above so postfix returns the pre-update value and prefix
-            // returns the post-update value.
-            var nameIdx = _b.AddConstant(id.Name);
-            // §13.4.4.1 — the initial read is GetValue, so an unresolvable free
-            // identifier throws a ReferenceError (checked global load).
-            _b.EmitU16(Opcode.LoadGlobalChecked, nameIdx);
-            if (!up.Prefix)
-            {
-                _b.Emit(Opcode.Dup);
-            }
-
-            _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));
-            _b.Emit(up.Op == JsTokenKind.PlusPlus ? Opcode.Add : Opcode.Sub);
-            if (up.Prefix)
-            {
-                _b.Emit(Opcode.Dup);
-            }
-
-            _b.EmitU16(Opcode.StoreGlobal, nameIdx);
+            // The load checks TDZ (and throws ReferenceError for an
+            // unresolvable name), so the store needs no TDZ check.
+            EmitIdLoad(id);
+            EmitStep();
+            EmitIdStore(id.Name, needsTdzCheck: false);
             return;
         }
         if (up.Argument is SuperPropertyExpression sup)
@@ -4529,17 +4505,14 @@ public sealed partial class JsCompiler
             // §13.4 — update of a super property (wp:M3-15). The read resolves
             // through the home object's prototype (LoadSuperProperty /
             // LoadSuperComputed); the write targets the receiver `this`
-            // (StoreSuper*), which re-pushes the stored value, so the postfix
-            // form recovers oldNum by reversing the ±1 step — the same
-            // no-temp-local trick as the member arms below.
+            // (StoreSuper*), which re-pushes the stored value.
             var isInc = up.Op == JsTokenKind.PlusPlus;
+            int? oldSlot;
             if (!sup.Computed)
             {
                 var supNameIdx = _b.AddConstant(((Identifier)sup.Property).Name);
                 _b.EmitU16(Opcode.LoadSuperProperty, supNameIdx);   // [oldVal]
-                _b.Emit(Opcode.UnaryPlus);                          // [oldNum]
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));  // [oldNum, 1]
-                _b.Emit(isInc ? Opcode.Add : Opcode.Sub);           // [newVal]
+                oldSlot = EmitUpdateStep(isInc, up.Prefix);         // [newVal]
                 _b.EmitU16(Opcode.StoreSuperProperty, supNameIdx);  // [newVal]
             }
             else
@@ -4549,19 +4522,11 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.ToPropertyKey);
                 _b.Emit(Opcode.Dup2);                               // [base, key, base, key]
                 _b.Emit(Opcode.LoadSuperComputed);                  // [base, key, oldVal]
-                _b.Emit(Opcode.UnaryPlus);                          // [base, key, oldNum]
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));  // [base, key, oldNum, 1]
-                _b.Emit(isInc ? Opcode.Add : Opcode.Sub);           // [base, key, newVal]
+                oldSlot = EmitUpdateStep(isInc, up.Prefix);         // [base, key, newVal]
                 _b.Emit(Opcode.StoreSuperComputed);                 // [newVal]
             }
 
-            if (!up.Prefix)
-            {
-                // Postfix: result = oldNum = newVal ∓ 1 (reverse the ±1 step).
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));  // [newVal, 1]
-                _b.Emit(isInc ? Opcode.Sub : Opcode.Add);           // [oldNum]
-            }
-
+            EmitUpdateResult(oldSlot);
             return;
         }
         if (up.Argument is MemberExpression me)
@@ -4569,9 +4534,9 @@ public sealed partial class JsCompiler
             // §13.4 Update Expressions — member-expression target.
             //
             // The receiver (and computed key) must be evaluated EXACTLY ONCE.
-            // StoreProperty / StoreComputed already re-push the stored value
-            // (same contract as compound assignment in EmitAssignment), so we
-            // can recover oldNum from newVal without any temporary locals.
+            // StoreProperty / StoreComputed re-push the stored value (same
+            // contract as compound assignment in EmitAssignment); a postfix
+            // form swaps it for the old value kept by EmitUpdateStep.
             var isIncrement = up.Op == JsTokenKind.PlusPlus;
 
             // §13.4 — a private member target (obj.#x++ / ++obj.#x / …) reads and
@@ -4582,98 +4547,44 @@ public sealed partial class JsCompiler
             if (!me.Computed && me.Property is PrivateNameExpression pne)
             {
                 // PrivateSet pops [obj, newVal] and RE-PUSHES newVal (same contract
-                // as StoreProperty), so the postfix arm recovers oldNum = newVal ∓ 1
-                // without any temporary locals.
-                //
-                // Prefix  (++obj.#x):
-                //   EmitObj, Dup, PrivateGet(#x), UnaryPlus,
-                //   LoadConst(1), Add/Sub, PrivateSet(#x)             → [newVal]
-                //
-                // Postfix (obj.#x++):
-                //   …same…, PrivateSet(#x), LoadConst(1), Sub/Add     → [oldNum]
+                // as StoreProperty).
                 var mangled = ResolvePrivateName(pne.Name, pne.Start);
                 var pneIdx = _b.AddConstant(mangled);
                 EmitExpression(me.Object);                              // [obj]
                 _b.Emit(Opcode.Dup);                                    // [obj, obj]
                 _b.EmitU16(Opcode.PrivateGet, pneIdx);                  // [obj, oldVal]
-                _b.Emit(Opcode.UnaryPlus);                              // [obj, oldNum]   ToNumber
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));      // [obj, oldNum, 1]
-                _b.Emit(isIncrement ? Opcode.Add : Opcode.Sub);         // [obj, newVal]
+                var oldSlot = EmitUpdateStep(isIncrement, up.Prefix);
                 _b.EmitU16(Opcode.PrivateSet, pneIdx);                  // [newVal]
-                if (!up.Prefix)
-                {
-                    // Postfix: result = oldNum = newVal ∓ 1 (reverse the ±1 step).
-                    _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));  // [newVal, 1]
-                    _b.Emit(isIncrement ? Opcode.Sub : Opcode.Add);     // [oldNum]
-                }
+                EmitUpdateResult(oldSlot);
                 return;
             }
 
             if (!me.Computed)
             {
                 // Non-computed: obj.name++ / obj.name-- / ++obj.name / --obj.name
-                //
-                // §13.4 mandates ToNumeric(GetValue(lhs)) before the ±1 step; we
-                // use UnaryPlus (≡ ToNumber) so strings/booleans are coerced
-                // correctly ("5" → 5, true → 1, etc.) before Add/Sub.
-                //
-                // StoreProperty pops [obj, newVal] and RE-PUSHES newVal, which
-                // lets the postfix arm recover oldNum = newVal ∓ 1 without any
-                // temporary locals.
-                //
-                // Prefix byte sequence  (++obj.name):
-                //   EmitObj, Dup, LoadProperty(name), UnaryPlus,
-                //   LoadConst(1), Add/Sub, StoreProperty(name)       → [newVal]
-                //
-                // Postfix byte sequence (obj.name++):
-                //   EmitObj, Dup, LoadProperty(name), UnaryPlus,
-                //   LoadConst(1), Add/Sub, StoreProperty(name),
-                //   LoadConst(1), Sub/Add                             → [oldNum]
                 var nameIdx = _b.AddConstant(((Identifier)me.Property).Name);
                 EmitExpression(me.Object);                              // [obj]
                 _b.Emit(Opcode.Dup);                                    // [obj, obj]
                 _b.EmitProperty(Opcode.LoadProperty, nameIdx);               // [obj, oldVal]
-                _b.Emit(Opcode.UnaryPlus);                              // [obj, oldNum]   ToNumber
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));      // [obj, oldNum, 1]
-                _b.Emit(isIncrement ? Opcode.Add : Opcode.Sub);         // [obj, newVal]
+                var oldSlot = EmitUpdateStep(isIncrement, up.Prefix);
                 _b.EmitProperty(Opcode.StoreProperty, nameIdx);              // [newVal]
-                if (!up.Prefix)
-                {
-                    // Postfix: result = oldNum = newVal ∓ 1 (reverse the ±1 step).
-                    _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));  // [newVal, 1]
-                    _b.Emit(isIncrement ? Opcode.Sub : Opcode.Add);     // [oldNum]
-                }
+                EmitUpdateResult(oldSlot);
                 return;
             }
             else
             {
                 // Computed: obj[key]++ / obj[key]-- / ++obj[key] / --obj[key]
                 //
-                // Both obj and key are evaluated exactly once via Dup2.
-                // UnaryPlus coerces oldVal to number before the ±1 step.
-                //
-                // Prefix byte sequence  (++obj[key]):
-                //   EmitObj, EmitKey, Dup2, LoadComputed, UnaryPlus,
-                //   LoadConst(1), Add/Sub, StoreComputed              → [newVal]
-                //
-                // Postfix byte sequence (obj[key]++):
-                //   EmitObj, EmitKey, Dup2, LoadComputed, UnaryPlus,
-                //   LoadConst(1), Add/Sub, StoreComputed,
-                //   LoadConst(1), Sub/Add                             → [oldNum]
+                // obj and key are evaluated once. §13.3.3 — the key is
+                // coerced once (ResolveComputedKey), not again by the store.
                 EmitExpression(me.Object);                              // [obj]
-                EmitExpression(me.Property);                            // [obj, key]
+                EmitExpression(me.Property);                            // [obj, rawKey]
+                _b.Emit(Opcode.ResolveComputedKey);                     // [obj, key]
                 _b.Emit(Opcode.Dup2);                                   // [obj, key, obj, key]
                 _b.Emit(Opcode.LoadComputed);                           // [obj, key, oldVal]
-                _b.Emit(Opcode.UnaryPlus);                              // [obj, key, oldNum]  ToNumber
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));      // [obj, key, oldNum, 1]
-                _b.Emit(isIncrement ? Opcode.Add : Opcode.Sub);         // [obj, key, newVal]
+                var oldSlot = EmitUpdateStep(isIncrement, up.Prefix);
                 _b.Emit(Opcode.StoreComputed);                          // [newVal]
-                if (!up.Prefix)
-                {
-                    // Postfix: result = oldNum = newVal ∓ 1.
-                    _b.EmitU16(Opcode.LoadConst, _b.AddConstant(1.0));  // [newVal, 1]
-                    _b.Emit(isIncrement ? Opcode.Sub : Opcode.Add);     // [oldNum]
-                }
+                EmitUpdateResult(oldSlot);
                 return;
             }
         }
@@ -4683,6 +4594,36 @@ public sealed partial class JsCompiler
         // host failure.
         throw new Parse.JsParseException(
             "invalid increment/decrement operand: not a valid assignment target", up.Start);
+    }
+
+    /// <summary>§13.4.2.1–§13.4.5.1 — turn <c>[oldVal]</c> into <c>[newVal]</c>
+    /// for a member/super target whose store re-pushes the stored value. A
+    /// postfix form keeps ToNumeric(oldVal) in the returned temporary slot for
+    /// <see cref="EmitUpdateResult"/>.</summary>
+    private int? EmitUpdateStep(bool isIncrement, bool prefix)
+    {
+        int? oldSlot = null;
+        if (!prefix)
+        {
+            oldSlot = _b.ReserveLocal();
+            _b.Emit(Opcode.ToNumeric);
+            _b.Emit(Opcode.Dup);
+            _b.EmitSlot(Opcode.StoreLocal, oldSlot.Value);
+        }
+
+        _b.Emit(isIncrement ? Opcode.Inc : Opcode.Dec);
+        return oldSlot;
+    }
+
+    /// <summary>After the store of a member/super update: replace the re-pushed
+    /// new value with the postfix old value.</summary>
+    private void EmitUpdateResult(int? oldSlot)
+    {
+        if (oldSlot is int slot)
+        {
+            _b.Emit(Opcode.Pop);
+            _b.EmitSlot(Opcode.LoadLocal, slot);
+        }
     }
 
     /// <summary>gap:delete — lower <c>delete expr</c> per §13.5.1. For
@@ -4727,32 +4668,48 @@ public sealed partial class JsCompiler
         {
             // §14.11 — inside a `with`, `delete name` deletes the property from
             // the enclosing object Environment Record when present; otherwise
-            // the sloppy-mode identifier delete is a no-op that returns true.
+            // it deletes the binding the name resolves to outside the with.
             if (ShouldRouteWith(delId.Name))
             {
                 EmitWithGuarded(Opcode.WithDeleteOrMiss, delId.Name,
-                    () => _b.Emit(Opcode.LoadTrue));
+                    () => EmitIdDeleteStatic(delId.Name));
                 return;
             }
-            // wp:M3-73 — in a non-strict direct eval (whose caller is a function),
-            // `delete name` for a free identifier may target a binding the eval
-            // introduced into the caller's var-environment. Those bindings are
-            // configurable, so the delete actually removes it from the
-            // eval-introduced var store (a later read then throws ReferenceError);
-            // a name not in the store is the ordinary sloppy no-op (true).
-            if (_evalInjectVars
-                && !TryResolveLocal(delId.Name, out _)
-                && !TryResolveUpvalue(delId.Name, out _))
-            {
-                _b.EmitU16(Opcode.DeleteEvalVar, _b.AddConstant(delId.Name));
-                return;
-            }
-            _b.Emit(Opcode.LoadTrue);
+
+            EmitIdDeleteStatic(delId.Name);
             return;
         }
         EmitExpression(u.Argument);
         _b.Emit(Opcode.Pop);
         _b.Emit(Opcode.LoadTrue);
+    }
+
+    private void EmitIdDeleteStatic(string name)
+    {
+        // wp:M3-73 — in a non-strict direct eval (whose caller is a function),
+        // `delete name` for a free identifier may target a binding the eval
+        // introduced into the caller's var-environment. Those bindings are
+        // configurable, so the delete actually removes it from the
+        // eval-introduced var store (a later read then throws ReferenceError);
+        // a name not in the store is the ordinary sloppy no-op (true).
+        if (_evalInjectVars
+            && !TryResolveLocal(name, out _)
+            && !TryResolveUpvalue(name, out _))
+        {
+            _b.EmitU16(Opcode.DeleteEvalVar, _b.AddConstant(name));
+            return;
+        }
+        // §9.1.1.1.7 — a function's parameters, vars and lexicals live in
+        // declarative records whose bindings cannot be deleted.
+        if (TryResolveLocal(name, out _) || TryResolveUpvalue(name, out _)
+            || (_callerScopeNames is { } cs && cs.Contains(name)))
+        {
+            _b.Emit(Opcode.LoadFalse);
+            return;
+        }
+        // §9.1.1.4.7 — a free identifier deletes through the global
+        // Environment Record.
+        _b.EmitU16(Opcode.DeleteGlobal, _b.AddConstant(name));
     }
 
     private void EmitAssignment(AssignmentExpression a)
@@ -4798,6 +4755,18 @@ public sealed partial class JsCompiler
             if (a.Op != JsTokenKind.Eq && ShouldRouteWith(id.Name))
             {
                 EmitWithCompoundAssignment(id.Name, a);
+                return;
+            }
+            // §13.15.2 step 1.a — a plain `=` also resolves its Reference before
+            // the RHS runs, so an RHS that adds or deletes the with binding does
+            // not move the write.
+            if (ShouldRouteWith(id.Name))
+            {
+                EmitWithReferenceUpdate(id.Name, () =>
+                {
+                    EmitNamedEvaluation(a.Value, id.Name);
+                    _b.Emit(Opcode.Dup);
+                }, read: false);
                 return;
             }
             if (a.Op != JsTokenKind.Eq)
@@ -5732,9 +5701,7 @@ public sealed partial class JsCompiler
         // §14.11 / §10.2.1 — a function created lexically inside a `with` carries
         // the enclosing object Environment Records on its scope chain, so its
         // body resolves free identifiers with the with-objects consulted first.
-        // (A strict body, e.g. one with its own "use strict", severs this since
-        // `with` is sloppy-only; ConfigureWithCapture handles that.)
-        sub.ConfigureWithCapture(_withDepth, fe.Strict);
+        sub.ConfigureWithCapture(_withDepth);
         sub.RunCaptureAnalysisForFunction(fe.Params, fe.Body.Body);
         // wp:M3-81 — only a NON-arrow function's parameter default region is an
         // initializer context for the eval ContainsArguments rule; an arrow's own
@@ -6568,6 +6535,18 @@ public sealed partial class JsCompiler
         Parse.NestingGuard.Ensure(pattern);
         switch (pattern)
         {
+            case Identifier id when _withResolvedLeaves.Remove(id, out var baseSlot):
+                {
+                    // Store through the with object resolved before the read;
+                    // on a miss, fall through to the static store.
+                    _b.EmitU16(Opcode.WithCompoundStore, _b.AddConstant(id.Name));
+                    _b.EmitU16Raw(baseSlot);
+                    var missPos = _b.Position;
+                    _b.EmitI32Raw(0);
+                    StoreBindingIdentifierStatic(id.Name);
+                    _b.PatchI32(missPos, _b.Position - (missPos + 4));
+                    return;
+                }
             case Identifier id:
                 StoreBindingIdentifier(id.Name);
                 return;
@@ -6629,7 +6608,49 @@ public sealed partial class JsCompiler
         EmitPatternFromLocal(target, valueSlot, isDeclaration);
     }
 
+    /// <summary>Identifier leaves of object patterns whose with-scope Reference
+    /// was resolved before the property read, mapped to the local holding the
+    /// resolved with object (see <see cref="ResolveWithLeafBeforeGet"/>).</summary>
+    private readonly Dictionary<Identifier, int> _withResolvedLeaves = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>§8.6.3 KeyedBindingInitialization / §13.15.5.3 — an identifier
+    /// target's Reference resolves before GetV and the initializer. Inside a
+    /// <c>with</c>, record the with object now; the leaf store in
+    /// <see cref="EmitPatternFromStack"/> writes through it.</summary>
+    private void ResolveWithLeafBeforeGet(Expression target)
+    {
+        var leaf = target switch
+        {
+            Identifier id => id,
+            AssignmentExpression { Op: JsTokenKind.Eq, Target: Identifier id } => id,
+            AssignmentPattern { Target: Identifier id } => id,
+            _ => null,
+        };
+        if (leaf is null || _inLexicalDeclInit || !ShouldRouteWith(leaf.Name))
+        {
+            return;
+        }
+
+        var baseSlot = _b.ReserveLocal();
+        _b.EmitU16(Opcode.WithResolve, _b.AddConstant(leaf.Name));
+        _b.EmitU16Raw(baseSlot);
+        _withResolvedLeaves[leaf] = baseSlot;
+    }
+
     private void StoreBindingIdentifier(string name)
+    {
+        // §9.1.1.2.5 — a var or assignment pattern leaf inside a `with` writes
+        // the with object when it has the binding, as `x = v` does.
+        if (!_inLexicalDeclInit && ShouldRouteWith(name))
+        {
+            EmitWithGuarded(Opcode.WithStoreOrMiss, name, () => StoreBindingIdentifierStatic(name));
+            return;
+        }
+
+        StoreBindingIdentifierStatic(name);
+    }
+
+    private void StoreBindingIdentifierStatic(string name)
     {
         // Captured-local writes route through the cell.
         if (TryResolveLocal(name, out var slot))
@@ -7044,6 +7065,9 @@ public sealed partial class JsCompiler
             exclusions.Add(new RestExclusion(RestExclusionKind.Constant, name, -1));
         }
 
+        // §9.1.1.2 — an identifier target inside a `with` resolves its
+        // Reference here too, before the source Get.
+        ResolveWithLeafBeforeGet(target);
         MemberReference? targetRef = !isDeclaration && target is MemberExpression me
             ? EmitMemberReference(me)
             : null;

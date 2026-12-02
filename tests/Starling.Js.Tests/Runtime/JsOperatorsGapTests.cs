@@ -247,6 +247,47 @@ public class JsOperatorsGapTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-global-environment-records-deletebinding-n", "9.1.1.4.7 DeleteBinding")]
+    public void Delete_identifier_follows_global_DeleteBinding()
+        // Script code: var and function bindings are non-configurable global
+        // properties, a lexical binding cannot be deleted, an implicit global
+        // can, and NaN is non-configurable.
+        => EvalScript("""
+            var v = 1;
+            function f() {}
+            let l = 2;
+            implicitG = 3;
+            var r = [delete v, delete f, delete l, delete NaN, delete implicitG, delete neverDeclared];
+            r.join() + ':' + typeof v + typeof f + typeof l + typeof implicitG;
+            """).AsString.Should().Be("false,false,false,false,true,true:numberfunctionnumberundefined");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-declarative-environment-records-deletebinding-n", "9.1.1.1.7 DeleteBinding")]
+    public void Delete_identifier_of_function_binding_returns_false()
+        // Parameters, vars, `arguments` and closed-over bindings live in
+        // declarative records and cannot be deleted.
+        => Eval("""
+            function outer(a) {
+                var b = 2;
+                var inner = function () { return delete b; };
+                return [delete a, delete b, delete arguments, inner(), a, b, typeof arguments].join();
+            }
+            outer(1);
+            """).AsString.Should().Be("false,false,false,false,1,2,object");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-delete-operator-runtime-semantics-evaluation", "13.5.1.2 Runtime Semantics: Evaluation")]
+    public void Delete_identifier_missing_from_with_object_uses_outer_binding()
+        // Test262 11.4.1-4.a-5 shape: the name is not on the with object, so the
+        // delete reaches the undeletable var binding.
+        => EvalScript("""
+            var o = { x: 1 };
+            var d;
+            with (o) { d = delete o; }
+            d + ':' + typeof o;
+            """).AsString.Should().Be("false:object");
+
+    [TestMethod]
     public void Delete_computed_property()
     {
         Eval("var o = {a: 1, b: 2}; var k = 'a'; delete o[k]; 'a' in o").AsBool.Should().BeFalse();
@@ -570,6 +611,13 @@ public class JsOperatorsGapTests
     {
         var program = new JsParser(src).ParseProgram();
         var chunk = JsCompiler.CompileForEval(program);
+        return new JsVm(new JsRuntime()).Run(chunk);
+    }
+
+    private static JsValue EvalScript(string src)
+    {
+        var program = new JsParser(src).ParseProgram();
+        var chunk = JsCompiler.CompileForScriptEval(program);
         return new JsVm(new JsRuntime()).Run(chunk);
     }
 }

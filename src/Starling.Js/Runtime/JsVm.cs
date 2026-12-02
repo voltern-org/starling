@@ -1294,6 +1294,9 @@ public sealed class JsVm
                     case Opcode.Pow:
                     case Opcode.Neg:
                     case Opcode.UnaryPlus:
+                    case Opcode.ToNumeric:
+                    case Opcode.Inc:
+                    case Opcode.Dec:
                     case Opcode.BitOr:
                     case Opcode.BitAnd:
                     case Opcode.BitXor:
@@ -2731,6 +2734,28 @@ public sealed class JsVm
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(true));
                     break;
                 }
+            case Opcode.DeleteGlobal:
+                {
+                    var name = (string)constants[ReadU16(code, ref ip)]!;
+                    bool deleted;
+                    if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out _))
+                    {
+                        frame.FrameVarStore.Delete(name);
+                        deleted = true;
+                    }
+                    else if (_runtime.Realm.GlobalLexicals.ContainsKey(name))
+                    {
+                        deleted = false;
+                    }
+                    else
+                    {
+                        var globalObj = _runtime.Realm.GlobalObject;
+                        deleted = !globalObj.HasOwn(name) || globalObj.Delete(name);
+                    }
+
+                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(deleted));
+                    break;
+                }
             // wp:M3-26 — object-literal accessor (getter/setter) shorthand.
             // Reuse the class-member accessor installer so paired get/set on
             // the same key share one descriptor. Object-literal accessors are
@@ -3509,6 +3534,7 @@ public sealed class JsVm
                     var obj = FindWithBinding(frame.WithStack, name);
                     if (obj is not null)
                     {
+                        ThrowIfStrictWithBindingGone(frame, obj, name);
                         _lastLoadName = name;
                         Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, obj, name, JsValue.Object(obj)));
                         ip += miss;
@@ -3523,6 +3549,7 @@ public sealed class JsVm
                     var obj = FindWithBinding(frame.WithStack, name);
                     if (obj is not null)
                     {
+                        ThrowIfStrictWithBindingGone(frame, obj, name);
                         // §9.1.1.2 WithBaseObject: the call's `this` is the
                         // binding object — push [withObj, fn] for CallMethod.
                         _lastLoadName = name;
@@ -3583,6 +3610,7 @@ public sealed class JsVm
                     var obj = FindWithBinding(frame.WithStack, name);
                     if (obj is not null)
                     {
+                        ThrowIfStrictWithBindingGone(frame, obj, name);
                         locals[baseSlot] = JsValue.Object(obj);
                         _lastLoadName = name;
                         Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, obj, name, JsValue.Object(obj)));
@@ -3594,6 +3622,14 @@ public sealed class JsVm
                         // statically-compiled fallback load.
                         locals[baseSlot] = JsValue.Undefined;
                     }
+                    break;
+                }
+            case Opcode.WithResolve:
+                {
+                    var name = (string)constants[ReadU16(code, ref ip)]!;
+                    var baseSlot = ReadU16(code, ref ip);
+                    var obj = FindWithBinding(frame.WithStack, name);
+                    locals[baseSlot] = obj is null ? JsValue.Undefined : JsValue.Object(obj);
                     break;
                 }
             case Opcode.WithCompoundStore:
@@ -4194,6 +4230,21 @@ public sealed class JsVm
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(JsValue.ToNumber(v)));
                     break;
                 }
+            case Opcode.ToNumeric:
+                {
+                    Push(frame, ref stack, ref sp, ref maxSp, ToNumericOperand(Pop(stack, ref sp)));
+                    break;
+                }
+            case Opcode.Inc:
+            case Opcode.Dec:
+                {
+                    var v = ToNumericOperand(Pop(stack, ref sp));
+                    var step = op == Opcode.Inc ? 1 : -1;
+                    Push(frame, ref stack, ref sp, ref maxSp, v.IsBigInt
+                        ? JsValue.BigInt(v.AsBigInt + step)
+                        : JsValue.Number(JsValue.ToNumber(v) + step));
+                    break;
+                }
             // ----- Bitwise (Number → Int32, or BigInt-only) -----
             case Opcode.BitOr:
                 {
@@ -4645,7 +4696,9 @@ public sealed class JsVm
         out CallFrame pushed)
     {
         pushed = null!;
-        if (!IsTrampolinable(ctor, out var fn))
+        // An arrow or a method has no [[Construct]]; the barrier path's
+        // Construct throws the TypeError.
+        if (!IsTrampolinable(ctor, out var fn) || fn.Body.IsArrow || fn.IsMethodDefinition)
         {
             return false;
         }
@@ -4777,6 +4830,17 @@ public sealed class JsVm
             }
         }
         return true;
+    }
+
+    /// <summary>§9.1.1.2.6 GetBindingValue steps 2–3 — in strict code, a binding
+    /// that vanished after HasBinding (for example, deleted by an
+    /// <c>@@unscopables</c> getter) is a ReferenceError.</summary>
+    private void ThrowIfStrictWithBindingGone(CallFrame frame, JsObject obj, string name)
+    {
+        if (frame.FrameStrict && !AbstractOperations.HasProperty(obj, name))
+        {
+            throw new JsThrow(_runtime.Realm.NewReferenceError(name + " is not defined"));
+        }
     }
 
     /// <summary>Find the innermost with-object that provides a binding for

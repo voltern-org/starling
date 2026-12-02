@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -53,6 +54,107 @@ public class CompoundAssignmentTests
             with (scope) { x += 10; }
             scope.x + ',' + x;
             """).AsString.Should().Be("15,100");
+
+    // ----- Plain `=` through `with`: the Reference resolves before the RHS -----
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-assignment-operators-runtime-semantics-evaluation", "13.15.2 Runtime Semantics: Evaluation")]
+    public void With_assignment_resolves_reference_before_rhs()
+        // S11.13.1_A5_T1..T3 and A6_T3 shapes: the RHS deletes the binding from
+        // the with object, or adds one to it; the write uses the Reference
+        // resolved before the RHS ran.
+        => Eval("""
+            var x = 0;
+            var a = { x: 1 };
+            with (a) { x = (delete a.x, 2); }
+            var outer = { x: 0 }, inner = { x: 1 };
+            with (outer) { with (inner) { x = (delete inner.x, 3); } }
+            var b = {};
+            with (b) { x = (b.x = 4, 5); }
+            [a.x, inner.x, outer.x, b.x, x].join();
+            """).AsString.Should().Be("2,3,0,4,5");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-object-environment-records-setmutablebinding-n-v-s", "9.1.1.2.5 SetMutableBinding")]
+    public void Strict_assignment_to_binding_deleted_by_rhs_throws()
+        => Eval("""
+            var scope = { x: 1 };
+            var r;
+            with (scope) {
+                r = (function () {
+                    "use strict";
+                    try { x = (delete scope.x, 2); return 'no throw'; } catch (e) { return e.constructor.name; }
+                })();
+            }
+            r + ':' + ('x' in scope);
+            """).AsString.Should().Be("ReferenceError:false");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-runtime-semantics-iteratorbindinginitialization", "8.6.3 Runtime Semantics: IteratorBindingInitialization")]
+    public void With_var_destructuring_leaf_writes_with_object()
+        // A var binding initializer resolves its name through the with object,
+        // as a plain `var x = 5` does.
+        => Eval("""
+            var x = 0, y = 0;
+            var o = { x: 1, y: 1 };
+            with (o) { var [x] = [5]; var { y } = { y: 6 }; }
+            [o.x, o.y, x, y].join();
+            """).AsString.Should().Be("5,6,0,0");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-with-statement-runtime-semantics-evaluation", "14.11.2 Runtime Semantics: Evaluation")]
+    public void With_object_does_not_shadow_lexicals_declared_in_its_body()
+        // The body's own block scope is inside the object Environment Record.
+        => Eval("""
+            var o = { k: 9, j: 9 };
+            var r = [];
+            with (o) {
+                for (let k of [1, 2]) { r.push(k); }
+                let j = 5; j = 6; r.push(j);
+            }
+            r.join() + ':' + o.k + o.j;
+            """).AsString.Should().Be("1,2,6:99");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-object-environment-records-getbindingvalue-n-s", "9.1.1.2.6 GetBindingValue")]
+    public void Strict_read_of_with_binding_deleted_during_lookup_throws()
+        // Test262 get-mutable-binding-binding-deleted-in-get-unscopables-strict-mode
+        // shape: HasBinding finds the property, then the @@unscopables getter
+        // deletes it; a strict read must throw ReferenceError.
+        => Eval("""
+            var calls = 0;
+            var env = { binding: 0, get [Symbol.unscopables]() { calls++; delete env.binding; return null; } };
+            var r;
+            with (env) {
+                r = (function () {
+                    "use strict";
+                    try { binding; return 'no throw'; } catch (e) { return e.constructor.name; }
+                })();
+            }
+            r + ':' + calls;
+            """).AsString.Should().Be("ReferenceError:1");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-runtime-semantics-keyedbindinginitialization", "8.6.3 Runtime Semantics: KeyedBindingInitialization")]
+    public void With_object_pattern_resolves_leaf_before_property_get()
+        // Test262 keyed-destructuring-property-reference-target-evaluation-order-
+        // with-bindings shape: ResolveBinding(target) runs after the key is
+        // coerced and before GetV and the initializer.
+        => Eval("""
+            var log = [];
+            var sourceKey = { toString: function () { log.push('sourceKey'); return 'p'; } };
+            var source = { get p() { log.push('get source'); return undefined; } };
+            var env = new Proxy({}, { has: function (t, pk) { log.push('binding::' + String(pk)); return false; } });
+            var shortSource = { get shortT() { log.push('get shortT'); return 1; } };
+            var defaultValue = 0, varTarget, shortT;
+            with (env) {
+                var { [sourceKey]: varTarget = defaultValue } = source;
+                ({ shortT } = shortSource);
+            }
+            log.join() + ':' + varTarget + shortT;
+            """).AsString.Should().Be(
+                "binding::source,binding::sourceKey,sourceKey,binding::varTarget,get source,binding::defaultValue," +
+                "binding::shortSource,binding::shortT,get shortT:01");
 
     [TestMethod]
     public void With_compound_plain_property_writes_through_with_object()

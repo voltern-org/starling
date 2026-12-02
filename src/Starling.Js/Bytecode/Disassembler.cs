@@ -65,6 +65,7 @@ public static class Disassembler
                 case Opcode.DeclareEvalVar:
                 case Opcode.StoreEvalVar:
                 case Opcode.DeleteEvalVar:
+                case Opcode.DeleteGlobal:
                     {
                         var idx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
                         i += 2;
@@ -254,6 +255,16 @@ public static class Disassembler
                           .Append(' ').Append(miss);
                         sb.Append("  ; ").Append(FormatConstant(chunk.Constants[nameIdx]))
                           .Append(" miss→").Append((i + miss).ToString("D4"));
+                        break;
+                    }
+                case Opcode.WithResolve:
+                    {
+                        var nameIdx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
+                        i += 2;
+                        var baseSlot = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
+                        i += 2;
+                        sb.Append(op).Append(' ').Append(nameIdx).Append(" base=").Append(baseSlot);
+                        sb.Append("  ; ").Append(FormatConstant(chunk.Constants[nameIdx]));
                         break;
                     }
                 case Opcode.YieldDelegate:

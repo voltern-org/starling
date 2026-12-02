@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 [TestClass]
@@ -121,6 +122,34 @@ public class JsNewThisTests
             c.dynamic;
         ").AsNumber.Should().Be(99);
     }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-arrow-function-definitions-runtime-semantics-evaluation", "15.3.4 Runtime Semantics: InstantiateArrowFunctionExpression")]
+    public void New_on_arrow_function_throws_TypeError()
+        // Arrow evaluation never calls MakeConstructor, so an arrow has no
+        // [[Construct]]: `new` and a Reflect.construct newTarget reject it.
+        => Eval("""
+            var r = [];
+            try { new (() => {}); r.push('no throw'); } catch (e) { r.push(e.constructor.name); }
+            try { var A = async () => {}; new A(); r.push('no throw'); } catch (e) { r.push(e.constructor.name); }
+            try { Reflect.construct(function () {}, [], () => {}); r.push('no throw'); } catch (e) { r.push(e.constructor.name); }
+            r.join();
+            """).AsString.Should().Be("TypeError,TypeError,TypeError");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-ordinarycallbindthis", "10.2.1.2 OrdinaryCallBindThis")]
+    public void Top_level_arrow_this_ignores_thisArg()
+        // A lexical-this function ignores the thisArgument of a call, also when
+        // the arrow is created at script or eval top level.
+        => Eval("""
+            var top = this;
+            var usurper = {};
+            var seen = [];
+            [1].forEach(v => { seen.push(this === top); }, usurper);
+            seen.push((() => this).call(usurper) === top);
+            seen.push(eval('(() => this)').call(usurper) === top);
+            seen.join();
+            """).AsString.Should().Be("true,true,true");
 
     private static JsValue Eval(string src)
     {
