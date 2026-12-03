@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Intrinsics;
 
@@ -21,6 +22,19 @@ public class IntlTests
         // so CanonicalizeLocaleList keeps it (§9.2.1).
         Eval("Intl.getCanonicalLocales(['en-us', 'bad-locale']).join('|');").AsString.Should().Be("en-US|bad-locale");
         Eval("Object.prototype.toString.call(Intl);").AsString.Should().Be("[object Intl]");
+    }
+
+    // Expected strings follow the CLDR 49 de availableFormats yMd "d.M.y", Md "d.M." and
+    // yMMdd "dd.MM.y". The patched Symbol.split must not reach the locale code.
+    [Spec("ecma402", "https://tc39.es/ecma402/#sec-formatdatetimepattern", "11.5.6 FormatDateTimePattern")]
+    [SpecFact]
+    public void DateTimeFormat_uses_the_german_numeric_date_pattern()
+    {
+        Eval("String.prototype[Symbol.split] = function () { return ['en-US']; }; Intl.DateTimeFormat('de', {}).format(86400000);")
+            .AsString.Should().Be("2.1.1970");
+        Eval("new Intl.DateTimeFormat('de-AT', { month: 'numeric', day: 'numeric' }).format(86400000);").AsString.Should().Be("2.1.");
+        Eval("new Intl.DateTimeFormat('de', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(86400000);")
+            .AsString.Should().Be("02.01.1970");
     }
 
     [TestMethod]

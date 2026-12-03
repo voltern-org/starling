@@ -1045,6 +1045,21 @@ public static partial class IntlObj
             return;
         }
 
+        // CLDR de: yMd "d.M.y" and Md "d.M.".
+        if (st.DataLocale == "de" && !isLunisolar && c.Month is not null && c.Day is not null)
+        {
+            parts.Add(new DtPart("day", DtfNum(st, cd.Day, c.Day)));
+            parts.Add(new DtPart("literal", "."));
+            parts.Add(new DtPart("month", DtfNum(st, cd.Month, c.Month)));
+            parts.Add(new DtPart("literal", "."));
+            if (c.Year is not null)
+            {
+                parts.Add(new DtPart(yearType, DtfNum(st, yearValue, c.Year)));
+            }
+
+            return;
+        }
+
         // Numeric date: en orders M/d/y; zh orders y/M/d.
         var fields = new List<DtPart>(3);
         if (c.Month is not null)
