@@ -30,7 +30,8 @@ public ref partial struct JsParser
     private ClassDeclaration ParseClassDeclarationWithExtendsTracking()
     {
         var start = _current.Start;
-        Advance(); // 'class'
+        SkipDecoratorList();
+        Expect(JsTokenKind.Class, "expected 'class' after decorators");
         var nameTok = Expect(JsTokenKind.Identifier, "expected class name");
         var name = new Identifier(nameTok.Lexeme, nameTok.Start, nameTok.End);
         // §15.7.1 — a class definition is strict code, so its name binding may
@@ -47,7 +48,8 @@ public ref partial struct JsParser
     private ClassExpression ParseClassExpression()
     {
         var start = _current.Start;
-        Advance(); // 'class'
+        SkipDecoratorList();
+        Expect(JsTokenKind.Class, "expected 'class' after decorators");
         Identifier? name = null;
         if (_current.Kind == JsTokenKind.Identifier)
         {
@@ -245,6 +247,8 @@ public ref partial struct JsParser
     {
         newCtor = null;
         var memberStart = _current.Start;
+        var decorated = _current.Kind == JsTokenKind.At;
+        SkipDecoratorList();
         // Detect `static` prefix — contextual identifier. `static() {}` is a
         // method named "static"; `static {` is a static block; `static name`
         // is a static member.
@@ -264,6 +268,11 @@ public ref partial struct JsParser
                 // Static initialization block: `static { ... }`
                 if (Check(JsTokenKind.LBrace))
                 {
+                    if (decorated)
+                    {
+                        throw new JsParseException("a static block may not be decorated", memberStart);
+                    }
+
                     // §15.7.1 — a ClassStaticBlockBody is evaluated with Await
                     // enabled, so `await` may not be used as a BindingIdentifier
                     // or IdentifierReference inside it; it also defines its own
@@ -307,6 +316,22 @@ public ref partial struct JsParser
         // §20.2.3.5 — a MethodDefinition's source text starts AFTER the
         // `static` modifier (and after any trivia following it).
         var sourceStart = _current.Start;
+
+        // Decorators proposal — `accessor [no LineTerminator here] ClassElementName`.
+        // `accessor` before `(`, `=`, `;`, `}` or a line break is a member
+        // named "accessor".
+        if (_current.Kind == JsTokenKind.Identifier && !_current.ContainsEscape && _current.TextEquals("accessor"))
+        {
+            var peek = _lex.Peek();
+            if (!peek.PrecededByLineTerminator
+                && (IsMethodNameStartAfterModifier(peek.Kind) || peek.Kind == JsTokenKind.BigIntLiteral)
+                && peek.Kind != JsTokenKind.Star)
+            {
+                Advance(); // 'accessor'
+                ParseAutoAccessor(isStatic, memberStart, methods, fields, privateScope);
+                return;
+            }
+        }
 
         // Detect async / generator method modifiers (ES2024 §15.4):
         //   *gen(){}, async m(){}, async *gen(){}, static async *gen(){}
@@ -394,6 +419,10 @@ public ref partial struct JsParser
         if (isCtor)
         {
             methodKind = MethodKind.Constructor;
+            if (decorated)
+            {
+                throw new JsParseException("a class constructor may not be decorated", memberStart);
+            }
         }
         // A generator/async method named "constructor" (non-static) is a
         // SyntaxError (§15.7.1 Early Errors).
@@ -495,6 +524,104 @@ public ref partial struct JsParser
         {
             methods.Add(method);
         }
+    }
+
+    /// <summary>Decorators proposal — parse a <c>DecoratorList</c> and drop
+    /// it. The decorator expressions are neither evaluated nor applied.</summary>
+    private void SkipDecoratorList()
+    {
+        while (_current.Kind == JsTokenKind.At)
+        {
+            Advance(); // '@'
+            if (Match(JsTokenKind.LParen))
+            {
+                // DecoratorParenthesizedExpression : ( Expression[+In] )
+                ParseBracketedExpressionAllowingIn();
+                Expect(JsTokenKind.RParen, "expected ')' after decorator expression");
+                continue;
+            }
+
+            // DecoratorMemberExpression : IdentifierReference, then `.name` or `.#name`.
+            var head = _current;
+            var isYield = head.Kind == JsTokenKind.Yield;
+            if (head.Kind != JsTokenKind.Identifier && !isYield)
+            {
+                throw new JsParseException("expected decorator expression after '@'", head.Start);
+            }
+
+            if ((isYield && (_strict || _inGenerator))
+                || (head.Kind == JsTokenKind.Identifier && _strict && IsStrictReservedWord(head.Lexeme))
+                || (head.TextEquals("await") && (_module || AwaitIsKeyword)))
+            {
+                throw new JsParseException($"'{head.Lexeme}' is not a valid decorator reference here", head.Start);
+            }
+
+            Advance();
+            while (Match(JsTokenKind.Dot))
+            {
+                if (_current.Kind == JsTokenKind.PrivateIdentifier)
+                {
+                    Advance();
+                    continue;
+                }
+
+                ExpectIdentifierName("expected property name after '.' in decorator");
+            }
+
+            // DecoratorCallExpression : DecoratorMemberExpression Arguments
+            if (Match(JsTokenKind.LParen))
+            {
+                ParseArgumentList();
+                Expect(JsTokenKind.RParen, "expected ')' after decorator arguments");
+            }
+        }
+    }
+
+    private static int s_autoAccessorCounter;
+
+    /// <summary>Decorators proposal — an auto-accessor <c>accessor K = init</c>
+    /// desugars to a private storage field and a getter/setter pair under
+    /// <c>K</c>. A computed <c>K</c> is evaluated once: the getter and setter
+    /// share the same key node, which the compiler detects.</summary>
+    private void ParseAutoAccessor(bool isStatic, JsPosition memberStart,
+        List<MethodDefinition> methods, List<PropertyField> fields, HashSet<string> privateScope)
+    {
+        var (key, computed, isPrivate) = ParseClassElementKey(privateScope);
+        CheckClassElementName(key, computed, isStatic, isField: true, MethodKind.Method, memberStart);
+        if (isPrivate && key is PrivateNameExpression pk)
+        {
+            RecordPrivateDeclaration(pk.Name, MethodKind.Method, isField: true, isStatic, memberStart);
+        }
+
+        Expression? init = null;
+        if (Match(JsTokenKind.Eq))
+        {
+            var savedModuleAwait = _moduleTopAwait;
+            var savedSuper = _superPropertyDepth;
+            var savedNewTarget = _newTargetDepth;
+            _moduleTopAwait = false;
+            _superPropertyDepth = savedSuper + 1;
+            _newTargetDepth = savedNewTarget + 1;
+            try { init = ParseAssignment(); }
+            finally { _moduleTopAwait = savedModuleAwait; _superPropertyDepth = savedSuper; _newTargetDepth = savedNewTarget; }
+        }
+
+        var end = _current.End;
+        ConsumeSemicolonOrAsi();
+
+        // A name no source text can spell, so it never collides with a user #name.
+        var storageName = "#<accessor " + Interlocked.Increment(ref s_autoAccessorCounter).ToString(System.Globalization.CultureInfo.InvariantCulture) + ">";
+        privateScope.Add(storageName);
+        fields.Add(new PropertyField(new PrivateNameExpression(storageName, memberStart, end), isStatic, Computed: false, init, memberStart, end));
+
+        Expression Storage() => new MemberExpression(new ThisExpression(memberStart, end),
+            new PrivateNameExpression(storageName, memberStart, end), Computed: false, Optional: false, memberStart, end);
+        var getBody = new BlockStatement([new ReturnStatement(Storage(), memberStart, end)], memberStart, end);
+        var value = new Identifier("value", memberStart, end);
+        var setBody = new BlockStatement([new ExpressionStatement(
+            new AssignmentExpression(JsTokenKind.Eq, Storage(), value, memberStart, end), memberStart, end)], memberStart, end);
+        methods.Add(new MethodDefinition(key, MethodKind.Get, isStatic, computed, [], getBody, memberStart, end, Strict: true));
+        methods.Add(new MethodDefinition(key, MethodKind.Set, isStatic, computed, [value], setBody, memberStart, end, Strict: true));
     }
 
     /// <summary>§15.4.1 — validate accessor arity. A getter

@@ -137,6 +137,7 @@ public sealed partial class JsCompiler
 
             // Compile each method template.
             var methodEntries = new List<MethodEntry>();
+            var sharedKeySlot = -1;
             for (var i = 0; i < body.Methods.Count; i++)
             {
                 var md = body.Methods[i];
@@ -148,8 +149,24 @@ public sealed partial class JsCompiler
                 // upvalues first, then the key.
                 if (md.Computed)
                 {
-                    EmitComputedKey(md.Key);
-                    _b.Emit(Opcode.ToPropertyKey);
+                    // An auto-accessor's getter and setter share one key node;
+                    // its expression runs once and the setter reuses the key.
+                    var sharesKey = i + 1 < body.Methods.Count && ReferenceEquals(body.Methods[i + 1].Key, md.Key);
+                    if (i > 0 && ReferenceEquals(body.Methods[i - 1].Key, md.Key))
+                    {
+                        _b.EmitSlot(Opcode.LoadLocal, sharedKeySlot);
+                    }
+                    else
+                    {
+                        EmitComputedKey(md.Key);
+                        _b.Emit(Opcode.ToPropertyKey);
+                        if (sharesKey)
+                        {
+                            sharedKeySlot = _b.ReserveLocal();
+                            _b.Emit(Opcode.Dup);
+                            EmitStoreLocalSlot(sharedKeySlot);
+                        }
+                    }
                 }
                 EmitUpvaluePushes(methodUps);
             }

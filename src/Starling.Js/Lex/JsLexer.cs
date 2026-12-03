@@ -1686,6 +1686,7 @@ public ref struct JsLexer
             '?' => JsTokenKind.Question,
             ':' => JsTokenKind.Colon,
             '=' => JsTokenKind.Eq,
+            '@' => JsTokenKind.At,
             _ => JsTokenKind.Invalid,
         };
         if (k == JsTokenKind.Invalid)

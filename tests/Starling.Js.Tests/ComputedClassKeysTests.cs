@@ -35,6 +35,18 @@ public class ComputedClassKeysTests
     }
 
     [TestMethod]
+    public void Computed_auto_accessor_key_is_evaluated_once()
+    {
+        Eval(@"
+            let n = 0;
+            class Foo { accessor [(n++, 'x')] = 1; }
+            const f = new Foo();
+            f.x = 5;
+            n + ':' + f.x + ':' + Object.keys(f).length;
+        ").AsString.Should().Be("1:5:0");
+    }
+
+    [TestMethod]
     public void Computed_getter_key()
     {
         Eval(@"

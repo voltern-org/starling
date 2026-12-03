@@ -176,6 +176,7 @@ public ref partial struct JsParser
             case JsTokenKind.Debugger: return ParseDebugger();
             case JsTokenKind.Function: return ParseFunctionDeclaration();
             case JsTokenKind.Class: return ParseClassDeclarationWithExtendsTracking();
+            case JsTokenKind.At: return ParseClassDeclarationWithExtendsTracking(); // decorated class
             case JsTokenKind.Var: return ParseVar("var");
             case JsTokenKind.Const: return ParseVar("const");
             case JsTokenKind.With: return ParseWith();

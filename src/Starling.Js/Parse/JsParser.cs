@@ -1485,6 +1485,7 @@ public ref partial struct JsParser
             case JsTokenKind.Function:
                 return ParseFunctionExpression();
             case JsTokenKind.Class:
+            case JsTokenKind.At: // decorated class expression
                 return ParseClassExpression();
             case JsTokenKind.Super:
                 return ParseSuperExpression();

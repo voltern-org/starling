@@ -61,6 +61,7 @@ public enum JsTokenKind
     AmpAmpEq, PipePipeEq, QuestionQuestionEq,
     Arrow,
     Slash, SlashEq,    // ambiguous with regex; parser disambiguates
+    At,                // @ — decorators
 
     // ----- End markers --------------------------------------------------
     EndOfFile,

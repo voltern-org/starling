@@ -264,7 +264,7 @@ public ref partial struct JsParser
             return ParseExpressionStatement();
         }
 
-        if (_current.Kind == JsTokenKind.Class)
+        if (_current.Kind is JsTokenKind.Class or JsTokenKind.At)
         {
             throw new JsParseException(
                 "class declaration cannot appear in a single-statement context",
