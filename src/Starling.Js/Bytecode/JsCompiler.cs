@@ -206,6 +206,20 @@ public sealed partial class JsCompiler
     /// once; -1 until first needed.</summary>
     private int _evalVarScratchSlot = -1;
 
+    /// <summary>Direct eval only: caller binding names between the eval and the
+    /// caller's variable environment. Annex B §B.3.2.3 — a block function of
+    /// such a name gets no var binding.</summary>
+    private IReadOnlySet<string>? _callerBlockScopedNames;
+
+    /// <summary>Local slots of catch parameters. Annex B §B.3.4 — a catch
+    /// parameter does not stop a direct eval's block function from getting a
+    /// var binding.</summary>
+    private readonly HashSet<int> _catchParamSlots = [];
+
+    /// <summary>Names bound by this function's formal parameters. They are in
+    /// the variable environment even when a default marks them for TDZ.</summary>
+    private readonly HashSet<string> _parameterNames = new(StringComparer.Ordinal);
+
     /// <summary>wp:M3-73 — true when compiling a NON-strict direct eval whose
     /// caller is a function: the eval body's OWN top-level var/function
     /// declarations are injected into the caller frame's eval-introduced var
@@ -687,13 +701,15 @@ public sealed partial class JsCompiler
     /// The eval body's reads/writes of those new names resolve through that store
     /// at runtime (the global-fallback opcodes consult it first).</para></summary>
     public static Chunk CompileForDirectEval(Program program, string? name,
-        IReadOnlySet<string> callerScopeNames, IReadOnlySet<string> callerVarNames, int callerFunctionDepth,
+        IReadOnlySet<string> callerScopeNames, IReadOnlySet<string> callerVarNames, IReadOnlySet<string> callerBlockScopedNames,
+        int callerFunctionDepth,
         bool injectVars = false, IReadOnlyDictionary<string, string>? privateNameScope = null)
     {
         var c = new JsCompiler
         {
             _callerScopeNames = callerScopeNames,
             _callerVarNames = callerVarNames,
+            _callerBlockScopedNames = callerBlockScopedNames,
             _evalInjectVars = injectVars,
             _directEvalLocalLexicals = true,
             _directEvalLocalVars = program.Strict
@@ -815,6 +831,7 @@ public sealed partial class JsCompiler
                     CollectAnnexBFnNames(s, abNames, topLevel: true, abPath, _annexBBlocked);
                 }
 
+                RemoveCallerBlockScopedNames(abNames);
                 _annexBCandidates = new HashSet<string>(abNames, StringComparer.Ordinal);
                 foreach (var vn in abNames)
                 {
@@ -959,6 +976,7 @@ public sealed partial class JsCompiler
                 CollectAnnexBFnNames(s, blockFns, topLevel: true, abLexPath, _annexBBlocked);
             }
 
+            RemoveCallerBlockScopedNames(blockFns);
             _annexBCandidates = new HashSet<string>(blockFns, StringComparer.Ordinal);
             foreach (var n in blockFns)
             {
@@ -1389,6 +1407,18 @@ public sealed partial class JsCompiler
 
                 EmitStoreLocalSlot(slot!.Value);
             }
+        }
+    }
+
+    /// <summary>Annex B §B.3.2.3 — in a direct eval, a block function whose name
+    /// the caller binds between the eval and its variable environment is not
+    /// var-declared: the caller binding is left unchanged and no error is
+    /// thrown.</summary>
+    private void RemoveCallerBlockScopedNames(List<string> names)
+    {
+        if (_callerBlockScopedNames is { } blocked)
+        {
+            names.RemoveAll(blocked.Contains);
         }
     }
 
@@ -2509,6 +2539,7 @@ public sealed partial class JsCompiler
             {
                 var slot = _b.ReserveLocal();
                 _scopes[^1][idParam.Name] = slot;
+                _catchParamSlots.Add(slot);
                 // Catch bindings can be captured too.
                 if (IsNameCaptured(idParam.Name))
                 {
@@ -2534,6 +2565,11 @@ public sealed partial class JsCompiler
                 // without the force, a destructured catch parameter at eval
                 // top level would leak into the caller's var environment.
                 DeclarePatternBindings(handler.Param, forceBlockLocal: true);
+                foreach (var slot in _scopes[^1].Values)
+                {
+                    _catchParamSlots.Add(slot);
+                }
+
                 EmitPatternFromLocal(handler.Param, srcSlot, isDeclaration: true);
             }
             // The catch block is its own lexical scope: TDZ-hoist its top-level
@@ -6102,6 +6138,25 @@ public sealed partial class JsCompiler
     {
         var bindings = new List<EvalScopeDescriptor.Binding>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Annex B §B.3.2.3 checks every environment between the eval and the
+        // variable environment, so an exempt inner binding (a catch parameter)
+        // does not hide a blocking outer one of the same name.
+        var blocking = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = _scopes.Count - 1; i >= 0; i--)
+        {
+            foreach (var kv in _scopes[i])
+            {
+                var blocks = i > 0
+                    ? !_catchParamSlots.Contains(kv.Value)
+                    : _lexicalScopes[0].Contains(kv.Key) && !_parameterNames.Contains(kv.Key)
+                        && !_fnSelfNames.Contains(kv.Key);
+                if (blocks)
+                {
+                    blocking.Add(kv.Key);
+                }
+            }
+        }
+
         // This function's own locals, innermost scope outward.
         for (var i = _scopes.Count - 1; i >= 0; i--)
         {
@@ -6122,6 +6177,7 @@ public sealed partial class JsCompiler
                 {
                     IsFnSelfName = i == 0 && _fnSelfNames.Contains(kv.Key),
                     FunctionDepth = _b.FunctionDepth,
+                    InCallerBlockScope = blocking.Contains(kv.Key),
                 });
             }
         }
@@ -6140,6 +6196,7 @@ public sealed partial class JsCompiler
             {
                 IsFnSelfName = _parent is not null && _parent.IsFnSelfNameResolved(kv.Key),
                 FunctionDepth = DeclaringFunctionDepth(kv.Key),
+                InCallerBlockScope = false,
             });
         }
         var code = this;
@@ -6153,6 +6210,7 @@ public sealed partial class JsCompiler
         return new EvalScopeDescriptor(bindings)
         {
             InFunctionCode = code._parent is not null || code._callerScopeNames is not null,
+            IsEvalCode = _parent is null && _callerScopeNames is not null,
         };
     }
 
@@ -6705,6 +6763,13 @@ public sealed partial class JsCompiler
         // the mapped arguments object's parameter map.
         _paramSlots = argSlots;
         _paramsAreSimple = parameters.All(p => p is Identifier);
+        var parameterNames = new List<string>();
+        foreach (var param in parameters)
+        {
+            CollectBoundNames(param is SpreadElement spread ? spread.Argument : param, parameterNames);
+        }
+
+        _parameterNames.UnionWith(parameterNames);
 
         // VM argument copying fills local slots 0..argc-1, so reserve every
         // positional parameter slot before declaring destructured binding locals.

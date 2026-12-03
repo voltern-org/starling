@@ -156,6 +156,41 @@ public class JsFunctionHoistingTests
             .AsString.Should().Be("undefined,undefined,function");
     }
 
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-web-compat-evaldeclarationinstantiation", "B.3.2.3 Changes to EvalDeclarationInstantiation")]
+    public void Eval_block_function_leaves_a_caller_block_binding_unchanged()
+    {
+        // A caller binding between the eval and the function's variable
+        // environment suppresses the var copy without an error.
+        Eval("(function () { const f = 1; eval('with ({}) { function f() {} }'); return typeof f; })()")
+            .AsString.Should().Be("number");
+        Eval("(function () { let f = 1; eval('{ function f() {} }'); return typeof f; })()")
+            .AsString.Should().Be("number");
+        Eval("(function () { try { throw 1; } catch (e) { let f = 1; eval('{ function f() {} }'); return typeof f; } })()")
+            .AsString.Should().Be("number");
+        Eval("(function () { var r; { const f = 1; eval('{ function f() {} }'); r = typeof f; } return r + ':' + typeof f; })()")
+            .AsString.Should().Be("number:undefined");
+        Eval("{ let g = 1; eval('{ function g() {} }'); } typeof g").AsString.Should().Be("undefined");
+        // A catch parameter does not hide an outer blocking let of the same name.
+        Eval("{ let f = 1; try { throw 2; } catch (f) { eval('with ({}) { function f() {} }'); } } typeof f")
+            .AsString.Should().Be("undefined");
+        Eval("(function () { let f = 1; try { throw 2; } catch (f) { eval('{ function f() {} }'); } return typeof f; })()")
+            .AsString.Should().Be("number");
+        // Controls: a var or parameter of the caller receives the function.
+        Eval("(function () { var f = 1; eval('with ({}) { function f() {} }'); return typeof f; })()")
+            .AsString.Should().Be("function");
+        Eval("(function (f) { eval('{ function f() {} }'); return typeof f; })(1)")
+            .AsString.Should().Be("function");
+        Eval("(function (f = 1) { eval('{ function f() {} }'); return typeof f; })()")
+            .AsString.Should().Be("function");
+        // §B.3.4 — a catch parameter does not suppress the var.
+        Eval("try { throw 1; } catch (f) { eval('{ function f() {} }'); } typeof f")
+            .AsString.Should().Be("function");
+        // A function created by eval code has its own variable environment.
+        Eval("(function () { const f = 1; return eval(\"(function (f) { eval('{ function f() {} }'); return typeof f; })(2)\"); })()")
+            .AsString.Should().Be("function");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

@@ -30,6 +30,13 @@ public sealed class EvalScopeDescriptor
         /// <summary>The <see cref="Chunk.FunctionDepth"/> of the function that
         /// declares the binding. An eval var of a deeper function is nearer.</summary>
         public required int FunctionDepth { get; init; }
+
+        /// <summary>The binding is in a scope of the calling function between
+        /// the eval and that function's variable environment: a let, const,
+        /// class or block-level function. False for a parameter, a var, a
+        /// top-level function, a catch parameter (§B.3.4), a function
+        /// self-name and an upvalue.</summary>
+        public required bool InCallerBlockScope { get; init; }
     }
 
     public IReadOnlyList<Binding> Bindings { get; }
@@ -38,6 +45,11 @@ public sealed class EvalScopeDescriptor
     /// through enclosing arrows (§19.2.1.1 step 6), so the eval code may use
     /// <c>new.target</c>.</summary>
     public required bool InFunctionCode { get; init; }
+
+    /// <summary>The caller is direct eval code itself, not a function it
+    /// created, so it shares the variable environment of the eval's
+    /// caller.</summary>
+    public required bool IsEvalCode { get; init; }
 
     public EvalScopeDescriptor(IReadOnlyList<Binding> bindings) => Bindings = bindings;
 }

@@ -400,7 +400,7 @@ public sealed partial class JsVm
 
             // §19.2.1.1 — thread the caller's PrivateEnvironment so eval'd code
             // resolves private names (`this.#m`) against the enclosing class.
-            chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, callerVarNames,
+            chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, callerVarNames, callerScope.CallerBlockScopedNames,
                 callerFunctionDepth, injectVars, caller?.Body.PrivateNameScope);
         }
         catch (Parse.JsParseException ex)
@@ -677,15 +677,28 @@ public sealed partial class JsVm
         // between the eval and its variable environment; an upvalue belongs to
         // an enclosing function.
         var callerVarNames = new HashSet<string>(StringComparer.Ordinal);
+        var callerBlockScopedNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in descriptor.Bindings)
         {
             if (b.Kind != Bytecode.EvalScopeDescriptor.Kind.Upvalue)
             {
                 callerVarNames.Add(b.Name);
             }
+
+            if (b.InCallerBlockScope)
+            {
+                callerBlockScopedNames.Add(b.Name);
+            }
         }
 
-        return new EvalScope(entries, callerVarNames);
+        // A nested eval in eval code shares the enclosing eval's variable
+        // environment, so that eval's caller blocks lie between them too.
+        if (enclosing is not null && descriptor.IsEvalCode)
+        {
+            callerBlockScopedNames.UnionWith(enclosing.CallerBlockScopedNames);
+        }
+
+        return new EvalScope(entries, callerVarNames, callerBlockScopedNames);
     }
 
     /// <summary>
