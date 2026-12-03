@@ -658,6 +658,13 @@ public class RegExpTests
             [result, n].join(':');
             """).AsString.Should().Be("1:1");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-@@split", "22.2.6.14 RegExp.prototype [ @@split ]")]
+    [SpecFact]
+    public void Split_with_a_sticky_receiver_tries_every_position()
+        => Run("""
+            JSON.stringify(["a,b".split(/,/y), "ab".split(/(?:)/y), /,/y[Symbol.split]("a,b,c", 2)]);
+            """).AsString.Should().Be("""[["a","b"],["a","b"],["a","b"]]""");
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();

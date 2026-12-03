@@ -1512,10 +1512,13 @@ public static class RegExpCtor
 
         // The fast path stands in for constructing %RegExp%. It also requires
         // a Number/undefined limit, whose ToUint32 runs no user code, and no
-        // own @@match, which IsRegExp in the splitter construction reads.
+        // own @@match, which IsRegExp in the splitter construction reads. A
+        // sticky receiver's compiled matcher is anchored, but the fast loop
+        // needs a forward search; the splitter is sticky either way.
         var flags = ReadFlags(realm, thisV.AsObject);
         var limitArg = args.Length > 1 ? args[1] : JsValue.Undefined;
         if (thisV.AsObject is not JsRegExp re || !ReferenceEquals(species.AsObject, realm.RegExpConstructor)
+            || (re.Flags & RegexFlags.Sticky) != 0
             || !IsFastFlags(realm, re, flags)
             || !MatchKeyIsInert(re)
             || !(limitArg.IsUndefined || limitArg.IsNumber))
