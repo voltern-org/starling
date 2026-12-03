@@ -48,6 +48,24 @@ public sealed class RegexCompiler
         };
     }
 
+    /// <summary>A reversed sub-program that matches <paramref name="root"/>
+    /// right to left and succeeds only where it reaches the position in its
+    /// loop slot 0, which the caller sets to the start of the span.</summary>
+    private RegexProgram CompileSpan(RegexNode root)
+    {
+        var start = _loopCount++;
+        Emit(RegexOp.SaveStart, 0, 0);
+        Walk(root);
+        Emit(RegexOp.AssertMark, start, 0);
+        Emit(RegexOp.SaveEnd, 0, 0);
+        Emit(RegexOp.Match, 0, 0);
+        return new RegexProgram(_code, _klasses, _subs, _captureCount, _namedCaptures, _reversed, _loopCount, _repeats)
+        {
+            ResetsLoopCaptures = _resetsLoopCaptures,
+            GroupNames = _groupNames,
+        };
+    }
+
     private int Emit(RegexOp op, int a, int b)
     {
         var pc = _code.Count;
@@ -180,6 +198,21 @@ public sealed class RegexCompiler
                     var subIdx = AddSub(subProg);
                     int arg2 = (la.Negative ? 1 : 0) | (la.Behind ? 2 : 0);
                     Emit(RegexOp.Lookaround, subIdx, arg2);
+                    return;
+                }
+            case SpanCheckNode sc:
+                {
+                    var mark = _loopCount++;
+                    Emit(RegexOp.MarkPos, mark, 0);
+                    Walk(sc.Main);
+                    var subFlags = _flags & ~(RegexFlags.IgnoreCase | RegexFlags.Multiline);
+                    subFlags |= (_ignoreCase ? RegexFlags.IgnoreCase : 0) | (_multiline ? RegexFlags.Multiline : 0);
+                    // Other runs back from the end of Main to its start; in a
+                    // reversed program Main ran leftward, so Other runs forward.
+                    var subCompiler = new RegexCompiler(subFlags, _captureCount, _namedCaptures, _groupNames,
+                        captureGroups: _captureGroups, reversed: !_reversed);
+                    var subIdx = AddSub(subCompiler.CompileSpan(sc.Other));
+                    Emit(RegexOp.Lookaround, subIdx, (sc.Negative ? 1 : 0) | (_reversed ? 0 : 2) | 4 | (mark << 3));
                     return;
                 }
         }
@@ -418,6 +451,7 @@ public sealed class RegexCompiler
         EmptyNode => true,
         AnchorNode => true,
         LookaroundNode => true,
+        SpanCheckNode sc => CanMatchEmpty(sc.Main),
         BackrefNode => true,
         NamedBackrefNode => true,
         QuantifierNode q => q.Min == 0 || CanMatchEmpty(q.Child),

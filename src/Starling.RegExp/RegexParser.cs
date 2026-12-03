@@ -692,31 +692,47 @@ public sealed class RegexParser
             return klassNode;
         }
 
-        // Strings become a preference-ordered alternation (longest first) in
-        // front of the single-character class; sequence-property patterns
-        // (\p{RGI_Emoji} etc.) come first of all so multi-code-point
-        // sequences win over their single-char prefixes.
+        // Members match longest first, counted in code points. A property of
+        // strings has members of many lengths, so it splits by length around
+        // the explicit strings: longer than all of them, then each length
+        // down to two next to the strings of that length.
         var alts = new List<RegexNode>();
-        alts.AddRange(set.Patterns);
-        foreach (var str in set.Strings.OrderByDescending(x => x.Length))
+        var strings = set.Strings.Where(x => x.Length > 0).GroupBy(CodePointLength).OrderByDescending(g => g.Key).ToList();
+        if (set.Patterns.Count > 0 && strings.Count > 0)
         {
-            RegexNode seq = new EmptyNode();
-            var parts = new List<RegexNode>();
-            var idx = 0;
-            while (idx < str.Length)
+            var patterns = new AlternationNode(set.Patterns);
+            var longest = strings[0].Key;
+            alts.Add(new SpanCheckNode(patterns, new QuantifierNode(new AnyNode(DotAll: true), longest + 1, -1, Greedy: true), Negative: false));
+            for (var length = longest; length >= 2; length--)
             {
-                var cp = char.ConvertToUtf32(str, idx);
-                parts.Add(new LiteralNode(cp));
-                idx += char.IsSurrogatePair(str, idx) ? 2 : 1;
+                foreach (var group in strings.Where(g => g.Key == length))
+                {
+                    alts.AddRange(group.Select(StringNode));
+                }
+
+                alts.Add(new SpanCheckNode(new QuantifierNode(new AnyNode(DotAll: true), length, length, Greedy: true), patterns, Negative: false));
             }
 
-            seq = parts.Count == 1 ? parts[0] : new SequenceNode(parts);
-            alts.Add(seq);
+            alts.Add(new SpanCheckNode(new AnyNode(DotAll: true), patterns, Negative: false));
+        }
+        else
+        {
+            alts.AddRange(set.Patterns);
+            foreach (var group in strings)
+            {
+                alts.AddRange(group.Select(StringNode));
+            }
         }
 
         if (set.Ranges.Count > 0 || !negated)
         {
             alts.Add(klassNode);
+        }
+
+        // The empty string is the shortest member, so it matches last.
+        if (set.Strings.Contains(""))
+        {
+            alts.Add(new EmptyNode());
         }
 
         return new AlternationNode(alts);
@@ -735,7 +751,7 @@ public sealed class RegexParser
             {
                 _i += 2;
                 var next = ParseClassSetOperand();
-                first = IntersectSets(first, next);
+                first = Intersect(first, next);
             }
 
             return first;
@@ -748,7 +764,7 @@ public sealed class RegexParser
             {
                 _i += 2;
                 var next = ParseClassSetOperand();
-                first = SubtractSets(first, next);
+                first = Subtract(first, next);
             }
 
             return first;
@@ -953,7 +969,8 @@ public sealed class RegexParser
         sb.Clear();
         if (str.Length == 0)
         {
-            return; // the empty string alternative matches the empty sequence; treated as no-op char-wise
+            result.Strings.Add(str);
+            return;
         }
 
         var cpCount = 0;
@@ -1078,7 +1095,187 @@ public sealed class RegexParser
     {
         a.Ranges.AddRange(b.Ranges);
         a.Strings.AddRange(b.Strings);
+        a.Patterns.AddRange(b.Patterns);
         return a;
+    }
+
+    /// <summary>ClassIntersection. A property of strings is a pattern, not a
+    /// list: its one-code-point members join the ranges and each known string
+    /// is tested against it, so only its longer members stay patterns, and
+    /// only when both sides have them (MayContainStrings).</summary>
+    private ClassSet Intersect(ClassSet a, ClassSet b)
+    {
+        if (a.Patterns.Count == 0 && b.Patterns.Count == 0)
+        {
+            return IntersectSets(a, b);
+        }
+
+        var result = IntersectSets(WithSingles(a), WithSingles(b));
+        AddStringsIn(result, a.Strings, b, keep: true);
+        AddStringsIn(result, b.Strings, a, keep: true);
+        if (a.Patterns.Count > 0 && b.Patterns.Count > 0)
+        {
+            result.Patterns.Add(new SpanCheckNode(PatternsNode(a), PatternsNode(b), Negative: false));
+        }
+
+        return result;
+    }
+
+    /// <summary>ClassSubtraction; see <see cref="Intersect"/>. Only the left
+    /// side's patterns can leave longer members (MayContainStrings).</summary>
+    private ClassSet Subtract(ClassSet a, ClassSet b)
+    {
+        if (a.Patterns.Count == 0 && b.Patterns.Count == 0)
+        {
+            return SubtractSets(a, b);
+        }
+
+        var result = SubtractSets(WithSingles(a), WithSingles(b));
+        result.Strings.Clear();
+        AddStringsIn(result, a.Strings.Where(x => !b.Strings.Contains(x)), b, keep: false);
+        if (a.Patterns.Count > 0)
+        {
+            result.Patterns.Add(new SpanCheckNode(PatternsNode(a), MembersNode(b), Negative: true));
+        }
+
+        return result;
+    }
+
+    /// <summary>The set with the one-code-point members of its patterns added
+    /// to its ranges.</summary>
+    private ClassSet WithSingles(ClassSet set)
+    {
+        var result = ClassSet.Empty();
+        result.Ranges.AddRange(set.Ranges);
+        result.Strings.AddRange(set.Strings);
+        var singles = ClassSet.Empty();
+        foreach (var pattern in set.Patterns)
+        {
+            singles.Ranges.AddRange(SingleCodePoints(pattern));
+        }
+
+        result.Ranges.AddRange(FoldsClassSets ? FoldOperand(singles, complement: false).Ranges : singles.Ranges);
+        return result;
+    }
+
+    /// <summary>The code points that <paramref name="node"/> matches on their
+    /// own, for the node shapes that properties of strings and set
+    /// operations build.</summary>
+    private static List<(int Lo, int Hi)> SingleCodePoints(RegexNode node)
+    {
+        switch (node)
+        {
+            case LiteralNode lit:
+                return [(lit.CodePoint, lit.CodePoint)];
+            case CharClassNode { Klass.Negated: false } klass:
+                {
+                    var ranges = new List<(int Lo, int Hi)>();
+                    klass.Klass.CopyRangesInto(ranges);
+                    return ranges;
+                }
+            case AlternationNode alt:
+                {
+                    var ranges = new List<(int Lo, int Hi)>();
+                    foreach (var alternative in alt.Alternatives)
+                    {
+                        ranges.AddRange(SingleCodePoints(alternative));
+                    }
+
+                    return ranges;
+                }
+            case SequenceNode { Items.Count: 1 } seq:
+                return SingleCodePoints(seq.Items[0]);
+            case SpanCheckNode span:
+                {
+                    var main = ClassSet.Empty();
+                    main.Ranges.AddRange(SingleCodePoints(span.Main));
+                    var other = ClassSet.Empty();
+                    other.Ranges.AddRange(SingleCodePoints(span.Other));
+                    return (span.Negative ? SubtractSets(main, other) : IntersectSets(main, other)).Ranges;
+                }
+            default:
+                return [];
+        }
+    }
+
+    /// <summary>Adds each string that <paramref name="set"/>'s patterns match
+    /// in full (<paramref name="keep"/>) or do not match.</summary>
+    private void AddStringsIn(ClassSet result, IEnumerable<string> strings, ClassSet set, bool keep)
+    {
+        RegexProgram? program = null;
+        foreach (var str in strings)
+        {
+            if (result.Strings.Contains(str))
+            {
+                continue;
+            }
+
+            var matches = false;
+            if (set.Patterns.Count > 0)
+            {
+                program ??= new RegexCompiler(_flags & ~(RegexFlags.Global | RegexFlags.Sticky | RegexFlags.Multiline), 0,
+                    new Dictionary<string, int>(), [null]).Compile(new SequenceNode(
+                        [new AnchorNode(AnchorKind.StartOfInput), PatternsNode(set), new AnchorNode(AnchorKind.EndOfInput)]));
+                matches = new RegexPikeVm(program, _flags).Exec(str, 0) is not null;
+            }
+
+            if (matches == keep)
+            {
+                result.Strings.Add(str);
+            }
+        }
+    }
+
+    private static AlternationNode PatternsNode(ClassSet set) => new(set.Patterns);
+
+    /// <summary>A node that matches one member of <paramref name="set"/>,
+    /// the longest first.</summary>
+    private AlternationNode MembersNode(ClassSet set)
+    {
+        var alts = new List<RegexNode>(set.Patterns);
+        var empty = false;
+        foreach (var str in set.Strings.OrderByDescending(x => x.Length))
+        {
+            if (str.Length == 0)
+            {
+                empty = true;
+                continue;
+            }
+
+            alts.Add(StringNode(str));
+        }
+
+        alts.Add(new CharClassNode(new RegexCharClass(set.Ranges, negated: false, (_flags & RegexFlags.IgnoreCase) != 0)));
+        if (empty)
+        {
+            alts.Add(new EmptyNode());
+        }
+
+        return new AlternationNode(alts);
+    }
+
+    private static int CodePointLength(string str)
+    {
+        var count = 0;
+        for (var idx = 0; idx < str.Length; idx += char.IsSurrogatePair(str, idx) ? 2 : 1)
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    private static RegexNode StringNode(string str)
+    {
+        var parts = new List<RegexNode>();
+        var idx = 0;
+        while (idx < str.Length)
+        {
+            parts.Add(new LiteralNode(char.ConvertToUtf32(str, idx)));
+            idx += char.IsSurrogatePair(str, idx) ? 2 : 1;
+        }
+
+        return parts.Count == 1 ? parts[0] : new SequenceNode(parts);
     }
 
     private static ClassSet IntersectSets(ClassSet a, ClassSet b)
@@ -1192,7 +1389,11 @@ public sealed class RegexParser
         var norm = NormalizeRanges(set.Ranges);
         var sources = ClassSet.Empty();
         var folded = ClassSet.Empty();
-        folded.Strings.AddRange(set.Strings);
+        foreach (var str in set.Strings)
+        {
+            folded.Strings.Add(FoldString(str));
+        }
+
         folded.Patterns.AddRange(set.Patterns);
         var pairs = UnicodeCaseData.SimpleFolding;
         for (var i = 0; i < pairs.Length; i += 2)
@@ -1214,6 +1415,22 @@ public sealed class RegexParser
 
         var result = SubtractSets(CanonicalCharacters(), folded);
         return result;
+    }
+
+    /// <summary>The string with each code point simple case folded, so equal
+    /// strings under <c>v</c> with <c>i</c> compare equal.</summary>
+    private static string FoldString(string str)
+    {
+        var sb = new System.Text.StringBuilder(str.Length);
+        var idx = 0;
+        while (idx < str.Length)
+        {
+            var cp = char.ConvertToUtf32(str, idx);
+            sb.Append(char.ConvertFromUtf32(RegexCanonicalize.Canonicalize(cp, unicode: true)));
+            idx += char.IsSurrogatePair(str, idx) ? 2 : 1;
+        }
+
+        return sb.ToString();
     }
 
     private static bool RangesContain(List<(int, int)> sorted, int cp)

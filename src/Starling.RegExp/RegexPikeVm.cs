@@ -629,6 +629,14 @@ public sealed class RegexPikeVm
                         slots[(prog.CaptureCount + 1) * 2 + ins.Arg1] = pos;
                         pc++;
                         continue;
+                    case RegexOp.AssertMark:
+                        if (slots[(prog.CaptureCount + 1) * 2 + ins.Arg1] != pos)
+                        {
+                            goto Fail;
+                        }
+
+                        pc++;
+                        continue;
                     case RegexOp.ProgressJmp:
                         // RepeatMatcher: an iteration that consumed nothing
                         // fails this path (backtracking explores the body's
@@ -759,6 +767,11 @@ public sealed class RegexPikeVm
                             for (var k = 0; k < subSlots.Length; k++)
                             {
                                 subSlots[k] = k < captureSlots ? slots[k] : -1;
+                            }
+
+                            if ((ins.Arg2 & 4) != 0)
+                            {
+                                subSlots[captureSlots] = slots[captureSlots + (ins.Arg2 >> 3)];
                             }
 
                             bool matched = TryMatch(sub, input, pos, 0, subSlots, out _, out var subOut);

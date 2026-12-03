@@ -20,13 +20,14 @@ public enum RegexOp
     AssertWordBoundary,    // \b; Arg1 = 1 counts U+017F and U+212A as word characters (u/v with i)
     AssertNonWordBoundary, // \B; Arg1 as for AssertWordBoundary
     Backref,     // match the captured text of group Arg1; Arg2 bit 1: use the participating group of the same name, bit 2: ignore case
-    Lookaround,  // begin lookaround; Arg1=sub-program index in Subs; Arg2=negative?(1:0)|behind?(2:0)
+    Lookaround,  // begin lookaround; Arg1=sub-program index in Subs; Arg2=negative?(1:0)|behind?(2:0)|span?(4:0)|markSlot<<3; a span sub gets the outer mark in its loop slot 0
     ResetCaptures, // clear capture slots for groups Arg1..Arg2 (RepeatMatcher per-iteration reset)
     MarkPos,     // record current input position in loop slot Arg1
     ProgressJmp, // jump to Arg2 unless the position equals loop slot Arg1 (empty iteration ⇒ fail path)
     RepeatInit,  // set the counter of counted loop Repeats[Arg1] to 0
     RepeatBranch, // counted loop Repeats[Arg1]: enter the body at pc+1 or leave to Arg2, by count, Min, Max and greediness
     RepeatNext,  // counted loop Repeats[Arg1]: fail an empty iteration past Min, else count it and jump to Arg2
+    AssertMark,  // fail unless the position equals loop slot Arg1
 }
 
 /// <summary>A counted loop <c>{Min,Max}</c>. <paramref name="CountSlot"/> and

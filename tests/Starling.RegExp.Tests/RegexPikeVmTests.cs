@@ -350,4 +350,75 @@ public class RegexPikeVmTests
         // Under u the complement comes first, so U+212A in it matches k.
         Run("[\\P{ASCII}]", "ui", "k").Should().NotBeNull();
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-compiletocharset", "22.2.2.9 CompileToCharSet")]
+    [SpecFact]
+    public void Class_set_operations_apply_to_properties_of_strings()
+    {
+        const string Be = "\U0001F1E7\U0001F1EA";
+        const string Fr = "\U0001F1EB\U0001F1F7";
+        Run("^[\\p{RGI_Emoji}&&\\q{" + Be + "|x}]$", "v", Be).Should().NotBeNull();
+        Run("^[\\p{RGI_Emoji}&&\\q{" + Be + "|x}]$", "v", "x").Should().BeNull();
+        Run("^[\\p{RGI_Emoji}--\\q{" + Be + "}]$", "v", Fr).Should().NotBeNull();
+        Run("^[\\p{RGI_Emoji}--\\q{" + Be + "}]$", "v", Be).Should().BeNull();
+        Run("^[\\q{" + Be + "|ab}--\\p{RGI_Emoji}]$", "v", Be).Should().BeNull();
+        Run("^[\\q{" + Be + "|ab}--\\p{RGI_Emoji}]$", "v", "ab").Should().NotBeNull();
+        Run("^[\\p{RGI_Emoji}--\\p{RGI_Emoji_Flag_Sequence}]$", "v", "\U0001F600").Should().NotBeNull();
+        Run("^[\\p{RGI_Emoji}--\\p{RGI_Emoji_Flag_Sequence}]$", "v", Be).Should().BeNull();
+
+        // A nested operation inside another one runs its check in the other direction.
+        Run("^[\\p{RGI_Emoji}&&[\\p{RGI_Emoji_Flag_Sequence}--\\q{" + Be + "}]]$", "v", Fr).Should().NotBeNull();
+        Run("^[\\p{RGI_Emoji}&&[\\p{RGI_Emoji_Flag_Sequence}--\\q{" + Be + "}]]$", "v", Be).Should().BeNull();
+
+        // A property of strings after the first union operand is kept.
+        Run("^[a\\p{RGI_Emoji_Flag_Sequence}]$", "v", Be).Should().NotBeNull();
+        Run("(a)[\\p{RGI_Emoji}&&\\q{" + Be + "}](b)", "v", "a" + Be + "b")!.Group(2).Should().Be("b");
+
+        // A set operation whose result cannot contain strings stays a set of
+        // characters: it keeps the longest-member order and may be complemented.
+        Run("[[a--\\p{RGI_Emoji}]\\q{ab}]", "v", "ab")!.Group(0).Should().Be("ab");
+        Run("[[\\q{}--\\p{RGI_Emoji}]a]", "v", "a")!.Group(0).Should().Be("a");
+        var captures = Run("(x)[[a--\\p{RGI_Emoji}]\\q{ab}](y)", "v", "xaby")!;
+        captures.Group(0).Should().Be("xaby");
+        captures.Group(2).Should().Be("y");
+        Run("[[^a--\\p{RGI_Emoji}]]", "v", "a").Should().BeNull();
+        Run("[^a--\\p{RGI_Emoji}]", "v", "a").Should().BeNull();
+        Run("[^\\p{RGI_Emoji}&&a]", "v", "a")!.Group(0).Should().Be("a");
+        Run("^[\\p{RGI_Emoji}&&[\u231A\\q{ab}]]$", "v", "\u231A").Should().NotBeNull();
+        Run("^[[\u231Ab]--\\p{RGI_Emoji}]$", "v", "\u231A").Should().BeNull();
+        Run("^[[\u231Ab]--\\p{RGI_Emoji}]$", "v", "b").Should().NotBeNull();
+
+        // Members of a property of strings and explicit strings match longest
+        // first together, and backtracking then tries the shorter ones.
+        const string Family = "\U0001F468\u200D\U0001F469\u200D\U0001F467";
+        const string Couple = "\U0001F468\u200D\U0001F469";
+        const string Flags = "[[\\p{RGI_Emoji_Flag_Sequence}--\\q{" + Be + "}]\\q{" + Fr + "a}]";
+        Run(Flags, "v", Fr + "a")!.Group(0).Should().Be(Fr + "a");
+        Run(Flags + "a", "v", Fr + "a")!.Group(0).Should().Be(Fr + "a");
+        Run("[[\\p{RGI_Emoji}--\\q{" + Be + "}]\\q{" + Couple + "}]", "v", Family)!.Group(0).Should().Be(Family);
+        Run("[[\\p{RGI_Emoji}--\\q{" + Be + "}]\\q{" + Couple + "}]\u200D\U0001F467", "v", Family)!.Group(0).Should().Be(Family);
+        Run("[\\p{RGI_Emoji_Flag_Sequence}\\q{" + Fr + "ab|" + Fr + "a}]", "v", Fr + "ab")!.Group(0).Should().Be(Fr + "ab");
+
+        // A count above the unroll budget runs the check on the backtracking matcher.
+        var counted = Run("(?:[\\p{RGI_Emoji_Flag_Sequence}--\\q{" + Be + "}]){0,2000}x", "v", Fr + Be + "x")!;
+        counted.Start.Should().Be(8);
+        counted.Group(0).Should().Be("x");
+        Run("(?:[\\p{RGI_Emoji_Flag_Sequence}--\\q{" + Be + "}]){0,2000}x", "v", Fr + Fr + "x")!.Group(0).Should().Be(Fr + Fr + "x");
+        Run("(?:[\\p{RGI_Emoji}&&\\q{" + Be + "|ab}]){2,2000}x", "v", Be + Be + "x")!.Start.Should().Be(0);
+        Run("(?:[\\p{RGI_Emoji}&&\\q{" + Be + "|ab}]){2,2000}x", "v", Be + Fr + "x").Should().BeNull();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-compiletocharset", "22.2.2.9 CompileToCharSet")]
+    [SpecFact]
+    public void Class_strings_fold_under_v_with_i_and_keep_the_empty_string()
+    {
+        Run("^[\\q{ABC}&&\\q{abc}]$", "vi", "aBc").Should().NotBeNull();
+        Run("^[\\q{ABC|x}--\\q{abc}]$", "vi", "abc").Should().BeNull();
+        Run("^[\\q{ABC|x}--\\q{abc}]$", "vi", "x").Should().NotBeNull();
+
+        Run("^[\\q{}]$", "v", "").Should().NotBeNull();
+        Run("^[\\q{|a}&&\\q{}]$", "v", "").Should().NotBeNull();
+        Run("^[\\q{a|}--\\q{}]$", "v", "").Should().BeNull();
+        Run("[\\q{a|}]", "v", "a")!.Group(0).Should().Be("a");
+    }
 }
