@@ -1,4 +1,5 @@
 using Starling.Js.Modules;
+using Starling.Net;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -22,6 +23,7 @@ internal sealed class StarlingModuleHost : IModuleHost
 {
     private readonly StarlingUrl _documentUrl;
     private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
+    private readonly StarlingHttpClient _http;
     private readonly CancellationToken _ct;
 
     private readonly Dictionary<string, string> _inlineSources = new(StringComparer.Ordinal);
@@ -32,10 +34,12 @@ internal sealed class StarlingModuleHost : IModuleHost
     public StarlingModuleHost(
         StarlingUrl documentUrl,
         Func<StarlingUrl, CancellationToken, Task<string?>> fetch,
+        StarlingHttpClient http,
         CancellationToken ct)
     {
         _documentUrl = documentUrl;
         _fetch = fetch;
+        _http = http;
         _ct = ct;
     }
 
@@ -99,5 +103,51 @@ internal sealed class StarlingModuleHost : IModuleHost
         }
 
         return _fetch(parsed.Value, _ct).GetAwaiter().GetResult();
+    }
+
+    /// <summary>Reads the module's bytes over the same schemes as
+    /// <see cref="FetchSource"/> without decoding them, because the text
+    /// fetch delegate cannot return bytes that are not valid text.</summary>
+    public byte[]? FetchBytes(string resolvedUrl)
+    {
+        var parsed = UrlParser.Parse(resolvedUrl);
+        if (parsed.IsErr)
+        {
+            return null;
+        }
+
+        var url = parsed.Value;
+        if (url.IsData)
+        {
+            return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
+        }
+
+        if (url.IsFile)
+        {
+            var path = url.ToFileSystemPath();
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            try
+            {
+                return File.ReadAllBytesAsync(path, _ct).GetAwaiter().GetResult();
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+        }
+
+        if (url.IsHttp || url.IsHttps)
+        {
+            var response = _http.GetAsync(url, _ct).GetAwaiter().GetResult();
+            return response.IsOk && response.Value.StatusCode is >= 200 and < 400
+                ? response.Value.Body.ToArray()
+                : null;
+        }
+
+        return null;
     }
 }
