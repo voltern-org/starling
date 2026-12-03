@@ -42,6 +42,7 @@ public static class WindowBinding
     private static readonly ConditionalWeakTable<Document, JsObject> LocationCache = new();
     // Track the Window so we can fire load events on it later.
     private static readonly ConditionalWeakTable<JsRealm, Document> RealmToDocument = new();
+    private static readonly ConditionalWeakTable<Document, JsRealm> ActiveRealms = new();
     // realm → layout host (optional): supplied by the engine when a
     // pre-script layout snapshot is available. Bindings consult it for
     // getBoundingClientRect / offsetWidth / getComputedStyle.
@@ -60,7 +61,13 @@ public static class WindowBinding
         ArgumentNullException.ThrowIfNull(document);
         var realm = runtime.Realm;
         RealmToRuntime.AddOrUpdate(realm, runtime);
+        if (RealmToDocument.TryGetValue(realm, out var previous))
+        {
+            DeactivateDocument(previous);
+        }
+
         RealmToDocument.AddOrUpdate(realm, document);
+        ActiveRealms.AddOrUpdate(document, realm);
         DocMeta.AddOrUpdate(document, new DocumentMeta(options.DocumentUrl ?? "about:blank", options));
         if (options.LayoutHost is { } layoutHost)
         {
@@ -527,6 +534,11 @@ public static class WindowBinding
         RealmToDocument.TryGetValue(realm, out var document)
             ? document
             : throw new InvalidOperationException("WindowBinding.Install has not run for this realm.");
+
+    internal static JsRealm? ActiveRealm(JsRealm realm, Document doc) =>
+        ActiveRealms.TryGetValue(doc, out var active) ? active : IFrameBinding.RealmForDocument(realm, doc);
+
+    internal static void DeactivateDocument(Document doc) => ActiveRealms.Remove(doc);
 
     /// <summary>True when the document is the realm's own document or an iframe's
     /// content document — i.e. associated with a browsing context. A document

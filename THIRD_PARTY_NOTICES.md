@@ -169,6 +169,13 @@ Sources:
 License: BSD-3-Clause for upstream Web Platform Tests material. The WHATWG
 Encoding Standard has its own terms for standard text and indexes.
 
+## Web Platform Tests HTML Reflection Data
+
+Path: `tools/Starling.IdlGen/Data/html-enumerated.json`
+
+Source: [WPT HTML reflection tables](https://github.com/web-platform-tests/wpt/tree/2f79718126841d68bf361edc9318123d82013ed7/html/dom),
+adapted to the HTML Standard. See [the upstream BSD-3-Clause license](testdata/wpt/LICENSE.md).
+
 ## Public Suffix List
 
 Path: `src/Starling.Net/Resources/Psl/effective_tld_names.dat`

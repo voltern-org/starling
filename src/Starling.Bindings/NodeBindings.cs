@@ -1036,6 +1036,18 @@ public static class NodeBindings
                 parentPrototype.Get("constructor").AsObject);
         }
 
+        EventTargetBinding.DefineAccessor(realm, protosByInterface["HTMLButtonElement"], "type",
+            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.String(HtmlFormControls.InputType(e)) : JsValue.String(""),
+            (thisV, args) =>
+            {
+                if (DomWrappers.UnwrapElement(thisV) is { } e)
+                {
+                    e.SetAttribute("type", args.Length > 0 ? JsValue.ToStringValue(args[0]) : "");
+                }
+
+                return JsValue.Undefined;
+            });
+
         var tagMap = new Dictionary<string, JsObject>(Generated.DeclarativeMembersGenerated.HtmlTags.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var (tag, interfaceName) in Generated.DeclarativeMembersGenerated.HtmlTags)
         {
@@ -1808,9 +1820,6 @@ public static class NodeBindings
 
     private static void InstallFormControlAccessors(JsRealm realm, JsObject proto)
     {
-        EventTargetBinding.DefineAccessor(realm, proto, "type",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.String(HtmlFormControls.InputType(e)) : JsValue.String(""),
-            (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { e.SetAttribute("type", args.Length > 0 ? JsValue.ToStringValue(args[0]) : ""); } return JsValue.Undefined; });
         EventTargetBinding.DefineAccessor(realm, proto, "disabled",
             (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.Boolean(e.HasAttribute("disabled")) : JsValue.False,
             (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { SetBoolAttr(e, "disabled", args.Length > 0 && JsValue.ToBoolean(args[0])); } return JsValue.Undefined; });

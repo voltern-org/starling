@@ -145,6 +145,7 @@ public static class IFrameBinding
     /// new src lands). Disposes the previous nested runtime, if any.</summary>
     private static void AssignDocument(BrowsingContext ctx, Document doc, string url)
     {
+        WindowBinding.DeactivateDocument(ctx.Document);
         ctx.Document = doc;
         ctx.DocumentUrl = url;
         ctx.Runtime = null;

@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 134 of 492
-# members: 1471 of 4214
+# members: 1535 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -458,6 +458,7 @@ HTMLAnchorElement.prototype.download
 HTMLAnchorElement.prototype.hreflang
 HTMLAnchorElement.prototype.name
 HTMLAnchorElement.prototype.ping
+HTMLAnchorElement.prototype.referrerPolicy
 HTMLAnchorElement.prototype.rel
 HTMLAnchorElement.prototype.relList
 HTMLAnchorElement.prototype.rev
@@ -471,6 +472,7 @@ HTMLAreaElement.prototype.download
 HTMLAreaElement.prototype.hreflang
 HTMLAreaElement.prototype.noHref
 HTMLAreaElement.prototype.ping
+HTMLAreaElement.prototype.referrerPolicy
 HTMLAreaElement.prototype.rel
 HTMLAreaElement.prototype.relList
 HTMLAreaElement.prototype.shape
@@ -486,15 +488,36 @@ HTMLBodyElement.prototype.aLink
 HTMLBodyElement.prototype.background
 HTMLBodyElement.prototype.bgColor
 HTMLBodyElement.prototype.link
+HTMLBodyElement.prototype.onafterprint
+HTMLBodyElement.prototype.onbeforeprint
+HTMLBodyElement.prototype.onbeforeunload
+HTMLBodyElement.prototype.onhashchange
+HTMLBodyElement.prototype.onlanguagechange
+HTMLBodyElement.prototype.onmessage
+HTMLBodyElement.prototype.onmessageerror
+HTMLBodyElement.prototype.onoffline
+HTMLBodyElement.prototype.ononline
+HTMLBodyElement.prototype.onpagehide
+HTMLBodyElement.prototype.onpagereveal
+HTMLBodyElement.prototype.onpageshow
+HTMLBodyElement.prototype.onpageswap
+HTMLBodyElement.prototype.onpopstate
+HTMLBodyElement.prototype.onrejectionhandled
+HTMLBodyElement.prototype.onstorage
+HTMLBodyElement.prototype.onunhandledrejection
+HTMLBodyElement.prototype.onunload
 HTMLBodyElement.prototype.text
 HTMLBodyElement.prototype.vLink
 HTMLButtonElement
 HTMLButtonElement.prototype.commandForElement
 HTMLButtonElement.prototype.disabled
+HTMLButtonElement.prototype.formEnctype
+HTMLButtonElement.prototype.formMethod
 HTMLButtonElement.prototype.formNoValidate
 HTMLButtonElement.prototype.formTarget
 HTMLButtonElement.prototype.name
 HTMLButtonElement.prototype.popoverTargetElement
+HTMLButtonElement.prototype.type
 HTMLButtonElement.prototype.value
 HTMLCanvasElement
 HTMLCollection
@@ -515,9 +538,12 @@ HTMLDivElement.prototype.align
 HTMLElement
 HTMLElement.prototype.accessKey
 HTMLElement.prototype.autofocus
+HTMLElement.prototype.dir
+HTMLElement.prototype.enterKeyHint
 HTMLElement.prototype.headingOffset
 HTMLElement.prototype.headingReset
 HTMLElement.prototype.inert
+HTMLElement.prototype.inputMode
 HTMLElement.prototype.lang
 HTMLElement.prototype.onabort
 HTMLElement.prototype.onanimationcancel
@@ -635,6 +661,10 @@ HTMLFontElement.prototype.face
 HTMLFontElement.prototype.size
 HTMLFormElement
 HTMLFormElement.prototype.acceptCharset
+HTMLFormElement.prototype.autocomplete
+HTMLFormElement.prototype.encoding
+HTMLFormElement.prototype.enctype
+HTMLFormElement.prototype.method
 HTMLFormElement.prototype.name
 HTMLFormElement.prototype.noValidate
 HTMLFormElement.prototype.rel
@@ -651,6 +681,24 @@ HTMLFrameElement.prototype.scrolling
 HTMLFrameElement.prototype.src
 HTMLFrameSetElement
 HTMLFrameSetElement.prototype.cols
+HTMLFrameSetElement.prototype.onafterprint
+HTMLFrameSetElement.prototype.onbeforeprint
+HTMLFrameSetElement.prototype.onbeforeunload
+HTMLFrameSetElement.prototype.onhashchange
+HTMLFrameSetElement.prototype.onlanguagechange
+HTMLFrameSetElement.prototype.onmessage
+HTMLFrameSetElement.prototype.onmessageerror
+HTMLFrameSetElement.prototype.onoffline
+HTMLFrameSetElement.prototype.ononline
+HTMLFrameSetElement.prototype.onpagehide
+HTMLFrameSetElement.prototype.onpagereveal
+HTMLFrameSetElement.prototype.onpageshow
+HTMLFrameSetElement.prototype.onpageswap
+HTMLFrameSetElement.prototype.onpopstate
+HTMLFrameSetElement.prototype.onrejectionhandled
+HTMLFrameSetElement.prototype.onstorage
+HTMLFrameSetElement.prototype.onunhandledrejection
+HTMLFrameSetElement.prototype.onunload
 HTMLFrameSetElement.prototype.rows
 HTMLHRElement
 HTMLHRElement.prototype.align
@@ -673,6 +721,7 @@ HTMLIFrameElement.prototype.longDesc
 HTMLIFrameElement.prototype.marginHeight
 HTMLIFrameElement.prototype.marginWidth
 HTMLIFrameElement.prototype.name
+HTMLIFrameElement.prototype.referrerPolicy
 HTMLIFrameElement.prototype.sandbox
 HTMLIFrameElement.prototype.scrolling
 HTMLIFrameElement.prototype.src
@@ -682,11 +731,14 @@ HTMLImageElement.prototype.align
 HTMLImageElement.prototype.alt
 HTMLImageElement.prototype.border
 HTMLImageElement.prototype.controls
+HTMLImageElement.prototype.crossOrigin
+HTMLImageElement.prototype.decoding
 HTMLImageElement.prototype.hspace
 HTMLImageElement.prototype.isMap
 HTMLImageElement.prototype.longDesc
 HTMLImageElement.prototype.lowsrc
 HTMLImageElement.prototype.name
+HTMLImageElement.prototype.referrerPolicy
 HTMLImageElement.prototype.sizes
 HTMLImageElement.prototype.src
 HTMLImageElement.prototype.srcset
@@ -701,6 +753,8 @@ HTMLInputElement.prototype.defaultChecked
 HTMLInputElement.prototype.defaultValue
 HTMLInputElement.prototype.dirName
 HTMLInputElement.prototype.disabled
+HTMLInputElement.prototype.formEnctype
+HTMLInputElement.prototype.formMethod
 HTMLInputElement.prototype.formNoValidate
 HTMLInputElement.prototype.formTarget
 HTMLInputElement.prototype.max
@@ -717,6 +771,7 @@ HTMLInputElement.prototype.required
 HTMLInputElement.prototype.size
 HTMLInputElement.prototype.src
 HTMLInputElement.prototype.step
+HTMLInputElement.prototype.type
 HTMLInputElement.prototype.useMap
 HTMLLIElement
 HTMLLIElement.prototype.type
@@ -726,8 +781,10 @@ HTMLLabelElement.prototype.htmlFor
 HTMLLegendElement
 HTMLLegendElement.prototype.align
 HTMLLinkElement
+HTMLLinkElement.prototype.as
 HTMLLinkElement.prototype.blocking
 HTMLLinkElement.prototype.charset
+HTMLLinkElement.prototype.crossOrigin
 HTMLLinkElement.prototype.disabled
 HTMLLinkElement.prototype.href
 HTMLLinkElement.prototype.hreflang
@@ -735,6 +792,7 @@ HTMLLinkElement.prototype.imageSizes
 HTMLLinkElement.prototype.imageSrcset
 HTMLLinkElement.prototype.integrity
 HTMLLinkElement.prototype.media
+HTMLLinkElement.prototype.referrerPolicy
 HTMLLinkElement.prototype.rel
 HTMLLinkElement.prototype.relList
 HTMLLinkElement.prototype.rev
@@ -766,8 +824,11 @@ HTMLMediaElement.NETWORK_LOADING
 HTMLMediaElement.NETWORK_NO_SOURCE
 HTMLMediaElement.prototype.autoplay
 HTMLMediaElement.prototype.controls
+HTMLMediaElement.prototype.crossOrigin
 HTMLMediaElement.prototype.defaultMuted
+HTMLMediaElement.prototype.loading
 HTMLMediaElement.prototype.loop
+HTMLMediaElement.prototype.preload
 HTMLMediaElement.prototype.src
 HTMLMenuElement
 HTMLMenuElement.prototype.compact
@@ -829,6 +890,7 @@ HTMLQuoteElement.prototype.cite
 HTMLScriptElement
 HTMLScriptElement.prototype.blocking
 HTMLScriptElement.prototype.charset
+HTMLScriptElement.prototype.crossOrigin
 HTMLScriptElement.prototype.defer
 HTMLScriptElement.prototype.event
 HTMLScriptElement.prototype.htmlFor
@@ -872,6 +934,7 @@ HTMLTableCellElement.prototype.headers
 HTMLTableCellElement.prototype.height
 HTMLTableCellElement.prototype.noWrap
 HTMLTableCellElement.prototype.rowSpan
+HTMLTableCellElement.prototype.scope
 HTMLTableCellElement.prototype.vAlign
 HTMLTableCellElement.prototype.width
 HTMLTableColElement
@@ -928,6 +991,7 @@ HTMLTrackElement.LOADED
 HTMLTrackElement.LOADING
 HTMLTrackElement.NONE
 HTMLTrackElement.prototype.default
+HTMLTrackElement.prototype.kind
 HTMLTrackElement.prototype.label
 HTMLTrackElement.prototype.src
 HTMLTrackElement.prototype.srclang

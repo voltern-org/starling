@@ -1,0 +1,396 @@
+[
+  {
+    "interface": "HTMLAnchorElement",
+    "attribute": "referrerPolicy",
+    "contentAttribute": "referrerpolicy",
+    "keywords": [
+      "",
+      "no-referrer",
+      "no-referrer-when-downgrade",
+      "same-origin",
+      "origin",
+      "strict-origin",
+      "origin-when-cross-origin",
+      "strict-origin-when-cross-origin",
+      "unsafe-url"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLAreaElement",
+    "attribute": "referrerPolicy",
+    "contentAttribute": "referrerpolicy",
+    "keywords": [
+      "",
+      "no-referrer",
+      "no-referrer-when-downgrade",
+      "same-origin",
+      "origin",
+      "strict-origin",
+      "origin-when-cross-origin",
+      "strict-origin-when-cross-origin",
+      "unsafe-url"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLButtonElement",
+    "attribute": "formEnctype",
+    "contentAttribute": "formenctype",
+    "keywords": [
+      "application/x-www-form-urlencoded",
+      "multipart/form-data",
+      "text/plain"
+    ],
+    "missing": "",
+    "invalid": "application/x-www-form-urlencoded"
+  },
+  {
+    "interface": "HTMLButtonElement",
+    "attribute": "formMethod",
+    "contentAttribute": "formmethod",
+    "keywords": [
+      "get",
+      "post",
+      "dialog"
+    ],
+    "missing": "",
+    "invalid": "get"
+  },
+  {
+    "interface": "HTMLElement",
+    "attribute": "dir",
+    "contentAttribute": "dir",
+    "keywords": [
+      "ltr",
+      "rtl",
+      "auto"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLElement",
+    "attribute": "enterKeyHint",
+    "contentAttribute": "enterkeyhint",
+    "keywords": [
+      "enter",
+      "done",
+      "go",
+      "next",
+      "previous",
+      "search",
+      "send"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLElement",
+    "attribute": "inputMode",
+    "contentAttribute": "inputmode",
+    "keywords": [
+      "none",
+      "text",
+      "tel",
+      "url",
+      "email",
+      "numeric",
+      "decimal",
+      "search"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLFormElement",
+    "attribute": "autocomplete",
+    "contentAttribute": "autocomplete",
+    "keywords": [
+      "on",
+      "off"
+    ],
+    "missing": "on",
+    "invalid": "on"
+  },
+  {
+    "interface": "HTMLFormElement",
+    "attribute": "encoding",
+    "contentAttribute": "enctype",
+    "keywords": [
+      "application/x-www-form-urlencoded",
+      "multipart/form-data",
+      "text/plain"
+    ],
+    "missing": "application/x-www-form-urlencoded",
+    "invalid": "application/x-www-form-urlencoded"
+  },
+  {
+    "interface": "HTMLFormElement",
+    "attribute": "enctype",
+    "contentAttribute": "enctype",
+    "keywords": [
+      "application/x-www-form-urlencoded",
+      "multipart/form-data",
+      "text/plain"
+    ],
+    "missing": "application/x-www-form-urlencoded",
+    "invalid": "application/x-www-form-urlencoded"
+  },
+  {
+    "interface": "HTMLFormElement",
+    "attribute": "method",
+    "contentAttribute": "method",
+    "keywords": [
+      "get",
+      "post",
+      "dialog"
+    ],
+    "missing": "get",
+    "invalid": "get"
+  },
+  {
+    "interface": "HTMLIFrameElement",
+    "attribute": "referrerPolicy",
+    "contentAttribute": "referrerpolicy",
+    "keywords": [
+      "",
+      "no-referrer",
+      "no-referrer-when-downgrade",
+      "same-origin",
+      "origin",
+      "strict-origin",
+      "origin-when-cross-origin",
+      "strict-origin-when-cross-origin",
+      "unsafe-url"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLImageElement",
+    "attribute": "crossOrigin",
+    "contentAttribute": "crossorigin",
+    "keywords": [
+      "anonymous",
+      "use-credentials"
+    ],
+    "missing": null,
+    "invalid": "anonymous",
+    "empty": "anonymous"
+  },
+  {
+    "interface": "HTMLImageElement",
+    "attribute": "decoding",
+    "contentAttribute": "decoding",
+    "keywords": [
+      "async",
+      "sync",
+      "auto"
+    ],
+    "missing": "auto",
+    "invalid": "auto"
+  },
+  {
+    "interface": "HTMLImageElement",
+    "attribute": "referrerPolicy",
+    "contentAttribute": "referrerpolicy",
+    "keywords": [
+      "",
+      "no-referrer",
+      "no-referrer-when-downgrade",
+      "same-origin",
+      "origin",
+      "strict-origin",
+      "origin-when-cross-origin",
+      "strict-origin-when-cross-origin",
+      "unsafe-url"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLInputElement",
+    "attribute": "formEnctype",
+    "contentAttribute": "formenctype",
+    "keywords": [
+      "application/x-www-form-urlencoded",
+      "multipart/form-data",
+      "text/plain"
+    ],
+    "missing": "",
+    "invalid": "application/x-www-form-urlencoded"
+  },
+  {
+    "interface": "HTMLInputElement",
+    "attribute": "formMethod",
+    "contentAttribute": "formmethod",
+    "keywords": [
+      "get",
+      "post",
+      "dialog"
+    ],
+    "missing": "",
+    "invalid": "get"
+  },
+  {
+    "interface": "HTMLInputElement",
+    "attribute": "type",
+    "contentAttribute": "type",
+    "keywords": [
+      "month",
+      "week",
+      "hidden",
+      "text",
+      "search",
+      "tel",
+      "url",
+      "email",
+      "password",
+      "date",
+      "time",
+      "datetime-local",
+      "number",
+      "range",
+      "color",
+      "checkbox",
+      "radio",
+      "file",
+      "submit",
+      "image",
+      "reset",
+      "button"
+    ],
+    "missing": "text",
+    "invalid": "text"
+  },
+  {
+    "interface": "HTMLLinkElement",
+    "attribute": "as",
+    "contentAttribute": "as",
+    "keywords": [
+      "fetch",
+      "font",
+      "image",
+      "script",
+      "style",
+      "track",
+      "json",
+      "text",
+      "audioworklet",
+      "paintworklet",
+      "serviceworker",
+      "sharedworker",
+      "worker"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLLinkElement",
+    "attribute": "crossOrigin",
+    "contentAttribute": "crossorigin",
+    "keywords": [
+      "anonymous",
+      "use-credentials"
+    ],
+    "missing": null,
+    "invalid": "anonymous",
+    "empty": "anonymous"
+  },
+  {
+    "interface": "HTMLLinkElement",
+    "attribute": "referrerPolicy",
+    "contentAttribute": "referrerpolicy",
+    "keywords": [
+      "",
+      "no-referrer",
+      "no-referrer-when-downgrade",
+      "same-origin",
+      "origin",
+      "strict-origin",
+      "origin-when-cross-origin",
+      "strict-origin-when-cross-origin",
+      "unsafe-url"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLMediaElement",
+    "attribute": "crossOrigin",
+    "contentAttribute": "crossorigin",
+    "keywords": [
+      "anonymous",
+      "use-credentials"
+    ],
+    "missing": null,
+    "invalid": "anonymous",
+    "empty": "anonymous"
+  },
+  {
+    "interface": "HTMLMediaElement",
+    "attribute": "loading",
+    "contentAttribute": "loading",
+    "keywords": [
+      "lazy",
+      "eager"
+    ],
+    "missing": "eager",
+    "invalid": "eager"
+  },
+  {
+    "interface": "HTMLMediaElement",
+    "attribute": "preload",
+    "contentAttribute": "preload",
+    "keywords": [
+      "none",
+      "metadata",
+      "auto"
+    ],
+    "missing": "metadata",
+    "invalid": "metadata",
+    "empty": "auto"
+  },
+  {
+    "interface": "HTMLScriptElement",
+    "attribute": "crossOrigin",
+    "contentAttribute": "crossorigin",
+    "keywords": [
+      "anonymous",
+      "use-credentials"
+    ],
+    "missing": null,
+    "invalid": "anonymous",
+    "empty": "anonymous"
+  },
+  {
+    "interface": "HTMLTableCellElement",
+    "attribute": "scope",
+    "contentAttribute": "scope",
+    "keywords": [
+      "row",
+      "col",
+      "rowgroup",
+      "colgroup"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLTrackElement",
+    "attribute": "kind",
+    "contentAttribute": "kind",
+    "keywords": [
+      "subtitles",
+      "captions",
+      "descriptions",
+      "chapters",
+      "metadata"
+    ],
+    "missing": "subtitles",
+    "invalid": "metadata"
+  }
+]

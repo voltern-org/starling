@@ -57,6 +57,56 @@ public sealed class DeclarativeMembersTests
     }
 
     [TestMethod]
+    public void Enumerated_attributes_return_canonical_values_and_preserve_the_written_spelling()
+    {
+        Eval("""
+            var input = document.createElement('input');
+            var img = document.createElement('img');
+            var track = document.createElement('track');
+            var form = document.createElement('form');
+            var missing = track.kind;
+            track.kind = ' chapters ';
+            input.formMethod = 'DIALOG';
+            input.type = 'unsupported';
+            form.encoding = 'TEXT/PLAIN';
+            img.crossOrigin = '';
+            var anonymous = img.crossOrigin;
+            img.crossOrigin = undefined;
+            result = [missing, track.kind, input.formMethod, input.type, form.enctype,
+                form.getAttribute('enctype'), anonymous, img.crossOrigin === null,
+                img.hasAttribute('crossorigin')].join();
+        """).AsString.Should().Be("subtitles,metadata,dialog,text,text/plain,TEXT/PLAIN,anonymous,true,false");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#determine-the-target-of-an-event-handler", "8.1.8.1")]
+    public void Body_and_frameset_share_the_active_documents_window_handlers()
+    {
+        Eval("""
+            var body = document.createElement('body');
+            var frameset = document.createElement('frameset');
+            var inactive = document.implementation.createHTMLDocument('').body;
+            var frame = document.createElement('iframe');
+            document.body.appendChild(frame);
+            var count = 0;
+            function handle() { if (this === window) { count++; } }
+            body.onhashchange = handle;
+            frameset.onload = handle;
+            inactive.onload = null;
+            frame.contentDocument.body.onscroll = handle;
+            window.dispatchEvent(new Event('hashchange'));
+            window.dispatchEvent(new Event('load'));
+            var shared = [window.onload === handle, body.onload === handle, frameset.onhashchange === handle];
+            window.onload = null;
+            frameset.onclick = handle;
+            result = [count, shared.join(), frameset.onload === null, inactive.onload === null,
+                window.onclick === null, Object.hasOwn(HTMLFrameSetElement.prototype, 'onhashchange'),
+                Object.hasOwn(HTMLElement.prototype, 'onload'), frame.contentWindow.onscroll === handle,
+                window.onscroll === null].join();
+        """).AsString.Should().Be("2,true,true,true,true,true,true,true,true,true,true");
+    }
+
+    [TestMethod]
     public void Long_attributes_follow_the_limits_of_the_IDL()
     {
         // maxLength is limited to non-negative numbers with default -1.

@@ -1079,23 +1079,35 @@ public static class EventTargetBinding
     /// non-callable) deactivates the handler. Bundlers rely on this shape —
     /// webpack's chunk loader wires <c>script.onload</c>/<c>script.onerror</c>
     /// as properties, never via addEventListener.</summary>
-    internal static void DefineEventHandlerAccessor(JsRealm realm, JsObject proto, string type)
+    internal static void DefineEventHandlerAccessor(JsRealm realm, JsObject proto, string type, bool reflectWindow)
     {
+        (JsRealm Realm, JsObject Wrapper)? Target(JsValue receiver)
+        {
+            if (reflectWindow && DomWrappers.UnwrapElement(receiver) is
+                { Namespace: Element.HtmlNamespace, LocalName: "body" or "frameset" } element)
+            {
+                return element.OwnerDocument is { } doc && WindowBinding.ActiveRealm(realm, doc) is { } active
+                    ? (active, active.GlobalObject) : null;
+            }
+
+            return receiver.IsObject ? (realm, receiver.AsObject) : null;
+        }
+
         DefineAccessor(realm, proto, "on" + type,
             getter: (thisV, _) =>
-                thisV.IsObject
-                && HandlerSlots.TryGetValue(thisV.AsObject, out var slots)
+                Target(thisV) is { } target
+                && HandlerSlots.TryGetValue(target.Wrapper, out var slots)
                 && slots.Values.TryGetValue(type, out var v)
                     ? v
                     : JsValue.Null,
             setter: (thisV, args) =>
             {
-                if (!thisV.IsObject)
+                if (Target(thisV) is not { } target)
                 {
                     return JsValue.Undefined;
                 }
 
-                var wrapper = thisV.AsObject;
+                var (targetRealm, wrapper) = target;
                 var value = args.Length > 0 ? args[0] : JsValue.Undefined;
                 var slots = HandlerSlots.GetValue(wrapper, _ => new EventHandlerSlots());
 
@@ -1111,7 +1123,7 @@ public static class EventTargetBinding
                     return JsValue.Undefined;
                 }
 
-                var host = ResolveHost(thisV);
+                var host = ResolveHost(JsValue.Object(wrapper));
                 if (host is null)
                 {
                     // No backing host target — forget the registration so a
@@ -1126,7 +1138,7 @@ public static class EventTargetBinding
                         && s.Values.TryGetValue(type, out var h)
                         && h.IsObject)
                     {
-                        InvokeJsListener(realm, h.AsObject, ev);
+                        InvokeJsListener(targetRealm, h.AsObject, ev);
                     }
                 }, new AddEventListenerOptions(Capture: false, Once: false, Passive: false));
                 return JsValue.Undefined;

@@ -8,8 +8,7 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings;
 
 /// <summary>
-/// Runtime for <c>Generated/DeclarativeMembers.g.cs</c>: the members that Web
-/// IDL describes in full, so tools/Starling.IdlGen emits one call for each.
+/// Runtime for <c>Generated/DeclarativeMembers.g.cs</c>.
 /// A call selects an interface, then defines members on it. A member is not
 /// defined when the object already has an own property of that name, so a
 /// hand-written member keeps priority. The value rules of reflected attributes
@@ -66,15 +65,30 @@ internal sealed class DeclarativeMembers(JsRealm realm)
         }
     }
 
-    public void Handler(string type)
+    public void Handler(string type, bool reflectWindow)
     {
         if (Free("on" + type))
         {
-            EventTargetBinding.DefineEventHandlerAccessor(realm, _target, type);
+            EventTargetBinding.DefineEventHandlerAccessor(realm, _target, type, reflectWindow);
         }
     }
 
     // ---- reflected attributes ----------------------------------------------------
+
+    public void Enumerated(string name, string attr, string[] keywords, string? missing, string invalid, string empty) =>
+        Define(name, e => ReflectedAttributes.GetEnumerated(e, attr, keywords, missing, invalid, empty) is { } keyword
+                ? JsValue.String(keyword) : JsValue.Null,
+            (e, v) =>
+            {
+                if (missing is null && v.IsNullish)
+                {
+                    e.RemoveAttribute(attr);
+                }
+                else
+                {
+                    Write(e, attr, ToDomString(v));
+                }
+            });
 
     public void Str(string name, string attr) =>
         Define(name, e => JsValue.String(e.GetAttribute(attr) ?? ""), (e, v) => Write(e, attr, ToDomString(v)));

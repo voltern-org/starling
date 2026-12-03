@@ -65,7 +65,7 @@ public class DeclarativeMembersEmitterTests
     {
         var docs = new[] { IdlParser.Parse(Idl) };
         return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), WindowSurface.Build(docs))
-            .Emit(tags.Length > 0 ? tags : Tags, out members);
+            .Emit(tags.Length > 0 ? tags : Tags, [], out members);
     }
 
     [TestMethod]
@@ -128,7 +128,7 @@ public class DeclarativeMembersEmitterTests
         Kind("ElementInternals", "ariaLabel").Should().Be(DeclarativeKind.NeedsCode);
         Kind("Element", "ariaLabel").Should().Be(DeclarativeKind.Reflected);
         // A body handler from WindowEventHandlers forwards to the Window.
-        Kind("HTMLBodyElement", "onhashchange").Should().Be(DeclarativeKind.NeedsCode);
+        Kind("HTMLBodyElement", "onhashchange").Should().Be(DeclarativeKind.EventHandler);
         Kind("Window", "onhashchange").Should().Be(DeclarativeKind.EventHandler);
         Kind("Window", "ontouchstart").Should().Be(DeclarativeKind.NotExposed);
         Kind("HTMLElement", "ontouchstart").Should().Be(DeclarativeKind.NotExposed);
@@ -146,9 +146,9 @@ public class DeclarativeMembersEmitterTests
             return code[start..code.IndexOf("        }", start, StringComparison.Ordinal)];
         }
 
-        Block("if (m.Global())").Should().Contain("m.Handler(\"click\");").And.Contain("m.Handler(\"hashchange\");")
+        Block("if (m.Global())").Should().Contain("m.Handler(\"click\", reflectWindow: false);").And.Contain("m.Handler(\"hashchange\", reflectWindow: false);")
             .And.NotContain("touchstart");
-        Block("if (m.Interface(\"HTMLElement\"))").Should().Contain("m.Handler(\"click\");").And.NotContain("hashchange");
+        Block("if (m.Interface(\"HTMLElement\"))").Should().Contain("m.Handler(\"click\", reflectWindow: false);").And.NotContain("hashchange");
         Block("if (m.Interface(\"HTMLMediaElement\"))").Should().Contain("m.Constant(\"HAVE_NOTHING\", 0);");
         Block("if (m.Interface(\"NodeFilterLike\"))").Should().Contain("m.Constant(\"SHOW_ALL\", 0xFFFFFFFF);");
         code.Should().NotContain("m.Interface(\"HTMLAudioElement\")", "an interface with no generated member has no block");

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Starling.IdlGen.Emit;
 using Starling.IdlGen.Mapping;
 using Starling.IdlGen.Merging;
@@ -201,7 +202,9 @@ public static class Program
         var tags = DeclarativeMembersEmitter.LoadTags(
             Path.Combine(repoRoot, "testdata", "webref", "elements", "html.json"),
             Path.Combine(repoRoot, "tools", "Starling.IdlGen", "Data", "html-obsolete-elements.json"));
-        return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), Surface.WindowSurface.Build(docs)).Emit(tags, out members);
+        using var enumerated = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "tools", "Starling.IdlGen", "Data", "html-enumerated.json")));
+        return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), Surface.WindowSurface.Build(docs))
+            .Emit(tags, enumerated.RootElement.EnumerateArray(), out members);
     }
 
     // One generated file for each group of Data/interface-bindings: see InterfaceBindingsEmitter.

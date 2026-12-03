@@ -37,12 +37,13 @@ dotnet test tests/Starling.BindingSurface.Tests
 
 ## Declarative members
 
-`Emit/DeclarativeMembersEmitter.cs` emits the members that Web IDL describes in
-full, for every interface that the input exposes on `Window`:
+`Emit/DeclarativeMembersEmitter.cs` emits declarative members for every
+interface that the input exposes on `Window`:
 
 - constants,
 - event handler attributes,
 - attributes that reflect a content attribute (`[Reflect]` and its variants),
+- enumerated attributes listed in `Data/html-enumerated.json`,
 - the HTML element interfaces, with their parents and their tag names.
 
 These members need no code of their own. Do not write one by hand. `emit` prints
@@ -57,8 +58,19 @@ how many members of the surface are in each group.
   a member that a hand-written installer defined.
 - The value rules of reflected attributes are in
   `src/Starling.Dom/ReflectedAttributes.cs`.
-- Not generated: an attribute with `[ReflectSetter]`, an enumerated attribute,
-  a handler on `body` or `frameset` that forwards to `Window`, and the four
+- Each enumerated row names one IDL attribute, its content attribute, its
+  canonical keywords, and its missing and invalid defaults. `empty` names a
+  canonical keyword when the empty string is an alias. A null missing default
+  identifies a nullable attribute; the generator checks it against the IDL.
+  Rows come from the pinned WPT `html/dom` reflection tables. The HTML Standard
+  supplies the [form methods](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fs-method)
+  and [link destinations](https://html.spec.whatwg.org/multipage/semantics.html#attr-link-as).
+  Starling chooses `metadata` for both implementation-defined `preload` defaults.
+- A `WindowEventHandlers` accessor on `body` or `frameset` uses the active
+  document's Window. The [six Window-reflecting handlers](https://html.spec.whatwg.org/multipage/webappapis.html#window-reflecting-body-element-event-handler-set)
+  on `HTMLElement.prototype` use the same rule for those two receivers only.
+- Not generated: attributes with `[ReflectSetter]`, enumerated attributes
+  without data rows, and the four
   legacy touch handlers, which a user agent without touch input does not expose.
 
 ## Interface bindings

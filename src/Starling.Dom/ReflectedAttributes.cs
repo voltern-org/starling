@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace Starling.Dom;
 
@@ -17,6 +18,32 @@ public static class ReflectedAttributes
     // Explicitly set attr-elements. An entry is a WeakReference<Element> for an
     // Element? attribute and a list of them for a FrozenArray<Element>? attribute.
     private static readonly ConditionalWeakTable<Element, Dictionary<string, object>> ExplicitElements = new();
+
+    /// <summary>Returns the canonical keyword without changing the content attribute's spelling.</summary>
+    public static string? GetEnumerated(Element element, string attribute, ReadOnlySpan<string> keywords,
+        string? missing, string invalid, string empty)
+    {
+        string? value = element.GetAttribute(attribute);
+        if (value is null)
+        {
+            return missing;
+        }
+
+        if (value.Length == 0)
+        {
+            return empty;
+        }
+
+        foreach (string keyword in keywords)
+        {
+            if (Ascii.EqualsIgnoreCase(value, keyword))
+            {
+                return keyword;
+            }
+        }
+
+        return invalid;
+    }
 
     // ---- long and unsigned long ---------------------------------------------
 
