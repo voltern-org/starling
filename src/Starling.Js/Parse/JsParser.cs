@@ -350,8 +350,11 @@ public ref partial struct JsParser
                     // expressions and nested-arrow parameter positions). Set the
                     // async context for the duration of the param parse so
                     // ParseBindingTarget / ParseUnary reject `await` uses.
+                    // §15.9.1 — the parameters may not contain an AwaitExpression either.
                     var savedAsyncParams = _inAsync;
+                    var savedFormalParams = _inFormalParameters;
                     _inAsync = true;
+                    _inFormalParameters = true;
                     try
                     {
                         if (!Check(JsTokenKind.RParen))
@@ -376,7 +379,12 @@ public ref partial struct JsParser
                         }
                         Expect(JsTokenKind.RParen, "expected ')' in async arrow params");
                     }
-                    finally { _inAsync = savedAsyncParams; }
+                    finally
+                    {
+                        _inAsync = savedAsyncParams;
+                        _inFormalParameters = savedFormalParams;
+                    }
+
                     Expect(JsTokenKind.Arrow, "expected '=>' after async arrow params");
                     return ParseArrowBody(ps, asyncTok.Start, async: true);
                 }

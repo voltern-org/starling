@@ -473,7 +473,7 @@ public ref partial struct JsParser
                     && ivd.Declarations[0] is { Init: not null, Id: Identifier }
                     && !_strict && Check(JsTokenKind.In))
                 {
-                    return FinishForIn(start, ivd);
+                    return FinishForIn(start, ivd, isAwait);
                 }
 
                 if (init is VariableDeclaration vd && vd.Declarations.Count == 1
@@ -481,7 +481,7 @@ public ref partial struct JsParser
                 {
                     if (Check(JsTokenKind.In))
                     {
-                        return FinishForIn(start, vd);
+                        return FinishForIn(start, vd, isAwait);
                     }
 
                     if (IsContextualOf())
@@ -499,7 +499,7 @@ public ref partial struct JsParser
                     var cover = ParseLeftHandSide();
                     if (Check(JsTokenKind.In))
                     {
-                        return FinishForIn(start, cover);
+                        return FinishForIn(start, cover, isAwait);
                     }
 
                     if (IsContextualOf())
@@ -516,7 +516,7 @@ public ref partial struct JsParser
                     var expr = ParseExpressionNoIn();
                     if (Check(JsTokenKind.In))
                     {
-                        return FinishForIn(start, expr);
+                        return FinishForIn(start, expr, isAwait);
                     }
 
                     if (IsContextualOf())
@@ -572,8 +572,14 @@ public ref partial struct JsParser
     private bool IsContextualOf()
         => _current.Kind == JsTokenKind.Identifier && _current.TextEquals("of");
 
-    private ForInStatement FinishForIn(JsPosition start, AstNode left)
+    private ForInStatement FinishForIn(JsPosition start, AstNode left, bool isAwait)
     {
+        // §14.7.5 — `for await` has only the for-of form.
+        if (isAwait)
+        {
+            throw new JsParseException("'for await' requires an 'of' iteration clause", _current.Start);
+        }
+
         if (left is Expression expr)
         {
             // §14.7.5.1 — `for (a = 0 in o)` is never valid; only a sloppy

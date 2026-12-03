@@ -175,13 +175,13 @@ public class ReflectTests
     [SpecFact]
     public void Construct_throws_when_newTarget_proxy_is_revoked_while_reading_prototype()
         => Eval(@"
-            [Object, RegExp, ArrayBuffer, function () {}].map(function (C) {
+            [Object, RegExp, ArrayBuffer, function () {}, Date, Intl.Collator, Intl.DateTimeFormat].map(function (C) {
                 var r = Proxy.revocable(function () {}, {
                     get: function (t, k) { if (k === 'prototype') { r.revoke(); return undefined; } return t[k]; }
                 });
                 try { Reflect.construct(C, [], r.proxy); return 'none'; } catch (e) { return e.constructor === TypeError; }
             }).join();
-        ").AsString.Should().Be("true,true,true,true");
+        ").AsString.Should().Be("true,true,true,true,true,true,true");
 
     private static JsValue Eval(string src)
     {

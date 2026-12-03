@@ -384,6 +384,30 @@ public class JsParserEarlyErrorTests
     }
 
     [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-async-arrow-function-definitions-static-semantics-early-errors", "15.9.1 Static Semantics: Early Errors")]
+    public void Async_arrow_parameters_reject_await_expressions()
+    {
+        Bad("async(a = await/r/g) => {};");
+        Bad("async(a = await) => {};");
+        Bad("async function f() { async (a = await 1) => {}; }");
+        Bad("async function f() { (a = await 1) => {}; }");
+        Ok("var await, r, g; async(await /r/g);");
+        Ok("async(a = 1) => {};");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-for-in-and-for-of-statements", "14.7.5 The for-in, for-of, and for-await-of Statements")]
+    public void For_await_requires_of()
+    {
+        Bad("async function f() { for await (a in null); }");
+        Bad("async function f() { for await (var a in null); }");
+        Bad("async function f() { for await (let a in null); }");
+        Bad("async function f() { for await ([a] in null); }");
+        Ok("async function f() { for await (a of []); }");
+        Ok("async function f() { for (a in null); }");
+    }
+
+    [SpecFact]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-keywords-and-reserved-words", "12.7.2 Keywords and Reserved Words")]
     public void Escaped_contextual_keywords_are_not_keywords()
     {

@@ -357,16 +357,9 @@ public static partial class DateCtor
             return p.AsObject;
         }
 
-        var funcRealm = FunctionRealmOf(newTarget.AsObject);
+        var funcRealm = IntrinsicHelpers.FunctionRealm(newTarget.AsObject, realm);
         return funcRealm?.DatePrototype ?? defaultProto;
     }
-
-    private static JsRealm? FunctionRealmOf(JsObject fn) => fn switch
-    {
-        JsFunction f => f.Realm,
-        JsBoundFunction bf => FunctionRealmOf(bf.Target),
-        _ => null,
-    };
 
     // ------------------------------------------------------------------
     //                          Spec time arithmetic (§21.4.1)
