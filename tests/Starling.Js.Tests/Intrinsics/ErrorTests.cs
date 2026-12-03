@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>
@@ -214,11 +215,31 @@ public class ErrorTests
     }
 
     [TestMethod]
-    public void AggregateError_throws_TypeError_on_non_array_like_errors()
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-aggregate-error", "20.5.7.1.1 AggregateError")]
+    public void AggregateError_accepts_any_iterable()
+    {
+        Eval(@"
+            var e = new AggregateError(new Set([1, 2, 3]));
+            Array.isArray(e.errors) + ':' + e.errors.join();
+        ").AsString.Should().Be("true:1,2,3");
+    }
+
+    [TestMethod]
+    public void AggregateError_throws_TypeError_on_non_iterable_errors()
     {
         var rt = new JsRuntime();
         Action act = () => new JsVm(rt).Run(JsCompiler.CompileForEval(new JsParser("new AggregateError(123);").ParseProgram()));
         act.Should().Throw<JsThrow>();
+    }
+
+    // ---------------------------------------------------------- isError
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/proposal-is-error/#sec-error.iserror", "Error.isError")]
+    public void IsError_is_false_for_a_proxy_of_an_error()
+    {
+        Eval("[Error.isError(new TypeError()), Error.isError(new Proxy(new Error(), {}))].join();")
+            .AsString.Should().Be("true,false");
     }
 
     // ---------------------------------------------------------- constructor back-ref

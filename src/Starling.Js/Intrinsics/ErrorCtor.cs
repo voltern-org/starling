@@ -19,13 +19,8 @@ namespace Starling.Js.Intrinsics;
 /// <c>cause</c> is honored: <c>new Error("m", { cause: x }).cause === x</c>.
 /// </para>
 /// <para>
-/// <c>AggregateError</c>'s <c>errors</c> argument is currently accepted as an
-/// array-like object with an own <c>length</c> and integer-indexed slots. It
-/// does not consume general iterables yet.
-/// </para>
-/// <para>
-/// Error objects do not capture <c>stack</c> yet. The prototype methods and
-/// descriptor flags below are independent of stack capture.
+/// <c>AggregateError</c> consumes its <c>errors</c> argument as an iterable
+/// and stores the values in a fresh array.
 /// </para>
 /// </remarks>
 public static class ErrorCtor
@@ -38,12 +33,12 @@ public static class ErrorCtor
         // their [[Prototype]] (matches `class TypeError extends Error`).
         var errorCtor = InstallError(realm);
 
-        InstallSubclass(realm, "TypeError", realm.TypeErrorPrototype, errorCtor);
-        InstallSubclass(realm, "RangeError", realm.RangeErrorPrototype, errorCtor);
-        InstallSubclass(realm, "ReferenceError", realm.ReferenceErrorPrototype, errorCtor);
-        InstallSubclass(realm, "SyntaxError", realm.SyntaxErrorPrototype, errorCtor);
-        InstallSubclass(realm, "URIError", realm.UriErrorPrototype, errorCtor);
-        InstallSubclass(realm, "EvalError", realm.EvalErrorPrototype, errorCtor);
+        InstallSubclass(realm, "TypeError", realm.TypeErrorPrototype, errorCtor, r => r.TypeErrorPrototype);
+        InstallSubclass(realm, "RangeError", realm.RangeErrorPrototype, errorCtor, r => r.RangeErrorPrototype);
+        InstallSubclass(realm, "ReferenceError", realm.ReferenceErrorPrototype, errorCtor, r => r.ReferenceErrorPrototype);
+        InstallSubclass(realm, "SyntaxError", realm.SyntaxErrorPrototype, errorCtor, r => r.SyntaxErrorPrototype);
+        InstallSubclass(realm, "URIError", realm.UriErrorPrototype, errorCtor, r => r.UriErrorPrototype);
+        InstallSubclass(realm, "EvalError", realm.EvalErrorPrototype, errorCtor, r => r.EvalErrorPrototype);
         InstallAggregateError(realm, errorCtor);
     }
 
@@ -61,13 +56,41 @@ public static class ErrorCtor
             // §20.5.1.1 / OrdinaryCreateFromConstructor: when constructed via a
             // derived class (`class E extends Error {}`), super() threads E as
             // new.target so the instance's [[Prototype]] is E.prototype.
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.ErrorPrototype);
             var instance = new JsObject(instProto) { IsErrorExotic = true };
-            ApplyMessageAndCause(instance, args);
+            ApplyMessageAndCause(realm, instance, args.Length > 0 ? args[0] : JsValue.Undefined, args.Length > 1 ? args[1] : JsValue.Undefined);
             return JsValue.Object(instance);
         }, isConstructor: true);
 
         WireConstructor(realm, ctor, proto, "Error", parentCtor: null);
+        IntrinsicHelpers.DefineMethod(realm, ctor, "isError", 1, (_, args) =>
+            JsValue.Boolean(args.Length > 0 && args[0].IsObject && args[0].AsObject.IsErrorExotic));
+
+        // V8 extensions that Node libraries call: Error.stackTraceLimit and
+        // Error.captureStackTrace(target, constructorOpt).
+        ctor.DefineOwnProperty("stackTraceLimit",
+            PropertyDescriptor.Data(JsValue.Number(10), writable: true, enumerable: true, configurable: true));
+        IntrinsicHelpers.DefineMethod(realm, ctor, "captureStackTrace", 2, (_, args) =>
+        {
+            if (args.Length == 0 || !args[0].IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("Error.captureStackTrace: target must be an object"));
+            }
+
+            var target = args[0].AsObject;
+            var limitV = ctor.Get("stackTraceLimit");
+            var limit = limitV.IsNumber && limitV.AsNumber > 0
+                ? (int)Math.Min(limitV.AsNumber, int.MaxValue)
+                : 0;
+            var stack = FormatCapturedStack(realm, target, args.Length > 1 ? args[1] : JsValue.Undefined, limit);
+            if (!target.DefineOwnProperty("stack",
+                PropertyDescriptor.Data(JsValue.String(stack), writable: true, enumerable: false, configurable: true)))
+            {
+                throw new JsThrow(realm.NewTypeError("Error.captureStackTrace: cannot define property 'stack'"));
+            }
+
+            return JsValue.Undefined;
+        });
         PopulatePrototype(realm, proto, "Error");
 
         realm.GlobalObject.DefineOwnProperty("Error",
@@ -80,13 +103,14 @@ public static class ErrorCtor
     /// …). Same shape as <see cref="InstallError"/> but the subclass
     /// constructor's [[Prototype]] is the Error constructor object, mirroring
     /// `class Foo extends Error` semantics.</summary>
-    private static void InstallSubclass(JsRealm realm, string name, JsObject proto, JsNativeFunction parentCtor)
+    private static void InstallSubclass(JsRealm realm, string name, JsObject proto, JsNativeFunction parentCtor,
+        Func<JsRealm, JsObject> protoSelector)
     {
         var ctor = new JsNativeFunction(name, (newTarget, args) =>
         {
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, protoSelector);
             var instance = new JsObject(instProto) { IsErrorExotic = true };
-            ApplyMessageAndCause(instance, args);
+            ApplyMessageAndCause(realm, instance, args.Length > 0 ? args[0] : JsValue.Undefined, args.Length > 1 ? args[1] : JsValue.Undefined);
             return JsValue.Object(instance);
         }, isConstructor: true);
 
@@ -97,38 +121,21 @@ public static class ErrorCtor
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
     }
 
-    /// <summary>§20.5.7 AggregateError — adds an own <c>errors</c> array-like
-    /// of its iterable first argument. Throws TypeError if the first argument
-    /// is not array-like.</summary>
+    /// <summary>§20.5.7 AggregateError — adds an own <c>errors</c> array
+    /// built from its iterable first argument.</summary>
     private static void InstallAggregateError(JsRealm realm, JsNativeFunction parentCtor)
     {
         var proto = realm.AggregateErrorPrototype;
         var ctor = new JsNativeFunction("AggregateError", (newTarget, args) =>
         {
-            var errorsArg = args.Length > 0 ? args[0] : JsValue.Undefined;
-            var errorsValue = CopyErrorsArrayLike(realm, errorsArg);
-
-            // §20.5.7.1: message + options come at args[1] / args[2], not [0] / [1].
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+            // §20.5.7.1: create the object, then message, then cause, and only
+            // then iterate `errors`.
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.AggregateErrorPrototype);
             var instance = new JsObject(instProto) { IsErrorExotic = true };
-            if (args.Length > 1 && !args[1].IsUndefined)
-            {
-                instance.DefineOwnProperty("message",
-                    PropertyDescriptor.Data(JsValue.String(JsValue.ToStringValue(args[1])),
-                        writable: true, enumerable: false, configurable: true));
-            }
-            if (args.Length > 2 && args[2].IsObject)
-            {
-                var opts = args[2].AsObject;
-                if (opts.HasOwn("cause"))
-                {
-                    instance.DefineOwnProperty("cause",
-                        PropertyDescriptor.Data(opts.Get("cause"),
-                            writable: true, enumerable: false, configurable: true));
-                }
-            }
+            ApplyMessageAndCause(realm, instance, args.Length > 1 ? args[1] : JsValue.Undefined, args.Length > 2 ? args[2] : JsValue.Undefined);
+            var errors = IterableToArray(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             instance.DefineOwnProperty("errors",
-                PropertyDescriptor.Data(errorsValue, writable: true, enumerable: false, configurable: true));
+                PropertyDescriptor.Data(JsValue.Object(errors), writable: true, enumerable: false, configurable: true));
             return JsValue.Object(instance);
         }, isConstructor: true);
 
@@ -189,10 +196,10 @@ public static class ErrorCtor
         if (name == "Error")
         {
             var toStringFn = new JsNativeFunction(realm, "toString", 0,
-                (thisV, _) => ToStringImpl(thisV), isConstructor: false);
+                (thisV, _) => ToStringImpl(realm, thisV), isConstructor: false);
             proto.DefineOwnProperty("toString", PropertyDescriptor.BuiltinMethod(JsValue.Object(toStringFn)));
             var stackGetter = new JsNativeFunction(realm, "get stack", 0,
-                (thisV, _) => ToStringImpl(thisV), isConstructor: false);
+                (thisV, _) => thisV.IsObject ? ToStringImpl(realm, thisV) : JsValue.Undefined, isConstructor: false);
             proto.DefineOwnProperty("stack",
                 PropertyDescriptor.Accessor(stackGetter, null, enumerable: false, configurable: true));
         }
@@ -201,20 +208,21 @@ public static class ErrorCtor
     /// <summary>§20.5.3.4 Error.prototype.toString. Read <c>this.name</c>
     /// (default <c>"Error"</c>) and <c>this.message</c> (default <c>""</c>),
     /// then join with <c>": "</c> unless one side is empty.</summary>
-    private static JsValue ToStringImpl(JsValue thisV)
+    private static JsValue ToStringImpl(JsRealm realm, JsValue thisV)
     {
         if (!thisV.IsObject)
         {
-            return JsValue.String("Error");
+            throw new JsThrow(realm.NewTypeError("Error.prototype.toString called on a non-object"));
         }
 
+        var vm = realm.ActiveVm;
         var o = thisV.AsObject;
 
-        var nameV = o.Get("name");
-        var name = nameV.IsUndefined ? "Error" : JsValue.ToStringValue(nameV);
+        var nameV = AbstractOperations.Get(vm, o, "name");
+        var name = nameV.IsUndefined ? "Error" : AbstractOperations.ToStringJs(vm, nameV);
 
-        var msgV = o.Get("message");
-        var msg = msgV.IsUndefined ? "" : JsValue.ToStringValue(msgV);
+        var msgV = AbstractOperations.Get(vm, o, "message");
+        var msg = msgV.IsUndefined ? "" : AbstractOperations.ToStringJs(vm, msgV);
 
         if (name.Length == 0)
         {
@@ -229,63 +237,66 @@ public static class ErrorCtor
         return JsValue.String(name + ": " + msg);
     }
 
-    /// <summary>§20.5.1.1 step 3 — if the first arg is not undefined, set
-    /// <c>message</c> on the instance. Also honors the options-bag
-    /// <c>{ cause }</c> at position 1.</summary>
-    private static void ApplyMessageAndCause(JsObject instance, JsValue[] args)
+    /// <summary>The V8 stack string: the header from
+    /// <c>Error.prototype.toString</c> semantics, then one <c>at</c> line per
+    /// frame. When <paramref name="constructorOpt"/> is callable, frames up to
+    /// and including its innermost call are left out; when it is callable but
+    /// not on the stack, no frame is listed, as in V8.</summary>
+    private static string FormatCapturedStack(JsRealm realm, JsObject target, JsValue constructorOpt, int limit)
     {
-        if (args.Length > 0 && !args[0].IsUndefined)
+        var sb = new System.Text.StringBuilder();
+        sb.Append(ToStringImpl(realm, JsValue.Object(target)).AsString);
+
+        var frames = JsVm.CaptureCurrentFrames();
+        var start = 0;
+        if (AbstractOperations.IsCallable(constructorOpt))
         {
-            var msg = JsValue.ToStringValue(args[0]);
+            start = frames.Count;
+            for (var i = 0; i < frames.Count; i++)
+            {
+                if (ReferenceEquals(frames[i].Function, constructorOpt.AsObject))
+                {
+                    start = i + 1;
+                    break;
+                }
+            }
+        }
+
+        JsVm.AppendStackFrames(sb, frames.Skip(start).Take(limit).Select(f => f.Frame));
+        return sb.ToString();
+    }
+
+    /// <summary>§20.5.1.1 steps 3-4: set <c>message</c> when it is not
+    /// undefined, then §20.5.8.1 InstallErrorCause.</summary>
+    private static void ApplyMessageAndCause(JsRealm realm, JsObject instance, JsValue message, JsValue options)
+    {
+        var vm = realm.ActiveVm;
+        if (!message.IsUndefined)
+        {
+            var msg = AbstractOperations.ToStringJs(vm, message);
             instance.DefineOwnProperty("message",
                 PropertyDescriptor.Data(JsValue.String(msg),
                     writable: true, enumerable: false, configurable: true));
         }
-        if (args.Length > 1 && args[1].IsObject)
+        if (options.IsObject && AbstractOperations.HasProperty(options.AsObject, "cause"))
         {
-            var opts = args[1].AsObject;
-            if (opts.HasOwn("cause"))
-            {
-                instance.DefineOwnProperty("cause",
-                    PropertyDescriptor.Data(opts.Get("cause"),
-                        writable: true, enumerable: false, configurable: true));
-            }
+            instance.DefineOwnProperty("cause",
+                PropertyDescriptor.Data(AbstractOperations.Get(vm, options.AsObject, "cause"),
+                    writable: true, enumerable: false, configurable: true));
         }
     }
 
-    /// <summary>Shallow-copy an array-like (own <c>length</c> + integer-indexed
-    /// slots) into a fresh array-like ordinary object. Throws TypeError if
-    /// <paramref name="value"/> is not array-like.</summary>
-    private static JsValue CopyErrorsArrayLike(JsRealm realm, JsValue value)
+    /// <summary>§7.4.13 IteratorToList(GetIterator(value, sync)), returned as
+    /// a fresh array.</summary>
+    private static JsArray IterableToArray(JsRealm realm, JsValue value)
     {
-        if (!value.IsObject)
+        var vm = realm.ActiveVm;
+        var record = AbstractOperations.GetIterator(realm, vm, value);
+        var list = new JsArray(realm);
+        while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } result)
         {
-            throw new JsThrow(realm.NewTypeError("AggregateError: errors must be an iterable / array-like"));
+            list.Push(AbstractOperations.IteratorValue(vm, result));
         }
-
-        var src = value.AsObject;
-        var lengthV = src.Get("length");
-        if (!lengthV.IsNumber)
-        {
-            throw new JsThrow(realm.NewTypeError("AggregateError: errors must be an iterable / array-like"));
-        }
-
-        var len = (int)lengthV.AsNumber;
-        if (len < 0)
-        {
-            len = 0;
-        }
-
-        var dst = realm.NewOrdinaryObject();
-        for (var i = 0; i < len; i++)
-        {
-            var key = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var v = src.Get(key);
-            dst.DefineOwnProperty(key,
-                PropertyDescriptor.Data(v, writable: true, enumerable: true, configurable: true));
-        }
-        dst.DefineOwnProperty("length",
-            PropertyDescriptor.Data(JsValue.Number(len), writable: true, enumerable: false, configurable: false));
-        return JsValue.Object(dst);
+        return list;
     }
 }

@@ -859,14 +859,13 @@ public sealed partial class JsVm
         // needs), and the unwinder (which works on the CURRENT frame via
         // these cached locals, and on caller frames via their push-flushed
         // state). Native re-entry mid-opcode (a getter, ToPrimitive, a Proxy
-        // trap) does NOT need a flush today because nothing walks the chain
-        // while it runs: a barrier handles its own frames and rethrows
-        // natively, and this dispatch's catch resumes from the live locals.
-        // If a chain-walker is ever added that reads Ip/Sp of frames below a
-        // barrier (a debugger, Error-construction stack capture, a sampling
-        // profiler), every native re-entry site must flush first — without
-        // that, symptoms are wrong stack lines, skipped finally blocks, or
-        // corrupt eval scopes.
+        // trap) does not flush. The one chain walker that runs during native
+        // re-entry, Error.captureStackTrace (CaptureCurrentFrames), reads only
+        // Ip for line numbers, so a frame that called into native code reports
+        // the line of its last flush. A walker that needs exact positions or
+        // reads Sp (a debugger, a sampling profiler) requires every native
+        // re-entry site to flush first — without that, symptoms are wrong
+        // stack lines, skipped finally blocks, or corrupt eval scopes.
         var chunk = frame.Chunk;
         var stack = frame.Stack;
         var locals = frame.Locals;
@@ -4808,15 +4807,7 @@ public sealed partial class JsVm
 
     private void CaptureJsStack(JsThrow ex, Chunk chunk, int ip, JsFunction? currentFunction)
     {
-        var pos = chunk.PositionAt(ip);
-        var source = chunk.SourcePath ?? chunk.Name ?? "<unknown>";
-        var function = currentFunction?.Name;
-        if (string.IsNullOrEmpty(function))
-        {
-            function = "<anonymous>";
-        }
-
-        ex.AddStackFrame(new JsStackFrame(function!, source, pos?.Line, pos?.Col));
+        ex.AddStackFrame(StackFrameAt(chunk, ip, currentFunction));
         AttachGeneratedStack(ex);
     }
 
@@ -5237,26 +5228,7 @@ public sealed partial class JsVm
     {
         var sb = new StringBuilder();
         AppendErrorHeader(sb, error);
-        for (var i = 0; i < frames.Count; i++)
-        {
-            var frame = frames[i];
-            sb.AppendLine();
-            sb.Append("    at ");
-            sb.Append(string.IsNullOrEmpty(frame.FunctionName) ? "<anonymous>" : frame.FunctionName);
-            sb.Append(" (");
-            sb.Append(string.IsNullOrEmpty(frame.SourceName) ? "<unknown>" : frame.SourceName);
-            if (frame.Line is { } line)
-            {
-                sb.Append(':');
-                sb.Append(line.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                if (frame.Column is { } column)
-                {
-                    sb.Append(':');
-                    sb.Append(column.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-            }
-            sb.Append(')');
-        }
+        AppendStackFrames(sb, frames);
         return sb.ToString();
     }
 
