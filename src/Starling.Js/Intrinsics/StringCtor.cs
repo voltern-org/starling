@@ -14,7 +14,8 @@ namespace Starling.Js.Intrinsics;
 public static class StringCtor
 {
     // The longest string repeat and padding build, in code units (V8 allows
-    // about 2^29). Longer results throw a RangeError instead of exhausting memory.
+    // about 2^29). Longer results, and results the host cannot allocate, throw
+    // a RangeError instead of a .NET exception.
     private const int MaxRepeatLength = 1 << 28;
 
     public static void Install(JsRealm realm)
@@ -676,8 +677,15 @@ public static class StringCtor
             throw new JsThrow(realm.NewRangeError("Invalid string length"));
         }
 
-        var filler = RepeatToLength(fill, (int)(maxLength - s.Length));
-        return JsValue.String(atStart ? filler + s : s + filler);
+        try
+        {
+            var filler = RepeatToLength(fill, (int)(maxLength - s.Length));
+            return JsValue.String(atStart ? filler + s : s + filler);
+        }
+        catch (OutOfMemoryException)
+        {
+            throw new JsThrow(realm.NewRangeError("Invalid string length"));
+        }
     }
 
     private static JsValue Repeat(JsRealm realm, JsValue thisV, JsValue[] args)
@@ -699,13 +707,20 @@ public static class StringCtor
             return JsValue.String(string.Empty);
         }
 
-        var sb = new StringBuilder(s.Length * (int)count);
-        for (var i = 0; i < count; i++)
+        try
         {
-            sb.Append(s);
-        }
+            var sb = new StringBuilder(s.Length * (int)count);
+            for (var i = 0; i < count; i++)
+            {
+                sb.Append(s);
+            }
 
-        return JsValue.String(sb.ToString());
+            return JsValue.String(sb.ToString());
+        }
+        catch (OutOfMemoryException)
+        {
+            throw new JsThrow(realm.NewRangeError("Invalid string length"));
+        }
     }
 
     private static JsValue Replace(JsRealm realm, JsValue thisV, JsValue[] args, bool replaceAll)
