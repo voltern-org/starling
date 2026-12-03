@@ -5381,8 +5381,9 @@ public sealed partial class JsCompiler
         // super.method(args) — must bind this=current this.
         if (call.Callee is SuperPropertyExpression sp)
         {
-            // Push this for receiver, then the resolved super method.
-            _b.Emit(_classMethodDepth > 0 ? Opcode.LoadThisChecked : Opcode.LoadThis);  // [this]
+            // Push this for receiver, then the resolved super method. Inside
+            // an arrow, `this` is the enclosing function's lexical binding.
+            EmitExpression(new ThisExpression(sp.Start, sp.End));                    // [this]
             if (sp.Computed)
             {
                 // wp:M3-04h — super[expr](args): evaluate the key and resolve via

@@ -2377,6 +2377,9 @@ public sealed partial class JsVm
     private static void StampArrowLexicalContext(JsFunction arrow, CallFrame frame)
     {
         arrow.LexicalNewTarget = frame.NewTarget;
+        arrow.LexicalThis = frame.CurrentFunction is { Body.IsArrow: true } enclosingArrow
+            ? enclosingArrow.LexicalThis
+            : frame.ThisV;
         arrow.LexicalCtorFrame = frame.CurrentFunction is { } cur
             ? cur.LexicalCtorFrame ?? (cur.ConstructorKind == ClassConstructorKind.Derived ? frame : null)
             : null;
@@ -2385,14 +2388,21 @@ public sealed partial class JsVm
     /// <summary>§9.1.1.3.4 GetThisBinding on a function environment whose
     /// [[ThisBindingStatus]] is "uninitialized" — a super property access in a
     /// derived constructor before super() — throws a ReferenceError.</summary>
-    private void ThrowIfThisUninitialized(CallFrame frame)
+    private JsValue SuperReceiver(CallFrame frame)
     {
-        if (frame.ThisV.IsObject
-            && ReferenceEquals(frame.ThisV.AsObject, _runtime.Realm.UninitializedThisSentinel))
+        // §13.3.7.3 MakeSuperPropertyReference — the receiver is
+        // GetThisBinding of the nearest non-arrow function environment.
+        var thisV = frame.CurrentFunction is { Body.IsArrow: true } arrow
+            ? arrow.LexicalCtorFrame?.ThisV ?? arrow.LexicalThis
+            : frame.ThisV;
+        if (thisV.IsObject
+            && ReferenceEquals(thisV.AsObject, _runtime.Realm.UninitializedThisSentinel))
         {
             throw new JsThrow(_runtime.Realm.NewReferenceError(
                 "Must call super constructor in derived class before accessing 'this'"));
         }
+
+        return thisV;
     }
 
     /// <summary>§16.1.7 GlobalDeclarationInstantiation (and §19.2.1.3's global
@@ -3765,13 +3775,13 @@ public sealed partial class JsVm
                     // §13.3.7.1 / §9.1.1.3.4 — MakeSuperPropertyReference reads
                     // GetThisBinding first, so a super access in a derived
                     // constructor before super() is a ReferenceError.
-                    ThrowIfThisUninitialized(frame);
+                    var receiver = SuperReceiver(frame);
                     // §13.3.7.3 GetSuperBase yields undefined for a null home
                     // prototype; MakeSuperPropertyReference then requires the
                     // base be object-coercible — so `extends null` throws.
                     var superProto = frame.CurrentFunction.HomeObject.Prototype
                         ?? throw new JsThrow(_runtime.Realm.NewTypeError("Cannot read properties of undefined (reading super base)"));
-                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, superProto, name, frame.ThisV));
+                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, superProto, name, receiver));
                     break;
                 }
             case Opcode.StoreSuperProperty:
@@ -3784,7 +3794,7 @@ public sealed partial class JsVm
                         throw new JsThrow(_runtime.Realm.NewSyntaxError("'super' keyword unexpected here"));
                     }
 
-                    ThrowIfThisUninitialized(frame);
+                    var receiver = SuperReceiver(frame);
                     // §13.3.4 / §9.1.1.4 PutValue with a Super Reference: the
                     // [[Set]] runs against the super base (GetPrototypeOf([[HomeObject]]))
                     // with the receiver = `this`. So a setter found on the super
@@ -3794,7 +3804,7 @@ public sealed partial class JsVm
                     // TypeError (class bodies are always strict).
                     var superBase = frame.CurrentFunction.HomeObject.Prototype
                         ?? throw new JsThrow(_runtime.Realm.NewTypeError("Cannot set properties of undefined (setting super base)"));
-                    var storeOk = AbstractOperations.Set(this, superBase, name, value, frame.ThisV);
+                    var storeOk = AbstractOperations.Set(this, superBase, name, value, receiver);
                     if (!storeOk && frame.FrameStrict)
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(
@@ -3811,7 +3821,7 @@ public sealed partial class JsVm
                         throw new JsThrow(_runtime.Realm.NewSyntaxError("'super' keyword unexpected here"));
                     }
 
-                    ThrowIfThisUninitialized(frame);
+                    SuperReceiver(frame);
                     Push(frame, ref stack, ref sp, ref maxSp,
                         home.Prototype is { } superBase ? JsValue.Object(superBase) : JsValue.Null);
                     break;
@@ -3831,7 +3841,7 @@ public sealed partial class JsVm
 
                     var superProto = baseValue.AsObject;
                     var propertyKey = AbstractOperations.ToPropertyKey(this, key);
-                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, superProto, propertyKey, frame.ThisV));
+                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, superProto, propertyKey, SuperReceiver(frame)));
                     break;
                 }
             case Opcode.StoreSuperComputed:
@@ -3850,7 +3860,7 @@ public sealed partial class JsVm
 
                     var superBase = baseValue.AsObject;
                     var propertyKey = AbstractOperations.ToPropertyKey(this, key);
-                    var storeOk = AbstractOperations.Set(this, superBase, propertyKey, value, frame.ThisV);
+                    var storeOk = AbstractOperations.Set(this, superBase, propertyKey, value, SuperReceiver(frame));
                     if (!storeOk && frame.FrameStrict)
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(

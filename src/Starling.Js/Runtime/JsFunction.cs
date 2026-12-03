@@ -144,6 +144,12 @@ public sealed class JsFunction : JsObject
     /// <c>this</c>.</summary>
     internal CallFrame? LexicalCtorFrame { get; set; }
 
+    /// <summary>§10.2.1.1 — an arrow's <c>this</c>, taken from the frame that
+    /// created it. <c>super</c> references in the arrow use it as the
+    /// receiver. <see cref="LexicalCtorFrame"/> wins when set, because a
+    /// derived constructor binds <c>this</c> later.</summary>
+    internal JsValue LexicalThis { get; set; }
+
     public JsFunction(string name, Chunk body, int arityDeclared)
         : this(name, body, arityDeclared, Array.Empty<JsValue>())
     {

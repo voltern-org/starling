@@ -8,7 +8,8 @@ using Starling.Spec;
 namespace Starling.Js.Tests;
 
 /// <summary>
-/// Regressions in for-in, checked by running scripts.
+/// Regressions in for-in and <c>super</c> references inside arrows,
+/// checked by running scripts.
 /// </summary>
 [TestClass]
 public class CallsAndSuperRegressionTests
@@ -44,6 +45,96 @@ public class CallsAndSuperRegressionTests
             for (var k in p) { r.push(k); delete t.b; }
             r.join(',') + '|' + hasCalls;
             """).AsString.Should().Be("a|0");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Super_method_call_in_arrow_uses_lexical_this()
+        => Eval("""
+            class S { m() { return this === undefined ? 'undefined' : this.name; } }
+            class X extends S {
+              constructor() { super(); this.name = 'X'; }
+              direct() { return (() => super.m())(); }
+              nested() { return (() => (() => super.m())())(); }
+              computed() { var k = 'm'; return (() => super[k]())(); }
+              mapped() { return [1].map(() => super.m())[0]; }
+            }
+            var x = new X();
+            [x.direct(), x.nested(), x.computed(), x.mapped()].join(',');
+            """).AsString.Should().Be("X,X,X,X");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Super_property_read_and_write_in_arrow_use_lexical_this_as_receiver()
+        => Eval("""
+            class S { get g() { return 'g:' + this.name; } set s(v) { this.sv = v + ':' + this.name; } }
+            class X extends S {
+              constructor() { super(); this.name = 'X'; }
+              read() { return (() => super.g)(); }
+              readComputed() { var k = 'g'; return (() => super[k])(); }
+              write() { (() => { super.s = 1; })(); return this.sv; }
+              writeComputed() { var k = 's'; (() => { super[k] = 2; })(); return this.sv; }
+              writeData() { (() => { super.y = 3; })(); return Object.hasOwn(this, 'y') ? this.y : 'missing'; }
+            }
+            var x = new X();
+            [x.read(), x.readComputed(), x.write(), x.writeComputed(), x.writeData()].join(',');
+            """).AsString.Should().Be("g:X,g:X,1:X,2:X,3");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Super_in_arrow_created_before_super_call_sees_bound_this()
+        => Eval("""
+            class S { m() { return this.name; } }
+            var out = [];
+            class Y extends S {
+              constructor() {
+                var early = () => super.m();
+                try { early(); out.push('no throw'); } catch (e) { out.push(e.constructor.name); }
+                super();
+                this.name = 'Y';
+                out.push(early());
+              }
+            }
+            new Y();
+            var o = { __proto__: { m() { return this.n; } }, n: 'o', t() { return (() => super.m())(); } };
+            out.push(o.t());
+            out.join(',');
+            """).AsString.Should().Be("ReferenceError,Y,o");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Super_in_arrows_in_static_methods_and_two_arrows_deep_uses_lexical_this()
+        => Eval("""
+            class S { static sm() { return 'static:' + this.tag; } get g() { return 'g:' + this.name; } set s(v) { this.sv = v + ':' + this.name; } }
+            class X extends S {
+              static tag = 'X';
+              static callStatic() { return (() => super.sm())(); }
+              constructor() { super(); this.name = 'X'; }
+              deepRead() { return (() => (() => super.g)())(); }
+              deepWrite() { (() => (() => { super.s = 1; })())(); return this.sv; }
+            }
+            [X.callStatic(), new X().deepRead(), new X().deepWrite()].join(',');
+            """).AsString.Should().Be("static:X,g:X,1:X");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-makesuperpropertyreference", "13.3.7.3 MakeSuperPropertyReference")]
+    [SpecFact]
+    public void Super_property_in_arrow_before_super_call_throws_reference_error()
+        => Eval("""
+            class S { get g() { return 'g:' + this.name; } set s(v) { this.sv = v; } }
+            var out = [];
+            class Y extends S {
+              constructor() {
+                var read = () => super.g;
+                var write = () => { super.s = 2; };
+                try { read(); out.push('read ok'); } catch (e) { out.push('read ' + e.constructor.name); }
+                try { write(); out.push('write ok'); } catch (e) { out.push('write ' + e.constructor.name); }
+                super();
+                this.name = 'Y';
+                out.push(read());
+              }
+            }
+            new Y();
+            out.join(',');
+            """).AsString.Should().Be("read ReferenceError,write ReferenceError,g:Y");
 
     private static JsValue Eval(string src)
     {
