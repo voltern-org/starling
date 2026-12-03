@@ -259,7 +259,8 @@ public sealed class Test262Runner
         }
 
         // ---- Build a fresh realm + harness for an executable scenario. ----
-        var runtime = new JsRuntime { AbortToken = abort };
+        var runtime = new JsRuntime { AbortToken = abort, CanBlock = !meta.Flags.Contains("CanBlockIsFalse") };
+        using var agents = new Test262Agents(abort);
         var printed = new List<string>();
         runtime.RegisterGlobal("print", args =>
         {
@@ -283,6 +284,7 @@ public sealed class Test262Runner
             // now with createRealm()/evalScript()/detachArrayBuffer() so the
             // createRealm cluster runs instead of failing on a missing host fn.
             InstallHost262(runtime, vm);
+            agents.Install(runtime);
 
             if (!meta.IsRaw)
             {
@@ -370,6 +372,7 @@ public sealed class Test262Runner
 
         if (meta.IsAsync)
         {
+            agents.DrainTimeouts(runtime, () => printed.Exists(line => line.StartsWith("Test262:Async", StringComparison.Ordinal)));
             return printed.Contains("Test262:AsyncTestComplete")
                 ? (Outcome.Pass, null)
                 : (Outcome.Fail, "async incomplete: " + Truncate(string.Join("|", printed)));
