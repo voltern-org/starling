@@ -306,6 +306,26 @@ public class FunctionTests
         r.AsString.Should().Be("a,b,body:3");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createdynamicfunction", "CreateDynamicFunction")]
+    public void A_dynamic_function_is_named_anonymous_without_binding_that_name()
+    {
+        var r = Run("""
+            var f = new Function('a', 'return typeof anonymous');
+            [f(), new Function('return function() { eval(""); return typeof anonymous; }')()(),
+             f.name, f.toString()].join('|');
+            """);
+        r.AsString.Should().Be("undefined|undefined|anonymous|function anonymous(a\n) {\nreturn typeof anonymous\n}");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-function.prototype.tostring", "Function.prototype.toString")]
+    public void Native_function_text_keeps_a_computed_symbol_name()
+    {
+        Run("[RegExp.prototype[Symbol.split].toString(), Function.prototype[Symbol.hasInstance].toString()].join('|')")
+            .AsString.Should().Be("function [Symbol.split]() { [native code] }|function [Symbol.hasInstance]() { [native code] }");
+    }
+
     // ---------------------------------------------------------------- Helpers
 
     private static JsValue Run(string src)

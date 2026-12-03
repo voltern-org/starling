@@ -122,8 +122,17 @@ public static class FunctionCtor
         }
         // The newline before ')' guards against a `//`-comment in the last
         // parameter chunk; the newline before '}' likewise guards the body.
-        var source = "(function anonymous(" + paramList + "\n) {\n" + body + "\n})";
-        return Globals.RunGlobalSource(realm, source, "<anonymous>");
+        // §20.2.1.1.1: the function is named "anonymous", but unlike a named
+        // function expression its body has no binding for that name.
+        var fn = Globals.RunGlobalSource(realm, "(function (" + paramList + "\n) {\n" + body + "\n})", "<anonymous>");
+        if (fn.IsObject && fn.AsObject is JsFunction compiled)
+        {
+            compiled.SourceText = "function anonymous(" + paramList + "\n) {\n" + body + "\n}";
+            compiled.DefineOwnProperty("name",
+                PropertyDescriptor.Data(JsValue.String("anonymous"), writable: false, enumerable: false, configurable: true));
+        }
+
+        return fn;
     }
 
     // ====================================================================
@@ -257,9 +266,10 @@ public static class FunctionCtor
     }
 
     /// <summary>Render a built-in's name into the NativeFunction grammar:
-    /// `function` [get|set] IdentifierName? `( ) { [ native code ] }`. Names
-    /// that are not IdentifierNames (well-known-symbol methods, spaced
-    /// accessor names) drop the invalid part.</summary>
+    /// `function` [get|set] PropertyName? `( ) { [ native code ] }`. A
+    /// bracketed symbol name such as <c>[Symbol.split]</c> is a
+    /// ComputedPropertyName and stays; other names that are not IdentifierNames
+    /// are dropped.</summary>
     private static string NativeFunctionText(string name)
     {
         var accessor = "";
@@ -273,7 +283,8 @@ public static class FunctionCtor
             accessor = "set ";
             name = name[4..];
         }
-        if (!IsIdentifierName(name))
+        var computed = name.Length > 2 && name[0] == '[' && name[^1] == ']' && name.IndexOf(']') == name.Length - 1;
+        if (!computed && !IsIdentifierName(name))
         {
             name = "";
         }
