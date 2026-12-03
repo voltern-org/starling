@@ -6,14 +6,8 @@ using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>
-/// End-to-end tests for the <c>JSON</c> intrinsic — <c>parse</c> and
-/// <c>stringify</c> per §25.5.
+/// Tests for the <c>JSON</c> intrinsic, §25.5. Each test runs in a fresh runtime.
 /// </summary>
-/// <remarks>
-/// Arrays are produced indirectly via <c>JSON.parse</c> (the engine doesn't
-/// yet compile array literals — that lands with B2-4). Each test runs a
-/// fresh runtime so the JSON global is installed without contamination.
-/// </remarks>
 [TestClass]
 public class JsonTests
 {
@@ -240,8 +234,7 @@ public class JsonTests
     [TestMethod]
     public void Stringify_replacer_array_keeps_allowed_keys_only()
     {
-        // The replacer "array" comes through JSON.parse so it's a JsonArray.
-        Eval("JSON.stringify({a:1, b:2, c:3}, JSON.parse('[\"a\",\"c\"]'));")
+        Eval("JSON.stringify({a:1, b:2, c:3}, ['a', 'c']);")
             .AsString.Should().Be("{\"a\":1,\"c\":3}");
     }
 
@@ -329,6 +322,56 @@ public class JsonTests
         => Eval("var n = 0; var p = new Proxy({a:1,b:2}, { getOwnPropertyDescriptor: function(t,k){ n++; return Reflect.getOwnPropertyDescriptor(t,k); } });"
                 + "JSON.stringify(p) + ' ' + n;")
             .AsString.Should().Be("{\"a\":1,\"b\":2} 2");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-json.parse", "25.5.2 JSON.parse")]
+    [SpecFact]
+    public void Parse_builds_real_arrays()
+        => Eval("var a = JSON.parse('[1,[2]]'); Array.isArray(a) + ',' + Array.isArray(a[1]) + ',' + Object.prototype.toString.call(a);")
+            .AsString.Should().Be("true,true,[object Array]");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-quotejsonstring", "25.5.4.3 QuoteJSONString")]
+    [SpecFact]
+    public void Stringify_leaves_del_and_c1_controls_unescaped()
+        => Eval("JSON.stringify('\\u007f\\u0085').length;").AsNumber.Should().Be(4);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-json.rawjson", "25.5.3 JSON.rawJSON")]
+    [SpecFact]
+    public void RawJSON_accepts_primitive_JSON_text_and_rejects_the_rest()
+    {
+        Eval("var r = JSON.rawJSON('1e1000'); [Object.getPrototypeOf(r), Object.isFrozen(r), r.rawJSON].join();")
+            .AsString.Should().Be(",true,1e1000");
+        Eval("[JSON.rawJSON(12).rawJSON, JSON.rawJSON({ toString: function () { return 'true'; } }).rawJSON, JSON.rawJSON(null).rawJSON].join();")
+            .AsString.Should().Be("12,true,null");
+        Eval(@"
+            var bad = ['', ' 1', '1 ', '\t1', '1\t', '\n1', '1\n', '\r1', '1\r', '{}', '[]', 'nul', '""a'];
+            bad.map(function (t) { try { JSON.rawJSON(t); return 'ok'; } catch (e) { return e.name; } }).join();
+        ").AsString.Should().Be(string.Join(',', Enumerable.Repeat("SyntaxError", 13)));
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-json.israwjson", "25.5.1 JSON.isRawJSON")]
+    [SpecFact]
+    public void IsRawJSON_is_true_only_for_rawJSON_results()
+        => Eval("[JSON.isRawJSON(JSON.rawJSON('1')), JSON.isRawJSON({rawJSON: '1'}), JSON.isRawJSON(Object.freeze(Object.create(null))), JSON.isRawJSON('1')].join();")
+            .AsString.Should().Be("true,false,false,false");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-serializejsonproperty", "25.5.4.2 SerializeJSONProperty")]
+    [SpecFact]
+    public void Stringify_emits_raw_JSON_text_verbatim()
+        => Eval("JSON.stringify({big: JSON.rawJSON('12345678901234567890'), s: JSON.rawJSON('\"x\"')});")
+            .AsString.Should().Be("{\"big\":12345678901234567890,\"s\":\"x\"}");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-internalizejsonproperty", "25.5.2.4 InternalizeJSONProperty")]
+    [SpecFact]
+    public void Reviver_context_has_source_only_for_unmodified_primitives()
+        => Eval(@"
+            var seen = [];
+            JSON.parse('{""a"":1.0,""b"":[2e0,""x""],""c"":3}', function (k, v, ctx) {
+                if (k === 'a') { this.c = 4; }
+                seen.push(k + '=' + ctx.source);
+                return v;
+            });
+            seen.join();
+        ").AsString.Should().Be("a=1.0,0=2e0,1=\"x\",b=undefined,c=undefined,=undefined");
 
     private static JsValue Eval(string src)
     {

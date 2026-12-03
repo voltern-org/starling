@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -6,10 +7,9 @@ using Starling.Js.Runtime;
 namespace Starling.Js.Intrinsics;
 
 /// <summary>
-/// §25.5 JSON intrinsic. Implements <c>JSON.parse</c> and <c>JSON.stringify</c>
-/// per RFC 8259 (parse) and the ECMAScript serialization algorithm
-/// (stringify) — including reviver, replacer (function or allow-list array),
-/// indent (number or string), <c>toJSON</c>, and cycle detection.
+/// §25.5 JSON intrinsic: <c>JSON.parse</c> (with the reviver's source-text
+/// context), <c>JSON.stringify</c>, <c>JSON.rawJSON</c> and
+/// <c>JSON.isRawJSON</c>.
 /// </summary>
 /// <remarks>
 /// The parser is a recursive descent parser over the input string.
@@ -18,15 +18,11 @@ namespace Starling.Js.Intrinsics;
 /// </remarks>
 public static class JsonObj
 {
-    /// <summary>
-    /// Marker subclass identifying an "array-shaped" object produced by
-    /// JSON parsing. JSON.stringify uses this to decide between array and
-    /// object serialization paths. <c>JSON.stringify</c> also recognizes real
-    /// <see cref="JsArray"/> instances created outside JSON parsing.
-    /// </summary>
-    internal sealed class JsonArray : JsObject
+    /// <summary>An object with the [[IsRawJSON]] internal slot, made by
+    /// <c>JSON.rawJSON</c>. <c>JSON.stringify</c> emits its text as is.</summary>
+    private sealed class JsRawJson : JsObject
     {
-        public JsonArray(JsObject? proto) : base(proto) { }
+        public JsRawJson() : base(null) { }
     }
 
     public static void Install(JsRealm realm)
@@ -35,38 +31,65 @@ public static class JsonObj
 
         var json = realm.NewOrdinaryObject();
 
-        // JSON.parse: spec length === 2 (text, reviver).
+        // §25.5.2 JSON.parse (text, reviver).
         IntrinsicHelpers.DefineMethod(realm, json, "parse", 2, (thisValue, args) =>
         {
-            var text = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "undefined";
+            var text = AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var reviver = args.Length > 1 ? args[1] : JsValue.Undefined;
             var parser = new JsonParser(text, realm);
-            var value = parser.ParseRoot();
-            if (AbstractOperations.IsCallable(reviver))
+            if (!AbstractOperations.IsCallable(reviver))
             {
-                var root = realm.NewOrdinaryObject();
-                root.DefineOwnProperty("",
-                    PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
-                value = InternalizeJsonProperty(root, "", reviver, realm);
+                return parser.Parse();
             }
-            return value;
+
+            var record = parser.ParseWithRecord();
+            var root = realm.NewOrdinaryObject();
+            root.DefineOwnProperty("",
+                PropertyDescriptor.Data(record.Value, writable: true, enumerable: true, configurable: true));
+            return InternalizeJsonProperty(realm, root, "", reviver, record);
         });
 
-        // JSON.stringify: spec length === 3 (value, replacer, space).
+        // §25.5.4 JSON.stringify (value, replacer, space).
         IntrinsicHelpers.DefineMethod(realm, json, "stringify", 3, (thisValue, args) =>
         {
             var value = args.Length > 0 ? args[0] : JsValue.Undefined;
             var replacer = args.Length > 1 ? args[1] : JsValue.Undefined;
             var space = args.Length > 2 ? args[2] : JsValue.Undefined;
             var state = StringifyState.Create(realm, replacer, space);
-            var holder = realm.NewOrdinaryObject();
-            holder.DefineOwnProperty("",
+            var wrapper = realm.NewOrdinaryObject();
+            wrapper.DefineOwnProperty("",
                 PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
-            var result = state.SerializeProperty("", holder);
+            var result = state.SerializeProperty("", wrapper);
             return result is null ? JsValue.Undefined : JsValue.String(result);
         });
 
-        // §25.5.1 JSON[@@toStringTag] = "JSON".
+        // §25.5.3 JSON.rawJSON (text): a frozen null-prototype object whose text
+        // JSON.stringify emits verbatim. Only primitive JSON values qualify.
+        IntrinsicHelpers.DefineMethod(realm, json, "rawJSON", 1, (thisValue, args) =>
+        {
+            var text = AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            if (text.Length == 0 || IsJsonWhitespace(text[0]) || IsJsonWhitespace(text[^1]))
+            {
+                throw new JsThrow(realm.NewSyntaxError("Invalid value for JSON.rawJSON"));
+            }
+
+            if (text[0] is '{' or '[')
+            {
+                throw new JsThrow(realm.NewSyntaxError("JSON.rawJSON cannot create an object or array"));
+            }
+
+            new JsonParser(text, realm).Parse();
+            var raw = new JsRawJson();
+            raw.DefineOwnProperty("rawJSON",
+                PropertyDescriptor.Data(JsValue.String(text), writable: false, enumerable: true, configurable: false));
+            raw.PreventExtensions();
+            return JsValue.Object(raw);
+        });
+
+        IntrinsicHelpers.DefineMethod(realm, json, "isRawJSON", 1, (thisValue, args)
+            => JsValue.Boolean(args.Length > 0 && args[0].IsObject && args[0].AsObject is JsRawJson));
+
+        // §25.5.5 JSON[%Symbol.toStringTag%] = "JSON".
         json.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("JSON"), writable: false, enumerable: false, configurable: true));
 
@@ -74,6 +97,8 @@ public static class JsonObj
             PropertyDescriptor.Data(JsValue.Object(json),
                 writable: true, enumerable: false, configurable: true));
     }
+
+    private static bool IsJsonWhitespace(char c) => c is ' ' or '\t' or '\n' or '\r';
 
     // Parse, the reviver walk, and stringify recurse once per nesting level.
     // Each level probes the native stack so that deep input raises a RangeError
@@ -86,61 +111,100 @@ public static class JsonObj
         }
     }
 
+    private static long LengthOfArrayLike(JsRealm realm, JsObject obj)
+        => AbstractOperations.ToLength(realm, AbstractOperations.Get(realm.ActiveVm, obj, "length"));
+
+    private static string IndexKey(long i) => i.ToString(CultureInfo.InvariantCulture);
+
     // ===========================================================
-    // Reviver — §25.5.1.1 InternalizeJSONProperty
+    // Reviver — §25.5.2.4 InternalizeJSONProperty with its JSON Parse Record
     // ===========================================================
 
-    private static JsValue InternalizeJsonProperty(JsObject holder, string key, JsValue reviver, JsRealm realm)
+    /// <summary>JSON Parse Record: the value one parse node produced.</summary>
+    private abstract record ParseRecord(JsValue Value);
+
+    private sealed record PrimitiveRecord(JsValue Value, string Source) : ParseRecord(Value);
+
+    private sealed record ArrayRecord(JsValue Value, List<ParseRecord> Elements) : ParseRecord(Value);
+
+    private sealed record ObjectRecord(JsValue Value, Dictionary<string, ParseRecord> Entries) : ParseRecord(Value);
+
+    private static JsValue InternalizeJsonProperty(JsRealm realm, JsObject holder, string name, JsValue reviver,
+        ParseRecord? record)
     {
         EnsureStackForNesting(realm);
-        var val = holder.Get(key);
+        var vm = realm.ActiveVm;
+        var val = AbstractOperations.Get(vm, holder, name);
+        var context = realm.NewOrdinaryObject();
+        List<ParseRecord>? elementRecords = null;
+        Dictionary<string, ParseRecord>? entryRecords = null;
+        // A record applies only while the value is still the one the parser
+        // produced; a reviver that replaced it loses the source text.
+        if (record is not null && AbstractOperations.SameValue(record.Value, val))
+        {
+            switch (record)
+            {
+                case PrimitiveRecord primitive:
+                    context.DefineOwnProperty("source",
+                        PropertyDescriptor.Data(JsValue.String(primitive.Source), writable: true, enumerable: true, configurable: true));
+                    break;
+                case ArrayRecord array:
+                    elementRecords = array.Elements;
+                    break;
+                case ObjectRecord obj:
+                    entryRecords = obj.Entries;
+                    break;
+                default:
+                    throw new UnreachableException($"Unknown parse record {record.GetType().Name}.");
+            }
+        }
+
         if (val.IsObject)
         {
             var obj = val.AsObject;
-            if (obj is JsonArray)
+            if (JsArray.IsArray(val, realm))
             {
-                var len = (int)JsValue.ToNumber(obj.Get("length"));
-                for (var i = 0; i < len; i++)
+                var len = LengthOfArrayLike(realm, obj);
+                for (long i = 0; i < len; i++)
                 {
-                    var ks = i.ToString(CultureInfo.InvariantCulture);
-                    var newElement = InternalizeJsonProperty(obj, ks, reviver, realm);
-                    if (newElement.IsUndefined)
-                    {
-                        obj.Delete(ks);
-                    }
-                    else
-                    {
-                        obj.DefineOwnProperty(ks,
-                            PropertyDescriptor.Data(newElement, writable: true, enumerable: true, configurable: true));
-                    }
+                    var elementRecord = elementRecords is not null && i < elementRecords.Count ? elementRecords[(int)i] : null;
+                    ReviveMember(realm, obj, IndexKey(i), reviver, elementRecord);
                 }
             }
             else
             {
-                var keys = obj.EnumerableKeys().ToArray();
-                foreach (var k in keys)
+                foreach (var key in obj.EnumerableKeys().ToArray())
                 {
-                    var newElement = InternalizeJsonProperty(obj, k, reviver, realm);
-                    if (newElement.IsUndefined)
-                    {
-                        obj.Delete(k);
-                    }
-                    else
-                    {
-                        obj.DefineOwnProperty(k,
-                            PropertyDescriptor.Data(newElement, writable: true, enumerable: true, configurable: true));
-                    }
+                    ParseRecord? entryRecord = null;
+                    entryRecords?.TryGetValue(key, out entryRecord);
+                    ReviveMember(realm, obj, key, reviver, entryRecord);
                 }
             }
         }
-        var vm = realm.ActiveVm;
+
         return AbstractOperations.Call(vm, reviver, JsValue.Object(holder),
-            new[] { JsValue.String(key), val.IsUndefined ? JsValue.Undefined : holder.Get(key) });
+            new[] { JsValue.String(name), val, JsValue.Object(context) });
+    }
+
+    private static void ReviveMember(JsRealm realm, JsObject obj, string key, JsValue reviver, ParseRecord? record)
+    {
+        var newElement = InternalizeJsonProperty(realm, obj, key, reviver, record);
+        // Both results are ignored by the spec: [[Delete]] and
+        // CreateDataProperty may return false without throwing.
+        if (newElement.IsUndefined)
+        {
+            obj.Delete(key);
+        }
+        else
+        {
+            obj.DefineOwnProperty(key,
+                PropertyDescriptor.Data(newElement, writable: true, enumerable: true, configurable: true));
+        }
     }
 
     /// <summary>%JSON.parse% without a reviver, independent of the global
     /// <c>JSON</c> binding. Throws a SyntaxError for invalid text.</summary>
-    internal static JsValue ParseText(JsRealm realm, string text) => new JsonParser(text, realm).ParseRoot();
+    internal static JsValue ParseText(JsRealm realm, string text) => new JsonParser(text, realm).Parse();
 
     // ===========================================================
     // Parser — RFC 8259 with the ECMAScript additions on numbers
@@ -150,29 +214,44 @@ public static class JsonObj
     {
         private readonly string _src;
         private readonly JsRealm _realm;
+        private bool _withRecords;
         private int _pos;
 
         public JsonParser(string src, JsRealm realm)
         {
-            _src = src ?? "";
+            _src = src;
             _realm = realm;
-            _pos = 0;
         }
 
-        public JsValue ParseRoot()
+        public JsValue Parse() => ParseDocument(out _);
+
+        /// <summary>Parses and also returns the parse record that the
+        /// reviver walk reads source text from.</summary>
+        public ParseRecord ParseWithRecord()
+        {
+            _withRecords = true;
+            ParseDocument(out var record);
+            return Recorded(record);
+        }
+
+        private static ParseRecord Recorded(ParseRecord? record)
+            => record ?? throw new UnreachableException("Parse records are on, but a value produced none.");
+
+        // record is null exactly when records are off.
+        private JsValue ParseDocument(out ParseRecord? record)
         {
             SkipWhitespace();
-            var v = ParseValue();
+            var value = ParseValue(out record);
             SkipWhitespace();
             if (_pos != _src.Length)
             {
                 throw Syntax("Unexpected token after JSON value");
             }
 
-            return v;
+            return value;
         }
 
-        private JsValue ParseValue()
+        private JsValue ParseValue(out ParseRecord? record)
         {
             SkipWhitespace();
             if (_pos >= _src.Length)
@@ -180,107 +259,88 @@ public static class JsonObj
                 throw Syntax("Unexpected end of JSON input");
             }
 
-            var c = _src[_pos];
-            return c switch
+            var start = _pos;
+            JsValue value;
+            switch (_src[_pos])
             {
-                '{' => ParseObject(),
-                '[' => ParseArray(),
-                '"' => JsValue.String(ParseString()),
-                't' or 'f' => ParseBoolean(),
-                'n' => ParseNull(),
-                _ => ParseNumberValue(),
-            };
+                case '{':
+                    return ParseObject(out record);
+                case '[':
+                    return ParseArray(out record);
+                case '"':
+                    value = JsValue.String(ParseString());
+                    break;
+                case 't':
+                    value = Literal("true", JsValue.True);
+                    break;
+                case 'f':
+                    value = Literal("false", JsValue.False);
+                    break;
+                case 'n':
+                    value = Literal("null", JsValue.Null);
+                    break;
+                default:
+                    value = ParseNumberValue();
+                    break;
+            }
+
+            record = _withRecords ? new PrimitiveRecord(value, _src[start.._pos]) : null;
+            return value;
         }
 
-        private JsValue ParseBoolean()
+        private JsValue Literal(string lit, JsValue value)
         {
-            if (Match("true"))
+            if (string.CompareOrdinal(_src, _pos, lit, 0, lit.Length) != 0)
             {
-                return JsValue.True;
-            }
-
-            if (Match("false"))
-            {
-                return JsValue.False;
-            }
-
-            throw Syntax($"Unexpected token at position {_pos}");
-        }
-
-        private JsValue ParseNull()
-        {
-            if (Match("null"))
-            {
-                return JsValue.Null;
-            }
-
-            throw Syntax($"Unexpected token at position {_pos}");
-        }
-
-        private bool Match(string lit)
-        {
-            if (_pos + lit.Length > _src.Length)
-            {
-                return false;
-            }
-
-            for (var i = 0; i < lit.Length; i++)
-            {
-                if (_src[_pos + i] != lit[i])
-                {
-                    return false;
-                }
+                throw Syntax($"Unexpected token at position {_pos}");
             }
 
             _pos += lit.Length;
-            return true;
+            return value;
         }
+
+        private bool IsDigitAt(int i) => i < _src.Length && char.IsAsciiDigit(_src[i]);
 
         private JsValue ParseNumberValue()
         {
             var start = _pos;
-            // Optional minus.
             if (_pos < _src.Length && _src[_pos] == '-')
             {
                 _pos++;
             }
+
             // int part: 0 OR [1-9][0-9]*
-            if (_pos >= _src.Length)
+            if (!IsDigitAt(_pos))
             {
-                throw Syntax("Expected number");
+                throw Syntax(_pos < _src.Length ? $"Unexpected token '{_src[_pos]}'" : "Expected number");
             }
 
             if (_src[_pos] == '0')
             {
                 _pos++;
             }
-            else if (_src[_pos] >= '1' && _src[_pos] <= '9')
+            else
             {
-                _pos++;
-                while (_pos < _src.Length && _src[_pos] >= '0' && _src[_pos] <= '9')
+                while (IsDigitAt(_pos))
                 {
                     _pos++;
                 }
             }
-            else
-            {
-                throw Syntax($"Unexpected token '{_src[_pos]}'");
-            }
-            // frac (optional)
+
             if (_pos < _src.Length && _src[_pos] == '.')
             {
                 _pos++;
-                if (_pos >= _src.Length || _src[_pos] < '0' || _src[_pos] > '9')
+                if (!IsDigitAt(_pos))
                 {
                     throw Syntax("Expected digit after decimal point");
                 }
 
-                while (_pos < _src.Length && _src[_pos] >= '0' && _src[_pos] <= '9')
+                while (IsDigitAt(_pos))
                 {
                     _pos++;
                 }
             }
-            // exp (optional)
+
             if (_pos < _src.Length && (_src[_pos] == 'e' || _src[_pos] == 'E'))
             {
                 _pos++;
@@ -289,33 +349,24 @@ public static class JsonObj
                     _pos++;
                 }
 
-                if (_pos >= _src.Length || _src[_pos] < '0' || _src[_pos] > '9')
+                if (!IsDigitAt(_pos))
                 {
                     throw Syntax("Expected digit in exponent");
                 }
 
-                while (_pos < _src.Length && _src[_pos] >= '0' && _src[_pos] <= '9')
+                while (IsDigitAt(_pos))
                 {
                     _pos++;
                 }
             }
-            var lex = _src.Substring(start, _pos - start);
-            if (!double.TryParse(lex, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
-            {
-                throw Syntax($"Invalid number literal '{lex}'");
-            }
 
-            return JsValue.Number(d);
+            var lex = _src.AsSpan(start, _pos - start);
+            return JsValue.Number(double.Parse(lex, NumberStyles.Float, CultureInfo.InvariantCulture));
         }
 
         private string ParseString()
         {
-            if (_pos >= _src.Length || _src[_pos] != '"')
-            {
-                throw Syntax("Expected '\"'");
-            }
-
-            _pos++;
+            _pos++; // '"'
             var sb = new StringBuilder();
             while (_pos < _src.Length)
             {
@@ -330,99 +381,104 @@ public static class JsonObj
                     throw Syntax("Unescaped control character in string");
                 }
 
-                if (c == '\\')
-                {
-                    if (_pos >= _src.Length)
-                    {
-                        throw Syntax("Unterminated escape in string");
-                    }
-
-                    var esc = _src[_pos++];
-                    switch (esc)
-                    {
-                        case '"': sb.Append('"'); break;
-                        case '\\': sb.Append('\\'); break;
-                        case '/': sb.Append('/'); break;
-                        case 'b': sb.Append('\b'); break;
-                        case 'f': sb.Append('\f'); break;
-                        case 'n': sb.Append('\n'); break;
-                        case 'r': sb.Append('\r'); break;
-                        case 't': sb.Append('\t'); break;
-                        case 'u':
-                            if (_pos + 4 > _src.Length)
-                            {
-                                throw Syntax("Invalid \\u escape");
-                            }
-
-                            var hex = _src.Substring(_pos, 4);
-                            if (!ushort.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var u))
-                            {
-                                throw Syntax("Invalid \\u escape");
-                            }
-
-                            sb.Append((char)u);
-                            _pos += 4;
-                            break;
-                        default:
-                            throw Syntax($"Invalid escape '\\{esc}'");
-                    }
-                }
-                else
+                if (c != '\\')
                 {
                     sb.Append(c);
+                    continue;
+                }
+
+                if (_pos >= _src.Length)
+                {
+                    throw Syntax("Unterminated escape in string");
+                }
+
+                var esc = _src[_pos++];
+                switch (esc)
+                {
+                    case '"': sb.Append('"'); break;
+                    case '\\': sb.Append('\\'); break;
+                    case '/': sb.Append('/'); break;
+                    case 'b': sb.Append('\b'); break;
+                    case 'f': sb.Append('\f'); break;
+                    case 'n': sb.Append('\n'); break;
+                    case 'r': sb.Append('\r'); break;
+                    case 't': sb.Append('\t'); break;
+                    case 'u':
+                        var u = 0;
+                        for (var i = 0; i < 4; i++, _pos++)
+                        {
+                            if (_pos >= _src.Length || !char.IsAsciiHexDigit(_src[_pos]))
+                            {
+                                throw Syntax("Invalid \\u escape");
+                            }
+
+                            var h = _src[_pos];
+                            u = (u << 4) | (char.IsAsciiDigit(h) ? h - '0' : (h | 0x20) - 'a' + 10);
+                        }
+
+                        sb.Append((char)u);
+                        break;
+                    default:
+                        throw Syntax($"Invalid escape '\\{esc}'");
                 }
             }
+
             throw Syntax("Unterminated string");
         }
 
-        private JsValue ParseArray()
+        private JsValue ParseArray(out ParseRecord? record)
         {
             EnsureStackForNesting(_realm);
             _pos++; // '['
-            var arr = new JsonArray(_realm.ArrayPrototype);
+            var arr = new JsArray(_realm);
+            var value = JsValue.Object(arr);
+            var elements = _withRecords ? new List<ParseRecord>() : null;
+            record = elements is null ? null : new ArrayRecord(value, elements);
             SkipWhitespace();
-            var index = 0;
             if (_pos < _src.Length && _src[_pos] == ']')
             {
                 _pos++;
-                arr.DefineOwnProperty("length",
-                    PropertyDescriptor.Data(JsValue.Number(0), writable: true, enumerable: false, configurable: false));
-                return JsValue.Object(arr);
+                return value;
             }
+
             while (true)
             {
-                SkipWhitespace();
-                var v = ParseValue();
-                arr.DefineOwnProperty(index.ToString(CultureInfo.InvariantCulture),
-                    PropertyDescriptor.Data(v, writable: true, enumerable: true, configurable: true));
-                index++;
+                arr.Push(ParseValue(out var elementRecord));
+                elements?.Add(Recorded(elementRecord));
                 SkipWhitespace();
                 if (_pos >= _src.Length)
                 {
                     throw Syntax("Unterminated array");
                 }
 
-                var c = _src[_pos];
-                if (c == ',') { _pos++; continue; }
-                if (c == ']') { _pos++; break; }
-                throw Syntax($"Expected ',' or ']' but got '{c}'");
+                var c = _src[_pos++];
+                if (c == ']')
+                {
+                    return value;
+                }
+
+                if (c != ',')
+                {
+                    throw Syntax($"Expected ',' or ']' but got '{c}'");
+                }
             }
-            arr.DefineOwnProperty("length",
-                PropertyDescriptor.Data(JsValue.Number(index), writable: true, enumerable: false, configurable: false));
-            return JsValue.Object(arr);
         }
 
-        private JsValue ParseObject()
+        private JsValue ParseObject(out ParseRecord? record)
         {
             EnsureStackForNesting(_realm);
             _pos++; // '{'
             var obj = _realm.NewOrdinaryObject();
+            var value = JsValue.Object(obj);
+            var entries = _withRecords ? new Dictionary<string, ParseRecord>(StringComparer.Ordinal) : null;
+            record = entries is null ? null : new ObjectRecord(value, entries);
             SkipWhitespace();
             if (_pos < _src.Length && _src[_pos] == '}')
             {
                 _pos++;
-                return JsValue.Object(obj);
+                return value;
             }
+
             while (true)
             {
                 SkipWhitespace();
@@ -439,37 +495,40 @@ public static class JsonObj
                 }
 
                 _pos++;
-                SkipWhitespace();
-                var v = ParseValue();
+                var member = ParseValue(out var memberRecord);
+                // CreateDataProperty: a later duplicate key replaces the value,
+                // and "__proto__" is an own property, not the prototype.
                 obj.DefineOwnProperty(key,
-                    PropertyDescriptor.Data(v, writable: true, enumerable: true, configurable: true));
+                    PropertyDescriptor.Data(member, writable: true, enumerable: true, configurable: true));
+                if (entries is not null)
+                {
+                    entries[key] = Recorded(memberRecord);
+                }
+
                 SkipWhitespace();
                 if (_pos >= _src.Length)
                 {
                     throw Syntax("Unterminated object");
                 }
 
-                var c = _src[_pos];
-                if (c == ',') { _pos++; continue; }
-                if (c == '}') { _pos++; break; }
-                throw Syntax($"Expected ',' or '}}' but got '{c}'");
+                var c = _src[_pos++];
+                if (c == '}')
+                {
+                    return value;
+                }
+
+                if (c != ',')
+                {
+                    throw Syntax($"Expected ',' or '}}' but got '{c}'");
+                }
             }
-            return JsValue.Object(obj);
         }
 
         private void SkipWhitespace()
         {
-            while (_pos < _src.Length)
+            while (_pos < _src.Length && IsJsonWhitespace(_src[_pos]))
             {
-                var c = _src[_pos];
-                if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
-                {
-                    _pos++;
-                }
-                else
-                {
-                    break;
-                }
+                _pos++;
             }
         }
 
@@ -478,20 +537,21 @@ public static class JsonObj
     }
 
     // ===========================================================
-    // Stringify — §25.5.2 SerializeJSONProperty / Object / Array
+    // Stringify — §25.5.4 SerializeJSONProperty / Object / Array
     // ===========================================================
 
     private sealed class StringifyState
     {
         private readonly JsRealm _realm;
-        private readonly JsValue _replacer;             // function or Undefined
-        private readonly HashSet<string>? _propertyList; // replacer-array allow list (string-converted)
+        private readonly JsValue _replacer;              // function or Undefined
+        private readonly List<string>? _propertyList;    // replacer-array allow list
         private readonly string _gap;
-        private readonly StringBuilder _sb = new();
-        private readonly HashSet<JsObject> _stack = new();
-        private int _indentLevel;
+        private readonly HashSet<JsObject> _stack = new(ReferenceEqualityComparer.Instance);
+        // Indent strings are built when a level is joined, not kept for each
+        // open level: a deep structure would otherwise hold gap × depth² chars.
+        private int _level;
 
-        private StringifyState(JsRealm realm, JsValue replacer, HashSet<string>? propertyList, string gap)
+        private StringifyState(JsRealm realm, JsValue replacer, List<string>? propertyList, string gap)
         {
             _realm = realm;
             _replacer = replacer;
@@ -499,103 +559,128 @@ public static class JsonObj
             _gap = gap;
         }
 
+        private JsVm? Vm => _realm.ActiveVm;
+
         public static StringifyState Create(JsRealm realm, JsValue replacer, JsValue space)
         {
-            JsValue fnReplacer = JsValue.Undefined;
-            HashSet<string>? list = null;
+            var fnReplacer = JsValue.Undefined;
+            List<string>? list = null;
             if (replacer.IsObject)
             {
                 if (AbstractOperations.IsCallable(replacer))
                 {
                     fnReplacer = replacer;
                 }
-                else if (replacer.AsObject is JsonArray ja)
+                else if (JsArray.IsArray(replacer, realm))
                 {
-                    list = BuildPropertyList(ja);
-                }
-                else
-                {
-                    // Per spec: if replacer is an object with a "length" property
-                    // and indexed entries, treat it like an array. This is a
-                    // looser match used by tests where literal-array syntax
-                    // (not yet wired) is unavailable.
-                    var lenVal = replacer.AsObject.Get("length");
-                    if (lenVal.IsNumber)
-                    {
-                        list = BuildPropertyList(replacer.AsObject);
-                    }
+                    list = BuildPropertyList(realm, replacer.AsObject);
                 }
             }
 
-            // ToString space if it's an object wrapper.
+            if (space.IsObject && space.AsObject is JsPrimitiveBox { Primitive.IsNumber: true })
+            {
+                space = JsValue.Number(AbstractOperations.ToNumber(realm, space));
+            }
+            else if (space.IsObject && space.AsObject is JsStringObject)
+            {
+                space = JsValue.String(AbstractOperations.ToStringJs(realm, space));
+            }
+
             var gap = "";
             if (space.IsNumber)
             {
-                var n = (int)Math.Min(10, Math.Max(0, Math.Floor(space.AsNumber)));
-                if (n > 0)
-                {
-                    gap = new string(' ', n);
-                }
+                var n = space.AsNumber;
+                var count = double.IsNaN(n) ? 0 : (int)Math.Min(10, Math.Max(0, Math.Truncate(n)));
+                gap = new string(' ', count);
             }
             else if (space.IsString)
             {
                 var s = space.AsString;
-                gap = s.Length <= 10 ? s : s.Substring(0, 10);
+                gap = s.Length <= 10 ? s : s[..10];
             }
 
             return new StringifyState(realm, fnReplacer, list, gap);
         }
 
-        private static HashSet<string> BuildPropertyList(JsObject arrLike)
+        private static List<string> BuildPropertyList(JsRealm realm, JsObject arrLike)
         {
-            var len = (int)JsValue.ToNumber(arrLike.Get("length"));
-            var set = new HashSet<string>(StringComparer.Ordinal);
-            for (var i = 0; i < len; i++)
+            var len = LengthOfArrayLike(realm, arrLike);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var list = new List<string>();
+            for (long i = 0; i < len; i++)
             {
-                var v = arrLike.Get(i.ToString(CultureInfo.InvariantCulture));
+                var v = AbstractOperations.Get(realm.ActiveVm, arrLike, IndexKey(i));
+                string? item = null;
                 if (v.IsString)
                 {
-                    set.Add(v.AsString);
+                    item = v.AsString;
                 }
                 else if (v.IsNumber)
                 {
-                    set.Add(JsValue.ToStringValue(v));
+                    item = JsValue.ToStringValue(v);
+                }
+                else if (v.IsObject && (v.AsObject is JsStringObject || v.AsObject is JsPrimitiveBox { Primitive.IsNumber: true }))
+                {
+                    item = AbstractOperations.ToStringJs(realm, v);
+                }
+
+                if (item is not null && seen.Add(item))
+                {
+                    list.Add(item);
                 }
             }
-            return set;
+
+            return list;
         }
 
-        /// <summary>SerializeJSONProperty(key, holder). Returns null if the
-        /// value is omitted entirely (undefined / function / symbol when in
-        /// non-array context).</summary>
+        /// <summary>SerializeJSONProperty(key, holder). Returns null for
+        /// undefined, which the caller omits or writes as <c>null</c>.</summary>
         public string? SerializeProperty(string key, JsObject holder)
         {
-            var value = holder.Get(key);
+            var value = AbstractOperations.Get(Vm, holder, key);
 
-            // toJSON override.
-            if (value.IsObject)
+            if (value.IsObject || value.IsBigInt)
             {
-                var toJson = value.AsObject.Get("toJSON");
+                var toJson = value.IsObject
+                    ? AbstractOperations.Get(Vm, value.AsObject, "toJSON")
+                    : AbstractOperations.Get(Vm, _realm.BigIntPrototype, "toJSON", value);
                 if (AbstractOperations.IsCallable(toJson))
                 {
-                    value = AbstractOperations.Call(_realm.ActiveVm, toJson, value,
-                        new[] { JsValue.String(key) });
+                    value = AbstractOperations.Call(Vm, toJson, value, new[] { JsValue.String(key) });
                 }
             }
 
-            // Replacer function.
             if (AbstractOperations.IsCallable(_replacer))
             {
-                value = AbstractOperations.Call(_realm.ActiveVm, _replacer,
-                    JsValue.Object(holder),
+                value = AbstractOperations.Call(Vm, _replacer, JsValue.Object(holder),
                     new[] { JsValue.String(key), value });
             }
 
-            return SerializeValue(value);
-        }
+            if (value.IsObject)
+            {
+                var obj = value.AsObject;
+                if (obj is JsRawJson)
+                {
+                    return AbstractOperations.Get(Vm, obj, "rawJSON").AsString;
+                }
 
-        private string? SerializeValue(JsValue value)
-        {
+                if (obj is JsStringObject)
+                {
+                    value = JsValue.String(AbstractOperations.ToStringJs(_realm, value));
+                }
+                else if (obj is JsPrimitiveBox box)
+                {
+                    if (box.Primitive.IsNumber)
+                    {
+                        value = JsValue.Number(AbstractOperations.ToNumber(_realm, value));
+                    }
+                    else if (box.Primitive.IsBoolean || box.Primitive.IsBigInt)
+                    {
+                        value = box.Primitive;
+                    }
+                }
+            }
+
             switch (value.Kind)
             {
                 case JsValueKind.Null:
@@ -605,186 +690,90 @@ public static class JsonObj
                 case JsValueKind.String:
                     return QuoteJsonString(value.AsString);
                 case JsValueKind.Number:
-                    {
-                        var d = value.AsNumber;
-                        if (double.IsNaN(d) || double.IsInfinity(d))
-                        {
-                            return "null";
-                        }
-
-                        return NumberToJsonString(d);
-                    }
+                    return double.IsFinite(value.AsNumber) ? JsValue.ToStringValue(value) : "null";
                 case JsValueKind.BigInt:
                     throw new JsThrow(_realm.NewTypeError("Do not know how to serialize a BigInt"));
-                case JsValueKind.Object:
-                    {
-                        if (AbstractOperations.IsCallable(value))
-                        {
-                            return null;
-                        }
-
-                        var obj = value.AsObject;
-                        // §25.5.2: serialize as a JSON array when IsArray(value) — that
-                        // is any real Array exotic object, not only the JsonArray that
-                        // JSON.parse builds. Without the JsArray arm, `[1,2,3]` and
-                        // `.map(...)` results stringified as objects ({"0":1,…}).
-                        if (obj is JsArray or JsonArray)
-                        {
-                            return SerializeArray(obj);
-                        }
-
-                        return SerializeObject(obj);
-                    }
-                case JsValueKind.Undefined:
+                case JsValueKind.Object when !AbstractOperations.IsCallable(value):
+                    return JsArray.IsArray(value, _realm) ? SerializeArray(value.AsObject) : SerializeObject(value.AsObject);
                 default:
                     return null;
             }
         }
 
-        /// <summary>Variant used during array element serialization where
-        /// undefined / function / symbol map to "null" rather than being
-        /// omitted.</summary>
-        private string SerializeArrayElement(JsValue value)
-            => SerializeValue(value) ?? "null";
-
         private string SerializeObject(JsObject obj)
+        {
+            EnterContainer(obj);
+            _level++;
+            var keys = _propertyList ?? (IEnumerable<string>)obj.EnumerableKeys().ToArray();
+            var parts = new List<string>();
+            foreach (var k in keys)
+            {
+                var serialized = SerializeProperty(k, obj);
+                if (serialized is not null)
+                {
+                    parts.Add(QuoteJsonString(k) + (_gap.Length == 0 ? ":" : ": ") + serialized);
+                }
+            }
+
+            var result = Join('{', parts, '}');
+            _stack.Remove(obj);
+            _level--;
+            return result;
+        }
+
+        private string SerializeArray(JsObject arr)
+        {
+            EnterContainer(arr);
+            _level++;
+            var len = LengthOfArrayLike(_realm, arr);
+            var parts = new List<string>();
+            for (long i = 0; i < len; i++)
+            {
+                parts.Add(SerializeProperty(IndexKey(i), arr) ?? "null");
+            }
+
+            var result = Join('[', parts, ']');
+            _stack.Remove(arr);
+            _level--;
+            return result;
+        }
+
+        private void EnterContainer(JsObject obj)
         {
             EnsureStackForNesting(_realm);
             if (!_stack.Add(obj))
             {
                 throw new JsThrow(_realm.NewTypeError("Converting circular structure to JSON"));
             }
-
-            try
-            {
-                _indentLevel++;
-                var keys = _propertyList ?? (IEnumerable<string>)obj.EnumerableKeys().ToArray();
-                var entries = new List<string>();
-                foreach (var k in keys)
-                {
-                    var serialized = SerializeProperty(k, obj);
-                    if (serialized is null)
-                    {
-                        continue;
-                    }
-
-                    var sep = _gap.Length == 0 ? ":" : ": ";
-                    entries.Add(QuoteJsonString(k) + sep + serialized);
-                }
-                string result;
-                if (entries.Count == 0)
-                {
-                    result = "{}";
-                }
-                else if (_gap.Length == 0)
-                {
-                    result = "{" + string.Join(",", entries) + "}";
-                }
-                else
-                {
-                    var indentInner = string.Concat(Enumerable.Repeat(_gap, _indentLevel));
-                    var indentOuter = string.Concat(Enumerable.Repeat(_gap, _indentLevel - 1));
-                    result = "{\n" + indentInner + string.Join(",\n" + indentInner, entries) + "\n" + indentOuter + "}";
-                }
-                return result;
-            }
-            finally
-            {
-                _indentLevel--;
-                _stack.Remove(obj);
-            }
         }
 
-        private string SerializeArray(JsObject arr)
+        private string Join(char open, List<string> parts, char close)
         {
-            EnsureStackForNesting(_realm);
-            if (!_stack.Add(arr))
+            if (parts.Count == 0)
             {
-                throw new JsThrow(_realm.NewTypeError("Converting circular structure to JSON"));
+                return $"{open}{close}";
             }
 
-            try
+            if (_gap.Length == 0)
             {
-                _indentLevel++;
-                var len = (int)JsValue.ToNumber(arr.Get("length"));
-                var parts = new List<string>(len);
-                for (var i = 0; i < len; i++)
-                {
-                    var k = i.ToString(CultureInfo.InvariantCulture);
-                    // For array indices we must NOT apply replacer-list filter;
-                    // ECMAScript only applies the PropertyList to object steps.
-                    var elem = SerializePropertyForArray(k, arr);
-                    parts.Add(elem ?? "null");
-                }
-                string result;
-                if (parts.Count == 0)
-                {
-                    result = "[]";
-                }
-                else if (_gap.Length == 0)
-                {
-                    result = "[" + string.Join(",", parts) + "]";
-                }
-                else
-                {
-                    var indentInner = string.Concat(Enumerable.Repeat(_gap, _indentLevel));
-                    var indentOuter = string.Concat(Enumerable.Repeat(_gap, _indentLevel - 1));
-                    result = "[\n" + indentInner + string.Join(",\n" + indentInner, parts) + "\n" + indentOuter + "]";
-                }
-                return result;
+                return open + string.Join(',', parts) + close;
             }
-            finally
-            {
-                _indentLevel--;
-                _stack.Remove(arr);
-            }
-        }
 
-        /// <summary>Like SerializeProperty but treats omission as "null"
-        /// per §25.5.2 SerializeJSONArray step 8.b.</summary>
-        private string SerializePropertyForArray(string key, JsObject holder)
-        {
-            var value = holder.Get(key);
-            if (value.IsObject)
-            {
-                var toJson = value.AsObject.Get("toJSON");
-                if (AbstractOperations.IsCallable(toJson))
-                {
-                    value = AbstractOperations.Call(_realm.ActiveVm, toJson, value,
-                        new[] { JsValue.String(key) });
-                }
-            }
-            if (AbstractOperations.IsCallable(_replacer))
-            {
-                value = AbstractOperations.Call(_realm.ActiveVm, _replacer,
-                    JsValue.Object(holder),
-                    new[] { JsValue.String(key), value });
-            }
-            return SerializeArrayElement(value);
+            var stepback = new StringBuilder().Insert(0, _gap, _level - 1).ToString();
+            var indent = stepback + _gap;
+            return open + "\n" + indent + string.Join(",\n" + indent, parts) + "\n" + stepback + close;
         }
     }
 
-    private static string NumberToJsonString(double d)
-    {
-        if (d == 0)
-        {
-            return "0";
-        }
-
-        if (d == Math.Truncate(d) && Math.Abs(d) < 1e21)
-        {
-            return ((long)d).ToString(CultureInfo.InvariantCulture);
-        }
-
-        return d.ToString("R", CultureInfo.InvariantCulture);
-    }
-
+    /// <summary>§25.5.4.3 QuoteJSONString. Lone surrogates are escaped so
+    /// the output is well-formed Unicode.</summary>
     private static string QuoteJsonString(string s)
     {
         var sb = new StringBuilder(s.Length + 2);
         sb.Append('"');
-        foreach (var c in s)
+        for (var i = 0; i < s.Length; i++)
         {
+            var c = s[i];
             switch (c)
             {
                 case '"': sb.Append("\\\""); break;
@@ -795,7 +784,11 @@ public static class JsonObj
                 case '\r': sb.Append("\\r"); break;
                 case '\t': sb.Append("\\t"); break;
                 default:
-                    if (c < 0x20 || (c >= 0x7f && c <= 0x9f))
+                    if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                    {
+                        sb.Append(c).Append(s[++i]);
+                    }
+                    else if (c < 0x20 || char.IsSurrogate(c))
                     {
                         sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
                     }
@@ -807,6 +800,7 @@ public static class JsonObj
                     break;
             }
         }
+
         sb.Append('"');
         return sb.ToString();
     }
