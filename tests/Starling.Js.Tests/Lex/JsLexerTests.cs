@@ -295,6 +295,20 @@ public class JsLexerTests
     public void Line_and_paragraph_separators_in_a_template_stay_as_written()
         => First("`a\u2028b\u2029c\r\nd`").Value.Should().Be("a\u2028b\u2029c\nd");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-literals-string-literals", "12.9.4 String Literals")]
+    [SpecFact]
+    public void Braced_unicode_escape_needs_digits_and_a_code_point_in_range()
+    {
+        First("\"\\u{000000000000000041}\"").Value.Should().Be("A");
+        foreach (var bad in new[] { "\"\\u{}\"", "\"\\u{100000000000000000000000000000}\"", "\"\\u{100000001}\"", "\"\\u{ 41}\"" })
+        {
+            var sink = new RecordingSink();
+            var lex = new JsLexer(bad, sink);
+            lex.Next();
+            sink.Errors.Should().NotBeEmpty(bad);
+        }
+    }
+
     [TestMethod]
     public void Unterminated_string_reports_error()
     {

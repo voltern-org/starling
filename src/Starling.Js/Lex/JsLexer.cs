@@ -1457,7 +1457,10 @@ public ref struct JsLexer
                 if (_i < _src.Length && _src[_i] == '{')
                 {
                     Advance();
-                    var sb = new StringBuilder();
+                    // §12.9.4 CodePoint — one or more hex digits whose value is
+                    // at most 0x10FFFF; leading zeros may be any number.
+                    var code = 0;
+                    var digits = 0;
                     var sawBadHex = false;
                     while (_i < _src.Length && _src[_i] != '}')
                     {
@@ -1467,7 +1470,9 @@ public ref struct JsLexer
                             ReportEscapeError(JsLexError.InvalidUnicodeEscape, start, "expected hex digit", "");
                             break;
                         }
-                        sb.Append(_src[_i]);
+
+                        code = Math.Min(code * 16 + HexDigit(_src[_i]), 0x110000);
+                        digits++;
                         Advance();
                     }
                     if (_i < _src.Length && _src[_i] == '}')
@@ -1480,16 +1485,11 @@ public ref struct JsLexer
                         return "�";
                     }
 
-                    if (sb.Length == 0)
+                    if (digits == 0)
                     {
-                        if (_inTemplateBody)
-                        {
-                            _lastEscapeWasInvalid = true;
-                        }
-
-                        return "";
+                        return ReportEscapeError(JsLexError.InvalidUnicodeEscape, start, "expected hex digit", "");
                     }
-                    var code = Convert.ToInt32(sb.ToString(), 16);
+
                     if (code > 0x10FFFF)
                     {
                         return ReportEscapeError(JsLexError.InvalidUnicodeEscape, start, "code point out of range", "�");
