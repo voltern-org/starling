@@ -12,8 +12,8 @@ namespace Starling.Js.Intrinsics;
 /// Constants are sealed (non-writable + non-enumerable + non-configurable) per
 /// spec; static methods follow the typical builtin descriptor
 /// (writable + non-enumerable + configurable). Argument coercion routes through
-/// <see cref="JsValue.ToNumber(JsValue)"/> — the standard §7.1.4 path — so
-/// callers passing strings, booleans, etc. behave per spec. Several methods
+/// <see cref="AbstractOperations.ToNumber(JsRealm, JsValue)"/>, so objects run
+/// ToPrimitive and every argument converts before any result is computed. Several methods
 /// deviate from the .NET <c>System.Math</c> behavior and are noted inline
 /// (notably <c>round</c>, <c>sign</c>, <c>pow(NaN, 0)</c>, and variadic
 /// <c>max</c>/<c>min</c>).
@@ -29,7 +29,7 @@ public static class MathObj
         DefineConst(math, "E", SysMath.E);
         DefineConst(math, "LN10", SysMath.Log(10));
         DefineConst(math, "LN2", SysMath.Log(2));
-        DefineConst(math, "LOG10E", 1.0 / SysMath.Log(10));
+        DefineConst(math, "LOG10E", 0.4342944819032518); // 1 / ln(10) rounds one ulp high
         DefineConst(math, "LOG2E", 1.0 / SysMath.Log(2));
         DefineConst(math, "PI", SysMath.PI);
         DefineConst(math, "SQRT1_2", SysMath.Sqrt(0.5));
@@ -48,12 +48,12 @@ public static class MathObj
         DefineUnary(realm, math, "cos", SysMath.Cos);
         DefineUnary(realm, math, "cosh", SysMath.Cosh);
         DefineUnary(realm, math, "exp", SysMath.Exp);
-        DefineUnary(realm, math, "expm1", x => SysMath.Exp(x) - 1.0); // .NET has no Expm1
+        DefineUnary(realm, math, "expm1", Expm1);
         DefineUnary(realm, math, "floor", SysMath.Floor);
         DefineUnary(realm, math, "fround", x => (double)(float)x);
         DefineUnary(realm, math, "log", SysMath.Log);
         DefineUnary(realm, math, "log10", SysMath.Log10);
-        DefineUnary(realm, math, "log1p", x => SysMath.Log(1.0 + x)); // .NET has no Log1p
+        DefineUnary(realm, math, "log1p", Log1p);
         DefineUnary(realm, math, "log2", SysMath.Log2);
         DefineUnary(realm, math, "sin", SysMath.Sin);
         DefineUnary(realm, math, "sinh", SysMath.Sinh);
@@ -82,28 +82,22 @@ public static class MathObj
         // ---------- Two-argument methods -------------------------------------
         IntrinsicHelpers.DefineMethod(realm, math, "atan2", 2, (_, args) =>
         {
-            var y = args.Length > 0 ? JsValue.ToNumber(args[0]) : double.NaN;
-            var x = args.Length > 1 ? JsValue.ToNumber(args[1]) : double.NaN;
+            var y = AbstractOperations.ToNumber(realm, Arg(args, 0));
+            var x = AbstractOperations.ToNumber(realm, Arg(args, 1));
             return JsValue.Number(SysMath.Atan2(y, x));
         });
 
         IntrinsicHelpers.DefineMethod(realm, math, "pow", 2, (_, args) =>
         {
-            var b = args.Length > 0 ? JsValue.ToNumber(args[0]) : double.NaN;
-            var e = args.Length > 1 ? JsValue.ToNumber(args[1]) : double.NaN;
-            // Math.pow(NaN, 0) === 1 per ES spec (overrides usual NaN-poisoning).
-            if (e == 0)
-            {
-                return JsValue.Number(1);
-            }
-
-            return JsValue.Number(SysMath.Pow(b, e));
+            var b = AbstractOperations.ToNumber(realm, Arg(args, 0));
+            var e = AbstractOperations.ToNumber(realm, Arg(args, 1));
+            return JsValue.Number(Pow(b, e));
         });
 
         IntrinsicHelpers.DefineMethod(realm, math, "imul", 2, (_, args) =>
         {
-            var a = ToUint32(args.Length > 0 ? args[0] : JsValue.Undefined);
-            var b = ToUint32(args.Length > 1 ? args[1] : JsValue.Undefined);
+            var a = AbstractOperations.ToUint32(realm, Arg(args, 0));
+            var b = AbstractOperations.ToUint32(realm, Arg(args, 1));
             // Truncate to Int32 after multiplication mod 2^32.
             unchecked
             {
@@ -116,11 +110,10 @@ public static class MathObj
         // Math.max / Math.min: spec length === 2 (declared as (value1, value2, ...values)).
         IntrinsicHelpers.DefineMethod(realm, math, "max", 2, (_, args) =>
         {
-            // Math.max() === -Infinity per spec.
+            // Math.max() === -Infinity per spec. Every argument converts first.
             double best = double.NegativeInfinity;
-            foreach (var arg in args)
+            foreach (var n in ToNumbers(realm, args))
             {
-                var n = JsValue.ToNumber(arg);
                 if (double.IsNaN(n))
                 {
                     return JsValue.NaN;
@@ -138,9 +131,8 @@ public static class MathObj
         {
             // Math.min() === +Infinity per spec.
             double best = double.PositiveInfinity;
-            foreach (var arg in args)
+            foreach (var n in ToNumbers(realm, args))
             {
-                var n = JsValue.ToNumber(arg);
                 if (double.IsNaN(n))
                 {
                     return JsValue.NaN;
@@ -155,43 +147,7 @@ public static class MathObj
         });
 
         // Math.hypot: spec length === 2 (declared as (value1, value2, ...values)).
-        IntrinsicHelpers.DefineMethod(realm, math, "hypot", 2, (_, args) =>
-        {
-            if (args.Length == 0)
-            {
-                return JsValue.Number(0);
-            }
-            // General variadic case: sum-of-squares with infinity/NaN guards.
-            bool anyInf = false; bool anyNan = false;
-            double sum = 0;
-            foreach (var arg in args)
-            {
-                var n = JsValue.ToNumber(arg);
-                if (double.IsInfinity(n))
-                {
-                    anyInf = true;
-                }
-                else if (double.IsNaN(n))
-                {
-                    anyNan = true;
-                }
-                else
-                {
-                    sum += n * n;
-                }
-            }
-            if (anyInf)
-            {
-                return JsValue.Number(double.PositiveInfinity);
-            }
-
-            if (anyNan)
-            {
-                return JsValue.NaN;
-            }
-
-            return JsValue.Number(SysMath.Sqrt(sum));
-        });
+        IntrinsicHelpers.DefineMethod(realm, math, "hypot", 2, (_, args) => JsValue.Number(Hypot(ToNumbers(realm, args))));
 
         // §21.3.1 Math[@@toStringTag] = "Math".
         math.DefineOwnProperty(SymbolCtor.ToStringTag,
@@ -216,15 +172,113 @@ public static class MathObj
     {
         // All single-argument Math.* statics declare a spec length of 1.
         IntrinsicHelpers.DefineMethod(realm, math, name, 1, (_, args) =>
+            JsValue.Number(fn(AbstractOperations.ToNumber(realm, Arg(args, 0)))));
+    }
+
+    private static JsValue Arg(JsValue[] args, int index) => args.Length > index ? args[index] : JsValue.Undefined;
+
+    private static double[] ToNumbers(JsRealm realm, JsValue[] args)
+    {
+        var numbers = new double[args.Length];
+        for (var i = 0; i < args.Length; i++)
         {
-            var x = args.Length > 0 ? JsValue.ToNumber(args[0]) : double.NaN;
-            return JsValue.Number(fn(x));
-        });
+            numbers[i] = AbstractOperations.ToNumber(realm, args[i]);
+        }
+
+        return numbers;
+    }
+
+    /// <summary>§6.1.6.1.3 Number::exponentiate. IEEE pow differs for a NaN
+    /// exponent with base 1 and for |base| = 1 with an infinite exponent.</summary>
+    private static double Pow(double b, double e)
+    {
+        if (double.IsNaN(e))
+        {
+            return double.NaN;
+        }
+
+        if (e == 0)
+        {
+            return 1;
+        }
+
+        if (double.IsInfinity(e) && SysMath.Abs(b) == 1)
+        {
+            return double.NaN;
+        }
+
+        return SysMath.Pow(b, e);
+    }
+
+    /// <summary>§21.3.2.18: ±∞ wins over NaN; scaled to avoid overflow.</summary>
+    private static double Hypot(double[] values)
+    {
+        var max = 0.0;
+        var anyNaN = false;
+        foreach (var n in values)
+        {
+            if (double.IsInfinity(n))
+            {
+                return double.PositiveInfinity;
+            }
+
+            anyNaN |= double.IsNaN(n);
+            max = SysMath.Max(max, SysMath.Abs(n));
+        }
+
+        if (anyNaN)
+        {
+            return double.NaN;
+        }
+
+        if (max == 0)
+        {
+            return 0;
+        }
+
+        var sum = 0.0;
+        foreach (var n in values)
+        {
+            var r = n / max;
+            sum += r * r;
+        }
+
+        return SysMath.Sqrt(sum) * max;
+    }
+
+    /// <summary>e^x − 1 without cancellation near 0 (Kahan's method).</summary>
+    private static double Expm1(double x)
+    {
+        if (double.IsNaN(x) || x == 0 || x > 709)
+        {
+            return x > 709 ? double.PositiveInfinity : x;
+        }
+
+        var u = SysMath.Exp(x);
+        if (u == 1)
+        {
+            return x;
+        }
+
+        var um1 = u - 1;
+        return um1 == -1 ? -1 : um1 * x / SysMath.Log(u);
+    }
+
+    /// <summary>ln(1 + x) without cancellation near 0.</summary>
+    private static double Log1p(double x)
+    {
+        if (double.IsNaN(x) || x == 0 || double.IsPositiveInfinity(x))
+        {
+            return x;
+        }
+
+        var u = 1 + x;
+        return u == 1 ? x : SysMath.Log(u) * x / (u - 1);
     }
 
     /// <summary>JS-style Math.round: rounds half toward +∞, with NaN / ±Infinity
-    /// / signed-zero passthrough. Implemented as <c>floor(x + 0.5)</c> with the
-    /// usual edge-case handling.</summary>
+    /// / signed-zero passthrough. <c>floor(x + 0.5)</c> is wrong where x + 0.5
+    /// rounds, so the fraction is compared instead.</summary>
     private static double JsRound(double x)
     {
         if (double.IsNaN(x) || double.IsInfinity(x))
@@ -243,7 +297,18 @@ public static class MathObj
             return -0.0;
         }
 
-        return SysMath.Floor(x + 0.5);
+        if (x > 0 && x < 0.5)
+        {
+            return 0.0;
+        }
+
+        if (SysMath.Abs(x) >= 4503599627370496.0)
+        {
+            return x; // 2^52 and above are integers
+        }
+
+        var floor = SysMath.Floor(x);
+        return x - floor >= 0.5 ? floor + 1 : floor;
     }
 
     /// <summary>JS-style Math.sign: returns -0 for -0, +0 for +0, ±1 otherwise.</summary>
@@ -267,10 +332,9 @@ public static class MathObj
         return x; // preserves signed zero
     }
 
-    /// <summary>ToUint32 per §7.1.7 — used by Math.clz32 / Math.imul.</summary>
-    private static uint ToUint32(JsValue value)
+    /// <summary>ToUint32 per §7.1.7 on a Number already converted.</summary>
+    private static uint ToUint32(double n)
     {
-        var n = JsValue.ToNumber(value);
         if (double.IsNaN(n) || double.IsInfinity(n) || n == 0)
         {
             return 0;
@@ -284,7 +348,7 @@ public static class MathObj
 
     private static double Clz32(double x)
     {
-        var u = ToUint32(JsValue.Number(x));
+        var u = ToUint32(x);
         if (u == 0)
         {
             return 32;

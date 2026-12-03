@@ -42,7 +42,7 @@ public class MathTests
     {
         Eval("Math.LN10;").AsNumber.Should().Be(System.Math.Log(10));
         Eval("Math.LN2;").AsNumber.Should().Be(System.Math.Log(2));
-        Eval("Math.LOG10E;").AsNumber.Should().Be(1.0 / System.Math.Log(10));
+        Eval("Math.LOG10E;").AsNumber.Should().Be(0.4342944819032518);
         Eval("Math.LOG2E;").AsNumber.Should().Be(1.0 / System.Math.Log(2));
         Eval("Math.SQRT1_2;").AsNumber.Should().Be(System.Math.Sqrt(0.5));
         Eval("Math.SQRT2;").AsNumber.Should().Be(System.Math.Sqrt(2));

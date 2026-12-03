@@ -18,12 +18,14 @@ public static class Globals
         // wp:M3-71 — record the genuine %eval% intrinsic so the VM's DirectEval
         // opcode can confirm the callee before applying caller-context semantics.
         realm.EvalFunction = evalFn;
-        DefineGlobal(realm, "parseInt", (_, args) => NumberCtor.ParseInt(args), 2);
-        DefineGlobal(realm, "parseFloat", (_, args) => NumberCtor.ParseFloat(args), 1);
-        DefineGlobal(realm, "isNaN", (_, args) => JsValue.Boolean(double.IsNaN(NumberCtor.ToNumber(args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
-        DefineGlobal(realm, "isFinite", (_, args) => JsValue.Boolean(double.IsFinite(NumberCtor.ToNumber(args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
-        DefineGlobal(realm, "escape", (_, args) => JsValue.String(EscapeLegacy(args.Length > 0 ? args[0] : JsValue.Undefined)), 1);
-        DefineGlobal(realm, "unescape", (_, args) => JsValue.String(UnescapeLegacy(args.Length > 0 ? args[0] : JsValue.Undefined)), 1);
+        // §21.1.2.12 and §21.1.2.13: Number.parseFloat and Number.parseInt are these same objects.
+        var number = realm.NumberConstructor!;
+        realm.GlobalObject.DefineOwnProperty("parseInt", PropertyDescriptor.Data(number.Get("parseInt"), true, false, true));
+        realm.GlobalObject.DefineOwnProperty("parseFloat", PropertyDescriptor.Data(number.Get("parseFloat"), true, false, true));
+        DefineGlobal(realm, "isNaN", (_, args) => JsValue.Boolean(double.IsNaN(AbstractOperations.ToNumber(realm, args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
+        DefineGlobal(realm, "isFinite", (_, args) => JsValue.Boolean(double.IsFinite(AbstractOperations.ToNumber(realm, args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
+        DefineGlobal(realm, "escape", (_, args) => JsValue.String(EscapeLegacy(AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
+        DefineGlobal(realm, "unescape", (_, args) => JsValue.String(UnescapeLegacy(AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined))), 1);
         DefineGlobal(realm, "encodeURI", (_, args) => JsValue.String(Encode(args.Length > 0 ? args[0] : JsValue.Undefined, UriReserved, realm)), 1);
         DefineGlobal(realm, "encodeURIComponent", (_, args) => JsValue.String(Encode(args.Length > 0 ? args[0] : JsValue.Undefined, string.Empty, realm)), 1);
         DefineGlobal(realm, "decodeURI", (_, args) => JsValue.String(Decode(args.Length > 0 ? args[0] : JsValue.Undefined, preserveReserved: true, realm)), 1);
@@ -85,9 +87,8 @@ public static class Globals
         throw new JsThrow(realm.NewTypeError("eval requires an active execution context"));
     }
 
-    private static string EscapeLegacy(JsValue value)
+    private static string EscapeLegacy(string s)
     {
-        var s = JsValue.ToStringValue(value);
         var sb = new StringBuilder();
         foreach (var c in s)
         {
@@ -109,9 +110,8 @@ public static class Globals
         return sb.ToString();
     }
 
-    private static string UnescapeLegacy(JsValue value)
+    private static string UnescapeLegacy(string s)
     {
-        var s = JsValue.ToStringValue(value);
         var sb = new StringBuilder();
         for (var i = 0; i < s.Length;)
         {
@@ -145,7 +145,7 @@ public static class Globals
     /// <summary>§19.2.6.4 Encode — percent-encode UTF-8 bytes, preserving encodeURI's reserved set.</summary>
     private static string Encode(JsValue value, string extraUnescaped, JsRealm realm)
     {
-        var s = JsValue.ToStringValue(value);
+        var s = AbstractOperations.ToStringJs(realm, value);
         var sb = new StringBuilder();
         var utf8 = new UTF8Encoding(false, true);
         foreach (var rune in s.EnumerateRunes())
@@ -171,7 +171,7 @@ public static class Globals
     /// <summary>§19.2.6.5 Decode — validate percent triplets and UTF-8, preserving reserved escapes for decodeURI.</summary>
     private static string Decode(JsValue value, bool preserveReserved, JsRealm realm)
     {
-        var s = JsValue.ToStringValue(value);
+        var s = AbstractOperations.ToStringJs(realm, value);
         var sb = new StringBuilder();
         var utf8 = new UTF8Encoding(false, true);
         for (var i = 0; i < s.Length;)

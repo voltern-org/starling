@@ -404,8 +404,10 @@ public sealed partial class JsRealm
         // §22.1.3: the String prototype is itself a String exotic object whose
         // [[StringData]] is the empty String.
         StringPrototype = new JsStringObject(ObjectPrototype, string.Empty);
-        NumberPrototype = new JsObject(ObjectPrototype);
-        BooleanPrototype = new JsObject(ObjectPrototype);
+        // §21.1.3 and §20.3.3: the Number and Boolean prototypes are themselves
+        // wrapper objects whose [[NumberData]] is +0 and [[BooleanData]] is false.
+        NumberPrototype = new JsPrimitiveBox(ObjectPrototype, JsValue.Number(0));
+        BooleanPrototype = new JsPrimitiveBox(ObjectPrototype, JsValue.False);
         BigIntPrototype = new JsObject(ObjectPrototype);
         SymbolPrototype = new JsObject(ObjectPrototype);
         ErrorPrototype = new JsObject(ObjectPrototype);

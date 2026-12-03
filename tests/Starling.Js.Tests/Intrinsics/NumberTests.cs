@@ -131,7 +131,9 @@ public class NumberTests
     [TestMethod]
     public void Number_methods_throw_on_invalid_receivers_and_ranges()
     {
-        Action badReceiver = () => Eval("Number.prototype.valueOf();");
+        // Number.prototype holds [[NumberData]] +0, so only foreign receivers throw.
+        Eval("Number.prototype.valueOf();").AsNumber.Should().Be(0);
+        Action badReceiver = () => Eval("Number.prototype.valueOf.call({});");
         Action badRadix = () => Eval("(1).toString(1);");
         Action badDigits = () => Eval("(1).toFixed(101);");
         badReceiver.Should().Throw<JsThrow>();

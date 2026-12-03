@@ -37,8 +37,11 @@ public class BooleanTests
         Eval("(false).toString();").AsString.Should().Be("false");
         Eval("(true).valueOf();").AsBool.Should().BeTrue();
         Eval("(false).valueOf();").AsBool.Should().BeFalse();
-        Action badValueOf = () => Eval("Boolean.prototype.valueOf();");
-        Action badToString = () => Eval("Boolean.prototype.toString();");
+        // Boolean.prototype holds [[BooleanData]] false.
+        Eval("Boolean.prototype.valueOf();").AsBool.Should().BeFalse();
+        Eval("Boolean.prototype.toString();").AsString.Should().Be("false");
+        Action badValueOf = () => Eval("Boolean.prototype.valueOf.call({});");
+        Action badToString = () => Eval("Boolean.prototype.toString.call(new Number(1));");
         badValueOf.Should().Throw<JsThrow>();
         badToString.Should().Throw<JsThrow>();
     }

@@ -161,15 +161,16 @@ public static class DateCtor
         // year invalidates the date.
         IntrinsicHelpers.DefineMethod(realm, proto, "setYear", 1, (thisV, args) =>
         {
-            var y = JsValue.ToNumber(args.Length > 0 ? args[0] : JsValue.Undefined);
-            if (double.IsNaN(y))
-            {
-                return SetParts(realm, thisV, new[] { JsValue.NaN }, DatePart.Year);
-            }
-
-            var yi = Math.Truncate(y);
-            var full = yi is >= 0 and <= 99 ? yi + 1900 : y;
-            return SetParts(realm, thisV, new[] { JsValue.Number(full) }, DatePart.Year);
+            // [[DateValue]] is read before ToNumber(year), which may run user code.
+            var d = RequireDate(realm, thisV);
+            var t = d.TimeValueMs;
+            var y = AbstractOperations.ToNumber(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var yi = AbstractOperations.IntegerOrInfinity(y);
+            var fullYear = double.IsNaN(y) ? double.NaN : yi is >= 0 and <= 99 ? yi + 1900 : yi;
+            var f = FieldsFromTime(double.IsNaN(t) ? 0 : t);
+            var u = TimeClip(MakeDate(MakeDay(fullYear, f.Month, f.Day), MakeTime(f.Hours, f.Minutes, f.Seconds, f.Milliseconds)));
+            d.SetTimeMs(u);
+            return JsValue.Number(u);
         });
 
         // String conversions.

@@ -20,7 +20,7 @@ public static class BooleanCtor
             if (IntrinsicHelpers.IsConstructInvocation(newTarget))
             {
                 var box = realm.BoxBoolean(JsValue.Boolean(b));
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.BooleanPrototype);
                 if (!ReferenceEquals(instProto, proto))
                 {
                     box.SetPrototypeOf(instProto);

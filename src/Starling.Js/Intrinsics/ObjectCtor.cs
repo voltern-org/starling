@@ -1059,23 +1059,15 @@ public static class ObjectCtor
         {
             return "String";
         }
-        // Boxed primitives (String / Number / Boolean) — detect via prototype.
-        for (var p = o.Prototype; p is not null; p = p.Prototype)
+        // §20.1.3.6 steps 9 to 11: [[BooleanData]] and [[NumberData]] slots.
+        if (o is JsPrimitiveBox { Primitive.IsNumber: true })
         {
-            if (ReferenceEquals(p, realm.StringPrototype))
-            {
-                return "String";
-            }
+            return "Number";
+        }
 
-            if (ReferenceEquals(p, realm.NumberPrototype))
-            {
-                return "Number";
-            }
-
-            if (ReferenceEquals(p, realm.BooleanPrototype))
-            {
-                return "Boolean";
-            }
+        if (o is JsPrimitiveBox { Primitive.IsBoolean: true })
+        {
+            return "Boolean";
         }
         if (o is JsDate)
         {

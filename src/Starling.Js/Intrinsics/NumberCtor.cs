@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using Starling.Js.Runtime;
 
@@ -26,7 +27,7 @@ public static class NumberCtor
             if (IntrinsicHelpers.IsConstructInvocation(newTarget))
             {
                 var box = realm.BoxNumber(JsValue.Number(n));
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.NumberPrototype);
                 if (!ReferenceEquals(instProto, proto))
                 {
                     box.SetPrototypeOf(instProto);
@@ -51,8 +52,8 @@ public static class NumberCtor
         IntrinsicHelpers.DefineMethod(realm, ctor, "isInteger", 1, (_, args) => JsValue.Boolean(args.Length > 0 && IsInteger(args[0])));
         IntrinsicHelpers.DefineMethod(realm, ctor, "isNaN", 1, (_, args) => JsValue.Boolean(args.Length > 0 && args[0].IsNumber && double.IsNaN(args[0].AsNumber)));
         IntrinsicHelpers.DefineMethod(realm, ctor, "isSafeInteger", 1, (_, args) => JsValue.Boolean(args.Length > 0 && IsSafeInteger(args[0])));
-        IntrinsicHelpers.DefineMethod(realm, ctor, "parseFloat", 1, (_, args) => ParseFloat(args));
-        IntrinsicHelpers.DefineMethod(realm, ctor, "parseInt", 2, (_, args) => ParseInt(args));
+        IntrinsicHelpers.DefineMethod(realm, ctor, "parseFloat", 1, (_, args) => ParseFloat(realm, args));
+        IntrinsicHelpers.DefineMethod(realm, ctor, "parseInt", 2, (_, args) => ParseInt(realm, args));
 
         // Bulk-install constructor + the six prototype methods by adopting one
         // precomputed shape. Same creation order as the prior sequential install
@@ -63,7 +64,7 @@ public static class NumberCtor
         {
             new IntrinsicHelpers.BulkMember("constructor", 0, null, JsValue.Object(ctor)),
             new IntrinsicHelpers.BulkMember("toString", 1, (thisV, args) => JsValue.String(NumberToString(ThisNumber(realm, thisV), args.Length > 0 ? args[0] : JsValue.Undefined, realm))),
-            new IntrinsicHelpers.BulkMember("toFixed", 1, (thisV, args) => JsValue.String(ToFixed(ThisNumber(realm, thisV), ToDigits(args, 0), realm))),
+            new IntrinsicHelpers.BulkMember("toFixed", 1, (thisV, args) => JsValue.String(ToFixed(ThisNumber(realm, thisV), args.Length > 0 ? args[0] : JsValue.Undefined, realm))),
             new IntrinsicHelpers.BulkMember("toPrecision", 1, (thisV, args) => ToPrecision(ThisNumber(realm, thisV), args.Length > 0 ? args[0] : JsValue.Undefined, realm)),
             new IntrinsicHelpers.BulkMember("toExponential", 1, (thisV, args) => JsValue.String(ToExponential(ThisNumber(realm, thisV), args.Length > 0 ? args[0] : JsValue.Undefined, realm))),
             new IntrinsicHelpers.BulkMember("valueOf", 0, (thisV, _) => JsValue.Number(ThisNumber(realm, thisV))),
@@ -74,32 +75,42 @@ public static class NumberCtor
         realm.GlobalObject.DefineOwnProperty("Number", PropertyDescriptor.Data(JsValue.Object(ctor), true, false, true));
     }
 
-    internal static JsValue ParseInt(JsValue[] args)
+    /// <summary>§19.2.5 parseInt: ToString of the input before ToInt32 of the radix.</summary>
+    private static JsValue ParseInt(JsRealm realm, JsValue[] args)
     {
-        var input = JsValue.ToStringValue(args.Length > 0 ? args[0] : JsValue.Undefined).TrimStart();
-        var radixArg = args.Length > 1 ? ToNumber(args[1]) : double.NaN;
-        return JsValue.Number(ParseIntString(input, radixArg));
+        var input = AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        var radix = AbstractOperations.ToInt32(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
+        return JsValue.Number(ParseIntString(TrimStartJs(input), radix));
     }
 
-    internal static JsValue ParseFloat(JsValue[] args)
+    private static JsValue ParseFloat(JsRealm realm, JsValue[] args)
     {
-        var input = JsValue.ToStringValue(args.Length > 0 ? args[0] : JsValue.Undefined).TrimStart();
-        return JsValue.Number(ParseFloatString(input));
+        var input = AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        return JsValue.Number(ParseFloatString(TrimStartJs(input)));
+    }
+
+    private static string TrimStartJs(string s)
+    {
+        var start = 0;
+        while (start < s.Length && AbstractOperations.IsJsWhiteSpace(s[start]))
+        {
+            start++;
+        }
+
+        return s[start..];
     }
 
     private static double ToNumberAllowBigInt(JsRealm realm, JsValue value)
     {
+        // §21.1.1.1 step 1: ToNumeric, then a BigInt converts to the nearest Number.
         if (value.IsObject)
         {
             value = AbstractOperations.ToPrimitive(realm.ActiveVm, value, "number");
         }
 
-        if (value.Kind == JsValueKind.BigInt)
-        {
-            return (double)value.AsBigInt;
-        }
-
-        return value.IsString ? StringToNumber(value.AsString) : JsValue.ToNumber(value);
+        return value.IsBigInt
+            ? AbstractOperations.BigIntegerToDouble(value.AsBigInt)
+            : AbstractOperations.ToNumber(realm, value);
     }
 
     internal static double ToNumber(JsValue value)
@@ -116,8 +127,8 @@ public static class NumberCtor
         // converts to its Number value rather than throwing (unlike implicit
         // arithmetic coercion, which is a TypeError).
         static double Convert(JsValue v) => v.IsString
-            ? StringToNumber(v.AsString)
-            : v.IsBigInt ? (double)v.AsBigInt : JsValue.ToNumber(v);
+            ? AbstractOperations.StringToNumber(v.AsString)
+            : v.IsBigInt ? AbstractOperations.BigIntegerToDouble(v.AsBigInt) : JsValue.ToNumber(v);
     }
 
     private static bool IsInteger(JsValue value)
@@ -150,47 +161,18 @@ public static class NumberCtor
         throw new JsThrow(realm.NewTypeError("Number.prototype method called on incompatible receiver"));
     }
 
-    private static double StringToNumber(string s)
-    {
-        var t = s.Trim();
-        if (t.Length == 0)
-        {
-            return 0;
-        }
-
-        var sign = 1;
-        if (t[0] == '+' || t[0] == '-') { if (t[0] == '-') { sign = -1; } t = t[1..]; }
-        if (string.Equals(t, "Infinity", StringComparison.Ordinal))
-        {
-            return sign > 0 ? double.PositiveInfinity : double.NegativeInfinity;
-        }
-
-        if (t.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-        {
-            var acc = 0d;
-            for (var i = 2; i < t.Length; i++)
-            {
-                var digit = DigitValue(t[i]);
-                if (digit < 0 || digit >= 16)
-                {
-                    return double.NaN;
-                }
-
-                acc = acc * 16 + digit;
-            }
-            return sign * acc;
-        }
-        return double.TryParse((sign < 0 ? "-" : "") + t, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : double.NaN;
-    }
-
-    /// <summary>§19.2.5 parseInt — radix inference, optional sign, and longest valid digit prefix.</summary>
-    private static double ParseIntString(string s, double radixNumber)
+    /// <summary>§19.2.5 parseInt steps 4 to 16 on a trimmed string and a ToInt32 radix.</summary>
+    private static double ParseIntString(string s, int radix)
     {
         var pos = 0;
-        var sign = 1;
-        if (pos < s.Length && (s[pos] == '+' || s[pos] == '-')) { if (s[pos] == '-') { sign = -1; } pos++; }
+        var negative = false;
+        if (pos < s.Length && (s[pos] == '+' || s[pos] == '-'))
+        {
+            negative = s[pos] == '-';
+            pos++;
+        }
+
         var stripPrefix = true;
-        var radix = double.IsNaN(radixNumber) || radixNumber == 0 ? 0 : (int)radixNumber;
         if (radix != 0)
         {
             if (radix < 2 || radix > 36)
@@ -200,30 +182,46 @@ public static class NumberCtor
 
             stripPrefix = radix == 16;
         }
+        else
+        {
+            radix = 10;
+        }
+
         if (stripPrefix && pos + 1 < s.Length && s[pos] == '0' && (s[pos + 1] == 'x' || s[pos + 1] == 'X'))
         {
             radix = 16;
             pos += 2;
         }
-        if (radix == 0)
+
+        var start = pos;
+        while (pos < s.Length && DigitValue(s[pos]) is var d && d >= 0 && d < radix)
         {
-            radix = 10;
+            pos++;
         }
 
-        var any = false;
-        var value = 0d;
-        for (; pos < s.Length; pos++)
+        if (pos == start)
         {
-            var d = DigitValue(s[pos]);
-            if (d < 0 || d >= radix)
+            return double.NaN;
+        }
+
+        double value;
+        if (radix == 10)
+        {
+            // Correctly rounded; the spec allows it for more than 20 significant digits.
+            value = double.Parse(s.AsSpan(start, pos - start), NumberStyles.None, CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            var acc = BigInteger.Zero;
+            for (var i = start; i < pos; i++)
             {
-                break;
+                acc = (acc * radix) + DigitValue(s[i]);
             }
 
-            any = true;
-            value = value * radix + d;
+            value = AbstractOperations.BigIntegerToDouble(acc);
         }
-        return any ? sign * value : double.NaN;
+
+        return negative ? -value : value;
     }
 
     private static double ParseFloatString(string s)
@@ -300,7 +298,7 @@ public static class NumberCtor
     /// <summary>§21.1.3.6 Number.prototype.toString — base conversion for radix 2..36.</summary>
     private static string NumberToString(double n, JsValue radixValue, JsRealm realm)
     {
-        var radix = radixValue.IsUndefined ? 10 : (int)ToNumber(radixValue);
+        var radix = radixValue.IsUndefined ? 10 : AbstractOperations.ToIntegerOrInfinity(realm, radixValue);
         if (radix < 2 || radix > 36)
         {
             throw new JsThrow(realm.NewRangeError("radix must be between 2 and 36"));
@@ -311,6 +309,7 @@ public static class NumberCtor
             return JsValue.ToStringValue(JsValue.Number(n));
         }
 
+        var radixInt = (int)radix;
         if (double.IsNaN(n))
         {
             return "NaN";
@@ -337,9 +336,9 @@ public static class NumberCtor
         var sb = new StringBuilder();
         do
         {
-            var d = (int)(integer % radix);
+            var d = (int)(integer % radixInt);
             sb.Insert(0, "0123456789abcdefghijklmnopqrstuvwxyz"[d]);
-            integer = Math.Floor(integer / radix);
+            integer = Math.Floor(integer / radixInt);
         } while (integer > 0);
         var frac = n - Math.Truncate(n);
         if (frac > 0)
@@ -347,7 +346,7 @@ public static class NumberCtor
             sb.Append('.');
             for (var i = 0; i < 32 && frac > 0; i++)
             {
-                frac *= radix;
+                frac *= radixInt;
                 var d = (int)Math.Floor(frac);
                 sb.Append("0123456789abcdefghijklmnopqrstuvwxyz"[d]);
                 frac -= d;
@@ -356,110 +355,211 @@ public static class NumberCtor
         return sign + sb;
     }
 
-    /// <summary>§21.1.3.3 Number.prototype.toFixed — fixed decimal formatting, invariant culture.</summary>
-    private static string ToFixed(double n, int digits, JsRealm realm)
+    /// <summary>§21.1.3.3 Number.prototype.toFixed, exact: n is the integer
+    /// nearest to x × 10^f, the larger one on a tie.</summary>
+    private static string ToFixed(double x, JsValue digitsValue, JsRealm realm)
     {
-        if (digits < 0 || digits > 100)
+        var f = AbstractOperations.ToIntegerOrInfinity(realm, digitsValue);
+        if (f < 0 || f > 100)
         {
-            throw new JsThrow(realm.NewRangeError("toFixed digits out of range"));
+            throw new JsThrow(realm.NewRangeError("toFixed() digits argument must be between 0 and 100"));
         }
 
-        if (double.IsNaN(n))
+        if (!double.IsFinite(x) || Math.Abs(x) >= 1e21)
         {
-            return "NaN";
+            return JsValue.ToStringValue(JsValue.Number(x));
         }
 
-        if (double.IsInfinity(n))
+        var digits = (int)f;
+        var sign = x < 0 ? "-" : "";
+        var m = RoundScaled(Math.Abs(x), digits).ToString(CultureInfo.InvariantCulture);
+        if (digits != 0)
         {
-            return JsValue.ToStringValue(JsValue.Number(n));
+            if (m.Length <= digits)
+            {
+                m = new string('0', digits + 1 - m.Length) + m;
+            }
+
+            m = m[..^digits] + "." + m[^digits..];
         }
 
-        if (Math.Abs(n) >= 1e21)
-        {
-            return JsValue.ToStringValue(JsValue.Number(n));
-        }
-
-        return n.ToString("F" + digits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        return sign + m;
     }
 
-    private static JsValue ToPrecision(double n, JsValue precisionValue, JsRealm realm)
+    private static JsValue ToPrecision(double x, JsValue precisionValue, JsRealm realm)
     {
         if (precisionValue.IsUndefined)
         {
-            return JsValue.String(JsValue.ToStringValue(JsValue.Number(n)));
+            return JsValue.String(JsValue.ToStringValue(JsValue.Number(x)));
         }
 
-        var p = ToDigits(new[] { precisionValue }, 0);
+        var p = AbstractOperations.ToIntegerOrInfinity(realm, precisionValue);
+        if (!double.IsFinite(x))
+        {
+            return JsValue.String(JsValue.ToStringValue(JsValue.Number(x)));
+        }
+
         if (p < 1 || p > 100)
         {
-            throw new JsThrow(realm.NewRangeError("toPrecision precision out of range"));
+            throw new JsThrow(realm.NewRangeError("toPrecision() argument must be between 1 and 100"));
         }
 
-        if (double.IsNaN(n) || double.IsInfinity(n))
+        var precision = (int)p;
+        var sign = x < 0 ? "-" : "";
+        x = Math.Abs(x);
+        string m;
+        var e = 0;
+        if (x == 0)
         {
-            return JsValue.String(JsValue.ToStringValue(JsValue.Number(n)));
-        }
-
-        if (n == 0)
-        {
-            return JsValue.String(p == 1 ? "0" : "0." + new string('0', p - 1));
-        }
-
-        var exponent = (int)Math.Floor(Math.Log10(Math.Abs(n)));
-        if (exponent >= p || exponent < -6)
-        {
-            return JsValue.String(ToExponential(n, JsValue.Number(p - 1), realm));
-        }
-
-        var fractionDigits = Math.Max(0, p - exponent - 1);
-        return JsValue.String(n.ToString("F" + fractionDigits.ToString(CultureInfo.InvariantCulture),
-            CultureInfo.InvariantCulture));
-    }
-
-    private static string ToExponential(double n, JsValue digitsValue, JsRealm realm)
-    {
-        if (double.IsNaN(n) || double.IsInfinity(n))
-        {
-            return JsValue.ToStringValue(JsValue.Number(n));
-        }
-
-        string fmt;
-        if (digitsValue.IsUndefined)
-        {
-            fmt = "E15";
+            m = new string('0', precision);
         }
         else
         {
-            var f = (int)ToNumber(digitsValue);
-            if (f < 0 || f > 100)
+            m = ExactDigits(x, precision, out e).ToString(CultureInfo.InvariantCulture);
+            if (e < -6 || e >= precision)
             {
-                throw new JsThrow(realm.NewRangeError("toExponential digits out of range"));
+                return JsValue.String(sign + WithExponent(m, e));
             }
-
-            fmt = "E" + f.ToString(CultureInfo.InvariantCulture);
         }
-        var s = NormalizeExponent(n.ToString(fmt, CultureInfo.InvariantCulture));
-        if (digitsValue.IsUndefined)
+
+        if (e == precision - 1)
         {
-            s = s.TrimEnd('0').Replace(".e", "e", StringComparison.Ordinal);
+            return JsValue.String(sign + m);
         }
 
-        return s;
+        m = e >= 0 ? m[..(e + 1)] + "." + m[(e + 1)..] : "0." + new string('0', -(e + 1)) + m;
+        return JsValue.String(sign + m);
     }
 
-    private static int ToDigits(JsValue[] args, int index) => args.Length <= index || args[index].IsUndefined ? 0 : (int)ToNumber(args[index]);
-
-    private static string NormalizeExponent(string s)
+    private static string ToExponential(double x, JsValue digitsValue, JsRealm realm)
     {
-        var e = s.IndexOf('E');
-        if (e < 0)
+        var f = AbstractOperations.ToIntegerOrInfinity(realm, digitsValue);
+        if (!double.IsFinite(x))
         {
-            return s;
+            return JsValue.ToStringValue(JsValue.Number(x));
         }
 
-        var mant = s[..e];
-        var exp = int.Parse(s[(e + 1)..], CultureInfo.InvariantCulture);
-        return mant + "e" + (exp >= 0 ? "+" : "") + exp.ToString(CultureInfo.InvariantCulture);
+        if (f < 0 || f > 100)
+        {
+            throw new JsThrow(realm.NewRangeError("toExponential() argument must be between 0 and 100"));
+        }
+
+        var sign = x < 0 ? "-" : "";
+        x = Math.Abs(x);
+        string m;
+        var e = 0;
+        if (x == 0)
+        {
+            m = new string('0', (int)f + 1);
+        }
+        else if (digitsValue.IsUndefined)
+        {
+            m = ShortestDigits(x, out e);
+        }
+        else
+        {
+            m = ExactDigits(x, (int)f + 1, out e).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return sign + WithExponent(m, e);
+    }
+
+    /// <summary>d.ddd followed by e+N or e-N.</summary>
+    private static string WithExponent(string digits, int e)
+    {
+        var mantissa = digits.Length > 1 ? digits[..1] + "." + digits[1..] : digits;
+        return mantissa + "e" + (e >= 0 ? "+" : "-") + Math.Abs(e).ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The integer nearest to x × 10^scale for a finite x ≥ 0, the
+    /// larger one on a tie, computed without rounding error.</summary>
+    private static BigInteger RoundScaled(double x, int scale)
+    {
+        var (num, den) = Scaled(x, scale);
+        var q = BigInteger.DivRem(num, den, out var r);
+        return r * 2 >= den ? q + 1 : q;
+    }
+
+    /// <summary>x × 10^scale as an exact fraction num / den.</summary>
+    private static (BigInteger Num, BigInteger Den) Scaled(double x, int scale)
+    {
+        var bits = BitConverter.DoubleToInt64Bits(x);
+        var exponent = (int)((bits >> 52) & 0x7FF);
+        var fraction = bits & 0xFFFFFFFFFFFFFL;
+        BigInteger num = exponent == 0 ? fraction : fraction | (1L << 52);
+        var binaryExponent = exponent == 0 ? -1074 : exponent - 1075;
+        var den = BigInteger.One;
+        if (binaryExponent >= 0)
+        {
+            num <<= binaryExponent;
+        }
+        else
+        {
+            den <<= -binaryExponent;
+        }
+
+        if (scale >= 0)
+        {
+            num *= BigInteger.Pow(10, scale);
+        }
+        else
+        {
+            den *= BigInteger.Pow(10, -scale);
+        }
+
+        return (num, den);
+    }
+
+    /// <summary>The p-digit integer n and exponent e for which n × 10^(e − p + 1)
+    /// is nearest to x &gt; 0, the larger n on a tie.</summary>
+    private static BigInteger ExactDigits(double x, int p, out int e)
+    {
+        // Exact e = floor(log10(x)): 10^e ≤ x, that is x × 10^−e ≥ 1, and x × 10^−(e+1) < 1.
+        e = (int)Math.Floor(Math.Log10(x));
+        while (Scaled(x, -e) is var (lo, loDen) && lo < loDen)
+        {
+            e--;
+        }
+
+        while (Scaled(x, -(e + 1)) is var (hi, hiDen) && hi >= hiDen)
+        {
+            e++;
+        }
+
+        var n = RoundScaled(x, p - 1 - e);
+        if (n == BigInteger.Pow(10, p))
+        {
+            n /= 10;
+            e++;
+        }
+
+        return n;
+    }
+
+    /// <summary>The shortest digits that round-trip x &gt; 0 (as Number::toString
+    /// picks them), with the decimal exponent of the first digit.</summary>
+    private static string ShortestDigits(double x, out int e)
+    {
+        var r = x.ToString("R", CultureInfo.InvariantCulture);
+        var exp = 0;
+        var ePos = r.IndexOf('E');
+        if (ePos >= 0)
+        {
+            exp = int.Parse(r.AsSpan(ePos + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+            r = r[..ePos];
+        }
+
+        var dot = r.IndexOf('.');
+        var intLen = dot < 0 ? r.Length : dot;
+        var digits = dot < 0 ? r : r.Remove(dot, 1);
+        var lead = 0;
+        while (lead < digits.Length - 1 && digits[lead] == '0')
+        {
+            lead++;
+        }
+
+        e = exp + intLen - 1 - lead;
+        return digits[lead..].TrimEnd('0') is { Length: > 0 } trimmed ? trimmed : "0";
     }
 
     private static void DefineConst(JsObject target, string name, double value) => DefineData(target, name, JsValue.Number(value), false, false, false);
