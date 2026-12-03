@@ -92,4 +92,28 @@ internal sealed class EvalVarStore
     /// <summary>Remove the binding (eval-introduced bindings are
     /// configurable). Returns true if one was present.</summary>
     public bool Delete(string name) => _byName.Remove(name);
+
+    private HashSet<string>? _varsOverSelfName;
+
+    /// <summary>§19.2.1.3 — an eval <c>var</c> or function declaration of the
+    /// function-expression name creates a mutable binding in the function's
+    /// variable environment that shadows the immutable self-name. The binding
+    /// shares the self-name's storage, so only this record tells writes apart.</summary>
+    public void MarkVarOverSelfName(string name)
+        => (_varsOverSelfName ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+
+    /// <summary>Has an eval declared a <c>var</c> over the self-name
+    /// <paramref name="name"/> at this level or an enclosing one?</summary>
+    public bool HasVarOverSelfName(string name)
+    {
+        for (var s = this; s is not null; s = s.Parent)
+        {
+            if (s._varsOverSelfName is { } set && set.Contains(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

@@ -187,10 +187,47 @@ public class JsNamedFunctionExpressionTests
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
     [SpecFact]
     public void Eval_var_declaration_shadows_the_self_name()
-        => Eval(@"
-            (function e(){ eval('var e = 1'); return e; })() + ',' +
-            typeof (function e(){ eval('function e(){}'); return e; })();
-        ").AsString.Should().Be("1,function");
+        => Eval("(function e(){ eval('var e = 1'); return e; })();").AsNumber.Should().Be(1);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_over_the_self_name_takes_a_later_write_in_the_same_eval()
+        => Eval("(function e(){ eval('var e = 1; e = 2'); return e; })();").AsNumber.Should().Be(2);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_without_initializer_over_the_self_name_takes_a_write()
+        => Eval("(function e(){ eval('var e; e = 1'); return e; })();").AsNumber.Should().Be(1);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_over_the_self_name_takes_an_update()
+        => Eval("(function e(){ eval('var e = 1; e++'); return e; })();").AsNumber.Should().Be(2);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_over_the_self_name_takes_a_write_from_a_later_eval()
+        => Eval("(function e(){ eval('var e = 1'); eval('e = 2'); return e; })();").AsNumber.Should().Be(2);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_without_initializer_replaces_the_self_name_with_undefined()
+        => Eval("(function e(){ eval('var e'); return typeof e; })();").AsString.Should().Be("undefined");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_over_the_self_name_takes_a_write_from_the_body()
+        => Eval("(function e(){ eval('var e = 1'); e = 2; return e; })();").AsNumber.Should().Be(2);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_over_the_self_name_takes_a_write_from_a_nested_function()
+        => Eval("(function e(){ eval('var e = 1'); (function(){ e = 3; })(); return e; })();").AsNumber.Should().Be(3);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_function_declaration_over_the_self_name_takes_a_write_from_the_body()
+        => Eval("(function e(){ eval('function e(){}'); e = 2; return e; })();").AsNumber.Should().Be(2);
 
     // §15.4.4 DefineMethod — a method definition has no own name binding, so
     // the name inside the method resolves to the outer binding.

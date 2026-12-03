@@ -248,6 +248,11 @@ public enum Opcode : byte
     /// function-expression self-name takes the write: the declaration binds
     /// the name mutably in the function's variable environment.</summary>
     InitEvalScope,  // [u16 nameIdx]
+    /// <summary>[u16 nameIdx] — push true when a sloppy direct eval in this
+    /// function or an enclosing one declared a <c>var</c> over the
+    /// function-expression self-name (§19.2.1.3), so a write to the name
+    /// writes that mutable var.</summary>
+    HasVarOverSelfName, // [u16 nameIdx]
     /// <summary>wp:M3-73 — [u16 nameIdx] — §19.2.1.3 EvalDeclarationInstantiation
     /// (non-global branch). Idempotent var/function pre-declaration into the
     /// caller frame's eval-introduced var store: create a binding (value

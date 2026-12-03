@@ -738,17 +738,13 @@ public sealed partial class JsCompiler
         // already an existing caller binding into the caller frame's
         // eval-introduced var store, so a `var x` is visible (as undefined) to
         // reads that precede its textual position and a re-`var` of an existing
-        // store binding is a no-op. Names that ARE existing caller bindings are
-        // skipped (the binding already exists; re-declaration has no effect).
+        // store binding is a no-op. For a name that is an existing caller
+        // binding the VM declares nothing, except over a function-expression
+        // self-name, which a var shadows.
         if (_evalInjectVars)
         {
             foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(p))
             {
-                if (_callerScopeNames is { } cs && cs.Contains(vn))
-                {
-                    continue;
-                }
-
                 _b.EmitU16(Opcode.DeclareEvalVar, _b.AddConstant(vn));
             }
 
@@ -771,11 +767,6 @@ public sealed partial class JsCompiler
                 _annexBCandidates = new HashSet<string>(abNames, StringComparer.Ordinal);
                 foreach (var vn in abNames)
                 {
-                    if (_callerScopeNames is { } cs2 && cs2.Contains(vn))
-                    {
-                        continue;
-                    }
-
                     _b.EmitU16(Opcode.DeclareEvalVar, _b.AddConstant(vn));
                 }
             }
@@ -4251,9 +4242,13 @@ public sealed partial class JsCompiler
         // binding: strict writes throw TypeError, sloppy writes are silently
         // dropped (the store consumes its value without writing it). Checked
         // BEFORE branch selection so a nested closure's UPVALUE write to the
-        // name gets the same treatment.
+        // name gets the same treatment. §19.2.1.3 — once a sloppy direct eval
+        // declares a var of that name, the write goes to that var, which
+        // shares the self-name's storage.
         if (IsFnSelfName(name))
         {
+            _b.EmitU16(Opcode.HasVarOverSelfName, _b.AddConstant(name));
+            var toVar = _b.EmitJump(Opcode.JumpIfTrue);
             if (_b.IsStrict)
             {
                 _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(name));
@@ -4263,6 +4258,18 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.Pop);
             }
 
+            var done = _b.EmitJump(Opcode.Jump);
+            _b.PatchJump(toVar);
+            if (TryResolveLocal(name, out var selfSlot))
+            {
+                EmitStoreLocalSlot(selfSlot);
+            }
+            else if (TryResolveUpvalue(name, out var selfUp))
+            {
+                _b.EmitUpvalue(Opcode.StoreUpvalue, selfUp);
+            }
+
+            _b.PatchJump(done);
             return;
         }
 
@@ -6687,6 +6694,10 @@ public sealed partial class JsCompiler
         // `({ x = class {} } = obj)`: when the default applies to a simple
         // identifier target and is an anonymous function definition, the
         // function adopts the binding's name.
+        // The default is ordinary code: an assignment in it to a const or a
+        // binding in its TDZ is not the declaration's own initialization.
+        var prevInit = _inLexicalDeclInit;
+        _inLexicalDeclInit = false;
         if (target is Identifier tid)
         {
             EmitNamedEvaluation(fallback, tid.Name);
@@ -6696,6 +6707,7 @@ public sealed partial class JsCompiler
             EmitExpression(fallback);
         }
 
+        _inLexicalDeclInit = prevInit;
         _b.EmitSlot(Opcode.StoreLocal, valueSlot);
         _b.PatchJump(skipDefault);
         EmitPatternFromLocal(target, valueSlot, isDeclaration);

@@ -320,6 +320,27 @@ public class JsDestructuringTests
             """).AsString.Should().Be("ReferenceError");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-iteratorbindinginitialization", "8.6.3 IteratorBindingInitialization")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-keyedbindinginitialization", "14.3.3.3 KeyedBindingInitialization")]
+    public void Assignment_to_a_const_in_a_binding_default_throws_TypeError()
+    {
+        // The default initializer is ordinary code, not the declaration's own
+        // initialization, so it cannot write a const.
+        Eval("""
+            function run(body) {
+                try { return String(body()); } catch (e) { return e.name; }
+            }
+            [
+                run(function () { const K = 0; let [a = (K = 1)] = []; return K; }),
+                run(function () { const K = 0; let { a = (K = 1) } = {}; return K; }),
+                run(function () { const K = 0; for (let [a = (K = 1)] of [[]]) {} return K; }),
+                run(function () { const K = 0; for (const [a = (K = 1)] = []; ;) { break; } return K; }),
+                run(function () { const K = 0; (function ([a = (K = 1)]) {})([]); return K; }),
+            ].join();
+            """).AsString.Should().Be("TypeError,TypeError,TypeError,TypeError,TypeError");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

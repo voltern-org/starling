@@ -2608,7 +2608,9 @@ public sealed partial class JsVm
                     var value = Pop(stack, ref sp);
                     if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var entry))
                     {
-                        if (entry.IsConst || (entry.IsFnSelfName && frame.FrameStrict))
+                        var immutableSelfName = entry.IsFnSelfName
+                            && frame.FrameVarStore?.HasVarOverSelfName(name) != true;
+                        if (entry.IsConst || (immutableSelfName && frame.FrameStrict))
                         {
                             throw new JsThrow(_runtime.Realm.NewTypeError(
                                 "Assignment to constant variable '" + name + "'"));
@@ -2616,7 +2618,7 @@ public sealed partial class JsVm
 
                         // §15.2.5 — a sloppy write to a function-expression
                         // self-name is ignored.
-                        if (!entry.IsFnSelfName)
+                        if (!immutableSelfName)
                         {
                             entry.Write(value);
                         }
@@ -2635,6 +2637,13 @@ public sealed partial class JsVm
                             "Cannot assign to read-only property '" + name + "'"));
                     }
 
+                    break;
+                }
+            case Opcode.HasVarOverSelfName:
+                {
+                    var name = (string)constants[ReadU16(code, ref ip)]!;
+                    Push(frame, ref stack, ref sp, ref maxSp,
+                        JsValue.Boolean(frame.FrameVarStore?.HasVarOverSelfName(name) == true));
                     break;
                 }
             case Opcode.InitEvalScope:
@@ -2746,6 +2755,20 @@ public sealed partial class JsVm
                 {
                     var idx = ReadU16(code, ref ip);
                     var name = (string)constants[idx]!;
+                    // A caller binding already exists; only a self-name gains a
+                    // new var binding, initialized to undefined.
+                    if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var callerEntry))
+                    {
+                        if (callerEntry.IsFnSelfName && frame.FrameVarStore is { } varStore
+                            && !varStore.HasVarOverSelfName(name))
+                        {
+                            varStore.MarkVarOverSelfName(name);
+                            callerEntry.Write(JsValue.Undefined);
+                        }
+
+                        break;
+                    }
+
                     frame.FrameVarStore?.Declare(name);
                     break;
                 }
