@@ -52,6 +52,23 @@ public class IntlDurationFormatTests
             .AsString.Should().Be("TypeError");
     }
 
+    // Temporal replaces ToDurationRecord with ToTemporalDuration: a string is
+    // parsed, and a Temporal.Duration gives its own fields without calling getters.
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-totemporalduration", "7.5.12 ToTemporalDuration")]
+    [SpecFact]
+    public void Format_accepts_duration_strings_and_reads_Temporal_Duration_slots()
+    {
+        Eval("new Intl.DurationFormat('en').format('PT1H30M');").AsString.Should().Be("1 hr, 30 min");
+        Eval("new Intl.DurationFormat('en').formatToParts('P2D').length;").AsNumber.Should().Be(3);
+        Eval("try { new Intl.DurationFormat('en').format('P1H'); 'ok'; } catch (e) { e.name; }")
+            .AsString.Should().Be("RangeError");
+        Eval("""
+            const d = new Temporal.Duration(0, 0, 0, 0, 2);
+            Object.defineProperty(Temporal.Duration.prototype, 'hours', { get() { throw new Error('getter'); } });
+            new Intl.DurationFormat('en').format(d);
+            """).AsString.Should().Be("2 hr");
+    }
+
     [Spec("ecma402", "https://tc39.es/ecma402/#sec-Intl.DurationFormat", "13.1.1 Intl.DurationFormat")]
     [SpecFact]
     public void Locales_without_duration_unit_names_resolve_to_the_default_locale()

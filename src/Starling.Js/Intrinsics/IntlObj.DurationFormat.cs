@@ -268,16 +268,19 @@ public static partial class IntlObj
     }
 
     /// <summary>ToDurationRecord: reads the ten fields in alphabetical order
-    /// with ToIntegerIfIntegral, then applies IsValidDuration.</summary>
+    /// with ToIntegerIfIntegral, then applies IsValidDuration. With Temporal it
+    /// is ToTemporalDuration: a string is parsed and a Temporal.Duration gives
+    /// its internal fields, so the prototype getters are not called.</summary>
     private static double[] ToDurationRecord(JsRealm realm, JsValue input)
     {
+        if ((input.IsObject && input.AsObject is Temporal.DurationObject) || input.IsString)
+        {
+            var d = Temporal.TemporalDuration.ToTemporalDuration(realm, input);
+            return [d.Years, d.Months, d.Weeks, d.Days, d.Hours, d.Minutes, d.Seconds, d.Milliseconds, d.Microseconds, d.Nanoseconds];
+        }
+
         if (!input.IsObject)
         {
-            if (input.IsString)
-            {
-                throw new JsThrow(realm.NewRangeError("Invalid duration string"));
-            }
-
             throw new JsThrow(realm.NewTypeError("Duration must be an object"));
         }
 
