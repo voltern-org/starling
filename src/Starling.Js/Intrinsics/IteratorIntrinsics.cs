@@ -1362,7 +1362,7 @@ public sealed class JsArrayIterator : JsObject
 {
     private readonly JsObject _iterated;
     private readonly ArrayIteratorKind _kind;
-    private int _nextIndex;
+    private long _nextIndex;
     private bool _done;
 
     public JsArrayIterator(JsRealm realm, JsObject iterated, ArrayIteratorKind kind)
@@ -1388,7 +1388,7 @@ public sealed class JsArrayIterator : JsObject
             throw new JsThrow(realm.NewTypeError("TypedArray is out of bounds"));
         }
 
-        var len = GetLength(_iterated);
+        var len = GetLength(realm, _iterated);
         if (_nextIndex >= len)
         {
             _done = true;
@@ -1401,56 +1401,38 @@ public sealed class JsArrayIterator : JsObject
             case ArrayIteratorKind.Key:
                 return IteratorIntrinsics.MakeResult(realm, JsValue.Number(index), done: false);
             case ArrayIteratorKind.Value:
-                return IteratorIntrinsics.MakeResult(realm, GetElement(_iterated, index), done: false);
+                return IteratorIntrinsics.MakeResult(realm, GetElement(realm, _iterated, index), done: false);
             case ArrayIteratorKind.KeyAndValue:
                 var pair = new JsArray(realm);
                 pair.Push(JsValue.Number(index));
-                pair.Push(GetElement(_iterated, index));
+                pair.Push(GetElement(realm, _iterated, index));
                 return IteratorIntrinsics.MakeResult(realm, JsValue.Object(pair), done: false);
             default:
                 throw new InvalidOperationException($"unknown array iterator kind {_kind}");
         }
     }
 
-    private static int GetLength(JsObject obj)
+    // §23.1.5.1 CreateArrayIterator: LengthOfArrayLike and Get run through
+    // the VM, so accessors and proxies on the iterated object are observed.
+    private static long GetLength(JsRealm realm, JsObject obj)
     {
         if (obj is JsArray arr)
         {
             return arr.Length;
         }
 
-        // Typed arrays report length via a PROTOTYPE ACCESSOR (§23.2.3) which
-        // the vm-less data-only Get below cannot invoke; read the exotic
-        // object's live length directly (also picks up length-tracking views).
+        // A typed array's length is a prototype accessor; read the exotic
+        // object's live length, which also covers length-tracking views.
         if (obj is JsTypedArray ta)
         {
             return ta.Length;
         }
 
-        var v = obj.Get("length");
-        var n = JsValue.ToNumber(v);
-        if (double.IsNaN(n) || n <= 0)
-        {
-            return 0;
-        }
-
-        if (n > int.MaxValue)
-        {
-            return int.MaxValue;
-        }
-
-        return (int)Math.Min(Math.Truncate(n), (double)(1L << 53) - 1);
+        return AbstractOperations.ToLength(realm, AbstractOperations.Get(realm.ActiveVm, obj, "length"));
     }
 
-    private static JsValue GetElement(JsObject obj, int i)
-    {
-        if (obj is JsArray arr)
-        {
-            return arr[i];
-        }
-
-        return obj.Get(i.ToString(CultureInfo.InvariantCulture));
-    }
+    private static JsValue GetElement(JsRealm realm, JsObject obj, long index)
+        => AbstractOperations.Get(realm.ActiveVm, obj, index.ToString(CultureInfo.InvariantCulture));
 }
 
 /// <summary>§27.1.2.1 Iterator Helper instances — the generator-like objects
