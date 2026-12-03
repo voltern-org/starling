@@ -21,7 +21,7 @@ public static class ArrayBufferCtor
                 throw new JsThrow(realm.NewTypeError("ArrayBuffer constructor requires 'new'"));
             }
 
-            var length = ToIndexLong(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var length = AbstractOperations.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var maxByteLength = GetMaxByteLengthOption(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
             if (maxByteLength >= 0 && length > maxByteLength)
             {
@@ -128,7 +128,7 @@ public static class ArrayBufferCtor
             return -1;
         }
 
-        return ToIndexLong(realm, maxV);
+        return AbstractOperations.ToIndex(realm, maxV);
     }
 
     private static JsValue Resize(JsRealm realm, JsValue thisV, JsValue[] args)
@@ -139,7 +139,7 @@ public static class ArrayBufferCtor
             throw new JsThrow(realm.NewTypeError("ArrayBuffer.prototype.resize requires a resizable buffer"));
         }
 
-        var newByteLength = ToIndexLong(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        var newByteLength = AbstractOperations.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
         if (buffer.IsDetached)
         {
             throw new JsThrow(realm.NewTypeError("ArrayBuffer is detached"));
@@ -187,7 +187,7 @@ public static class ArrayBufferCtor
         };
         var buffer = ThisBuffer(realm, thisV, name);
         var lengthArg = args.Length > 0 ? args[0] : JsValue.Undefined;
-        var newByteLength = lengthArg.IsUndefined ? buffer.ByteLength : ToIndexLong(realm, lengthArg);
+        var newByteLength = lengthArg.IsUndefined ? buffer.ByteLength : AbstractOperations.ToIndex(realm, lengthArg);
         if (buffer.IsDetached)
         {
             throw new JsThrow(realm.NewTypeError("ArrayBuffer is detached"));
@@ -306,94 +306,15 @@ public static class ArrayBufferCtor
     /// <summary>ResolveBounds: relative start and end clamped to [0, len].</summary>
     private static (int First, int Final) ResolveBounds(JsRealm realm, int len, JsValue[] args)
     {
-        var relativeStart = ToIntegerOrInfinity(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        var relativeStart = AbstractOperations.ToIntegerOrInfinity(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
         var first = relativeStart < 0 ? Math.Max(len + relativeStart, 0) : Math.Min(relativeStart, len);
-        var relativeEnd = args.Length > 1 && !args[1].IsUndefined ? ToIntegerOrInfinity(realm, args[1]) : len;
+        var relativeEnd = args.Length > 1 && !args[1].IsUndefined ? AbstractOperations.ToIntegerOrInfinity(realm, args[1]) : len;
         var final = relativeEnd < 0 ? Math.Max(len + relativeEnd, 0) : Math.Min(relativeEnd, len);
         return ((int)first, (int)final);
     }
 
     private static bool IsView(JsValue value)
         => value.IsObject && value.AsObject is JsTypedArray or JsDataView;
-
-    /// <summary>§7.1.22 ToIndex over the full range [0, 2^53 - 1].</summary>
-    internal static long ToIndexLong(JsRealm realm, JsValue value)
-    {
-        var n = ToIntegerOrInfinity(realm, value);
-        if (n < 0 || n > 9007199254740991d)
-        {
-            throw new JsThrow(realm.NewRangeError("Index is out of range"));
-        }
-
-        return (long)n;
-    }
-
-    internal static int ToIndex(JsRealm realm, JsValue value)
-    {
-        var n = Number(realm, value);
-        if (double.IsNaN(n) || n == 0)
-        {
-            return 0;
-        }
-
-        n = Math.Truncate(n);
-        if (n < 0)
-        {
-            throw new JsThrow(realm.NewRangeError("ArrayBuffer length is out of range"));
-        }
-
-        if (!double.IsFinite(n) || n > int.MaxValue)
-        {
-            throw new JsThrow(realm.NewRangeError("ArrayBuffer length is out of range"));
-        }
-
-        return (int)n;
-    }
-
-    internal static double ToIntegerOrInfinity(JsValue value)
-    {
-        var n = Number(value);
-        return ToIntegerOrInfinityCore(n);
-    }
-
-    internal static double ToIntegerOrInfinity(JsRealm realm, JsValue value)
-    {
-        var n = Number(realm, value);
-        return ToIntegerOrInfinityCore(n);
-    }
-
-    private static double ToIntegerOrInfinityCore(double n)
-    {
-        if (double.IsNaN(n) || n == 0)
-        {
-            return 0;
-        }
-
-        if (double.IsInfinity(n))
-        {
-            return n;
-        }
-
-        // Adding +0 turns -0 into +0: the spec result is a mathematical value.
-        return Math.Truncate(n) + 0.0;
-    }
-
-    internal static double Number(JsValue value)
-        => value.IsObject ? JsValue.ToNumber(AbstractOperations.ToPrimitive(value, "number")) : JsValue.ToNumber(value);
-
-    internal static double Number(JsRealm realm, JsValue value)
-    {
-        try
-        {
-            return value.IsObject
-                ? JsValue.ToNumber(AbstractOperations.ToPrimitive(realm.ActiveVm, value, "number"))
-                : JsValue.ToNumber(value);
-        }
-        catch (InvalidOperationException ex)
-        {
-            throw new JsThrow(realm.NewTypeError(ex.Message));
-        }
-    }
 
     internal static string IndexKey(int i) => i.ToString(CultureInfo.InvariantCulture);
 

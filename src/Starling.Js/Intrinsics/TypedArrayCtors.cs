@@ -67,7 +67,7 @@ public static class TypedArrayCtors
             var firstArg = args.Length > 0 ? args[0] : JsValue.Undefined;
             if (!firstArg.IsObject)
             {
-                var elementLength = ArrayBufferCtor.ToIndex(realm, firstArg);
+                var elementLength = AbstractOperations.ToIndex(realm, firstArg);
                 var lenProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto,
                     r => FindRealmTypePrototype(r, name));
                 return JsValue.Object(Allocate(realm, lenProto, kind, elementLength));
@@ -129,7 +129,7 @@ public static class TypedArrayCtors
     private static JsTypedArray ConstructFromArrayBuffer(JsRealm realm, JsObject proto, JsTypedArrayKind kind, JsArrayBuffer buffer, JsValue[] args)
     {
         var bpe = JsTypedArray.BytesPerElementOf(kind);
-        var offset = args.Length > 1 ? ArrayBufferCtor.ToIndexLong(realm, args[1]) : 0;
+        var offset = args.Length > 1 ? AbstractOperations.ToIndex(realm, args[1]) : 0;
         if (offset % bpe != 0)
         {
             throw new JsThrow(realm.NewRangeError("TypedArray byteOffset must align to element size"));
@@ -139,7 +139,7 @@ public static class TypedArrayCtors
         var explicitLength = -1L;
         if (!lengthArg.IsUndefined)
         {
-            explicitLength = ArrayBufferCtor.ToIndexLong(realm, lengthArg);
+            explicitLength = AbstractOperations.ToIndex(realm, lengthArg);
         }
 
         // The ToIndex coercions above can run user code; detachment is checked
@@ -274,7 +274,7 @@ public static class TypedArrayCtors
     private static int LengthOfArrayLike(JsRealm realm, JsObject src)
     {
         var lenV = AbstractOperations.Get(realm.ActiveVm, src, "length");
-        var n = ArrayBufferCtor.ToIntegerOrInfinity(realm, lenV);
+        var n = AbstractOperations.ToIntegerOrInfinity(realm, lenV);
         if (n <= 0)
         {
             return 0;
@@ -288,10 +288,12 @@ public static class TypedArrayCtors
         return (int)n;
     }
 
-    private static JsTypedArray Allocate(JsRealm realm, JsObject proto, JsTypedArrayKind kind, int length)
+    private static JsTypedArray Allocate(JsRealm realm, JsObject proto, JsTypedArrayKind kind, long length)
     {
-        var buffer = ArrayBufferCtor.AllocateBuffer(realm, realm.ArrayBufferPrototype, (long)length * JsTypedArray.BytesPerElementOf(kind), -1);
-        return new JsTypedArray(proto, kind, buffer, 0, length, lengthTracking: false, realm);
+        // AllocateBuffer rejects a byte length past Array.MaxLength, so the
+        // element count fits an int below.
+        var buffer = ArrayBufferCtor.AllocateBuffer(realm, realm.ArrayBufferPrototype, length * JsTypedArray.BytesPerElementOf(kind), -1);
+        return new JsTypedArray(proto, kind, buffer, 0, (int)length, lengthTracking: false, realm);
     }
 
     /// <summary>§23.2.4.2 TypedArrayCreate + §23.2.4.3 ValidateTypedArray.</summary>
@@ -565,7 +567,7 @@ public static class TypedArrayCtors
             return defaultEnd ? len : 0;
         }
 
-        return Clamp(ArrayBufferCtor.ToIntegerOrInfinity(realm, v), len);
+        return Clamp(AbstractOperations.ToIntegerOrInfinity(realm, v), len);
     }
 
     /// <summary>ToNumber or ToBigInt by the content type of <paramref name="ta"/>.</summary>
@@ -589,7 +591,7 @@ public static class TypedArrayCtors
     {
         var ta = ThisTA(realm, thisV);
         var len = ta.Length;
-        var relative = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 0));
+        var relative = AbstractOperations.ToIntegerOrInfinity(realm, Arg(args, 0));
         var k = relative >= 0 ? relative : len + relative;
         return k < 0 || k >= len ? JsValue.Undefined : ta.ElementOrUndefined(k);
     }
@@ -661,7 +663,7 @@ public static class TypedArrayCtors
         }
 
         var source = Arg(args, 0);
-        var targetOffset = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 1));
+        var targetOffset = AbstractOperations.ToIntegerOrInfinity(realm, Arg(args, 1));
         if (targetOffset < 0)
         {
             throw new JsThrow(realm.NewRangeError("TypedArray.prototype.set offset must not be negative"));
@@ -945,7 +947,7 @@ public static class TypedArrayCtors
     {
         if (!compare.IsUndefined)
         {
-            var v = ArrayBufferCtor.Number(realm, AbstractOperations.Call(realm.ActiveVm, compare, JsValue.Undefined, new[] { x, y }));
+            var v = AbstractOperations.ToNumber(realm, AbstractOperations.Call(realm.ActiveVm, compare, JsValue.Undefined, new[] { x, y }));
             return double.IsNaN(v) ? 0 : v;
         }
 
@@ -1128,7 +1130,7 @@ public static class TypedArrayCtors
         }
 
         var search = Arg(args, 0);
-        var n = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 1));
+        var n = AbstractOperations.ToIntegerOrInfinity(realm, Arg(args, 1));
         if (double.IsPositiveInfinity(n))
         {
             return JsValue.False;
@@ -1158,7 +1160,7 @@ public static class TypedArrayCtors
         var search = Arg(args, 0);
         if (last)
         {
-            var n = args.Length > 1 ? ArrayBufferCtor.ToIntegerOrInfinity(realm, args[1]) : len - 1;
+            var n = args.Length > 1 ? AbstractOperations.ToIntegerOrInfinity(realm, args[1]) : len - 1;
             if (double.IsNegativeInfinity(n))
             {
                 return JsValue.Number(-1);
@@ -1175,7 +1177,7 @@ public static class TypedArrayCtors
             return JsValue.Number(-1);
         }
 
-        var from = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 1));
+        var from = AbstractOperations.ToIntegerOrInfinity(realm, Arg(args, 1));
         if (double.IsPositiveInfinity(from))
         {
             return JsValue.Number(-1);
@@ -1255,7 +1257,7 @@ public static class TypedArrayCtors
     {
         var ta = ThisTA(realm, thisV);
         var len = ta.Length;
-        var relative = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 0));
+        var relative = AbstractOperations.ToIntegerOrInfinity(realm, Arg(args, 0));
         var actual = relative >= 0 ? relative : len + relative;
         var value = ToElementValue(realm, ta, Arg(args, 1));
         if (!ta.IsValidIndex(actual))

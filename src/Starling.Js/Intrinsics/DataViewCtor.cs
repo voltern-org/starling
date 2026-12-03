@@ -25,7 +25,7 @@ public static class DataViewCtor
                 throw new JsThrow(realm.NewTypeError("DataView buffer must be an ArrayBuffer"));
             }
 
-            var offset = args.Length > 1 ? ArrayBufferCtor.ToIndexLong(realm, args[1]) : 0;
+            var offset = args.Length > 1 ? AbstractOperations.ToIndex(realm, args[1]) : 0;
             if (buffer.IsDetached)
             {
                 throw new JsThrow(realm.NewTypeError("DataView viewed buffer is detached"));
@@ -53,7 +53,7 @@ public static class DataViewCtor
             }
             else
             {
-                viewByteLength = ArrayBufferCtor.ToIndexLong(realm, lengthArg);
+                viewByteLength = AbstractOperations.ToIndex(realm, lengthArg);
                 if (offset + viewByteLength > bufferByteLength)
                 {
                     throw new JsThrow(realm.NewRangeError("DataView byteLength out of range"));
@@ -195,7 +195,7 @@ public static class DataViewCtor
             // §25.3.1.1 GetViewValue: receiver check, ToIndex, ToBoolean, then
             // bounds validation (detach/OOB = TypeError, range = RangeError).
             var view = ThisView(realm, thisV);
-            var offset = ArrayBufferCtor.ToIndexLong(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var offset = AbstractOperations.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var le = args.Length > 1 && JsValue.ToBoolean(args[1]);
             var span = CheckedSpan(realm, view, offset, size);
             return read(span, le);
@@ -212,8 +212,8 @@ public static class DataViewCtor
                 throw new JsThrow(realm.NewTypeError("Cannot write into an immutable ArrayBuffer"));
             }
 
-            var offset = ArrayBufferCtor.ToIndexLong(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-            var n = ArrayBufferCtor.Number(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
+            var offset = AbstractOperations.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var n = AbstractOperations.ToNumber(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
             var le = args.Length > 2 && JsValue.ToBoolean(args[2]);
             var span = CheckedSpan(realm, view, offset, size);
             write(span, n, le);
@@ -229,7 +229,7 @@ public static class DataViewCtor
                 throw new JsThrow(realm.NewTypeError("Cannot write into an immutable ArrayBuffer"));
             }
 
-            var offset = ArrayBufferCtor.ToIndexLong(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var offset = AbstractOperations.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var b = ToBigInt(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
             var le = args.Length > 2 && JsValue.ToBoolean(args[2]);
             var span = CheckedSpan(realm, view, offset, 8);
