@@ -225,8 +225,8 @@ public static class FunctionCtor
     }
 
     /// <summary>Spec 20.2.3.2 — Function.prototype.bind(thisArg, ...boundArgs).
-    /// Returns a fresh bound function whose <c>[[Prototype]]</c> chains to
-    /// <c>Function.prototype</c> so subsequent <c>.bind()</c> calls work.</summary>
+    /// Returns a fresh bound function whose <c>[[Prototype]]</c> is the
+    /// target's <c>[[Prototype]]</c>.</summary>
     private static JsValue ProtoBind(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         if (!thisV.IsObject || !AbstractOperations.IsCallable(thisV))
@@ -238,7 +238,9 @@ public static class FunctionCtor
         var target = thisV.AsObject;
         var boundThis = args.Length > 0 ? args[0] : JsValue.Undefined;
         var boundArgs = args.Length > 1 ? args[1..] : Array.Empty<JsValue>();
-        var bound = new JsBoundFunction(realm, target, boundThis, boundArgs);
+        // §10.4.1.3 step 1 — the bound function inherits from the target's
+        // [[GetPrototypeOf]], which a Proxy trap may observe or throw from.
+        var bound = new JsBoundFunction(target, boundThis, boundArgs, target.GetPrototypeOf());
         // §10.4.1.3 BoundFunctionCreate + §20.2.3.2 steps 4-10: `length`
         // derives from the target's own `length` only when it is Number-typed
         // (ToIntegerOrInfinity, +∞ preserved), minus the bound-argument count.

@@ -234,6 +234,23 @@ public class FunctionTests
     }
 
     [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-boundfunctioncreate", "10.4.1.3 BoundFunctionCreate")]
+    public void Bound_function_takes_the_prototype_of_its_target()
+    {
+        var r = Run(@"
+            class F extends Function {}
+            var inst = new F('x', 'return x');
+            var out = [inst.bind(null, 4) instanceof F];
+            Object.setPrototypeOf(inst, null);
+            out.push(Object.getPrototypeOf(Function.prototype.bind.call(inst, null)) === null);
+            var p = new Proxy(function () {}, { getPrototypeOf() { return Array.prototype; } });
+            out.push(Object.getPrototypeOf(p.bind()) === Array.prototype);
+            out.join();
+        ");
+        r.AsString.Should().Be("true,true,true");
+    }
+
+    [SpecFact]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-function.prototype.tostring", "20.2.3.5 Function.prototype.toString")]
     public void Function_prototype_toString_user_function_preserves_source_text()
     {
