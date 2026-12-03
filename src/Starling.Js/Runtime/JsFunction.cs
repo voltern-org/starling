@@ -122,6 +122,11 @@ public sealed class JsFunction : JsObject
     /// eval introduced. Null for the common case.</summary>
     internal EvalVarStore? CapturedEvalVarStore { get; set; }
 
+    /// <summary>§19.2.1.1 — the caller scope of the direct eval whose code
+    /// created this closure, so the closure reads and writes the eval caller's
+    /// bindings. Null outside eval code.</summary>
+    internal EvalScope? CapturedEvalScope { get; set; }
+
     /// <summary>wp:M3-81 — true when this is an arrow closure created (directly or
     /// transitively through enclosing arrows) inside an initializer context: a
     /// non-arrow function's parameter default region or a class field/static

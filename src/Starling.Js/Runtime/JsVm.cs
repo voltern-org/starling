@@ -325,7 +325,7 @@ public sealed partial class JsVm
     /// var-environment (no injection — its top-level var/function bind globally),
     /// and a script-top (non-function) caller keeps the existing global-injection
     /// path.</para></summary>
-    private JsValue PerformDirectEval(JsValue[] args, EvalScope callerScope,
+    private JsValue PerformDirectEval(JsValue[] args, EvalScope callerScope, bool inFunctionCode,
         JsFunction? caller, JsValue callerThis, JsObject? callerNewTarget, bool callerStrict,
         bool inInitializer, ref EvalVarStore? callerVarStore)
     {
@@ -338,10 +338,9 @@ public sealed partial class JsVm
         // §19.2.1.1 steps 4-6: derive the early-error context from the caller.
         // A [[HomeObject]] ⇒ the caller is a method (inMethod). A class
         // constructor (HomeObject + [[Construct]]) ⇒ inConstructor (derived-ctor
-        // gating for SuperCall). new.target is available iff the caller is
-        // function code (inFunction); arrow callers inherit their enclosing
-        // function's, so a caller at all (non-null) means inFunction.
-        var inFunction = caller is not null;
+        // gating for SuperCall). new.target is available iff the call site is
+        // in non-arrow function code; an arrow only inherits it from one.
+        var inFunction = caller is not null && inFunctionCode;
         var inMethod = caller?.HomeObject is not null;
         var inDerivedCtor = caller is { ConstructorKind: ClassConstructorKind.Derived };
 
@@ -392,7 +391,7 @@ public sealed partial class JsVm
             // non-strict AND the caller is a function (a function var-env, not the
             // global one). A strict eval keeps its own var-env; a script-top
             // caller keeps the existing global-injection behaviour.
-            injectVars = !evalIsStrict && inFunction;
+            injectVars = !evalIsStrict && caller is not null;
 
             var callerNames = new HashSet<string>(callerScope.Names, StringComparer.Ordinal);
             // §19.2.1.1 — thread the caller's PrivateEnvironment so eval'd code
@@ -614,7 +613,7 @@ public sealed partial class JsVm
     /// (array, slot) so writes are observed by the caller after eval returns;
     /// captured locals/upvalues share the same <see cref="Cell"/> instance.</summary>
     private static EvalScope BuildEvalScope(Bytecode.EvalScopeDescriptor descriptor,
-        JsValue[] locals, IReadOnlyList<JsValue> upvalues)
+        JsValue[] locals, IReadOnlyList<JsValue> upvalues, EvalScope? enclosing)
     {
         var entries = new List<EvalScope.Entry>(descriptor.Bindings.Count);
         foreach (var b in descriptor.Bindings)
@@ -661,6 +660,14 @@ public sealed partial class JsVm
                     }
             }
         }
+
+        // Code that itself came from a direct eval also sees the bindings of
+        // that eval's caller, behind its own.
+        if (enclosing is not null)
+        {
+            entries.AddRange(enclosing.Entries);
+        }
+
         // §19.2.1.4 — the caller function's own frame holds the bindings
         // between the eval and its variable environment; an upvalue belongs to
         // an enclosing function.
@@ -780,6 +787,10 @@ public sealed partial class JsVm
             newTarget = restored.NewTarget;
             evalScope = restored.EvalScope;
             frameVarStore = restored.FrameVarStore;
+        }
+        else
+        {
+            evalScope ??= currentFunction?.CapturedEvalScope;
         }
 
         // wp:M3-84 Stage A — per-call state lives on one heap CallFrame instead
@@ -1799,6 +1810,8 @@ public sealed partial class JsVm
                                 fn.CapturedEvalVarStore = frame.FrameVarStore;
                             }
 
+                            fn.CapturedEvalScope = frame.EvalScope;
+
                             Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(fn));
                             break;
                         }
@@ -1854,6 +1867,8 @@ public sealed partial class JsVm
                             {
                                 closure.CapturedEvalVarStore = frame.FrameVarStore;
                             }
+
+                            closure.CapturedEvalScope = frame.EvalScope;
 
                             Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(closure));
                             break;
@@ -3059,6 +3074,7 @@ public sealed partial class JsVm
                 }
             case Opcode.DirectEval:
             case Opcode.TailDirectEval:
+            case Opcode.DirectEvalApply:
                 {
                     // wp:M3-71/72 — §19.2.1.1 PerformEval (direct path). The
                     // compiler emitted this for a bare-`eval` call resolving to
@@ -3068,11 +3084,20 @@ public sealed partial class JsVm
                     // was reassigned (or is otherwise not the intrinsic), fall back
                     // to an ordinary indirect call with this=undefined.
                     var descIdx = ReadU16(code, ref ip);
-                    var argc = code[ip++];
-                    var callArgs = new JsValue[argc];
-                    for (var i = argc - 1; i >= 0; i--)
+                    JsValue[] callArgs;
+                    if (op == Opcode.DirectEvalApply)
                     {
-                        callArgs[i] = Pop(stack, ref sp);
+                        // §13.3.6.1 — `eval(...args)` is still a direct eval.
+                        callArgs = ExtractApplyArgs(Pop(stack, ref sp));
+                    }
+                    else
+                    {
+                        var argc = code[ip++];
+                        callArgs = new JsValue[argc];
+                        for (var i = argc - 1; i >= 0; i--)
+                        {
+                            callArgs[i] = Pop(stack, ref sp);
+                        }
                     }
 
                     var callee = Pop(stack, ref sp);
@@ -3084,19 +3109,18 @@ public sealed partial class JsVm
                         // frame storage so the eval'd code reads/writes the
                         // caller's actual bindings.
                         var descriptor = (Bytecode.EvalScopeDescriptor)constants[descIdx]!;
-                        var callerScope = BuildEvalScope(descriptor, locals, frame.Upvalues);
+                        var callerScope = BuildEvalScope(descriptor, locals, frame.Upvalues, frame.EvalScope);
                         // The eval scope references this frame's locals ARRAY by
-                        // (array, slot). Today the scope dies when the eval barrier
-                        // pops (nothing captures it), but keep this frame's locals
-                        // out of the pool so any future holder of the scope can
-                        // never read another frame's recycled slots.
+                        // (array, slot), and closures the eval code creates keep
+                        // the scope. Keep this frame's locals out of the pool so
+                        // no holder of the scope reads another frame's slots.
                         frame.LocalsEscaped = true;
                         // wp:M3-73 — a non-strict direct eval whose caller is a
                         // function injects its own top-level var/function bindings
                         // into the caller frame's eval-introduced var store. Pass
                         // it by ref so PerformDirectEval can create it lazily and
                         // the rest of THIS frame then resolves those names too.
-                        Push(frame, ref stack, ref sp, ref maxSp, PerformDirectEval(callArgs, callerScope, frame.CurrentFunction, frame.ThisV,
+                        Push(frame, ref stack, ref sp, ref maxSp, PerformDirectEval(callArgs, callerScope, descriptor.InFunctionCode, frame.CurrentFunction, frame.ThisV,
                             frame.NewTarget, frame.FrameStrict, inInitializer: frame.InitDepth > 0,
                             ref frame.FrameVarStore));
                         break;

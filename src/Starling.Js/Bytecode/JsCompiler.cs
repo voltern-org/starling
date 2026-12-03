@@ -347,7 +347,14 @@ public sealed partial class JsCompiler
     // a nested scope (block, case block, catch, loop head) redeclares it.
     private bool IsNameCaptured(string name)
         => _capturedNames.Contains(name)
-            || (_scopes.Count > 1 && _scriptGlobalCapturedNames is { } g && g.Contains(name));
+            || (_scopes.Count > 1 && _scriptGlobalCapturedNames is { } g && g.Contains(name))
+            || (_nestedEvalSeesAll && (_parent is not null || _scopes.Count > 1));
+
+    /// <summary>§19.2.1.1 — a nested function names <c>eval</c>, so a direct
+    /// eval there may read any binding of this function. Every local then
+    /// lives in a cell that the nested function can capture. Script-top
+    /// globals stay global.</summary>
+    private bool _nestedEvalSeesAll;
 
     /// <summary>Did the compiler box the local at this slot? Used by load and
     /// store emission sites.</summary>
@@ -681,6 +688,16 @@ public sealed partial class JsCompiler
         }
 
         c._capturedNames = CaptureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
+        // Injected vars live in the caller's var store, which closures created
+        // here reach by name; a cell would hide the store binding from them.
+        if (injectVars)
+        {
+            foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(program))
+            {
+                c._capturedNames.Remove(vn);
+            }
+        }
+
         c.EmitProgram(program, keepLastExpression: true);
         return c._b.Build(name);
     }
@@ -715,6 +732,7 @@ public sealed partial class JsCompiler
             }
         }
 
+        _nestedEvalSeesAll = captured.Contains("eval");
         _capturedNames = captured;
         _scriptGlobalCapturedNames = globalNames;
     }
@@ -725,6 +743,7 @@ public sealed partial class JsCompiler
     private void RunCaptureAnalysisForFunction(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
     {
         _capturedNames = CaptureAnalysis.Compute(parameters, body);
+        _nestedEvalSeesAll = _capturedNames.Contains("eval");
         // §10.2.1.1 — a nested arrow that reads `this` captures this function's
         // `this` binding. Seed the synthetic name so the prologue boxes it.
         if (CaptureAnalysis.ReferencesThisInNestedArrow(parameters, body))
@@ -5751,7 +5770,7 @@ public sealed partial class JsCompiler
         // intrinsic; a reassigned global binding, `(0, x)(...)`, `window.x(...)`,
         // or a shadowed local binding never reaches here (or fails the runtime
         // check) and stays an ordinary indirect call.
-        if (!call.Optional && !hasSpread
+        if (!call.Optional
             && IsDirectEvalCallee(call.Callee, out var directEvalId)
             && !TryResolveLocal(directEvalId, out _)
             && !TryResolveUpvalue(directEvalId, out _)
@@ -5760,14 +5779,7 @@ public sealed partial class JsCompiler
             // wp:M3-72 — snapshot the calling function's variable environment so
             // the VM can build the caller scope the eval'd code reads/writes and
             // run the §19.2.1.3 EvalDeclarationInstantiation early-error checks.
-            // DirectEval takes its arguments from the stack with a one-byte
-            // count. The array route would make this an indirect eval, which
-            // reads the global scope, so more arguments stay over a limit.
-            if (call.Arguments.Count > MaxDirectArguments)
-            {
-                throw ChunkBuilder.TooLarge("more than 255 arguments in a direct eval", call.Start);
-            }
-
+            CaptureEnclosingBindingsForEval();
             var descIdx = _b.AddConstant(BuildEvalScopeDescriptor());
             // wp:M3-73 — this chunk lexically contains a direct eval, so a
             // non-strict frame built from it eagerly allocates a var store at
@@ -5776,6 +5788,14 @@ public sealed partial class JsCompiler
             // to closures it creates (which snapshot the store at creation).
             _b.HasDirectEval = true;
             EmitExpression(call.Callee);                  // [callee]
+            if (argsAsArray)
+            {
+                EmitArgsAsArray(call.Arguments);          // [callee, args]
+                RecordPos(call);
+                _b.EmitU16(Opcode.DirectEvalApply, descIdx);
+                return;
+            }
+
             foreach (var arg in call.Arguments)
             {
                 EmitNonChainSubexpression(arg);
@@ -5833,6 +5853,38 @@ public sealed partial class JsCompiler
         return false;
     }
 
+    /// <summary>§19.2.1.1 — a direct eval sees every binding of the enclosing
+    /// functions, not only the ones this function already captured. Capture
+    /// each visible enclosing binding as an upvalue, innermost first, so
+    /// <see cref="BuildEvalScopeDescriptor"/> lists it. A binding that is not
+    /// in a cell cannot be shared; <see cref="_nestedEvalSeesAll"/> makes the
+    /// enclosing functions box them.</summary>
+    private void CaptureEnclosingBindingsForEval()
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var c = _parent; c is not null; c = c._parent)
+        {
+            for (var i = c._scopes.Count - 1; i >= 0; i--)
+            {
+                foreach (var (name, slot) in c._scopes[i])
+                {
+                    if (seen.Add(name) && c._b.IsCaptured(slot) && !TryResolveLocal(name, out _))
+                    {
+                        TryResolveUpvalue(name, out _);
+                    }
+                }
+            }
+
+            foreach (var name in c._upvalueByName.Keys.ToArray())
+            {
+                if (seen.Add(name) && !TryResolveLocal(name, out _))
+                {
+                    TryResolveUpvalue(name, out _);
+                }
+            }
+        }
+    }
+
     /// <summary>wp:M3-72 — snapshot the calling function's currently-visible
     /// bindings (this function's open lexical scopes' locals, plus any names it
     /// has captured as upvalues from enclosing functions) into an
@@ -5881,7 +5933,18 @@ public sealed partial class JsCompiler
                 IsFnSelfName = _parent is not null && _parent.IsFnSelfNameResolved(kv.Key),
             });
         }
-        return new EvalScopeDescriptor(bindings);
+        var code = this;
+        while (code._b.IsArrow && code._parent is not null)
+        {
+            code = code._parent;
+        }
+
+        // A root compiler is script or module code, unless it compiles direct
+        // eval code, which runs in its caller's context.
+        return new EvalScopeDescriptor(bindings)
+        {
+            InFunctionCode = code._parent is not null || code._callerScopeNames is not null,
+        };
     }
 
     /// <summary>Materialise a possibly-spread argument list as a dense

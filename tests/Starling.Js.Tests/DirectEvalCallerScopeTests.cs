@@ -231,4 +231,89 @@ public class DirectEvalCallerScopeTests
               return [a, b, c, r].join();
             })();
             """).AsString.Should().Be("1,2,4,34");
+
+    // A direct eval sees the bindings of every enclosing function, also the
+    // ones its own function does not name outside the eval.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]
+    [SpecFact]
+    public void Direct_eval_in_inner_function_reads_and_writes_outer_function_bindings()
+        => Eval("""
+            function outer(a){
+              var x = 1;
+              let y = 2;
+              function inner(){ return eval('x + y + a'); }
+              var arrow = () => eval('x = 10; y');
+              function deep(){ return function(){ return eval('typeof x + typeof inner'); }(); }
+              return [inner(), arrow(), x, deep()].join();
+            }
+            outer(3);
+            """).AsString.Should().Be("6,2,10,numberfunction");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]
+    [SpecFact]
+    public void Direct_eval_in_inner_function_reads_strict_outer_lexicals()
+        => Eval("""
+            function outer(){
+              'use strict';
+              const k = 4;
+              { let b = 5; return (function(){ return eval('k * b'); })(); }
+            }
+            outer();
+            """).AsNumber.Should().Be(20);
+
+    // A function that direct eval code creates closes over the eval caller's
+    // bindings, live, like any other nested function.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]
+    [SpecFact]
+    public void Function_created_by_direct_eval_closes_over_caller_bindings()
+        => Eval("""
+            function outer(){
+              var x = 1;
+              let y = 2;
+              var get = eval('(function(){ return function(){ return x + y; }; })')();
+              var set = eval('() => { y = 20; }');
+              x = 10;
+              set();
+              return get() + ',' + y;
+            }
+            var r = [outer()];
+            for (let a = 0; a < 2; a++) { r.push(eval('(function(){ return a; })')()); }
+            r.join();
+            """).AsString.Should().Be("30,20,0,1");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]
+    [SpecFact]
+    public void Nested_direct_eval_sees_the_outer_eval_caller_bindings()
+        => Eval("""
+            function outer(){
+              var g = 'outer';
+              return eval("var g = 'eval'; eval('g') + ',' + eval('(function(){ return eval(\\'g\\'); })()')");
+            }
+            outer();
+            """).AsString.Should().Be("eval,eval");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Function_created_by_direct_eval_reads_and_loses_an_eval_var()
+        => Eval("""
+            var read, before;
+            (function(){ eval('read = function(){ return x; }; var x = 5; before = read(); delete x;'); })();
+            var after;
+            try { after = read(); } catch (e) { after = e.name; }
+            before + ',' + after;
+            """).AsString.Should().Be("5,ReferenceError");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-function-calls-runtime-semantics-evaluation", "13.3.6.1")]
+    [SpecFact]
+    public void Direct_eval_with_spread_arguments_reads_the_caller_scope()
+        => Eval("""
+            (function(){ var x = 'local'; return eval(...['x']) + ',' + eval(...[], 'x', 1); })();
+            """).AsString.Should().Be("local,local");
+
+    // §19.2.1.1 step 6 — new.target is valid in eval code only inside function
+    // code, so an arrow outside any function cannot pass it to eval.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]
+    [SpecFact]
+    public void Direct_eval_of_new_target_in_top_level_arrow_is_a_SyntaxError()
+        => EvalThrows("var f = () => eval('new.target'); f();", "SyntaxError");
 }

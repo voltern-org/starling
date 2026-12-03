@@ -69,6 +69,7 @@ public static class Disassembler
                 case Opcode.StoreEvalVar:
                 case Opcode.DeleteEvalVar:
                 case Opcode.DeleteGlobal:
+                case Opcode.DirectEvalApply:
                     {
                         var idx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
                         i += 2;

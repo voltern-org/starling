@@ -222,17 +222,10 @@ public class JsCompilerLimitTests
         => Eval("var x = 1, r; try { x(" + Repeat("1,", 299) + "1); r = 'called'; } catch (e) { r = e.name; } r;")
             .AsString.Should().Be("TypeError");
 
-    // A direct eval reads the caller's scope, so it cannot take the same route
-    // as the calls above. More than 255 arguments stay over a limit there.
     [TestMethod]
-    public void Direct_eval_with_more_than_255_arguments_is_rejected()
-    {
-        var source = "eval('1'," + Repeat("1,", 299) + "1);";
-
-        var compile = () => JsCompiler.CompileForEval(new JsParser(source).ParseProgram());
-
-        compile.Should().Throw<JsParseException>().Which.Position.Column.Should().Be(1, "the error names the call");
-    }
+    public void Direct_eval_with_more_than_255_arguments_reads_the_caller_scope()
+        => Eval("(function(){ var x = 'local'; return eval('x'," + Repeat("1,", 299) + "1); })();")
+            .AsString.Should().Be("local");
 
     [TestMethod]
     public void Code_over_a_limit_is_a_SyntaxError_that_script_can_catch()
@@ -245,7 +238,7 @@ public class JsCompilerLimitTests
             var strings = [];
             for (var i = 0; i < 70000; i++) { strings.push("'s" + i + "'"); }
             [attempt("[" + strings.join() + "]"), attempt("eval('1'," + "1,".repeat(299) + "1)"), attempt("f(" + "1,".repeat(299) + "1)")].join();
-            """).AsString.Should().Be("SyntaxError,SyntaxError,evaluated");
+            """).AsString.Should().Be("SyntaxError,evaluated,evaluated");
 
     private static string Repeat(string part, int count) => string.Concat(Enumerable.Repeat(part, count));
 

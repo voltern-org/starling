@@ -243,6 +243,7 @@ public enum Opcode : byte
     /// position. When the callee is not the eval intrinsic, the fallback call
     /// replaces this frame as <see cref="TailCall"/> does.</summary>
     TailDirectEval,
+    DirectEvalApply, // [u16 descriptorIdx] eval-intrinsic + argument Array on stack
     /// <summary>wp:M3-72 — [u16 nameIdx] — caller-scope-aware identifier load.
     /// Emitted only when compiling direct-eval source for a free identifier that
     /// matches one of the caller's in-scope binding names. Consults the frame's

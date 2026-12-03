@@ -30,5 +30,10 @@ public sealed class EvalScopeDescriptor
 
     public IReadOnlyList<Binding> Bindings { get; }
 
+    /// <summary>The call site is inside non-arrow function code, perhaps
+    /// through enclosing arrows (§19.2.1.1 step 6), so the eval code may use
+    /// <c>new.target</c>.</summary>
+    public required bool InFunctionCode { get; init; }
+
     public EvalScopeDescriptor(IReadOnlyList<Binding> bindings) => Bindings = bindings;
 }

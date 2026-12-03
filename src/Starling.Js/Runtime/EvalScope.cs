@@ -85,5 +85,7 @@ internal sealed class EvalScope
     /// any other name belongs to an enclosing function.</summary>
     public IReadOnlySet<string> CallerVarNames { get; }
 
+    public IReadOnlyCollection<Entry> Entries => _byName.Values;
+
     public bool TryGet(string name, out Entry entry) => _byName.TryGetValue(name, out entry!);
 }
