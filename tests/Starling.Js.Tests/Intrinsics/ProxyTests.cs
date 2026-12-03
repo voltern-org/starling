@@ -372,6 +372,52 @@ public class ProxyTests
         ").AsBool.Should().BeFalse();
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinaryget", "10.1.8.1 OrdinaryGet")]
+    [SpecFact]
+    public void Get_through_a_proxy_on_the_prototype_chain_calls_its_get_trap()
+    {
+        Eval(@"
+            var receiver;
+            var p = new Proxy({}, { get: function (t, k, r) { receiver = r; return k + '!'; } });
+            var o = Object.create(p);
+            o.foo + ',' + (receiver === o);
+        ").AsString.Should().Be("foo!,true");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor", "10.1.9.2 OrdinarySetWithOwnDescriptor")]
+    [SpecFact]
+    public void Set_through_a_proxy_on_the_prototype_chain_calls_its_set_trap()
+    {
+        Eval(@"
+            var log = [];
+            var p = new Proxy({}, { set: function (t, k, v, r) { log.push(k + '=' + v + ',' + (r === o)); return true; } });
+            var o = Object.create(p);
+            o.x = 1;
+            log.join() + ';' + Object.prototype.hasOwnProperty.call(o, 'x');
+        ").AsString.Should().Be("x=1,true;false");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-typeof-operator", "13.5.3 The typeof Operator")]
+    [SpecFact]
+    public void Revoked_callable_proxy_stays_callable()
+    {
+        Eval(@"
+            var r = Proxy.revocable(function () {}, {});
+            r.revoke();
+            var name;
+            try { r.proxy(); } catch (e) { name = e.constructor.name; }
+            [typeof r.proxy, typeof new Proxy(r.proxy, {}), name].join();
+        ").AsString.Should().Be("function,function,TypeError");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-proxy-target-handler", "28.2.1.1 Proxy")]
+    [SpecFact]
+    public void Proxy_without_new_throws_a_TypeError()
+    {
+        Eval("try { Proxy({}, {}); 'no error'; } catch (e) { e.constructor === TypeError ? 'TypeError' : 'other'; }")
+            .AsString.Should().Be("TypeError");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

@@ -13,11 +13,13 @@ public static class ProxyCtor
     {
         ArgumentNullException.ThrowIfNull(realm);
 
-        // Spec §28.2.1.1: Proxy is callable only with `new`. Calling without
-        // `new` throws TypeError; we approximate via an isConstructor=true
-        // native function whose body assumes constructor calls.
-        var ctor = new JsNativeFunction(realm, "Proxy", length: 2, (thisV, args) =>
+        var ctor = new JsNativeFunction(realm, "Proxy", length: 2, (newTarget, args) =>
         {
+            if (!IntrinsicHelpers.IsConstructInvocation(newTarget))
+            {
+                throw new JsThrow(realm.NewTypeError("Constructor Proxy requires 'new'"));
+            }
+
             var target = args.Length > 0 ? args[0] : JsValue.Undefined;
             var handler = args.Length > 1 ? args[1] : JsValue.Undefined;
             return JsValue.Object(MakeProxy(realm, target, handler));

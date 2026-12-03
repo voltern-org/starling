@@ -489,7 +489,7 @@ public static class AbstractOperations
         var obj = value.AsObject;
         if (obj is JsProxy proxy)
         {
-            return !proxy.IsRevoked && proxy.TargetIsCallable;
+            return proxy.TargetIsCallable;
         }
 
         return obj is JsFunction or JsNativeFunction or JsBoundFunction;
@@ -511,7 +511,7 @@ public static class AbstractOperations
             JsFunction fn => fn.Kind == JsFunctionKind.Normal && !fn.IsMethodDefinition && !fn.Body.IsArrow,
             JsNativeFunction nat => nat.IsConstructor,
             JsBoundFunction bf => IsConstructor(JsValue.Object(bf.Target)),
-            JsProxy proxy => !proxy.IsRevoked && proxy.TargetIsConstructor,
+            JsProxy proxy => proxy.TargetIsConstructor,
             _ => false,
         };
     }
@@ -564,6 +564,11 @@ public static class AbstractOperations
 
         for (var o = obj; o is not null; o = o.Prototype)
         {
+            if (o is JsProxy chainProxy)
+            {
+                return chainProxy.GetWithReceiver(key, receiver);
+            }
+
             var desc = o.GetOwnPropertyDescriptor(key);
             if (desc is null)
             {
@@ -656,6 +661,11 @@ public static class AbstractOperations
                 }
 
                 break;
+            }
+
+            if (o is JsProxy chainProxy)
+            {
+                return chainProxy.SetWithReceiver(key, value, receiver);
             }
 
             var desc = o.GetOwnPropertyDescriptor(key);

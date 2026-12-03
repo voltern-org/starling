@@ -173,6 +173,19 @@ public sealed partial class JsVm
         return false;
     }
 
+    private static bool ChainSupportsInlineCache(JsObject? proto)
+    {
+        for (var o = proto; o is not null; o = o.Prototype)
+        {
+            if (!o.SupportsInlineCache)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>The prototype that hosts the methods of a primitive value, or
     /// null if not a primitive with a wrapper prototype. Used to resolve a
     /// property on a primitive without allocating a wrapper object.</summary>
@@ -1467,9 +1480,17 @@ public sealed partial class JsVm
                                         if (after is not null && o.SupportsInlineCache
                                             && after.TryGet(name, out var p) && p.Writable)
                                         {
-                                            chunk.Caches[cacheId] = ReferenceEquals(after, sh)
-                                                ? new InlineCache { Shape = sh, Slot = p.Slot }
-                                                : new InlineCache { Shape = sh, Slot = p.Slot, NextShape = after, Holder = o.Prototype, Epoch = JsObject.ProtoEpoch };
+                                            // An add transition skips [[Set]] on the prototype chain,
+                                            // so it is cached only when no object on the chain has its
+                                            // own [[Set]] (a Proxy's set trap must run on every add).
+                                            if (ReferenceEquals(after, sh))
+                                            {
+                                                chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = p.Slot };
+                                            }
+                                            else if (ChainSupportsInlineCache(o.Prototype))
+                                            {
+                                                chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = p.Slot, NextShape = after, Holder = o.Prototype, Epoch = JsObject.ProtoEpoch };
+                                            }
                                         }
                                     }
                                     Push(frame, ref stack, ref sp, ref maxSp, value);

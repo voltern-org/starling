@@ -57,13 +57,18 @@ public sealed class JsProxy : JsObject
         Handler = null;
     }
 
+    // Errors and the objects passed to traps belong to the running execution
+    // context's realm, which differs from the proxy's when a script calls a
+    // proxy made in another realm.
+    private JsRealm CurrentRealm => JsVm.ActiveOnThread?.Realm ?? _realm;
+
     private (JsObject Target, JsObject Handler) RequireLive(string op)
     {
         var t = Target;
         var h = Handler;
         if (t is null || h is null)
         {
-            throw new JsThrow(_realm.NewTypeError($"Cannot perform '{op}' on a proxy that has been revoked"));
+            throw new JsThrow(CurrentRealm.NewTypeError($"Cannot perform '{op}' on a proxy that has been revoked"));
         }
 
         return (t, h);
@@ -80,7 +85,7 @@ public sealed class JsProxy : JsObject
 
         if (!AbstractOperations.IsCallable(trap))
         {
-            throw new JsThrow(_realm.NewTypeError($"Proxy handler.{name} must be callable"));
+            throw new JsThrow(CurrentRealm.NewTypeError($"Proxy handler.{name} must be callable"));
         }
 
         return trap;
@@ -102,7 +107,7 @@ public sealed class JsProxy : JsObject
             JsValue.Object(handler), new[] { JsValue.Object(target) });
         if (!handlerProto.IsObject && !handlerProto.IsNull)
         {
-            throw new JsThrow(_realm.NewTypeError("'getPrototypeOf' trap must return an Object or null"));
+            throw new JsThrow(CurrentRealm.NewTypeError("'getPrototypeOf' trap must return an Object or null"));
         }
         // Invariant: if target is non-extensible, returned proto must equal target's actual proto.
         if (!target.Extensible)
@@ -111,7 +116,7 @@ public sealed class JsProxy : JsObject
             var handlerProtoObj = handlerProto.IsNull ? null : handlerProto.AsObject;
             if (!ReferenceEquals(targetProto, handlerProtoObj))
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'getPrototypeOf' trap returned different value for a non-extensible target"));
             }
         }
@@ -144,7 +149,7 @@ public sealed class JsProxy : JsObject
             var targetProto = target.GetPrototypeOf();
             if (!ReferenceEquals(targetProto, proto))
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'setPrototypeOf' trap returned true on non-extensible target with different prototype"));
             }
         }
@@ -171,7 +176,7 @@ public sealed class JsProxy : JsObject
             // Invariant: result must match target's actual extensibility.
             if (b != target.Extensible)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'isExtensible' trap result must match target extensibility"));
             }
 
@@ -201,7 +206,7 @@ public sealed class JsProxy : JsObject
         // Invariant: if trap returns true, target must actually be non-extensible.
         if (target.Extensible)
         {
-            throw new JsThrow(_realm.NewTypeError(
+            throw new JsThrow(CurrentRealm.NewTypeError(
                 "'preventExtensions' trap returned true but target is still extensible"));
         }
 
@@ -239,7 +244,7 @@ public sealed class JsProxy : JsObject
             JsValue.Object(handler), new[] { JsValue.Object(target), keyArg });
         if (!trapResult.IsObject && !trapResult.IsUndefined)
         {
-            throw new JsThrow(_realm.NewTypeError(
+            throw new JsThrow(CurrentRealm.NewTypeError(
                 "'getOwnPropertyDescriptor' trap must return Object or undefined"));
         }
 
@@ -253,13 +258,13 @@ public sealed class JsProxy : JsObject
             // Invariant: cannot report a non-configurable target prop as absent.
             if (!targetDesc.Value.Configurable)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'getOwnPropertyDescriptor' trap reported non-configurable property as absent"));
             }
 
             if (!target.Extensible)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'getOwnPropertyDescriptor' trap reported existing property as absent on non-extensible target"));
             }
 
@@ -271,7 +276,7 @@ public sealed class JsProxy : JsObject
         var present = DescriptorFields.Complete(desc);
         if (!IsCompatiblePropertyDescriptor(extensibleTarget, desc, present, targetDesc))
         {
-            throw new JsThrow(_realm.NewTypeError(
+            throw new JsThrow(CurrentRealm.NewTypeError(
                 "'getOwnPropertyDescriptor' trap returned an incompatible descriptor"));
         }
 
@@ -279,14 +284,20 @@ public sealed class JsProxy : JsObject
         {
             if (targetDesc is null)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'getOwnPropertyDescriptor' trap reported a non-configurable descriptor for a missing target property"));
             }
 
             if (targetDesc.Value.Configurable)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'getOwnPropertyDescriptor' trap reported a configurable target property as non-configurable"));
+            }
+
+            if (!desc.IsAccessor && present.HasWritable && !desc.Writable && targetDesc.Value.Writable)
+            {
+                throw new JsThrow(CurrentRealm.NewTypeError(
+                    "'getOwnPropertyDescriptor' trap reported a writable target property as non-writable"));
             }
         }
         return desc;
@@ -334,13 +345,13 @@ public sealed class JsProxy : JsObject
         {
             if (!extensibleTarget)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'defineProperty' trap added a property to a non-extensible target"));
             }
 
             if (settingConfigurableFalse)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'defineProperty' trap added a non-configurable property not present on the target"));
             }
         }
@@ -348,20 +359,20 @@ public sealed class JsProxy : JsObject
         {
             if (!IsCompatiblePropertyDescriptor(extensibleTarget, desc, present, targetDesc.Value))
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'defineProperty' trap returned true for an incompatible property descriptor"));
             }
 
             if (settingConfigurableFalse && targetDesc.Value.Configurable)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'defineProperty' trap reported a configurable target property as non-configurable"));
             }
 
             if (!targetDesc.Value.IsAccessor && !targetDesc.Value.Configurable && targetDesc.Value.Writable
                 && !desc.IsAccessor && present.HasWritable && !desc.Writable)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'defineProperty' trap made a non-configurable writable property non-writable"));
             }
         }
@@ -394,13 +405,13 @@ public sealed class JsProxy : JsObject
             {
                 if (!td.Configurable)
                 {
-                    throw new JsThrow(_realm.NewTypeError(
+                    throw new JsThrow(CurrentRealm.NewTypeError(
                         "'has' trap returned false on non-configurable own property"));
                 }
 
                 if (!target.Extensible)
                 {
-                    throw new JsThrow(_realm.NewTypeError(
+                    throw new JsThrow(CurrentRealm.NewTypeError(
                         "'has' trap returned false on own property of non-extensible target"));
                 }
             }
@@ -434,13 +445,13 @@ public sealed class JsProxy : JsObject
             if (!td.IsAccessor && !td.Writable
                 && !AbstractOperations.SameValue(trapResult, td.Value))
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'get' trap returned a different value for non-writable non-configurable property"));
             }
 
             if (td.IsAccessor && td.Getter is null && !trapResult.IsUndefined)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'get' trap returned non-undefined for accessor with undefined getter"));
             }
         }
@@ -480,13 +491,13 @@ public sealed class JsProxy : JsObject
             if (!td.IsAccessor && !td.Writable
                 && !AbstractOperations.SameValue(value, td.Value))
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'set' trap returned true for non-writable non-configurable property with different value"));
             }
 
             if (td.IsAccessor && td.Setter is null)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'set' trap returned true for accessor with no setter"));
             }
         }
@@ -520,13 +531,13 @@ public sealed class JsProxy : JsObject
         {
             if (!td.Configurable)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'deleteProperty' trap deleted a non-configurable own property"));
             }
 
             if (!target.Extensible)
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'deleteProperty' trap deleted an own property on a non-extensible target"));
             }
         }
@@ -583,17 +594,16 @@ public sealed class JsProxy : JsObject
             JsValue.Object(handler), new[] { JsValue.Object(target) });
         if (!result.IsObject)
         {
-            throw new JsThrow(_realm.NewTypeError("'ownKeys' trap must return an Object"));
+            throw new JsThrow(CurrentRealm.NewTypeError("'ownKeys' trap must return an Object"));
         }
 
         var arr = result.AsObject;
         // Build a list of property keys from the returned array-like.
-        var lengthV = AbstractOperations.Get(_realm.ActiveVm, arr, "length");
-        var length = (int)JsValue.ToNumber(lengthV);
+        var length = AbstractOperations.ToLength(CurrentRealm, AbstractOperations.Get(_realm.ActiveVm, arr, "length"));
         var keys = new List<JsPropertyKey>();
         var seenStrings = new HashSet<string>(StringComparer.Ordinal);
         var seenSymbols = new HashSet<JsSymbol>();
-        for (var i = 0; i < length; i++)
+        for (long i = 0; i < length; i++)
         {
             var elem = AbstractOperations.Get(_realm.ActiveVm, arr,
                 i.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -601,7 +611,7 @@ public sealed class JsProxy : JsObject
             {
                 if (!seenSymbols.Add(elem.AsSymbol))
                 {
-                    throw new JsThrow(_realm.NewTypeError("'ownKeys' trap returned duplicate keys"));
+                    throw new JsThrow(CurrentRealm.NewTypeError("'ownKeys' trap returned duplicate keys"));
                 }
 
                 keys.Add(JsPropertyKey.Symbol(elem.AsSymbol));
@@ -610,14 +620,14 @@ public sealed class JsProxy : JsObject
             {
                 if (!seenStrings.Add(elem.AsString))
                 {
-                    throw new JsThrow(_realm.NewTypeError("'ownKeys' trap returned duplicate keys"));
+                    throw new JsThrow(CurrentRealm.NewTypeError("'ownKeys' trap returned duplicate keys"));
                 }
 
                 keys.Add(JsPropertyKey.String(elem.AsString));
             }
             else
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'ownKeys' trap returned a non-string, non-symbol key"));
             }
         }
@@ -638,7 +648,7 @@ public sealed class JsProxy : JsObject
         {
             if (!ContainsKey(keys, k))
             {
-                throw new JsThrow(_realm.NewTypeError(
+                throw new JsThrow(CurrentRealm.NewTypeError(
                     "'ownKeys' trap result missing a non-configurable own property of the target"));
             }
         }
@@ -649,7 +659,7 @@ public sealed class JsProxy : JsObject
             {
                 if (!ContainsKey(keys, k))
                 {
-                    throw new JsThrow(_realm.NewTypeError(
+                    throw new JsThrow(CurrentRealm.NewTypeError(
                         "'ownKeys' trap result missing an own property of a non-extensible target"));
                 }
             }
@@ -657,7 +667,7 @@ public sealed class JsProxy : JsObject
             {
                 if (!ContainsKey(targetKeys, k))
                 {
-                    throw new JsThrow(_realm.NewTypeError(
+                    throw new JsThrow(CurrentRealm.NewTypeError(
                         "'ownKeys' trap result added a key absent from a non-extensible target"));
                 }
             }
@@ -686,7 +696,7 @@ public sealed class JsProxy : JsObject
     /// trap can observe.</summary>
     private JsValue FromPropertyDescriptor(PropertyDescriptor d, DescriptorFields present)
     {
-        var obj = _realm.NewOrdinaryObject();
+        var obj = CurrentRealm.NewOrdinaryObject();
         if (d.IsAccessor)
         {
             if (present.HasGet)
@@ -803,7 +813,7 @@ public sealed class JsProxy : JsObject
     {
         if (!input.IsObject)
         {
-            throw new JsThrow(_realm.NewTypeError("Property descriptor must be an object"));
+            throw new JsThrow(CurrentRealm.NewTypeError("Property descriptor must be an object"));
         }
 
         var obj = input.AsObject;
@@ -834,7 +844,7 @@ public sealed class JsProxy : JsObject
             {
                 if (!AbstractOperations.IsCallable(g))
                 {
-                    throw new JsThrow(_realm.NewTypeError("Getter must be a function"));
+                    throw new JsThrow(CurrentRealm.NewTypeError("Getter must be a function"));
                 }
 
                 getter = g.AsObject;
@@ -850,7 +860,7 @@ public sealed class JsProxy : JsObject
             {
                 if (!AbstractOperations.IsCallable(s))
                 {
-                    throw new JsThrow(_realm.NewTypeError("Setter must be a function"));
+                    throw new JsThrow(CurrentRealm.NewTypeError("Setter must be a function"));
                 }
 
                 setter = s.AsObject;
@@ -859,7 +869,7 @@ public sealed class JsProxy : JsObject
 
         if ((hasValue || hasWritable) && (hasGet || hasSet))
         {
-            throw new JsThrow(_realm.NewTypeError(
+            throw new JsThrow(CurrentRealm.NewTypeError(
                 "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute"));
         }
 
@@ -879,7 +889,7 @@ public sealed class JsProxy : JsObject
         var (target, handler) = RequireLive("apply");
         if (!TargetIsCallable)
         {
-            throw new JsThrow(_realm.NewTypeError("Proxy target is not callable"));
+            throw new JsThrow(CurrentRealm.NewTypeError("Proxy target is not callable"));
         }
 
         var trap = GetTrap(handler, "apply");
@@ -887,7 +897,7 @@ public sealed class JsProxy : JsObject
         {
             return AbstractOperations.Call(_realm.ActiveVm, JsValue.Object(target), thisArg, args);
         }
-        var argsArr = new JsArray(_realm);
+        var argsArr = new JsArray(CurrentRealm);
         foreach (var a in args)
         {
             argsArr.Push(a);
@@ -906,7 +916,7 @@ public sealed class JsProxy : JsObject
         var (target, handler) = RequireLive("construct");
         if (!TargetIsConstructor)
         {
-            throw new JsThrow(_realm.NewTypeError("Proxy target is not a constructor"));
+            throw new JsThrow(CurrentRealm.NewTypeError("Proxy target is not a constructor"));
         }
 
         var trap = GetTrap(handler, "construct");
@@ -914,7 +924,7 @@ public sealed class JsProxy : JsObject
         {
             return AbstractOperations.Construct(_realm.ActiveVm, JsValue.Object(target), args, newTarget);
         }
-        var argsArr = new JsArray(_realm);
+        var argsArr = new JsArray(CurrentRealm);
         foreach (var a in args)
         {
             argsArr.Push(a);
@@ -926,7 +936,7 @@ public sealed class JsProxy : JsObject
         // Invariant: result must be an object.
         if (!result.IsObject)
         {
-            throw new JsThrow(_realm.NewTypeError("'construct' trap must return an object"));
+            throw new JsThrow(CurrentRealm.NewTypeError("'construct' trap must return an object"));
         }
 
         return result;

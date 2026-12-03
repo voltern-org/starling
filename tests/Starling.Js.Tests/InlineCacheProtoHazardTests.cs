@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -1068,5 +1069,17 @@ public class InlineCacheProtoHazardTests
             }
             sum;
         ").AsNumber.Should().Be(8400); // 100 * (42 + 42) = 8400
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor", "10.1.9.2 OrdinarySetWithOwnDescriptor")]
+    [SpecFact]
+    public void Add_through_a_proxy_prototype_calls_its_set_trap_every_time()
+    {
+        Eval(@"
+            var calls = 0;
+            var p = new Proxy({}, { set: function (t, k, v, r) { calls++; return Reflect.set(t, k, v, r); } });
+            for (var i = 0; i < 5; i++) { Object.create(p).x = i; }
+            calls;
+        ").AsNumber.Should().Be(5);
     }
 }
