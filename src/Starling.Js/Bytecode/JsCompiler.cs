@@ -4242,12 +4242,23 @@ public sealed partial class JsCompiler
         // binding: strict writes throw TypeError, sloppy writes are silently
         // dropped (the store consumes its value without writing it). Checked
         // BEFORE branch selection so a nested closure's UPVALUE write to the
-        // name gets the same treatment. §19.2.1.3 — once a sloppy direct eval
+        // name gets the same treatment. §19.2.1.4 — once a sloppy direct eval
         // declares a var of that name, the write goes to that var, which
         // shares the self-name's storage.
         if (IsFnSelfName(name))
         {
-            _b.EmitU16(Opcode.HasVarOverSelfName, _b.AddConstant(name));
+            var isLocal = TryResolveLocal(name, out var selfSlot);
+            var selfUp = -1;
+            if (isLocal)
+            {
+                _b.EmitSlot(Opcode.LoadLocal, selfSlot);
+            }
+            else if (TryResolveUpvalue(name, out selfUp))
+            {
+                _b.EmitUpvalue(Opcode.LoadUpvalueCell, selfUp);
+            }
+
+            _b.Emit(Opcode.HasVarOverSelfName);
             var toVar = _b.EmitJump(Opcode.JumpIfTrue);
             if (_b.IsStrict)
             {
@@ -4260,11 +4271,11 @@ public sealed partial class JsCompiler
 
             var done = _b.EmitJump(Opcode.Jump);
             _b.PatchJump(toVar);
-            if (TryResolveLocal(name, out var selfSlot))
+            if (isLocal)
             {
                 EmitStoreLocalSlot(selfSlot);
             }
-            else if (TryResolveUpvalue(name, out var selfUp))
+            else
             {
                 _b.EmitUpvalue(Opcode.StoreUpvalue, selfUp);
             }
@@ -6157,13 +6168,10 @@ public sealed partial class JsCompiler
         var slot = _b.ReserveLocal();
         _scopes[^1][name] = slot;
         _fnSelfNames.Add(name);
-        if (IsNameCaptured(name))
-        {
-            // A nested closure references the self-name — back it with a Cell so
-            // the closure and this frame observe the same binding.
-            _b.MarkCaptured(slot);
-            _b.EmitSlot(Opcode.InitCellLocal, slot);
-        }
+        // Always a Cell: nested closures share it, and an eval var declared
+        // over the name is recorded against this cell (§19.2.1.4).
+        _b.MarkCaptured(slot);
+        _b.EmitSlot(Opcode.InitCellLocal, slot);
         _b.EmitSlot(Opcode.BindCallee, slot);
     }
 
@@ -7159,7 +7167,11 @@ public sealed partial class JsCompiler
         if (computed)
         {
             keySlot = _b.ReserveLocal();
+            // A computed key is ordinary code, like a default initializer.
+            var prevInit = _inLexicalDeclInit;
+            _inLexicalDeclInit = false;
             EmitExpression(key);
+            _inLexicalDeclInit = prevInit;
             _b.Emit(Opcode.ToPropertyKey);
             _b.EmitSlot(Opcode.StoreLocal, keySlot);
             exclusions.Add(new RestExclusion(RestExclusionKind.Local, null, keySlot));

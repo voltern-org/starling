@@ -229,6 +229,24 @@ public class JsNamedFunctionExpressionTests
     public void Eval_function_declaration_over_the_self_name_takes_a_write_from_the_body()
         => Eval("(function e(){ eval('function e(){}'); e = 2; return e; })();").AsNumber.Should().Be(2);
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_over_an_outer_self_name_leaves_a_nested_same_named_function_immutable()
+        => Eval("""
+            (function e(){
+              eval('var e = 1');
+              var sloppy = (function e(){ e = 5; return typeof e; })();
+              var strict = (function e(){ 'use strict'; try { e = 5; return 'no error'; } catch (x) { return x.name; } })();
+              return sloppy + ',' + strict;
+            })();
+            """).AsString.Should().Be("function,TypeError");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_in_a_nested_function_does_not_replace_the_outer_self_name()
+        => Eval("(function e(){ (function(){ e; eval('var e'); })(); return typeof e; })();")
+            .AsString.Should().Be("function");
+
     // §15.4.4 DefineMethod — a method definition has no own name binding, so
     // the name inside the method resolves to the outer binding.
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-definemethod", "15.4.4")]

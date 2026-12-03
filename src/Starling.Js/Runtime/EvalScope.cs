@@ -63,8 +63,9 @@ internal sealed class EvalScope
 
     private readonly Dictionary<string, Entry> _byName;
 
-    public EvalScope(IReadOnlyList<Entry> entries)
+    public EvalScope(IReadOnlyList<Entry> entries, IReadOnlySet<string> callerVarNames)
     {
+        CallerVarNames = callerVarNames;
         _byName = new Dictionary<string, Entry>(StringComparer.Ordinal);
         // Innermost-first wins: entries are supplied innermost scope first, so
         // only add the first occurrence of each name (shadowing).
@@ -78,6 +79,11 @@ internal sealed class EvalScope
     /// (used at compile time so a free identifier matching one routes through
     /// the eval-scope-aware opcode instead of going to the global object).</summary>
     public IReadOnlyCollection<string> Names => _byName.Keys;
+
+    /// <summary>§19.2.1.4 — names bound in the calling function's own frame,
+    /// between the eval and that function's variable environment. A binding of
+    /// any other name belongs to an enclosing function.</summary>
+    public IReadOnlySet<string> CallerVarNames { get; }
 
     public bool TryGet(string name, out Entry entry) => _byName.TryGetValue(name, out entry!);
 }

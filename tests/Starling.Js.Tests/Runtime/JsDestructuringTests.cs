@@ -341,6 +341,24 @@ public class JsDestructuringTests
             """).AsString.Should().Be("TypeError,TypeError,TypeError,TypeError,TypeError");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-propertybindinginitialization", "14.3.3.1 PropertyBindingInitialization")]
+    public void Assignment_to_a_const_in_a_computed_binding_key_throws_TypeError()
+    {
+        // A computed key is ordinary code, not the declaration's own
+        // initialization, so it cannot write a const.
+        Eval("""
+            function run(body) {
+                try { return String(body()); } catch (e) { return e.name; }
+            }
+            [
+                run(function () { const K = 0; let { [K = 1]: a } = {}; return K; }),
+                run(function () { const K = 0; for (let { [K = 1]: a } of [{}]) {} return K; }),
+                run(function () { const K = 0; for (const { [K = 1]: a } = {}; ;) { break; } return K; }),
+            ].join();
+            """).AsString.Should().Be("TypeError,TypeError,TypeError");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

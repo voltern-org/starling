@@ -635,7 +635,19 @@ public sealed partial class JsVm
                     }
             }
         }
-        return new EvalScope(entries);
+        // §19.2.1.4 — the caller function's own frame holds the bindings
+        // between the eval and its variable environment; an upvalue belongs to
+        // an enclosing function.
+        var callerVarNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var b in descriptor.Bindings)
+        {
+            if (b.Kind != Bytecode.EvalScopeDescriptor.Kind.Upvalue)
+            {
+                callerVarNames.Add(b.Name);
+            }
+        }
+
+        return new EvalScope(entries, callerVarNames);
     }
 
     /// <summary>
@@ -2609,7 +2621,8 @@ public sealed partial class JsVm
                     if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var entry))
                     {
                         var immutableSelfName = entry.IsFnSelfName
-                            && frame.FrameVarStore?.HasVarOverSelfName(name) != true;
+                            && !(entry.Cell is { } selfName && frame.FrameVarStore is { } varStore
+                                && varStore.HasVarOverSelfName(selfName));
                         if (entry.IsConst || (immutableSelfName && frame.FrameStrict))
                         {
                             throw new JsThrow(_runtime.Realm.NewTypeError(
@@ -2641,9 +2654,9 @@ public sealed partial class JsVm
                 }
             case Opcode.HasVarOverSelfName:
                 {
-                    var name = (string)constants[ReadU16(code, ref ip)]!;
+                    var selfName = (Cell)Pop(stack, ref sp).AsObject;
                     Push(frame, ref stack, ref sp, ref maxSp,
-                        JsValue.Boolean(frame.FrameVarStore?.HasVarOverSelfName(name) == true));
+                        JsValue.Boolean(frame.FrameVarStore?.HasVarOverSelfName(selfName) == true));
                     break;
                 }
             case Opcode.InitEvalScope:
@@ -2755,15 +2768,16 @@ public sealed partial class JsVm
                 {
                     var idx = ReadU16(code, ref ip);
                     var name = (string)constants[idx]!;
-                    // A caller binding already exists; only a self-name gains a
-                    // new var binding, initialized to undefined.
-                    if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var callerEntry))
+                    // A caller binding already exists. Only the caller's own
+                    // self-name gains a new var binding, initialized to undefined.
+                    if (frame.EvalScope is { } evalScope && evalScope.TryGet(name, out var callerEntry))
                     {
-                        if (callerEntry.IsFnSelfName && frame.FrameVarStore is { } varStore
-                            && !varStore.HasVarOverSelfName(name))
+                        if (callerEntry.IsFnSelfName && evalScope.CallerVarNames.Contains(name)
+                            && callerEntry.Cell is { } selfName && frame.FrameVarStore is { } varStore
+                            && !varStore.HasVarOverSelfName(selfName))
                         {
-                            varStore.MarkVarOverSelfName(name);
-                            callerEntry.Write(JsValue.Undefined);
+                            varStore.MarkVarOverSelfName(selfName);
+                            selfName.Value = JsValue.Undefined;
                         }
 
                         break;

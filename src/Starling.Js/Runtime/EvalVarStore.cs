@@ -93,22 +93,23 @@ internal sealed class EvalVarStore
     /// configurable). Returns true if one was present.</summary>
     public bool Delete(string name) => _byName.Remove(name);
 
-    private HashSet<string>? _varsOverSelfName;
+    private HashSet<Cell>? _varsOverSelfName;
 
-    /// <summary>§19.2.1.3 — an eval <c>var</c> or function declaration of the
+    /// <summary>§19.2.1.4 — an eval <c>var</c> or function declaration of the
     /// function-expression name creates a mutable binding in the function's
     /// variable environment that shadows the immutable self-name. The binding
-    /// shares the self-name's storage, so only this record tells writes apart.</summary>
-    public void MarkVarOverSelfName(string name)
-        => (_varsOverSelfName ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+    /// shares the self-name's cell, so only this record tells writes apart.</summary>
+    public void MarkVarOverSelfName(Cell selfName)
+        => (_varsOverSelfName ??= new HashSet<Cell>(ReferenceEqualityComparer.Instance)).Add(selfName);
 
-    /// <summary>Has an eval declared a <c>var</c> over the self-name
-    /// <paramref name="name"/> at this level or an enclosing one?</summary>
-    public bool HasVarOverSelfName(string name)
+    /// <summary>Has an eval declared a <c>var</c> over the self-name stored in
+    /// <paramref name="selfName"/>? The owning function's store is this one or
+    /// an enclosing one.</summary>
+    public bool HasVarOverSelfName(Cell selfName)
     {
         for (var s = this; s is not null; s = s.Parent)
         {
-            if (s._varsOverSelfName is { } set && set.Contains(name))
+            if (s._varsOverSelfName is { } set && set.Contains(selfName))
             {
                 return true;
             }
