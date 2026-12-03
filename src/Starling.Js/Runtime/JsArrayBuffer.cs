@@ -14,7 +14,6 @@ public sealed class JsArrayBuffer : JsObject
 
         Storage = new ManagedArrayBufferStorage(new byte[byteLength]);
         MaxByteLength = -1;
-        RefreshByteLength();
     }
 
     public JsArrayBuffer(JsObject? prototype, int byteLength, int maxByteLength) : base(prototype)
@@ -26,21 +25,18 @@ public sealed class JsArrayBuffer : JsObject
 
         Storage = new ManagedArrayBufferStorage(new byte[byteLength]);
         MaxByteLength = maxByteLength;
-        RefreshByteLength();
     }
 
     private JsArrayBuffer(JsObject? prototype, byte[] bytes) : base(prototype)
     {
         Storage = new ManagedArrayBufferStorage(bytes);
         MaxByteLength = -1;
-        RefreshByteLength();
     }
 
     private JsArrayBuffer(JsObject? prototype, IJsArrayBufferStorage storage) : base(prototype)
     {
         Storage = storage;
         MaxByteLength = -1;
-        RefreshByteLength();
     }
 
     private IJsArrayBufferStorage Storage { get; set; }
@@ -79,7 +75,6 @@ public sealed class JsArrayBuffer : JsObject
     {
         ArgumentNullException.ThrowIfNull(bytes);
         Storage = new ManagedArrayBufferStorage(bytes);
-        RefreshByteLength();
     }
 
     /// <summary>§25.1.3.5 DetachArrayBuffer — zero the data block. Callers must
@@ -88,8 +83,6 @@ public sealed class JsArrayBuffer : JsObject
     {
         Storage = DetachedStorage;
         IsDetached = true;
-        MaxByteLength = -1;
-        RefreshByteLength();
     }
 
     /// <summary>§25.1.6.13 ArrayBuffer.prototype.resize step 6+ — the range and
@@ -100,7 +93,6 @@ public sealed class JsArrayBuffer : JsObject
         var old = Storage.GetSpan();
         old[..Math.Min(old.Length, newByteLength)].CopyTo(next);
         Storage = new ManagedArrayBufferStorage(next);
-        RefreshByteLength();
     }
 
     public void MarkImmutable()
@@ -109,10 +101,10 @@ public sealed class JsArrayBuffer : JsObject
         MaxByteLength = -1;
     }
 
+    /// <summary>Has no effect: <c>byteLength</c> is an accessor on
+    /// <c>ArrayBuffer.prototype</c> that reads the current storage.</summary>
     public void RefreshByteLength()
     {
-        DefineOwnProperty("byteLength",
-            PropertyDescriptor.Data(JsValue.Number(ByteLength), writable: false, enumerable: false, configurable: true));
     }
 
     public JsArrayBuffer Slice(JsObject? prototype, int begin, int end)

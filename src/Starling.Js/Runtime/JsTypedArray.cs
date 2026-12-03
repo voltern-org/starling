@@ -342,23 +342,6 @@ public sealed class JsTypedArray : JsObject
         }
     }
 
-    public override IEnumerable<JsPropertyKey> OwnPropertyKeys
-    {
-        get
-        {
-            var len = Length;
-            for (var i = 0; i < len; i++)
-            {
-                yield return JsPropertyKey.String(IndexToString(i));
-            }
-
-            foreach (var key in base.OwnPropertyKeys)
-            {
-                yield return key;
-            }
-        }
-    }
-
     public override IEnumerable<string> EnumerableKeys()
     {
         var len = Length;
