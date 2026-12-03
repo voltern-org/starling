@@ -11,8 +11,8 @@ namespace Starling.Js.Intrinsics.Temporal;
 /// record does not validate; use <see cref="TemporalMath.IsValidIsoDate"/>.</summary>
 internal readonly record struct IsoDate(int Year, int Month, int Day);
 
-/// <summary>Wall-clock time. Each field is in its normal range, except that
-/// a parsed leap second (60) is constrained by the caller.</summary>
+/// <summary>Wall-clock time. Each field is in its normal range; the parser
+/// maps a leap second to 59.</summary>
 internal readonly record struct IsoTime
 {
     public static IsoTime Midnight => default;
