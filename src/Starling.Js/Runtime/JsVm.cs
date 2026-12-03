@@ -329,7 +329,7 @@ public sealed partial class JsVm
     /// var-environment (no injection — its top-level var/function bind globally),
     /// and a script-top (non-function) caller keeps the existing global-injection
     /// path.</para></summary>
-    private JsValue PerformDirectEval(JsValue[] args, Bytecode.EvalScopeDescriptor descriptor, EvalScope callerScope,
+    private JsValue PerformDirectEval(CallFrame callingFrame, JsValue[] args, Bytecode.EvalScopeDescriptor descriptor, EvalScope callerScope,
         JsFunction? caller, JsValue callerThis, JsObject? callerNewTarget, bool callerStrict,
         bool inInitializer, ref EvalVarStore? callerVarStore, Dictionary<string, string>? callerPrivateNameMap)
     {
@@ -348,7 +348,18 @@ public sealed partial class JsVm
         // in non-arrow function code; an arrow only inherits it from one.
         var inFunction = caller is not null && descriptor.InFunctionCode;
         var inMethod = caller?.HomeObject is not null;
-        var inDerivedCtor = caller is { ConstructorKind: ClassConstructorKind.Derived };
+        // An eval in an arrow or in another eval inside a derived constructor
+        // may call super() too.
+        var ctorFrame = DerivedCtorFrame(callingFrame);
+        var inDerivedCtor = ctorFrame.CurrentFunction is { ConstructorKind: ClassConstructorKind.Derived };
+        if (inDerivedCtor)
+        {
+            callerScope.DerivedCtorFrame = ctorFrame;
+            if (ReferenceEquals(ctorFrame, callingFrame))
+            {
+                KeepDerivedThisCell(ctorFrame);
+            }
+        }
 
         Chunk chunk;
         bool injectVars;
@@ -2392,7 +2403,7 @@ public sealed partial class JsVm
                             // ReferenceError. An arrow binds its enclosing
                             // constructor's this.
                             var bound = Pop(stack, ref sp);
-                            var ctorFrame = frame.CurrentFunction?.LexicalCtorFrame ?? frame;
+                            var ctorFrame = DerivedCtorFrame(frame);
                             if (ctorFrame.DerivedThis is not null)
                             {
                                 throw new JsThrow(_runtime.Realm.NewReferenceError(
@@ -2402,6 +2413,14 @@ public sealed partial class JsVm
                             ctorFrame.ThisV = bound;
                             ctorFrame.DerivedThis = bound;
                             frame.ThisV = bound;
+                            // A super() in an arrow or a direct eval also fills
+                            // the constructor's lexical-this cell.
+                            // The cell was kept while the constructor ran: its locals
+                            // may be released once it returned the arrow.
+                            if (!ReferenceEquals(ctorFrame, frame) && ctorFrame.DerivedThisCell is { } thisCell)
+                            {
+                                thisCell.Value = bound;
+                            }
                             break;
                         }
 
@@ -2603,9 +2622,36 @@ public sealed partial class JsVm
             ? enclosingArrow.LexicalThis
             : frame.ThisV;
         arrow.LexicalCtorFrame = frame.CurrentFunction is { } cur
-            ? cur.LexicalCtorFrame ?? (cur.ConstructorKind == ClassConstructorKind.Derived ? frame : null)
+            ? cur.LexicalCtorFrame ?? (cur.ConstructorKind == ClassConstructorKind.Derived ? DerivedCtorFrame(frame) : null)
             : null;
+        if (ReferenceEquals(arrow.LexicalCtorFrame, frame))
+        {
+            KeepDerivedThisCell(frame);
+        }
     }
+
+    /// <summary>Keeps a running derived constructor's lexical-this cell on its
+    /// frame, so a later <c>super()</c> from an arrow or a direct eval can fill
+    /// it after the constructor's locals are released.</summary>
+    private static void KeepDerivedThisCell(CallFrame ctorFrame)
+    {
+        var slot = ctorFrame.Chunk.DerivedThisSlot;
+        if (ctorFrame.DerivedThisCell is null && slot >= 0
+            && ctorFrame.Locals[slot].IsObject && ctorFrame.Locals[slot].AsObject is Cell cell)
+        {
+            ctorFrame.DerivedThisCell = cell;
+        }
+    }
+
+    /// <summary>The frame of the derived constructor whose <c>this</c> a
+    /// <c>super()</c> in <paramref name="frame"/> binds: the enclosing
+    /// constructor of an arrow, the calling constructor of a direct eval, or
+    /// the frame itself.</summary>
+    private static CallFrame DerivedCtorFrame(CallFrame frame)
+        => frame.CurrentFunction?.LexicalCtorFrame
+            ?? (frame.EvalScope?.DerivedCtorFrame is { } ctor && ReferenceEquals(ctor.CurrentFunction, frame.CurrentFunction)
+                ? ctor
+                : frame);
 
     /// <summary>§9.1.1.3.4 GetThisBinding on a function environment whose
     /// [[ThisBindingStatus]] is "uninitialized" — a super property access in a
@@ -3214,7 +3260,7 @@ public sealed partial class JsVm
                         // into the caller frame's eval-introduced var store. Pass
                         // it by ref so PerformDirectEval can create it lazily and
                         // the rest of THIS frame then resolves those names too.
-                        Push(frame, ref stack, ref sp, ref maxSp, PerformDirectEval(callArgs, descriptor, callerScope, frame.CurrentFunction, frame.ThisV,
+                        Push(frame, ref stack, ref sp, ref maxSp, PerformDirectEval(frame, callArgs, descriptor, callerScope, frame.CurrentFunction, frame.ThisV,
                             frame.NewTarget, frame.FrameStrict, inInitializer: frame.InitDepth > 0,
                             ref frame.FrameVarStore, CurrentPrivateNameMap(frame)));
                         break;
@@ -4137,7 +4183,7 @@ public sealed partial class JsVm
                 {
                     // §13.3.7.1 — in an arrow, GetSuperConstructor and
                     // new.target come from the enclosing derived constructor.
-                    var ctorFrame = frame.CurrentFunction?.LexicalCtorFrame ?? frame;
+                    var ctorFrame = DerivedCtorFrame(frame);
                     if (ctorFrame.CurrentFunction is null)
                     {
                         throw new JsThrow(_runtime.Realm.NewSyntaxError(
@@ -4153,7 +4199,7 @@ public sealed partial class JsVm
                     var argsArr = Pop(stack, ref sp);
                     var superCtorV = Pop(stack, ref sp);
                     var ctorArgs = ExtractApplyArgs(argsArr);
-                    var ctorFrame = frame.CurrentFunction?.LexicalCtorFrame ?? frame;
+                    var ctorFrame = DerivedCtorFrame(frame);
                     if (!AbstractOperations.IsConstructor(superCtorV))
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(
@@ -4443,7 +4489,7 @@ public sealed partial class JsVm
                     // Install instance private method/accessor brands first: their
                     // bodies live on the shared prototype, but each instance must
                     // carry the brand in its own [[PrivateElements]] set.
-                    var fieldFn = (frame.CurrentFunction?.LexicalCtorFrame ?? frame).CurrentFunction;
+                    var fieldFn = DerivedCtorFrame(frame).CurrentFunction;
                     if (fieldFn?.InstancePrivateBrands is { } brands && frame.ThisV.IsObject)
                     {
                         var brandObj = frame.ThisV.AsObject;
@@ -7708,6 +7754,10 @@ internal sealed class CallFrame
     /// coercion when the body returns a non-object. Was the VM-wide
     /// <c>_currentDerivedThis</c> side channel before Stage B.</summary>
     public JsValue? DerivedThis;
+
+    /// <summary>Derived-class constructor only: its lexical-this cell, kept
+    /// once an arrow or a direct eval may call <c>super()</c> for it.</summary>
+    public Cell? DerivedThisCell;
 
     /// <summary>Barrier frame of a construct called from another realm: that
     /// realm, which owns the errors of the construct return checks.</summary>

@@ -76,6 +76,9 @@ public sealed class Chunk
     /// onto an arrow closure when it is created, letting <c>super.x</c> inside the
     /// arrow resolve against the enclosing method's home object.</summary>
     public bool IsArrow { get; init; }
+    /// <summary>The local slot of a derived constructor's lexical-this cell, or
+    /// -1. A <c>super()</c> in a direct eval or an arrow fills it.</summary>
+    public int DerivedThisSlot { get; init; } = -1;
     /// <summary>wp:M3-81 — true when this chunk is a class field initializer or
     /// static-block thunk (an "initializer" per §sec-performeval-rules-in-initializer).
     /// At frame entry the VM seeds a non-zero initializer depth so a direct eval
@@ -544,6 +547,9 @@ public sealed class ChunkBuilder
     /// <c>super</c>.</summary>
     public bool IsArrow { get; set; }
 
+    /// <summary>Stamped onto <see cref="Chunk.DerivedThisSlot"/>.</summary>
+    public int DerivedThisSlot { get; set; } = -1;
+
     /// <summary>wp:M3-81 — set true while building a class field initializer or
     /// static-block thunk so the produced <see cref="Chunk.IsInitializer"/> is
     /// stamped (drives the eval-inside-initializer ContainsArguments rule).</summary>
@@ -576,6 +582,7 @@ public sealed class ChunkBuilder
             CapturesWith = CapturesWith,
             SourcePath = SourcePath,
             IsArrow = IsArrow,
+            DerivedThisSlot = DerivedThisSlot,
             IsInitializer = IsInitializer,
             HasDirectEval = HasDirectEval,
             FunctionDepth = FunctionDepth,

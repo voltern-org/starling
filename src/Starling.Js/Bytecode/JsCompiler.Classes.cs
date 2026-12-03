@@ -70,6 +70,7 @@ public sealed partial class JsCompiler
         _scopes[^1][LexicalThisName] = slot;
         _b.MarkCaptured(slot);
         _b.EmitSlot(Opcode.InitCellLocalTdz, slot);
+        _b.DerivedThisSlot = slot;
     }
 
     private void EmitClassExpression(ClassExpression ce)

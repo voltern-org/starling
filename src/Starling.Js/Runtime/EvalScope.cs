@@ -103,5 +103,9 @@ internal sealed class EvalScope
     /// first. Null when there are none.</summary>
     public IReadOnlyList<JsObject>? CallerWith { get; }
 
+    /// <summary>The derived-constructor frame whose <c>this</c> a <c>super()</c>
+    /// in this eval binds, or null outside a derived constructor.</summary>
+    public CallFrame? DerivedCtorFrame { get; set; }
+
     public bool TryGet(string name, out Entry entry) => _byName.TryGetValue(name, out entry!);
 }

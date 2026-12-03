@@ -47,6 +47,39 @@ public class CallsAndSuperRegressionTests
             r.join(',') + '|' + hasCalls;
             """).AsString.Should().Be("a|0");
 
+    // Each constructor checks that super() bound `this` for the constructor, a later eval and an arrow.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1 PerformEval")]
+    [SpecFact]
+    [DataRow("eval('super()')")]
+    [DataRow("(() => eval('super()'))()")]
+    [DataRow("eval('(() => super())()')")]
+    [DataRow("eval(\"eval('super()')\")")]
+    public void Super_call_in_a_direct_eval_binds_the_constructor_this(string superCall)
+        => Eval($$"""
+            var r = [];
+            class B { constructor() { this.made = true; } }
+            new class extends B {
+              constructor() {
+                {{superCall}};
+                r.push(this.made, eval('this') === this, (() => this)() === this);
+              }
+            }();
+            r.join(',');
+            """).AsString.Should().Be("true,true,true");
+
+    // The constructor has returned an arrow; a later super() still binds its this.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1 PerformEval")]
+    [SpecFact]
+    [DataRow("return () => { eval('super()'); return () => this.x; }")]
+    [DataRow("return eval('() => { super(); return () => this.x; }')")]
+    [DataRow("return () => { super(); return () => this.x; }")]
+    public void Super_call_after_the_constructor_returned_binds_its_this(string body)
+        => JsValue.ToStringValue(Eval($$"""
+            class B { constructor() { this.x = 7; } }
+            class D extends B { constructor() { {{body}} } }
+            new D()()();
+            """)).Should().Be("7");
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
     [SpecFact]
     public void Super_method_call_in_arrow_uses_lexical_this()
