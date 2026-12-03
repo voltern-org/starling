@@ -16,9 +16,19 @@ public sealed class RegexProgram
     /// input right-to-left starting at the assertion position.</summary>
     public bool Reversed { get; }
 
-    /// <summary>Number of guarded (possibly-empty-body) loops; each owns one
-    /// extra slot after the capture slots for its per-iteration position mark.</summary>
+    /// <summary>Number of loop slots after the capture slots: a position mark
+    /// for each guarded (possibly-empty-body) loop and a counter for each
+    /// counted loop.</summary>
     public int LoopCount { get; }
+
+    /// <summary>True when a loop iteration can leave a capture of an earlier
+    /// iteration undefined (§22.2.2.3.1 step 4), or a possibly-empty loop body
+    /// holds a capture. Backtracking engines that keep the last value of each
+    /// group, such as System.Text.RegularExpressions, disagree on these.</summary>
+    public required bool ResetsLoopCaptures { get; init; }
+
+    /// <summary>Counted loops, indexed by the Repeat* instructions.</summary>
+    public IReadOnlyList<RegexRepeat> Repeats { get; }
 
     public RegexProgram(
         IReadOnlyList<RegexInst> code,
@@ -26,8 +36,9 @@ public sealed class RegexProgram
         IReadOnlyList<RegexProgram> subs,
         int captureCount,
         IReadOnlyDictionary<string, int> namedCaptures,
-        bool reversed = false,
-        int loopCount = 0)
+        bool reversed,
+        int loopCount,
+        IReadOnlyList<RegexRepeat> repeats)
     {
         Code = code;
         Klasses = klasses;
@@ -36,5 +47,6 @@ public sealed class RegexProgram
         NamedCaptures = namedCaptures;
         Reversed = reversed;
         LoopCount = loopCount;
+        Repeats = repeats;
     }
 }

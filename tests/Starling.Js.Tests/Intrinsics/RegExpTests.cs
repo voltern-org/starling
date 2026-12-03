@@ -335,6 +335,66 @@ public class RegExpTests
         => Run("new RegExp('(?<x>\\\\uD83D\\\\uDE00)\\\\k<x>', 'u').test('\\uD83D\\uDE00\\uD83D\\uDE00');")
             .AsBool.Should().BeTrue();
 
+    private const string RepeatMatcherUrl = "https://tc39.es/ecma262/#sec-runtime-semantics-repeatmatcher-abstract-operation";
+
+    [Spec("ecma262", RepeatMatcherUrl, "22.2.2.3.1 RepeatMatcher")]
+    [SpecFact]
+    public void Nested_counted_quantifiers_match()
+    {
+        Run("/(?:(?:(?:a{1,100}){1,100}){1,100}){1,100}x/.exec('aaaax')[0];").AsString.Should().Be("aaaax");
+        Run("/(?:(?:(?:a{1,100}){1,100}){1,100}){1,100}x/.test('aaa');").AsBool.Should().BeFalse();
+    }
+
+    // Counts this large compile as a counted loop; the u flag keeps the
+    // pattern off the .NET backend.
+    [Spec("ecma262", RepeatMatcherUrl, "22.2.2.3.1 RepeatMatcher")]
+    [SpecFact]
+    public void Counted_loop_honors_min_max_and_greediness()
+    {
+        Run("/a{2,3000}/u.exec('aaaaa')[0];").AsString.Should().Be("aaaaa");
+        Run("/a{2,3000}?b/u.exec('aaab')[0];").AsString.Should().Be("aaab");
+        Run("/a{2,3000}?/u.exec('aaaaa')[0];").AsString.Should().Be("aa");
+        Run("/^(?:a{2,3000}|b){3}$/u.test('aabaa');").AsBool.Should().BeTrue();
+        Run("/^(?:a{2,3000}|b){3}$/u.test('aaba');").AsBool.Should().BeFalse();
+        Run("/x{2147483647}/u.test('xx');").AsBool.Should().BeFalse();
+    }
+
+    [Spec("ecma262", RepeatMatcherUrl, "22.2.2.3.1 RepeatMatcher")]
+    [SpecFact]
+    public void Captures_reset_at_the_start_of_each_iteration()
+    {
+        Run("String(/(?:(a)|(b)){2}/.exec('ab'));").AsString.Should().Be("ab,,b");
+        Run("String(/(?:(a)|(b)){2,3000}/u.exec('ab'));").AsString.Should().Be("ab,,b");
+        Run("String(/(a\\1)+/.exec('aaa'));").AsString.Should().Be("aaa,a");
+        Run("/(a\\1){2}/.exec('aaa')[0];").AsString.Should().Be("aa");
+    }
+
+    [Spec("ecma262", RepeatMatcherUrl, "22.2.2.3.1 RepeatMatcher")]
+    [SpecFact]
+    public void An_empty_iteration_after_min_fails()
+    {
+        Run("String(/(a*){2,3}/.exec('b'));").AsString.Should().Be(",");
+        Run("JSON.stringify(/(a*){0,111}/.exec('b'));").AsString.Should().Be("[\"\",null]");
+        Run("JSON.stringify(/(?:(a)|){1,2}/.exec('a'));").AsString.Should().Be("[\"a\",\"a\"]");
+        Run("/(?:(a*)){0,1}b/.exec('b')[1] === undefined;").AsBool.Should().BeTrue();
+        Run("/(?=(abc))?a/.exec('abc')[1] === undefined;").AsBool.Should().BeTrue();
+    }
+
+    [Spec("ecma262", RepeatMatcherUrl, "22.2.2.3.1 RepeatMatcher")]
+    [SpecFact]
+    [Timeout(10000)]
+    public void Deeply_nested_optional_groups_compile_in_linear_time()
+        => Run("new RegExp('(?:'.repeat(40) + 'a' + ')?'.repeat(40)).test('a');").AsBool.Should().BeTrue();
+
+    [TestMethod]
+    public void Backtracking_past_the_choice_limit_throws_range_error()
+    {
+        Run(@"var s = 'a';
+              while (s.length < 3000000) { s += s; }
+              try { /(?:a?){100000000}/u.exec(s); 'no error'; } catch (e) { e instanceof RangeError ? e.message : String(e); }")
+            .AsString.Should().Be("Maximum call stack size exceeded");
+    }
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();

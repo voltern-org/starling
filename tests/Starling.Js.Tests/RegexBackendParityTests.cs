@@ -47,6 +47,10 @@ public class RegexBackendParityTests
             new object[] { @"(ab)+", "ababab", RegexFlags.None },                           // quantified group
             new object[] { @"colou?r", "color colour", RegexFlags.Global },                 // global iteration
             new object[] { @"\d", "a1b", RegexFlags.Sticky },                               // sticky
+            new object[] { @"(\d{1,3}\.){3}\d{1,3}", "ip 10.0.255.7 x", RegexFlags.None },  // counted loop, last capture
+            new object[] { @"a{2,3}?b", "aaab", RegexFlags.None },                          // lazy counted loop
+            new object[] { @"(?:ab){2,}", "abababx", RegexFlags.None },                     // counted loop, no max
+            new object[] { @"(?:(?:a{1,100})b){1,100}x", "aabaaabx", RegexFlags.None },     // nested counted loops
         };
 
     // ------------------------------------------------------------------
@@ -64,6 +68,14 @@ public class RegexBackendParityTests
             new object[] { @"a.c", "a\nc", RegexFlags.DotAll },
             new object[] { @"café", "a café", RegexFlags.IgnoreCase },          // i + non-ASCII literal
             new object[] { @"é", "é", RegexFlags.IgnoreCase },             // i + \u escape > 0x7F
+            // .NET keeps a capture from an earlier iteration; JS clears it.
+            new object[] { @"(z)((a+)?(b+)?(c))*", "zaacbbbcac", RegexFlags.None },
+            new object[] { @"(?:(a)|(b)){2}", "ab", RegexFlags.None },
+            new object[] { @"(?=(abc))?a", "abc", RegexFlags.None },
+            new object[] { @"(a\1)+", "aaa", RegexFlags.None },
+            new object[] { @"(a\1){2}", "aaa", RegexFlags.None },
+            // .NET numbers named groups after unnamed ones.
+            new object[] { @"(.)(?<a>a)(?<b>\1)(\2)", "baba", RegexFlags.None },
         };
 
     [TestMethod]

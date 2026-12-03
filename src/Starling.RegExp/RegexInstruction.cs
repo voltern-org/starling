@@ -24,7 +24,16 @@ public enum RegexOp
     ResetCaptures, // clear capture slots for groups Arg1..Arg2 (RepeatMatcher per-iteration reset)
     MarkPos,     // record current input position in loop slot Arg1
     ProgressJmp, // jump to Arg2 unless the position equals loop slot Arg1 (empty iteration ⇒ fail path)
+    RepeatInit,  // set the counter of counted loop Repeats[Arg1] to 0
+    RepeatBranch, // counted loop Repeats[Arg1]: enter the body at pc+1 or leave to Arg2, by count, Min, Max and greediness
+    RepeatNext,  // counted loop Repeats[Arg1]: fail an empty iteration past Min, else count it and jump to Arg2
 }
+
+/// <summary>A counted loop <c>{Min,Max}</c>. <paramref name="CountSlot"/> and
+/// <paramref name="MarkSlot"/> index the loop slots after the capture slots;
+/// <paramref name="MarkSlot"/> is -1 when the body cannot match empty.
+/// <paramref name="Max"/> is -1 for an unbounded loop.</summary>
+public readonly record struct RegexRepeat(int CountSlot, int MarkSlot, int Min, int Max, bool Greedy);
 
 /// <summary>Flat instruction with up to two integer operands.</summary>
 public readonly record struct RegexInst(RegexOp Op, int Arg1, int Arg2);

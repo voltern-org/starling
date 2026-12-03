@@ -35,7 +35,7 @@ public sealed class RegexPikeVm
         bool sticky = (_flags & RegexFlags.Sticky) != 0;
         // Whether the pattern contains backref or lookaround — if so use the
         // slow recursive matcher (handles backreferences correctly).
-        bool needSlow = HasBackrefOrLookaround(_prog) || _prog.LoopCount > 0;
+        bool needSlow = HasBackrefOrLookaround(_prog) || _prog.LoopCount > 0 || _prog.Repeats.Count > 0;
 
         int maxStart = sticky ? start : input.Length;
         var pos = start;
@@ -538,6 +538,21 @@ public sealed class RegexPikeVm
         return null;
     }
 
+    // Each parked choice holds a copy of the slots, so an unbounded stack
+    // exhausts memory, for example a mandatory count of nullable iterations.
+    private const int BacktrackLimit = 2_000_000;
+
+    private static void PushBacktrack(ref Stack<(int Pos, int Pc, int[] Slots)>? backtrack, (int Pos, int Pc, int[] Slots) choice)
+    {
+        backtrack ??= new Stack<(int, int, int[])>();
+        if (backtrack.Count >= BacktrackLimit)
+        {
+            throw new RegexBacktrackLimitException();
+        }
+
+        backtrack.Push(choice);
+    }
+
     // Split's lower-priority branch is parked on a heap-allocated backtrack
     // stack instead of via native recursion. A regex with deeply nested
     // alternation or quantifiers (e.g. Google Closure's URL parser against a
@@ -573,8 +588,7 @@ public sealed class RegexPikeVm
                     case RegexOp.Split:
                         {
                             // Park Arg2 with a snapshot of slots; pursue Arg1 in place.
-                            backtrack ??= new Stack<(int, int, int[])>();
-                            backtrack.Push((pos, ins.Arg2, (int[])slots.Clone()));
+                            PushBacktrack(ref backtrack, (pos, ins.Arg2, (int[])slots.Clone()));
                             pc = ins.Arg1;
                             continue;
                         }
@@ -670,6 +684,47 @@ public sealed class RegexPikeVm
 
                         pc = ins.Arg2;
                         continue;
+                    case RegexOp.RepeatInit:
+                        slots[(prog.CaptureCount + 1) * 2 + prog.Repeats[ins.Arg1].CountSlot] = 0;
+                        pc++;
+                        continue;
+                    case RegexOp.RepeatBranch:
+                        {
+                            var rep = prog.Repeats[ins.Arg1];
+                            var count = slots[(prog.CaptureCount + 1) * 2 + rep.CountSlot];
+                            if (count < rep.Min)
+                            {
+                                pc++;
+                                continue;
+                            }
+
+                            if (rep.Max != -1 && count >= rep.Max)
+                            {
+                                pc = ins.Arg2;
+                                continue;
+                            }
+
+                            // Park the lower-priority choice, as Split does.
+                            PushBacktrack(ref backtrack, (pos, rep.Greedy ? ins.Arg2 : pc + 1, (int[])slots.Clone()));
+                            pc = rep.Greedy ? pc + 1 : ins.Arg2;
+                            continue;
+                        }
+                    case RegexOp.RepeatNext:
+                        {
+                            var rep = prog.Repeats[ins.Arg1];
+                            var countIndex = (prog.CaptureCount + 1) * 2 + rep.CountSlot;
+                            // RepeatMatcher: once Min is met, an iteration that
+                            // consumed nothing fails this path.
+                            if (rep.MarkSlot >= 0 && slots[countIndex] >= rep.Min
+                                && slots[(prog.CaptureCount + 1) * 2 + rep.MarkSlot] == pos)
+                            {
+                                goto Fail;
+                            }
+
+                            slots[countIndex]++;
+                            pc = ins.Arg2;
+                            continue;
+                        }
                     case RegexOp.Backref:
                         {
                             var idx = ins.Arg1;
@@ -771,4 +826,18 @@ public sealed class RegexPikeVm
             slots = bt.Slots;
         }
     }
+}
+
+/// <summary>The backtracking matcher exceeded its stack of pending choices.
+/// Engines report this to scripts as a RangeError.</summary>
+public sealed class RegexBacktrackLimitException : System.Exception
+{
+    public RegexBacktrackLimitException()
+        : base("Maximum call stack size exceeded")
+    {
+    }
+
+    public RegexBacktrackLimitException(string message) : base(message) { }
+
+    public RegexBacktrackLimitException(string message, System.Exception innerException) : base(message, innerException) { }
 }

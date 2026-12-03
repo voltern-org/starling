@@ -79,12 +79,14 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         var source = pikeForm.Source;
         var flags = pikeForm.Flags;
 
-        if (!IsTranslatable(source, flags))
+        // .NET keeps a group's value from an earlier loop iteration; JS clears
+        // it at the start of each iteration.
+        if (pikeForm.Program.ResetsLoopCaptures || !IsTranslatable(source, flags))
         {
             return null;
         }
 
-        var rewritten = RewriteForDotNet(source, flags);
+        var rewritten = RewriteForDotNet(source, flags, pikeForm.NamedCaptures.Count > 0);
         if (rewritten is null)
         {
             return null;
@@ -237,7 +239,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     //   * '$' (non-multiline) also matches before a trailing \n
     // Rewrite those to exact JS-semantics equivalents; return null (fall back
     // to the Pike VM) for the spots a textual rewrite cannot express safely.
-    private static string? RewriteForDotNet(string source, RegexFlags flags)
+    private static string? RewriteForDotNet(string source, RegexFlags flags, bool hasNamedGroups)
     {
         bool ignoreCase = (flags & RegexFlags.IgnoreCase) != 0;
         bool multiline = (flags & RegexFlags.Multiline) != 0;
@@ -258,7 +260,9 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                 // stay on the Pike VM.
                 if (n >= '1' && n <= '9')
                 {
-                    if (inClass)
+                    // .NET numbers named groups after the unnamed ones, so a
+                    // numbered backreference can name a different group.
+                    if (inClass || hasNamedGroups)
                     {
                         return null;
                     }

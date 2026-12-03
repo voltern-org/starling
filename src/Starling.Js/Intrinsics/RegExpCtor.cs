@@ -413,7 +413,7 @@ public static class RegExpCtor
         var spanBuffer = ArrayPool<int>.Shared.Rent(bufLen);
         try
         {
-            if (!re.Compiled.ExecSpans(input, start, spanBuffer, out _, out var matchEnd))
+            if (!MatchSpans(realm, re, input, start, spanBuffer, out _, out var matchEnd))
             {
                 if (advancing)
                 {
@@ -568,6 +568,32 @@ public static class RegExpCtor
     // a freshly-filled span buffer for the current match.
     internal static JsArray BuildMatchArrayForIterator(JsRealm realm, JsRegExp re, string input, int[] spanBuffer)
         => BuildMatchArrayFromSpans(realm, re, input, spanBuffer);
+
+    // The backtracking matcher can exceed its stack of pending choices; a
+    // script sees that as a RangeError, as in other engines.
+    private static bool MatchSpans(JsRealm realm, JsRegExp re, string input, int start, int[] spans, out int matchStart, out int matchEnd)
+    {
+        try
+        {
+            return re.Compiled.ExecSpans(input, start, spans, out matchStart, out matchEnd);
+        }
+        catch (RegexBacktrackLimitException ex)
+        {
+            throw new JsThrow(realm.NewRangeError(ex.Message));
+        }
+    }
+
+    private static IRegexMatch? MatchAt(JsRealm realm, JsRegExp re, string input, int start)
+    {
+        try
+        {
+            return re.Compiled.Exec(input, start);
+        }
+        catch (RegexBacktrackLimitException ex)
+        {
+            throw new JsThrow(realm.NewRangeError(ex.Message));
+        }
+    }
 
     // Build the §22.2.7.2 result array from a span buffer already filled by
     // IRegexMatcher.ExecSpans. spanBuffer holds (start,end) pairs for groups
@@ -748,7 +774,7 @@ public static class RegExpCtor
                     re.LastIndex = 0;
                     break;
                 }
-                if (!re.Compiled.ExecSpans(s, start, spanBuffer, out var matchStart, out var matchEnd))
+                if (!MatchSpans(realm, re, s, start, spanBuffer, out var matchStart, out var matchEnd))
                 {
                     re.LastIndex = 0;
                     break;
@@ -1160,7 +1186,7 @@ public static class RegExpCtor
             StringBuilder? sb = null;
             int nextSourcePosition = 0;
             int pos = 0;
-            while (re.Compiled.ExecSpans(s, pos, spans, out int matchStart, out int matchEnd))
+            while (MatchSpans(realm, re, s, pos, spans, out int matchStart, out int matchEnd))
             {
                 int matchLen = matchEnd - matchStart;
                 string replacementText = functional
@@ -1384,7 +1410,7 @@ public static class RegExpCtor
         {
             var savedLastIndex = fastRe.LastIndex;
             fastRe.LastIndex = 0;
-            var m = fastRe.Compiled.Exec(s, 0);
+            var m = MatchAt(realm, fastRe, s, 0);
             fastRe.LastIndex = savedLastIndex;
             return JsValue.Number(m is null ? -1 : m.Start);
         }
@@ -1449,7 +1475,7 @@ public static class RegExpCtor
             if (s.Length == 0)
             {
                 // Per spec, if pattern matches empty string return [], else [""].
-                if (!re.Compiled.ExecSpans(s, 0, spanBuffer, out _, out _))
+                if (!MatchSpans(realm, re, s, 0, spanBuffer, out _, out _))
                 {
                     arr.Push(JsValue.String(string.Empty));
                 }
@@ -1460,7 +1486,7 @@ public static class RegExpCtor
             int prev = 0;
             while (pos < s.Length)
             {
-                if (!re.Compiled.ExecSpans(s, pos, spanBuffer, out var matchStart, out var matchEnd))
+                if (!MatchSpans(realm, re, s, pos, spanBuffer, out var matchStart, out var matchEnd))
                 {
                     break;
                 }

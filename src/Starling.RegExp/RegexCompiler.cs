@@ -15,6 +15,8 @@ public sealed class RegexCompiler
     private readonly IReadOnlyDictionary<string, int> _namedCaptures;
     private readonly bool _reversed;
     private int _loopCount;
+    private readonly List<RegexRepeat> _repeats = new();
+    private bool _resetsLoopCaptures;
 
     public RegexCompiler(RegexFlags flags, int captureCount, IReadOnlyDictionary<string, int> named, bool captureGroups = true, bool reversed = false)
     {
@@ -33,7 +35,10 @@ public sealed class RegexCompiler
         Walk(root);
         Emit(RegexOp.SaveEnd, 0, 0);
         Emit(RegexOp.Match, 0, 0);
-        return new RegexProgram(_code, _klasses, _subs, _captureCount, _namedCaptures, _reversed, _loopCount);
+        return new RegexProgram(_code, _klasses, _subs, _captureCount, _namedCaptures, _reversed, _loopCount, _repeats)
+        {
+            ResetsLoopCaptures = _resetsLoopCaptures,
+        };
     }
 
     private int Emit(RegexOp op, int a, int b)
@@ -146,6 +151,7 @@ public sealed class RegexCompiler
                     var subCompiler = new RegexCompiler(_flags, _captureCount, _namedCaptures,
                         captureGroups: _captureGroups, reversed: la.Behind);
                     var subProg = subCompiler.Compile(la.Child);
+                    _resetsLoopCaptures |= subProg.ResetsLoopCaptures;
                     var subIdx = AddSub(subProg);
                     int arg2 = (la.Negative ? 1 : 0) | (la.Behind ? 2 : 0);
                     Emit(RegexOp.Lookaround, subIdx, arg2);
@@ -188,6 +194,21 @@ public sealed class RegexCompiler
         // captures positioned inside it, so a group that doesn't participate
         // in the final iteration reads back undefined.
         var hasReset = TryGetCaptureRange(q.Child, out var minGroup, out var maxGroup) && _captureGroups;
+        if (hasReset && ((q.Max != 1 && (HasConditionalCapture(q.Child) || HasBackrefInto(q.Child, minGroup, maxGroup)))
+            || CanMatchEmpty(q.Child)))
+        {
+            _resetsLoopCaptures = true;
+        }
+
+        // Copies of the body keep the pattern on the linear-time Pike path,
+        // but nested counts multiply their size; past the budget the
+        // quantifier compiles as one counted loop. Optional copies of a body
+        // that can match empty also need the loop's empty-iteration check.
+        if (!Unrolls(q, EstimateSize(q.Child)))
+        {
+            WalkCountedQuantifier(q, hasReset, minGroup, maxGroup);
+            return;
+        }
 
         // Compile minimum repetitions in series.
         for (var i = 0; i < q.Min; i++)
@@ -200,15 +221,7 @@ public sealed class RegexCompiler
             Walk(q.Child);
         }
 
-        // A bounded max beyond any realizable input length (strings cap well
-        // under 2^30 code units) compiles as an unbounded tail instead of
-        // materializing millions of body copies.
         var max = q.Max;
-        if (max != -1 && max - q.Min > 1_000_000)
-        {
-            max = -1;
-        }
-
         if (max == -1)
         {
             // {min,} — kleene star tail.
@@ -254,7 +267,7 @@ public sealed class RegexCompiler
         }
         else
         {
-            // {min,max} — emit (max-min) optional copies.
+            // {min,max}: max - min optional copies.
             var remaining = max - q.Min;
             var splitPcs = new List<int>();
             var bodyStarts = new List<int>();
@@ -269,6 +282,7 @@ public sealed class RegexCompiler
 
                 Walk(q.Child);
             }
+
             var end = Here;
             for (var i = 0; i < remaining; i++)
             {
@@ -282,6 +296,89 @@ public sealed class RegexCompiler
                 }
             }
         }
+    }
+
+    private const int UnrollBudget = 1000;
+
+    /// <summary>True when the quantifier compiles as copies of its body of
+    /// <paramref name="childSize"/> instructions rather than a counted loop.</summary>
+    private static bool Unrolls(QuantifierNode q, long childSize)
+    {
+        if (q.Max > q.Min && CanMatchEmpty(q.Child))
+        {
+            return false;
+        }
+
+        long copies = q.Max == -1 ? (long)q.Min + 1 : q.Max;
+        return copies * (childSize + 3) <= UnrollBudget;
+    }
+
+    /// <summary>Upper bound of the instructions <see cref="Walk"/> emits for
+    /// the subtree.</summary>
+    private static long EstimateSize(RegexNode node)
+    {
+        switch (node)
+        {
+            case EmptyNode:
+                return 0;
+            case SequenceNode seq:
+                {
+                    long size = 0;
+                    foreach (var item in seq.Items)
+                    {
+                        size += EstimateSize(item);
+                    }
+
+                    return size;
+                }
+            case AlternationNode alt:
+                {
+                    long size = 0;
+                    foreach (var a in alt.Alternatives)
+                    {
+                        size += EstimateSize(a) + 2;
+                    }
+
+                    return size;
+                }
+            case GroupNode g:
+                return EstimateSize(g.Child) + 2;
+            case QuantifierNode q:
+                {
+                    var child = EstimateSize(q.Child);
+                    var body = child + 3;
+                    return Unrolls(q, child) ? (q.Max == -1 ? (long)q.Min + 1 : q.Max) * body : body + 3;
+                }
+            default:
+                return 1;
+        }
+    }
+
+    /// <summary>§22.2.2.3.1 RepeatMatcher with a counter slot:
+    /// <c>RepeatInit; L: RepeatBranch exit; [MarkPos] [ResetCaptures] body;
+    /// RepeatNext L; exit:</c>. The backtracking matcher restores the counter
+    /// with the other slots, so each path counts its own iterations.</summary>
+    private void WalkCountedQuantifier(QuantifierNode q, bool hasReset, int minGroup, int maxGroup)
+    {
+        var countSlot = _loopCount++;
+        var markSlot = CanMatchEmpty(q.Child) ? _loopCount++ : -1;
+        var repeat = _repeats.Count;
+        _repeats.Add(new RegexRepeat(countSlot, markSlot, q.Min, q.Max, q.Greedy));
+        Emit(RegexOp.RepeatInit, repeat, 0);
+        var branchPc = Emit(RegexOp.RepeatBranch, repeat, 0);
+        if (markSlot >= 0)
+        {
+            Emit(RegexOp.MarkPos, markSlot, 0);
+        }
+
+        if (hasReset)
+        {
+            Emit(RegexOp.ResetCaptures, minGroup, maxGroup);
+        }
+
+        Walk(q.Child);
+        Emit(RegexOp.RepeatNext, repeat, branchPc);
+        Patch(branchPc, RegexOp.RepeatBranch, repeat, Here);
     }
 
     /// <summary>Conservative nullability: can this subtree match the empty
@@ -325,6 +422,32 @@ public sealed class RegexCompiler
 
         return false;
     }
+
+    /// <summary>True when the subtree holds a backreference to a group in
+    /// <paramref name="min"/>..<paramref name="max"/>.</summary>
+    private bool HasBackrefInto(RegexNode node, int min, int max) => node switch
+    {
+        BackrefNode b => b.Group >= min && b.Group <= max,
+        NamedBackrefNode nb => _namedCaptures.TryGetValue(nb.Name, out var g) && g >= min && g <= max,
+        GroupNode g => HasBackrefInto(g.Child, min, max),
+        SequenceNode seq => seq.Items.Any(i => HasBackrefInto(i, min, max)),
+        AlternationNode alt => alt.Alternatives.Any(a => HasBackrefInto(a, min, max)),
+        QuantifierNode q => HasBackrefInto(q.Child, min, max),
+        LookaroundNode la => HasBackrefInto(la.Child, min, max),
+        _ => false,
+    };
+
+    /// <summary>True when a capture inside the subtree can stay unset while
+    /// the subtree matches: it sits in an alternative, an optional
+    /// quantifier or a lookaround.</summary>
+    private static bool HasConditionalCapture(RegexNode node) => node switch
+    {
+        GroupNode g => HasConditionalCapture(g.Child),
+        SequenceNode seq => seq.Items.Any(HasConditionalCapture),
+        AlternationNode or LookaroundNode => TryGetCaptureRange(node, out _, out _),
+        QuantifierNode q => q.Min == 0 ? TryGetCaptureRange(q.Child, out _, out _) : HasConditionalCapture(q.Child),
+        _ => false,
+    };
 
     /// <summary>Finds the (contiguous, source-ordered) capture index range
     /// inside a subtree. False when the subtree captures nothing.</summary>
