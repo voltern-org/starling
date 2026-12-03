@@ -71,6 +71,33 @@ public class CoercionOperationsTests
         Eval("({ valueOf() { return 'INFINITY'; } }) * 1").AsNumber.Should().Be(double.NaN);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-tostring", "7.1.17 ToString")]
+    [SpecFact]
+    public void A_call_from_another_realm_throws_the_callee_realms_TypeError()
+    {
+        var host = new JsRuntime();
+        var other = new JsRuntime();
+        host.SetGlobal("otherParseInt", other.GetGlobal("parseInt"));
+        host.SetGlobal("otherEscape", other.GetGlobal("escape"));
+        host.SetGlobal("OtherTypeError", other.GetGlobal("TypeError"));
+        var chunk = JsCompiler.CompileForEval(new JsParser("""
+            const results = [];
+            for (const f of [otherParseInt, otherEscape]) {
+                try { f(Symbol()); results.push('none'); } catch (e) { results.push(e instanceof OtherTypeError); }
+            }
+            results.join()
+            """).ParseProgram());
+        new JsVm(host).Run(chunk).AsString.Should().Be("true,true");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-number-constructor-number-value", "21.1.1.1 Number ( value )")]
+    [SpecFact]
+    public void Number_of_a_BigInt_rounds_to_the_nearest_double()
+    {
+        Eval("Number(8692288669465520373761n)").AsNumber.Should().Be(8.692288669465521e21);
+        Eval("Number(BigInt('8692288669465520373761')) === 8692288669465520373761").AsBool.Should().BeTrue();
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-tointegerorinfinity", "7.1.5 ToIntegerOrInfinity")]
     [SpecFact]
     public void IntegerOrInfinity_returns_positive_zero_between_minus_one_and_zero()

@@ -246,7 +246,17 @@ public static class MathObj
         return SysMath.Sqrt(sum) * max;
     }
 
-    /// <summary>e^x − 1 by the fdlibm algorithm: accurate near 0 and monotone.</summary>
+    /// <summary>e^x − 1, accurate near 0 and monotone.</summary>
+    /// <remarks>
+    /// Ported from fdlibm 5.3 <c>s_expm1.c</c> (<c>@(#)s_expm1.c 1.5 04/04/22</c>,
+    /// https://www.netlib.org/fdlibm/s_expm1.c). The upstream notice follows.
+    ///
+    /// Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+    ///
+    /// Permission to use, copy, modify, and distribute this
+    /// software is freely granted, provided that this notice
+    /// is preserved.
+    /// </remarks>
     private static double Expm1(double x)
     {
         const double ln2Hi = 6.93147180369123816490e-01;

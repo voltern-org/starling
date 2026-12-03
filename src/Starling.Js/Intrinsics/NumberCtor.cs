@@ -78,14 +78,14 @@ public static class NumberCtor
     /// <summary>§19.2.5 parseInt: ToString of the input before ToInt32 of the radix.</summary>
     private static JsValue ParseInt(JsRealm realm, JsValue[] args)
     {
-        var input = AbstractOperations.ToStringJs(realm.ActiveVm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        var input = AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
         var radix = AbstractOperations.ToInt32(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
         return JsValue.Number(ParseIntString(TrimStartJs(input), radix));
     }
 
     private static JsValue ParseFloat(JsRealm realm, JsValue[] args)
     {
-        var input = AbstractOperations.ToStringJs(realm.ActiveVm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        var input = AbstractOperations.ToStringJs(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
         return JsValue.Number(ParseFloatString(TrimStartJs(input)));
     }
 

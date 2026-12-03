@@ -16,6 +16,22 @@ License: Apache-2.0. See `lib/starling-regexp/LICENSE`.
 
 `Starling.RegExp` is a Git submodule with its own license and package metadata.
 
+## fdlibm
+
+Path: `Expm1` in `src/Starling.Js/Intrinsics/MathObj.cs`
+
+Source: fdlibm 5.3, `s_expm1.c` version 1.5 04/04/22, <https://www.netlib.org/fdlibm/s_expm1.c>
+
+License: fdlibm notice, kept in a comment at the function:
+
+```text
+Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
+
 ## Six Labors Stack
 
 Packages:
