@@ -65,7 +65,7 @@ internal static class TemporalDifference
     /// <paramref name="destEpochNs"/>, then bubbles carries up to
     /// <paramref name="largestUnit"/>.</summary>
     public static InternalDuration RoundRelativeDuration(JsRealm realm, InternalDuration duration, BigInteger originEpochNs,
-        BigInteger destEpochNs, IsoDateTime isoDateTime, string? timeZone, string calendar, TemporalUnit largestUnit, long increment,
+        BigInteger destEpochNs, IsoDateTime isoDateTime, TimeZoneId? timeZone, string calendar, TemporalUnit largestUnit, long increment,
         TemporalUnit smallestUnit, RoundingMode mode)
     {
         var irregularLengthUnit = TemporalMath.IsCalendarUnit(smallestUnit)
@@ -99,7 +99,7 @@ internal static class TemporalDifference
     /// <summary>Spec TotalRelativeDuration: the duration as a Number of
     /// <paramref name="unit"/>, measured from <paramref name="isoDateTime"/>.</summary>
     public static double TotalRelativeDuration(JsRealm realm, InternalDuration duration, BigInteger originEpochNs,
-        BigInteger destEpochNs, IsoDateTime isoDateTime, string? timeZone, string calendar, TemporalUnit unit)
+        BigInteger destEpochNs, IsoDateTime isoDateTime, TimeZoneId? timeZone, string calendar, TemporalUnit unit)
     {
         if (TemporalMath.IsCalendarUnit(unit) || (timeZone is not null && unit == TemporalUnit.Day))
         {
@@ -120,7 +120,7 @@ internal static class TemporalDifference
 
     /// <summary>Spec NudgeToCalendarUnit, with the exact total.</summary>
     private static (NudgeResult Nudge, double Total) NudgeToCalendarUnit(JsRealm realm, int sign, InternalDuration duration,
-        BigInteger originEpochNs, BigInteger destEpochNs, IsoDateTime isoDateTime, string? timeZone, string calendar,
+        BigInteger originEpochNs, BigInteger destEpochNs, IsoDateTime isoDateTime, TimeZoneId? timeZone, string calendar,
         long increment, TemporalUnit unit, RoundingMode mode)
     {
         var didExpandCalendarUnit = false;
@@ -174,7 +174,7 @@ internal static class TemporalDifference
 
     /// <summary>Spec ComputeNudgeWindow.</summary>
     private static NudgeWindow ComputeNudgeWindow(JsRealm realm, int sign, InternalDuration duration, BigInteger originEpochNs,
-        IsoDateTime isoDateTime, string? timeZone, string calendar, long increment, TemporalUnit unit, bool additionalShift)
+        IsoDateTime isoDateTime, TimeZoneId? timeZone, string calendar, long increment, TemporalUnit unit, bool additionalShift)
     {
         var d = duration.Date;
         var truncated = unit switch
@@ -252,7 +252,7 @@ internal static class TemporalDifference
 
     /// <summary>Spec NudgeToZonedTime.</summary>
     private static NudgeResult NudgeToZonedTime(JsRealm realm, int sign, InternalDuration duration, IsoDateTime isoDateTime,
-        string timeZone, string calendar, long increment, TemporalUnit unit, RoundingMode mode)
+        TimeZoneId timeZone, string calendar, long increment, TemporalUnit unit, RoundingMode mode)
     {
         var start = TemporalCalendar.CalendarDateAdd(realm, calendar, isoDateTime.Date, duration.Date, Overflow.Constrain);
         var endDate = TemporalMath.BalanceIsoDate(start.Year, start.Month, start.Day + sign);
@@ -306,7 +306,7 @@ internal static class TemporalDifference
 
     /// <summary>Spec BubbleRelativeDuration.</summary>
     private static InternalDuration BubbleRelativeDuration(JsRealm realm, int sign, InternalDuration duration,
-        BigInteger nudgedEpochNs, IsoDateTime isoDateTime, string? timeZone, string calendar, TemporalUnit largestUnit,
+        BigInteger nudgedEpochNs, IsoDateTime isoDateTime, TimeZoneId? timeZone, string calendar, TemporalUnit largestUnit,
         TemporalUnit smallestUnit)
     {
         if (smallestUnit == largestUnit)
@@ -343,7 +343,7 @@ internal static class TemporalDifference
 
     /// <summary>The epoch nanoseconds of <paramref name="isoDateTime"/> after
     /// adding <paramref name="dateDuration"/> to its date.</summary>
-    private static BigInteger EpochNsAfter(JsRealm realm, IsoDateTime isoDateTime, DateDuration dateDuration, string? timeZone,
+    private static BigInteger EpochNsAfter(JsRealm realm, IsoDateTime isoDateTime, DateDuration dateDuration, TimeZoneId? timeZone,
         string calendar)
     {
         var date = TemporalCalendar.CalendarDateAdd(realm, calendar, isoDateTime.Date, dateDuration, Overflow.Constrain);

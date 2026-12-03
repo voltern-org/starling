@@ -4,10 +4,10 @@ using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics.Temporal;
 
-internal sealed class ZonedDateTimeObject(JsObject prototype, BigInteger epochNs, string timeZone, string calendar) : JsObject(prototype)
+internal sealed class ZonedDateTimeObject(JsObject prototype, BigInteger epochNs, TimeZoneId timeZone, string calendar) : JsObject(prototype)
 {
     public BigInteger EpochNs { get; } = epochNs;
-    public string TimeZone { get; } = timeZone;
+    public TimeZoneId TimeZone { get; } = timeZone;
     public string Calendar { get; } = calendar;
 }
 
@@ -24,7 +24,7 @@ internal static partial class TemporalZonedDateTime
     }
 
     /// <summary>Spec CreateTemporalZonedDateTime. RangeError outside the instant limits.</summary>
-    public static ZonedDateTimeObject Create(JsRealm realm, BigInteger epochNs, string timeZone, string calendar,
+    public static ZonedDateTimeObject Create(JsRealm realm, BigInteger epochNs, TimeZoneId timeZone, string calendar,
         JsObject? prototype = null)
         => new(prototype ?? TemporalIntrinsics.For(realm).ZonedDateTimePrototype, epochNs, timeZone, calendar);
 

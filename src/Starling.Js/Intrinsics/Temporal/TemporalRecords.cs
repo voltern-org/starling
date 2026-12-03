@@ -274,5 +274,5 @@ internal sealed record TemporalFields
     public double? Microsecond { get; set; }
     public double? Nanosecond { get; set; }
     public string? Offset { get; set; }
-    public string? TimeZone { get; set; }
+    public TimeZoneId? TimeZone { get; set; }
 }
