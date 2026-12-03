@@ -29,6 +29,23 @@ public class ClassFieldTests
         ").AsString.Should().Be("TypeError,TypeError,TypeError,TypeError,TypeError,TypeError");
     }
 
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Class auto-accessors")]
+    [SpecFact]
+    public void Accessor_initializer_function_takes_the_element_name()
+    {
+        Eval(@"
+            class C {
+                accessor x = function () {};
+                accessor #y = () => 0;
+                static accessor 'z' = class {};
+                accessor 1 = function () {};
+                getY() { return this.#y; }
+            }
+            var c = new C();
+            [c.x.name, c.getY().name, C.z.name, c[1].name].join();
+        ").AsString.Should().Be("x,#y,z,1");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

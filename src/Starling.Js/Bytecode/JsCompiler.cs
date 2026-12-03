@@ -1531,7 +1531,7 @@ public sealed partial class JsCompiler
 
         if (rhs is ClassExpression { Name: null, IsParenthesized: false } anonClass)
         {
-            EmitClassValue(null, anonClass.BaseClass, anonClass.Body, inferredName: name);
+            EmitClassValue(null, anonClass.BaseClass, anonClass.Body, anonClass.Decorators, inferredName: name);
             return;
         }
 

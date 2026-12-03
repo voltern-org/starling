@@ -27,7 +27,7 @@ public sealed partial class JsCompiler
             // Function/block class declarations are lexical. Keep their binding
             // local so a nested IIFE class cannot resolve to a same-named outer
             // function declaration.
-            EmitClassValue(cd.Name, cd.BaseClass, cd.Body, bindNameToGlobal: false);
+            EmitClassValue(cd.Name, cd.BaseClass, cd.Body, cd.Decorators, bindNameToGlobal: false);
             _b.Emit(Opcode.Dup);
             EmitStoreLocalSlot(localSlot);
             _b.Emit(Opcode.Pop);
@@ -40,7 +40,7 @@ public sealed partial class JsCompiler
         // binding before static elements run so a `static { … C … }` block or
         // `static p = C.q` field sees the class; the InitGlobalLex below
         // re-initializes with the same value (idempotent).
-        EmitClassValue(cd.Name, cd.BaseClass, cd.Body, bindNameToGlobal: true);
+        EmitClassValue(cd.Name, cd.BaseClass, cd.Body, cd.Decorators, bindNameToGlobal: true);
         var classNameIdx = _b.AddConstant(cd.Name.Name);
         if (IsGlobalLexicalScope)
         {
@@ -74,7 +74,7 @@ public sealed partial class JsCompiler
 
     private void EmitClassExpression(ClassExpression ce)
     {
-        EmitClassValue(ce.Name, ce.BaseClass, ce.Body);
+        EmitClassValue(ce.Name, ce.BaseClass, ce.Body, ce.Decorators);
     }
 
     /// <summary>§13.3.7.1 — the two halves of a <c>super[expr]</c> reference
@@ -91,8 +91,10 @@ public sealed partial class JsCompiler
     }
 
     private void EmitClassValue(Identifier? name, Expression? baseExpr, ClassBody body,
-        bool bindNameToGlobal = false, string? inferredName = null)
+        IReadOnlyList<Expression> decorators, bool bindNameToGlobal = false, string? inferredName = null)
     {
+        RejectDecorators(decorators, body);
+
         // §15.7.14 ClassDefinitionEvaluation steps 3-4 — a named class (declaration
         // or expression) gets its own immutable inner binding in a class scope.
         // It is uninitialized while the heritage is evaluated and is initialized
@@ -231,6 +233,33 @@ public sealed partial class JsCompiler
             {
                 PopScope();
             }
+        }
+    }
+
+    /// <summary>Decorators parse but are not applied yet, so a decorated class
+    /// or class element is a SyntaxError instead of running undecorated.</summary>
+    private static void RejectDecorators(IReadOnlyList<Expression> decorators, ClassBody body)
+    {
+        var first = decorators.Count > 0 ? decorators[0] : null;
+        foreach (var m in body.Methods)
+        {
+            if (first is null && m.Decorators.Count > 0)
+            {
+                first = m.Decorators[0];
+            }
+        }
+
+        foreach (var f in body.Fields)
+        {
+            if (first is null && f.Decorators.Count > 0)
+            {
+                first = f.Decorators[0];
+            }
+        }
+
+        if (first is not null)
+        {
+            throw new Parse.JsParseException("decorators are not supported", first.Start);
         }
     }
 
@@ -534,8 +563,7 @@ public sealed partial class JsCompiler
         {
             sub._b.Emit(Opcode.LoadThis);
             // §15.7.10 step 3 — NamedEvaluation with the field's name.
-            sub.EmitNamedEvaluation(field.Initializer,
-                field.Key is PrivateNameExpression fieldPrivate ? fieldPrivate.Name : staticKey!);
+            sub.EmitNamedEvaluation(field.Initializer, field.FunctionName ?? "");
             if (mangled is not null)
             {
                 sub._b.EmitU16(Opcode.DefinePrivateField, sub._b.AddConstant(mangled));

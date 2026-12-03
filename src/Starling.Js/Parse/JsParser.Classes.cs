@@ -30,7 +30,7 @@ public ref partial struct JsParser
     private ClassDeclaration ParseClassDeclarationWithExtendsTracking()
     {
         var start = _current.Start;
-        SkipDecoratorList();
+        var decorators = ParseDecoratorList();
         Expect(JsTokenKind.Class, "expected 'class' after decorators");
         var nameTok = Expect(JsTokenKind.Identifier, "expected class name");
         var name = new Identifier(nameTok.Lexeme, nameTok.Start, nameTok.End);
@@ -39,7 +39,7 @@ public ref partial struct JsParser
         // the surrounding scope's strictness.
         CheckClassBindingName(name);
         var (baseClass, body, end) = ParseClassTail(start);
-        return new ClassDeclaration(name, baseClass, body, start, end);
+        return new ClassDeclaration(name, baseClass, body, start, end) { Decorators = decorators };
     }
 
     /// <summary>Parse a class expression. The keyword <c>class</c> is the
@@ -48,7 +48,7 @@ public ref partial struct JsParser
     private ClassExpression ParseClassExpression()
     {
         var start = _current.Start;
-        SkipDecoratorList();
+        var decorators = ParseDecoratorList();
         Expect(JsTokenKind.Class, "expected 'class' after decorators");
         Identifier? name = null;
         if (_current.Kind == JsTokenKind.Identifier)
@@ -58,7 +58,7 @@ public ref partial struct JsParser
             CheckClassBindingName(name);
         }
         var (baseClass, body, end) = ParseClassTail(start);
-        return new ClassExpression(name, baseClass, body, start, end);
+        return new ClassExpression(name, baseClass, body, start, end) { Decorators = decorators };
     }
 
     private (Expression? BaseClass, ClassBody Body, JsPosition End) ParseClassTail(JsPosition start)
@@ -247,8 +247,8 @@ public ref partial struct JsParser
     {
         newCtor = null;
         var memberStart = _current.Start;
-        var decorated = _current.Kind == JsTokenKind.At;
-        SkipDecoratorList();
+        var decorators = ParseDecoratorList();
+        var decorated = decorators.Count > 0;
         // Detect `static` prefix — contextual identifier. `static() {}` is a
         // method named "static"; `static {` is a static block; `static name`
         // is a static member.
@@ -328,7 +328,7 @@ public ref partial struct JsParser
                 && peek.Kind != JsTokenKind.Star)
             {
                 Advance(); // 'accessor'
-                ParseAutoAccessor(isStatic, memberStart, methods, fields, privateScope);
+                ParseAutoAccessor(isStatic, memberStart, decorators, methods, fields, privateScope);
                 return;
             }
         }
@@ -405,7 +405,11 @@ public ref partial struct JsParser
             }
             var fieldEnd = _current.End;
             ConsumeSemicolonOrAsi();
-            fields.Add(new PropertyField(key, isStatic, computed, init, memberStart, fieldEnd));
+            fields.Add(new PropertyField(key, isStatic, computed, init, memberStart, fieldEnd)
+            {
+                Decorators = decorators,
+                FunctionName = computed ? null : StaticElementName(key),
+            });
             return;
         }
 
@@ -510,7 +514,10 @@ public ref partial struct JsParser
         var method = new MethodDefinition(key, methodKind, isStatic, computed,
             parameters, body, memberStart, endPos,
             Generator: isGenerator, Async: isAsync, Strict: true,
-            SourceText: SourceSlice(sourceStart, endPos));
+            SourceText: SourceSlice(sourceStart, endPos))
+        {
+            Decorators = decorators,
+        };
         if (isCtor)
         {
             if (existingCtor is not null)
@@ -526,22 +533,64 @@ public ref partial struct JsParser
         }
     }
 
-    /// <summary>Decorators proposal — parse a <c>DecoratorList</c> and drop
-    /// it. The decorator expressions are neither evaluated nor applied.</summary>
-    private void SkipDecoratorList()
+    /// <summary>A module item that starts with <c>@</c>: a decorated class
+    /// declaration, or decorators before <c>export</c> or <c>export default</c>,
+    /// which must then be followed directly by <c>class</c> with no second
+    /// decorator list.</summary>
+    private Statement ParseDecoratedModuleItem()
     {
+        var start = _current.Start;
+        var decorators = ParseDecoratorList();
+        if (_current.Kind != JsTokenKind.Export)
+        {
+            return ParseClassDeclarationWithExtendsTracking() with { Decorators = decorators };
+        }
+
+        var exportStart = _current.Start;
+        Advance(); // export
+        if (Check(JsTokenKind.Default) && _current.ContainsEscape)
+        {
+            throw new JsParseException("the 'default' keyword may not contain an escape sequence", _current.Start);
+        }
+
+        var isDefault = Match(JsTokenKind.Default);
+        if (_current.Kind == JsTokenKind.At)
+        {
+            throw new JsParseException("decorators may not appear both before and after 'export'", _current.Start);
+        }
+
+        if (_current.Kind != JsTokenKind.Class)
+        {
+            throw new JsParseException("decorators before 'export' must be followed by a class", start);
+        }
+
+        if (isDefault)
+        {
+            var expression = ParseClassExpression() with { Decorators = decorators };
+            return new ExportDefaultDeclaration(expression, exportStart, expression.End);
+        }
+
+        var declaration = ParseClassDeclarationWithExtendsTracking() with { Decorators = decorators };
+        return new ExportLocalDeclaration(declaration, exportStart, declaration.End);
+    }
+
+    /// <summary>Decorators proposal — <c>DecoratorList</c>. Each decorator is
+    /// <c>@ IdentifierReference (. IdentifierName | . PrivateIdentifier)* Arguments?</c>
+    /// or <c>@( Expression )</c>.</summary>
+    private List<Expression> ParseDecoratorList()
+    {
+        var decorators = new List<Expression>();
         while (_current.Kind == JsTokenKind.At)
         {
             Advance(); // '@'
             if (Match(JsTokenKind.LParen))
             {
-                // DecoratorParenthesizedExpression : ( Expression[+In] )
-                ParseBracketedExpressionAllowingIn();
+                var inner = ParseBracketedExpressionAllowingIn();
                 Expect(JsTokenKind.RParen, "expected ')' after decorator expression");
+                decorators.Add(inner);
                 continue;
             }
 
-            // DecoratorMemberExpression : IdentifierReference, then `.name` or `.#name`.
             var head = _current;
             var isYield = head.Kind == JsTokenKind.Yield;
             if (head.Kind != JsTokenKind.Identifier && !isYield)
@@ -557,33 +606,52 @@ public ref partial struct JsParser
             }
 
             Advance();
+            Expression node = new Identifier(head.Lexeme, head.Start, head.End);
             while (Match(JsTokenKind.Dot))
             {
                 if (_current.Kind == JsTokenKind.PrivateIdentifier)
                 {
-                    Advance();
+                    var pt = Advance();
+                    node = new MemberExpression(node, new PrivateNameExpression(PrivateNameOf(pt), pt.Start, pt.End),
+                        Computed: false, Optional: false, node.Start, pt.End);
                     continue;
                 }
 
-                ExpectIdentifierName("expected property name after '.' in decorator");
+                var prop = ExpectIdentifierName("expected property name after '.' in decorator");
+                node = new MemberExpression(node, new Identifier(prop.Lexeme, prop.Start, prop.End),
+                    Computed: false, Optional: false, node.Start, prop.End);
             }
 
-            // DecoratorCallExpression : DecoratorMemberExpression Arguments
             if (Match(JsTokenKind.LParen))
             {
-                ParseArgumentList();
+                var args = ParseArgumentList();
+                var end = _current.End;
                 Expect(JsTokenKind.RParen, "expected ')' after decorator arguments");
+                node = new CallExpression(node, args, Optional: false, node.Start, end);
             }
+
+            decorators.Add(node);
         }
+
+        return decorators;
     }
 
-    private static int s_autoAccessorCounter;
+    /// <summary>The name NamedEvaluation gives an anonymous function stored
+    /// under the non-computed class element key <paramref name="key"/>.</summary>
+    private static string StaticElementName(Expression key) => key switch
+    {
+        Identifier id => id.Name,
+        StringLiteral sl => sl.Value,
+        NumericLiteral nl => Runtime.JsValue.ToStringValue(Runtime.JsValue.Number(nl.Value)),
+        PrivateNameExpression pne => pne.Name,
+        _ => throw new JsParseException($"unexpected class element key '{key.GetType().Name}'", key.Start),
+    };
 
     /// <summary>Decorators proposal — an auto-accessor <c>accessor K = init</c>
     /// desugars to a private storage field and a getter/setter pair under
     /// <c>K</c>. A computed <c>K</c> is evaluated once: the getter and setter
     /// share the same key node, which the compiler detects.</summary>
-    private void ParseAutoAccessor(bool isStatic, JsPosition memberStart,
+    private void ParseAutoAccessor(bool isStatic, JsPosition memberStart, List<Expression> decorators,
         List<MethodDefinition> methods, List<PropertyField> fields, HashSet<string> privateScope)
     {
         var (key, computed, isPrivate) = ParseClassElementKey(privateScope);
@@ -609,10 +677,15 @@ public ref partial struct JsParser
         var end = _current.End;
         ConsumeSemicolonOrAsi();
 
-        // A name no source text can spell, so it never collides with a user #name.
-        var storageName = "#<accessor " + Interlocked.Increment(ref s_autoAccessorCounter).ToString(System.Globalization.CultureInfo.InvariantCulture) + ">";
+        // A name no source text can spell, unique in this class body, so it
+        // never collides with a user #name.
+        var storageName = "#<accessor " + fields.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + ">";
         privateScope.Add(storageName);
-        fields.Add(new PropertyField(new PrivateNameExpression(storageName, memberStart, end), isStatic, Computed: false, init, memberStart, end));
+        fields.Add(new PropertyField(new PrivateNameExpression(storageName, memberStart, end), isStatic, Computed: false, init, memberStart, end)
+        {
+            Decorators = decorators,
+            FunctionName = computed ? null : StaticElementName(key),
+        });
 
         Expression Storage() => new MemberExpression(new ThisExpression(memberStart, end),
             new PrivateNameExpression(storageName, memberStart, end), Computed: false, Optional: false, memberStart, end);
@@ -620,8 +693,8 @@ public ref partial struct JsParser
         var value = new Identifier("value", memberStart, end);
         var setBody = new BlockStatement([new ExpressionStatement(
             new AssignmentExpression(JsTokenKind.Eq, Storage(), value, memberStart, end), memberStart, end)], memberStart, end);
-        methods.Add(new MethodDefinition(key, MethodKind.Get, isStatic, computed, [], getBody, memberStart, end, Strict: true));
-        methods.Add(new MethodDefinition(key, MethodKind.Set, isStatic, computed, [value], setBody, memberStart, end, Strict: true));
+        methods.Add(new MethodDefinition(key, MethodKind.Get, isStatic, computed, [], getBody, memberStart, end, Strict: true) { Decorators = [] });
+        methods.Add(new MethodDefinition(key, MethodKind.Set, isStatic, computed, [value], setBody, memberStart, end, Strict: true) { Decorators = [] });
     }
 
     /// <summary>§15.4.1 — validate accessor arity. A getter

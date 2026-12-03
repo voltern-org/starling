@@ -164,7 +164,11 @@ public sealed record ClassDeclaration(
     Expression? BaseClass,
     ClassBody Body,
     JsPosition Start, JsPosition End)
-    : Statement(Start, End);
+    : Statement(Start, End)
+{
+    /// <summary>The decorators before <c>class</c>, in source order.</summary>
+    public required IReadOnlyList<Expression> Decorators { get; init; }
+}
 
 // -----------------------------------------------------------------------
 // Program root

@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Spec;
 namespace Starling.Js.Tests.Parse;
@@ -470,5 +471,77 @@ public class JsParserEarlyErrorTests
         BadModule("function Foo() {} export { Foo as \"\\uD83D\" }");
         OkModule("export * as \"All\" from 'x';");
         OkModule("export { \"\\uD83D\\uDE00\" as x } from 'x';");
+    }
+
+    // ----- Decorators and auto-accessors (TC39 decorators proposal) ----------
+
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
+    [SpecFact]
+    public void Decorators_parse_before_classes_and_class_elements()
+    {
+        Ok("@a @b.c @d.e(1) @f.#g @(h()) class C {}");
+        Ok("var C = @a class {};");
+        Ok("class C { @a m() {} @a static f; @a accessor x; @a get g() {} @a static #p() {} @a.b() [k] = 1; }");
+        Ok("var yield; @yield class C {}");
+        Ok("function await() {} @(await) class C {}");
+    }
+
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
+    [SpecFact]
+    public void Decorators_reject_other_targets_and_expression_forms()
+    {
+        Bad("@a function f() {}");
+        Bad("@a let x = 1;");
+        Bad("class C { @a constructor() {} }");
+        Bad("class C { @a static {} }");
+        Bad("if (x) @a class C {}");
+        Bad("@a[b] class C {}");
+        Bad("@a?.b class C {}");
+        Bad("@1 class C {}");
+        Bad("@a.b.(c) class C {}");
+        Bad("'use strict'; @yield class C {}");
+        Bad("@a export class C {}");
+    }
+
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
+    [SpecFact]
+    public void Decorators_go_before_or_after_export_but_not_both()
+    {
+        OkModule("export @a class C {}");
+        OkModule("@a export class C {}");
+        OkModule("export default @a class {}");
+        OkModule("@a export default class {}");
+        OkModule("export default @a class C {} export const x = 1;");
+        BadModule("@a export @b class C {}");
+        BadModule("@a export default @b class {}");
+        BadModule("@a export const x = 1;");
+        BadModule("@a export function f() {}");
+        BadModule("@a export default function () {}");
+    }
+
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
+    [SpecFact]
+    public void Decorated_classes_are_rejected_until_decorators_are_applied()
+    {
+        foreach (var src in new[] { "@logged class C {}", "var C = class { @(f()) m() {} };", "@a.#undeclared class C {}", "class C { @a accessor x; }" })
+        {
+            Action act = () => JsCompiler.Compile(new JsParser(src).ParseProgram());
+            act.Should().Throw<JsParseException>(src).WithMessage("*decorators are not supported*");
+        }
+    }
+
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Class auto-accessors")]
+    [SpecFact]
+    public void Accessor_is_a_keyword_only_before_a_name_on_the_same_line()
+    {
+        Ok("class C { accessor x; accessor #p = 1; accessor [k]; accessor 'a'; accessor 1; static accessor s; }");
+        Ok("class C { accessor; accessor = 1; accessor() {} static accessor; }");
+        Ok("class C { accessor\n x; }");
+        Bad("class C { accessor *x() {} }");
+        Bad("class C { accessor x() {} }");
+        Bad("class C { accessor #x; get #x() {} }");
+        Bad("class C { accessor #x; #x; }");
+        Bad("class C { accessor constructor; }");
+        Bad("class C { static accessor prototype; }");
     }
 }

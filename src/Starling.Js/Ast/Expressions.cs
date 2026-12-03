@@ -274,7 +274,11 @@ public sealed record MethodDefinition(
     // always true for class methods/constructors.
     bool Strict = false,
     string? SourceText = null)
-    : AstNode(Start, End);
+    : AstNode(Start, End)
+{
+    /// <summary>The element's decorators, in source order.</summary>
+    public required IReadOnlyList<Expression> Decorators { get; init; }
+}
 
 public enum MethodKind
 {
@@ -300,7 +304,17 @@ public sealed record PropertyField(
     bool Computed,
     Expression? Initializer,
     JsPosition Start, JsPosition End)
-    : AstNode(Start, End);
+    : AstNode(Start, End)
+{
+    /// <summary>The element's decorators, in source order.</summary>
+    public required IReadOnlyList<Expression> Decorators { get; init; }
+
+    /// <summary>The name NamedEvaluation gives an anonymous function
+    /// initializer. Null when the element key is computed and the name is
+    /// known only at run time. For an <c>accessor</c> field this is the
+    /// element's name, not the hidden storage key.</summary>
+    public required string? FunctionName { get; init; }
+}
 
 /// <summary>
 /// A <c>#name</c> reference — either a private-field declaration key,
@@ -334,7 +348,11 @@ public sealed record ClassExpression(
     Expression? BaseClass,
     ClassBody Body,
     JsPosition Start, JsPosition End)
-    : Expression(Start, End);
+    : Expression(Start, End)
+{
+    /// <summary>The decorators before <c>class</c>, in source order.</summary>
+    public required IReadOnlyList<Expression> Decorators { get; init; }
+}
 
 /// <summary>
 /// <c>super.prop</c> / <c>super[expr]</c> property access. The compiler

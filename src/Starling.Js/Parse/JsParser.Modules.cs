@@ -36,6 +36,11 @@ public ref partial struct JsParser
             return ParseImportDeclaration();
         }
 
+        if (_current.Kind == JsTokenKind.At && _module)
+        {
+            return ParseDecoratedModuleItem();
+        }
+
         if (_current.Kind == JsTokenKind.Export)
         {
             // §16.1 — ExportDeclaration likewise only matches the Module goal.
@@ -271,7 +276,7 @@ public ref partial struct JsParser
             JsTokenKind.Var => ParseVar("var"),
             JsTokenKind.Const => ParseVar("const"),
             JsTokenKind.Function => ParseFunctionDeclaration(),
-            JsTokenKind.Class => ParseClassDeclarationWithExtendsTracking(),
+            JsTokenKind.Class or JsTokenKind.At => ParseClassDeclarationWithExtendsTracking(),
             _ when _current.Kind == JsTokenKind.Identifier && _current.TextEquals("let") && IsLetDeclarationStart()
                 => ParseVar("let"),
             _ when _current.Kind == JsTokenKind.Identifier && _current.TextEquals("async") && !_current.ContainsEscape
@@ -296,7 +301,7 @@ public ref partial struct JsParser
         {
             declaration = ParseFunctionExpression();
         }
-        else if (Check(JsTokenKind.Class))
+        else if (Check(JsTokenKind.Class) || Check(JsTokenKind.At))
         {
             declaration = ParseClassExpression();
         }
