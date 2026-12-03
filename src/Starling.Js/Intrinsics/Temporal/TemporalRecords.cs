@@ -112,8 +112,7 @@ internal abstract record TimePrecision
 
     public static TimePrecision Minute { get; } = new MinutePrecision();
 
-    public static TimePrecision Digits(int count)
-        => count is >= 0 and <= 9 ? new DigitsPrecision(count) : throw new ArgumentOutOfRangeException(nameof(count));
+    public static TimePrecision Digits(int count) => new DigitsPrecision(count);
 
     public sealed record AutoPrecision : TimePrecision;
 
@@ -121,7 +120,12 @@ internal abstract record TimePrecision
 
     public sealed record DigitsPrecision : TimePrecision
     {
-        internal DigitsPrecision(int count) => Count = count;
+        public DigitsPrecision(int count)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 9);
+            Count = count;
+        }
 
         public int Count { get; }
     }

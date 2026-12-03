@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
 using System.Numerics;
 
 namespace Starling.Js.Intrinsics.Temporal;
@@ -24,7 +25,6 @@ internal static class TemporalMath
     public static readonly BigInteger MaxTimeDuration = (BigInteger.One << 53) * NsPerSecond;
 
     private static readonly BigInteger s_nsPerDay = NsPerDay;
-    private static readonly BigInteger s_twoPow32 = BigInteger.One << 32;
 
     // ----- calendar facts -----
 
@@ -166,6 +166,7 @@ internal static class TemporalMath
             return false;
         }
 
+        RequireOverflow(overflow);
         if (overflow == Overflow.Reject)
         {
             if (!IsValidIsoDate(year, month, day))
@@ -187,6 +188,7 @@ internal static class TemporalMath
     public static bool TryRegulateTime(double hour, double minute, double second, double millisecond, double microsecond,
         double nanosecond, Overflow overflow, out IsoTime result)
     {
+        RequireOverflow(overflow);
         if (overflow == Overflow.Reject)
         {
             if (!IsValidTime(hour, minute, second, millisecond, microsecond, nanosecond))
@@ -410,7 +412,8 @@ internal static class TemporalMath
         RoundingMode.HalfFloor => isNegative ? UnsignedRounding.HalfInfinity : UnsignedRounding.HalfZero,
         RoundingMode.HalfExpand => UnsignedRounding.HalfInfinity,
         RoundingMode.HalfTrunc => UnsignedRounding.HalfZero,
-        _ => UnsignedRounding.HalfEven,
+        RoundingMode.HalfEven => UnsignedRounding.HalfEven,
+        _ => throw new UnreachableException(),
     };
 
     /// <summary>Spec RoundTimeDurationToIncrement.</summary>
@@ -633,6 +636,14 @@ internal static class TemporalMath
             Nanoseconds = ToDouble(ns * sign),
         };
         return IsValidDuration(result);
+    }
+
+    private static void RequireOverflow(Overflow overflow)
+    {
+        if (overflow is not (Overflow.Constrain or Overflow.Reject))
+        {
+            throw new UnreachableException();
+        }
     }
 
     // ----- integer helpers -----

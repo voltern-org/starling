@@ -2,6 +2,7 @@
 using System.Numerics;
 using AwesomeAssertions;
 using Starling.Js.Intrinsics.Temporal;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Intrinsics;
 
@@ -30,6 +31,7 @@ public class TemporalMathTests
         };
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-isodatetoepochdays", "13.1 ISODateToEpochDays")]
     public void Epoch_days_round_trip_across_eras_and_match_DateOnly()
     {
         TemporalMath.IsoDateToEpochDays(1970, 1, 1).Should().Be(0);
@@ -51,6 +53,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-isoweekofyear", "12.3.18 ISOWeekOfYear")]
     public void Week_of_year_crosses_year_boundaries()
     {
         TemporalMath.IsoWeekOfYear(new IsoDate(2021, 1, 3)).Should().Be((53, 2020));
@@ -62,6 +65,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-isodatetimewithinlimits", "5.5.4 ISODateTimeWithinLimits")]
     public void Date_time_limits_are_one_day_outside_the_instant_limits()
     {
         var t0 = IsoTime.Midnight;
@@ -82,6 +86,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-regulateisodate", "3.5.7 RegulateISODate")]
     public void Regulate_constrains_or_rejects()
     {
         TemporalMath.TryRegulateIsoDate(2021, 2, 31, Overflow.Constrain, out var d).Should().BeTrue();
@@ -95,6 +100,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-balancetime", "4.5.10 BalanceTime")]
     public void Balance_time_carries_negative_values_into_the_previous_day()
     {
         TemporalMath.BalanceTime(0, 0, 0, 0, 0, -1).Should().Be((-1L, T(23, 59, 59, 999, 999, 999)));
@@ -104,6 +110,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-roundnumbertoincrement", "13.29 RoundNumberToIncrement")]
     public void Round_number_to_increment_applies_each_mode_to_both_signs()
     {
         // Rows: mode, then 2.5, -2.5, 3.5 and 2.4 rounded to an integer.
@@ -132,6 +139,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-roundtime", "4.5.16 RoundTime")]
     public void Round_time_carries_into_the_next_day()
     {
         TemporalMath.RoundTime(T(23, 59, 59, 500, 0, 0), 1, TemporalUnit.Second, RoundingMode.HalfExpand)
@@ -145,6 +153,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-totaltimeduration", "7.5.31 TotalTimeDuration")]
     public void Total_time_duration_is_the_correctly_rounded_quotient()
     {
         TemporalMath.TotalTimeDuration(1, TemporalUnit.Hour).Should().Be(1.0 / 3.6e12);
@@ -158,6 +167,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-isvalidduration", "7.5.16 IsValidDuration")]
     public void Duration_validity_uses_exact_seconds_and_one_sign()
     {
         var maxSeconds = D(0, 0, 0, 0, 0, 0, 9007199254740991, 0, 0, 0);
@@ -172,6 +182,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-temporaldurationfrominternal", "7.5.8 TemporalDurationFromInternal")]
     public void Duration_from_internal_balances_up_to_the_largest_unit_without_negative_zero()
     {
         var internalDuration = new InternalDuration(new DateDuration(0, 0, 0, 0), -((TemporalMath.NsPerDay * 2) + TemporalMath.NsPerHour + 5));
@@ -185,6 +196,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-validatetemporalroundingincrement", "13.14 ValidateTemporalRoundingIncrement")]
     public void Rounding_increment_validation_and_time_duration_limit()
     {
         TemporalMath.IsValidRoundingIncrement(12, 24, inclusive: false).Should().BeTrue();
@@ -197,6 +209,7 @@ public class TemporalMathTests
     }
 
     [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-formattimestring", "13.26 FormatTimeString")]
     public void Format_years_times_and_offsets()
     {
         TemporalFormat.PadIsoYear(976).Should().Be("0976");
@@ -212,5 +225,35 @@ public class TemporalMathTests
         TemporalFormat.FormatUtcOffsetRounded(-((4 * TemporalMath.NsPerHour) + (56 * TemporalMath.NsPerMinute) + (30 * TemporalMath.NsPerSecond))).Should().Be("-04:57");
         TemporalFormat.FormatCalendarAnnotation("iso8601", ShowCalendarName.Auto).Should().Be("");
         TemporalFormat.FormatCalendarAnnotation("iso8601", ShowCalendarName.Critical).Should().Be("[!u-ca=iso8601]");
+    }
+
+    [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-balanceisoyearmonth", "9.5.4 BalanceISOYearMonth")]
+    public void Balance_iso_year_month_wraps_months_into_neighbouring_years()
+    {
+        TemporalMath.BalanceIsoYearMonth(2020, 13).Should().Be((2021, 1));
+        TemporalMath.BalanceIsoYearMonth(2020, 0).Should().Be((2019, 12));
+        TemporalMath.BalanceIsoYearMonth(2020, -12).Should().Be((2018, 12));
+        TemporalMath.BalanceIsoYearMonth(-1, 25).Should().Be((1, 1));
+    }
+
+    [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-compareisodate", "3.5.13 CompareISODate")]
+    public void Compare_iso_date_orders_by_year_then_month_then_day()
+    {
+        TemporalMath.CompareIsoDate(new(2020, 12, 1), new(2021, 1, 31)).Should().Be(-1);
+        TemporalMath.CompareIsoDate(new(2021, 2, 1), new(2021, 1, 31)).Should().Be(1);
+        TemporalMath.CompareIsoDate(new(-5, 6, 15), new(-5, 6, 14)).Should().Be(1);
+        TemporalMath.CompareIsoDate(new(7, 7, 7), new(7, 7, 7)).Should().Be(0);
+    }
+
+    [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-formatfractionalseconds", "13.25 FormatFractionalSeconds")]
+    public void Format_time_auto_drops_a_zero_fraction_and_nine_digits_keep_nanoseconds()
+    {
+        TemporalFormat.FormatTimeString(T(1, 2, 3, 0, 0, 0), TimePrecision.Auto).Should().Be("01:02:03");
+        TemporalFormat.FormatTimeString(T(1, 2, 3, 0, 0, 0), TimePrecision.Digits(9)).Should().Be("01:02:03.000000000");
+        TemporalFormat.FormatTimeString(T(1, 2, 3, 0, 0, 7), TimePrecision.Digits(9)).Should().Be("01:02:03.000000007");
+        TemporalFormat.FormatTimeString(T(1, 2, 3, 0, 0, 7), TimePrecision.Auto).Should().Be("01:02:03.000000007");
     }
 }

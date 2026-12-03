@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Starling.Js.Intrinsics.Temporal;
@@ -29,7 +30,8 @@ internal static class TemporalFormat
         var fraction = precision switch
         {
             TimePrecision.DigitsPrecision digits => subSecondNs.ToString("D9", s_inv)[..digits.Count],
-            _ => subSecondNs == 0 ? "" : subSecondNs.ToString("D9", s_inv).TrimEnd('0'),
+            TimePrecision.AutoPrecision => subSecondNs == 0 ? "" : subSecondNs.ToString("D9", s_inv).TrimEnd('0'),
+            _ => throw new UnreachableException(),
         };
         return fraction.Length == 0 ? hm + ":" + ss : hm + ":" + ss + "." + fraction;
     }
@@ -49,7 +51,8 @@ internal static class TemporalFormat
         ShowCalendarName.Never => "",
         ShowCalendarName.Auto when calendar == TemporalCalendar.Iso8601 => "",
         ShowCalendarName.Critical => "[!u-ca=" + calendar + "]",
-        _ => "[u-ca=" + calendar + "]",
+        ShowCalendarName.Auto or ShowCalendarName.Always => "[u-ca=" + calendar + "]",
+        _ => throw new UnreachableException(),
     };
 
     /// <summary>Spec FormatUTCOffsetNanoseconds: <c>±HH:MM</c>, with seconds
