@@ -614,6 +614,50 @@ public class RegExpTests
             /,/[Symbol.split]("a,b").join("|");
             """).AsString.Should().Be("a|b");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexpbuiltinexec", "22.2.7.2 RegExpBuiltinExec")]
+    [SpecFact]
+    public void Exec_reads_flags_after_lastIndex_coercion_recompiles()
+        => Run("""
+            var r = [];
+            var re = new RegExp("a", "");
+            re.lastIndex = { valueOf() { re.compile("a", "g"); return 0; } };
+            re[Symbol.match]("a");
+            r.push(re.lastIndex);
+            re = new RegExp("a", "");
+            re.lastIndex = { valueOf() { re.compile("b"); return 0; } };
+            r.push(re[Symbol.replace]("b", "pass"));
+            r.join();
+            """).AsString.Should().Be("1,pass");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-@@replace", "22.2.6.11 RegExp.prototype [ @@replace ]")]
+    [SpecFact]
+    public void Replace_collects_matches_before_calling_the_replacer()
+        => Run("""
+            var rx = RegExp("a", "g");
+            rx[Symbol.replace]("abba", function () { rx.compile("b", "g"); return "?"; });
+            """).AsString.Should().Be("?bb?");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-@@search", "22.2.6.12 RegExp.prototype [ @@search ]")]
+    [SpecFact]
+    public void Search_restores_a_non_number_lastIndex_unchanged()
+        => Run("""
+            var re = /a/;
+            var bad = { valueOf() { throw new Error("coerced"); } };
+            re.lastIndex = bad;
+            re[Symbol.search]("a");
+            re.lastIndex === bad;
+            """).AsBool.Should().BeTrue();
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-@@replace", "22.2.6.11 RegExp.prototype [ @@replace ]")]
+    [SpecFact]
+    public void Replace_with_a_string_lastIndex_coerces_the_replacement_once()
+        => Run("""
+            let n = 0, r = /a/;
+            r.lastIndex = '0';
+            let result = r[Symbol.replace]('a', { toString() { return String(++n); } });
+            [result, n].join(':');
+            """).AsString.Should().Be("1:1");
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();

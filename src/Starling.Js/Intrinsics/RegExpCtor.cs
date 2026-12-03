@@ -398,12 +398,13 @@ public static class RegExpCtor
         var re = RequireRegExp(realm, thisV);
         var vm = realm.ActiveVm;
         var input = args.Length > 0 ? AbstractOperations.ToStringJs(vm, args[0]) : "undefined";
-        var advancing = (re.Flags & (RegexFlags.Global | RegexFlags.Sticky)) != 0;
 
         // §22.2.7.2 step 4: lastIndex = ToLength(?Get(R, "lastIndex")) — the
         // read (and any valueOf coercion) is observable even when the regexp
-        // is neither global nor sticky.
+        // is neither global nor sticky. The flags and matcher are read after
+        // it, because that coercion can recompile R.
         var lastIndex = ToLengthObservable(realm, AbstractOperations.Get(vm, re, "lastIndex"));
+        var advancing = (re.Flags & (RegexFlags.Global | RegexFlags.Sticky)) != 0;
         if (!advancing)
         {
             lastIndex = 0;
@@ -1053,8 +1054,11 @@ public static class RegExpCtor
         bool functional = AbstractOperations.IsCallable(replacement);
         string replStr = functional ? null! : AbstractOperations.ToStringJs(realm.ActiveVm, replacement);
         var flags = ReadFlags(realm, re);
+        // A non-global replace reads lastIndex through ToLength, which runs
+        // user code for a non-Number value; only the generic path does that.
         if ((re.Flags & RegexFlags.Sticky) == 0 && re.Compiled.NamedCaptures.Count == 0
-            && IsFastFlags(realm, re, flags))
+            && IsFastFlags(realm, re, flags)
+            && ((re.Flags & RegexFlags.Global) != 0 || re.Get("lastIndex").IsNumber))
         {
             return ReplaceFast(realm, re, s, replacement, functional, replStr);
         }
@@ -1211,18 +1215,24 @@ public static class RegExpCtor
             StringBuilder? sb = null;
             int nextSourcePosition = 0;
             int pos = 0;
+            // §22.2.6.11 collects every match before it calls a replacer, so a
+            // replacer that recompiles the RegExp cannot change later matches.
+            var collected = functional ? new List<int[]>() : null;
             while (MatchSpans(realm, re, s, pos, spans, out int matchStart, out int matchEnd))
             {
                 int matchLen = matchEnd - matchStart;
-                string replacementText = functional
-                    ? CallReplaceFn(vm, replacement, s, matchStart, matchEnd, spans, captureCount)
-                    : GetSubstitutionFast(replStr!, s, matchStart, matchEnd, spans, captureCount);
-
-                // Forward scan ⇒ matchStart >= nextSourcePosition always.
-                sb ??= new StringBuilder(s.Length + 16);
-                sb.Append(s, nextSourcePosition, matchStart - nextSourcePosition);
-                sb.Append(replacementText);
-                nextSourcePosition = matchStart + matchLen;
+                if (collected is not null)
+                {
+                    collected.Add(spans.AsSpan(0, 2 * (captureCount + 1)).ToArray());
+                }
+                else
+                {
+                    // Forward scan ⇒ matchStart >= nextSourcePosition always.
+                    sb ??= new StringBuilder(s.Length + 16);
+                    sb.Append(s, nextSourcePosition, matchStart - nextSourcePosition);
+                    sb.Append(GetSubstitutionFast(replStr!, s, matchStart, matchEnd, spans, captureCount));
+                    nextSourcePosition = matchStart + matchLen;
+                }
 
                 if (!global)
                 {
@@ -1235,6 +1245,19 @@ public static class RegExpCtor
                     break;
                 }
             }
+
+            if (collected is not null)
+            {
+                foreach (var m in collected)
+                {
+                    var replacementText = CallReplaceFn(vm, replacement, s, m[0], m[1], m, captureCount);
+                    sb ??= new StringBuilder(s.Length + 16);
+                    sb.Append(s, nextSourcePosition, m[0] - nextSourcePosition);
+                    sb.Append(replacementText);
+                    nextSourcePosition = m[1];
+                }
+            }
+
             if (sb is null)
             {
                 return JsValue.String(s); // no match → original string, no allocation
@@ -1439,7 +1462,10 @@ public static class RegExpCtor
 
         var vm0 = realm.ActiveVm;
         var s = AbstractOperations.ToStringJs(vm0, args.Length > 0 ? args[0] : JsValue.Undefined);
-        if (thisV.AsObject is JsRegExp fastRe && IsBuiltinExecAndFlags(realm, fastRe))
+        // The fast path saves lastIndex as a number; any other value must be
+        // restored as the same value, which only the generic path does.
+        if (thisV.AsObject is JsRegExp fastRe && IsBuiltinExecAndFlags(realm, fastRe)
+            && fastRe.Get("lastIndex").IsNumber)
         {
             var savedLastIndex = fastRe.LastIndex;
             fastRe.LastIndex = 0;
