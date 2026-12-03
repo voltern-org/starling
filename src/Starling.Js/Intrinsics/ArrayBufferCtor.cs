@@ -31,14 +31,7 @@ public static class ArrayBufferCtor
             // §25.1.3.1 AllocateArrayBuffer: the prototype is read before the
             // data block is created, so an oversized length fails after it.
             var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
-            if (length > int.MaxValue || maxByteLength > int.MaxValue)
-            {
-                throw new JsThrow(realm.NewRangeError("Array buffer allocation failed"));
-            }
-
-            return JsValue.Object(maxByteLength >= 0
-                ? new JsArrayBuffer(instProto, (int)length, (int)maxByteLength)
-                : new JsArrayBuffer(instProto, (int)length));
+            return JsValue.Object(AllocateBuffer(realm, instProto, length, maxByteLength));
         }, isConstructor: true);
         ctor.SetPrototypeOf(realm.FunctionPrototype);
         DefineData(ctor, "prototype", JsValue.Object(proto), false, false, false);
@@ -78,6 +71,28 @@ public static class ArrayBufferCtor
         });
 
         realm.GlobalObject.DefineOwnProperty("ArrayBuffer", PropertyDescriptor.Data(JsValue.Object(ctor), true, false, true));
+    }
+
+    /// <summary>§25.1.3.1 AllocateArrayBuffer after the prototype is known.
+    /// <paramref name="maxByteLength"/> is -1 for a fixed-length buffer. A data
+    /// block that cannot be allocated is a RangeError (§6.2.9.1).</summary>
+    internal static JsArrayBuffer AllocateBuffer(JsRealm realm, JsObject proto, long byteLength, long maxByteLength)
+    {
+        if (byteLength > Array.MaxLength || maxByteLength > int.MaxValue)
+        {
+            throw new JsThrow(realm.NewRangeError("Array buffer allocation failed"));
+        }
+
+        try
+        {
+            return maxByteLength >= 0
+                ? new JsArrayBuffer(proto, (int)byteLength, (int)maxByteLength)
+                : new JsArrayBuffer(proto, (int)byteLength);
+        }
+        catch (OutOfMemoryException)
+        {
+            throw new JsThrow(realm.NewRangeError("Array buffer allocation failed"));
+        }
     }
 
     /// <summary>§25.1.6.2 get ArrayBuffer.prototype.byteLength.</summary>
@@ -135,7 +150,19 @@ public static class ArrayBufferCtor
             throw new JsThrow(realm.NewRangeError("ArrayBuffer.prototype.resize beyond maxByteLength"));
         }
 
-        buffer.Resize((int)newByteLength);
+        if (newByteLength > Array.MaxLength)
+        {
+            throw new JsThrow(realm.NewRangeError("Array buffer allocation failed"));
+        }
+
+        try
+        {
+            buffer.Resize((int)newByteLength);
+        }
+        catch (OutOfMemoryException)
+        {
+            throw new JsThrow(realm.NewRangeError("Array buffer allocation failed"));
+        }
         return JsValue.Undefined;
     }
 
@@ -178,15 +205,8 @@ public static class ArrayBufferCtor
             throw new JsThrow(realm.NewRangeError("ArrayBuffer.prototype.transfer beyond maxByteLength"));
         }
 
-        if (newByteLength > int.MaxValue)
-        {
-            throw new JsThrow(realm.NewRangeError("Array buffer allocation failed"));
-        }
-
-        var length = (int)newByteLength;
-        var result = preserveResizable
-            ? new JsArrayBuffer(realm.ArrayBufferPrototype, length, buffer.MaxByteLength)
-            : new JsArrayBuffer(realm.ArrayBufferPrototype, length);
+        var result = AllocateBuffer(realm, realm.ArrayBufferPrototype, newByteLength, preserveResizable ? buffer.MaxByteLength : -1);
+        var length = result.ByteLength;
         var src = buffer.GetSpan();
         var copy = Math.Min(src.Length, length);
         src[..copy].CopyTo(result.GetSpan(0, copy));

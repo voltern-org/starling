@@ -290,13 +290,8 @@ public static class TypedArrayCtors
 
     private static JsTypedArray Allocate(JsRealm realm, JsObject proto, JsTypedArrayKind kind, int length)
     {
-        var bpe = JsTypedArray.BytesPerElementOf(kind);
-        if (length > int.MaxValue / bpe)
-        {
-            throw new JsThrow(realm.NewRangeError("TypedArray length out of range"));
-        }
-
-        return new JsTypedArray(proto, kind, new JsArrayBuffer(realm.ArrayBufferPrototype, length * bpe), 0, length, lengthTracking: false, realm);
+        var buffer = ArrayBufferCtor.AllocateBuffer(realm, realm.ArrayBufferPrototype, (long)length * JsTypedArray.BytesPerElementOf(kind), -1);
+        return new JsTypedArray(proto, kind, buffer, 0, length, lengthTracking: false, realm);
     }
 
     /// <summary>§23.2.4.2 TypedArrayCreate + §23.2.4.3 ValidateTypedArray.</summary>
