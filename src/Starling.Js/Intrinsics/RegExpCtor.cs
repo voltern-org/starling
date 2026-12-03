@@ -270,6 +270,10 @@ public static class RegExpCtor
             f = flagsArg;
         }
 
+        // §22.2.4.1 step 7 RegExpAlloc reads new.target.prototype before
+        // RegExpInitialize coerces the pattern and flags.
+        var instProto = IntrinsicHelpers.NewTargetPrototype(vm, newTarget, realm.RegExpPrototype);
+
         // RegExpInitialize: ToString(pattern) before ToString(flags); both
         // observable coercions run before any SyntaxError.
         var source = p.IsUndefined ? string.Empty : AbstractOperations.ToStringJs(vm, p);
@@ -291,7 +295,6 @@ public static class RegExpCtor
         var legacyFeaturesEnabled = !isConstruct
             || (realm.RegExpConstructor is { } own && ReferenceEquals(newTarget.AsObject, own));
         var re = new JsRegExp(realm, compiled, legacyFeaturesEnabled);
-        var instProto = IntrinsicHelpers.NewTargetPrototype(vm, newTarget, realm.RegExpPrototype);
         if (!ReferenceEquals(instProto, realm.RegExpPrototype))
         {
             re.SetPrototypeOf(instProto);
@@ -534,10 +537,16 @@ public static class RegExpCtor
         return a.Equals(b);
     }
 
+    /// <summary>§22.2.6.16 RegExp.prototype.test: any object, through RegExpExec.</summary>
     internal static JsValue Test(JsRealm realm, JsValue thisV, JsValue[] args)
     {
-        var result = Exec(realm, thisV, args);
-        return JsValue.Boolean(!result.IsNull);
+        if (!thisV.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("RegExp.prototype.test called on non-object"));
+        }
+
+        var s = AbstractOperations.ToStringJs(realm.ActiveVm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        return JsValue.Boolean(!RegExpExec(realm, thisV.AsObject, s).IsNull);
     }
 
     // Public-internal helper so JsRegExpStringIterator can build per-match
@@ -706,7 +715,10 @@ public static class RegExpCtor
         // reads can run user code, so loop straight against the compiled
         // matcher. The instant anything is overridden we fall through to the
         // fully observable generic algorithm.
-        if (rx is JsRegExp fastRe && IsBuiltinExecAndFlags(realm, fastRe))
+        // §22.2.6.8: flags is read as a STRING off the receiver (this Get runs
+        // the flags accessor, which itself reads the individual flag props).
+        var flags = ReadFlags(realm, rx);
+        if (rx is JsRegExp fastRe && IsFastFlags(realm, fastRe, flags))
         {
             if ((fastRe.Flags & RegexFlags.Global) == 0)
             {
@@ -716,9 +728,6 @@ public static class RegExpCtor
             return GlobalMatchFastPath(realm, fastRe, s);
         }
 
-        // §22.2.6.8: flags is read as a STRING off the receiver (this Get runs
-        // the flags accessor, which itself reads the individual flag props).
-        var flags = AbstractOperations.ToStringJs(vm, AbstractOperations.Get(vm, rx, "flags"));
         if (!flags.Contains('g'))
         {
             return RegExpExec(realm, rx, s);
@@ -796,6 +805,18 @@ public static class RegExpCtor
     // global/unicode flag getters resolve to the realm's built-in getters —
     // i.e. nothing on re or its prototype chain shadows them. Any override
     // disqualifies the fast path so the generic RegExpExec delegation runs.
+    private static string ReadFlags(JsRealm realm, JsObject rx)
+    {
+        var vm = realm.ActiveVm;
+        return AbstractOperations.ToStringJs(vm, AbstractOperations.Get(vm, rx, "flags"));
+    }
+
+    // The fast paths use the internal flags, so the observable flags string
+    // the caller already read must agree with them.
+    private static bool IsFastFlags(JsRealm realm, JsRegExp re, string flags)
+        => IsBuiltinExecAndFlags(realm, re)
+            && string.Equals(flags, RegexFlagParser.ToFlagString(re.Flags), StringComparison.Ordinal);
+
     private static bool IsBuiltinExecAndFlags(JsRealm realm, JsRegExp re)
     {
         // Hot-path shortcut: a regexp that still carries the canonical
@@ -1017,7 +1038,9 @@ public static class RegExpCtor
             return ReplaceString(realm, re, s, replacement);
         }
 
-        return ReplaceGeneric(realm, thisV.AsObject, s, replacement);
+        bool functional = AbstractOperations.IsCallable(replacement);
+        string replStr = functional ? null! : AbstractOperations.ToStringJs(realm.ActiveVm, replacement);
+        return ReplaceGeneric(realm, thisV.AsObject, s, replacement, replStr, ReadFlags(realm, thisV.AsObject));
     }
 
     /// <summary>Direct entry for a genuine RegExp receiver — used by @@replace
@@ -1029,23 +1052,23 @@ public static class RegExpCtor
     {
         bool functional = AbstractOperations.IsCallable(replacement);
         string replStr = functional ? null! : AbstractOperations.ToStringJs(realm.ActiveVm, replacement);
+        var flags = ReadFlags(realm, re);
         if ((re.Flags & RegexFlags.Sticky) == 0 && re.Compiled.NamedCaptures.Count == 0
-            && IsBuiltinExecAndFlags(realm, re))
+            && IsFastFlags(realm, re, flags))
         {
             return ReplaceFast(realm, re, s, replacement, functional, replStr);
         }
-        return ReplaceGeneric(realm, re, s, replacement);
+        return ReplaceGeneric(realm, re, s, replacement, replStr, flags);
     }
 
     // §22.2.6.11 generic path — honors a user-overridden exec or a non-RegExp
     // receiver: gathers matches via RegExpExec, then applies GetSubstitution.
-    private static JsValue ReplaceGeneric(JsRealm realm, JsObject rx, string s, JsValue replacement)
+    // replStr is null for a callable replacement; the caller has already
+    // coerced it and read flags, in that order (§22.2.6.11 steps 6 and 7).
+    private static JsValue ReplaceGeneric(JsRealm realm, JsObject rx, string s, JsValue replacement, string? replStr, string flags)
     {
         var vm = realm.ActiveVm;
-        bool functional = AbstractOperations.IsCallable(replacement);
-        string replStr = functional ? null! : AbstractOperations.ToStringJs(vm, replacement);
-        // §22.2.6.11: g/u come from the flags STRING read off the receiver.
-        var flags = AbstractOperations.ToStringJs(vm, AbstractOperations.Get(vm, rx, "flags"));
+        bool functional = replStr is null;
         bool global = flags.Contains('g');
         bool flagsFullUnicode = flags.Contains('u') || flags.Contains('v');
         if (global)
@@ -1123,7 +1146,7 @@ public static class RegExpCtor
                     namedCaptures = JsValue.Object(AbstractOperations.ToObject(realm, namedCaptures));
                 }
 
-                replacementText = GetSubstitution(realm, replStr, matched, s, position, captures, namedCaptures);
+                replacementText = GetSubstitution(realm, replStr!, matched, s, position, captures, namedCaptures);
             }
 
             if (position >= nextSourcePosition)
@@ -1464,13 +1487,14 @@ public static class RegExpCtor
         // The fast path stands in for constructing %RegExp%. It also requires
         // a Number/undefined limit, whose ToUint32 runs no user code, and no
         // own @@match, which IsRegExp in the splitter construction reads.
+        var flags = ReadFlags(realm, thisV.AsObject);
         var limitArg = args.Length > 1 ? args[1] : JsValue.Undefined;
         if (thisV.AsObject is not JsRegExp re || !ReferenceEquals(species.AsObject, realm.RegExpConstructor)
-            || !IsBuiltinExecAndFlags(realm, re)
-            || re.GetOwnPropertyDescriptor(SymbolCtor.Match) is not null
+            || !IsFastFlags(realm, re, flags)
+            || !MatchKeyIsInert(re)
             || !(limitArg.IsUndefined || limitArg.IsNumber))
         {
-            return GenericSymbolSplit(realm, thisV.AsObject, s, species, limitArg);
+            return GenericSymbolSplit(realm, thisV.AsObject, s, species, flags, limitArg);
         }
 
         var limit = limitArg.IsUndefined ? uint.MaxValue : ToUint32Observable(realm, limitArg);
@@ -1590,12 +1614,11 @@ public static class RegExpCtor
     /// driven entirely through RegExpExec and observable lastIndex ops, for
     /// subclassed/patched receivers. The pristine-regexp fast path stays on
     /// the compiled matcher.</summary>
-    private static JsValue GenericSymbolSplit(JsRealm realm, JsObject rx, string s, JsValue species, JsValue limitArg)
+    private static JsValue GenericSymbolSplit(JsRealm realm, JsObject rx, string s, JsValue species, string flags, JsValue limitArg)
     {
         var vm = realm.ActiveVm;
-        // §22.2.6.14 order after S and the species constructor: flags string,
-        // splitter construction, then the limit's ToUint32, each observable.
-        var flags = AbstractOperations.ToStringJs(vm, AbstractOperations.Get(vm, rx, "flags"));
+        // §22.2.6.14 order after S, the species constructor and the flags
+        // string: splitter construction, then the limit's ToUint32.
         var newFlags = flags.Contains('y') ? flags : flags + "y";
         var unicode = flags.Contains('u') || flags.Contains('v');
 
@@ -1628,7 +1651,7 @@ public static class RegExpCtor
         int p = 0, q = 0;
         while (q < s.Length)
         {
-            AbstractOperations.Set(vm, splitter, "lastIndex", JsValue.Number(q));
+            SetLastIndexOrThrow(realm, splitter, q);
             var z = RegExpExec(realm, splitter, s);
             if (z.IsNull)
             {
@@ -1667,6 +1690,22 @@ public static class RegExpCtor
 
         arr.Push(JsValue.String(s[p..]));
         return JsValue.Object(arr);
+    }
+
+    // Constructing the splitter runs IsRegExp, which reads @@match. Only a
+    // truthy data property, or none, keeps that read free of user code and
+    // the receiver treated as a RegExp.
+    private static bool MatchKeyIsInert(JsRegExp re)
+    {
+        for (var o = (JsObject?)re; o is not null; o = o.GetPrototypeOf())
+        {
+            if (o.GetOwnPropertyDescriptor(SymbolCtor.Match) is { } d)
+            {
+                return !d.IsAccessor && JsValue.ToBoolean(d.Value);
+            }
+        }
+
+        return true;
     }
 
     private static JsRegExp RequireRegExp(JsRealm realm, JsValue v)

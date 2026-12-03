@@ -83,7 +83,27 @@ public sealed class JsRegExp : JsObject
                 sb.Append(c);
                 if (i + 1 < source.Length)
                 {
-                    sb.Append(source[++i]);
+                    // A line terminator after a backslash is written as its
+                    // escape letter, so the source stays on one line.
+                    var next = source[++i];
+                    switch (next)
+                    {
+                        case '\n':
+                            sb.Append('n');
+                            break;
+                        case '\r':
+                            sb.Append('r');
+                            break;
+                        case '\u2028':
+                            sb.Append("u2028");
+                            break;
+                        case '\u2029':
+                            sb.Append("u2029");
+                            break;
+                        default:
+                            sb.Append(next);
+                            break;
+                    }
                 }
 
                 continue;

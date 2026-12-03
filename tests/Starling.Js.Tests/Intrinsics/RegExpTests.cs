@@ -561,6 +561,40 @@ public class RegExpTests
     public void Call_with_a_constructor_receiver_returns_the_pattern()
         => Run("var r = /a/; RegExp.call(Array, r) === r;").AsBool.Should().BeTrue();
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype.test", "22.2.6.16 RegExp.prototype.test")]
+    [SpecFact]
+    public void Test_accepts_any_object_and_an_exec_result_that_is_a_function()
+        => Run("RegExp.prototype.test.call({ exec() { return function () {}; } }, '')").AsBool.Should().BeTrue();
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp-pattern-flags", "22.2.4.1 RegExp ( pattern, flags )")]
+    [SpecFact]
+    public void New_target_prototype_is_read_before_flags_are_coerced()
+        => Run("""
+            var log = [];
+            var nt = Object.defineProperty(function () {}.bind(null), "prototype",
+                { get() { log.push("proto"); return RegExp.prototype; } });
+            Reflect.construct(RegExp, [/a/, { toString() { log.push("flags"); return "g"; } }], nt);
+            log.join();
+            """).AsString.Should().Be("proto,flags");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-escaperegexppattern", "22.2.6.13.1 EscapeRegExpPattern")]
+    [SpecFact]
+    public void Source_escapes_a_line_terminator_after_a_backslash()
+        => Run("""[RegExp("\\\n").source, RegExp("\\\u2028").source, String(eval("/" + RegExp("\\\r").source + "/").test("\r"))].join();""")
+            .AsString.Should().Be("\\n,\\u2028,true");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-@@split", "22.2.6.14 RegExp.prototype [ @@split ]")]
+    [SpecFact]
+    public void Split_reads_the_flags_property()
+        => Run("""
+            var r = [];
+            Object.defineProperty(RegExp.prototype, "flags", { configurable: true, get() { return "i"; } });
+            r.push("1a2A3".split(/a/).join("|"));
+            delete RegExp.prototype.flags;
+            try { "aaa".split(/a/); r.push("no error"); } catch (e) { r.push(e.name); }
+            r.join();
+            """).AsString.Should().Be("1|2|3,SyntaxError");
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();
