@@ -52,6 +52,7 @@ public static class ArrayCtor
             JsValue.Boolean(args.Length > 0 && JsArray.IsArray(args[0], realm)));
         IntrinsicHelpers.DefineMethod(realm, ctor, "of", 0, (thisV, args) => Of(realm, thisV, args));
         IntrinsicHelpers.DefineMethod(realm, ctor, "from", 1, (thisV, args) => From(realm, thisV, args));
+        IntrinsicHelpers.DefineMethod(realm, ctor, "fromAsync", 1, (thisV, args) => FromAsync(realm, thisV, args));
 
         // Bulk-install constructor + every string-keyed prototype method by
         // adopting one precomputed shape. Order (and thus getOwnPropertyNames
@@ -1661,5 +1662,450 @@ public static class ArrayCtor
         }
 
         return JsValue.Object(result);
+    }
+
+    // ============================================================
+    //                       Statics: fromAsync
+    // ============================================================
+
+    /// <summary>Array.fromAsync. The algorithm is an async function: the steps
+    /// before the first Await run here, and the rest run as
+    /// <see cref="NativeAwait"/> continuations in a <see cref="FromAsyncRun"/>.</summary>
+    private static JsValue FromAsync(JsRealm realm, JsValue thisV, JsValue[] args)
+    {
+        var promise = new JsPromise(realm.PromisePrototype);
+        try
+        {
+            var vm = realm.ActiveVm;
+            var items = args.Length > 0 ? args[0] : JsValue.Undefined;
+            var mapFn = args.Length > 1 ? args[1] : JsValue.Undefined;
+            var thisArg = args.Length > 2 ? args[2] : JsValue.Undefined;
+            if (!mapFn.IsUndefined && !AbstractOperations.IsCallable(mapFn))
+            {
+                throw new JsThrow(realm.NewTypeError("Array.fromAsync: map fn must be callable"));
+            }
+
+            var usingAsync = AbstractOperations.GetMethod(vm, items, SymbolCtor.AsyncIterator);
+            var usingSync = usingAsync.IsUndefined
+                ? AbstractOperations.GetMethod(vm, items, SymbolCtor.Iterator)
+                : JsValue.Undefined;
+            if (!usingAsync.IsUndefined || !usingSync.IsUndefined)
+            {
+                var sync = usingAsync.IsUndefined;
+                var iterator = AbstractOperations.Call(vm, sync ? usingSync : usingAsync, items, []);
+                if (!iterator.IsObject)
+                {
+                    throw new JsThrow(realm.NewTypeError("Result of the iterator method is not an object"));
+                }
+
+                var next = AbstractOperations.Get(vm, iterator.AsObject, "next");
+                var target = AbstractOperations.IsConstructor(thisV)
+                    ? ConstructTarget(realm, thisV, [])
+                    : ArrayCreate(realm, 0);
+                new FromAsyncIteratorRun(realm, promise, mapFn, thisArg, target, iterator.AsObject, next, sync).Step();
+            }
+            else
+            {
+                var arrayLike = AbstractOperations.ToObject(realm, items);
+                var length = ToLength(realm, arrayLike);
+                var target = AbstractOperations.IsConstructor(thisV)
+                    ? ConstructTarget(realm, thisV, [JsValue.Number(length)])
+                    : ArrayCreate(realm, length);
+                new FromAsyncArrayLikeRun(realm, promise, mapFn, thisArg, target, arrayLike, length).Step();
+            }
+        }
+        catch (JsThrow ex)
+        {
+            PromiseCtor.Reject(realm, promise, ex.Value);
+        }
+
+        return JsValue.Object(promise);
+    }
+
+    /// <summary>The Array.fromAsync loop after its first Await: map, define
+    /// and settle. Subclasses read the elements and decide what an abrupt
+    /// completion after a read does.</summary>
+    private abstract class FromAsyncRun
+    {
+        private readonly JsPromise _promise;
+        private readonly JsValue _mapFn;
+        private readonly JsValue _thisArg;
+        private readonly JsObject _target;
+        private readonly Action<JsValue> _define;
+        private readonly Action<JsValue> _abort;
+        private long _index;
+
+        protected FromAsyncRun(JsRealm realm, JsPromise promise, JsValue mapFn, JsValue thisArg, JsObject target)
+        {
+            Realm = realm;
+            _promise = promise;
+            _mapFn = mapFn;
+            _thisArg = thisArg;
+            _target = target;
+            _define = Define;
+            _abort = Abort;
+            Fail = Reject;
+        }
+
+        protected JsRealm Realm { get; }
+
+        protected long Index => _index;
+
+        /// <summary>Rejects the result promise. Cached for use as a continuation.</summary>
+        protected Action<JsValue> Fail { get; }
+
+        /// <summary>Reads the next element and passes it to <see cref="Accept"/>,
+        /// or calls <see cref="Finish"/>.</summary>
+        internal abstract void Step();
+
+        /// <summary>Handles an abrupt map, Await of the mapped value or define.</summary>
+        protected abstract void Abort(JsValue error);
+
+        /// <summary>Applies the map function, awaits its result and defines the
+        /// element. Without a map function the value passes through with no Await.</summary>
+        protected void Accept(JsValue value)
+        {
+            if (_mapFn.IsUndefined)
+            {
+                Define(value);
+                return;
+            }
+
+            JsValue mapped;
+            try
+            {
+                mapped = AbstractOperations.Call(Realm.ActiveVm, _mapFn, _thisArg, [value, JsValue.Number(_index)]);
+            }
+            catch (JsThrow ex)
+            {
+                Abort(ex.Value);
+                return;
+            }
+
+            Await(mapped, _define, _abort);
+        }
+
+        protected void Finish()
+        {
+            try
+            {
+                SetLengthThrow(Realm, _target, _index);
+                PromiseCtor.Resolve(Realm, _promise, JsValue.Object(_target));
+            }
+            catch (JsThrow ex)
+            {
+                Reject(ex.Value);
+            }
+        }
+
+        /// <summary>An abrupt Await takes the same path as a rejection. Each
+        /// <paramref name="onRejected"/> here ends the run, so this does not recurse.</summary>
+        protected void Await(JsValue value, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
+        {
+            try
+            {
+                NativeAwait.Await(Realm, value, onFulfilled, onRejected);
+            }
+            catch (JsThrow ex)
+            {
+                onRejected(ex.Value);
+            }
+        }
+
+        private void Define(JsValue value)
+        {
+            try
+            {
+                CreateIndexPropertyThrow(Realm, _target, _index, value);
+            }
+            catch (JsThrow ex)
+            {
+                Abort(ex.Value);
+                return;
+            }
+
+            _index++;
+            Step();
+        }
+
+        private void Reject(JsValue error) => PromiseCtor.Reject(Realm, _promise, error);
+    }
+
+    /// <summary>Iterable input. A sync iterator is read through the steps of
+    /// %AsyncFromSyncIteratorPrototype% <c>next</c> and <c>return</c>, which
+    /// CreateAsyncFromSyncIterator would wrap it in.</summary>
+    private sealed class FromAsyncIteratorRun : FromAsyncRun
+    {
+        private readonly JsObject _iterator;
+        private readonly JsValue _next;
+        private readonly bool _sync;
+        private readonly Action<JsValue> _onNextResult;
+
+        internal FromAsyncIteratorRun(JsRealm realm, JsPromise promise, JsValue mapFn, JsValue thisArg, JsObject target,
+            JsObject iterator, JsValue next, bool sync)
+            : base(realm, promise, mapFn, thisArg, target)
+        {
+            _iterator = iterator;
+            _next = next;
+            _sync = sync;
+            _onNextResult = OnNextResult;
+        }
+
+        internal override void Step()
+        {
+            if (Index >= MaxSafeLength)
+            {
+                Abort(Realm.NewTypeError("Array.fromAsync: too many elements"));
+                return;
+            }
+
+            JsValue nextResult;
+            if (_sync)
+            {
+                nextResult = JsValue.Object(SyncNext());
+            }
+            else
+            {
+                try
+                {
+                    nextResult = AbstractOperations.Call(Realm.ActiveVm, _next, JsValue.Object(_iterator), []);
+                }
+                catch (JsThrow ex)
+                {
+                    Fail(ex.Value);
+                    return;
+                }
+            }
+
+            Await(nextResult, _onNextResult, Fail);
+        }
+
+        private void OnNextResult(JsValue result)
+        {
+            var vm = Realm.ActiveVm;
+            JsValue value;
+            try
+            {
+                if (!result.IsObject)
+                {
+                    throw new JsThrow(Realm.NewTypeError("Iterator result is not an object"));
+                }
+
+                if (AbstractOperations.IteratorComplete(vm, result))
+                {
+                    Finish();
+                    return;
+                }
+
+                value = AbstractOperations.IteratorValue(vm, result);
+            }
+            catch (JsThrow ex)
+            {
+                Fail(ex.Value);
+                return;
+            }
+
+            Accept(value);
+        }
+
+        /// <summary>AsyncIteratorClose with a throw completion, then rejects
+        /// with <paramref name="error"/>.</summary>
+        protected override void Abort(JsValue error)
+        {
+            JsValue result;
+            if (_sync)
+            {
+                result = JsValue.Object(SyncReturn());
+            }
+            else
+            {
+                try
+                {
+                    var ret = AbstractOperations.GetMethod(Realm.ActiveVm, JsValue.Object(_iterator), "return");
+                    if (ret.IsUndefined)
+                    {
+                        Fail(error);
+                        return;
+                    }
+
+                    result = AbstractOperations.Call(Realm.ActiveVm, ret, JsValue.Object(_iterator), []);
+                }
+                catch (JsThrow)
+                {
+                    Fail(error);
+                    return;
+                }
+            }
+
+            Await(result, _ => Fail(error), _ => Fail(error));
+        }
+
+        /// <summary>%AsyncFromSyncIteratorPrototype%.next: every abrupt step
+        /// becomes a rejected promise.</summary>
+        private JsPromise SyncNext()
+        {
+            JsValue result;
+            try
+            {
+                result = AbstractOperations.Call(Realm.ActiveVm, _next, JsValue.Object(_iterator), []);
+                if (!result.IsObject)
+                {
+                    throw new JsThrow(Realm.NewTypeError("Iterator result is not an object"));
+                }
+            }
+            catch (JsThrow ex)
+            {
+                return Rejected(ex.Value);
+            }
+
+            return SyncContinuation(result, closeOnRejection: true);
+        }
+
+        /// <summary>%AsyncFromSyncIteratorPrototype%.return with no argument.</summary>
+        private JsPromise SyncReturn()
+        {
+            JsValue result;
+            try
+            {
+                var ret = AbstractOperations.GetMethod(Realm.ActiveVm, JsValue.Object(_iterator), "return");
+                if (ret.IsUndefined)
+                {
+                    var promise = new JsPromise(Realm.PromisePrototype);
+                    PromiseCtor.Resolve(Realm, promise, IteratorIntrinsics.MakeResult(Realm, JsValue.Undefined, done: true));
+                    return promise;
+                }
+
+                result = AbstractOperations.Call(Realm.ActiveVm, ret, JsValue.Object(_iterator), []);
+                if (!result.IsObject)
+                {
+                    throw new JsThrow(Realm.NewTypeError("Iterator result is not an object"));
+                }
+            }
+            catch (JsThrow ex)
+            {
+                return Rejected(ex.Value);
+            }
+
+            return SyncContinuation(result, closeOnRejection: false);
+        }
+
+        /// <summary>AsyncFromSyncIteratorContinuation: a promise for the result
+        /// with its value awaited. With <paramref name="closeOnRejection"/>, a
+        /// rejected value closes the sync iterator.</summary>
+        private JsPromise SyncContinuation(JsValue result, bool closeOnRejection)
+        {
+            var vm = Realm.ActiveVm;
+            bool done;
+            JsPromise valueWrapper;
+            try
+            {
+                done = AbstractOperations.IteratorComplete(vm, result);
+                var value = AbstractOperations.IteratorValue(vm, result);
+                try
+                {
+                    valueWrapper = (JsPromise)PromiseCtor.PromiseResolve(Realm, JsValue.Object(Realm.PromiseConstructor!), value).AsObject;
+                }
+                catch (JsThrow)
+                {
+                    if (!done && closeOnRejection)
+                    {
+                        CloseSyncIterator();
+                    }
+
+                    throw;
+                }
+            }
+            catch (JsThrow ex)
+            {
+                return Rejected(ex.Value);
+            }
+
+            var wrapped = new JsPromise(Realm.PromisePrototype);
+            var closeOnReject = !done && closeOnRejection;
+            var onFulfilled = new JsNativeFunction(Realm, "", 1, (_, a) =>
+            {
+                PromiseCtor.Resolve(Realm, wrapped, IteratorIntrinsics.MakeResult(Realm, a.Length > 0 ? a[0] : JsValue.Undefined, done));
+                return JsValue.Undefined;
+            }, isConstructor: false);
+            var onRejected = new JsNativeFunction(Realm, "", 1, (_, a) =>
+            {
+                if (closeOnReject)
+                {
+                    CloseSyncIterator();
+                }
+
+                PromiseCtor.Reject(Realm, wrapped, a.Length > 0 ? a[0] : JsValue.Undefined);
+                return JsValue.Undefined;
+            }, isConstructor: false);
+            PromiseCtor.PerformPromiseThen(Realm, valueWrapper, JsValue.Object(onFulfilled), JsValue.Object(onRejected),
+                PromiseCtor.NewPromiseCapability(Realm));
+            return wrapped;
+        }
+
+        /// <summary>IteratorClose with a throw completion: errors from
+        /// <c>return</c> are dropped in favour of the original error.</summary>
+        private void CloseSyncIterator()
+        {
+            try
+            {
+                var ret = AbstractOperations.GetMethod(Realm.ActiveVm, JsValue.Object(_iterator), "return");
+                if (!ret.IsUndefined)
+                {
+                    AbstractOperations.Call(Realm.ActiveVm, ret, JsValue.Object(_iterator), []);
+                }
+            }
+            catch (JsThrow)
+            {
+            }
+        }
+
+        private JsPromise Rejected(JsValue error)
+        {
+            var promise = new JsPromise(Realm.PromisePrototype);
+            PromiseCtor.Reject(Realm, promise, error);
+            return promise;
+        }
+    }
+
+    /// <summary>Array-like input. An abrupt completion rejects; there is no
+    /// iterator to close.</summary>
+    private sealed class FromAsyncArrayLikeRun : FromAsyncRun
+    {
+        private readonly JsObject _arrayLike;
+        private readonly long _length;
+        private readonly Action<JsValue> _accept;
+
+        internal FromAsyncArrayLikeRun(JsRealm realm, JsPromise promise, JsValue mapFn, JsValue thisArg, JsObject target,
+            JsObject arrayLike, long length)
+            : base(realm, promise, mapFn, thisArg, target)
+        {
+            _arrayLike = arrayLike;
+            _length = length;
+            _accept = Accept;
+        }
+
+        internal override void Step()
+        {
+            if (Index >= _length)
+            {
+                Finish();
+                return;
+            }
+
+            JsValue element;
+            try
+            {
+                element = AbstractOperations.Get(Realm.ActiveVm, _arrayLike, IndexKey(Index));
+            }
+            catch (JsThrow ex)
+            {
+                Fail(ex.Value);
+                return;
+            }
+
+            Await(element, _accept, Fail);
+        }
+
+        protected override void Abort(JsValue error) => Fail(error);
     }
 }

@@ -669,7 +669,90 @@ public class ArrayTests
         ").AsString.Should().Be("true,0,0,0");
     }
 
+    // ------------------------------------------------------- Array.fromAsync
+
+    [Spec("ecma262", "https://tc39.es/proposal-array-from-async/#sec-array.fromAsync", "2.1.1.1 Array.fromAsync")]
+    [SpecFact]
+    public void FromAsync_reads_async_iterables_sync_iterables_and_array_likes()
+    {
+        EvalAsync(
+            "async function* ag() { yield 1; yield Promise.resolve(2); }" +
+            "Promise.all([Array.fromAsync(ag()), Array.fromAsync([Promise.resolve(3), 4]), Array.fromAsync({ length: 2, 0: Promise.resolve(5), 1: 6 })])" +
+            "  .then(r => { done = r.map(a => a.join('+')).join(); });")
+            .Should().Be("1+2,3+4,5+6");
+    }
+
+    [Spec("ecma262", "https://tc39.es/proposal-array-from-async/#sec-array.fromAsync", "2.1.1.1 Array.fromAsync")]
+    [SpecFact]
+    public void FromAsync_calls_mapfn_with_thisArg_and_index_and_awaits_its_result()
+    {
+        EvalAsync(
+            "Array.fromAsync([1, 2], function (v, i) { return Promise.resolve(this.k + v * 10 + i); }, { k: 100 })" +
+            "  .then(a => { done = a.join(); });")
+            .Should().Be("110,121");
+    }
+
+    [Spec("ecma262", "https://tc39.es/proposal-array-from-async/#sec-array.fromAsync", "2.1.1.1 Array.fromAsync")]
+    [SpecFact]
+    public void FromAsync_rejects_instead_of_throwing_for_a_non_callable_mapfn()
+    {
+        EvalAsync(
+            "var p; try { p = Array.fromAsync([], 5); } catch (e) { done = 'sync ' + e.name; }" +
+            "if (p) { p.then(() => { done = 'fulfilled'; }, e => { done = e.name; }); }")
+            .Should().Be("TypeError");
+    }
+
+    [Spec("ecma262", "https://tc39.es/proposal-array-from-async/#sec-array.fromAsync", "2.1.1.1 Array.fromAsync")]
+    [SpecFact]
+    public void FromAsync_constructs_this_after_getting_the_iterator_and_its_next_method()
+    {
+        EvalAsync(
+            "var log = []; function C() { log.push('construct'); }" +
+            "var items = { get [Symbol.iterator]() { log.push('get iterator'); return function () { log.push('call iterator');" +
+            "  return { get next() { log.push('get next'); return function () { return { done: true }; }; } }; }; } };" +
+            "Array.fromAsync.call(C, items).then(() => { done = log.join(); });")
+            .Should().Be("get iterator,call iterator,get next,construct");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-%asyncfromsynciteratorprototype%.return", "27.1.5.2.2 %AsyncFromSyncIteratorPrototype%.return")]
+    [SpecFact]
+    public void FromAsync_closes_a_sync_iterator_through_the_async_from_sync_return()
+    {
+        // AsyncIteratorClose awaits the wrapper's promise, which itself waits
+        // one job for the awaited value, so the rejection lands after t4.
+        EvalAsync(
+            "var log = [];" +
+            "var items = { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { log.push('return');" +
+            "  return { get done() { log.push('get done'); return false; }, get value() { log.push('get value'); return 'v'; } }; } }; } };" +
+            "Array.fromAsync(items, () => { throw 'boom'; }).then(() => {}, e => log.push('rejected ' + e));" +
+            "Promise.resolve().then(() => log.push('t1')).then(() => log.push('t2')).then(() => log.push('t3'))" +
+            "  .then(() => log.push('t4')).then(() => log.push('t5')).then(() => { done = log.join(); });")
+            .Should().Be("t1,return,get done,get value,t2,t3,t4,rejected boom,t5");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-%asyncfromsynciteratorprototype%.next", "27.1.5.2.1 %AsyncFromSyncIteratorPrototype%.next")]
+    [SpecFact]
+    public void FromAsync_awaits_the_rejected_promise_when_a_sync_next_is_abrupt()
+    {
+        EvalAsync(
+            "var log = [];" +
+            "Array.fromAsync({ [Symbol.iterator]() { return { next() { throw 'x'; } }; } }).then(() => {}, e => log.push('rejected ' + e));" +
+            "Array.fromAsync({ [Symbol.iterator]() { return { next() { return 5; } }; } }).then(() => {}, e => log.push('rejected ' + e.name));" +
+            "Promise.resolve().then(() => log.push('t1')).then(() => log.push('t2')).then(() => { done = log.join(); });")
+            .Should().Be("t1,rejected x,rejected TypeError,t2");
+    }
+
     // ------------------------------------------------------------- Helpers
+
+    /// <summary>Runs <paramref name="src"/>, drains the job queue and returns the global <c>done</c>.</summary>
+    private static string EvalAsync(string src)
+    {
+        var rt = new JsRuntime();
+        var program = new JsParser("var done;" + src).ParseProgram();
+        new JsVm(rt).Run(JsCompiler.CompileForEval(program));
+        rt.DrainMicrotasks();
+        return rt.GetGlobal("done").AsString;
+    }
 
     private static JsValue Eval(string src)
     {
