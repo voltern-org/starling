@@ -316,7 +316,7 @@ internal abstract partial class CalendarSystem
         if (largestUnit == TemporalUnit.Year)
         {
             years = target.Year - parts.Year;
-            if (years != 0 && CompareSurpasses(sign, parts.Year + years, code, null, parts.Day, target))
+            if (years != 0 && YearsSurpass(sign, parts.Year + years, code, parts.Day, target))
             {
                 years -= sign;
             }
@@ -347,6 +347,19 @@ internal abstract partial class CalendarSystem
         // Exact for calendars with a constant number of months; a start for others.
         var perYear = MonthsInYear((int)y0);
         return ((y1 - y0) * perYear) + (m1 - m0);
+    }
+
+    // The month code is compared as given, then constrained to the year: a leap
+    // month that the year lacks becomes its following month at the start day.
+    private bool YearsSurpass(int sign, long year, MonthCode code, int day, CalendarYmd target)
+    {
+        if (CompareSurpasses(sign, year, code, null, day, target))
+        {
+            return true;
+        }
+
+        TryMonthFromCode((int)year, code, out var month);
+        return MonthsSurpass(sign, year, month, 0, day, target);
     }
 
     private bool MonthsSurpass(int sign, long y0, int m0, long months, int day, CalendarYmd target)

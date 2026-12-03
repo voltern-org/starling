@@ -111,4 +111,19 @@ public class TemporalLunisolarCalendarTests
         var c = cal.IsoToDate(r);
         (c.MonthCode, c.Day).Should().Be((monthCode, day));
     }
+
+    // Hebrew 5784 is a leap year; ordinal 6 is Adar I (M05L), and 5785 ordinal 6 is Adar (M06).
+    [TestMethod]
+    [Spec("intl-era-monthcode", "https://tc39.es/proposal-intl-era-monthcode/#sec-temporal-nonisodatesurpasses", "NonISODateSurpasses")]
+    [DataRow(29, "Year", 1, 0, 0)]
+    [DataRow(29, "Month", 0, 13, 0)]
+    [DataRow(30, "Year", 0, 12, 29)]
+    [DataRow(30, "Month", 0, 12, 29)]
+    public void Hebrew_until_from_adar_i_constrains_before_comparing(int startDay, string unit, int years, int months, int days)
+    {
+        var cal = CalendarSystem.ForId("hebrew");
+        var one = cal.ToEpochDays(5784, 6, startDay);
+        var two = cal.ToEpochDays(5785, 6, 29);
+        cal.DateUntil(one, two, Enum.Parse<TemporalUnit>(unit)).Should().Be(new DateDuration(years, months, 0, days));
+    }
 }
