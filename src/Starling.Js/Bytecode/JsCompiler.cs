@@ -301,6 +301,8 @@ public sealed partial class JsCompiler
         if (parent is not null)
         {
             _callerScopeNames = parent._callerScopeNames;
+            _b.CallerOwnNames = parent._b.CallerOwnNames;
+            _b.CallerOuterWithCount = parent._b.CallerOuterWithCount;
         }
     }
 
@@ -684,7 +686,7 @@ public sealed partial class JsCompiler
     /// at runtime (the global-fallback opcodes consult it first).</para></summary>
     public static Chunk CompileForDirectEval(Program program, string? name,
         IReadOnlySet<string> callerScopeNames, IReadOnlySet<string> callerVarNames, int callerFunctionDepth,
-        bool injectVars = false, IReadOnlyDictionary<string, string>? privateNameScope = null)
+        int callerWithCount, int callerOuterWithCount, bool injectVars = false, IReadOnlyDictionary<string, string>? privateNameScope = null)
     {
         var c = new JsCompiler
         {
@@ -697,6 +699,9 @@ public sealed partial class JsCompiler
         c._b.IsStrict = program.Strict;
         c._b.SourcePath = name;
         c._b.FunctionDepth = callerFunctionDepth;
+        c.ConfigureWithCapture(callerWithCount);
+        c._b.CallerOwnNames = callerVarNames;
+        c._b.CallerOuterWithCount = callerOuterWithCount;
         // §19.2.1.1 — a direct eval inherits the caller's PrivateEnvironment, so
         // eval'd code can resolve `this.#m` against the enclosing class's private
         // names. Seed the private-name scope from the caller's chunk.
@@ -5927,7 +5932,8 @@ public sealed partial class JsCompiler
         // hit (and jumps past the fallback); on a miss the fallback pushes
         // [undefined, fn], so CallMethod with an undefined receiver behaves like
         // a plain Call.
-        if (!call.Optional && call.Callee is Identifier calleeId && ShouldRouteWith(calleeId.Name))
+        if (!call.Optional && call.Callee is Identifier calleeId && ShouldRouteWith(calleeId.Name)
+            && !IsDirectEvalCallee(call.Callee, out _))
         {
             EmitWithGuarded(Opcode.WithLoadMethodOrMiss, calleeId.Name, () =>
             {
@@ -5951,19 +5957,9 @@ public sealed partial class JsCompiler
             return;
         }
 
-        // wp:M3-71 — §19.2.1.1 direct eval: the callee is a bare global-`eval`
-        // IdentifierReference that does NOT resolve to a local/upvalue (so it is
-        // the global slot) and is not subject to with-interception. Emit a
-        // distinct DirectEval that hands the VM the current frame's lexical
-        // context. The VM re-checks at runtime that the callee is still the realm
-        // intrinsic; a reassigned global binding, `(0, x)(...)`, `window.x(...)`,
-        // or a shadowed local binding never reaches here (or fails the runtime
-        // check) and stays an ordinary indirect call.
-        if (!call.Optional
-            && IsDirectEvalCallee(call.Callee, out var directEvalId)
-            && !TryResolveLocal(directEvalId, out _)
-            && !TryResolveUpvalue(directEvalId, out _)
-            && !ShouldRouteWith(directEvalId))
+        // §13.3.6.1 — the call is a direct eval candidate however `eval`
+        // resolves; the VM checks that the value is the intrinsic.
+        if (!call.Optional && IsDirectEvalCallee(call.Callee, out var directEvalId))
         {
             // wp:M3-72 — snapshot the calling function's variable environment so
             // the VM can build the caller scope the eval'd code reads/writes and
@@ -5977,7 +5973,20 @@ public sealed partial class JsCompiler
             // to closures it creates (which snapshot the store at creation).
             _b.HasDirectEval = true;
             var tail = _tailCalls is not null && _tailCalls.Contains(call);
-            EmitExpression(call.Callee);                  // [callee]
+            // §9.1.1.2 WithBaseObject — the receiver of a fallback call.
+            if (ShouldRouteWith(directEvalId))
+            {
+                EmitWithGuarded(Opcode.WithLoadMethodOrMiss, directEvalId, () =>
+                {
+                    _b.Emit(Opcode.LoadUndefined);
+                    EmitIdLoadStatic(directEvalId);
+                });                                       // [receiver, callee]
+            }
+            else
+            {
+                _b.Emit(Opcode.LoadUndefined);
+                EmitExpression(call.Callee);              // [receiver, callee]
+            }
             if (argsAsArray)
             {
                 EmitArgsAsArray(call.Arguments);          // [callee, args]
@@ -6030,8 +6039,8 @@ public sealed partial class JsCompiler
 
     /// <summary>wp:M3-71 — is <paramref name="callee"/> a bare <c>eval</c>
     /// IdentifierReference (the only syntactic shape that can be a direct
-    /// eval)? Returns the identifier name so the caller can verify it resolves
-    /// to the global slot (not a local/upvalue).</summary>
+    /// eval)? The binding it resolves to does not matter; the VM checks the
+    /// value.</summary>
     private static bool IsDirectEvalCallee(Expression callee, out string name)
     {
         if (callee is Identifier { Name: "eval" } id)

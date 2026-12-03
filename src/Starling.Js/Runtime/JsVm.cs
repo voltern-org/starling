@@ -400,8 +400,12 @@ public sealed partial class JsVm
 
             // §19.2.1.1 — thread the caller's PrivateEnvironment so eval'd code
             // resolves private names (`this.#m`) against the enclosing class.
+            // §9.1.1.2 — the eval code starts inside the caller's object
+            // environments. Those the caller function captured lie outside
+            // its own bindings; those its own `with` statements pushed shadow them.
             chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, callerVarNames,
-                callerFunctionDepth, injectVars, caller?.Body.PrivateNameScope);
+                callerFunctionDepth, callerScope.CallerWith?.Count ?? 0, caller?.CapturedWith?.Count ?? 0,
+                injectVars, caller?.Body.PrivateNameScope);
         }
         catch (Parse.JsParseException ex)
         {
@@ -627,7 +631,7 @@ public sealed partial class JsVm
     /// (array, slot) so writes are observed by the caller after eval returns;
     /// captured locals/upvalues share the same <see cref="Cell"/> instance.</summary>
     private static EvalScope BuildEvalScope(Bytecode.EvalScopeDescriptor descriptor,
-        JsValue[] locals, IReadOnlyList<JsValue> upvalues, EvalScope? enclosing)
+        JsValue[] locals, IReadOnlyList<JsValue> upvalues, EvalScope? enclosing, List<JsObject>? callerWith)
     {
         var entries = new List<EvalScope.Entry>(descriptor.Bindings.Count);
         foreach (var b in descriptor.Bindings)
@@ -695,7 +699,7 @@ public sealed partial class JsVm
             }
         }
 
-        return new EvalScope(entries, callerVarNames);
+        return new EvalScope(entries, callerVarNames, callerWith is { Count: > 0 } ? callerWith.ToArray() : null);
     }
 
     /// <summary>
@@ -804,7 +808,10 @@ public sealed partial class JsVm
             evalScope = restored.EvalScope;
             frameVarStore = restored.FrameVarStore;
         }
-        else
+        // Only the scope handed to a direct eval carries the caller's object
+        // environments; a closure's captured scope does not.
+        var evalCallerWith = restored is null ? evalScope?.CallerWith : null;
+        if (restored is null)
         {
             evalScope ??= currentFunction?.CapturedEvalScope;
         }
@@ -869,9 +876,11 @@ public sealed partial class JsVm
             // whose body was compiled inside a `with` seeds its frame's
             // with-stack from the records captured at closure-creation time.
             WithStack = restored?.WithStack
-                ?? (currentFunction?.CapturedWith is { Count: > 0 } cap
-                    ? new List<JsObject>(cap)
-                    : null),
+                ?? (evalCallerWith is { Count: > 0 } callerWith
+                    ? new List<JsObject>(callerWith)
+                    : currentFunction?.CapturedWith is { Count: > 0 } cap
+                        ? new List<JsObject>(cap)
+                        : null),
             // wp:M3-81 — §sec-performeval-rules-in-initializer initializer
             // depth. A direct eval whose ScriptBody ContainsArguments is an
             // early SyntaxError while this is > 0. Seeded for class field /
@@ -3132,12 +3141,12 @@ public sealed partial class JsVm
             case Opcode.TailDirectEvalApply:
                 {
                     // wp:M3-71/72 — §19.2.1.1 PerformEval (direct path). The
-                    // compiler emitted this for a bare-`eval` call resolving to
-                    // the global slot, with a u16 EvalScopeDescriptor index of the
-                    // calling function's variable environment followed by the u8
-                    // argc. Confirm the callee is STILL the realm intrinsic; if it
-                    // was reassigned (or is otherwise not the intrinsic), fall back
-                    // to an ordinary indirect call with this=undefined.
+                    // compiler emitted this for every call through the bare name
+                    // `eval`, with a u16 EvalScopeDescriptor index of the calling
+                    // function's variable environment followed by the u8 argc.
+                    // Below the callee is the receiver: the `with` object that
+                    // holds `eval`, or undefined. When the callee is not the realm
+                    // intrinsic, this is an ordinary call with that receiver.
                     var descIdx = ReadU16(code, ref ip);
                     JsValue[] callArgs;
                     if (op is Opcode.DirectEvalApply or Opcode.TailDirectEvalApply)
@@ -3156,6 +3165,7 @@ public sealed partial class JsVm
                     }
 
                     var callee = Pop(stack, ref sp);
+                    var receiver = Pop(stack, ref sp);
                     var intrinsic = _runtime.Realm.EvalFunction;
                     if (intrinsic is not null && callee.IsObject
                         && ReferenceEquals(callee.AsObject, intrinsic))
@@ -3164,7 +3174,7 @@ public sealed partial class JsVm
                         // frame storage so the eval'd code reads/writes the
                         // caller's actual bindings.
                         var descriptor = (Bytecode.EvalScopeDescriptor)constants[descIdx]!;
-                        var callerScope = BuildEvalScope(descriptor, locals, frame.Upvalues, frame.EvalScope);
+                        var callerScope = BuildEvalScope(descriptor, locals, frame.Upvalues, frame.EvalScope, frame.WithStack);
                         // The eval scope references this frame's locals ARRAY by
                         // (array, slot), and closures the eval code creates keep
                         // the scope. Keep this frame's locals out of the pool so
@@ -3189,19 +3199,19 @@ public sealed partial class JsVm
                     {
                         // The hot loop sees t_current change and loads the callee's frame.
                         ReleaseFrame(frame, stack, maxSp);
-                        _ = TryPushCall(callee, JsValue.Undefined, callArgs, frame, ip, sp, maxSp, out var tailFrame);
+                        _ = TryPushCall(callee, receiver, callArgs, frame, ip, sp, maxSp, out var tailFrame);
                         tailFrame.Caller = frame.Caller;
                         tailFrame.IsBarrier = frame.IsBarrier;
                         break;
                     }
 
                     // Keep the fallback call on the heap frame chain, as an ordinary call does.
-                    if (TryPushCall(callee, JsValue.Undefined, callArgs, frame, ip, sp, maxSp, out _))
+                    if (TryPushCall(callee, receiver, callArgs, frame, ip, sp, maxSp, out _))
                     {
                         break;
                     }
 
-                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Call(this, callee, JsValue.Undefined, callArgs));
+                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Call(this, callee, receiver, callArgs));
                     break;
                 }
             case Opcode.LoadRegExp:
@@ -3904,7 +3914,7 @@ public sealed partial class JsVm
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;
                     var miss = ReadI32(code, ref ip);
-                    var obj = FindWithBinding(frame.WithStack, name);
+                    var obj = FindWithBinding(frame, name);
                     if (obj is not null)
                     {
                         _lastLoadName = name;
@@ -3920,7 +3930,7 @@ public sealed partial class JsVm
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;
                     var miss = ReadI32(code, ref ip);
-                    var obj = FindWithBinding(frame.WithStack, name);
+                    var obj = FindWithBinding(frame, name);
                     if (obj is not null)
                     {
                         // §9.1.1.2 WithBaseObject: the call's `this` is the
@@ -3938,7 +3948,7 @@ public sealed partial class JsVm
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;
                     var miss = ReadI32(code, ref ip);
-                    var obj = FindWithBinding(frame.WithStack, name);
+                    var obj = FindWithBinding(frame, name);
                     if (obj is not null)
                     {
                         var value = Pop(stack, ref sp);
@@ -3961,7 +3971,7 @@ public sealed partial class JsVm
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;
                     var miss = ReadI32(code, ref ip);
-                    var obj = FindWithBinding(frame.WithStack, name);
+                    var obj = FindWithBinding(frame, name);
                     if (obj is not null)
                     {
                         var ok = obj.Delete(name);
@@ -3985,7 +3995,7 @@ public sealed partial class JsVm
                     var name = (string)constants[ReadU16(code, ref ip)]!;
                     var baseSlot = ReadU16(code, ref ip);
                     var miss = ReadI32(code, ref ip);
-                    var obj = FindWithBinding(frame.WithStack, name);
+                    var obj = FindWithBinding(frame, name);
                     if (obj is not null)
                     {
                         locals[baseSlot] = JsValue.Object(obj);
@@ -4059,7 +4069,7 @@ public sealed partial class JsVm
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;
                     var baseSlot = ReadU16(code, ref ip);
-                    var obj = FindWithBinding(frame.WithStack, name);
+                    var obj = FindWithBinding(frame, name);
                     locals[baseSlot] = obj is null ? JsValue.Undefined : JsValue.Object(obj);
                     break;
                 }
@@ -5340,14 +5350,20 @@ public sealed partial class JsVm
     /// <summary>Find the innermost with-object that provides a binding for
     /// <paramref name="name"/>, or null if none does (so the static fallback
     /// applies).</summary>
-    private JsObject? FindWithBinding(List<JsObject>? withStack, string name)
+    private JsObject? FindWithBinding(CallFrame frame, string name)
     {
+        var withStack = frame.WithStack;
         if (withStack is null)
         {
             return null;
         }
 
-        for (var i = withStack.Count - 1; i >= 0; i--)
+        // §9.1.2.1 — a binding of the eval caller function lies inside the
+        // object environments that function captured, so they cannot shadow it.
+        var floor = frame.Chunk.CallerOwnNames is { } own && own.Contains(name)
+            ? frame.Chunk.CallerOuterWithCount
+            : 0;
+        for (var i = withStack.Count - 1; i >= floor; i--)
         {
             if (WithHasBinding(withStack[i], name))
             {

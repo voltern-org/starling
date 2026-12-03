@@ -104,6 +104,14 @@ public sealed class Chunk
     /// in scope (the common case).</summary>
     public IReadOnlyDictionary<string, string>? PrivateNameScope { get; init; }
 
+    /// <summary>Direct-eval code only: the eval caller function's own binding
+    /// names. The first <see cref="CallerOuterWithCount"/> object environments
+    /// of the frame lie outside those bindings, so a lookup of one of these
+    /// names skips them.</summary>
+    public IReadOnlySet<string>? CallerOwnNames { get; init; }
+
+    public int CallerOuterWithCount { get; init; }
+
     public Chunk(byte[] code, IReadOnlyList<object?> constants, int localCount, string? name = null)
         : this(code, constants, localCount, name, capturedSlots: null)
     {
@@ -546,6 +554,12 @@ public sealed class ChunkBuilder
     /// recover the enclosing class's private names. Null when none are in scope.</summary>
     public IReadOnlyDictionary<string, string>? PrivateNameScope { get; set; }
 
+    /// <summary>See <see cref="Chunk.CallerOwnNames"/>.</summary>
+    public IReadOnlySet<string>? CallerOwnNames { get; set; }
+
+    /// <summary>See <see cref="Chunk.CallerOuterWithCount"/>.</summary>
+    public int CallerOuterWithCount { get; set; }
+
     /// <summary>wp:M3-63 — the source path/URL of the script or module being
     /// compiled. Set on the top-level compiler's builder from the compile
     /// entry-point's <c>name</c> (the script/module URL) and inherited by every
@@ -556,5 +570,17 @@ public sealed class ChunkBuilder
     public Chunk Build(string? name = null)
         => new(_code.ToArray(), _constants.ToArray(), LocalCount, name, _capturedSlots,
             _positions is null ? null : _positions.ToArray(), _cacheCount, _regexCacheCount)
-        { IsStrict = IsStrict, HasPrologue = HasPrologue, CapturesWith = CapturesWith, SourcePath = SourcePath, IsArrow = IsArrow, IsInitializer = IsInitializer, HasDirectEval = HasDirectEval, FunctionDepth = FunctionDepth, PrivateNameScope = PrivateNameScope };
+        {
+            IsStrict = IsStrict,
+            HasPrologue = HasPrologue,
+            CapturesWith = CapturesWith,
+            SourcePath = SourcePath,
+            IsArrow = IsArrow,
+            IsInitializer = IsInitializer,
+            HasDirectEval = HasDirectEval,
+            FunctionDepth = FunctionDepth,
+            PrivateNameScope = PrivateNameScope,
+            CallerOwnNames = CallerOwnNames,
+            CallerOuterWithCount = CallerOuterWithCount,
+        };
 }

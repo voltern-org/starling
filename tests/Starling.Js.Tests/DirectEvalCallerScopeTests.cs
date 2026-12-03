@@ -341,6 +341,40 @@ public class DirectEvalCallerScopeTests
             r.join();
             """).AsString.Should().Be("try,spread,plain");
 
+    // A call through the name `eval` is a direct eval whether the name is a
+    // parameter, a local or a with-object property, and eval code inside a
+    // `with` starts in that object environment.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-function-calls-runtime-semantics-evaluation", "13.3.6.1")]
+    [SpecFact]
+    public void Eval_through_a_local_or_a_with_binding_is_direct()
+        => Eval("""
+            var a = 9, t = 'global';
+            function viaArg(eval, s) { var a = 1; return eval(s); }
+            function viaVar(f, s) { var eval = f; var a = 1; return eval(s); }
+            function viaWith(obj, s) { var f; with (obj) { f = function () { var a = 1; return eval(s); }; } return f(); }
+            function inWith() { var t = 'local'; with ({}) return eval('t'); }
+            function withObject() { var o = { k: 1, x: 'o' }, x = 'l'; with (o) { eval('k = 5'); return eval('x') + o.k; } }
+            function closure() { var y = 2; with ({}) { return eval('(function(){ return y; })')(); } }
+            [viaArg(eval, 'a+1'), viaVar(eval, 'a+1'), viaWith(this, 'a+1'), viaWith({ eval: eval, a: -1000 }, 'a+1'),
+              inWith(), withObject(), closure()].join();
+            """).AsString.Should().Be("2,2,2,2,local,o5,2");
+
+    // A `with` entered by eval code shadows the caller's bindings for reads,
+    // writes and closures; only the object environments the caller function
+    // captured from outside it are skipped for its own bindings.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getidentifierreference", "9.1.2.1")]
+    [SpecFact]
+    public void With_entered_by_eval_code_shadows_caller_bindings()
+        => Eval("""
+            var a = 9;
+            function viaWith(obj, s) { var f; with (obj) { f = function () { var a = 1; return eval(s); }; } return f(); }
+            var o = { a: -1000, eval: eval };
+            [(function(){ var x = 1, p = { x: 2 }; eval('with (p) { x = 3 }'); return x + ':' + p.x; })(),
+              (function(){ var x = 1; return eval('with ({ x: 2 }) x'); })(),
+              (function(){ var x = 1; return eval('with ({ x: 2 }) (() => x)')(); })(),
+              viaWith(o, 'with ({ a: 5 }) a'), viaWith(o, 'with ({}) a'), viaWith(o, '(() => a)()')].join();
+            """).AsString.Should().Be("1:3,2,2,5,1,1");
+
     // §19.2.1.1 step 6 — new.target is valid in eval code only inside function
     // code, so an arrow outside any function cannot pass it to eval.
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]

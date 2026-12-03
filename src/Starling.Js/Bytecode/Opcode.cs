@@ -224,11 +224,12 @@ public enum Opcode : byte
     TailCallMethod,
 
     /// <summary>wp:M3-71 — §19.2.1.1 PerformEval (direct path). Emitted only
-    /// when the callee is a bare <c>eval</c> IdentifierReference that resolves
-    /// to NO local/upvalue (i.e. the realm <c>%eval%</c> intrinsic). Operands are
-    /// [u16 descriptorIdx][u8 argc]; the stack holds <c>[eval, arg0..argN]</c>.
-    /// The VM checks the callee is still the realm eval intrinsic at runtime (a
-    /// reassigned global <c>eval</c> falls back to an ordinary indirect call)
+    /// when the callee is a bare <c>eval</c> IdentifierReference, however it
+    /// resolves. Operands are [u16 descriptorIdx][u8 argc]; the stack holds
+    /// <c>[receiver, eval, arg0..argN]</c>, where the receiver is the
+    /// <c>with</c> object that holds <c>eval</c>, or undefined.
+    /// The VM checks the callee is the realm eval intrinsic at runtime (any
+    /// other value gets an ordinary call with the receiver as <c>this</c>)
     /// and, if so, parses + compiles the source inheriting the CURRENT frame's
     /// lexical context (strict / <c>[[HomeObject]]</c> for <c>super</c> /
     /// <c>new.target</c> / <c>this</c> / derived-ctor-ness), then runs it on the
@@ -238,12 +239,12 @@ public enum Opcode : byte
     /// live frame (locals / upvalues) to build the caller scope the eval'd code
     /// reads/writes, and runs the §19.2.1.3 EvalDeclarationInstantiation
     /// early-error checks. A non-string argument is returned unchanged.</summary>
-    DirectEval,     // [u16 descriptorIdx][u8 argc] eval-intrinsic + args on stack
+    DirectEval,     // [u16 descriptorIdx][u8 argc] receiver + callee + args on stack
     /// <summary>[u16 descriptorIdx][u8 argc] — <see cref="DirectEval"/> in tail
     /// position. When the callee is not the eval intrinsic, the fallback call
     /// replaces this frame as <see cref="TailCall"/> does.</summary>
     TailDirectEval,
-    DirectEvalApply, // [u16 descriptorIdx] eval-intrinsic + argument Array on stack
+    DirectEvalApply, // [u16 descriptorIdx] receiver + callee + argument Array on stack
     /// <summary>[u16 descriptorIdx] — <see cref="DirectEvalApply"/> in tail
     /// position. When the callee is not the eval intrinsic, the fallback call
     /// replaces this frame as <see cref="TailCall"/> does.</summary>
