@@ -317,8 +317,9 @@ public readonly struct JsValue : IEquatable<JsValue>
             d = -d;
         }
 
-        // Fast path for small integers that fit without exponent rewriting.
-        if (d == Math.Truncate(d) && d <= long.MaxValue)
+        // Integers up to 2^53 are exact, so all their digits are the shortest round-trip form.
+        // Larger ones take the "R" path, which prints 1000000000000000128 as 1000000000000000100.
+        if (d == Math.Truncate(d) && d <= 9007199254740992d)
         {
             return sign + ((long)d).ToString(CultureInfo.InvariantCulture);
         }

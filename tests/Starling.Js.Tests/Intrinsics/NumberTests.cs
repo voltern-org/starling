@@ -143,6 +143,19 @@ public class NumberTests
         badDigits.Should().Throw<JsThrow>();
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-numeric-types-number-tostring", "6.1.6.1.20 Number::toString")]
+    [SpecFact]
+    public void Integers_above_2_pow_53_print_the_shortest_round_trip_digits()
+    {
+        Eval("""
+            [2 ** 53, 2 ** 53 + 2, 1000000000000000128, 2 ** 63, -(2 ** 63), 123456789012345680000]
+                .map(n => String(n)).join('|') + '|' + (2 ** 63).toString() + '|' + `${2 ** 64}`
+            """).AsString.Should().Be(
+            "9007199254740992|9007199254740994|1000000000000000100|9223372036854776000|-9223372036854776000|"
+            + "123456789012345680000|9223372036854776000|18446744073709552000");
+        Eval("(1000000000000000128).toFixed(0);").AsString.Should().Be("1000000000000000128");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
