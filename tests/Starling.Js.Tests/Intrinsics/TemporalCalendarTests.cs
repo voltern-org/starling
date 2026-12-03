@@ -224,6 +224,11 @@ public class TemporalCalendarTests
         r.Should().Be(D(1972, 2, 28));
         iso.TryMonthDayToIsoReferenceDate(new TemporalFields { Year = 2021, Month = 2, Day = 29 }, Overflow.Reject, out _).Should().BeFalse();
 
+        // 2**53 - 1 is not a leap year, so its 29 February regulates like 2021's.
+        iso.TryMonthDayToIsoReferenceDate(new TemporalFields { Year = 9007199254740991, MonthCode = "M02", Day = 29 }, Overflow.Constrain, out r).Should().BeTrue();
+        r.Should().Be(D(1972, 2, 28));
+        iso.TryMonthDayToIsoReferenceDate(new TemporalFields { Year = 9007199254740991, MonthCode = "M02", Day = 29 }, Overflow.Reject, out _).Should().BeFalse();
+
         var coptic = TemporalCalendar.Get("coptic");
         coptic.TryMonthDayToIsoReferenceDate(new TemporalFields { MonthCode = "M13", Day = 6 }, Overflow.Reject, out r).Should().BeTrue();
         TemporalCalendar.ToEpochDays(r).Should().BeLessThanOrEqualTo(TemporalCalendar.ToEpochDays(D(1972, 12, 31)));

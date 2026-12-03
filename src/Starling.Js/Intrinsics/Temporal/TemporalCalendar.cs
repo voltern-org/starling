@@ -177,7 +177,9 @@ internal static class TemporalCalendar
     internal static long ToEpochDays(IsoDate date) => TemporalMath.IsoDateToEpochDays(date.Year, date.Month, date.Day);
 
     // Field values are integral doubles; values past ±2^53 are beyond every limit.
-    private static long? ToLong(double? value) => value is { } v ? (long)Math.Clamp(v, -9e15, 9e15) : null;
+    // Every integral double from 2**56 up is a leap year, and so is 1e18, so the
+    // clamp keeps the leap status that an ISO month-day reads from its year.
+    private static long? ToLong(double? value) => value is { } v ? (long)Math.Clamp(v, -1e18, 1e18) : null;
 
     internal static CalendarFields ToCalendarFields(TemporalFields fields)
     {
