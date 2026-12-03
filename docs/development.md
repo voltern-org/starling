@@ -82,7 +82,7 @@ STARLING_HTML_PARSER=anglesharp STARLING_PAINT_BACKEND=imagesharp \
   dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
 
-The Starling JS engine is the only JavaScript backend. GPU paint is frozen and is not a supported validation path.
+The Starling JS engine is the only JavaScript backend. [The JavaScript engine page](javascript.md) lists its features, its host responsibilities and the `STARLING_REGEX_ENGINE` switch. GPU paint is frozen and is not a supported validation path.
 
 ## Inspect runtime telemetry
 

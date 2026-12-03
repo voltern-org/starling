@@ -33,6 +33,7 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 
 - [Page sessions for embedding](docs/page-session.md)
 - [MCP server](docs/mcp.md)
+- [JavaScript engine](docs/javascript.md)
 - [Roadmap](docs/roadmap.md)
 - [Tests](tests/README.md)
 - [Benchmarks](bench/README.md)
