@@ -5,7 +5,9 @@ namespace Starling.Js.Intrinsics;
 /// <summary>ECMA-262 §20.4 Symbol Objects: Symbol factory, registry, prototype, and well-known symbols.</summary>
 public static class SymbolCtor
 {
+    public static readonly JsSymbol AsyncDispose = new("Symbol.asyncDispose");
     public static readonly JsSymbol AsyncIterator = new("Symbol.asyncIterator");
+    public static readonly JsSymbol Dispose = new("Symbol.dispose");
     public static readonly JsSymbol HasInstance = new("Symbol.hasInstance");
     public static readonly JsSymbol IsConcatSpreadable = new("Symbol.isConcatSpreadable");
     public static readonly JsSymbol Iterator = new("Symbol.iterator");
@@ -21,7 +23,9 @@ public static class SymbolCtor
 
     private static readonly (string Name, JsSymbol Symbol)[] WellKnown =
     [
+        ("asyncDispose", AsyncDispose),
         ("asyncIterator", AsyncIterator),
+        ("dispose", Dispose),
         ("hasInstance", HasInstance),
         ("isConcatSpreadable", IsConcatSpreadable),
         ("iterator", Iterator),
