@@ -1138,6 +1138,9 @@ public sealed partial class JsCompiler
             case DoWhileStatement dw:
                 CollectAnnexBFnNames(dw.Body, into, topLevel: false, lexPath, blocked);
                 return;
+            case WithStatement ws:
+                CollectAnnexBFnNames(ws.Body, into, topLevel: false, lexPath, blocked);
+                return;
             case ForStatement f:
                 {
                     var head = LoopHeadLexicals(f.Init as VariableDeclaration);

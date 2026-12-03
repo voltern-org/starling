@@ -131,6 +131,19 @@ public class JsFunctionHoistingTests
     public void Global_direct_eval_var_captured_by_a_function_is_a_global_property()
         => Eval("eval('var x = 1; function g() { return x; }'); typeof x").AsString.Should().Be("number");
 
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-web-compat-globaldeclarationinstantiation", "B.3.2.2 Changes to GlobalDeclarationInstantiation")]
+    public void Block_function_in_a_with_body_binds_the_var_not_the_with_object()
+    {
+        Eval("""
+            var o = { f: 'o' }, before;
+            with (o) { before = typeof Object.getOwnPropertyDescriptor(globalThis, 'f'); { function f() { return 'fn'; } } }
+            [before, o.f, f()].join()
+            """).AsString.Should().Be("object,o,fn");
+        Eval("(function () { var o = {}; with (o) { function g() {} } return typeof g + ':' + ('g' in o); })()")
+            .AsString.Should().Be("function:false");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
