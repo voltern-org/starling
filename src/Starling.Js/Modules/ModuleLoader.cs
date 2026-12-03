@@ -252,7 +252,13 @@ public sealed class ModuleLoader
 
         foreach (var dep in record.RequestedModules)
         {
-            LoadDependencies(LoadModule(dep, ModuleType.JavaScript, record.Url), visited);
+            var module = LoadModule(dep.Specifier, ModuleTypeFor(dep.Attributes), record.Url);
+
+            // A source phase import needs the module itself, not its graph.
+            if (dep.Phase != Ast.ImportPhase.Source)
+            {
+                LoadDependencies(module, visited);
+            }
         }
     }
 
@@ -309,7 +315,7 @@ public sealed class ModuleLoader
         var compiled = JsCompiler.CompileModule(new JsParser("").ParseModule(), url);
         var record = new ModuleRecord(url, compiled.Chunk, Array.Empty<ModuleImportEntry>(),
             new[] { new ModuleExportEntry("default", null, null, JsCompiler.DefaultBindingName) },
-            Array.Empty<string>());
+            Array.Empty<ModuleRequest>());
         record.LocalBindings[JsCompiler.DefaultBindingName] = new Cell(value);
         _bindingOrders[record] = new[] { new ModuleBindingSlot(JsCompiler.DefaultBindingName, false, null) };
         return record;
@@ -343,6 +349,13 @@ public sealed class ModuleLoader
         // Link dependencies first (depth-first) so their export cells exist.
         foreach (var dep in record.RequestedModules)
         {
+            if (dep.Phase == Ast.ImportPhase.Source)
+            {
+                // GetModuleSource of a source text or JSON module throws.
+                throw new JsThrow(_runtime.Realm.NewSyntaxError(
+                    $"Module '{dep.Specifier}' has no source phase representation"));
+            }
+
             Link(Resolve(dep, record.Url));
         }
 
@@ -411,13 +424,13 @@ public sealed class ModuleLoader
                 if (cell is null)
                 {
                     throw new JsThrow(_runtime.Realm.NewSyntaxError(
-                        $"The requested module '{e.ModuleRequest}' does not provide an export named '{e.ImportName}'"));
+                        $"The requested module '{e.ModuleRequest.Specifier}' does not provide an export named '{e.ImportName}'"));
                 }
 
                 if (ReferenceEquals(cell, AmbiguousExport))
                 {
                     throw new JsThrow(_runtime.Realm.NewSyntaxError(
-                        $"The export '{e.ImportName}' from '{e.ModuleRequest}' is ambiguous (multiple star re-exports provide it)"));
+                        $"The export '{e.ImportName}' from '{e.ModuleRequest.Specifier}' is ambiguous (multiple star re-exports provide it)"));
                 }
             }
         }
@@ -445,11 +458,11 @@ public sealed class ModuleLoader
         if (cell is not null && ReferenceEquals(cell, AmbiguousExport))
         {
             throw new JsThrow(_runtime.Realm.NewSyntaxError(
-                $"The export '{entry.ImportName}' from '{entry.ModuleRequest}' is ambiguous (multiple star re-exports provide it)"));
+                $"The export '{entry.ImportName}' from '{entry.ModuleRequest.Specifier}' is ambiguous (multiple star re-exports provide it)"));
         }
 
         return cell ?? throw new JsThrow(_runtime.Realm.NewSyntaxError(
-            $"The requested module '{entry.ModuleRequest}' does not provide an export named '{entry.ImportName}'"));
+            $"The requested module '{entry.ModuleRequest.Specifier}' does not provide an export named '{entry.ImportName}'"));
     }
 
     /// <summary>Resolve the cell backing exported <paramref name="exportName"/> in
@@ -1010,10 +1023,10 @@ public sealed class ModuleLoader
         }
     }
 
-    private ModuleRecord Resolve(string specifier, string referrer)
+    private ModuleRecord Resolve(ModuleRequest request, string referrer)
     {
-        var url = ResolveOrThrow(specifier, referrer);
-        return _registry.TryGetValue(new ModuleKey(url, ModuleType.JavaScript), out var rec)
+        var url = ResolveOrThrow(request.Specifier, referrer);
+        return _registry.TryGetValue(new ModuleKey(url, ModuleTypeFor(request.Attributes)), out var rec)
             ? rec
             : throw new JsThrow(_runtime.Realm.NewError(
                 _runtime.Realm.TypeErrorPrototype, $"Module not loaded: {url}"));
@@ -1066,7 +1079,7 @@ public sealed class ModuleLoader
             entries.Add((key.AsString, AbstractOperations.Get(vm, obj, key)));
         }
 
-        string? type = null;
+        var strings = new List<Ast.ImportAttribute>(entries.Count);
         foreach (var (key, value) in entries)
         {
             if (!value.IsString)
@@ -1074,12 +1087,11 @@ public sealed class ModuleLoader
                 throw new JsThrow(realm.NewTypeError($"Import attribute '{key}' must have a string value"));
             }
 
-            if (key == "type")
-            {
-                type = value.AsString;
-            }
+            strings.Add(new Ast.ImportAttribute(key, value.AsString));
         }
 
+        // A dynamic import rejects an unsupported key with TypeError; only a
+        // static import makes it a SyntaxError.
         foreach (var (key, _) in entries)
         {
             if (key != "type")
@@ -1088,11 +1100,30 @@ public sealed class ModuleLoader
             }
         }
 
+        return ModuleTypeFor(strings);
+    }
+
+    /// <summary>The module type that a <c>with</c> clause asks for. A key other
+    /// than <c>type</c> is a SyntaxError (the static import rule); a type other than <c>json</c> is a
+    /// TypeError, because this host supports no other.</summary>
+    private ModuleType ModuleTypeFor(IReadOnlyList<Ast.ImportAttribute> attributes)
+    {
+        string? type = null;
+        foreach (var attribute in attributes)
+        {
+            if (attribute.Key != "type")
+            {
+                throw new JsThrow(_runtime.Realm.NewSyntaxError($"Unsupported import attribute '{attribute.Key}'"));
+            }
+
+            type = attribute.Value;
+        }
+
         return type switch
         {
             null => ModuleType.JavaScript,
             "json" => ModuleType.Json,
-            _ => throw new JsThrow(realm.NewTypeError($"Unsupported module type '{type}'")),
+            _ => throw new JsThrow(_runtime.Realm.NewTypeError($"Unsupported module type '{type}'")),
         };
     }
 }

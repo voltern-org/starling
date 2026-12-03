@@ -1,3 +1,4 @@
+using Starling.Js.Ast;
 using Starling.Js.Bytecode;
 using Starling.Js.Runtime;
 
@@ -36,7 +37,7 @@ public sealed class ModuleRecord
 
     /// <summary>Distinct module specifiers this module depends on, in first-seen
     /// order. Used by the linker to drive depth-first instantiation.</summary>
-    public IReadOnlyList<string> RequestedModules { get; }
+    public IReadOnlyList<ModuleRequest> RequestedModules { get; }
 
     /// <summary>Live binding cells for this module's own top-level declarations,
     /// keyed by local binding name. Populated when the body runs (the compiled
@@ -119,7 +120,7 @@ public sealed class ModuleRecord
         Chunk body,
         IReadOnlyList<ModuleImportEntry> importEntries,
         IReadOnlyList<ModuleExportEntry> exportEntries,
-        IReadOnlyList<string> requestedModules)
+        IReadOnlyList<ModuleRequest> requestedModules)
     {
         Url = url;
         Body = body;
@@ -140,13 +141,25 @@ public enum ModuleStatus
     Evaluated,
 }
 
+/// <summary>ModuleRequest Record: a specifier with the attributes of its
+/// <c>with</c> clause and the phase it is imported in. The attributes are not
+/// validated here; the loader converts them to a module type.</summary>
+public sealed record ModuleRequest(string Specifier, IReadOnlyList<ImportAttribute> Attributes, ImportPhase Phase)
+{
+    public bool Equals(ModuleRequest? other) =>
+        other is not null && Specifier == other.Specifier && Phase == other.Phase
+        && Attributes.SequenceEqual(other.Attributes);
+
+    public override int GetHashCode() => HashCode.Combine(Specifier, Phase, Attributes.Count);
+}
+
 /// <summary>ES2024 §16.2.1.3 ImportEntry Record. A single local binding bound to
 /// a name imported from <see cref="ModuleRequest"/>.</summary>
 /// <param name="ModuleRequest">The (unresolved) specifier the import targets.</param>
 /// <param name="ImportName">The exported name to bind, or
 /// <see cref="ModuleImportEntry.NamespaceImport"/> for <c>import * as ns</c>.</param>
 /// <param name="LocalName">The local binding name introduced in this module.</param>
-public sealed record ModuleImportEntry(string ModuleRequest, string ImportName, string LocalName)
+public sealed record ModuleImportEntry(ModuleRequest ModuleRequest, string ImportName, string LocalName)
 {
     /// <summary>Sentinel <see cref="ImportName"/> for a namespace import
     /// (<c>import * as ns from "..."</c>).</summary>
@@ -168,7 +181,7 @@ public sealed record ModuleImportEntry(string ModuleRequest, string ImportName, 
 /// the export; null otherwise.</param>
 public sealed record ModuleExportEntry(
     string? ExportName,
-    string? ModuleRequest,
+    ModuleRequest? ModuleRequest,
     string? ImportName,
     string? LocalName)
 {

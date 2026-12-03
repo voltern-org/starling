@@ -132,7 +132,9 @@ public ref partial struct JsParser
         finally { _disallowInDepth = savedNoIn; }
     }
 
-    /// <summary>Parse ES2024 §16.2.2 ImportDeclaration.</summary>
+    /// <summary>Parse ES2024 §16.2.2 ImportDeclaration, with the source and
+    /// defer phases (<c>import source x from</c>, <c>import defer * as ns from</c>)
+    /// and a <c>with { … }</c> attributes clause.</summary>
     private ImportDeclaration ParseImportDeclaration()
     {
         var start = _current.Start;
@@ -141,50 +143,133 @@ public ref partial struct JsParser
         if (Check(JsTokenKind.StringLiteral))
         {
             var (source, sourceEnd) = ParseModuleSpecifierString();
+            var sideEffectAttributes = ParseWithClause();
             ConsumeSemicolonOrAsi();
             return new ImportDeclaration(
                 new ImportSpecifier[] { new ImportSideEffectSpecifier(start, sourceEnd) },
-                source, start, sourceEnd);
+                source, start, sourceEnd)
+            {
+                Attributes = sideEffectAttributes,
+                Phase = ImportPhase.Evaluation,
+            };
         }
 
         var specifiers = new List<ImportSpecifier>();
-        if (Check(JsTokenKind.Identifier))
+        var phase = ImportPhase.Evaluation;
+        Identifier? defaultLocal = null;
+        if (Check(JsTokenKind.Identifier) && !_current.ContainsEscape && _current.TextEquals("defer")
+            && _lex.Peek().Kind == JsTokenKind.Star)
         {
-            var local = ParseImportedBinding("expected default import binding name");
-            specifiers.Add(new ImportDefaultSpecifier(local, local.Start, local.End));
-            if (Match(JsTokenKind.Comma))
-            {
-                if (Check(JsTokenKind.Star))
-                {
-                    specifiers.Add(ParseImportNamespaceSpecifier());
-                }
-                else if (Check(JsTokenKind.LBrace))
-                {
-                    specifiers.AddRange(ParseNamedImportSpecifiers());
-                }
-                else
-                {
-                    throw new JsParseException("expected namespace or named import after ','", _current.Start);
-                }
-            }
-        }
-        else if (Check(JsTokenKind.Star))
-        {
+            // import defer * as ns from "m"
+            Advance(); // defer
+            phase = ImportPhase.Defer;
             specifiers.Add(ParseImportNamespaceSpecifier());
         }
-        else if (Check(JsTokenKind.LBrace))
+        else if (Check(JsTokenKind.Identifier) && !_current.ContainsEscape && _current.TextEquals("source")
+            && _lex.Peek().Kind == JsTokenKind.Identifier)
         {
-            specifiers.AddRange(ParseNamedImportSpecifiers());
+            // `import source x from "m"` is a source phase import, but
+            // `import source from "m"` imports the default export as `source`.
+            // Only `import source from from "m"` needs the token after `from`.
+            var sourceTok = Advance();
+            if (Check(JsTokenKind.Identifier) && _current.TextEquals("from") && !_current.ContainsEscape
+                && _lex.Peek().Kind != JsTokenKind.Identifier)
+            {
+                CheckModuleBindingName(sourceTok);
+                defaultLocal = new Identifier(sourceTok.Lexeme, sourceTok.Start, sourceTok.End);
+            }
+            else
+            {
+                phase = ImportPhase.Source;
+                var local = ParseImportedBinding("expected source import binding name");
+                specifiers.Add(new ImportDefaultSpecifier(local, local.Start, local.End));
+            }
         }
-        else
+
+        // The phase forms take exactly one binding, parsed above.
+        if (phase == ImportPhase.Evaluation)
         {
-            throw new JsParseException("expected import binding, namespace import, named import, or string literal", _current.Start);
+            if (defaultLocal is not null || Check(JsTokenKind.Identifier))
+            {
+                var local = defaultLocal ?? ParseImportedBinding("expected default import binding name");
+                specifiers.Add(new ImportDefaultSpecifier(local, local.Start, local.End));
+                if (Match(JsTokenKind.Comma))
+                {
+                    if (Check(JsTokenKind.Star))
+                    {
+                        specifiers.Add(ParseImportNamespaceSpecifier());
+                    }
+                    else if (Check(JsTokenKind.LBrace))
+                    {
+                        specifiers.AddRange(ParseNamedImportSpecifiers());
+                    }
+                    else
+                    {
+                        throw new JsParseException("expected namespace or named import after ','", _current.Start);
+                    }
+                }
+            }
+            else if (Check(JsTokenKind.Star))
+            {
+                specifiers.Add(ParseImportNamespaceSpecifier());
+            }
+            else if (Check(JsTokenKind.LBrace))
+            {
+                specifiers.AddRange(ParseNamedImportSpecifiers());
+            }
+            else
+            {
+                throw new JsParseException("expected import binding, namespace import, named import, or string literal", _current.Start);
+            }
         }
 
         ExpectContextualIdentifier("from", "expected 'from' in import declaration");
         var (module, end) = ParseModuleSpecifierString();
+        var attributes = ParseWithClause();
         ConsumeSemicolonOrAsi();
-        return new ImportDeclaration(specifiers, module, start, end);
+        return new ImportDeclaration(specifiers, module, start, end) { Attributes = attributes, Phase = phase };
+    }
+
+    /// <summary>Parse an optional <c>with { key: "value", … }</c> clause. Returns
+    /// an empty list when there is no clause. A repeated key is an early
+    /// SyntaxError.</summary>
+    private List<ImportAttribute> ParseWithClause()
+    {
+        if (!Check(JsTokenKind.With))
+        {
+            return [];
+        }
+
+        RejectEscapedKeyword(_current);
+        Advance();
+
+        Expect(JsTokenKind.LBrace, "expected '{' after 'with'");
+        var attributes = new List<ImportAttribute>();
+        while (!Check(JsTokenKind.RBrace))
+        {
+            var keyStart = _current.Start;
+            var key = Check(JsTokenKind.StringLiteral)
+                ? (string)Advance().Value!
+                : ExpectIdentifierName("expected import attribute key").Lexeme;
+            Expect(JsTokenKind.Colon, "expected ':' after import attribute key");
+            var value = (string)Expect(JsTokenKind.StringLiteral, "import attribute value must be a string").Value!;
+            foreach (var a in attributes)
+            {
+                if (a.Key == key)
+                {
+                    throw new JsParseException($"duplicate import attribute '{key}'", keyStart);
+                }
+            }
+
+            attributes.Add(new ImportAttribute(key, value));
+            if (!Match(JsTokenKind.Comma))
+            {
+                break;
+            }
+        }
+
+        Expect(JsTokenKind.RBrace, "expected '}' to close import attributes");
+        return attributes;
     }
 
     private ImportNamespaceSpecifier ParseImportNamespaceSpecifier()
@@ -339,8 +424,9 @@ public ref partial struct JsParser
         }
         ExpectContextualIdentifier("from", "expected 'from' after export *");
         var (source, end) = ParseModuleSpecifierString();
+        var attributes = ParseWithClause();
         ConsumeSemicolonOrAsi();
-        return new ExportAllDeclaration(source, exportedName, start, end);
+        return new ExportAllDeclaration(source, exportedName, start, end) { Attributes = attributes };
     }
 
     private ExportNamedDeclaration ParseExportNamedDeclaration(JsPosition start)
@@ -370,13 +456,15 @@ public ref partial struct JsParser
         Expect(JsTokenKind.RBrace, "expected '}' to close named export list");
 
         string? source = null;
+        IReadOnlyList<ImportAttribute> attributes = [];
         JsPosition end = specifiers.Count > 0 ? specifiers[^1].End : _current.End;
         if (MatchContextualIdentifier("from"))
         {
             (source, end) = ParseModuleSpecifierString();
+            attributes = ParseWithClause();
         }
         ConsumeSemicolonOrAsi();
-        return new ExportNamedDeclaration(specifiers, source, start, end);
+        return new ExportNamedDeclaration(specifiers, source, start, end) { Attributes = attributes };
     }
 
     private Identifier ParseImportedBinding(string message)

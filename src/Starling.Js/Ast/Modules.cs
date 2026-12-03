@@ -11,7 +11,27 @@ public sealed record ImportDeclaration(
     string Source,
     JsPosition Start,
     JsPosition End)
-    : Statement(Start, End);
+    : Statement(Start, End)
+{
+    /// <summary>The <c>with { … }</c> clause; empty when there is none.</summary>
+    public required IReadOnlyList<ImportAttribute> Attributes { get; init; }
+
+    /// <summary><see cref="ImportPhase.Source"/> for <c>import source x from</c>,
+    /// <see cref="ImportPhase.Defer"/> for <c>import defer * as ns from</c>.</summary>
+    public required ImportPhase Phase { get; init; }
+}
+
+/// <summary>One entry of a <c>with { key: "value" }</c> clause.</summary>
+public sealed record ImportAttribute(string Key, string Value);
+
+/// <summary>The phase an import asks for (ECMA-262 ModuleRequest [[Phase]]).</summary>
+public enum ImportPhase
+{
+    Unknown = 0,
+    Evaluation,
+    Source,
+    Defer,
+}
 
 /// <summary>Base for ES2024 §16.2.2 import specifier forms.</summary>
 public abstract record ImportSpecifier(JsPosition Start, JsPosition End)
@@ -54,7 +74,11 @@ public sealed record ExportNamedDeclaration(
     string? Source,
     JsPosition Start,
     JsPosition End)
-    : ExportDeclaration(Start, End);
+    : ExportDeclaration(Start, End)
+{
+    /// <summary>The <c>with { … }</c> clause; empty when there is none.</summary>
+    public required IReadOnlyList<ImportAttribute> Attributes { get; init; }
+}
 
 public sealed record ExportDefaultDeclaration(
     AstNode Declaration,
@@ -67,7 +91,11 @@ public sealed record ExportAllDeclaration(
     Identifier? ExportedName,
     JsPosition Start,
     JsPosition End)
-    : ExportDeclaration(Start, End);
+    : ExportDeclaration(Start, End)
+{
+    /// <summary>The <c>with { … }</c> clause; empty when there is none.</summary>
+    public required IReadOnlyList<ImportAttribute> Attributes { get; init; }
+}
 
 /// <summary>ES2024 §16.2.3 ExportSpecifier — local/exported module names.</summary>
 public sealed record ExportSpecifier(
@@ -100,15 +128,6 @@ public sealed record ImportCallExpression(
     /// <summary><see cref="ImportPhase.Source"/> for <c>import.source(…)</c>,
     /// <see cref="ImportPhase.Defer"/> for <c>import.defer(…)</c>.</summary>
     public required ImportPhase Phase { get; init; }
-}
-
-/// <summary>The phase an import asks for (ECMA-262 ModuleRequest [[Phase]]).</summary>
-public enum ImportPhase
-{
-    Unknown = 0,
-    Evaluation,
-    Source,
-    Defer,
 }
 
 /// <summary>

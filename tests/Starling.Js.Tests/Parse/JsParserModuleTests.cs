@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Ast;
 using Starling.Js.Lex;
 using Starling.Js.Parse;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Parse;
 
@@ -250,6 +251,35 @@ public class JsParserModuleTests
     {
         var statement = ParseProgram(source).Body.Should().ContainSingle().Subject;
         return statement.Should().BeOfType<T>().Subject;
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#prod-WithClause", "16.2.2 Imports: WithClause")]
+    [SpecFact]
+    public void Import_with_clause_collects_attributes()
+    {
+        var import = ParseSingle<ImportDeclaration>("import data from './d.json' with { type: 'json' };");
+        import.Attributes.Should().Equal(new ImportAttribute("type", "json"));
+        import.Phase.Should().Be(ImportPhase.Evaluation);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-imports-static-semantics-early-errors", "16.2.2.1 Static Semantics: Early Errors")]
+    [SpecFact]
+    public void Import_with_clause_rejects_a_duplicate_key() =>
+        Fails("import data from './d.json' with { type: 'json', 'type': 'json' };");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-keywords-and-reserved-words", "12.7.2 Keywords and Reserved Words")]
+    [SpecFact]
+    public void Import_with_clause_rejects_an_escaped_keyword() =>
+        Fails("import data from './d.json' w\\u0069th { type: 'json' };");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#prod-ImportDeclaration", "16.2.2 Imports: ImportDeclaration")]
+    [SpecFact]
+    public void Import_source_binds_one_name()
+    {
+        var import = ParseSingle<ImportDeclaration>("import source s from 'mod';");
+        import.Phase.Should().Be(ImportPhase.Source);
+        import.Specifiers.Should().ContainSingle().Which.Should().BeOfType<ImportDefaultSpecifier>()
+            .Which.Local.Name.Should().Be("s");
     }
 
     // Module goal: import/export declarations only match Module (§16.1); the

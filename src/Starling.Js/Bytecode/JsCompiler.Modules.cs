@@ -84,7 +84,7 @@ public sealed partial class JsCompiler
     {
         var imports = new List<ModuleImportEntry>();
         var exports = new List<ModuleExportEntry>();
-        var requested = new List<string>();
+        var requested = new List<ModuleRequest>();
         var bindingOrder = new List<ModuleBindingSlot>();
 
         CollectImportEntries(program.Body, imports, requested);
@@ -495,7 +495,7 @@ public sealed partial class JsCompiler
     // -----------------------------------------------------------------------
 
     private static void CollectImportEntries(
-        IReadOnlyList<Statement> body, List<ModuleImportEntry> imports, List<string> requested)
+        IReadOnlyList<Statement> body, List<ModuleImportEntry> imports, List<ModuleRequest> requested)
     {
         foreach (var s in body)
         {
@@ -504,19 +504,20 @@ public sealed partial class JsCompiler
                 continue;
             }
 
-            AddRequested(requested, imp.Source);
+            var request = new ModuleRequest(imp.Source, imp.Attributes, imp.Phase);
+            AddRequested(requested, request);
             foreach (var spec in imp.Specifiers)
             {
                 switch (spec)
                 {
                     case ImportDefaultSpecifier d:
-                        imports.Add(new ModuleImportEntry(imp.Source, "default", d.Local.Name));
+                        imports.Add(new ModuleImportEntry(request, "default", d.Local.Name));
                         break;
                     case ImportNamespaceSpecifier ns:
-                        imports.Add(new ModuleImportEntry(imp.Source, ModuleImportEntry.NamespaceImport, ns.Local.Name));
+                        imports.Add(new ModuleImportEntry(request, ModuleImportEntry.NamespaceImport, ns.Local.Name));
                         break;
                     case ImportNamedSpecifier named:
-                        imports.Add(new ModuleImportEntry(imp.Source, ModuleExportName(named.Imported), named.Local.Name));
+                        imports.Add(new ModuleImportEntry(request, ModuleExportName(named.Imported), named.Local.Name));
                         break;
                     case ImportSideEffectSpecifier:
                         break; // import "x"; — dependency only, no binding
@@ -526,7 +527,7 @@ public sealed partial class JsCompiler
     }
 
     private static void CollectExportEntries(
-        IReadOnlyList<Statement> body, List<ModuleExportEntry> exports, List<string> requested)
+        IReadOnlyList<Statement> body, List<ModuleExportEntry> exports, List<ModuleRequest> requested)
     {
         foreach (var s in body)
         {
@@ -553,9 +554,12 @@ public sealed partial class JsCompiler
                     exports.Add(new ModuleExportEntry("default", null, null, dfltLocal));
                     break;
                 case ExportNamedDeclaration named:
-                    if (named.Source is not null)
+                    var namedRequest = named.Source is null
+                        ? null
+                        : new ModuleRequest(named.Source, named.Attributes, ImportPhase.Evaluation);
+                    if (namedRequest is not null)
                     {
-                        AddRequested(requested, named.Source);
+                        AddRequested(requested, namedRequest);
                     }
 
                     foreach (var spec in named.Specifiers)
@@ -567,14 +571,15 @@ public sealed partial class JsCompiler
                         }
                         else
                         {
-                            exports.Add(new ModuleExportEntry(exportName, named.Source, ModuleExportName(spec.Local), null));
+                            exports.Add(new ModuleExportEntry(exportName, namedRequest, ModuleExportName(spec.Local), null));
                         }
                     }
                     break;
                 case ExportAllDeclaration all:
-                    AddRequested(requested, all.Source);
+                    var allRequest = new ModuleRequest(all.Source, all.Attributes, ImportPhase.Evaluation);
+                    AddRequested(requested, allRequest);
                     exports.Add(new ModuleExportEntry(
-                        all.ExportedName?.Name, all.Source, ModuleExportEntry.StarReexport, null));
+                        all.ExportedName?.Name, allRequest, ModuleExportEntry.StarReexport, null));
                     break;
             }
         }
@@ -613,7 +618,7 @@ public sealed partial class JsCompiler
     /// <summary>Local binding name for the synthetic <c>default</c> export.</summary>
     internal const string DefaultBindingName = "*default*";
 
-    private static void AddRequested(List<string> requested, string spec)
+    private static void AddRequested(List<ModuleRequest> requested, ModuleRequest spec)
     {
         if (!requested.Contains(spec))
         {
@@ -1030,7 +1035,7 @@ public sealed record ModuleCompilation(
     Chunk Chunk,
     IReadOnlyList<ModuleImportEntry> Imports,
     IReadOnlyList<ModuleExportEntry> Exports,
-    IReadOnlyList<string> RequestedModules,
+    IReadOnlyList<ModuleRequest> RequestedModules,
     IReadOnlyList<ModuleBindingSlot> BindingOrder,
     bool HasTopLevelAwait = false);
 

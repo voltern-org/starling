@@ -3,6 +3,7 @@ using Starling.Js.Bytecode;
 using Starling.Js.Modules;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Modules;
 
@@ -242,5 +243,45 @@ public class ModuleConformanceTests
                 report(n);",
         };
         RunGraph(modules, "main").AsNumber.Should().Be(3);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-parse-json-module", "16.2.1.8.3 ParseJSONModule")]
+    [SpecFact]
+    public void A_json_import_binds_the_parsed_value()
+    {
+        var modules = new Dictionary<string, string>
+        {
+            ["data"] = "{ \"a\": [1, 2] }",
+            ["main"] = "import d from 'data' with { type: 'json' }; report(d.a[1]);",
+        };
+        RunGraph(modules, "main").AsNumber.Should().Be(2);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-HostLoadImportedModule", "16.2.1.10 HostLoadImportedModule")]
+    [SpecFact]
+    public void An_unsupported_attribute_key_is_a_syntax_error()
+    {
+        var modules = new Dictionary<string, string>
+        {
+            ["data"] = "export default 1;",
+            ["main"] = "import d from 'data' with { kind: 'json' }; report(d);",
+        };
+        var act = () => RunGraph(modules, "main");
+        act.Should().Throw<JsThrow>()
+            .Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-source-text-module-record-initialize-environment", "16.2.1.6.4 InitializeEnvironment")]
+    [SpecFact]
+    public void A_source_phase_import_of_a_javascript_module_is_a_syntax_error()
+    {
+        var modules = new Dictionary<string, string>
+        {
+            ["lib"] = "export default 1;",
+            ["main"] = "import source s from 'lib'; report(s);",
+        };
+        var act = () => RunGraph(modules, "main");
+        act.Should().Throw<JsThrow>()
+            .Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
     }
 }

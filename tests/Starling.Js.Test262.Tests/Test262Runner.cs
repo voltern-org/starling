@@ -415,6 +415,7 @@ public sealed class Test262Runner
 
         // $262.global — the realm's global object.
         host.Set("global", JsValue.Object(realm.GlobalObject));
+        host.Set("AbstractModuleSource", JsValue.Object(Starling.Js.Modules.AbstractModuleSource.GetIntrinsic(realm)));
 
         // $262.evalScript(src) — classic-script eval in this realm. Surfaces
         // parse/runtime errors as a JsThrow so a test that catches them works and
