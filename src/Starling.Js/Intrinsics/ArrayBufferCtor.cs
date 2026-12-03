@@ -30,7 +30,7 @@ public static class ArrayBufferCtor
 
             // §25.1.3.1 AllocateArrayBuffer: the prototype is read before the
             // data block is created, so an oversized length fails after it.
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, static r => r.ArrayBufferPrototype);
             return JsValue.Object(AllocateBuffer(realm, instProto, length, maxByteLength));
         }, isConstructor: true);
         ctor.SetPrototypeOf(realm.FunctionPrototype);

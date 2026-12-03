@@ -291,7 +291,7 @@ public static class RegExpCtor
         var legacyFeaturesEnabled = !isConstruct
             || (realm.RegExpConstructor is { } own && ReferenceEquals(newTarget.AsObject, own));
         var re = new JsRegExp(realm, compiled, legacyFeaturesEnabled);
-        var instProto = IntrinsicHelpers.NewTargetPrototype(vm, newTarget, realm.RegExpPrototype);
+        var instProto = IntrinsicHelpers.NewTargetPrototype(vm, newTarget, realm.RegExpPrototype, static r => r.RegExpPrototype);
         if (!ReferenceEquals(instProto, realm.RegExpPrototype))
         {
             re.SetPrototypeOf(instProto);

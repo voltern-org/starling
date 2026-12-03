@@ -219,9 +219,14 @@ public static class GeneratorIntrinsics
                 $"AsyncGenerator.prototype.{method} called on non-AsyncGenerator"));
             return JsValue.Object(p);
         }
-        var vm = realm.ActiveVm
+        if (realm.ActiveVm is { } vm)
+        {
+            return vm.AsyncGeneratorEnqueue(gen, kind, value);
+        }
+
+        // Called from another realm's script: this realm's own VM drives it.
+        return realm.OwnerRuntime?.WithActiveVm(owned => owned.AsyncGeneratorEnqueue(gen, kind, value))
             ?? throw new JsThrow(realm.NewTypeError("no active VM to drive async generator"));
-        return vm.AsyncGeneratorEnqueue(gen, kind, value);
     }
 
     private static JsValue AsyncGeneratorNext(JsRealm realm, JsValue thisV, JsValue sent)

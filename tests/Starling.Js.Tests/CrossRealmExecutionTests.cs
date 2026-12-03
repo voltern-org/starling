@@ -134,6 +134,44 @@ public class CrossRealmExecutionTests
         threw.Should().BeTrue("a wrong-receiver private brand check must throw");
     }
 
+    /// <summary>When new.target's <c>prototype</c> is not an object, the
+    /// instance gets the intrinsic prototype of new.target's realm, not of the
+    /// constructor's realm.</summary>
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getprototypefromconstructor", "GetPrototypeFromConstructor")]
+    public void Constructors_take_the_fallback_prototype_from_the_new_target_realm()
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("other", JsValue.Object(foreign.Realm.GlobalObject));
+
+        RunIn(host, """
+            var C = new other.Function();
+            C.prototype = null;
+            [Object.getPrototypeOf(Reflect.construct(ArrayBuffer, [8], C)) === other.ArrayBuffer.prototype,
+             Object.getPrototypeOf(Reflect.construct(RegExp, ['a'], C)) === other.RegExp.prototype].join();
+            """).AsString.Should().Be("true,true");
+    }
+
+    /// <summary>A script in one realm can resume an async generator that
+    /// another realm created; the generator's own realm drives it.</summary>
+    [TestMethod]
+    public void A_foreign_async_generator_runs_when_called_from_the_host()
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("other", JsValue.Object(foreign.Realm.GlobalObject));
+
+        RunIn(host, """
+            var gen = other.eval('var calls = 0; (async function* () { calls += 1; })')();
+            gen.next();
+            other.calls;
+            """).AsNumber.Should().Be(1);
+    }
+
+    private static JsValue RunIn(JsRuntime runtime, string source) =>
+        new JsVm(runtime).Run(Starling.Js.Bytecode.JsCompiler.CompileForEval(new Starling.Js.Parse.JsParser(source).ParseProgram()));
+
     /// <summary>Unrelated runtimes of one embedder must not share registered
     /// symbols; a runtime created in the same agent must.</summary>
     [TestMethod]
