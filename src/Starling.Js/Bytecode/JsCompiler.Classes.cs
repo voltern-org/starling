@@ -294,27 +294,81 @@ public sealed partial class JsCompiler
     private DecoratorSlots[] EmitDecoratorValues(IReadOnlyList<Expression> decorators)
     {
         var slots = new DecoratorSlots[decorators.Count];
+        // A decorator is not a link of an optional chain around the class.
+        var outerChain = _chainExitJumps;
+        _chainExitJumps = null;
         for (var i = 0; i < decorators.Count; i++)
         {
             var receiverSlot = -1;
-            if (decorators[i] is MemberExpression { Optional: false } member)
+            if (decorators[i] is SuperPropertyExpression superMember)
             {
-                EmitExpression(member.Object);
-                _b.Emit(Opcode.Dup);
+                // As in a super.method() call, the receiver is the current this.
+                EmitExpression(new ThisExpression(superMember.Start, superMember.End));
                 receiverSlot = _b.ReserveLocal();
                 EmitStoreLocalSlot(receiverSlot);
-                if (!member.Computed && member.Property is PrivateNameExpression pne)
+                EmitSuperProperty(superMember);
+            }
+            else if (decorators[i] is MemberExpression member)
+            {
+                // An optional chain roots here: a nullish link yields an
+                // undefined decorator, which the call then rejects.
+                receiverSlot = _b.ReserveLocal();
+                _chainExitJumps = HasOptionalLink(member) ? new List<int>() : null;
+                if (_chainExitJumps is not null)
                 {
-                    _b.EmitU16(Opcode.PrivateGet, _b.AddConstant(ResolvePrivateName(pne.Name, pne.Start)));
+                    _b.Emit(Opcode.LoadUndefined);
+                    EmitStoreLocalSlot(receiverSlot);
                 }
-                else if (member.Computed)
+
+                try
                 {
-                    EmitExpression(member.Property);
-                    _b.Emit(Opcode.LoadComputed);
+                    // Only an unparenthesized member or call base continues the chain.
+                    if (member.Object is MemberExpression or CallExpression && !member.Object.IsParenthesized)
+                    {
+                        EmitExpression(member.Object);
+                    }
+                    else
+                    {
+                        EmitNonChainSubexpression(member.Object);
+                    }
+
+                    if (member.Optional)
+                    {
+                        _b.Emit(Opcode.Dup);
+                        var notNullish = _b.EmitJump(Opcode.JumpIfNotNullish);
+                        _b.Emit(Opcode.Pop);
+                        _b.Emit(Opcode.LoadUndefined);
+                        RouteChainExitJump(_b.EmitJump(Opcode.Jump));
+                        _b.PatchJump(notNullish);
+                    }
+
+                    _b.Emit(Opcode.Dup);
+                    EmitStoreLocalSlot(receiverSlot);
+                    if (!member.Computed && member.Property is PrivateNameExpression pne)
+                    {
+                        _b.EmitU16(Opcode.PrivateGet, _b.AddConstant(ResolvePrivateName(pne.Name, pne.Start)));
+                    }
+                    else if (member.Computed)
+                    {
+                        EmitNonChainSubexpression(member.Property);
+                        _b.Emit(Opcode.LoadComputed);
+                    }
+                    else
+                    {
+                        _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant(((Identifier)member.Property).Name));
+                    }
                 }
-                else
+                finally
                 {
-                    _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant(((Identifier)member.Property).Name));
+                    if (_chainExitJumps is not null)
+                    {
+                        foreach (var jump in _chainExitJumps)
+                        {
+                            _b.PatchJump(jump);
+                        }
+                    }
+
+                    _chainExitJumps = null;
                 }
             }
             else
@@ -327,6 +381,7 @@ public sealed partial class JsCompiler
             slots[i] = new DecoratorSlots(functionSlot, receiverSlot);
         }
 
+        _chainExitJumps = outerChain;
         return slots;
     }
 

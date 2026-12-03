@@ -6402,15 +6402,15 @@ public sealed partial class JsVm
     {
         var realm = _runtime.Realm;
         // Applied as static methods, instance methods, static fields and
-        // instance fields, each group in source order. Auto-accessors are fields.
+        // instance fields, each group in source order. Auto-accessors go with
+        // the methods.
         var order = new List<int>(decorators.ElementInfo.Count);
         foreach (var (wantStatic, wantField) in new[] { (true, false), (false, false), (true, true), (false, true) })
         {
             for (var e = 0; e < decorators.ElementInfo.Count; e++)
             {
                 var candidate = decorators.ElementInfo[e];
-                var isField = candidate.Kind is Starling.Js.Bytecode.DecoratedElementKind.Field
-                    or Starling.Js.Bytecode.DecoratedElementKind.Accessor;
+                var isField = candidate.Kind == Starling.Js.Bytecode.DecoratedElementKind.Field;
                 var candidateStatic = candidate.Kind == Starling.Js.Bytecode.DecoratedElementKind.Field
                     ? template.Fields[candidate.Index].IsStatic
                     : template.Methods[candidate.Index].IsStatic;
@@ -6442,12 +6442,7 @@ public sealed partial class JsVm
                         computedKey = m.IsComputed ? methodComputedKeys[info.Index] : JsValue.Undefined;
                         if (info.Kind == Starling.Js.Bytecode.DecoratedElementKind.Accessor)
                         {
-                            var pair = realm.NewOrdinaryObject();
-                            pair.DefineOwnProperty("get", PropertyDescriptor.Data(JsValue.Object(methodFunctions[info.Index]),
-                                writable: true, enumerable: true, configurable: true));
-                            pair.DefineOwnProperty("set", PropertyDescriptor.Data(JsValue.Object(methodFunctions[info.Index + 1]),
-                                writable: true, enumerable: true, configurable: true));
-                            value = JsValue.Object(pair);
+                            value = JsValue.Undefined; // a fresh { get, set } per decorator call
                             kind = "accessor";
                         }
                         else
@@ -6496,6 +6491,16 @@ public sealed partial class JsVm
             var decoratorList = decorators.Elements[e];
             for (var d = decoratorList.Length - 1; d >= 0; d--)
             {
+                if (info.Kind == Starling.Js.Bytecode.DecoratedElementKind.Accessor)
+                {
+                    var pair = realm.NewOrdinaryObject();
+                    pair.DefineOwnProperty("get", PropertyDescriptor.Data(JsValue.Object(methodFunctions[info.Index]),
+                        writable: true, enumerable: true, configurable: true));
+                    pair.DefineOwnProperty("set", PropertyDescriptor.Data(JsValue.Object(methodFunctions[info.Index + 1]),
+                        writable: true, enumerable: true, configurable: true));
+                    value = JsValue.Object(pair);
+                }
+
                 CallDecorator(decoratorList[d], value, kind, name, isStatic, mangled is not null);
             }
         }
@@ -6751,59 +6756,6 @@ public sealed partial class JsVm
             ctorInstance.InstancePrivateBrands = instancePrivateBrands;
         }
 
-        // Decorators run while the class name is still uninitialized: element
-        // decorators first, then class decorators, then the name is bound.
-        if (decorators is not null)
-        {
-            ApplyElementDecorators(template, decorators, methodFunctions, methodComputedKeys, fieldComputedKeys);
-            var className = JsValue.String(template.Name);
-            for (var d = decorators.Class.Length - 1; d >= 0; d--)
-            {
-                CallDecorator(decorators.Class[d], JsValue.Object(ctorInstance), "class", className, isStatic: null, isPrivate: null);
-            }
-        }
-
-        // §15.7.14 — for a class *declaration*, bind the class name to the
-        // constructor BEFORE static elements run, so `static { … C … }` blocks
-        // and `static p = C.q` field initializers can reference the class by
-        // name. (Class expressions keep their inner name scoped to the body;
-        // BindNameToGlobal is false for them, so this does not leak.)
-        if (template.BindNameToGlobal && template.Name.Length > 0)
-        {
-            // A script-top class name is a global LEXICAL binding — initialize
-            // it in the realm's declarative record (out of its TDZ) so static
-            // elements' LoadGlobal reads resolve. Fallback to the global object
-            // for chunks compiled without GlobalDeclInstantiation.
-            if (realm.GlobalLexicals.TryGetValue(template.Name, out var classLex))
-            {
-                classLex.Value = JsValue.Object(ctorInstance);
-                classLex.Initialized = true;
-            }
-            else
-            {
-                AbstractOperations.Set(this, realm.GlobalObject, template.Name,
-                    JsValue.Object(ctorInstance), JsValue.Object(realm.GlobalObject));
-            }
-        }
-
-        // §15.7.14 — for a named class expression, initialize the inner
-        // class-name binding to the constructor here, BEFORE static field
-        // initializers and static blocks run. Static elements (and instance
-        // method/field closures) capture this same Cell as an upvalue, so the
-        // store makes `new Inner()` / `Inner.x` resolve during static init.
-        // The compiler also re-stores the value after BuildClass returns (for
-        // closures formed later); both writes target the same cell, so this is
-        // idempotent.
-        if (selfNameCell is not null)
-        {
-            selfNameCell.Value = JsValue.Object(ctorInstance);
-        }
-
-        // Static fields + static blocks: run in interleaved declaration order
-        // per ES2022. Field thunks and static-block thunks both invoked with
-        // this = constructor.
-        // §15.7.14 steps 31-34 — register every instance field first, then run
-        // static fields and static blocks interleaved in source order.
         var instanceFieldInits = new List<InstanceFieldInit>();
         for (var i = 0; i < template.Fields.Count; i++)
         {
@@ -6868,6 +6820,60 @@ public sealed partial class JsVm
             ctorInstance.InstanceFieldInitializers = instanceFieldInits;
         }
 
+        // Decorators run once every element is defined and while the class
+        // name is still uninitialized: element decorators first, then class
+        // decorators, then the name is bound before static elements run.
+        if (decorators is not null)
+        {
+            ApplyElementDecorators(template, decorators, methodFunctions, methodComputedKeys, fieldComputedKeys);
+            var className = JsValue.String(template.Name);
+            for (var d = decorators.Class.Length - 1; d >= 0; d--)
+            {
+                CallDecorator(decorators.Class[d], JsValue.Object(ctorInstance), "class", className, isStatic: null, isPrivate: null);
+            }
+        }
+
+        // §15.7.14 — for a class *declaration*, bind the class name to the
+        // constructor BEFORE static elements run, so `static { … C … }` blocks
+        // and `static p = C.q` field initializers can reference the class by
+        // name. (Class expressions keep their inner name scoped to the body;
+        // BindNameToGlobal is false for them, so this does not leak.)
+        if (template.BindNameToGlobal && template.Name.Length > 0)
+        {
+            // A script-top class name is a global LEXICAL binding — initialize
+            // it in the realm's declarative record (out of its TDZ) so static
+            // elements' LoadGlobal reads resolve. Fallback to the global object
+            // for chunks compiled without GlobalDeclInstantiation.
+            if (realm.GlobalLexicals.TryGetValue(template.Name, out var classLex))
+            {
+                classLex.Value = JsValue.Object(ctorInstance);
+                classLex.Initialized = true;
+            }
+            else
+            {
+                AbstractOperations.Set(this, realm.GlobalObject, template.Name,
+                    JsValue.Object(ctorInstance), JsValue.Object(realm.GlobalObject));
+            }
+        }
+
+        // §15.7.14 — for a named class expression, initialize the inner
+        // class-name binding to the constructor here, BEFORE static field
+        // initializers and static blocks run. Static elements (and instance
+        // method/field closures) capture this same Cell as an upvalue, so the
+        // store makes `new Inner()` / `Inner.x` resolve during static init.
+        // The compiler also re-stores the value after BuildClass returns (for
+        // closures formed later); both writes target the same cell, so this is
+        // idempotent.
+        if (selfNameCell is not null)
+        {
+            selfNameCell.Value = JsValue.Object(ctorInstance);
+        }
+
+        // Static fields + static blocks: run in interleaved declaration order
+        // per ES2022. Field thunks and static-block thunks both invoked with
+        // this = constructor.
+        // §15.7.14 steps 31-34 — register every instance field first, then run
+        // static fields and static blocks interleaved in source order.
         var nextBlock = 0;
         var staticFieldsRun = 0;
         for (var i = 0; i < template.Fields.Count; i++)

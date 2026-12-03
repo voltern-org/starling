@@ -773,16 +773,21 @@ public class JsClassTests
     [SpecFact]
     [DataRow("@d('a') @d('b') class C {}", "b:class:C,a:class:C")]
     [DataRow("class C { @d('m') m() {} @d('s') static #p() {} @d('f') f = 1; @d('x') accessor x; @d('g') get [k]() {} }",
-        "s:method:#p:true:true:function,m:method:m:false:false:function,g:getter:key:false:false:function,f:field:f:false:false:undefined,x:accessor:x:false:false:object")]
+        "s:method:#p:true:true:function,m:method:m:false:false:function,x:accessor:x:false:false:object,g:getter:key:false:false:function,f:field:f:false:false:undefined")]
     [DataRow("@d('c') class C { @d('m') m() {} }", "m:method:m:false:false:function,c:class:C")]
     [DataRow("try { class C { @(() => 1) m() {} } } catch (e) { log.push(e.name) }", "TypeError")]
     [DataRow("try { @(1) class C {} } catch (e) { log.push(e.name) }", "TypeError")]
     [DataRow("@d('a') class C { static { log.push('static') } }", "a:class:C,static")]
     [DataRow("class C { @d('f') f; @d('m') m() {} @d('sf') static sf; @d('sm') static sm() {} @d('x') accessor x; }",
-        "sm:method:sm:true:false:function,m:method:m:false:false:function,sf:field:sf:true:false:undefined,f:field:f:false:false:undefined,x:accessor:x:false:false:object")]
+        "sm:method:sm:true:false:function,m:method:m:false:false:function,x:accessor:x:false:false:object,sf:field:sf:true:false:undefined,f:field:f:false:false:undefined")]
     [DataRow("var o = { dec(v, c) { log.push(this === o) } }; @o.dec class C { @o.dec m() {} @(o.dec) n() {} }", "true,true,true")]
+    [DataRow("var o = { dec(v, c) { log.push(this === o) } }; @(o?.dec) class C { @(o?.dec) m() {} @(o?.['dec']) n() {} @((null?.x ?? o)?.dec) p() {} @((o?.x, o).dec) q() {} }", "true,true,true,true,true")]
+    [DataRow("var n = null; var w = { o: null }; try { @(n?.dec) class C {} } catch (e) { log.push(e.name) } try { @(w.o?.p.dec) class D {} } catch (e) { log.push(e.name) } try { (@(n?.()) class {})?.prototype; log.push('no error') } catch (e) { log.push(e.name) }", "TypeError,TypeError,TypeError")]
     [DataRow("try { class C { @(() => { void C }) m() {} } } catch (e) { log.push(e.name) }", "ReferenceError")]
     [DataRow("var D = @(() => { log.push(typeof D) }) class C {}", "undefined")]
+    [DataRow("@(K => { log.push(new K().x) }) class C { x = 1 }", "1")]
+    [DataRow("class C { @(v => { log.push(String(v.tag)) }) @(v => { v.tag = 'b' }) accessor x; }", "undefined")]
+    [DataRow("var o; class B { dec() { log.push(this === o) } } class A extends B { m() { @(super.dec) class C { @(super.dec) n() {} } } } o = new A(); o.m()", "true,true")]
     public void Decorators_that_return_undefined_run_in_order_with_their_context(string body, string expected)
     {
         var src = "var log = []; var k = 'key';"
