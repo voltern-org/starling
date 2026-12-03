@@ -272,7 +272,9 @@ internal static partial class TemporalZonedDateTime
             var startNs = TemporalTimeZone.GetStartOfDay(realm, zdt.TimeZone, dateTime.Date);
             var nextDate = TemporalMath.BalanceIsoDate(dateTime.Date.Year, dateTime.Date.Month, dateTime.Date.Day + 1);
             var endNs = TemporalTimeZone.GetStartOfDay(realm, zdt.TimeZone, nextDate);
-            var roundedDayNs = TemporalMath.RoundNumberToIncrement(zdt.EpochNs - startNs, endNs - startNs, mode);
+            // After a backward shift across midnight, part of this date can follow the next date's start.
+            var thisNs = BigInteger.Min(zdt.EpochNs, endNs - 1);
+            var roundedDayNs = TemporalMath.RoundNumberToIncrement(thisNs - startNs, endNs - startNs, mode);
             epochNs = startNs + roundedDayNs;
         }
         else

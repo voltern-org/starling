@@ -54,6 +54,9 @@ public class TemporalZonedDateTimeArithmeticTests
     [DataRow("z('2024-03-10T01:50[America/New_York]').round({ smallestUnit: 'hour' })", "2024-03-10T03:00:00-04:00[America/New_York]")]
     [DataRow("z('2024-11-03T01:40-04:00[America/New_York]').round({ smallestUnit: 'minute', roundingIncrement: 30 })", "2024-11-03T01:30:00-04:00[America/New_York]")]
     [DataRow("z('2024-11-03T01:40-05:00[America/New_York]').round({ smallestUnit: 'minute', roundingIncrement: 30 })", "2024-11-03T01:30:00-05:00[America/New_York]")]
+    // Antarctica/Casey moved from +11:00 to +08:00 at 2010-03-05T02:00, so 23:10+08:00 on 03-04 comes after 03-05 starts.
+    [DataRow("z('2010-03-04T23:10+08:00[Antarctica/Casey]').round({ smallestUnit: 'day', roundingMode: 'floor' })", "2010-03-04T00:00:00+11:00[Antarctica/Casey]")]
+    [DataRow("z('2010-03-04T23:10+08:00[Antarctica/Casey]').round({ smallestUnit: 'day', roundingMode: 'ceil' })", "2010-03-05T00:00:00+11:00[Antarctica/Casey]")]
     [DataRow("z('2024-03-10T12:00[UTC]').round({ smallestUnit: 'day', roundingIncrement: 2 })", "RangeError")]
     [DataRow("z('2024-03-10T12:00[UTC]').round({ smallestUnit: 'month' })", "RangeError")]
     [DataRow("z('2024-03-10T12:00[UTC]').round({})", "RangeError")]
