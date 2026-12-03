@@ -110,6 +110,44 @@ public class TemporalTimeZoneTests
 
     [TestMethod]
     [Spec("temporal", Url + "getoffsetnanosecondsfor", "11.1.9 GetOffsetNanosecondsFor")]
+    public void Offsets_keep_their_seconds_on_hosts_with_tzif_files()
+    {
+        // Precision needs a usable TZif file for each zone and instant below. Without one (Windows, no
+        // zoneinfo, or a leap-second "right/" TZDIR that the reader rejects) TimeZoneInfo's whole minutes apply.
+        (string Zone, long Second)[] probes =
+        [
+            ("Africa/Monrovia", 0), ("America/New_York", -3_000_000_000), ("Europe/Amsterdam", -1_025_745_573),
+            ("Asia/Ashgabat", -2_208_988_800),
+        ];
+        foreach (var (zone, second) in probes)
+        {
+            if (TzifOffsets.For(zone)?.OffsetAt(second) is null)
+            {
+                Assert.Inconclusive($"The host has no usable TZif data for {zone}.");
+            }
+        }
+
+        // Monrovia used -0:44:30 until 1972-01-07; New York's local mean time is -4:56:02.
+        TemporalTimeZone.GetOffsetNanosecondsFor(Zone("Africa/Monrovia"), Seconds(0)).Should().Be(-((44 * 60) + 30) * TemporalMath.NsPerSecond);
+        TemporalTimeZone.GetOffsetNanosecondsFor(Zone("America/New_York"), Seconds(-3_000_000_000)).Should().Be(-((4 * 3600) + (56 * 60) + 2) * TemporalMath.NsPerSecond);
+
+        // Amsterdam summer time moved from +1:19:32 to +1:20 at 1937-07-01T00:00 local time, a change of 28
+        // seconds that TimeZoneInfo does not report. The search finds exactly that instant, and no transition inside the span.
+        var amsterdam = Zone("Europe/Amsterdam");
+        var change = Seconds(-1_025_745_572);
+        TemporalTimeZone.GetOffsetNanosecondsFor(amsterdam, change - Seconds(1)).Should().Be(((79 * 60) + 32) * TemporalMath.NsPerSecond);
+        TemporalTimeZone.GetOffsetNanosecondsFor(amsterdam, change).Should().Be(80 * TemporalMath.NsPerMinute);
+        TemporalTimeZone.GetNextTransition(amsterdam, change - Seconds(86_400 * 30)).Should().Be(change);
+        TemporalTimeZone.GetPreviousTransition(amsterdam, change + Seconds(86_400 * 30)).Should().Be(change);
+
+        // A Link without its own file reads its zone's file: Asia/Ashkhabad has the LMT of Asia/Ashgabat (+3:53:32).
+        TemporalTimeZone.GetOffsetNanosecondsFor(Zone("Asia/Ashkhabad"), Seconds(-2_208_988_800))
+            .Should().Be(TemporalTimeZone.GetOffsetNanosecondsFor(Zone("Asia/Ashgabat"), Seconds(-2_208_988_800)))
+            .And.Be(((3 * 3600) + (53 * 60) + 32) * TemporalMath.NsPerSecond);
+    }
+
+    [TestMethod]
+    [Spec("temporal", Url + "getoffsetnanosecondsfor", "11.1.9 GetOffsetNanosecondsFor")]
     public void Offsets_after_year_9999_follow_the_rules()
     {
         // 10000-07-01T12:00Z is in daylight saving time, 10000-01-15T12:00Z is not.
@@ -143,10 +181,11 @@ public class TemporalTimeZoneTests
         ShouldThrowRangeError(() => TemporalTimeZone.GetPossibleEpochNanoseconds(Realm, TimeZoneId.Utc, Wall(275760, 9, 14, 0, 0)));
 
         // The wall date is a day before the instant limit, but local mean time
-        // puts the instant inside it. TimeZoneInfo gives that offset (IANA
-        // -4:56:02) as -4:57.
+        // puts the instant inside it: -4:56:02 from a host TZif file, or
+        // TimeZoneInfo's whole-minute -4:57 without one (Windows).
+        var lmt = TzifOffsets.For("America/New_York") is null ? (3 * 3600) + (57 * 60) : (3 * 3600) + (56 * 60) + 2;
         TemporalTimeZone.GetPossibleEpochNanoseconds(Realm, newYork, Wall(-271821, 4, 19, 23, 0))
-            .Should().Equal(TemporalMath.MinEpochNs + Seconds((3 * 3600) + (57 * 60)));
+            .Should().Equal(TemporalMath.MinEpochNs + Seconds(lmt));
         ShouldThrowRangeError(() => TemporalTimeZone.GetPossibleEpochNanoseconds(Realm, TimeZoneId.Utc, Wall(-271821, 4, 19, 23, 0)));
     }
 

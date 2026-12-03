@@ -74,8 +74,9 @@ internal abstract class TimeZoneId
 
 /// <summary>Temporal time zone operations on <see cref="TimeZoneInfo"/>.
 /// Instants are epoch nanoseconds. <see cref="TimeZoneInfo"/> gives
-/// whole-minute offsets, so every IANA offset with seconds differs from the
-/// IANA data by up to a minute: local mean time, and zones such as
+/// whole-minute offsets; <see cref="TzifOffsets"/> restores the seconds from
+/// the host TZif file. Without that file (Windows), every IANA offset with
+/// seconds differs by up to a minute: local mean time, and zones such as
 /// <c>Africa/Monrovia</c> (-0:44:30 until 1972, given as -0:44).</summary>
 internal static class TemporalTimeZone
 {
@@ -430,6 +431,7 @@ internal sealed class TimeZoneRules
     private static readonly ConcurrentDictionary<string, TimeZoneRules?> Cache = new(StringComparer.Ordinal);
 
     private readonly TimeZoneInfo _info;
+    private readonly TzifOffsets? _exact;
 
     // Sorted, disjoint [Start, End] spans, in seconds.
     private readonly (long Start, long End)[] _active;
@@ -439,6 +441,7 @@ internal sealed class TimeZoneRules
     private TimeZoneRules(TimeZoneInfo info)
     {
         _info = info;
+        _exact = TzifOffsets.For(info.Id);
         _active = BuildActiveSpans(info);
         _cycleTransitions = new(() =>
         {
@@ -457,7 +460,10 @@ internal sealed class TimeZoneRules
     public long OffsetAtSecond(long second)
     {
         var probe = Math.Max(Fold(second), MinProbeSecond);
-        return _info.GetUtcOffset(DateTimeOffset.FromUnixTimeSeconds(probe)).Ticks / TimeSpan.TicksPerSecond;
+        var offset = _info.GetUtcOffset(DateTimeOffset.FromUnixTimeSeconds(probe)).Ticks / TimeSpan.TicksPerSecond;
+
+        // TimeZoneInfo drops the seconds of an offset; the TZif file it reads keeps them.
+        return _exact?.OffsetAt(probe) is long exact && Math.Abs(exact - offset) < 60 ? exact : offset;
     }
 
     private static long Fold(long second)
