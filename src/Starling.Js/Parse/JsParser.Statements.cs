@@ -388,9 +388,27 @@ public ref partial struct JsParser
                 var kind = _current.Kind == JsTokenKind.Var ? "var"
                          : _current.Kind == JsTokenKind.Const ? "const"
                          : "let";
-                init = ParseVarHeadless(kind);
+                // §14.7.4 — a for-head declaration list is [~In].
+                _disallowInDepth++;
+                try
+                {
+                    init = ParseVarHeadless(kind);
+                }
+                finally
+                {
+                    _disallowInDepth--;
+                }
+
                 // Detect for-in / for-of: after the single declarator, the
                 // next token will be 'in' or contextual 'of'.
+                // §B.3.5 — sloppy `for (var x = e in o)` keeps its initializer.
+                if (init is VariableDeclaration { Kind: "var" } ivd && ivd.Declarations.Count == 1
+                    && ivd.Declarations[0] is { Init: not null, Id: Identifier }
+                    && !_strict && Check(JsTokenKind.In))
+                {
+                    return FinishForIn(start, ivd);
+                }
+
                 if (init is VariableDeclaration vd && vd.Declarations.Count == 1
                     && vd.Declarations[0].Init is null)
                 {
@@ -488,7 +506,14 @@ public ref partial struct JsParser
     {
         if (left is Expression expr)
         {
-            left = ReinterpretAssignmentTarget(expr);
+            // §14.7.5.1 — `for (a = 0 in o)` is never valid; only a sloppy
+            // `var` declaration may carry an initializer.
+            if (expr is AssignmentExpression)
+            {
+                throw new JsParseException("for-in left-hand side may not have an initializer", expr.Start);
+            }
+
+            left = IsWebCompatCallTarget(expr) ? expr : ReinterpretAssignmentTarget(expr);
             // §13.15.1 — a destructuring assignment target may not bind strict
             // `eval`/`arguments` (`for ({ eval } in …)` in strict mode).
             CheckAssignmentTarget((Expression)left, ((Expression)left).Start);
@@ -505,7 +530,7 @@ public ref partial struct JsParser
     {
         if (left is Expression expr)
         {
-            left = ReinterpretAssignmentTarget(expr);
+            left = IsWebCompatCallTarget(expr) ? expr : ReinterpretAssignmentTarget(expr);
             // §13.15.1 — a destructuring assignment target may not bind strict
             // `eval`/`arguments` (`for ({ eval } of …)` in strict mode).
             CheckAssignmentTarget((Expression)left, ((Expression)left).Start);

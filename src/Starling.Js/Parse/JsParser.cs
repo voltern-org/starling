@@ -511,7 +511,7 @@ public ref partial struct JsParser
             // Only `=` reinterprets the LHS as a destructuring pattern, where a
             // CoverInitializedName (`{ a = 1 } = …`) is legal — clear any pending
             // cover-init error for the reinterpreted tree.
-            var target = op == JsTokenKind.Eq ? ReinterpretAssignmentTarget(left) : left;
+            var target = op == JsTokenKind.Eq && !IsWebCompatCallTarget(left) ? ReinterpretAssignmentTarget(left) : left;
             // §13.15.1 / §13.5.1 — assignment to `eval`/`arguments` is a strict
             // SyntaxError.
             CheckAssignmentTarget(target, opPos);

@@ -227,6 +227,40 @@ public ref partial struct JsParser
         throw new JsParseException($"expected property name, got {_current.Kind}", _current.Start);
     }
 
+    /// <summary>§B.3.6 — in sloppy code a call such as <c>f()</c> may stand as the
+    /// target of <c>=</c>, a compound assignment, <c>++</c>/<c>--</c> or a
+    /// for-in/of head; the call runs and then a ReferenceError is thrown.</summary>
+    private bool IsWebCompatCallTarget(Expression expr)
+        => !_strict && IsCallTargetShape(expr);
+
+    /// <summary>A call that §B.3.6 can accept as a target: not an optional
+    /// chain, a tagged template, <c>super()</c> or <c>import()</c>.</summary>
+    internal static bool IsCallTargetShape(Expression expr)
+    {
+        if (expr is not CallExpression call)
+        {
+            return false;
+        }
+
+        for (Expression e = call; ;)
+        {
+            switch (e)
+            {
+                case CallExpression { Optional: true }:
+                case MemberExpression { Optional: true }:
+                    return false;
+                case CallExpression c:
+                    e = c.Callee;
+                    break;
+                case MemberExpression m:
+                    e = m.Object;
+                    break;
+                default:
+                    return true;
+            }
+        }
+    }
+
     private Expression ReinterpretAssignmentTarget(Expression expr)
         => expr switch
         {

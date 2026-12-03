@@ -3492,6 +3492,12 @@ public sealed partial class JsCompiler
         }
         else
         {
+            // §B.3.5 — `for (var x = e in o)` runs the initializer before o.
+            if (fi.Left is VariableDeclaration { Kind: "var" } initVar && initVar.Declarations[0].Init is not null)
+            {
+                EmitVarDecl(initVar);
+            }
+
             EmitExpression(fi.Right);
         }
 
@@ -3750,6 +3756,11 @@ public sealed partial class JsCompiler
                 return;
             case MemberExpression me:
                 StoreMemberTarget(me);
+                return;
+            case CallExpression call when !_b.IsStrict && Parse.JsParser.IsCallTargetShape(call):
+                _b.Emit(Opcode.Pop); // the iteration value
+                TryEmitWebCompatCallTarget(call);
+                _b.Emit(Opcode.Pop);
                 return;
             case Expression pattern:
                 EmitPatternFromStack(pattern, isDeclaration: false);
@@ -4604,6 +4615,11 @@ public sealed partial class JsCompiler
                 return;
             }
         }
+        if (TryEmitWebCompatCallTarget(up.Argument))
+        {
+            return;
+        }
+
         // §13.4.1 — the operand of a prefix/postfix ++/-- must be a valid simple
         // assignment target (an Identifier or MemberExpression). Anything else
         // (a call, literal, ImportCall, etc.) is an early SyntaxError, not a
@@ -4957,7 +4973,30 @@ public sealed partial class JsCompiler
         // IsPattern branch above; member and identifier targets by the branches
         // in between. Anything reaching here (e.g. `f() = x`, `1 = x`) is an
         // invalid assignment target — §13.15.1 makes these early SyntaxErrors.
+        if (!IsLogicalAssignOp(a.Op) && TryEmitWebCompatCallTarget(a.Target))
+        {
+            return;
+        }
+
         throw new Parse.JsParseException($"invalid assignment target '{a.Target.GetType().Name}'", a.Start);
+    }
+
+    /// <summary>§B.3.6 — sloppy code evaluates a call used as an assignment
+    /// target, then throws a ReferenceError before reading or writing anything.
+    /// Returns false when <paramref name="target"/> is not such a call.</summary>
+    private bool TryEmitWebCompatCallTarget(Expression target)
+    {
+        if (_b.IsStrict || !Parse.JsParser.IsCallTargetShape(target))
+        {
+            return false;
+        }
+
+        EmitExpression(target);
+        _b.Emit(Opcode.Pop);
+        _b.EmitU16(Opcode.ThrowReferenceError, _b.AddConstant("Invalid left-hand side in assignment"));
+        // Keep the stack shape of an expression for the code after the throw.
+        _b.Emit(Opcode.LoadUndefined);
+        return true;
     }
 
     /// <summary>
