@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Js.Runtime;
 
@@ -38,6 +39,7 @@ internal static class Uint8ArrayBase64
         ArgumentNullException.ThrowIfNull(realm);
         var ctor = realm.GlobalObject.GetOwnPropertyDescriptor("Uint8Array")!.Value.Value.AsObject;
         var proto = ctor.GetOwnPropertyDescriptor("prototype")!.Value.Value.AsObject;
+        s_prototypes.AddOrUpdate(realm, proto);
 
         IntrinsicHelpers.DefineMethod(realm, ctor, "fromBase64", 1, (_, args) =>
         {
@@ -181,6 +183,38 @@ internal static class Uint8ArrayBase64
         {
             throw new JsThrow(realm.NewSyntaxError(result.Error));
         }
+    }
+
+    /// <summary>%Uint8Array.prototype% of each realm, recorded at install so a
+    /// script that replaces the global cannot change it.</summary>
+    private static readonly ConditionalWeakTable<JsRealm, JsObject> s_prototypes = new();
+
+    private static readonly string[] s_bufferGlobals = ["Uint8Array", "ArrayBuffer", "DataView"];
+
+    /// <summary>A Uint8Array over an immutable ArrayBuffer that holds a copy of
+    /// <paramref name="bytes"/>, the default export of a bytes module.</summary>
+    internal static JsTypedArray CreateImmutable(JsRealm realm, ReadOnlySpan<byte> bytes)
+    {
+        // The buffer intrinsics install on first use of any of their globals;
+        // reading one runs that install, after which Install has recorded the
+        // prototype. A script can delete the globals before first use.
+        if (!s_prototypes.TryGetValue(realm, out var proto))
+        {
+            foreach (var name in s_bufferGlobals)
+            {
+                _ = realm.GlobalObject.GetOwnPropertyDescriptor(name);
+            }
+
+            if (!s_prototypes.TryGetValue(realm, out proto))
+            {
+                throw new JsThrow(realm.NewTypeError("Uint8Array is not available in this realm"));
+            }
+        }
+
+        var buffer = new JsArrayBuffer(realm.ArrayBufferPrototype, bytes.Length);
+        bytes.CopyTo(buffer.GetSpan());
+        buffer.MarkImmutable();
+        return new JsTypedArray(proto, JsTypedArrayKind.Uint8, buffer, 0, bytes.Length, lengthTracking: false, realm);
     }
 
     private static JsTypedArray Allocate(JsRealm realm, JsObject proto, List<byte> bytes)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Starling.Js.Bytecode;
 using Starling.Js.Intrinsics;
 using Starling.Js.Parse;
@@ -310,15 +311,14 @@ public sealed class ModuleLoader
             return existing;
         }
 
-        var source = _host.FetchSource(key.Url)
-            ?? throw new JsThrow(_runtime.Realm.NewError(
-                _runtime.Realm.TypeErrorPrototype, $"Failed to fetch module: {key.Url}"));
-
         var record = type switch
         {
-            ModuleType.JavaScript => CreateSourceTextModule(key.Url, source),
-            ModuleType.Json => CreateJsonModule(key.Url, source),
-            _ => throw new ArgumentOutOfRangeException(nameof(type)),
+            ModuleType.JavaScript => CreateSourceTextModule(key.Url, FetchSourceOrThrow(key.Url)),
+            ModuleType.Json => CreateDefaultExportModule(key.Url, JsonObj.ParseText(_runtime.Realm, FetchSourceOrThrow(key.Url))),
+            ModuleType.Text => CreateDefaultExportModule(key.Url, JsValue.String(FetchSourceOrThrow(key.Url))),
+            ModuleType.Bytes => CreateDefaultExportModule(key.Url, JsValue.Object(
+                Uint8ArrayBase64.CreateImmutable(_runtime.Realm, _host.FetchBytes(key.Url) ?? throw FetchFailed(key.Url)))),
+            _ => throw new UnreachableException(),
         };
         _registry[key] = record;
         return record;
@@ -345,11 +345,16 @@ public sealed class ModuleLoader
         return record;
     }
 
-    /// <summary>CreateDefaultExportSyntheticModule for a JSON module: the only
-    /// export is <c>default</c>, the result of %JSON.parse% on the source.</summary>
-    private ModuleRecord CreateJsonModule(string url, string source)
+    private string FetchSourceOrThrow(string url) => _host.FetchSource(url) ?? throw FetchFailed(url);
+
+    private JsThrow FetchFailed(string url)
+        => new(_runtime.Realm.NewError(_runtime.Realm.TypeErrorPrototype, $"Failed to fetch module: {url}"));
+
+    /// <summary>CreateDefaultExportSyntheticModule: a module whose only export
+    /// is <c>default</c>, bound to <paramref name="value"/>. JSON, text and
+    /// bytes modules are built this way.</summary>
+    private ModuleRecord CreateDefaultExportModule(string url, JsValue value)
     {
-        var value = JsonObj.ParseText(_runtime.Realm, source);
         var compiled = JsCompiler.CompileModule(new JsParser("").ParseModule(), url);
         var record = new ModuleRecord(url, compiled.Chunk, Array.Empty<ModuleImportEntry>(),
             new[] { new ModuleExportEntry("default", null, null, JsCompiler.DefaultBindingName) },
@@ -1384,8 +1389,8 @@ public sealed class ModuleLoader
     }
 
     /// <summary>The module type that a <c>with</c> clause asks for. A key other
-    /// than <c>type</c> is a SyntaxError (the static import rule); a type other than <c>json</c> is a
-    /// TypeError, because this host supports no other.</summary>
+    /// than <c>type</c> is a SyntaxError (the static import rule); a type other
+    /// than <c>json</c>, <c>text</c> or <c>bytes</c> is a TypeError.</summary>
     private ModuleType ModuleTypeFor(IReadOnlyList<Ast.ImportAttribute> attributes)
     {
         string? type = null;
@@ -1403,6 +1408,8 @@ public sealed class ModuleLoader
         {
             null => ModuleType.JavaScript,
             "json" => ModuleType.Json,
+            "text" => ModuleType.Text,
+            "bytes" => ModuleType.Bytes,
             _ => throw new JsThrow(_runtime.Realm.NewTypeError($"Unsupported module type '{type}'")),
         };
     }
@@ -1415,6 +1422,8 @@ internal enum ModuleType
     Unknown = 0,
     JavaScript,
     Json,
+    Text,
+    Bytes,
 }
 
 internal readonly record struct ModuleKey(string Url, ModuleType Type);
@@ -1433,4 +1442,10 @@ public interface IModuleHost
     /// <summary>Fetch the source text for an already-resolved module URL. Return
     /// null on failure.</summary>
     string? FetchSource(string resolvedUrl);
+
+    /// <summary>Fetch the raw bytes of an already-resolved module URL, for a
+    /// <c>bytes</c> module. Return null on failure. The default encodes
+    /// <see cref="FetchSource"/> as UTF-8, which is exact only for text; a
+    /// host that can serve binary data overrides it.</summary>
+    byte[]? FetchBytes(string resolvedUrl) => FetchSource(resolvedUrl) is { } source ? System.Text.Encoding.UTF8.GetBytes(source) : null;
 }

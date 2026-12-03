@@ -257,6 +257,26 @@ public class ModuleConformanceTests
         RunGraph(modules, "main").AsNumber.Should().Be(2);
     }
 
+    [Spec("proposal-import-text", "https://tc39.es/proposal-import-text/", "CreateTextModule")]
+    [Spec("proposal-import-bytes", "https://tc39.es/proposal-import-bytes/", "CreateBytesModule")]
+    [SpecFact]
+    public void Text_and_bytes_imports_bind_the_source_and_an_immutable_Uint8Array_of_it()
+    {
+        var modules = new Dictionary<string, string>
+        {
+            ["data"] = "export default 'js';",
+            ["main"] = """
+                import js from 'data';
+                import text from 'data' with { type: 'text' };
+                import bytes from 'data' with { type: 'bytes' };
+                const dyn = await import('data', { with: { type: 'bytes' } });
+                report([js, text, bytes instanceof Uint8Array, bytes.length, bytes[0], bytes.buffer.immutable,
+                    Object.getPrototypeOf(bytes) === Uint8Array.prototype, dyn.default === bytes].join('|'));
+                """,
+        };
+        RunGraph(modules, "main").AsString.Should().Be("js|export default 'js';|true|20|101|true|true|true");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-HostLoadImportedModule", "16.2.1.10 HostLoadImportedModule")]
     [SpecFact]
     public void An_unsupported_attribute_key_is_a_syntax_error()
