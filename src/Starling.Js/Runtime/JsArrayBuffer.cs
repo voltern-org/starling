@@ -41,19 +41,15 @@ public sealed class JsArrayBuffer : JsObject
 
     private IJsArrayBufferStorage Storage { get; set; }
 
-    /// <summary>True for a SharedArrayBuffer (§25.2).</summary>
-    public bool IsShared { get; private set; }
+    /// <summary>The block of a SharedArrayBuffer (§25.2); null for an ArrayBuffer.</summary>
+    internal SharedDataBlock? SharedBlock { get; private init; }
 
-    /// <summary>Creates a SharedArrayBuffer; <paramref name="maxByteLength"/> is -1
-    /// for a fixed-length buffer. Throws <see cref="OutOfMemoryException"/> when the
-    /// block cannot be allocated.</summary>
-    internal static JsArrayBuffer CreateShared(JsObject? prototype, int byteLength, int maxByteLength)
+    public bool IsShared => SharedBlock is not null;
+
+    /// <summary>Creates a SharedArrayBuffer object that views <paramref name="block"/>.</summary>
+    internal static JsArrayBuffer CreateShared(JsObject? prototype, SharedDataBlock block)
     {
-        var buffer = maxByteLength >= 0
-            ? new JsArrayBuffer(prototype, byteLength, maxByteLength)
-            : new JsArrayBuffer(prototype, byteLength);
-        buffer.IsShared = true;
-        return buffer;
+        return new JsArrayBuffer(prototype, block) { SharedBlock = block, MaxByteLength = block.MaxByteLength };
     }
 
     public int ByteLength => Storage.ByteLength;

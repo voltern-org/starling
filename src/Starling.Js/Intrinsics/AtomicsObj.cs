@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
 using System.Numerics;
-using System.Runtime.CompilerServices;
+using System.Diagnostics;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -9,9 +9,10 @@ namespace Starling.Js.Intrinsics;
 /// <summary>ECMA-262 §25.4 The Atomics Object.</summary>
 public static class AtomicsObj
 {
-    /// <summary>WaiterList records of each shared buffer, by byte index.
-    /// Only <c>waitAsync</c> adds waiters, because the only agent cannot block.</summary>
-    private static readonly ConditionalWeakTable<JsArrayBuffer, Dictionary<int, List<JsPromise>>> WaiterLists = new();
+    /// <summary>The critical section of the memory model: atomic operations and
+    /// the waiter lists of every Shared Data Block, which agents on other threads
+    /// may use at the same time.</summary>
+    private static readonly object Gate = new();
 
     private enum RmwOp
     {
@@ -207,19 +208,22 @@ public static class AtomicsObj
         var byteIndex = ValidateAtomicAccess(realm, ta, Arg(args, 1));
         var v = ToBits(CoerceValue(realm, ta, Arg(args, 2)));
         RevalidateAtomicAccess(realm, ta, byteIndex);
-        var old = ReadBits(ta, byteIndex);
-        var next = op switch
+        lock (Gate)
         {
-            RmwOp.Add => unchecked(old + v),
-            RmwOp.And => old & v,
-            RmwOp.Exchange => v,
-            RmwOp.Or => old | v,
-            RmwOp.Sub => unchecked(old - v),
-            RmwOp.Xor => old ^ v,
-            _ => throw new ArgumentOutOfRangeException(nameof(op)),
-        };
-        WriteBits(ta, byteIndex, Truncate(ta, next));
-        return FromBits(ta, old);
+            var old = ReadBits(ta, byteIndex);
+            var next = op switch
+            {
+                RmwOp.Add => unchecked(old + v),
+                RmwOp.And => old & v,
+                RmwOp.Exchange => v,
+                RmwOp.Or => old | v,
+                RmwOp.Sub => unchecked(old - v),
+                RmwOp.Xor => old ^ v,
+                _ => throw new ArgumentOutOfRangeException(nameof(op)),
+            };
+            WriteBits(ta, byteIndex, Truncate(ta, next));
+            return FromBits(ta, old);
+        }
     }
 
     private static JsValue CompareExchange(JsRealm realm, JsValue[] args)
@@ -229,13 +233,16 @@ public static class AtomicsObj
         var expected = Truncate(ta, ToBits(CoerceValue(realm, ta, Arg(args, 2))));
         var replacement = Truncate(ta, ToBits(CoerceValue(realm, ta, Arg(args, 3))));
         RevalidateAtomicAccess(realm, ta, byteIndex);
-        var old = ReadBits(ta, byteIndex);
-        if (old == expected)
+        lock (Gate)
         {
-            WriteBits(ta, byteIndex, replacement);
-        }
+            var old = ReadBits(ta, byteIndex);
+            if (old == expected)
+            {
+                WriteBits(ta, byteIndex, replacement);
+            }
 
-        return FromBits(ta, old);
+            return FromBits(ta, old);
+        }
     }
 
     private static JsValue Load(JsRealm realm, JsValue[] args)
@@ -243,7 +250,10 @@ public static class AtomicsObj
         var ta = ValidateIntegerTypedArray(realm, Arg(args, 0), waitable: false, forWrite: false);
         var byteIndex = ValidateAtomicAccess(realm, ta, Arg(args, 1));
         RevalidateAtomicAccess(realm, ta, byteIndex);
-        return FromBits(ta, ReadBits(ta, byteIndex));
+        lock (Gate)
+        {
+            return FromBits(ta, ReadBits(ta, byteIndex));
+        }
     }
 
     /// <summary>Returns the coerced value, not the stored bits.</summary>
@@ -253,7 +263,10 @@ public static class AtomicsObj
         var byteIndex = ValidateAtomicAccess(realm, ta, Arg(args, 1));
         var v = CoerceValue(realm, ta, Arg(args, 2));
         RevalidateAtomicAccess(realm, ta, byteIndex);
-        WriteBits(ta, byteIndex, Truncate(ta, ToBits(v)));
+        lock (Gate)
+        {
+            WriteBits(ta, byteIndex, Truncate(ta, ToBits(v)));
+        }
 
         return v;
     }
@@ -303,39 +316,116 @@ public static class AtomicsObj
         return new WaitRequest(ta, byteIndex, value, timeout);
     }
 
-    /// <summary>Atomics.wait. The engine runs one agent, which cannot
-    /// suspend, so the AgentCanSuspend check in DoWait always throws.</summary>
     private static JsValue Wait(JsRealm realm, JsValue[] args)
     {
-        _ = ValidateWait(realm, args, "wait");
-        throw new JsThrow(realm.NewTypeError("Atomics.wait cannot suspend this agent"));
+        var request = ValidateWait(realm, args, "wait");
+        var agent = realm.OwnerRuntime;
+        if (agent is not { CanBlock: true })
+        {
+            throw new JsThrow(realm.NewTypeError("Atomics.wait cannot suspend this agent"));
+        }
+
+        var block = request.TypedArray.Buffer.SharedBlock!;
+        var started = Stopwatch.GetTimestamp();
+        lock (Gate)
+        {
+            if (ReadBits(request.TypedArray, request.ByteIndex) != request.Value)
+            {
+                return JsValue.String("not-equal");
+            }
+
+            var waiter = new AtomicsWaiter { Agent = agent, Promise = null };
+            AddWaiter(block, request.ByteIndex, waiter);
+            while (!waiter.Notified)
+            {
+                var remainingMs = request.TimeoutMs - Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (remainingMs <= 0)
+                {
+                    RemoveWaiter(block, request.ByteIndex, waiter);
+                    return JsValue.String("timed-out");
+                }
+
+                if (agent.AbortToken.IsCancellationRequested)
+                {
+                    RemoveWaiter(block, request.ByteIndex, waiter);
+                    agent.AbortToken.ThrowIfCancellationRequested();
+                }
+
+                // Wake at least every 100 ms so a host abort ends the wait.
+                Monitor.Wait(Gate, (int)Math.Clamp(Math.Ceiling(remainingMs), 1, 100));
+            }
+
+            return JsValue.String("ok");
+        }
     }
 
-    /// <summary>Atomics.waitAsync. A finite timeout never settles the
-    /// promise, because the host has no timer to run the timeout job.</summary>
+    /// <summary>A finite timeout settles the promise through the host's
+    /// <see cref="JsRuntime.EnqueueTimeoutJob"/>; without one it never times out.</summary>
     private static JsValue WaitAsync(JsRealm realm, JsValue[] args)
     {
         var request = ValidateWait(realm, args, "waitAsync");
-        if (ReadBits(request.TypedArray, request.ByteIndex) != request.Value)
+        var block = request.TypedArray.Buffer.SharedBlock!;
+        var agent = realm.OwnerRuntime!;
+        AtomicsWaiter waiter;
+        lock (Gate)
         {
-            return AsyncResult(realm, false, JsValue.String("not-equal"));
+            if (ReadBits(request.TypedArray, request.ByteIndex) != request.Value)
+            {
+                return AsyncResult(realm, false, JsValue.String("not-equal"));
+            }
+
+            if (request.TimeoutMs == 0)
+            {
+                return AsyncResult(realm, false, JsValue.String("timed-out"));
+            }
+
+            waiter = new AtomicsWaiter { Agent = agent, Promise = new JsPromise(realm.PromisePrototype) };
+            AddWaiter(block, request.ByteIndex, waiter);
         }
 
-        if (request.TimeoutMs == 0)
+        if (!double.IsPositiveInfinity(request.TimeoutMs) && agent.EnqueueTimeoutJob is { } enqueue)
         {
-            return AsyncResult(realm, false, JsValue.String("timed-out"));
+            enqueue(() => TimeOut(realm, block, request.ByteIndex, waiter), TimeSpan.FromMilliseconds(Math.Min(request.TimeoutMs, int.MaxValue)));
         }
 
-        var promise = new JsPromise(realm.PromisePrototype);
-        var lists = WaiterLists.GetOrCreateValue(request.TypedArray.Buffer);
-        if (!lists.TryGetValue(request.ByteIndex, out var list))
+        return AsyncResult(realm, true, JsValue.Object(waiter.Promise!));
+    }
+
+    private static void TimeOut(JsRealm realm, SharedDataBlock block, int byteIndex, AtomicsWaiter waiter)
+    {
+        lock (Gate)
+        {
+            if (waiter.Notified)
+            {
+                return;
+            }
+
+            waiter.Notified = true;
+            RemoveWaiter(block, byteIndex, waiter);
+        }
+
+        PromiseCtor.Resolve(realm, waiter.Promise!, JsValue.String("timed-out"));
+    }
+
+    private static void AddWaiter(SharedDataBlock block, int byteIndex, AtomicsWaiter waiter)
+    {
+        if (!block.Waiters.TryGetValue(byteIndex, out var list))
         {
             list = [];
-            lists.Add(request.ByteIndex, list);
+            block.Waiters.Add(byteIndex, list);
         }
 
-        list.Add(promise);
-        return AsyncResult(realm, true, JsValue.Object(promise));
+        list.Add(waiter);
+    }
+
+    private static void RemoveWaiter(SharedDataBlock block, int byteIndex, AtomicsWaiter waiter)
+    {
+        var list = block.Waiters[byteIndex];
+        list.Remove(waiter);
+        if (list.Count == 0)
+        {
+            block.Waiters.Remove(byteIndex);
+        }
     }
 
     private static JsValue AsyncResult(JsRealm realm, bool isAsync, JsValue value)
@@ -346,8 +436,8 @@ public static class AtomicsObj
         return JsValue.Object(result);
     }
 
-    /// <summary>Atomics.notify. Every waiter belongs to this agent, so
-    /// NotifyWaiter resolves its promise at once.</summary>
+    /// <summary>A waiter of this agent has its promise resolved at once; a waiter
+    /// of another agent gets a job in that agent's queue.</summary>
     private static JsValue Notify(JsRealm realm, JsValue[] args)
     {
         var ta = ValidateIntegerTypedArray(realm, Arg(args, 0), waitable: true, forWrite: false);
@@ -356,27 +446,51 @@ public static class AtomicsObj
         var count = countArg.IsUndefined
             ? double.PositiveInfinity
             : Math.Max(AbstractOperations.ToIntegerOrInfinity(realm, countArg), 0);
-        if (!ta.Buffer.IsShared
-            || !WaiterLists.TryGetValue(ta.Buffer, out var lists)
-            || !lists.TryGetValue(byteIndex, out var list))
+        if (ta.Buffer.SharedBlock is not { } block)
         {
             return JsValue.Number(0);
         }
 
-        var n = 0;
-        while (list.Count > 0 && n < count)
+        var woken = new List<AtomicsWaiter>();
+        lock (Gate)
         {
-            var promise = list[0];
-            list.RemoveAt(0);
-            PromiseCtor.Resolve(realm, promise, JsValue.String("ok"));
-            n++;
+            if (block.Waiters.TryGetValue(byteIndex, out var list))
+            {
+                while (list.Count > 0 && woken.Count < count)
+                {
+                    var waiter = list[0];
+                    list.RemoveAt(0);
+                    waiter.Notified = true;
+                    woken.Add(waiter);
+                }
+
+                if (list.Count == 0)
+                {
+                    block.Waiters.Remove(byteIndex);
+                }
+            }
+
+            Monitor.PulseAll(Gate);
         }
 
-        if (list.Count == 0)
+        foreach (var waiter in woken)
         {
-            lists.Remove(byteIndex);
+            if (waiter.Promise is not { } promise)
+            {
+                continue;
+            }
+
+            if (ReferenceEquals(waiter.Agent, realm.OwnerRuntime))
+            {
+                PromiseCtor.Resolve(realm, promise, JsValue.String("ok"));
+            }
+            else
+            {
+                var waiterRealm = waiter.Agent.Realm;
+                waiterRealm.Microtasks.Enqueue(() => PromiseCtor.Resolve(waiterRealm, promise, JsValue.String("ok")));
+            }
         }
 
-        return JsValue.Number(n);
+        return JsValue.Number(woken.Count);
     }
 }

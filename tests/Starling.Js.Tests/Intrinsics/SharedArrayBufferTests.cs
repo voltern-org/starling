@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Js.Bytecode;
+using Starling.Js.Intrinsics;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Spec;
@@ -59,10 +60,23 @@ public class SharedArrayBufferTests
             .AsString.Should().Be("RangeError:4");
     }
 
-    private static JsValue Eval(string src)
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-sharedarraybuffer-objects", "SharedArrayBuffer Objects")]
+    public void A_buffer_shared_with_another_realm_sees_its_writes_and_growth()
     {
-        var program = new JsParser(src).ParseProgram();
-        var chunk = JsCompiler.CompileForEval(program);
-        return new JsVm(new JsRuntime()).Run(chunk);
+        var first = new JsRuntime();
+        var firstVm = new JsVm(first);
+        var buffer = (JsArrayBuffer)Run(firstVm, "var sab = new SharedArrayBuffer(2, { maxByteLength: 4 }); sab;").AsObject;
+        var second = new JsRuntime();
+        second.SetGlobal("sab", JsValue.Object(SharedArrayBufferCtor.CreateSharing(second.Realm, buffer)));
+
+        Run(new JsVm(second), "new Uint8Array(sab)[1] = 9; sab.grow(4); new Uint8Array(sab)[3] = 7;");
+
+        Run(firstVm, "var a = new Uint8Array(sab); [sab.byteLength, a[1], a[3], sab.constructor === SharedArrayBuffer].join();")
+            .AsString.Should().Be("4,9,7,true");
     }
+
+    private static JsValue Eval(string src) => Run(new JsVm(new JsRuntime()), src);
+
+    private static JsValue Run(JsVm vm, string src) => vm.Run(JsCompiler.CompileForEval(new JsParser(src).ParseProgram()));
 }

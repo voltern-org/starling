@@ -84,14 +84,30 @@ public static class SharedArrayBufferCtor
             throw new JsThrow(realm.NewRangeError("SharedArrayBuffer allocation is too large"));
         }
 
+        SharedDataBlock block;
         try
         {
-            return JsArrayBuffer.CreateShared(instProto, (int)byteLength, (int)maxByteLength);
+            block = new SharedDataBlock((int)byteLength, (int)maxByteLength);
         }
         catch (OutOfMemoryException)
         {
             throw new JsThrow(realm.NewRangeError("SharedArrayBuffer allocation failed"));
         }
+
+        return JsArrayBuffer.CreateShared(instProto, block);
+    }
+
+    /// <summary>Creates a SharedArrayBuffer in <paramref name="realm"/> that views
+    /// the same Shared Data Block as <paramref name="source"/>, as when a host
+    /// sends a shared buffer to another agent. Call it on the thread that runs
+    /// <paramref name="realm"/>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="source"/> is not shared.</exception>
+    public static JsArrayBuffer CreateSharing(JsRealm realm, JsArrayBuffer source)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(source);
+        var block = source.SharedBlock ?? throw new ArgumentException("The buffer is not a SharedArrayBuffer.", nameof(source));
+        return JsArrayBuffer.CreateShared(Of(realm).Prototype, block);
     }
 
     /// <summary>§25.2.5.3 SharedArrayBuffer.prototype.grow.</summary>
@@ -104,28 +120,34 @@ public static class SharedArrayBufferCtor
         }
 
         var newByteLength = AbstractOperations.ToIndex(realm, Arg(args, 0));
-        if (newByteLength > buffer.MaxByteLength)
-        {
-            throw new JsThrow(realm.NewRangeError("SharedArrayBuffer.prototype.grow beyond maxByteLength"));
-        }
+        var block = buffer.SharedBlock!;
 
-        if (newByteLength == buffer.ByteLength)
+        // Agents on other threads may grow the same block.
+        lock (block)
         {
-            return JsValue.Undefined;
-        }
+            if (newByteLength > block.MaxByteLength)
+            {
+                throw new JsThrow(realm.NewRangeError("SharedArrayBuffer.prototype.grow beyond maxByteLength"));
+            }
 
-        if (newByteLength < buffer.ByteLength)
-        {
-            throw new JsThrow(realm.NewRangeError("SharedArrayBuffer.prototype.grow cannot shrink"));
-        }
+            if (newByteLength == block.ByteLength)
+            {
+                return JsValue.Undefined;
+            }
 
-        try
-        {
-            buffer.Resize((int)newByteLength);
-        }
-        catch (OutOfMemoryException)
-        {
-            throw new JsThrow(realm.NewRangeError("SharedArrayBuffer.prototype.grow allocation failed"));
+            if (newByteLength < block.ByteLength)
+            {
+                throw new JsThrow(realm.NewRangeError("SharedArrayBuffer.prototype.grow cannot shrink"));
+            }
+
+            try
+            {
+                block.Grow((int)newByteLength);
+            }
+            catch (OutOfMemoryException)
+            {
+                throw new JsThrow(realm.NewRangeError("SharedArrayBuffer.prototype.grow allocation failed"));
+            }
         }
 
         return JsValue.Undefined;
@@ -150,7 +172,7 @@ public static class SharedArrayBufferCtor
             throw new JsThrow(realm.NewTypeError("SharedArrayBuffer species constructor did not return a SharedArrayBuffer"));
         }
 
-        if (ReferenceEquals(result, buffer))
+        if (ReferenceEquals(result.SharedBlock, buffer.SharedBlock))
         {
             throw new JsThrow(realm.NewTypeError("SharedArrayBuffer species constructor returned the same buffer"));
         }
