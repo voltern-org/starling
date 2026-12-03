@@ -29,9 +29,10 @@ public static class ShadowRealmCtor
                 // it shares the Symbol.for registry.
                 var child = realm.OwnerRuntime!.CreateRuntimeInSameAgent();
                 child.Realm.ConsoleSink = realm.ConsoleSink;
+                child.AbortToken = realm.OwnerRuntime.AbortToken;
                 // One agent has one job queue: the inner realm's jobs run in
                 // the caller realm's queue, each with the inner realm active.
-                child.Realm.Microtasks.SetHostScheduler(job => realm.Microtasks.Enqueue(() => child.WithActiveVm(_ =>
+                child.Realm.Microtasks.SetHostScheduler(job => realm.Microtasks.Enqueue(() => InRealm(child.Realm, _ =>
                 {
                     job();
                     return JsValue.Undefined;
@@ -105,13 +106,20 @@ public static class ShadowRealmCtor
         }
 
         JsValue result;
+        JsValue? thrown = null;
         try
         {
-            result = evalRuntime.WithActiveVm(vm => vm.RunEval(chunk));
+            result = InRealm(evalRuntime.Realm, vm => vm.RunEval(chunk));
         }
         catch (JsThrow ex)
         {
-            throw new JsThrow(callerRealm.NewTypeError("ShadowRealm evaluation threw: " + Describe(ex.Value)));
+            result = JsValue.Undefined;
+            thrown = ex.Value;
+        }
+
+        if (thrown is { } value)
+        {
+            throw new JsThrow(callerRealm.NewTypeError("ShadowRealm evaluation threw: " + Describe(value)));
         }
 
         return GetWrappedValue(callerRealm, evalRuntime.Realm, callerRealm, result);
@@ -131,7 +139,7 @@ public static class ShadowRealmCtor
             return result;
         }
 
-        var onFulfilled = new JsNativeFunction(evalRealm, "", 1, (_, args) =>
+        var onFulfilled = new JsNativeFunction(callerRealm, "", 1, (_, args) =>
         {
             var ns = args.Length > 0 && args[0].IsObject ? args[0].AsObject : null;
             if (ns is null || !ns.Has(exportName))
@@ -147,23 +155,25 @@ public static class ShadowRealmCtor
             }
             catch (JsThrow ex)
             {
-                PromiseCtor.Reject(callerRealm, result, ex.Value);
+                PromiseCtor.Reject(callerRealm, result, callerRealm.NewTypeError("ShadowRealm.prototype.importValue: cannot read the export: " + Describe(ex.Value)));
             }
 
             return JsValue.Undefined;
         }, isConstructor: false);
-        var onRejected = new JsNativeFunction(evalRealm, "", 1, (_, args) =>
+        var onRejected = new JsNativeFunction(callerRealm, "", 1, (_, args) =>
         {
             var reason = args.Length > 0 ? args[0] : JsValue.Undefined;
             PromiseCtor.Reject(callerRealm, result, callerRealm.NewTypeError("ShadowRealm.prototype.importValue: import failed: " + Describe(reason)));
             return JsValue.Undefined;
         }, isConstructor: false);
 
-        InRealm(evalRealm, vm =>
+        // PerformPromiseThen, not a lookup of `then`: script in the inner
+        // realm can replace Promise.prototype.then.
+        InRealm(evalRealm, _ =>
         {
             var inner = loader.ImportDynamic(JsValue.String(specifier), JsValue.Undefined, Ast.ImportPhase.Evaluation, referrer);
-            var then = AbstractOperations.Get(vm, inner, "then");
-            return AbstractOperations.Call(vm, then, JsValue.Object(inner), [JsValue.Object(onFulfilled), JsValue.Object(onRejected)]);
+            return PromiseCtor.PerformPromiseThen(evalRealm, inner, JsValue.Object(onFulfilled), JsValue.Object(onRejected),
+                PromiseCtor.NewPromiseCapability(evalRealm));
         });
         return result;
     }
@@ -185,15 +195,24 @@ public static class ShadowRealmCtor
             throw new JsThrow(errorRealm.NewTypeError("ShadowRealm: only primitives and callables cross the realm boundary"));
         }
 
-        return JsValue.Object(CreateWrappedFunction(intoRealm, fromRealm, value.AsObject));
+        return JsValue.Object(CreateWrappedFunction(intoRealm, fromRealm, errorRealm, value.AsObject));
     }
 
-    /// <summary>WrappedFunctionCreate. A TypeError from the wrapper is always
-    /// one of <paramref name="callerRealm"/>, the realm the wrapper lives in.</summary>
-    private static JsNativeFunction CreateWrappedFunction(JsRealm callerRealm, JsRealm targetRealm, JsObject target)
+    /// <summary>WrappedFunctionCreate. A call of the wrapper runs in
+    /// <paramref name="callerRealm"/>, the realm the wrapper lives in, so its
+    /// errors are that realm's. A failure to create the wrapper is a TypeError
+    /// of <paramref name="errorRealm"/>, the realm of the running execution
+    /// context.</summary>
+    private static JsNativeFunction CreateWrappedFunction(JsRealm callerRealm, JsRealm targetRealm, JsRealm errorRealm, JsObject target)
     {
         var wrapper = new JsNativeFunction(callerRealm, "", 0, (thisV, args) =>
         {
+            // A chain of wrappers recurses through native frames only.
+            if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            {
+                throw new JsThrow(callerRealm.NewRangeError("Maximum call stack size exceeded"));
+            }
+
             var wrappedArgs = new JsValue[args.Length];
             for (var i = 0; i < args.Length; i++)
             {
@@ -202,13 +221,23 @@ public static class ShadowRealmCtor
 
             var wrappedThis = GetWrappedValue(targetRealm, callerRealm, callerRealm, thisV);
             JsValue result;
+            JsValue? thrown = null;
             try
             {
                 result = InRealm(targetRealm, vm => AbstractOperations.Call(vm, JsValue.Object(target), wrappedThis, wrappedArgs));
             }
             catch (JsThrow ex)
             {
-                throw new JsThrow(callerRealm.NewTypeError("wrapped function threw: " + Describe(ex.Value)));
+                // Throw after the catch block: a catch block runs on top of the
+                // frames it unwinds, so a chain of wrappers that throws from
+                // inside catch blocks overflows the stack.
+                result = JsValue.Undefined;
+                thrown = ex.Value;
+            }
+
+            if (thrown is { } value)
+            {
+                throw new JsThrow(callerRealm.NewTypeError("wrapped function threw: " + Describe(value)));
             }
 
             return GetWrappedValue(callerRealm, targetRealm, callerRealm, result);
@@ -224,7 +253,7 @@ public static class ShadowRealmCtor
         }
         catch (JsThrow)
         {
-            throw new JsThrow(callerRealm.NewTypeError("ShadowRealm: cannot read the name or length of the wrapped function"));
+            throw new JsThrow(errorRealm.NewTypeError("ShadowRealm: cannot read the name or length of the wrapped function"));
         }
 
         return wrapper;
@@ -259,11 +288,29 @@ public static class ShadowRealmCtor
     /// the running execution context, so its natives and Proxy traps find a VM.</summary>
     private static JsValue InRealm(JsRealm realm, Func<JsVm, JsValue> body)
         => realm.OwnerRuntime is { } owner
-            ? owner.WithActiveVm(body)
-            : body(realm.ActiveVm!);
+            ? owner.WithActiveVm(vm => JsVm.RunAsActiveOnThread(vm, body))
+            : JsVm.RunAsActiveOnThread(realm.ActiveVm!, body);
 
+    /// <summary>The message for the TypeError copy of a value thrown across the
+    /// boundary. It reads only an own data property of an ordinary object, so
+    /// it runs no script: no getter, no Proxy trap.</summary>
     private static string Describe(JsValue thrown)
-        => thrown.IsObject && thrown.AsObject.Get("message") is { IsString: true } message
-            ? message.AsString
-            : "a non-error value";
+    {
+        const string fallback = "a non-error value";
+        if (!thrown.IsObject || thrown.AsObject is JsProxy)
+        {
+            return fallback;
+        }
+
+        try
+        {
+            return thrown.AsObject.GetOwnPropertyDescriptor("message") is { IsData: true } desc && desc.Value.IsString
+                ? desc.Value.AsString
+                : fallback;
+        }
+        catch (JsThrow)
+        {
+            return fallback;
+        }
+    }
 }
