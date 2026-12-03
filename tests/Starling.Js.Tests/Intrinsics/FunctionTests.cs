@@ -308,6 +308,19 @@ public class FunctionTests
 
     // ---------------------------------------------------------------- Helpers
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createdynamicfunction", "20.2.1.1.1 CreateDynamicFunction")]
+    [SpecFact]
+    public void Call_with_a_constructor_receiver_uses_the_intrinsic_prototype()
+    {
+        Run(@"
+            var GF = Object.getPrototypeOf(function* () {}).constructor;
+            var AF = Object.getPrototypeOf(async function () {}).constructor;
+            [Object.getPrototypeOf(Function.call(Array, '')) === Function.prototype,
+                Object.getPrototypeOf(GF.call(Array, '')) === GF.prototype,
+                Object.getPrototypeOf(AF.call(Array, '')) === AF.prototype].join();
+        ").AsString.Should().Be("true,true,true");
+    }
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();

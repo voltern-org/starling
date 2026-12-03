@@ -659,6 +659,16 @@ public class ArrayTests
         allocated.Should().BeLessThan(2 * 1024 * 1024);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-array", "23.1.1.1 Array ( ...values )")]
+    [SpecFact]
+    public void Call_with_a_constructor_receiver_is_not_a_construct()
+    {
+        Eval(@"
+            class K { static A = Array; }
+            (Object.getPrototypeOf(Array.call(Map)) === Array.prototype) + ',' + K.A(3).fill(0).join();
+        ").AsString.Should().Be("true,0,0,0");
+    }
+
     // ------------------------------------------------------------- Helpers
 
     private static JsValue Eval(string src)

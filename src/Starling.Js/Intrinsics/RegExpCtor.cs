@@ -240,7 +240,7 @@ public static class RegExpCtor
         var patternArg = args.Length > 0 ? args[0] : JsValue.Undefined;
         var flagsArg = args.Length > 1 ? args[1] : JsValue.Undefined;
 
-        var isConstruct = newTarget.IsObject && AbstractOperations.IsConstructor(newTarget);
+        var isConstruct = IntrinsicHelpers.IsConstructInvocation(newTarget);
         var patternIsRegExp = IsRegExpLike(realm, patternArg);
         if (!isConstruct && patternIsRegExp && flagsArg.IsUndefined)
         {

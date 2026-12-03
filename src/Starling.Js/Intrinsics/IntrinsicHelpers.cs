@@ -140,7 +140,7 @@ internal static class IntrinsicHelpers
     public static JsObject NewTargetPrototype(JsVm? vm, JsValue thisV, JsObject defaultProto,
         Func<JsRealm, JsObject>? intrinsicSelector)
     {
-        if (thisV.IsObject && AbstractOperations.IsConstructor(thisV))
+        if (AbstractOperations.IsNativeConstruct(thisV))
         {
             var proto = AbstractOperations.Get(vm, thisV.AsObject, "prototype");
             if (proto.IsObject)

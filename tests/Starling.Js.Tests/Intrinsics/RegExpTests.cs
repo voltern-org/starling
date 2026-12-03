@@ -426,6 +426,11 @@ public class RegExpTests
             .AsString.Should().Be("Maximum call stack size exceeded");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp-pattern-flags", "22.2.4.1 RegExp ( pattern, flags )")]
+    [SpecFact]
+    public void Call_with_a_constructor_receiver_returns_the_pattern()
+        => Run("var r = /a/; RegExp.call(Array, r) === r;").AsBool.Should().BeTrue();
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();

@@ -418,6 +418,14 @@ public class ProxyTests
             .AsString.Should().Be("TypeError");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-proxy-target-handler", "28.2.1.1 Proxy ( target, handler )")]
+    [SpecFact]
+    public void Call_with_a_constructor_receiver_throws_TypeError()
+    {
+        Eval("try { Proxy.call(Map, {}, {}); 'no error'; } catch (e) { e.constructor === TypeError ? 'TypeError' : 'other'; }")
+            .AsString.Should().Be("TypeError");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

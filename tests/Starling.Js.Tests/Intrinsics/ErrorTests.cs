@@ -281,6 +281,14 @@ public class ErrorTests
         Eval("AggregateError.length;").AsNumber.Should().Be(2);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-error-message", "20.5.1.1 Error ( message [ , options ] )")]
+    [SpecFact]
+    public void Call_with_a_constructor_receiver_creates_an_Error()
+    {
+        Eval("Error.call(Map, 'x') instanceof Error && TypeError.call(Map, 'x') instanceof TypeError;")
+            .AsBool.Should().BeTrue();
+    }
+
     // ---------------------------------------------------------- helpers
 
     private static JsValue Eval(string src)

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>
@@ -417,6 +418,13 @@ public class ObjectTests
             p.isPrototypeOf(c) + ',' + c.isPrototypeOf(p);
         ");
         r.AsString.Should().Be("true,false");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-object-value", "20.1.1.1 Object ( [ value ] )")]
+    [SpecFact]
+    public void Call_with_a_constructor_receiver_creates_an_ordinary_object()
+    {
+        Eval("Object.getPrototypeOf(Object.call(Map)) === Object.prototype;").AsBool.Should().BeTrue();
     }
 
     // ---------------------------------------------------------------- Helpers

@@ -31,7 +31,7 @@ public static class ObjectCtor
             // OrdinaryCreateFromConstructor an object prototyped from new.target.
             // `class S extends Object {}; new S()` then yields an S-prototyped
             // instance regardless of any argument.
-            if (newTarget.IsObject && AbstractOperations.IsConstructor(newTarget)
+            if (IntrinsicHelpers.IsConstructInvocation(newTarget)
                 && !ReferenceEquals(newTarget.AsObject, ctor))
             {
                 var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, objectProto, static r => r.ObjectPrototype);
