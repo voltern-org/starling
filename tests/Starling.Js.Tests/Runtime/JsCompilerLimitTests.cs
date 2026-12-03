@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Runtime;
 
@@ -222,6 +223,8 @@ public class JsCompilerLimitTests
         => Eval("var x = 1, r; try { x(" + Repeat("1,", 299) + "1); r = 'called'; } catch (e) { r = e.name; } r;")
             .AsString.Should().Be("TypeError");
 
+    // §19.2.1.1 — extra arguments do not stop a direct eval reading its caller's scope.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]
     [TestMethod]
     public void Direct_eval_with_more_than_255_arguments_reads_the_caller_scope()
         => Eval("(function(){ var x = 'local'; return eval('x'," + Repeat("1,", 299) + "1); })();")

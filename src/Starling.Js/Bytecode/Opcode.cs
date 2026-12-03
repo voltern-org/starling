@@ -269,11 +269,17 @@ public enum Opcode : byte
     /// direct eval declared a <c>var</c> over it, delete that var, restore the
     /// self-name's value and push true; otherwise push false (§19.2.1.4).</summary>
     DeleteVarOverSelfName,
-    /// <summary>[u16 nameIdx][u16 upIdx][u16 slot] — store in the local slot the
-    /// cell that the name resolves to: a var that a direct eval added to this
-    /// frame's variable environment, else the upvalue's cell (§19.2.1.4).
-    /// LoadCellLocal / StoreCellLocal on the slot then read or write it.</summary>
-    ResolveEvalVarOrUpvalue, // [u16 nameIdx][u16 upIdx][u16 slot]
+    /// <summary>[u16 nameIdx][u16 upIdx][u16 depth][u16 slot] — store in the
+    /// local slot the cell that the name resolves to: a var that a direct eval
+    /// added to the variable environment of a function deeper than the
+    /// upvalue's declaring function (at <c>depth</c>), else the upvalue's cell
+    /// (§9.1.2.1, §19.2.1.4). LoadCellLocal / StoreCellLocal on the slot then
+    /// read or write it.</summary>
+    ResolveEvalVarOrUpvalue, // [u16 nameIdx][u16 upIdx][u16 depth][u16 slot]
+    /// <summary>[u16 nameIdx][u16 depth] — delete the eval var that shadows an
+    /// upvalue declared at <c>depth</c> and push true, or push false when no
+    /// eval var shadows it (§13.5.1.2).</summary>
+    DeleteEvalVarAbove, // [u16 nameIdx][u16 depth]
     /// <summary>wp:M3-73 — [u16 nameIdx] — §19.2.1.3 EvalDeclarationInstantiation
     /// (non-global branch). Idempotent var/function pre-declaration into the
     /// caller frame's eval-introduced var store: create a binding (value

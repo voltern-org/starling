@@ -268,10 +268,20 @@ public static class Disassembler
                     {
                         var nameIdx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
                         var upIdx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 2, 2));
-                        var slot = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 4, 2));
-                        i += 6;
+                        var depth = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 4, 2));
+                        var slot = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 6, 2));
+                        i += 8;
                         sb.Append(op).Append(' ').Append(nameIdx).Append(" up=").Append(upIdx)
-                          .Append(" slot=").Append(slot);
+                          .Append(" depth=").Append(depth).Append(" slot=").Append(slot);
+                        sb.Append("  ; ").Append(FormatConstant(chunk.Constants[nameIdx]));
+                        break;
+                    }
+                case Opcode.DeleteEvalVarAbove:
+                    {
+                        var nameIdx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
+                        var depth = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 2, 2));
+                        i += 4;
+                        sb.Append(op).Append(' ').Append(nameIdx).Append(" depth=").Append(depth);
                         sb.Append("  ; ").Append(FormatConstant(chunk.Constants[nameIdx]));
                         break;
                     }

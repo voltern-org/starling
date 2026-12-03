@@ -347,4 +347,81 @@ public class DirectEvalCallerScopeTests
               return [r, s, typeof e].join();
             })();
             """).AsString.Should().Be("1,2,function");
+
+    // §9.1.2.1 — the nearest binding wins, whether it is declared or an eval var.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getidentifierreference", "9.1.2.1")]
+    [SpecFact]
+    public void Eval_var_of_an_outer_function_does_not_shadow_a_nearer_declared_var()
+        => Eval("""
+            function outer(){
+              eval('var x = 1');
+              return (function mid(){ var x = 2; return (function inner(){ return x; })(); })();
+            }
+            outer();
+            """).AsNumber.Should().Be(2);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getidentifierreference", "9.1.2.1")]
+    [SpecFact]
+    public void Block_binding_of_the_caller_beats_the_callers_eval_var()
+        => Eval("""
+            function f(){ eval('var x = 1'); { let x = 2; return eval('x'); } }
+            f();
+            """).AsNumber.Should().Be(2);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getidentifierreference", "9.1.2.1")]
+    [SpecFact]
+    public void Eval_var_of_a_middle_function_beats_an_outer_declared_var()
+        => Eval("""
+            function outer(){
+              var x = 'outer';
+              function mid(){
+                eval("var x = 'mid'");
+                function inner(){ return eval('x'); }
+                return inner();
+              }
+              return mid();
+            }
+            outer();
+            """).AsString.Should().Be("mid");
+
+    // §13.15.2 step 1.c — a parenthesized target gets no NamedEvaluation.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation", "13.15.2")]
+    [SpecFact]
+    public void Parenthesized_target_in_a_function_with_eval_skips_named_evaluation()
+        => Eval("""
+            function f(){ var x; eval(''); (function(){ (x) = function(){}; })(); return x.name; }
+            f();
+            """).AsString.Should().Be("");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation", "13.15.2")]
+    [SpecFact]
+    public void Logical_assignment_writes_an_eval_var_over_an_upvalue()
+        => Eval("""
+            function f(){
+              var x = 1;
+              return (function(){ eval('var x = 0'); x ||= 5; return x; })() + ':' + x;
+            }
+            f();
+            """).AsString.Should().Be("5:1");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-delete-operator-runtime-semantics-evaluation", "13.5.1.2")]
+    [SpecFact]
+    public void Delete_removes_an_eval_var_over_an_upvalue()
+        => Eval("""
+            function f(){
+              var x = 1;
+              return (function(){ eval('var x = 0'); var d = delete x; return d + ':' + x; })();
+            }
+            f();
+            """).AsString.Should().Be("true:1");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]
+    [SpecFact]
+    public void Direct_eval_of_new_target_in_global_code_is_a_SyntaxError()
+        => Eval("""
+            var r = [];
+            try { eval('new.target'); r.push('no error'); } catch (e) { r.push(e.name); }
+            try { eval("eval('new.target')"); r.push('no error'); } catch (e) { r.push(e.name); }
+            r.join();
+            """).AsString.Should().Be("SyntaxError,SyntaxError");
 }

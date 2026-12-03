@@ -532,7 +532,7 @@ public sealed partial class JsCompiler
         // may not reference `arguments` (the binding does not extend into a
         // field's initializer); ContainsArguments recurses through arrow
         // functions but stops at ordinary function boundaries — exactly what
-        // ArgRefExpr computes. (The PropertyName is excluded, so a computed key
+        // ContainsArguments computes. (The PropertyName is excluded, so a computed key
         // referencing `arguments` is unaffected.)
         if (CaptureAnalysis.ContainsArguments(field.Initializer))
         {

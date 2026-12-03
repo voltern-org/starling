@@ -64,6 +64,11 @@ public sealed class Chunk
     /// closures it creates (which snapshot the store onto
     /// <see cref="Starling.Js.Runtime.JsFunction.CapturedEvalVarStore"/>).</summary>
     public bool HasDirectEval { get; init; }
+    /// <summary>The number of function boundaries around this code: 0 for
+    /// script code, one more for each nested function. Direct eval code counts
+    /// from its caller's depth. Orders eval var stores against declared
+    /// bindings (§9.1.2.1).</summary>
+    public int FunctionDepth { get; init; }
     /// <summary>wp:M3-64 — true when this chunk is an arrow-function body. Arrows
     /// inherit <c>super</c> / <c>[[HomeObject]]</c> lexically (§14.2 / §13.2.5
     /// note): they are never made into methods themselves, so the VM stamps the
@@ -522,6 +527,9 @@ public sealed class ChunkBuilder
     /// <see cref="Chunk.HasDirectEval"/>.</summary>
     public bool HasDirectEval { get; set; }
 
+    /// <summary>Stamped onto <see cref="Chunk.FunctionDepth"/>.</summary>
+    public int FunctionDepth { get; set; }
+
     /// <summary>wp:M3-64 — set true while building an arrow-function body so the
     /// produced <see cref="Chunk.IsArrow"/> is stamped. The VM uses it to copy
     /// the enclosing frame's [[HomeObject]] onto the arrow closure for lexical
@@ -548,5 +556,5 @@ public sealed class ChunkBuilder
     public Chunk Build(string? name = null)
         => new(_code.ToArray(), _constants.ToArray(), LocalCount, name, _capturedSlots,
             _positions is null ? null : _positions.ToArray(), _cacheCount, _regexCacheCount)
-        { IsStrict = IsStrict, HasPrologue = HasPrologue, CapturesWith = CapturesWith, SourcePath = SourcePath, IsArrow = IsArrow, IsInitializer = IsInitializer, HasDirectEval = HasDirectEval, PrivateNameScope = PrivateNameScope };
+        { IsStrict = IsStrict, HasPrologue = HasPrologue, CapturesWith = CapturesWith, SourcePath = SourcePath, IsArrow = IsArrow, IsInitializer = IsInitializer, HasDirectEval = HasDirectEval, FunctionDepth = FunctionDepth, PrivateNameScope = PrivateNameScope };
 }

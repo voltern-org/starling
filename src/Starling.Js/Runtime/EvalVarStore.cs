@@ -40,6 +40,44 @@ internal sealed class EvalVarStore
     /// function's own variable environment). Null at the outermost level.</summary>
     public EvalVarStore? Parent { get; init; }
 
+    /// <summary>The <see cref="Bytecode.Chunk.FunctionDepth"/> of the function
+    /// whose variable environment this store extends. Parents have smaller
+    /// depths.</summary>
+    public required int FunctionDepth { get; init; }
+
+    /// <summary>§9.1.2.1 — resolve <paramref name="name"/> in the stores of
+    /// functions nested more deeply than <paramref name="functionDepth"/>: an
+    /// eval var there is nearer than a binding declared at that depth.</summary>
+    public bool TryGetAbove(string name, int functionDepth, out Cell cell)
+    {
+        for (var s = this; s is not null && s.FunctionDepth > functionDepth; s = s.Parent)
+        {
+            if (s._byName.TryGetValue(name, out cell!))
+            {
+                return true;
+            }
+        }
+
+        cell = null!;
+        return false;
+    }
+
+    /// <summary>Delete <paramref name="name"/> from the nearest store nested
+    /// more deeply than <paramref name="functionDepth"/>. Returns false when no
+    /// such store has it.</summary>
+    public bool DeleteAbove(string name, int functionDepth)
+    {
+        for (var s = this; s is not null && s.FunctionDepth > functionDepth; s = s.Parent)
+        {
+            if (s._byName.Remove(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True if a binding of this name exists at this level (own only).</summary>
     public bool Has(string name) => _byName.ContainsKey(name);
 

@@ -289,6 +289,15 @@ public class JsNamedFunctionExpressionTests
             f();
             """).AsString.Should().Be("true,true,false");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
+    [SpecFact]
+    public void Logical_assignment_keeps_the_self_name_immutable()
+        => Eval("""
+            var f = function fn(){ fn &&= true; fn ??= 1; return fn === f; };
+            var g = function fn(){ 'use strict'; try { fn &&= 1; return 'no error'; } catch (x) { return x.name; } };
+            f() + ',' + g();
+            """).AsString.Should().Be("true,TypeError");
+
     // §15.4.4 DefineMethod — a method definition has no own name binding, so
     // the name inside the method resolves to the outer binding.
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-definemethod", "15.4.4")]

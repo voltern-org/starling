@@ -329,6 +329,8 @@ public sealed partial class JsVm
         JsFunction? caller, JsValue callerThis, JsObject? callerNewTarget, bool callerStrict,
         bool inInitializer, ref EvalVarStore? callerVarStore)
     {
+        // Eval code runs at its caller's function depth.
+        var callerFunctionDepth = caller?.Body.FunctionDepth ?? 0;
         var x = args.Length > 0 ? args[0] : JsValue.Undefined;
         if (!x.IsString)
         {
@@ -398,8 +400,8 @@ public sealed partial class JsVm
 
             // §19.2.1.1 — thread the caller's PrivateEnvironment so eval'd code
             // resolves private names (`this.#m`) against the enclosing class.
-            chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, callerVarNames, injectVars,
-                caller?.Body.PrivateNameScope);
+            chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, callerVarNames,
+                callerFunctionDepth, injectVars, caller?.Body.PrivateNameScope);
         }
         catch (Parse.JsParseException ex)
         {
@@ -411,7 +413,7 @@ public sealed partial class JsVm
         // the caller's environment and its own reads/writes resolve there.
         if (injectVars)
         {
-            callerVarStore ??= new EvalVarStore();
+            callerVarStore ??= new EvalVarStore { FunctionDepth = callerFunctionDepth };
         }
 
         // Run on the caller's function (so super / this / new.target resolve)
@@ -631,6 +633,7 @@ public sealed partial class JsVm
                         IsLexical = b.IsLexical,
                         IsConst = b.IsConst,
                         IsFnSelfName = b.IsFnSelfName,
+                        FunctionDepth = b.FunctionDepth,
                     });
                     break;
                 case Bytecode.EvalScopeDescriptor.Kind.LocalCell:
@@ -641,11 +644,11 @@ public sealed partial class JsVm
                         var slotVal = locals[b.Index];
                         if (slotVal.IsObject && slotVal.AsObject is Cell cell)
                         {
-                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = cell, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName });
+                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = cell, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName, FunctionDepth = b.FunctionDepth });
                         }
                         else
                         {
-                            entries.Add(new EvalScope.Entry { Name = b.Name, Locals = locals, Slot = b.Index, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName });
+                            entries.Add(new EvalScope.Entry { Name = b.Name, Locals = locals, Slot = b.Index, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName, FunctionDepth = b.FunctionDepth });
                         }
 
                         break;
@@ -655,7 +658,7 @@ public sealed partial class JsVm
                         if (b.Index < upvalues.Count && upvalues[b.Index].IsObject
                             && upvalues[b.Index].AsObject is Cell upCell)
                         {
-                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = upCell, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName });
+                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = upCell, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName, FunctionDepth = b.FunctionDepth });
                         }
 
                         break;
@@ -886,7 +889,7 @@ public sealed partial class JsVm
             // own-env -> enclosing eval-env -> global.
             if (!frame.FrameStrict && chunk.HasDirectEval)
             {
-                frame.FrameVarStore = new EvalVarStore { Parent = frameVarStore };
+                frame.FrameVarStore = new EvalVarStore { Parent = frameVarStore, FunctionDepth = chunk.FunctionDepth };
             }
         }
         return frame;
@@ -2722,16 +2725,16 @@ public sealed partial class JsVm
                     var idx = ReadU16(code, ref ip);
                     var name = (string)constants[idx]!;
                     _lastLoadName = name;
-                    // §19.2.1.4 — an eval var of the same name, in the eval
-                    // caller's own variable environment, shadows an outer binding.
-                    if (frame.FrameVarStore is { } ownVars && ownVars.Has(name) && ownVars.TryGet(name, out var evalVar))
-                    {
-                        Push(frame, ref stack, ref sp, ref maxSp, evalVar.Value);
-                        break;
-                    }
-
                     if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var entry))
                     {
+                        // §9.1.2.1 — an eval var of a function nested inside the
+                        // binding's declaring function is nearer.
+                        if (frame.FrameVarStore is { } vars && vars.TryGetAbove(name, entry.FunctionDepth, out var evalVar))
+                        {
+                            Push(frame, ref stack, ref sp, ref maxSp, evalVar.Value);
+                            break;
+                        }
+
                         var v = entry.Read();
                         // §13.3.1.1 — reading a caller lexical binding still in
                         // its TDZ throws ReferenceError.
@@ -2766,14 +2769,14 @@ public sealed partial class JsVm
                     var idx = ReadU16(code, ref ip);
                     var name = (string)constants[idx]!;
                     var value = Pop(stack, ref sp);
-                    if (frame.FrameVarStore is { } ownVars && ownVars.Has(name))
-                    {
-                        ownVars.Set(name, value);
-                        break;
-                    }
-
                     if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var entry))
                     {
+                        if (frame.FrameVarStore is { } vars && vars.TryGetAbove(name, entry.FunctionDepth, out var evalVar))
+                        {
+                            evalVar.Value = value;
+                            break;
+                        }
+
                         var immutableSelfName = entry.IsFnSelfName
                             && !(entry.Cell is { } selfName && frame.FrameVarStore is { } varStore
                                 && varStore.HasVarOverSelfName(selfName));
@@ -3969,10 +3972,19 @@ public sealed partial class JsVm
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;
                     var upIdx = ReadU16(code, ref ip);
+                    var declaringDepth = ReadU16(code, ref ip);
                     var slot = ReadU16(code, ref ip);
-                    locals[slot] = frame.FrameVarStore is { } store && store.TryGet(name, out var evalVar)
+                    locals[slot] = frame.FrameVarStore is { } store && store.TryGetAbove(name, declaringDepth, out var evalVar)
                         ? JsValue.Object(evalVar)
                         : frame.Upvalues[upIdx];
+                    break;
+                }
+            case Opcode.DeleteEvalVarAbove:
+                {
+                    var name = (string)constants[ReadU16(code, ref ip)]!;
+                    var declaringDepth = ReadU16(code, ref ip);
+                    Push(frame, ref stack, ref sp, ref maxSp,
+                        JsValue.Boolean(frame.FrameVarStore?.DeleteAbove(name, declaringDepth) == true));
                     break;
                 }
             case Opcode.WithResolve:
@@ -5206,9 +5218,6 @@ public sealed partial class JsVm
         return true;
     }
 
-    /// <summary>§9.1.1.2.6 GetBindingValue steps 2–3 — in strict code, a binding
-    /// that vanished after HasBinding (for example, deleted by an
-    /// <c>@@unscopables</c> getter) is a ReferenceError.</summary>
     /// <summary>§9.1.1.2.5 / §9.1.1.2.6 — an object Environment Record checks
     /// HasProperty again before it reads or writes a binding. Returns false
     /// when the binding is gone in sloppy code; throws in strict code.</summary>

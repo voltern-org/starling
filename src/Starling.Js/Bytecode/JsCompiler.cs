@@ -279,6 +279,7 @@ public sealed partial class JsCompiler
     private JsCompiler(JsCompiler? parent)
     {
         _parent = parent;
+        _b.FunctionDepth = parent is null ? 0 : parent._b.FunctionDepth + 1;
         // A limit reached before the body's first statement, such as too many
         // hoisted locals, is reported at the function itself.
         _b.SourcePosition = parent?._b.SourcePosition ?? default;
@@ -682,8 +683,8 @@ public sealed partial class JsCompiler
     /// The eval body's reads/writes of those new names resolve through that store
     /// at runtime (the global-fallback opcodes consult it first).</para></summary>
     public static Chunk CompileForDirectEval(Program program, string? name,
-        IReadOnlySet<string> callerScopeNames, IReadOnlySet<string> callerVarNames, bool injectVars = false,
-        IReadOnlyDictionary<string, string>? privateNameScope = null)
+        IReadOnlySet<string> callerScopeNames, IReadOnlySet<string> callerVarNames, int callerFunctionDepth,
+        bool injectVars = false, IReadOnlyDictionary<string, string>? privateNameScope = null)
     {
         var c = new JsCompiler
         {
@@ -695,6 +696,7 @@ public sealed partial class JsCompiler
         };
         c._b.IsStrict = program.Strict;
         c._b.SourcePath = name;
+        c._b.FunctionDepth = callerFunctionDepth;
         // §19.2.1.1 — a direct eval inherits the caller's PrivateEnvironment, so
         // eval'd code can resolve `this.#m` against the enclosing class's private
         // names. Seed the private-name scope from the caller's chunk.
@@ -4354,8 +4356,32 @@ public sealed partial class JsCompiler
     {
         _b.EmitU16(Opcode.ResolveEvalVarOrUpvalue, _b.AddConstant(name));
         _b.EmitU16Raw(upIdx);
+        _b.EmitU16Raw(DeclaringFunctionDepth(name));
         _b.EmitU16Raw(slot);
         return slot;
+    }
+
+    /// <summary>The function depth of the enclosing function that declares the
+    /// upvalue <paramref name="name"/>. A name that only the eval caller binds
+    /// counts at the depth of the outermost compiler, which runs at the eval
+    /// caller's depth.</summary>
+    private int DeclaringFunctionDepth(string name)
+    {
+        var c = _parent;
+        for (; c is not null; c = c._parent)
+        {
+            if (c.TryResolveLocal(name, out _))
+            {
+                return c._b.FunctionDepth;
+            }
+
+            if (c._parent is null)
+            {
+                break;
+            }
+        }
+
+        return c?._b.FunctionDepth ?? _b.FunctionDepth;
     }
 
     private void EmitEvalVarOrUpvalueAssignment(string name, int upIdx, AssignmentExpression a)
@@ -4370,7 +4396,7 @@ public sealed partial class JsCompiler
         }
         else
         {
-            EmitNamedEvaluation(a.Value, name);
+            EmitNamedEvaluation(a.Value, a.Target is Identifier { IsParenthesized: true } ? null : name);
         }
 
         _b.Emit(Opcode.Dup);
@@ -5034,6 +5060,14 @@ public sealed partial class JsCompiler
             _b.EmitU16(Opcode.DeleteEvalVar, _b.AddConstant(name));
             return;
         }
+        // §19.2.1.4 — an eval var that shadows an upvalue is deletable.
+        if (_evalVarsMayShadow && !TryResolveLocal(name, out _) && TryResolveUpvalue(name, out _))
+        {
+            _b.EmitU16(Opcode.DeleteEvalVarAbove, _b.AddConstant(name));
+            _b.EmitU16Raw(DeclaringFunctionDepth(name));
+            return;
+        }
+
         // §9.1.1.1.7 — a function's parameters, vars and lexicals live in
         // declarative records whose bindings cannot be deleted.
         if (TryResolveLocal(name, out _) || TryResolveUpvalue(name, out _)
@@ -5320,6 +5354,39 @@ public sealed partial class JsCompiler
 
         if (a.Target is Identifier id)
         {
+            // §15.2.5 — the function-expression name keeps its immutable-binding
+            // rule on the assign path.
+            if (IsFnSelfName(id.Name))
+            {
+                EmitIdLoad(id.Name);                // [cur]
+                _b.Emit(Opcode.Dup);
+                var js = _b.EmitJump(jmp);
+                _b.Emit(Opcode.Pop);
+                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
+                _b.Emit(Opcode.Dup);
+                EmitSelfNameStore(id.Name);         // [rhs]
+                _b.PatchJump(js);
+                return;
+            }
+
+            // §13.15.2 — the Reference resolves before the right-hand side
+            // runs, so an eval var it adds does not move the write.
+            if (_evalVarsMayShadow && !TryResolveLocal(id.Name, out _)
+                && TryResolveUpvalue(id.Name, out var refUpIdx) && !IsImmutableUpvalue(refUpIdx))
+            {
+                var cellSlot = EmitResolveEvalVarOrUpvalue(id.Name, refUpIdx, _b.ReserveLocal());
+                var lexical = IsLexicalUpvalue(refUpIdx);
+                _b.EmitSlot(lexical ? Opcode.LoadCellLocalChecked : Opcode.LoadCellLocal, cellSlot); // [cur]
+                _b.Emit(Opcode.Dup);
+                var je = _b.EmitJump(jmp);
+                _b.Emit(Opcode.Pop);
+                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
+                _b.Emit(Opcode.Dup);
+                _b.EmitSlot(Opcode.StoreCellLocal, cellSlot);  // [rhs]
+                _b.PatchJump(je);
+                return;
+            }
+
             // Resolve the binding once; the same kind (local / upvalue /
             // global) is used for both the read and the write so the
             // closure write-back path matches the plain `=` case.
@@ -6034,6 +6101,7 @@ public sealed partial class JsCompiler
                     slot, lexical, IsConstLocal(kv.Key))
                 {
                     IsFnSelfName = i == 0 && _fnSelfNames.Contains(kv.Key),
+                    FunctionDepth = _b.FunctionDepth,
                 });
             }
         }
@@ -6051,6 +6119,7 @@ public sealed partial class JsCompiler
                 IsLexicalUpvalue(kv.Value), IsImmutableUpvalue(kv.Value))
             {
                 IsFnSelfName = _parent is not null && _parent.IsFnSelfNameResolved(kv.Key),
+                FunctionDepth = DeclaringFunctionDepth(kv.Key),
             });
         }
         var code = this;

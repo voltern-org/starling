@@ -44,6 +44,9 @@ internal sealed class EvalScope
         /// <summary>A function-expression self-name (§15.2.5): a strict write
         /// throws and a sloppy write does nothing.</summary>
         public required bool IsFnSelfName { get; init; }
+        /// <summary>The function depth of the binding's declaring function; an
+        /// eval var of a deeper function shadows it.</summary>
+        public required int FunctionDepth { get; init; }
 
         public JsValue Read()
             => Cell is { } c ? c.Value : Locals![Slot];
