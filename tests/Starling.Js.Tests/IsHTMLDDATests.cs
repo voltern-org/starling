@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -11,7 +12,8 @@ namespace Starling.Js.Tests;
 [TestClass]
 public class IsHTMLDDATests
 {
-    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-IsHTMLDDA-internal-slot", "B.3.6 The [[IsHTMLDDA]] Internal Slot")]
+    [SpecFact]
     public void Host_object_reads_as_undefined_but_stays_an_object()
     {
         var runtime = new JsRuntime();
