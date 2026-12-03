@@ -4604,7 +4604,7 @@ public sealed partial class JsVm
                     var classCtor = BuildClassRuntime(template, baseClassValue,
                         ctorUps, methodUpvalues, fieldUpvalues, staticBlockUpvalues,
                         methodComputedKeys, fieldComputedKeys, frame.EvalScope, frame.FrameVarStore,
-                        outerPrivateMap, selfNameCell);
+                        outerPrivateMap, selfNameCell, ReadDecoratorValues(template.Decorators, locals));
                     Push(frame, ref stack, ref sp, ref maxSp, classCtor);
                     break;
                 }
@@ -6349,6 +6349,192 @@ public sealed partial class JsVm
 
     private static long s_privateEvalCounter;
 
+    /// <summary>Decorators proposal: the evaluated decorators of a class and,
+    /// in source order, of its decorated elements.</summary>
+    private sealed record DecoratorValues(DecoratorValue[] Class, DecoratorValue[][] Elements, IReadOnlyList<Starling.Js.Bytecode.DecoratedElement> ElementInfo);
+
+    /// <summary>An evaluated decorator and the <c>this</c> it is called with.</summary>
+    private readonly record struct DecoratorValue(JsValue Function, JsValue This);
+
+    private static DecoratorValues? ReadDecoratorValues(Starling.Js.Bytecode.ClassDecorators? decorators, JsValue[] locals)
+    {
+        if (decorators is null)
+        {
+            return null;
+        }
+
+        static JsValue Slot(JsValue[] locals, int slot)
+        {
+            if (slot < 0)
+            {
+                return JsValue.Undefined;
+            }
+
+            var v = locals[slot];
+            return v.IsObject && v.AsObject is Cell cell ? cell.Value : v;
+        }
+
+        static DecoratorValue[] Read(IReadOnlyList<Starling.Js.Bytecode.DecoratorSlots> slots, JsValue[] locals)
+        {
+            var values = new DecoratorValue[slots.Count];
+            for (var i = 0; i < slots.Count; i++)
+            {
+                values[i] = new DecoratorValue(Slot(locals, slots[i].Function), Slot(locals, slots[i].Receiver));
+            }
+
+            return values;
+        }
+
+        var elements = new DecoratorValue[decorators.Elements.Count][];
+        for (var i = 0; i < elements.Length; i++)
+        {
+            elements[i] = Read(decorators.Elements[i].Slots, locals);
+        }
+
+        return new DecoratorValues(Read(decorators.ClassSlots, locals), elements, decorators.Elements);
+    }
+
+    /// <summary>Decorators proposal ApplyDecoratorsToElementDefinition, for
+    /// decorators that return undefined. A replacement value is not applied
+    /// yet and throws a TypeError.</summary>
+    private void ApplyElementDecorators(Starling.Js.Bytecode.ClassTemplate template, DecoratorValues decorators,
+        JsFunction[] methodFunctions, JsValue[] methodComputedKeys, JsValue[] fieldComputedKeys)
+    {
+        var realm = _runtime.Realm;
+        // Applied as static methods, instance methods, static fields and
+        // instance fields, each group in source order. Auto-accessors are fields.
+        var order = new List<int>(decorators.ElementInfo.Count);
+        foreach (var (wantStatic, wantField) in new[] { (true, false), (false, false), (true, true), (false, true) })
+        {
+            for (var e = 0; e < decorators.ElementInfo.Count; e++)
+            {
+                var candidate = decorators.ElementInfo[e];
+                var isField = candidate.Kind is Starling.Js.Bytecode.DecoratedElementKind.Field
+                    or Starling.Js.Bytecode.DecoratedElementKind.Accessor;
+                var candidateStatic = candidate.Kind == Starling.Js.Bytecode.DecoratedElementKind.Field
+                    ? template.Fields[candidate.Index].IsStatic
+                    : template.Methods[candidate.Index].IsStatic;
+                if (isField == wantField && candidateStatic == wantStatic)
+                {
+                    order.Add(e);
+                }
+            }
+        }
+
+        foreach (var e in order)
+        {
+            var info = decorators.ElementInfo[e];
+            JsValue value;
+            string kind;
+            bool isStatic;
+            string? mangled;
+            string? staticKey;
+            JsValue computedKey;
+            switch (info.Kind)
+            {
+                case Starling.Js.Bytecode.DecoratedElementKind.Method:
+                case Starling.Js.Bytecode.DecoratedElementKind.Getter:
+                case Starling.Js.Bytecode.DecoratedElementKind.Setter:
+                case Starling.Js.Bytecode.DecoratedElementKind.Accessor:
+                    {
+                        var m = template.Methods[info.Index];
+                        (isStatic, mangled, staticKey) = (m.IsStatic, m.MangledPrivateKey, m.StaticKey);
+                        computedKey = m.IsComputed ? methodComputedKeys[info.Index] : JsValue.Undefined;
+                        if (info.Kind == Starling.Js.Bytecode.DecoratedElementKind.Accessor)
+                        {
+                            var pair = realm.NewOrdinaryObject();
+                            pair.DefineOwnProperty("get", PropertyDescriptor.Data(JsValue.Object(methodFunctions[info.Index]),
+                                writable: true, enumerable: true, configurable: true));
+                            pair.DefineOwnProperty("set", PropertyDescriptor.Data(JsValue.Object(methodFunctions[info.Index + 1]),
+                                writable: true, enumerable: true, configurable: true));
+                            value = JsValue.Object(pair);
+                            kind = "accessor";
+                        }
+                        else
+                        {
+                            value = JsValue.Object(methodFunctions[info.Index]);
+                            kind = info.Kind switch
+                            {
+                                Starling.Js.Bytecode.DecoratedElementKind.Method => "method",
+                                Starling.Js.Bytecode.DecoratedElementKind.Getter => "getter",
+                                _ => "setter",
+                            };
+                        }
+
+                        break;
+                    }
+
+                case Starling.Js.Bytecode.DecoratedElementKind.Field:
+                    {
+                        var f = template.Fields[info.Index];
+                        (isStatic, mangled, staticKey) = (f.IsStatic, f.MangledPrivateKey, f.StaticKey);
+                        computedKey = f.IsComputed ? fieldComputedKeys[info.Index] : JsValue.Undefined;
+                        value = JsValue.Undefined;
+                        kind = "field";
+                        break;
+                    }
+
+                default:
+                    throw new System.Diagnostics.UnreachableException();
+            }
+
+            JsValue name;
+            if (mangled is not null)
+            {
+                name = JsValue.String(mangled[mangled.IndexOf('#', StringComparison.Ordinal)..]);
+            }
+            else if (staticKey is not null)
+            {
+                name = JsValue.String(staticKey);
+            }
+            else
+            {
+                var key = AbstractOperations.ToPropertyKey(this, computedKey);
+                name = key.IsSymbol ? JsValue.Symbol(key.AsSymbol) : JsValue.String(key.AsString);
+            }
+
+            var decoratorList = decorators.Elements[e];
+            for (var d = decoratorList.Length - 1; d >= 0; d--)
+            {
+                CallDecorator(decoratorList[d], value, kind, name, isStatic, mangled is not null);
+            }
+        }
+    }
+
+    /// <summary>Calls one decorator with its value and a context object that
+    /// has kind, name and, for an element, static and private.</summary>
+    private void CallDecorator(DecoratorValue decorator, JsValue value, string kind, JsValue name, bool? isStatic, bool? isPrivate)
+    {
+        var realm = _runtime.Realm;
+        if (!AbstractOperations.IsCallable(decorator.Function))
+        {
+            throw new JsThrow(realm.NewTypeError("a decorator must be a function"));
+        }
+
+        var context = realm.NewOrdinaryObject();
+        void Define(string key, JsValue v)
+            => context.DefineOwnProperty(key, PropertyDescriptor.Data(v, writable: true, enumerable: true, configurable: true));
+        Define("kind", JsValue.String(kind));
+        Define("name", name);
+        if (isStatic is { } st)
+        {
+            Define("static", JsValue.Boolean(st));
+        }
+
+        if (isPrivate is { } pr)
+        {
+            Define("private", JsValue.Boolean(pr));
+        }
+
+        Define("addInitializer", JsValue.Object(new JsNativeFunction("addInitializer", (_, _) =>
+            throw new JsThrow(realm.NewTypeError("decorator initializers are not supported yet")), isConstructor: false)));
+        var result = AbstractOperations.Call(this, decorator.Function, decorator.This, [value, JsValue.Object(context)]);
+        if (!result.IsUndefined)
+        {
+            throw new JsThrow(realm.NewTypeError("decorator replacement values are not supported yet"));
+        }
+    }
+
     private JsValue BuildClassRuntime(
         Starling.Js.Bytecode.ClassTemplate template,
         JsValue baseClassValue,
@@ -6361,7 +6547,8 @@ public sealed partial class JsVm
         EvalScope? evalScope,
         EvalVarStore? evalVarStore,
         Dictionary<string, string>? inheritedPrivate,
-        Cell? selfNameCell = null)
+        Cell? selfNameCell,
+        DecoratorValues? decorators)
     {
         var realm = _runtime.Realm;
 
@@ -6487,10 +6674,12 @@ public sealed partial class JsVm
         // [[PrivateElements]] set (collected here, applied at construction).
         // Static private members brand the constructor object directly.
         List<string>? instancePrivateBrands = null;
+        var methodFunctions = new JsFunction[template.Methods.Count];
         for (var i = 0; i < template.Methods.Count; i++)
         {
             var m = template.Methods[i];
             var fnInstance = Instance(m.Template, methodUpvalues[i]);
+            methodFunctions[i] = fnInstance;
             fnInstance.PrivateNameMap = evalPrivateMap;
             fnInstance.HomeObject = m.IsStatic ? ctorInstance : protoObj;
             var owner = m.IsStatic ? (JsObject)ctorInstance : protoObj;
@@ -6560,6 +6749,18 @@ public sealed partial class JsVm
         if (instancePrivateBrands is not null)
         {
             ctorInstance.InstancePrivateBrands = instancePrivateBrands;
+        }
+
+        // Decorators run while the class name is still uninitialized: element
+        // decorators first, then class decorators, then the name is bound.
+        if (decorators is not null)
+        {
+            ApplyElementDecorators(template, decorators, methodFunctions, methodComputedKeys, fieldComputedKeys);
+            var className = JsValue.String(template.Name);
+            for (var d = decorators.Class.Length - 1; d >= 0; d--)
+            {
+                CallDecorator(decorators.Class[d], JsValue.Object(ctorInstance), "class", className, isStatic: null, isPrivate: null);
+            }
         }
 
         // §15.7.14 — for a class *declaration*, bind the class name to the

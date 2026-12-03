@@ -281,7 +281,7 @@ internal static class CaptureAnalysis
                     return true;
                 }
 
-                if (EvalCAExpr(cd.BaseClass))
+                if (ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(EvalCAExpr))
                 {
                     return true;
                 }
@@ -382,7 +382,7 @@ internal static class CaptureAnalysis
                     return true;
                 }
 
-                return EvalCAExpr(cls.BaseClass);
+                return ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(EvalCAExpr);
             // Binding patterns appearing in expression position (e.g. destructuring
             // assignment targets) — descend through both targets (which may be
             // BindingIdentifiers) and defaults.
@@ -648,7 +648,7 @@ internal static class CaptureAnalysis
                 return vd.Declarations.Any(d => FindArrowThisExpr(d.Init));
             // Ordinary nested function/class declarations have their own `this`.
             case FunctionDeclaration: return false;
-            case ClassDeclaration cd: return FindArrowThisExpr(cd.BaseClass);
+            case ClassDeclaration cd: return ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(FindArrowThisExpr);
             default: return false;
         }
     }
@@ -712,7 +712,7 @@ internal static class CaptureAnalysis
             case SpreadElement sp: return FindArrowThisExpr(sp.Argument);
             // Ordinary nested function expressions / classes have their own `this`.
             case FunctionExpression: return false;
-            case ClassExpression cls: return FindArrowThisExpr(cls.BaseClass);
+            case ClassExpression cls: return ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(FindArrowThisExpr);
             case SuperPropertyExpression sp2: return sp2.Computed && FindArrowThisExpr(sp2.Property);
             case SuperCallExpression scx: return scx.Arguments.Any(FindArrowThisExpr);
             default: return false;
@@ -813,7 +813,7 @@ internal static class CaptureAnalysis
                 return vd.Declarations.Any(d => ThisRefExpr(d.Init));
             // An ordinary nested function/class declaration has its own `this`.
             case FunctionDeclaration: return false;
-            case ClassDeclaration cd: return ThisRefExpr(cd.BaseClass);
+            case ClassDeclaration cd: return ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(ThisRefExpr);
             default: return false;
         }
     }
@@ -878,7 +878,7 @@ internal static class CaptureAnalysis
                 };
             // Ordinary nested function expressions / classes have their own `this`.
             case FunctionExpression: return false;
-            case ClassExpression cls: return ThisRefExpr(cls.BaseClass);
+            case ClassExpression cls: return ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(ThisRefExpr);
             // `super.x` / `super[k]` / `super(...)` implicitly read the lexical
             // `this`, so they also require the captured binding.
             case SuperPropertyExpression: return true;
@@ -979,7 +979,7 @@ internal static class CaptureAnalysis
             // A nested ordinary function / class declaration establishes its
             // own `arguments` — do not descend.
             case FunctionDeclaration: return false;
-            case ClassDeclaration cd: return RefExpr(name, cd.BaseClass);
+            case ClassDeclaration cd: return ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(e => RefExpr(name, e));
             default: return false;
         }
     }
@@ -1044,7 +1044,7 @@ internal static class CaptureAnalysis
                 };
             // Ordinary nested function expressions have their own `arguments`.
             case FunctionExpression: return false;
-            case ClassExpression cls: return RefExpr(name, cls.BaseClass);
+            case ClassExpression cls: return ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(e => RefExpr(name, e));
             case ArrayPattern arrp:
                 foreach (var el in arrp.Elements)
                 {
@@ -1224,9 +1224,9 @@ internal static class CaptureAnalysis
                 AddFreeNames(fd.Params, fd.Body.Body, captured);
                 return;
             case ClassDeclaration cd:
-                if (cd.BaseClass is not null)
+                foreach (var outer in ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body))
                 {
-                    WalkExpressionInOuter(cd.BaseClass, captured);
+                    WalkExpressionInOuter(outer, captured);
                 }
 
                 AddClassBodyFreeNames(cd.Body, captured);
@@ -1379,9 +1379,9 @@ internal static class CaptureAnalysis
                 }
                 return;
             case ClassExpression cls:
-                if (cls.BaseClass is not null)
+                foreach (var outer in ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body))
                 {
-                    WalkExpressionInOuter(cls.BaseClass, captured);
+                    WalkExpressionInOuter(outer, captured);
                 }
 
                 AddClassBodyFreeNames(cls.Body, captured);
@@ -1451,6 +1451,39 @@ internal static class CaptureAnalysis
             InnerExpression(p, scopes, outerCaptured);
         }
         scopes.Pop();
+    }
+
+    /// <summary>The heritage and every decorator of a class: the expressions
+    /// that read the scope around the class and share its <c>this</c> and
+    /// <c>arguments</c>.</summary>
+    internal static IEnumerable<Expression> ClassOuterExpressions(Expression? baseClass, IReadOnlyList<Expression> decorators,
+        ClassBody body)
+    {
+        if (baseClass is not null)
+        {
+            yield return baseClass;
+        }
+
+        foreach (var d in decorators)
+        {
+            yield return d;
+        }
+
+        foreach (var m in body.Methods)
+        {
+            foreach (var d in m.Decorators)
+            {
+                yield return d;
+            }
+        }
+
+        foreach (var f in body.Fields)
+        {
+            foreach (var d in f.Decorators)
+            {
+                yield return d;
+            }
+        }
     }
 
     private static void AddClassBodyFreeNames(ClassBody body, HashSet<string> outerCaptured)
@@ -1843,9 +1876,9 @@ internal static class CaptureAnalysis
                 return;
             case ClassDeclaration cd:
                 scopes.Peek().Add(cd.Name.Name);
-                if (cd.BaseClass is not null)
+                foreach (var outer in ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body))
                 {
-                    InnerExpression(cd.BaseClass, scopes, outerCaptured);
+                    InnerExpression(outer, scopes, outerCaptured);
                 }
 
                 InnerClassBody(cd.Body, scopes, outerCaptured);
@@ -2013,9 +2046,9 @@ internal static class CaptureAnalysis
                 }
                 return;
             case ClassExpression cls:
-                if (cls.BaseClass is not null)
+                foreach (var outer in ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body))
                 {
-                    InnerExpression(cls.BaseClass, scopes, outerCaptured);
+                    InnerExpression(outer, scopes, outerCaptured);
                 }
 
                 InnerClassBody(cls.Body, scopes, outerCaptured);

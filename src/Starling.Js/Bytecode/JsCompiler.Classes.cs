@@ -93,7 +93,8 @@ public sealed partial class JsCompiler
     private void EmitClassValue(Identifier? name, Expression? baseExpr, ClassBody body,
         IReadOnlyList<Expression> decorators, bool bindNameToGlobal = false, string? inferredName = null)
     {
-        RejectDecorators(decorators, body);
+        // Class decorators are evaluated before the class scope exists.
+        var classDecoratorSlots = EmitDecoratorValues(decorators);
         var sloppy = !_b.IsStrict;
         if (sloppy)
         {
@@ -137,7 +138,7 @@ public sealed partial class JsCompiler
             // inside earlier method bodies resolve.
             CollectPrivateNames(body, classId, privScope);
             var preMintsPrivateNames = privScope.Count > 0
-                && (body.Methods.Any(m => m.Computed) || body.Fields.Any(f => f.Computed));
+                && (body.Methods.Any(m => m.Computed) || body.Fields.Any(f => f.Computed) || HasElementDecorators(body));
             if (preMintsPrivateNames)
             {
                 _b.EmitU16(Opcode.EnterClassPrivateEnvironment,
@@ -153,11 +154,28 @@ public sealed partial class JsCompiler
             var methodEntries = new List<MethodEntry>();
             var sharedKeySlot = -1;
             var accessorKeySlots = new Dictionary<Expression, int>(ReferenceEqualityComparer.Instance);
+            // With element decorators, decorators and computed keys are
+            // evaluated together in source order, and the keys wait in locals.
+            var decoratedElements = new List<DecoratedElement>();
+            var evaluatedKeySlots = new Dictionary<Expression, int>(ReferenceEqualityComparer.Instance);
+            if (HasElementDecorators(body))
+            {
+                EmitElementDecoratorsAndKeys(body, decoratedElements, evaluatedKeySlots);
+            }
+
             for (var i = 0; i < body.Methods.Count; i++)
             {
                 var md = body.Methods[i];
                 var (entry, methodUps) = CompileMethodTemplate(md, classId);
                 methodEntries.Add(entry);
+                if (md.Computed && evaluatedKeySlots.TryGetValue(md.Key, out var evaluatedKeySlot))
+                {
+                    _b.EmitSlot(Opcode.LoadLocal, evaluatedKeySlot);
+                    accessorKeySlots[md.Key] = evaluatedKeySlot;
+                    EmitUpvaluePushes(methodUps);
+                    continue;
+                }
+
                 // wp:M3-04f — for a computed key, evaluate + ToPropertyKey the
                 // key expression *now* (source order) and leave the coerced key
                 // on the stack below this method's upvalues so BuildClass pops
@@ -194,10 +212,14 @@ public sealed partial class JsCompiler
                 var f = body.Fields[i];
                 var (entry, fieldUps) = CompileFieldEntry(f, classId);
                 fieldEntries.Add(entry);
+                if (f.Computed && evaluatedKeySlots.TryGetValue(f.Key, out var evaluatedFieldKeySlot))
+                {
+                    _b.EmitSlot(Opcode.LoadLocal, evaluatedFieldKeySlot);
+                }
                 // wp:M3-04f — computed field key: evaluate + ToPropertyKey now
                 // (source order), leaving the coerced key below this field's
                 // upvalues for BuildClass to consume.
-                if (f.Computed)
+                else if (f.Computed)
                 {
                     EmitComputedKey(f.Key);
                     _b.Emit(Opcode.ToPropertyKey);
@@ -237,6 +259,9 @@ public sealed partial class JsCompiler
                 selfNameSlot)
             {
                 PreMintsPrivateNames = preMintsPrivateNames,
+                Decorators = classDecoratorSlots.Length == 0 && decoratedElements.Count == 0
+                    ? null
+                    : new ClassDecorators(classDecoratorSlots, decoratedElements),
             };
             _b.EmitU16(Opcode.BuildClass, _b.AddConstant(template));
             if (sloppy)
@@ -263,30 +288,116 @@ public sealed partial class JsCompiler
         }
     }
 
-    /// <summary>Decorators parse but are not applied yet, so a decorated class
-    /// or class element is a SyntaxError instead of running undecorated.</summary>
-    private static void RejectDecorators(IReadOnlyList<Expression> decorators, ClassBody body)
+    /// <summary>Decorators proposal DecoratorListEvaluation: evaluates each
+    /// decorator expression in source order into fresh local slots. A member
+    /// reference also keeps its base object as the call's <c>this</c>.</summary>
+    private DecoratorSlots[] EmitDecoratorValues(IReadOnlyList<Expression> decorators)
     {
-        var first = decorators.Count > 0 ? decorators[0] : null;
-        foreach (var m in body.Methods)
+        var slots = new DecoratorSlots[decorators.Count];
+        for (var i = 0; i < decorators.Count; i++)
         {
-            if (first is null && m.Decorators.Count > 0)
+            var receiverSlot = -1;
+            if (decorators[i] is MemberExpression { Optional: false } member)
             {
-                first = m.Decorators[0];
+                EmitExpression(member.Object);
+                _b.Emit(Opcode.Dup);
+                receiverSlot = _b.ReserveLocal();
+                EmitStoreLocalSlot(receiverSlot);
+                if (!member.Computed && member.Property is PrivateNameExpression pne)
+                {
+                    _b.EmitU16(Opcode.PrivateGet, _b.AddConstant(ResolvePrivateName(pne.Name, pne.Start)));
+                }
+                else if (member.Computed)
+                {
+                    EmitExpression(member.Property);
+                    _b.Emit(Opcode.LoadComputed);
+                }
+                else
+                {
+                    _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant(((Identifier)member.Property).Name));
+                }
             }
+            else
+            {
+                EmitExpression(decorators[i]);
+            }
+
+            var functionSlot = _b.ReserveLocal();
+            EmitStoreLocalSlot(functionSlot);
+            slots[i] = new DecoratorSlots(functionSlot, receiverSlot);
         }
 
+        return slots;
+    }
+
+    private static bool HasElementDecorators(ClassBody body)
+        => body.Methods.Any(m => m.Decorators.Count > 0) || body.Fields.Any(f => f.Decorators.Count > 0);
+
+    /// <summary>Decorators proposal ClassDefinitionEvaluation: walks the class
+    /// elements in source order, evaluating each element's decorators and then
+    /// its computed key into a local. An auto-accessor's decorators sit on its
+    /// storage field and its getter and setter share one key.</summary>
+    private void EmitElementDecoratorsAndKeys(ClassBody body, List<DecoratedElement> decorated,
+        Dictionary<Expression, int> keySlots)
+    {
+        var accessorFields = new Dictionary<Expression, PropertyField>(ReferenceEqualityComparer.Instance);
         foreach (var f in body.Fields)
         {
-            if (first is null && f.Decorators.Count > 0)
+            if (f.AccessorKey is not null)
             {
-                first = f.Decorators[0];
+                accessorFields[f.AccessorKey] = f;
             }
         }
 
-        if (first is not null)
+        var elements = new List<(int Offset, Expression Key, bool Computed, IReadOnlyList<Expression> Decorators, DecoratedElementKind Kind, int Index)>();
+        for (var i = 0; i < body.Methods.Count; i++)
         {
-            throw new Parse.JsParseException("decorators are not supported", first.Start);
+            var md = body.Methods[i];
+            if (i > 0 && ReferenceEquals(body.Methods[i - 1].Key, md.Key))
+            {
+                continue; // the setter of an auto-accessor, handled with its getter
+            }
+
+            if (accessorFields.TryGetValue(md.Key, out var storage))
+            {
+                elements.Add((md.Start.Offset, md.Key, md.Computed, storage.Decorators, DecoratedElementKind.Accessor, i));
+                continue;
+            }
+
+            var kind = md.Kind switch
+            {
+                MethodKind.Method => DecoratedElementKind.Method,
+                MethodKind.Get => DecoratedElementKind.Getter,
+                MethodKind.Set => DecoratedElementKind.Setter,
+                _ => throw new System.Diagnostics.UnreachableException(),
+            };
+            elements.Add((md.Start.Offset, md.Key, md.Computed, md.Decorators, kind, i));
+        }
+
+        for (var i = 0; i < body.Fields.Count; i++)
+        {
+            var f = body.Fields[i];
+            if (f.AccessorKey is null)
+            {
+                elements.Add((f.Start.Offset, f.Key, f.Computed, f.Decorators, DecoratedElementKind.Field, i));
+            }
+        }
+
+        foreach (var e in elements.OrderBy(e => e.Offset))
+        {
+            if (e.Decorators.Count > 0)
+            {
+                decorated.Add(new DecoratedElement(EmitDecoratorValues(e.Decorators), e.Kind, e.Index));
+            }
+
+            if (e.Computed)
+            {
+                EmitComputedKey(e.Key);
+                _b.Emit(Opcode.ToPropertyKey);
+                var slot = _b.ReserveLocal();
+                EmitStoreLocalSlot(slot);
+                keySlots[e.Key] = slot;
+            }
         }
     }
 

@@ -72,6 +72,10 @@ public sealed class ClassTemplate
     /// brands; <c>BuildClass</c> then uses that environment.</summary>
     public required bool PreMintsPrivateNames { get; init; }
 
+    /// <summary>The local slots holding evaluated decorator values, or null
+    /// when neither the class nor any element is decorated.</summary>
+    public required ClassDecorators? Decorators { get; init; }
+
     public ClassTemplate(
         string name,
         JsFunction constructorTemplate,
@@ -155,3 +159,28 @@ public sealed record FieldEntry(
 /// <see cref="PrecedingStaticFields"/> counts the static fields declared
 /// before the block, so blocks and static fields run in source order.</summary>
 public sealed record StaticBlockEntry(JsFunction Template, int UpvalueCount, int PrecedingStaticFields = 0);
+
+/// <summary>Decorators proposal: the decorators of a class and of its
+/// elements. Each list holds local slots in source order; the VM calls them
+/// in reverse order. <see cref="Elements"/> is in source order.</summary>
+public sealed record ClassDecorators(IReadOnlyList<DecoratorSlots> ClassSlots, IReadOnlyList<DecoratedElement> Elements);
+
+/// <summary>The locals holding one evaluated decorator and the <c>this</c> it
+/// is called with; <see cref="Receiver"/> is -1 for undefined.</summary>
+public sealed record DecoratorSlots(int Function, int Receiver);
+
+/// <summary>One decorated class element. <see cref="Index"/> is an index into
+/// <see cref="ClassTemplate.Methods"/> for a method, getter, setter or
+/// auto-accessor (its getter; the setter follows it), and into
+/// <see cref="ClassTemplate.Fields"/> for a field.</summary>
+public sealed record DecoratedElement(IReadOnlyList<DecoratorSlots> Slots, DecoratedElementKind Kind, int Index);
+
+public enum DecoratedElementKind
+{
+    Unknown,
+    Method,
+    Getter,
+    Setter,
+    Field,
+    Accessor,
+}

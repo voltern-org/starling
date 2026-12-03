@@ -633,19 +633,10 @@ public class JsParserEarlyErrorTests
 
     [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
     [SpecFact]
-    public void Decorated_classes_are_rejected_until_decorators_are_applied()
+    public void A_decorator_naming_an_undeclared_private_name_is_rejected()
     {
-        foreach (var src in new[] { "@logged class C {}", "var C = class { @(f()) m() {} };", "@a.#undeclared class C {}", "class C { @a accessor x; }" })
-        {
-            Action act = () => JsCompiler.Compile(new JsParser(src).ParseProgram());
-            act.Should().Throw<JsParseException>(src).WithMessage("*decorators are not supported*");
-        }
-
-        foreach (var src in new[] { "export @a class C {}", "@a export default class {}", "export class C { @a m() {} }" })
-        {
-            Action act = () => JsCompiler.CompileModule(new JsParser(src).ParseModule());
-            act.Should().Throw<JsParseException>(src).WithMessage("*decorators are not supported*");
-        }
+        Action act = () => JsCompiler.Compile(new JsParser("class D { static { @D.#undeclared class C {} } }").ParseProgram());
+        act.Should().Throw<JsParseException>();
     }
 
     [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Class auto-accessors")]

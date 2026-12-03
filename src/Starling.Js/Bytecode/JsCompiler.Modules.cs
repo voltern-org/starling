@@ -281,7 +281,7 @@ public sealed partial class JsCompiler
             // bodies and field initializers introduce their own context and do
             // NOT count.
             case ClassDeclaration cd:
-                return ClassHasTopLevelAwait(cd.BaseClass, cd.Body);
+                return ClassHasTopLevelAwait(CaptureAnalysis.ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body), cd.Body);
 
             // Module items: a declaration's initializer can hold a top-level
             // await (e.g. `export const x = await f();`).
@@ -291,7 +291,7 @@ public sealed partial class JsCompiler
                 return edd.Declaration switch
                 {
                     // `export default class extends (await x) {}` / computed keys.
-                    ClassExpression ce => ClassHasTopLevelAwait(ce.BaseClass, ce.Body),
+                    ClassExpression ce => ClassHasTopLevelAwait(CaptureAnalysis.ClassOuterExpressions(ce.BaseClass, ce.Decorators, ce.Body), ce.Body),
                     // `export default function …` introduces its own context.
                     FunctionExpression => false,
                     // `export default <AssignmentExpression>` is module top-level.
@@ -325,7 +325,7 @@ public sealed partial class JsCompiler
             // are evaluated in the enclosing context — a top-level await there
             // is module top-level. Bodies/initializers are not (see helper).
             case ClassExpression ce:
-                return ClassHasTopLevelAwait(ce.BaseClass, ce.Body);
+                return ClassHasTopLevelAwait(CaptureAnalysis.ClassOuterExpressions(ce.BaseClass, ce.Decorators, ce.Body), ce.Body);
 
             case UnaryExpression u: return ExprHasTopLevelAwait(u.Argument);
             case UpdateExpression up: return ExprHasTopLevelAwait(up.Argument);
@@ -446,14 +446,14 @@ public sealed partial class JsCompiler
         }
     }
 
-    /// <summary>True when a class's <c>extends</c> heritage clause or any computed
+    /// <summary>True when a class heritage, a decorator or any computed
     /// member key contains a top-level <c>await</c>. Those sub-expressions are
     /// evaluated in the enclosing (module top-level) context per §15.7
     /// ClassDefinitionEvaluation, so an await there makes the module async. Method
     /// bodies and field initializers run in their own context and are excluded.</summary>
-    private static bool ClassHasTopLevelAwait(Expression? baseClass, ClassBody body)
+    private static bool ClassHasTopLevelAwait(IEnumerable<Expression> outerExpressions, ClassBody body)
     {
-        if (baseClass is not null && ExprHasTopLevelAwait(baseClass))
+        if (outerExpressions.Any(ExprHasTopLevelAwait))
         {
             return true;
         }

@@ -768,6 +768,48 @@ public class JsClassTests
         caught.Value.AsObject.Get("name").AsString.Should().Be("TypeError");
     }
 
+    // Each decorator logs its context; decorators of one target run last to first.
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
+    [SpecFact]
+    [DataRow("@d('a') @d('b') class C {}", "b:class:C,a:class:C")]
+    [DataRow("class C { @d('m') m() {} @d('s') static #p() {} @d('f') f = 1; @d('x') accessor x; @d('g') get [k]() {} }",
+        "s:method:#p:true:true:function,m:method:m:false:false:function,g:getter:key:false:false:function,f:field:f:false:false:undefined,x:accessor:x:false:false:object")]
+    [DataRow("@d('c') class C { @d('m') m() {} }", "m:method:m:false:false:function,c:class:C")]
+    [DataRow("try { class C { @(() => 1) m() {} } } catch (e) { log.push(e.name) }", "TypeError")]
+    [DataRow("try { @(1) class C {} } catch (e) { log.push(e.name) }", "TypeError")]
+    [DataRow("@d('a') class C { static { log.push('static') } }", "a:class:C,static")]
+    [DataRow("class C { @d('f') f; @d('m') m() {} @d('sf') static sf; @d('sm') static sm() {} @d('x') accessor x; }",
+        "sm:method:sm:true:false:function,m:method:m:false:false:function,sf:field:sf:true:false:undefined,f:field:f:false:false:undefined,x:accessor:x:false:false:object")]
+    [DataRow("var o = { dec(v, c) { log.push(this === o) } }; @o.dec class C { @o.dec m() {} @(o.dec) n() {} }", "true,true,true")]
+    [DataRow("try { class C { @(() => { void C }) m() {} } } catch (e) { log.push(e.name) }", "ReferenceError")]
+    [DataRow("var D = @(() => { log.push(typeof D) }) class C {}", "undefined")]
+    public void Decorators_that_return_undefined_run_in_order_with_their_context(string body, string expected)
+    {
+        var src = "var log = []; var k = 'key';"
+            + " function d(tag) { return (v, c) => { log.push([tag, c.kind, String(c.name)].concat('static' in c ? [c.static, c.private, typeof v] : []).join(':')); }; }"
+            + body + "; log.join(',')";
+        Eval(src).AsString.Should().Be(expected);
+    }
+
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
+    [SpecFact]
+    public void Decorator_expressions_are_evaluated_in_source_order_before_the_class_runs()
+    {
+        var src = "var log = []; function d(t) { log.push('eval ' + t); return () => { log.push('call ' + t); }; }"
+            + " @d(1) class C { @d(2) m() {} @d(3) static f = log.push('init'); } log.join(',')";
+        Eval(src).AsString.Should().Be("eval 1,eval 2,eval 3,call 2,call 3,call 1,init");
+    }
+
+    [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
+    [SpecFact]
+    [DataRow("var log = []; function d(n) { log.push(n); return () => {}; } class C { @d(1) f; @d(2) m() {} [log.push(3)]() {} @d(4) static g; } log.join(',')", "1,2,3,4")]
+    [DataRow("function f() { let x = 0; @(() => { x = 1; }) class C {} return x; } f()", "1")]
+    [DataRow("var read; class C { #x = 1; @((read = o => o.#x), () => {}) m() {} } read(new C())", "1")]
+    public void Decorator_expressions_evaluate_in_source_order_in_the_class_scope(string src, string expected)
+    {
+        JsValue.ToStringValue(Eval(src)).Should().Be(expected);
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
