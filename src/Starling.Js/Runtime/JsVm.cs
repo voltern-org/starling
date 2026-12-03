@@ -3984,8 +3984,21 @@ public sealed partial class JsVm
                     var cell = (Cell)locals[ReadU16(code, ref ip)].AsObject;
                     var isChecked = ReadU16(code, ref ip) != 0;
                     var value = Pop(stack, ref sp);
-                    if (frame.FrameVarStore is { } vars && vars.TryRestoreDeleted(cell, value))
+                    if (frame.FrameVarStore is { } vars && vars.TryGetDeleted(cell, out var owner, out var deletedName))
                     {
+                        if (owner.TryGetOwn(deletedName, out var current))
+                        {
+                            current.Value = value;
+                            break;
+                        }
+
+                        if (frame.FrameStrict)
+                        {
+                            throw new JsThrow(_runtime.Realm.NewReferenceError(deletedName + " is not defined"));
+                        }
+
+                        cell.Value = value;
+                        owner.Recreate(deletedName, cell);
                         break;
                     }
 

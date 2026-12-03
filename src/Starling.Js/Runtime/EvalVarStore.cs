@@ -80,32 +80,33 @@ internal sealed class EvalVarStore
 
     private Dictionary<Cell, string>? _deleted;
 
-    /// <summary>§9.1.1.1.5 step 1 — a sloppy write through a Reference resolved
-    /// before <paramref name="cell"/>'s binding was deleted recreates the
-    /// binding in the store that held it. Returns false when no store in the
-    /// chain deleted <paramref name="cell"/>.</summary>
-    public bool TryRestoreDeleted(Cell cell, JsValue value)
+    /// <summary>§9.1.1.1.5 — a Reference resolved to <paramref name="cell"/>
+    /// before its binding was deleted still names the store and the binding
+    /// name, so a later write goes to the binding that has that name now.
+    /// Finds the store that deleted <paramref name="cell"/>; the record stays
+    /// because other References can still hold the cell.</summary>
+    public bool TryGetDeleted(Cell cell, out EvalVarStore owner, out string name)
     {
         for (var s = this; s is not null; s = s.Parent)
         {
-            if (s._deleted is { } deleted && deleted.Remove(cell, out var name))
+            if (s._deleted is { } deleted && deleted.TryGetValue(cell, out name!))
             {
-                if (s._byName.TryGetValue(name, out var current))
-                {
-                    current.Value = value;
-                }
-                else
-                {
-                    cell.Value = value;
-                    s._byName[name] = cell;
-                }
-
+                owner = s;
                 return true;
             }
         }
 
+        owner = null!;
+        name = null!;
         return false;
     }
+
+    /// <summary>Resolve a binding at this level only.</summary>
+    public bool TryGetOwn(string name, out Cell cell) => _byName.TryGetValue(name, out cell!);
+
+    /// <summary>§9.1.1.1.5 step 1.c — recreate a deleted binding with its
+    /// original cell.</summary>
+    public void Recreate(string name, Cell cell) => _byName[name] = cell;
 
     /// <summary>True if a binding of this name exists at this level (own only).</summary>
     public bool Has(string name) => _byName.ContainsKey(name);

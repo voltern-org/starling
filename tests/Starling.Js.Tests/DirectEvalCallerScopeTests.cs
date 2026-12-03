@@ -448,6 +448,24 @@ public class DirectEvalCallerScopeTests
               (function(){ var x = 1; return (function(){ eval('var x = 2'); x = (delete x, 3); return x; })() + ':' + x; })(),
               (function(){ var x = 1; return (function(){ eval('var x = 0'); x ||= (delete x, 3); return x; })() + ':' + x; })(),
               (function(){ var x = 1; return (function(){ eval('var x = 2'); x += (delete x, 3); return x; })() + ':' + x; })(),
+              (function(){ var x = 1; return (function(){ eval('var x = 2'); x = (x = (delete x, eval('var x = 0'), 3), 4); return x; })() + ':' + x; })(),
+              (function(){ var x = 1; return (function(){ eval('var x = 0'); x ||= (x ||= (delete x, eval('var x = 0'), 3), 4); return x; })() + ':' + x; })(),
             ].join();
-            """).AsString.Should().Be("3:1,3:1,5:1");
+            """).AsString.Should().Be("3:1,3:1,5:1,4:1,4:1");
+
+    // §9.1.1.1.5 step 1.b — a strict write through a Reference whose eval var
+    // was deleted after it resolved throws instead of recreating the binding.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s", "9.1.1.1.5")]
+    [SpecFact]
+    public void Strict_write_after_deleting_the_resolved_eval_var_throws()
+        => EvalThrows("""
+            (function(){
+              var x = 1;
+              (function(){
+                eval('var x = 0');
+                var h = function(){ delete x; };
+                (function(){ 'use strict'; x = (h(), 2); })();
+              })();
+            })();
+            """, "ReferenceError");
 }
