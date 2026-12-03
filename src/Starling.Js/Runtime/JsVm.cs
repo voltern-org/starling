@@ -3027,21 +3027,6 @@ public sealed partial class JsVm
                     frame.FrameVarStore?.Set(name, value);
                     break;
                 }
-            // wp:M3-73 — `delete name` where the name may be an
-            // eval-introduced binding. Such bindings are configurable
-            // (§19.2.1.3), so remove it from the store and push true; if the
-            // name isn't there this is the ordinary sloppy identifier-delete
-            // no-op (still true). Deletes only at the store's OWN level — an
-            // enclosing function's binding (parent store) is not in scope to
-            // delete from here.
-            case Opcode.DeleteEvalVar:
-                {
-                    var idx = ReadU16(code, ref ip);
-                    var name = (string)constants[idx]!;
-                    frame.FrameVarStore?.Delete(name);
-                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(true));
-                    break;
-                }
             case Opcode.DeleteGlobal:
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;

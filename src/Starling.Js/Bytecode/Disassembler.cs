@@ -70,7 +70,6 @@ public static class Disassembler
                 case Opcode.InitEvalScope:
                 case Opcode.DeclareEvalVar:
                 case Opcode.StoreEvalVar:
-                case Opcode.DeleteEvalVar:
                 case Opcode.DeleteGlobal:
                 case Opcode.DirectEvalApply:
                 case Opcode.TailDirectEvalApply:

@@ -5107,19 +5107,6 @@ public sealed partial class JsCompiler
             return;
         }
 
-        // wp:M3-73 — in a non-strict direct eval (whose caller is a function),
-        // `delete name` for a free identifier may target a binding the eval
-        // introduced into the caller's var-environment. Those bindings are
-        // configurable, so the delete actually removes it from the
-        // eval-introduced var store (a later read then throws ReferenceError);
-        // a name not in the store is the ordinary sloppy no-op (true).
-        if (_evalInjectVars
-            && !TryResolveLocal(name, out _)
-            && !TryResolveUpvalue(name, out _))
-        {
-            _b.EmitU16(Opcode.DeleteEvalVar, _b.AddConstant(name));
-            return;
-        }
         // §19.2.1.4 — an eval var that shadows an upvalue is deletable.
         if (_evalVarsMayShadow && !TryResolveLocal(name, out _) && TryResolveUpvalue(name, out _))
         {
@@ -5137,7 +5124,9 @@ public sealed partial class JsCompiler
             return;
         }
         // §9.1.1.4.7 — a free identifier deletes through the global
-        // Environment Record.
+        // Environment Record. In a non-strict direct eval inside a function,
+        // DeleteGlobal first removes a var an eval put in the caller's
+        // var-environment (wp:M3-73), which is configurable.
         _b.EmitU16(Opcode.DeleteGlobal, _b.AddConstant(name));
     }
 

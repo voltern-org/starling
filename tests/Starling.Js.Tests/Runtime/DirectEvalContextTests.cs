@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Runtime;
 
@@ -182,6 +183,26 @@ public class DirectEvalContextTests
     {
         // section 19.2.1 step 2 — a non-String argument is returned unchanged.
         Run(@"eval({a: 1}).a;").AsNumber.Should().Be(1);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-delete-operator-runtime-semantics-evaluation", "13.5.1.2 delete")]
+    [SpecFact]
+    public void Delete_of_a_name_in_direct_eval_in_a_function_reaches_the_binding_it_names()
+    {
+        // A non-configurable global stays; a configurable global property is
+        // removed; a caller or outer function binding cannot be deleted; a var
+        // the eval introduced can.
+        Run(@"
+            Object.defineProperty(globalThis, 'fixed', { value: 1, writable: true, configurable: false });
+            Object.defineProperty(globalThis, 'loose', { value: 1, writable: true, configurable: true });
+            Object.defineProperty(globalThis, 'shadowed', { value: 'G', writable: true, configurable: true });
+            function fixedGlobal() { return eval('delete fixed') + ':' + typeof fixed; }
+            function looseGlobal() { return eval('delete loose') + ':' + typeof loose; }
+            function callerVar() { var shadowed = 1; return eval('delete shadowed') + ':' + typeof shadowed + ':' + globalThis.shadowed; }
+            function outerVar() { var w = 1; function f() { return eval('delete w'); } return f() + ':' + typeof w; }
+            function evalVar() { eval('var e = 1'); return eval('delete e') + ':' + typeof e; }
+            [fixedGlobal(), looseGlobal(), callerVar(), outerVar(), evalVar()].join('|');
+        ").AsString.Should().Be("false:number|true:undefined|false:number:G|false:number|true:undefined");
     }
 
     private static JsValue Run(string src)

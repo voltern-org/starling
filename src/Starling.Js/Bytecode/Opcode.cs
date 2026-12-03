@@ -313,14 +313,6 @@ public enum Opcode : byte
     /// created by <see cref="DeclareEvalVar"/>). Used for an eval-body var
     /// initializer and a hoisted function declaration's function object.</summary>
     StoreEvalVar,   // [u16 nameIdx]
-    /// <summary>wp:M3-73 — [u16 nameIdx] — push true after removing the named
-    /// binding from this frame's eval-introduced var store if present (an
-    /// eval-introduced var/function binding is configurable, §19.2.1.3, so
-    /// <c>delete</c> succeeds and removes it). When the name is not in the store
-    /// this is the ordinary sloppy-mode identifier <c>delete</c> no-op (pushes
-    /// true). Emitted for <c>delete name</c> in code that may carry such a
-    /// store.</summary>
-    DeleteEvalVar,  // [u16 nameIdx]
     /// <summary>[u16 nameIdx] — §9.1.1.4.7 DeleteBinding for a free identifier:
     /// push false for a global lexical binding, the [[Delete]] result for an own
     /// global-object property, and true otherwise. A name in this frame's
