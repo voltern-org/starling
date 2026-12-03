@@ -523,6 +523,37 @@ public class JsClassTests
             .AsNumber.Should().Be(44);
     }
 
+    // §19.2.1.1 step 10 — a direct eval in a computed key runs in the class's
+    // PrivateEnvironment, which ClassDefinitionEvaluation sets before the keys
+    // (§15.7.14 step 6). Each class evaluation has its own Private Names. An
+    // exception caught inside the eval code does not leave that environment.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1 PerformEval")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Direct_eval_in_a_computed_key_uses_the_class_private_names()
+    {
+        Eval(@"
+            function err(f) { try { return f(); } catch (e) { return e.constructor.name; } }
+            function make(v) {
+                var get, call, caught, nested, inner;
+                class A {
+                    static #x = v;
+                    #m() { return v * 10; }
+                    static [(get = eval('(o) => o.#x'), 'k')] = 1;
+                    [(call = eval('(o) => o.#m()'), 'j')]() {}
+                    static [(caught = eval('try { throw 0; } catch {} (o) => o.#x'), 'c')] = 2;
+                    static [(nested = eval(""try { throw 0; } catch {} eval('(o) => o.#x')""), 'n')] = 3;
+                    static [(inner = eval('try { class B { [(() => { throw 0; })()]() {} } } catch {} (o) => o.#x'), 'i')] = 4;
+                }
+                return [A, get, call, caught, nested, inner];
+            }
+            var [A1, get1, call1, caught1, nested1, inner1] = make(1), [A2, get2, call2] = make(2);
+            [get1(A1), get2(A2), call1(new A1()), call2(new A2()),
+             err(() => get1(A2)), err(() => call2(new A1())),
+             caught1(A1), nested1(A1), inner1(A1)].join(',');
+        ").AsString.Should().Be("1,2,10,20,TypeError,TypeError,1,1,1");
+    }
+
     [TestMethod]
     public void Private_name_in_direct_eval_wrong_receiver_throws()
     {

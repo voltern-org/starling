@@ -6234,6 +6234,7 @@ public sealed partial class JsCompiler
         {
             InFunctionCode = code._parent is not null || code._callerScopeNames is not null,
             IsEvalCode = _parent is null && _callerScopeNames is not null,
+            PrivateNameScope = FlattenPrivateScopes(),
         };
     }
 

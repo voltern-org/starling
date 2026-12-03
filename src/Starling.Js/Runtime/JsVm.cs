@@ -269,7 +269,8 @@ public sealed partial class JsVm
         // read `this._` / `this.Backbone`, so top-level `this` MUST be global.
         RunBarrier(chunk, args: [], thisValue: JsValue.Object(_runtime.Realm.GlobalObject),
             upvalues: Array.Empty<JsValue>(), drainMicrotasks: true,
-            currentFunction: null, newTarget: null, constructCallerRealm: null);
+            currentFunction: null, newTarget: null, constructCallerRealm: null,
+            inheritedPrivateNameMap: null);
 
     /// <summary>Re-entrant evaluation entry for the <c>eval</c> builtin and the
     /// <c>Function</c> constructor (§19.2.1 / §20.2.1). Runs a freshly compiled
@@ -280,7 +281,8 @@ public sealed partial class JsVm
         RunBarrier(chunk, args: Array.Empty<JsValue>(),
             thisValue: JsValue.Object(_runtime.Realm.GlobalObject),
             upvalues: Array.Empty<JsValue>(), drainMicrotasks: false,
-            currentFunction: null, newTarget: null, constructCallerRealm: null);
+            currentFunction: null, newTarget: null, constructCallerRealm: null,
+            inheritedPrivateNameMap: null);
 
     /// <summary>wp:M3-72 — run direct-eval'd code with <paramref name="evalScope"/>
     /// (the calling frame's live variable environment) installed so the eval
@@ -290,11 +292,13 @@ public sealed partial class JsVm
     /// code's this / new.target / super resolve as in §19.2.1.1. Does not drain
     /// microtasks (the outermost frame owns the drain).</summary>
     internal JsValue RunDirectEval(Chunk chunk, EvalScope evalScope, JsFunction? caller,
-        JsValue callerThis, JsObject? callerNewTarget, EvalVarStore? callerVarStore = null) =>
+        JsValue callerThis, JsObject? callerNewTarget,
+        Dictionary<string, string>? inheritedPrivateNameMap, EvalVarStore? callerVarStore = null) =>
         RunBarrier(chunk, args: Array.Empty<JsValue>(),
             thisValue: callerThis,
             upvalues: Array.Empty<JsValue>(), drainMicrotasks: false,
             currentFunction: caller, newTarget: callerNewTarget, constructCallerRealm: null,
+            inheritedPrivateNameMap: inheritedPrivateNameMap,
             suspension: null, evalScope: evalScope,
             // wp:M3-73 — thread the caller frame's eval-introduced var store so
             // the eval body's DeclareEvalVar/StoreEvalVar write into it and its
@@ -327,7 +331,7 @@ public sealed partial class JsVm
     /// path.</para></summary>
     private JsValue PerformDirectEval(JsValue[] args, Bytecode.EvalScopeDescriptor descriptor, EvalScope callerScope,
         JsFunction? caller, JsValue callerThis, JsObject? callerNewTarget, bool callerStrict,
-        bool inInitializer, ref EvalVarStore? callerVarStore)
+        bool inInitializer, ref EvalVarStore? callerVarStore, Dictionary<string, string>? callerPrivateNameMap)
     {
         // Eval code runs at its caller's function depth.
         var callerFunctionDepth = caller?.Body.FunctionDepth ?? 0;
@@ -406,7 +410,7 @@ public sealed partial class JsVm
             // §19.2.1.1 — eval code runs with the caller's ScriptOrModule, the import() referrer.
             chunk = JsCompiler.CompileForDirectEval(program, CurrentScriptPath ?? "<eval>", callerNames, callerVarNames, callerScope.CallerBlockScopedNames,
                 callerFunctionDepth, callerScope.CallerWith?.Count ?? 0, caller?.CapturedWith?.Count ?? 0,
-                injectVars, caller?.Body.PrivateNameScope);
+                injectVars, descriptor.PrivateNameScope);
         }
         catch (Parse.JsParseException ex)
         {
@@ -424,8 +428,11 @@ public sealed partial class JsVm
         // Run on the caller's function (so super / this / new.target resolve)
         // with the caller scope installed so free identifiers reach the caller's
         // live bindings, and the caller's eval-introduced var store threaded in.
+        // §19.2.1.1 step 10 — the eval code runs in the caller's running
+        // PrivateEnvironment. In a computed key or decorator that is the class
+        // being defined, not the caller function's.
         return RunDirectEval(chunk, callerScope, caller, callerThis, callerNewTarget,
-            callerVarStore);
+            callerPrivateNameMap, callerVarStore);
     }
 
     /// <summary>Invoke a JS function with an explicit <c>this</c> and args.
@@ -507,6 +514,7 @@ public sealed partial class JsVm
 
         return RunBarrier(fn.Body, args, thisValue, fn.Upvalues, drainMicrotasks: false,
                currentFunction: fn, newTarget: null, constructCallerRealm: null,
+               inheritedPrivateNameMap: null,
                // wp:M3-73 — inherit the eval-introduced var store this closure
                // captured at creation so its free identifiers resolve through the
                // vars a direct eval injected into the enclosing var-environment.
@@ -561,7 +569,7 @@ public sealed partial class JsVm
         var thisVal = ComputeConstructThis(fn, newTarget);
         return RunBarrier(fn.Body, args, thisVal, fn.Upvalues,
             drainMicrotasks: false, currentFunction: fn, newTarget: newTarget,
-            constructCallerRealm: constructCallerRealm,
+            constructCallerRealm: constructCallerRealm, inheritedPrivateNameMap: null,
             frameVarStore: fn.CapturedEvalVarStore, // wp:M3-73
             disposition: FrameDisposition.Construct);
     }
@@ -731,6 +739,7 @@ public sealed partial class JsVm
     private JsValue RunBarrier(Chunk chunk, JsValue[] args, JsValue thisValue,
         IReadOnlyList<JsValue> upvalues, bool drainMicrotasks,
         JsFunction? currentFunction, JsObject? newTarget, JsRealm? constructCallerRealm,
+        Dictionary<string, string>? inheritedPrivateNameMap,
         SuspendedFrame? suspension = null, EvalScope? evalScope = null,
         EvalVarStore? frameVarStore = null,
         FrameDisposition disposition = FrameDisposition.Call)
@@ -765,6 +774,7 @@ public sealed partial class JsVm
         {
             var frame = CreateFrame(chunk, args, thisValue, upvalues, currentFunction,
                 newTarget, constructCallerRealm, suspension, evalScope, frameVarStore);
+            frame.InheritedPrivateNameMap = inheritedPrivateNameMap;
             frame.Caller = prevCurrent;
             frame.IsBarrier = true;
             frame.Disposition = disposition;
@@ -3206,7 +3216,7 @@ public sealed partial class JsVm
                         // the rest of THIS frame then resolves those names too.
                         Push(frame, ref stack, ref sp, ref maxSp, PerformDirectEval(callArgs, descriptor, callerScope, frame.CurrentFunction, frame.ThisV,
                             frame.NewTarget, frame.FrameStrict, inInitializer: frame.InitDepth > 0,
-                            ref frame.FrameVarStore));
+                            ref frame.FrameVarStore, CurrentPrivateNameMap(frame)));
                         break;
                     }
                     if (!IsCallableValue(callee))
@@ -6335,7 +6345,7 @@ public sealed partial class JsVm
     private static Dictionary<string, string>? CurrentPrivateNameMap(CallFrame frame)
         => frame.ClassPrivateEnvironments is { Count: > 0 } envs
             ? envs[^1]
-            : frame.CurrentFunction?.PrivateNameMap;
+            : frame.InheritedPrivateNameMap ?? frame.CurrentFunction?.PrivateNameMap;
 
     private static long s_privateEvalCounter;
 
@@ -7008,7 +7018,7 @@ public sealed partial class JsVm
         {
             var rv = RunBarrier(fnCopy.Body, argsCopy, thisCopy, fnCopy.Upvalues,
                 drainMicrotasks: false, currentFunction: fnCopy, newTarget: null,
-                constructCallerRealm: null, suspension: frame);
+                constructCallerRealm: null, inheritedPrivateNameMap: null, suspension: frame);
             if (!frame.Suspended)
             {
                 frame.SetReturnValue(rv);
@@ -7074,7 +7084,7 @@ public sealed partial class JsVm
         {
             var rv = RunBarrier(fnCopy.Body, argsCopy, thisCopy, fnCopy.Upvalues,
                 drainMicrotasks: false, currentFunction: fnCopy, newTarget: null,
-                constructCallerRealm: null, suspension: frame);
+                constructCallerRealm: null, inheritedPrivateNameMap: null, suspension: frame);
             if (!frame.Suspended)
             {
                 frame.SetReturnValue(rv);
@@ -7207,7 +7217,7 @@ public sealed partial class JsVm
         {
             var rv = RunBarrier(fnCopy.Body, argsCopy, thisCopy, fnCopy.Upvalues,
                 drainMicrotasks: false, currentFunction: fnCopy, newTarget: null,
-                constructCallerRealm: null, suspension: frame);
+                constructCallerRealm: null, inheritedPrivateNameMap: null, suspension: frame);
             if (!frame.Suspended)
             {
                 frame.SetReturnValue(rv);
@@ -7662,6 +7672,10 @@ internal sealed class CallFrame
     /// <see cref="ClassDefinitionDepth"/> that minted them before their
     /// computed keys, innermost last. Null until first used.</summary>
     public List<Dictionary<string, string>>? ClassPrivateEnvironments;
+    /// <summary>§19.2.1.1 step 10 — the running PrivateEnvironment of a direct
+    /// eval's caller frame, which can be a class whose computed keys are
+    /// running. Used when no class in this frame is being defined.</summary>
+    public Dictionary<string, string>? InheritedPrivateNameMap;
 
     // ---- wp:M3-84 Stage B — frame-chain bookkeeping -------------------------
 

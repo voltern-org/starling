@@ -46,6 +46,12 @@ public sealed class EvalScopeDescriptor
     /// <c>new.target</c>.</summary>
     public required bool InFunctionCode { get; init; }
 
+    /// <summary>The private names visible at the call site, name to mangled
+    /// key, or null when there are none. A computed key or decorator is
+    /// compiled into the enclosing chunk, so its chunk's
+    /// <see cref="Chunk.PrivateNameScope"/> lacks the class's names.</summary>
+    public required IReadOnlyDictionary<string, string>? PrivateNameScope { get; init; }
+
     /// <summary>The caller is direct eval code itself, not a function it
     /// created, so it shares the variable environment of the eval's
     /// caller.</summary>
