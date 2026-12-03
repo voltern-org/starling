@@ -183,11 +183,8 @@ internal static class TemporalPlainDateTime
 
             return JsValue.String(ToIsoString(rounded, dt.Calendar, precision.Precision, showCalendar));
         });
-        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (t, _) =>
-        {
-            var dt = This(realm, t, "toLocaleString");
-            return JsValue.String(ToIsoString(dt.DateTime, dt.Calendar, TimePrecision.Auto, ShowCalendarName.Auto));
-        });
+        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (t, args) =>
+            JsValue.String(IntlObj.TemporalToLocaleString(realm, This(realm, t, "toLocaleString"), args)));
         IntrinsicHelpers.DefineMethod(realm, proto, "toJSON", 0, (t, _) =>
         {
             var dt = This(realm, t, "toJSON");

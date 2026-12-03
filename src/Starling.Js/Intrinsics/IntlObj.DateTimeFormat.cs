@@ -32,7 +32,13 @@ public static partial class IntlObj
         int FractionalSecondDigits,
         string? TimeZoneName,
         string? DateStyle,
-        string? TimeStyle);
+        string? TimeStyle)
+    {
+        /// <summary>The [[DateTimeFormat]] record that formats a Number.</summary>
+        public required DtfComponents Format { get; init; }
+
+        public required DtfTemporalFormats TemporalFormats { get; init; }
+    }
 
     private sealed class IntlDateTimeFormatObject(JsObject prototype, DateTimeFormatState state) : JsObject(prototype)
     {
@@ -58,7 +64,7 @@ public static partial class IntlObj
                 realm,
                 args.Length > 0 ? args[0] : JsValue.Undefined,
                 args.Length > 1 ? args[1] : JsValue.Undefined,
-                "any", "date");
+                "any", "date", null);
             var instProto = IntlPrototypeFor(realm, newTarget, "DateTimeFormat", proto);
             return JsValue.Object(new IntlDateTimeFormatObject(instProto, state));
         }, isConstructor: true);
@@ -74,8 +80,7 @@ public static partial class IntlObj
                 var dtf = RequireDateTimeFormat(realm, thisV);
                 dtf.BoundFormat ??= new JsNativeFunction(realm, "", 1, (_, fargs) =>
                 {
-                    var x = DtfClipDateArg(realm, fargs.Length > 0 ? fargs[0] : JsValue.Undefined);
-                    return JsValue.String(DtfJoinParts(PartitionDateTimeParts(dtf.State, x)));
+                    return JsValue.String(DtfJoinParts(DtfFormatValue(realm, dtf.State, fargs.Length > 0 ? fargs[0] : JsValue.Undefined)));
                 }, isConstructor: false);
                 return JsValue.Object(dtf.BoundFormat);
             }),
@@ -83,8 +88,7 @@ public static partial class IntlObj
         IntrinsicHelpers.DefineMethod(realm, proto, "formatToParts", 1, (thisV, args) =>
         {
             var dtf = RequireDateTimeFormat(realm, thisV);
-            var x = DtfClipDateArg(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-            var parts = PartitionDateTimeParts(dtf.State, x);
+            var parts = DtfFormatValue(realm, dtf.State, args.Length > 0 ? args[0] : JsValue.Undefined);
             var arr = new JsArray(realm);
             for (var i = 0; i < parts.Count; i++)
             {
@@ -113,8 +117,8 @@ public static partial class IntlObj
             realm,
             args.Length > 0 ? args[0] : JsValue.Undefined,
             args.Length > 1 ? args[1] : JsValue.Undefined,
-            required, defaults);
-        return DtfJoinParts(PartitionDateTimeParts(state, Math.Truncate(timeValueMs)));
+            required, defaults, null);
+        return DtfJoinParts(PartitionDateTimeParts(state, state.Format, Math.Truncate(timeValueMs), isPlain: false));
     }
 
     // =====================================================================
@@ -145,7 +149,7 @@ public static partial class IntlObj
     };
 
     private static DateTimeFormatState CreateDateTimeFormatState(
-        JsRealm realm, JsValue locales, JsValue optionsValue, string required, string defaults)
+        JsRealm realm, JsValue locales, JsValue optionsValue, string required, string defaults, string? toLocaleStringTimeZone)
     {
         var requested = ReadRequestedLocales(realm, locales);
         var options = optionsValue.IsUndefined ? null : AbstractOperations.ToObject(realm, optionsValue);
@@ -187,14 +191,24 @@ public static partial class IntlObj
         string tzId;
         int? fixedOffset = null;
         TimeZoneInfo? namedZone = null;
-        if (tzValue.IsUndefined)
+        string? tzText = toLocaleStringTimeZone;
+        if (!tzValue.IsUndefined)
+        {
+            if (toLocaleStringTimeZone is not null)
+            {
+                throw new JsThrow(realm.NewTypeError("Temporal.ZonedDateTime.prototype.toLocaleString does not accept a timeZone option"));
+            }
+
+            tzText = AbstractOperations.ToStringJs(realm.ActiveVm, tzValue);
+        }
+
+        if (tzText is null)
         {
             tzId = DefaultTimeZone;
             fixedOffset = 0;
         }
         else
         {
-            var tzText = AbstractOperations.ToStringJs(realm.ActiveVm, tzValue);
             if (TryParseOffsetTimeZone(tzText, out var normalizedOffset, out var offsetMinutes))
             {
                 tzId = normalizedOffset;
@@ -231,6 +245,7 @@ public static partial class IntlObj
         _ = GetOptionEnum(realm, options, "formatMatcher", ["basic", "best fit"], "best fit");
         var dateStyle = GetOptionEnum(realm, options, "dateStyle", DtfStyleValues, null);
         var timeStyle = GetOptionEnum(realm, options, "timeStyle", DtfStyleValues, null);
+        var explicitComponents = new DtfComponents(weekday, era, year, month, day, dayPeriod, hour, minute, second, fsd ?? 0, tzName);
 
         if (dateStyle is not null || timeStyle is not null)
         {
@@ -249,7 +264,7 @@ public static partial class IntlObj
                 throw new JsThrow(realm.NewTypeError("dateStyle is not allowed here"));
             }
         }
-        else
+        if (dateStyle is null && timeStyle is null)
         {
             var needDefaults = true;
             if ((required is "date" or "any")
@@ -294,6 +309,13 @@ public static partial class IntlObj
             hc = hcOpt ?? extHc ?? hcDefault;
         }
 
+        // CLDR en and de: skeleton H gives the pattern HH.
+        var twoDigitHour = hc is "h23" or "h24" && dataLocale is "en" or "de";
+        if (hour is not null && twoDigitHour)
+        {
+            hour = "2-digit";
+        }
+
         // en best-fit skeletons render minutes/seconds as two digits whenever
         // another time field precedes them ("h:mm:ss", "mm:ss").
         if (hour is not null)
@@ -317,7 +339,13 @@ public static partial class IntlObj
         return new DateTimeFormatState(
             localeName, dataLocale, calendar, nu, tzId, fixedOffset, namedZone, hc,
             weekday, era, year, month, day, dayPeriod, hour, minute, second,
-            fsd ?? 0, tzName, dateStyle, timeStyle);
+            fsd ?? 0, tzName, dateStyle, timeStyle)
+        {
+            Format = dateStyle is null && timeStyle is null
+                ? new DtfComponents(weekday, era, year, month, day, dayPeriod, hour, minute, second, fsd ?? 0, tzName)
+                : DtfHourWidth(DtfStyleComponents(dateStyle, timeStyle), twoDigitHour),
+            TemporalFormats = DtfTemporalFormatsFor(explicitComponents, dateStyle, timeStyle, toLocaleStringTimeZone is not null, twoDigitHour),
+        };
     }
 
     private static (string Name, string DataLocale, string Calendar, string Nu, string? ExtHc) ResolveDtfLocale(
@@ -643,36 +671,46 @@ public static partial class IntlObj
             case "islamic-umalqura":
             case "islamic-tbla":
                 {
-                    var epochShift = calendar == "islamic-tbla" ? 1 : 0;
-                    var fixedDay = DtfDaysFromCivil(f.Year, f.Month, f.Day) + 719_163;
-                    var islamicDay = fixedDay - 227_015 + epochShift;
-                    var islamicYear = DtfFloorDiv(30 * islamicDay + 10_646, 10_631);
-                    return islamicYear >= 1
-                        ? new DtfCalendarDate("AH", "AH", "AH", islamicYear, f.Month, false, f.Day, null, null)
-                        : new DtfCalendarDate("BH", "BH", "BH", 1 - islamicYear, f.Month, false, f.Day, null, null);
+                    var ymd = DtfConvert(calendar == "islamic-tbla" ? "islamic-tbla" : "islamic-civil", f);
+                    return ymd.Year >= 1
+                        ? new DtfCalendarDate("AH", "AH", "AH", ymd.Year, ymd.Month, false, ymd.Day, null, null)
+                        : new DtfCalendarDate("BH", "BH", "BH", 1 - ymd.Year, ymd.Month, false, ymd.Day, null, null);
                 }
 
             case "ethiopic":
-                return f.Year >= 8
-                    ? new DtfCalendarDate("Amete Mihret", "AM", "AM", f.Year - 7, f.Month, false, f.Day, null, null)
-                    : new DtfCalendarDate("Amete Alem", "AA", "AA", f.Year + 5492, f.Month, false, f.Day, null, null);
+                {
+                    var ymd = DtfConvert(calendar, f);
+                    return ymd.Year >= 1
+                        ? new DtfCalendarDate("Amete Mihret", "AM", "AM", ymd.Year, ymd.Month, false, ymd.Day, null, null)
+                        : new DtfCalendarDate("Amete Alem", "AA", "AA", ymd.Year + 5500, ymd.Month, false, ymd.Day, null, null);
+                }
 
             case "ethioaa":
-                return new DtfCalendarDate("Amete Alem", "AA", "AA", f.Year + 5492, f.Month, false, f.Day, null, null);
+                {
+                    var ymd = DtfConvert(calendar, f);
+                    return new DtfCalendarDate("Amete Alem", "AA", "AA", ymd.Year, ymd.Month, false, ymd.Day, null, null);
+                }
 
             case "coptic":
-                return f.Year >= 284
-                    ? new DtfCalendarDate("Anno Martyrum", "AM", "AM", f.Year - 283, f.Month, false, f.Day, null, null)
-                    : new DtfCalendarDate("Anno Martyrum", "AM", "AM", 284 - f.Year, f.Month, false, f.Day, null, null);
+                {
+                    var ymd = DtfConvert(calendar, f);
+                    return new DtfCalendarDate("Anno Martyrum", "AM", "AM", ymd.Year >= 1 ? ymd.Year : 1 - ymd.Year, ymd.Month, false, ymd.Day, null, null);
+                }
 
             case "hebrew":
                 return new DtfCalendarDate("Anno Mundi", "AM", "AM", f.Year + 3760, f.Month, false, f.Day, null, null);
 
             case "indian":
-                return new DtfCalendarDate("Saka Era", "Saka", "Saka", f.Year - 78, f.Month, false, f.Day, null, null);
+                {
+                    var ymd = DtfConvert(calendar, f);
+                    return new DtfCalendarDate("Saka Era", "Saka", "Saka", ymd.Year, ymd.Month, false, ymd.Day, null, null);
+                }
 
             case "persian":
-                return new DtfCalendarDate("Anno Persico", "AP", "AP", f.Year - 621, f.Month, false, f.Day, null, null);
+                {
+                    var ymd = DtfConvert(calendar, f);
+                    return new DtfCalendarDate("Anno Persico", "AP", "AP", ymd.Year, ymd.Month, false, ymd.Day, null, null);
+                }
 
             default:
                 return f.Year <= 0
@@ -680,6 +718,11 @@ public static partial class IntlObj
                     : new DtfCalendarDate("Anno Domini", "AD", "A", f.Year, f.Month, false, f.Day, null, null);
         }
     }
+
+    /// <summary>Year, month and day of an ISO date in an arithmetic calendar,
+    /// from the Temporal calendar systems.</summary>
+    private static Temporal.CalendarYmd DtfConvert(string calendar, DtfFields f)
+        => Temporal.CalendarSystem.ForId(calendar).FromEpochDays(DtfDaysFromCivil(f.Year, f.Month, f.Day));
 
     private static DtfCalendarDate DtfJapaneseDate(DtfFields f)
     {
@@ -771,6 +814,15 @@ public static partial class IntlObj
     private static readonly string[] DtfMonthsShort =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     private static readonly string[] DtfMonthsNarrow = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+    // CLDR 49 en islamic months, format context.
+    private static readonly string[] DtfIslamicMonthsLong =
+    [
+        "Muharram", "Safar", "Rabiʻ I", "Rabiʻ II", "Jumada I", "Jumada II", "Rajab", "Shaʻban", "Ramadan",
+        "Shawwal", "Dhuʻl-Qiʻdah", "Dhuʻl-Hijjah",
+    ];
+    private static readonly string[] DtfIslamicMonthsShort =
+        ["Muh.", "Saf.", "Rab. I", "Rab. II", "Jum. I", "Jum. II", "Raj.", "Sha.", "Ram.", "Shaw.", "Dhuʻl-Q.", "Dhuʻl-H."];
+    private static readonly string[] DtfIslamicMonthsNarrow = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
     private static readonly string[] DtfLunarMonths =
         ["First Month", "Second Month", "Third Month", "Fourth Month", "Fifth Month", "Sixth Month",
          "Seventh Month", "Eighth Month", "Ninth Month", "Tenth Month", "Eleventh Month", "Twelfth Month"];
@@ -779,14 +831,8 @@ public static partial class IntlObj
         string? Weekday, string? Era, string? Year, string? Month, string? Day,
         string? DayPeriod, string? Hour, string? Minute, string? Second, int Fsd, string? TimeZoneName);
 
-    private static DtfComponents DtfEffectiveComponents(DateTimeFormatState st)
+    private static DtfComponents DtfStyleComponents(string? dateStyle, string? timeStyle)
     {
-        if (st.DateStyle is null && st.TimeStyle is null)
-        {
-            return new DtfComponents(st.Weekday, st.Era, st.Year, st.Month, st.Day,
-                st.DayPeriod, st.Hour, st.Minute, st.Second, st.FractionalSecondDigits, st.TimeZoneName);
-        }
-
         string? weekday = null;
         string? year = null;
         string? month = null;
@@ -795,7 +841,7 @@ public static partial class IntlObj
         string? minute = null;
         string? second = null;
         string? tzName = null;
-        switch (st.DateStyle)
+        switch (dateStyle)
         {
             case "full":
                 weekday = "long";
@@ -820,7 +866,7 @@ public static partial class IntlObj
                 break;
         }
 
-        switch (st.TimeStyle)
+        switch (timeStyle)
         {
             case "full":
                 hour = "numeric";
@@ -891,9 +937,15 @@ public static partial class IntlObj
 
     private static string DtfTimeZoneDisplay(DateTimeFormatState st, int offsetMinutes, string width)
     {
-        if (st.FixedOffsetMinutes == 0 && st.NamedZone is null)
+        if (st.FixedOffsetMinutes == 0 && st.NamedZone is null && st.TimeZoneId[0] is not ('+' or '-'))
         {
             return width is "long" or "longGeneric" ? "Coordinated Universal Time" : "UTC";
+        }
+
+        // CLDR gmtZeroFormat.
+        if (offsetMinutes == 0)
+        {
+            return "GMT";
         }
 
         var sign = offsetMinutes < 0 ? '-' : '+';
@@ -908,11 +960,12 @@ public static partial class IntlObj
         return mm == 0 ? $"GMT{sign}{hh}" : $"GMT{sign}{hh}:{mm:D2}";
     }
 
-    private static List<DtPart> PartitionDateTimeParts(DateTimeFormatState st, double ms)
+    /// <summary>FormatDateTimePattern over <paramref name="c"/>. A plain
+    /// value is a wall-clock time, formatted at offset zero.</summary>
+    private static List<DtPart> PartitionDateTimeParts(DateTimeFormatState st, DtfComponents c, double ms, bool isPlain)
     {
-        var offset = DtfOffsetMinutes(st, ms);
+        var offset = isPlain ? 0 : DtfOffsetMinutes(st, ms);
         var f = DtfFieldsFromTime(ms + offset * 60_000d);
-        var c = DtfEffectiveComponents(st);
         var cd = DtfProjectCalendar(st.Calendar, f);
         var parts = new List<DtPart>(12);
         var isZh = st.DataLocale == "zh";
@@ -1020,11 +1073,12 @@ public static partial class IntlObj
             }
             else
             {
+                var islamic = st.Calendar.StartsWith("islamic", StringComparison.Ordinal);
                 var names = c.Month switch
                 {
-                    "narrow" => DtfMonthsNarrow,
-                    "short" => DtfMonthsShort,
-                    _ => DtfMonthsLong,
+                    "narrow" => islamic ? DtfIslamicMonthsNarrow : DtfMonthsNarrow,
+                    "short" => islamic ? DtfIslamicMonthsShort : DtfMonthsShort,
+                    _ => islamic ? DtfIslamicMonthsLong : DtfMonthsLong,
                 };
                 monthName = names[Math.Clamp(cd.Month - 1, 0, 11)];
             }
@@ -1203,14 +1257,9 @@ public static partial class IntlObj
             throw new JsThrow(realm.NewTypeError("Intl.DateTimeFormat range formatting requires two defined arguments"));
         }
 
-        var xRaw = DtfCoerceTime(realm, a);
-        var yRaw = DtfCoerceTime(realm, b);
-        var x = DtfTimeClip(realm, xRaw);
-        var y = DtfTimeClip(realm, yRaw);
         var st = dtf.State;
-        var px = PartitionDateTimeParts(st, x);
-        var py = PartitionDateTimeParts(st, y);
-        var ranged = DtfBuildRangeParts(st, px, py);
+        var (px, py, c) = DtfRangeValues(realm, st, a, b);
+        var ranged = DtfBuildRangeParts(st, c, px, py);
         if (!toParts)
         {
             var sb = new System.Text.StringBuilder(48);
@@ -1259,7 +1308,7 @@ public static partial class IntlObj
     }
 
     private static List<(DtPart Part, string Source)> DtfBuildRangeParts(
-        DateTimeFormatState st, List<DtPart> px, List<DtPart> py)
+        DateTimeFormatState st, DtfComponents c, List<DtPart> px, List<DtPart> py)
     {
         var result = new List<(DtPart, string)>(px.Count + py.Count + 1);
         var identical = px.Count == py.Count;
@@ -1287,7 +1336,6 @@ public static partial class IntlObj
 
         // CLDR-style collapsing applies to text-month pure-date patterns
         // ("Jan 3 – 5, 2019"); numeric and time patterns duplicate fully.
-        var c = DtfEffectiveComponents(st);
         var collapse = c.Month is "narrow" or "short" or "long"
             && c.Weekday is null && c.Era is null && c.Hour is null && c.Minute is null
             && c.Second is null && c.Fsd == 0 && c.TimeZoneName is null
@@ -1333,6 +1381,31 @@ public static partial class IntlObj
 
                 return result;
             }
+        }
+
+        // CLDR en interval formats such as hm "h:mm a – h:mm a": the date is
+        // shared when only time fields differ.
+        var timeStart = px.FindIndex(p => p.Type is "hour" or "minute" or "second" or "dayPeriod" or "fractionalSecond");
+        if (timeStart > 0 && c.TimeZoneName is null && timeStart < py.Count
+            && px.GetRange(0, timeStart).SequenceEqual(py.GetRange(0, timeStart)))
+        {
+            for (var i = 0; i < timeStart; i++)
+            {
+                result.Add((px[i], "shared"));
+            }
+
+            for (var i = timeStart; i < px.Count; i++)
+            {
+                result.Add((px[i], "startRange"));
+            }
+
+            result.Add((new DtPart("literal", DtfRangeSeparator), "shared"));
+            for (var i = timeStart; i < py.Count; i++)
+            {
+                result.Add((py[i], "endRange"));
+            }
+
+            return result;
         }
 
         for (var i = 0; i < px.Count; i++)

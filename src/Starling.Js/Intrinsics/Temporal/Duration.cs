@@ -88,8 +88,11 @@ internal static class TemporalDuration
             JsValue.String(ToStringWithOptions(realm, This(realm, thisV, "toString"), TemporalBuiltins.Arg(args, 0))));
         IntrinsicHelpers.DefineMethod(realm, proto, "toJSON", 0, (thisV, _) =>
             JsValue.String(DurationToString(This(realm, thisV, "toJSON"), TimePrecision.Auto)));
-        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (thisV, _) =>
-            JsValue.String(DurationToString(This(realm, thisV, "toLocaleString"), TimePrecision.Auto)));
+        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (thisV, args) =>
+        {
+            _ = This(realm, thisV, "toLocaleString");
+            return JsValue.String(IntlObj.TemporalToLocaleString(realm, thisV.AsObject, args));
+        });
         IntrinsicHelpers.DefineMethod(realm, proto, "valueOf", 0, (_, _) =>
             throw TemporalBuiltins.TypeError(realm, "Temporal.Duration cannot be converted to a primitive; use compare"));
     }

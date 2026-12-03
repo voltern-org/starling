@@ -77,7 +77,7 @@ internal static class TemporalInstant
         IntrinsicHelpers.DefineMethod(realm, proto, "toString", 0,
             (thisV, args) => JsValue.String(ToStringWithOptions(realm, This(realm, thisV, "toString"), TemporalBuiltins.Arg(args, 0))));
         IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0,
-            (thisV, _) => JsValue.String(TemporalInstantToString(This(realm, thisV, "toLocaleString").EpochNs, null, TimePrecision.Auto)));
+            (thisV, args) => JsValue.String(IntlObj.TemporalToLocaleString(realm, This(realm, thisV, "toLocaleString"), args)));
         IntrinsicHelpers.DefineMethod(realm, proto, "toJSON", 0,
             (thisV, _) => JsValue.String(TemporalInstantToString(This(realm, thisV, "toJSON").EpochNs, null, TimePrecision.Auto)));
         IntrinsicHelpers.DefineMethod(realm, proto, "valueOf", 0,

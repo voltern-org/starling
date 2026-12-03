@@ -87,8 +87,8 @@ internal static class TemporalPlainMonthDay
             var options = TemporalOptions.GetOptionsObject(realm, TemporalBuiltins.Arg(args, 0));
             return JsValue.String(ToIsoString(md, TemporalOptions.GetTemporalShowCalendarNameOption(realm, options)));
         });
-        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (thisV, _) =>
-            JsValue.String(ToIsoString(This(thisV, "toLocaleString"), ShowCalendarName.Auto)));
+        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (thisV, args) =>
+            JsValue.String(IntlObj.TemporalToLocaleString(realm, This(thisV, "toLocaleString"), args)));
         IntrinsicHelpers.DefineMethod(realm, proto, "toJSON", 0, (thisV, _) =>
             JsValue.String(ToIsoString(This(thisV, "toJSON"), ShowCalendarName.Auto)));
         IntrinsicHelpers.DefineMethod(realm, proto, "valueOf", 0, (_, _) =>

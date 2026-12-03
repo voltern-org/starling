@@ -83,9 +83,8 @@ internal static partial class TemporalZonedDateTime
         });
         IntrinsicHelpers.DefineMethod(realm, proto, "toString", 0,
             (thisV, args) => JsValue.String(ToStringWithOptions(realm, This(realm, thisV, "toString"), TemporalBuiltins.Arg(args, 0))));
-        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (thisV, _) => JsValue.String(
-            TemporalZonedDateTimeToString(This(realm, thisV, "toLocaleString"), TimePrecision.Auto, ShowCalendarName.Auto, ShowTimeZoneName.Auto, ShowOffset.Auto,
-            1, TemporalUnit.Nanosecond, RoundingMode.Trunc)));
+        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (thisV, args) =>
+            JsValue.String(IntlObj.TemporalToLocaleString(realm, This(realm, thisV, "toLocaleString"), args)));
         IntrinsicHelpers.DefineMethod(realm, proto, "toJSON", 0, (thisV, _) => JsValue.String(
             TemporalZonedDateTimeToString(This(realm, thisV, "toJSON"), TimePrecision.Auto, ShowCalendarName.Auto, ShowTimeZoneName.Auto, ShowOffset.Auto,
             1, TemporalUnit.Nanosecond, RoundingMode.Trunc)));

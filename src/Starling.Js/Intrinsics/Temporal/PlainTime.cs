@@ -120,8 +120,11 @@ internal static class TemporalPlainTime
             var rounded = TemporalMath.RoundTime(time, precision.Increment, precision.Unit, mode).Time;
             return JsValue.String(TemporalFormat.FormatTimeString(rounded, precision.Precision));
         });
-        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (t, _) =>
-            JsValue.String(TemporalFormat.FormatTimeString(This(realm, t, "toLocaleString"), TimePrecision.Auto)));
+        IntrinsicHelpers.DefineMethod(realm, proto, "toLocaleString", 0, (t, args) =>
+        {
+            _ = This(realm, t, "toLocaleString");
+            return JsValue.String(IntlObj.TemporalToLocaleString(realm, t.AsObject, args));
+        });
         IntrinsicHelpers.DefineMethod(realm, proto, "toJSON", 0, (t, _) =>
             JsValue.String(TemporalFormat.FormatTimeString(This(realm, t, "toJSON"), TimePrecision.Auto)));
         IntrinsicHelpers.DefineMethod(realm, proto, "valueOf", 0, (_, _) =>
