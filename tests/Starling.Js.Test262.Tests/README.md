@@ -35,7 +35,8 @@ grow for `2 × (timeout + 2 s) + 10 s`, the parent kills the worker. This covers
 hangs that the per-scenario timeout cannot interrupt, such as a long garbage
 collection. Each scenario of the file it was running counts as a timeout with
 the detail `worker stalled; killed by watchdog`, and the rest of its files run
-in a new worker. With the default 5 s timeout the limit is 24 s.
+in a new worker. With the default 5 s timeout the limit is 24 s. Serial mode
+(`STARLING_TEST262_WORKERS=0`) has no watchdog.
 
 ## How to run
 
