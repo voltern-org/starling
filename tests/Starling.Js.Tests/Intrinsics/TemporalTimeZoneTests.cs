@@ -116,7 +116,7 @@ public class TemporalTimeZoneTests
         // zoneinfo, or a leap-second "right/" TZDIR that the reader rejects) TimeZoneInfo's whole minutes apply.
         (string Zone, long Second)[] probes =
         [
-            ("Africa/Monrovia", 0), ("America/New_York", -3_000_000_000), ("Europe/Amsterdam", -1_025_745_573),
+            ("Africa/Monrovia", 0), ("America/New_York", -3_000_000_000), ("America/Caracas", -2_524_505_537),
             ("Asia/Ashgabat", -2_208_988_800),
         ];
         foreach (var (zone, second) in probes)
@@ -131,14 +131,16 @@ public class TemporalTimeZoneTests
         TemporalTimeZone.GetOffsetNanosecondsFor(Zone("Africa/Monrovia"), Seconds(0)).Should().Be(-((44 * 60) + 30) * TemporalMath.NsPerSecond);
         TemporalTimeZone.GetOffsetNanosecondsFor(Zone("America/New_York"), Seconds(-3_000_000_000)).Should().Be(-((4 * 3600) + (56 * 60) + 2) * TemporalMath.NsPerSecond);
 
-        // Amsterdam summer time moved from +1:19:32 to +1:20 at 1937-07-01T00:00 local time, a change of 28
-        // seconds that TimeZoneInfo does not report. The search finds exactly that instant, and no transition inside the span.
-        var amsterdam = Zone("Europe/Amsterdam");
-        var change = Seconds(-1_025_745_572);
-        TemporalTimeZone.GetOffsetNanosecondsFor(amsterdam, change - Seconds(1)).Should().Be(((79 * 60) + 32) * TemporalMath.NsPerSecond);
-        TemporalTimeZone.GetOffsetNanosecondsFor(amsterdam, change).Should().Be(80 * TemporalMath.NsPerMinute);
-        TemporalTimeZone.GetNextTransition(amsterdam, change - Seconds(86_400 * 30)).Should().Be(change);
-        TemporalTimeZone.GetPreviousTransition(amsterdam, change + Seconds(86_400 * 30)).Should().Be(change);
+        // Caracas moved from local mean time -4:27:44 to Caracas mean time -4:27:40 on 1890-01-01, a change
+        // of 4 seconds inside one whole minute, so TimeZoneInfo does not report it. The search finds exactly that
+        // instant. The zone is in the main tzdata of every host; Amsterdam's 1937 change is only in builds with
+        // backzone, and macOS ships Amsterdam as a copy of Brussels.
+        var caracas = Zone("America/Caracas");
+        var change = Seconds(-2_524_505_536);
+        TemporalTimeZone.GetOffsetNanosecondsFor(caracas, change - Seconds(1)).Should().Be(-16_064 * TemporalMath.NsPerSecond);
+        TemporalTimeZone.GetOffsetNanosecondsFor(caracas, change).Should().Be(-16_060 * TemporalMath.NsPerSecond);
+        TemporalTimeZone.GetNextTransition(caracas, change - Seconds(86_400 * 30)).Should().Be(change);
+        TemporalTimeZone.GetPreviousTransition(caracas, change + Seconds(86_400 * 30)).Should().Be(change);
 
         // A Link without its own file reads its zone's file: Asia/Ashkhabad has the LMT of Asia/Ashgabat (+3:53:32).
         TemporalTimeZone.GetOffsetNanosecondsFor(Zone("Asia/Ashkhabad"), Seconds(-2_208_988_800))
