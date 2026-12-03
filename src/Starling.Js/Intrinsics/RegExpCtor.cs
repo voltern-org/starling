@@ -385,8 +385,8 @@ public static class RegExpCtor
         }
 
         var obj = thisV.AsObject;
-        var pattern = JsValue.ToStringValue(AbstractOperations.Get(realm.ActiveVm, obj, "source"));
-        var flags = JsValue.ToStringValue(AbstractOperations.Get(realm.ActiveVm, obj, "flags"));
+        var pattern = AbstractOperations.ToStringJs(realm.ActiveVm, AbstractOperations.Get(realm.ActiveVm, obj, "source"));
+        var flags = AbstractOperations.ToStringJs(realm.ActiveVm, AbstractOperations.Get(realm.ActiveVm, obj, "flags"));
         return JsValue.String("/" + pattern + "/" + flags);
     }
 
@@ -446,7 +446,7 @@ public static class RegExpCtor
 
     /// <summary>§7.1.20 ToLength with observable coercion (valueOf/toString on
     /// an object lastIndex runs user code).</summary>
-    private static double ToLengthObservable(JsRealm realm, JsValue v)
+    internal static double ToLengthObservable(JsRealm realm, JsValue v)
     {
         if (!v.IsNumber)
         {
@@ -465,7 +465,7 @@ public static class RegExpCtor
 
     /// <summary>Set(R, "lastIndex", v, true): a rejected write (e.g. the
     /// property was made non-writable) is a TypeError.</summary>
-    private static void SetLastIndexOrThrow(JsRealm realm, JsObject re, double value)
+    internal static void SetLastIndexOrThrow(JsRealm realm, JsObject re, double value)
     {
         if (!AbstractOperations.Set(realm.ActiveVm, re, "lastIndex", JsValue.Number(value)))
         {
@@ -742,8 +742,7 @@ public static class RegExpCtor
             if (matchStr.Length == 0)
             {
                 var li = ToLengthObservable(realm, AbstractOperations.Get(vm, rx, "lastIndex"));
-                var thisIndex = (int)System.Math.Min(li, s.Length + 1d);
-                SetLastIndexOrThrow(realm, rx, AdvanceStringIndex(s, thisIndex, fullUnicode));
+                SetLastIndexOrThrow(realm, rx, AdvanceLastIndex(s, li, fullUnicode));
             }
         }
         return results.Length == 0 ? JsValue.Null : JsValue.Object(results);
@@ -812,9 +811,12 @@ public static class RegExpCtor
             return true;
         }
 
+        // The fast paths write lastIndex without the Set that throws when it
+        // is read-only; the pristine shape above has it writable.
         return ResolvesToBuiltin(re, "exec", realm.RegExpBuiltinExec, accessor: false)
             && ResolvesToBuiltin(re, "global", realm.RegExpGlobalGetter, accessor: true)
-            && ResolvesToBuiltin(re, "unicode", realm.RegExpUnicodeGetter, accessor: true);
+            && ResolvesToBuiltin(re, "unicode", realm.RegExpUnicodeGetter, accessor: true)
+            && re.GetOwnPropertyDescriptor("lastIndex") is { Writable: true };
     }
 
     // exec/global/unicode on RegExp.prototype still resolve to the builtins. The
@@ -903,6 +905,11 @@ public static class RegExpCtor
         return false;
     }
 
+    /// <summary>§22.2.7.3 AdvanceStringIndex for a ToLength index, which may
+    /// lie past the end of the string.</summary>
+    internal static double AdvanceLastIndex(string s, double index, bool unicode)
+        => index >= s.Length ? index + 1 : AdvanceStringIndex(s, (int)index, unicode);
+
     // §22.2.7.3 AdvanceStringIndex — step over a full code point when the
     // `unicode` flag is set and `index` sits on a leading surrogate.
     internal static int AdvanceStringIndex(string s, int index, bool unicode)
@@ -956,7 +963,7 @@ public static class RegExpCtor
 
         var matcher = matcherV.AsObject;
         var lastIndex = ToLengthObservable(realm, AbstractOperations.Get(vm, r, "lastIndex"));
-        AbstractOperations.Set(vm, matcher, "lastIndex", JsValue.Number(lastIndex));
+        SetLastIndexOrThrow(realm, matcher, lastIndex);
         var global = flags.Contains('g');
         var unicode = flags.Contains('u') || flags.Contains('v');
         return JsValue.Object(new JsRegExpStringIterator(realm, matcher, s, global, unicode));
@@ -1067,8 +1074,7 @@ public static class RegExpCtor
             if (matchStr.Length == 0)
             {
                 var li = ToLengthObservable(realm, AbstractOperations.Get(vm, rx, "lastIndex"));
-                var thisIndex = (int)System.Math.Min(li, s.Length + 1d);
-                SetLastIndexOrThrow(realm, rx, AdvanceStringIndex(s, thisIndex, flagsFullUnicode));
+                SetLastIndexOrThrow(realm, rx, AdvanceLastIndex(s, li, flagsFullUnicode));
             }
         }
 
@@ -1238,7 +1244,7 @@ public static class RegExpCtor
         }
         fnArgs[captureCount + 1] = JsValue.Number(matchStart);
         fnArgs[captureCount + 2] = JsValue.String(s);
-        return JsValue.ToStringValue(AbstractOperations.Call(vm, replacement, JsValue.Undefined, fnArgs));
+        return AbstractOperations.ToStringJs(vm, AbstractOperations.Call(vm, replacement, JsValue.Undefined, fnArgs));
     }
 
     // §22.2.6.11.1 GetSubstitution working directly off match spans + the source
@@ -1443,21 +1449,22 @@ public static class RegExpCtor
             throw new JsThrow(realm.NewTypeError("RegExp.prototype[Symbol.split] called on non-object"));
         }
 
-        // The fast path additionally requires a Number/undefined limit — an
-        // object limit's valueOf is observable and ordered AFTER the species
-        // lookup, which only the generic path performs. An own @@match is
-        // observable when the species constructor calls IsRegExp, so it also
-        // needs the generic path.
+        // §22.2.6.14 steps 3 and 4: S, then the species constructor.
+        var s = AbstractOperations.ToStringJs(realm.ActiveVm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        var species = AbstractOperations.SpeciesConstructor(realm, thisV.AsObject, realm.RegExpConstructor!);
+
+        // The fast path stands in for constructing %RegExp%. It also requires
+        // a Number/undefined limit, whose ToUint32 runs no user code, and no
+        // own @@match, which IsRegExp in the splitter construction reads.
         var limitArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-        if (thisV.AsObject is not JsRegExp || !IsBuiltinExecAndFlags(realm, (JsRegExp)thisV.AsObject)
-            || thisV.AsObject.GetOwnPropertyDescriptor(SymbolCtor.Match) is not null
+        if (thisV.AsObject is not JsRegExp re || !ReferenceEquals(species.AsObject, realm.RegExpConstructor)
+            || !IsBuiltinExecAndFlags(realm, re)
+            || re.GetOwnPropertyDescriptor(SymbolCtor.Match) is not null
             || !(limitArg.IsUndefined || limitArg.IsNumber))
         {
-            return GenericSymbolSplit(realm, thisV.AsObject, args);
+            return GenericSymbolSplit(realm, thisV.AsObject, s, species, limitArg);
         }
 
-        var re = (JsRegExp)thisV.AsObject;
-        var s = AbstractOperations.ToStringJs(realm.ActiveVm, args.Length > 0 ? args[0] : JsValue.Undefined);
         var limit = limitArg.IsUndefined ? uint.MaxValue : ToUint32Observable(realm, limitArg);
         var arr = new JsArray(realm);
         if (limit == 0)
@@ -1485,7 +1492,9 @@ public static class RegExpCtor
             int prev = 0;
             while (pos < s.Length)
             {
-                if (!MatchSpans(realm, re, s, pos, spanBuffer, out var matchStart, out var matchEnd))
+                // The spec tries positions below the length only.
+                if (!MatchSpans(realm, re, s, pos, spanBuffer, out var matchStart, out var matchEnd)
+                    || matchStart >= s.Length)
                 {
                     break;
                 }
@@ -1573,13 +1582,11 @@ public static class RegExpCtor
     /// driven entirely through RegExpExec and observable lastIndex ops, for
     /// subclassed/patched receivers. The pristine-regexp fast path stays on
     /// the compiled matcher.</summary>
-    private static JsValue GenericSymbolSplit(JsRealm realm, JsObject rx, JsValue[] args)
+    private static JsValue GenericSymbolSplit(JsRealm realm, JsObject rx, string s, JsValue species, JsValue limitArg)
     {
         var vm = realm.ActiveVm;
-        // §22.2.6.14 order: S, species constructor, flags string, splitter
-        // construction, then the limit's ToUint32 — each step observable.
-        var s = AbstractOperations.ToStringJs(vm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        var species = AbstractOperations.SpeciesConstructor(realm, rx, realm.RegExpConstructor!);
+        // §22.2.6.14 order after S and the species constructor: flags string,
+        // splitter construction, then the limit's ToUint32, each observable.
         var flags = AbstractOperations.ToStringJs(vm, AbstractOperations.Get(vm, rx, "flags"));
         var newFlags = flags.Contains('y') ? flags : flags + "y";
         var unicode = flags.Contains('u') || flags.Contains('v');
@@ -1593,7 +1600,6 @@ public static class RegExpCtor
 
         var splitter = splitterV.AsObject;
         var arr = new JsArray(realm);
-        var limitArg = args.Length > 1 ? args[1] : JsValue.Undefined;
         var limit = limitArg.IsUndefined ? uint.MaxValue : ToUint32Observable(realm, limitArg);
         if (limit == 0)
         {

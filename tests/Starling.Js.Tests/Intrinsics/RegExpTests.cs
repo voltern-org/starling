@@ -484,6 +484,56 @@ public class RegExpTests
             .AsString.Should().Be("a,,a");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-%regexpstringiteratorprototype%-object", "22.2.9.2 The %RegExpStringIteratorPrototype% Object")]
+    [SpecFact]
+    public void Match_all_iterators_share_the_regexp_string_iterator_prototype()
+    {
+        Run(@"var it = /a/g[Symbol.matchAll]('aa'), p = Object.getPrototypeOf(it);
+              var iterProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+              [Object.prototype.toString.call(it), Object.getPrototypeOf(p) === iterProto, p === Object.getPrototypeOf('b'.matchAll(/b/g)),
+               Object.hasOwn(it, 'next'), p.next.length].join();")
+            .AsString.Should().Be("[object RegExp String Iterator],true,true,false,0");
+        Run(@"var it = /./g[Symbol.matchAll]('x'), matcher;
+              RegExp.prototype.exec = function () {
+                  matcher = this;
+                  this.lastIndex = { valueOf() { return 2 ** 54; } };
+                  return { 0: { toString() { return ''; } } };
+              };
+              it.next(); String(matcher.lastIndex);")
+            .AsString.Should().Be("9007199254740992");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-%symbol.replace%", "22.2.6.11 RegExp.prototype [ %Symbol.replace% ]")]
+    [SpecFact]
+    public void Match_and_replace_coerce_and_write_last_index_by_the_spec()
+    {
+        Run(@"var r = /./g; Object.defineProperty(r, 'lastIndex', { writable: false });
+              var out = [];
+              try { r[Symbol.match]('x'); } catch (e) { out.push(e.constructor.name); }
+              try { r[Symbol.replace]('x', 'y'); } catch (e) { out.push(e.constructor.name); }
+              out.join();")
+            .AsString.Should().Be("TypeError,TypeError");
+        Run(@"var r = /./g, called = false;
+              r.exec = function () { if (called) { return null; } called = true; r.lastIndex = { valueOf() { return 2 ** 54; } }; return { length: 1, 0: '', index: 0 }; };
+              r[Symbol.replace]('', '') + ':' + r.lastIndex;")
+            .AsString.Should().Be(":9007199254740992");
+        Run("'abc'.replace(/b/, function () { return { toString() { return '[t]'; } }; });")
+            .AsString.Should().Be("a[t]c");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-%symbol.split%", "22.2.6.14 RegExp.prototype [ %Symbol.split% ]")]
+    [SpecFact]
+    public void Split_constructs_the_species_and_stops_before_the_end()
+    {
+        Run(@"var re = /x/iy, seen;
+              re.constructor = function () {};
+              re.constructor[Symbol.species] = function (rx, flags) { seen = flags; return /[db]/y; };
+              re[Symbol.split]('abcde').join() + ':' + seen;")
+            .AsString.Should().Be("a,c,e:iy");
+        Run("JSON.stringify(['x'.split(/$/), 'ab'.split(/(?:)/), ''.split(/$/)]);")
+            .AsString.Should().Be("[[\"x\"],[\"a\",\"b\"],[]]");
+    }
+
     [TestMethod]
     public void Backtracking_past_the_choice_limit_throws_range_error()
     {
