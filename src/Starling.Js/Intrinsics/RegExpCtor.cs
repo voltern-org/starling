@@ -1339,7 +1339,15 @@ public static class RegExpCtor
                 case '$': sb.Append('$'); i++; break;
                 case '&': sb.Append(matched); i++; break;
                 case '`': sb.Append(str, 0, position); i++; break;
-                case '\'': sb.Append(str, tailPos, str.Length - tailPos); i++; break;
+                case '\'':
+                    // A user exec can report a match that ends past the string.
+                    if (tailPos < str.Length)
+                    {
+                        sb.Append(str, tailPos, str.Length - tailPos);
+                    }
+
+                    i++;
+                    break;
                 case '<':
                     {
                         // Named captures only honored when groups is not undefined

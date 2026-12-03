@@ -521,6 +521,19 @@ public class RegExpTests
             .AsString.Should().Be("a[t]c");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getsubstitution", "22.1.3.19.1 GetSubstitution")]
+    [SpecFact]
+    public void Dollar_quote_is_empty_when_the_match_ends_past_the_string()
+    {
+        Run(@"var r = new RegExp(), out = [];
+              r.exec = function () { return { 0: '1234567', length: 1, index: 0 }; };
+              out.push('abc'.replace(r, ""[$']""));
+              r.exec = function () { return { 0: 'x', length: 1, index: 2 }; };
+              out.push('abcd'.replace(r, ""$'""));
+              out.join();")
+            .AsString.Should().Be("[],abdd");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-%symbol.split%", "22.2.6.14 RegExp.prototype [ %Symbol.split% ]")]
     [SpecFact]
     public void Split_constructs_the_species_and_stops_before_the_end()
