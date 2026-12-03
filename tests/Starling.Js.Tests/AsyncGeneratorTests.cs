@@ -603,6 +603,56 @@ public class AsyncGeneratorTests
         runtime.GetGlobal("r").AsString.Should().Be("poison:1");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncgeneratorawaitreturn", "27.6.3.9 AsyncGeneratorAwaitReturn")]
+    [SpecFact]
+    public void Return_on_an_unstarted_generator_awaits_the_value_before_later_requests()
+    {
+        var (runtime, _) = Eval(@"
+            var log = [];
+            var resolve;
+            var p = new Promise(function (r) { resolve = r; });
+            var it = (async function* () { log.push('body'); })();
+            it.return(p).then(function (r) { log.push('return ' + r.value + ':' + r.done); });
+            it.next().then(function (r) { log.push('next ' + r.value + ':' + r.done); });
+            resolve('unwrapped');
+            Promise.resolve().then(function () {}).then(function () {}).then(function () {})
+                .then(function () { globalThis.r = log.join(); });
+        ");
+        runtime.GetGlobal("r").AsString.Should().Be("return unwrapped:true,next undefined:true");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncgeneratorawaitreturn", "27.6.3.9 AsyncGeneratorAwaitReturn")]
+    [SpecFact]
+    public void Return_settles_before_a_queued_next_when_a_then_getter_reenters()
+    {
+        var (runtime, _) = Eval(@"
+            var log = [];
+            var it = (async function* () {})();
+            Object.defineProperty(Object.prototype, 'then', { configurable: true, get() {
+                if (this.done === true && this.value === 0) { it.next(); }
+                return undefined; } });
+            it.return(0).then(function () { log.push('return'); });
+            it.next().then(function () { log.push('next'); });
+            Promise.resolve().then(function () {}).then(function () {}).then(function () {})
+                .then(function () { delete Object.prototype.then; globalThis.r = log.join(); });
+        ");
+        runtime.GetGlobal("r").AsString.Should().Be("return,next");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncgeneratorawaitreturn", "27.6.3.9 AsyncGeneratorAwaitReturn")]
+    [SpecFact]
+    public void Return_on_a_completed_generator_rejects_when_promise_resolve_throws()
+    {
+        var (runtime, _) = Eval(@"
+            var broken = Promise.resolve(42);
+            Object.defineProperty(broken, 'constructor', { get() { throw 'broken'; } });
+            var it = (async function* () {})();
+            it.next().then(function () { return it.return(broken); })
+                .then(function () { globalThis.r = 'fulfilled'; }, function (e) { globalThis.r = 'rejected ' + e; });
+        ");
+        runtime.GetGlobal("r").AsString.Should().Be("rejected broken");
+    }
+
     private static (JsRuntime runtime, JsValue result) Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

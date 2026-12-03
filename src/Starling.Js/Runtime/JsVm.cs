@@ -6922,9 +6922,8 @@ public sealed partial class JsVm
                     PromiseCtor.Reject(realm, req.Capability, req.Value);
                     break;
                 case AsyncGeneratorRequestKind.Return:
-                    PromiseCtor.Resolve(realm, req.Capability,
-                        IteratorIntrinsics.MakeResult(realm, req.Value, done: true));
-                    break;
+                    AsyncGeneratorAwaitReturn(gen, req);
+                    return;
                 default:
                     PromiseCtor.Resolve(realm, req.Capability,
                         IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true));
@@ -6942,16 +6941,13 @@ public sealed partial class JsVm
         {
             gen.Done = true;
             gen.Queue.Dequeue();
-            if (req.Kind == AsyncGeneratorRequestKind.Throw)
+            if (req.Kind == AsyncGeneratorRequestKind.Return)
             {
-                PromiseCtor.Reject(realm, req.Capability, req.Value);
-            }
-            else
-            {
-                PromiseCtor.Resolve(realm, req.Capability,
-                    IteratorIntrinsics.MakeResult(realm, req.Value, done: true));
+                AsyncGeneratorAwaitReturn(gen, req);
+                return;
             }
 
+            PromiseCtor.Reject(realm, req.Capability, req.Value);
             AsyncGeneratorDrainQueue(gen);
             return;
         }
@@ -6972,6 +6968,44 @@ public sealed partial class JsVm
                 break;
         }
         AsyncGeneratorAfterResume(gen);
+    }
+
+    /// <summary>§27.6.3.9 AsyncGeneratorAwaitReturn — a <c>return(v)</c> on a
+    /// completed generator awaits <c>v</c> before it settles the request. The
+    /// queue stays blocked until then, and an abrupt PromiseResolve rejects
+    /// the request.</summary>
+    private void AsyncGeneratorAwaitReturn(JsAsyncGenerator gen, AsyncGeneratorRequest req)
+    {
+        var realm = _runtime.Realm;
+        var onFulfilled = new JsNativeFunction("", (thisV, args) =>
+        {
+            // Draining stays set while the request settles: an inherited
+            // then getter on the result may call next() reentrantly.
+            PromiseCtor.Resolve(realm, req.Capability,
+                IteratorIntrinsics.MakeResult(realm, args.Length > 0 ? args[0] : JsValue.Undefined, done: true));
+            gen.Draining = false;
+            AsyncGeneratorDrainQueue(gen);
+            return JsValue.Undefined;
+        }, isConstructor: false);
+        var onRejected = new JsNativeFunction("", (thisV, args) =>
+        {
+            PromiseCtor.Reject(realm, req.Capability, args.Length > 0 ? args[0] : JsValue.Undefined);
+            gen.Draining = false;
+            AsyncGeneratorDrainQueue(gen);
+            return JsValue.Undefined;
+        }, isConstructor: false);
+
+        try
+        {
+            gen.Draining = true;
+            PromiseCtor.ResolveAndThen(realm, req.Value, JsValue.Object(onFulfilled), JsValue.Object(onRejected));
+        }
+        catch (JsThrow e)
+        {
+            PromiseCtor.Reject(realm, req.Capability, e.Value);
+            gen.Draining = false;
+            AsyncGeneratorDrainQueue(gen);
+        }
     }
 
     /// <summary>Common post-resume handling: the body either completed, hit a
