@@ -808,6 +808,11 @@ public sealed class RegexParser
                     throw new RegexSyntaxException("Negated character class may not contain strings under the v flag");
                 }
 
+                if (FoldsClassSets)
+                {
+                    return SubtractSets(CanonicalCharacters(), inner);
+                }
+
                 var complement = ClassSet.Empty();
                 AddNegatedRanges(complement.Ranges, inner.Ranges);
                 return complement;
@@ -863,7 +868,7 @@ public sealed class RegexParser
 
             CommitQString(result, sb);
             _i++; // '}'
-            return result;
+            return FoldsClassSets ? FoldOperand(result, complement: false) : result;
         }
 
         if (c == '\\' && _i + 1 < _src.Length && (_src[_i + 1] == 'p' || _src[_i + 1] == 'P'))
@@ -900,10 +905,10 @@ public sealed class RegexParser
             }
 
             _ = propStart;
-            var klass = ParsePropertyEscape(negatedProp);
+            var klass = ParsePropertyEscape(negatedProp && !FoldsClassSets);
             var setP = ClassSet.Empty();
             klass.CopyRangesInto(setP.Ranges);
-            return setP;
+            return FoldsClassSets ? FoldOperand(setP, negatedProp) : setP;
         }
 
         if (c == '\\' && _i + 1 < _src.Length && _src[_i + 1] is 'd' or 'D' or 'w' or 'W' or 's' or 'S')
@@ -911,6 +916,12 @@ public sealed class RegexParser
             var escCh = _src[_i + 1];
             _i += 2;
             var setE = ClassSet.Empty();
+            if (FoldsClassSets)
+            {
+                AddClassEscapeRanges(setE.Ranges, char.ToLowerInvariant(escCh));
+                return FoldOperand(setE, char.IsUpper(escCh));
+            }
+
             AddClassEscapeRanges(setE.Ranges, escCh);
             return setE;
         }
@@ -928,12 +939,12 @@ public sealed class RegexParser
 
             var setR = ClassSet.Empty();
             setR.Ranges.Add((lo, hi));
-            return setR;
+            return FoldsClassSets ? FoldOperand(setR, complement: false) : setR;
         }
 
         var single = ClassSet.Empty();
         single.Ranges.Add((lo, lo));
-        return single;
+        return FoldsClassSets ? FoldOperand(single, complement: false) : single;
     }
 
     private static void CommitQString(ClassSet result, System.Text.StringBuilder sb)
@@ -1038,15 +1049,8 @@ public sealed class RegexParser
         {
             case 'd': ranges.Add(('0', '9')); break;
             case 'D': AddNegatedRanges(ranges, new List<(int, int)> { ('0', '9') }); break;
-            case 'w':
-                ranges.Add(('a', 'z'));
-                ranges.Add(('A', 'Z'));
-                ranges.Add(('0', '9'));
-                ranges.Add(('_', '_'));
-                break;
-            case 'W':
-                AddNegatedRanges(ranges, new List<(int, int)> { ('a', 'z'), ('A', 'Z'), ('0', '9'), ('_', '_') });
-                break;
+            case 'w': ranges.AddRange(WordCharacters()); break;
+            case 'W': AddNegatedRanges(ranges, WordCharacters()); break;
             case 's': AddWhitespaceRanges(ranges); break;
             case 'S':
                 var ws = new List<(int, int)>();
@@ -1154,6 +1158,86 @@ public sealed class RegexParser
         }
 
         return result;
+    }
+
+    /// <summary>§22.2.2.9 under v with i: each operand is MaybeSimpleCaseFolding
+    /// of its characters, and a complement is taken within the characters that
+    /// fold to themselves, so the set algebra works on canonical values.</summary>
+    private bool FoldsClassSets => (_flags & (RegexFlags.UnicodeSets | RegexFlags.IgnoreCase))
+        == (RegexFlags.UnicodeSets | RegexFlags.IgnoreCase);
+
+    private static readonly Lazy<List<(int, int)>> s_canonicalCharacters = new(() =>
+    {
+        var all = ClassSet.Empty();
+        all.Ranges.Add((0, 0x10FFFF));
+        var folded = ClassSet.Empty();
+        var pairs = UnicodeCaseData.SimpleFolding;
+        for (var i = 0; i < pairs.Length; i += 2)
+        {
+            folded.Ranges.Add((pairs[i], pairs[i]));
+        }
+
+        return SubtractSets(all, folded).Ranges;
+    });
+
+    private static ClassSet CanonicalCharacters()
+    {
+        var set = ClassSet.Empty();
+        set.Ranges.AddRange(s_canonicalCharacters.Value);
+        return set;
+    }
+
+    private static ClassSet FoldOperand(ClassSet set, bool complement)
+    {
+        var norm = NormalizeRanges(set.Ranges);
+        var sources = ClassSet.Empty();
+        var folded = ClassSet.Empty();
+        folded.Strings.AddRange(set.Strings);
+        folded.Patterns.AddRange(set.Patterns);
+        var pairs = UnicodeCaseData.SimpleFolding;
+        for (var i = 0; i < pairs.Length; i += 2)
+        {
+            if (RangesContain(norm, pairs[i]))
+            {
+                sources.Ranges.Add((pairs[i], pairs[i]));
+                folded.Ranges.Add((pairs[i + 1], pairs[i + 1]));
+            }
+        }
+
+        var kept = ClassSet.Empty();
+        kept.Ranges.AddRange(norm);
+        folded.Ranges.AddRange(SubtractSets(kept, sources).Ranges);
+        if (!complement)
+        {
+            return folded;
+        }
+
+        var result = SubtractSets(CanonicalCharacters(), folded);
+        return result;
+    }
+
+    private static bool RangesContain(List<(int, int)> sorted, int cp)
+    {
+        var lo = 0;
+        var hi = sorted.Count - 1;
+        while (lo <= hi)
+        {
+            var mid = (lo + hi) >> 1;
+            if (cp < sorted[mid].Item1)
+            {
+                hi = mid - 1;
+            }
+            else if (cp > sorted[mid].Item2)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static List<(int, int)> NormalizeRanges(List<(int Lo, int Hi)> ranges)
@@ -1385,19 +1469,11 @@ public sealed class RegexParser
         }
 
         _i++; // ']'
-        // Merge nested classes (predefined) into ranges. If any of them is
-        // negated independently, we expand it inversely. Simpler approach:
-        // merge their ranges only if not negated; if negated, expand to the
-        // complement up to U+FFFF.
+        // Merge nested class escapes into ranges; a complemented one adds its
+        // complement up to U+10FFFF. The outer class applies case folding.
         foreach (var nested in nestedKlasses)
         {
-            for (var cp = 0; cp <= 0xFFFF; cp++)
-            {
-                if (nested.Contains(cp))
-                {
-                    ranges.Add((cp, cp));
-                }
-            }
+            nested.CopyRangesInto(ranges);
         }
         var caseInsensitive = (_flags & RegexFlags.IgnoreCase) != 0;
         return new CharClassNode(new RegexCharClass(ranges, negated, caseInsensitive));
@@ -1431,8 +1507,8 @@ public sealed class RegexParser
             {
                 case 'd': _i++; foreach (var r in RegexCharClass.Digits()) { ranges.Add(r); } return null;
                 case 'D': _i++; AddNegatedRanges(ranges, RegexCharClass.Digits()); return null;
-                case 'w': _i++; foreach (var r in RegexCharClass.Word()) { ranges.Add(r); } return null;
-                case 'W': _i++; AddNegatedRanges(ranges, RegexCharClass.Word()); return null;
+                case 'w': _i++; ranges.AddRange(WordCharacters()); return null;
+                case 'W': _i++; AddNegatedRanges(ranges, WordCharacters()); return null;
                 case 's': _i++; foreach (var r in RegexCharClass.Whitespace()) { ranges.Add(r); } return null;
                 case 'S': _i++; AddNegatedRanges(ranges, RegexCharClass.Whitespace()); return null;
                 case 'p':
@@ -1591,8 +1667,6 @@ public sealed class RegexParser
         return EscapeClass(baseRanges, negated, (_flags & RegexFlags.IgnoreCase) != 0);
     }
 
-    /// <summary>§22.2.2.9.3 WordCharacters: under u/v with i, U+017F and
-    /// U+212A canonicalize into [A-Za-z0-9_] and are word characters.</summary>
     private RegexCharClass WordClass(bool negated)
     {
         if (!_unicode || (_flags & RegexFlags.IgnoreCase) == 0)
@@ -1600,8 +1674,21 @@ public sealed class RegexParser
             return new RegexCharClass(RegexCharClass.Word(), negated, caseInsensitive: false);
         }
 
-        var ranges = new List<(int, int)>(RegexCharClass.Word()) { (0x017F, 0x017F), (0x212A, 0x212A) };
-        return EscapeClass(ranges, negated, caseInsensitive: true);
+        return EscapeClass(WordCharacters(), negated, caseInsensitive: true);
+    }
+
+    /// <summary>§22.2.2.9.4 WordCharacters: under u/v with i, U+017F and
+    /// U+212A canonicalize into [A-Za-z0-9_] and are word characters.</summary>
+    private List<(int, int)> WordCharacters()
+    {
+        var ranges = new List<(int, int)>(RegexCharClass.Word());
+        if (_unicode && (_flags & RegexFlags.IgnoreCase) != 0)
+        {
+            ranges.Add((0x017F, 0x017F));
+            ranges.Add((0x212A, 0x212A));
+        }
+
+        return ranges;
     }
 
     /// <summary>Under u with i, a complemented escape such as <c>\W</c> or

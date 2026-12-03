@@ -295,4 +295,59 @@ public class RegexPikeVmTests
         Run("(?<=\\1(.+))bar", "u", "\uD834\uDC00\uDC00bar").Should().BeNull();
         Run("foo(.+)bar\\1", "", "foo\uD834bar\uD834\uDC00")!.Group(0).Should().Be("foo\uD834bar\uD834");
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-canonicalize-ch", "22.2.2.7.3 Canonicalize")]
+    [SpecFact]
+    public void Case_insensitive_classes_match_characters_with_the_same_canonical_value()
+    {
+        // Under u, simple case folding: U+1FD3 and U+0390 fold together, and
+        // so do U+FB05 and U+FB06, in either direction.
+        Run("[\u0390]", "ui", "\u1FD3").Should().NotBeNull();
+        Run("[\u1FD3]", "ui", "\u0390").Should().NotBeNull();
+        Run("[\uFB05]", "ui", "\uFB06").Should().NotBeNull();
+        Run("[k]", "ui", "\u212A").Should().NotBeNull();
+        Run("[\u212A]", "ui", "k").Should().NotBeNull();
+
+        // Without u, toUppercase: U+212A KELVIN SIGN is its own uppercase, and
+        // U+1F80 keeps itself because its full uppercase is two characters.
+        Run("[k]", "i", "\u212A").Should().BeNull();
+        Run("[\u1F80]", "i", "\u1F88").Should().BeNull();
+        Run("[\u00E0]", "i", "\u00C0").Should().NotBeNull();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-compiletocharset", "22.2.2.9 CompileToCharSet")]
+    [SpecFact]
+    public void A_complemented_escape_in_a_class_covers_astral_code_points()
+    {
+        Run("[\\p{Hex}\\P{Hex}]", "u", "\U0001D306")!.Group(0).Should().Be("\U0001D306");
+        Run("[a\\D]", "u", "\U0001D306")!.Group(0).Should().Be("\U0001D306");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-wordcharacters", "22.2.2.9.4 WordCharacters")]
+    [SpecFact]
+    public void Word_escapes_in_a_class_include_the_folded_word_characters_under_unicode_ignore_case()
+    {
+        foreach (var flags in new[] { "ui", "vi" })
+        {
+            Run("[\\W]", flags, "S").Should().BeNull(flags);
+            Run("[\\W]", flags, "\u017F").Should().BeNull(flags);
+            Run("[^\\W]", flags, "\u212A").Should().NotBeNull(flags);
+            Run("[\\W]", flags, "\u0130").Should().NotBeNull(flags);
+        }
+
+        Run("[\\W]", "i", "\u017F").Should().NotBeNull();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-compiletocharset", "22.2.2.9 CompileToCharSet")]
+    [SpecFact]
+    public void Class_set_operands_fold_before_complement_and_subtraction_under_v_with_i()
+    {
+        Run("[\\P{ASCII}]", "vi", "k").Should().BeNull();
+        Run("[[\u212A]--[k]]", "vi", "k").Should().BeNull();
+        Run("[^\\P{ASCII}]", "vi", "\u212A").Should().NotBeNull();
+        Run("[[a-z]&&[\u212A]]", "vi", "K").Should().NotBeNull();
+
+        // Under u the complement comes first, so U+212A in it matches k.
+        Run("[\\P{ASCII}]", "ui", "k").Should().NotBeNull();
+    }
 }

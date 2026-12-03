@@ -255,7 +255,7 @@ public sealed class RegexPikeVm
                         }
                         break;
                     case RegexOp.CharClass:
-                        if (cp >= 0 && _prog.Klasses[ins.Arg1].Contains(cp))
+                        if (cp >= 0 && _prog.Klasses[ins.Arg1].Contains(cp, (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0))
                         {
                             AddThread(_next, input, pos + charLen, th.Slots, th.Pc + 1);
                             consumed = true;
@@ -306,78 +306,8 @@ public sealed class RegexPikeVm
 
     private bool CaseFoldEquals(int a, int b)
     {
-        if (a == b)
-        {
-            return true;
-        }
-
-        if ((_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0)
-        {
-            return SimpleCaseFold(a) == SimpleCaseFold(b);
-        }
-
-        if (a > 0xFFFF || b > 0xFFFF)
-        {
-            return false;
-        }
-
-        var ca = (char)a; var cb = (char)b;
-        return char.ToLowerInvariant(ca) == char.ToLowerInvariant(cb)
-            || char.ToUpperInvariant(ca) == char.ToUpperInvariant(cb);
-    }
-
-    /// <summary>Unicode simple case folding (scf), used by Canonicalize under
-    /// u/v + i. Lowercasing covers almost all of it; the exceptions where scf
-    /// disagrees with the platform lowercase are patched explicitly.</summary>
-    internal static int SimpleCaseFold(int cp)
-    {
-        switch (cp)
-        {
-            case 0x00B5: return 0x03BC; // micro sign → mu
-            case 0x017F: return 0x0073; // long s → s
-            case 0x0130: return 0x0130; // İ folds to itself (Turkic-only mapping)
-            case 0x0345: return 0x03B9; // ypogegrammeni → iota
-            case 0x03C2: return 0x03C3; // final sigma → sigma
-            case 0x1E9E: return 0x00DF; // capital sharp s → ß
-            case 0x1FBE: return 0x03B9; // prosgegrammeni → iota
-            case 0x1FD3: return 0x0390;
-            case 0x1FE3: return 0x03B0;
-            case 0x1C80: return 0x0432;
-            case 0x1C81: return 0x0434;
-            case 0x1C82: return 0x043E;
-            case 0x1C83: return 0x0441;
-            case 0x1C84: return 0x0442;
-            case 0x1C85: return 0x0442;
-            case 0x1C86: return 0x044A;
-            case 0x1C87: return 0x0463;
-            case 0x1C88: return 0xA64B;
-        }
-
-        // Cherokee: the fold TARGET is the uppercase block, so uppercase
-        // letters fold to themselves and the lowercase block folds up.
-        if (cp is >= 0x13A0 and <= 0x13F5)
-        {
-            return cp;
-        }
-
-        if (cp is >= 0x13F8 and <= 0x13FD)
-        {
-            return cp - 8;
-        }
-
-        if (cp is >= 0xAB70 and <= 0xABBF)
-        {
-            return cp - 0xAB70 + 0x13A0;
-        }
-
-        if (cp <= 0xFFFF)
-        {
-            return char.ToLowerInvariant((char)cp);
-        }
-
-        // Astral case pairs (Deseret, Warang Citi, Adlam, ...) lower cleanly.
-        var s = char.ConvertFromUtf32(cp).ToLowerInvariant();
-        return s.Length is 2 && char.IsHighSurrogate(s[0]) ? char.ConvertToUtf32(s[0], s[1]) : s[0];
+        var unicode = (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0;
+        return a == b || RegexCanonicalize.Canonicalize(a, unicode) == RegexCanonicalize.Canonicalize(b, unicode);
     }
 
     private struct Thread
@@ -663,7 +593,7 @@ public sealed class RegexPikeVm
                     case RegexOp.CharClass:
                         {
                             var cp = CodePointDirectional(input, pos, dir, out var charLen);
-                            if (cp >= 0 && prog.Klasses[ins.Arg1].Contains(cp))
+                            if (cp >= 0 && prog.Klasses[ins.Arg1].Contains(cp, (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0))
                             {
                                 pos += charLen * dir; pc++; continue;
                             }

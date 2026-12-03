@@ -74,22 +74,19 @@ public sealed class RegexCharClass
         _ranges.AddRange(merged);
     }
 
-    public bool Contains(int codePoint)
+    /// <summary><paramref name="unicode"/>: the pattern has the u or v flag,
+    /// which selects how a case-insensitive class canonicalizes.</summary>
+    public bool Contains(int codePoint, bool unicode)
     {
         bool hit = ContainsExact(codePoint);
         if (!hit && CaseInsensitive)
         {
-            // Try the upper/lower fold of the codepoint, for code units only.
-            if (codePoint <= 0xFFFF)
+            foreach (var member in RegexCanonicalize.Equivalents(codePoint, unicode))
             {
-                var c = (char)codePoint;
-                if (ContainsExact(char.ToLowerInvariant(c)))
+                if (ContainsExact(member))
                 {
                     hit = true;
-                }
-                else if (ContainsExact(char.ToUpperInvariant(c)))
-                {
-                    hit = true;
+                    break;
                 }
             }
         }
