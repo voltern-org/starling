@@ -341,6 +341,20 @@ public class FunctionTests
         ").AsString.Should().Be("true,true,true");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createdynamicfunction", "20.2.1.1.1 CreateDynamicFunction")]
+    [SpecFact]
+    public void Function_constructor_parses_parameters_and_body_separately()
+    {
+        Run(@"
+            var out = [];
+            [['/*', '*/) {'], ['//', ') {'], ['x = function (', '}) {'], ['', '}, function () {']].forEach(function (t) {
+                try { Function.apply(null, t); out.push('ok'); } catch (e) { out.push(e.name); }
+            });
+            out.push(Function('a, b // c', 'return a + b')(1, 2));
+            out.join()
+        ").AsString.Should().Be("SyntaxError,SyntaxError,SyntaxError,SyntaxError,3");
+    }
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();

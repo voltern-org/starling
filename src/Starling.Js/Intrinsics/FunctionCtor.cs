@@ -1,4 +1,6 @@
 using System.Text;
+using Starling.Js.Ast;
+using Starling.Js.Parse;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -120,6 +122,7 @@ public static class FunctionCtor
             paramList = sb.ToString();
             body = AbstractOperations.ToStringJs(vm, args[^1]);
         }
+        CheckDynamicFunctionParts(realm, "function", paramList, body);
         // The newline before ')' guards against a `//`-comment in the last
         // parameter chunk; the newline before '}' likewise guards the body.
         // §20.2.1.1.1: the function is named "anonymous", but unlike a named
@@ -133,6 +136,31 @@ public static class FunctionCtor
         }
 
         return fn;
+    }
+
+    /// <summary>§20.2.1.1.1 CreateDynamicFunction steps 18 to 23 for the
+    /// function kind <paramref name="keyword"/>, such as <c>async function*</c>:
+    /// the parameters and the body must each parse on their own, so a comment
+    /// or template cannot span the two. Throws a SyntaxError otherwise.</summary>
+    internal static void CheckDynamicFunctionParts(JsRealm realm, string keyword, string paramList, string body)
+    {
+        if (!IsSingleFunctionExpression("(" + keyword + " anonymous(" + paramList + "\n) {\n})")
+            || !IsSingleFunctionExpression("(" + keyword + " anonymous(\n) {\n" + body + "\n})"))
+        {
+            throw new JsThrow(realm.NewSyntaxError("Invalid parameter list or body for the Function constructor"));
+        }
+    }
+
+    private static bool IsSingleFunctionExpression(string source)
+    {
+        try
+        {
+            return new JsParser(source).ParseProgram().Body is [ExpressionStatement { Expression: FunctionExpression }];
+        }
+        catch (JsParseException)
+        {
+            return false;
+        }
     }
 
     // ====================================================================

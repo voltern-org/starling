@@ -262,6 +262,7 @@ public static class GeneratorIntrinsics
 
             var paramList = string.Join(",", parameters);
             var body = args.Length > 0 ? AbstractOperations.ToStringJs(vm, args[^1]) : "";
+            FunctionCtor.CheckDynamicFunctionParts(realm, keyword, paramList, body);
             var source = "(" + keyword + " anonymous(" + paramList + "\n) {\n" + body + "\n})";
             var fn = Globals.RunGlobalSource(realm, source, "<anonymous>");
             // §20.2.1.1.1 CreateDynamicFunction takes the [[Prototype]] from

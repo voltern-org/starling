@@ -235,6 +235,12 @@ public class BigIntTests
     public void Json_stringify_throws() =>
         ((Action)(() => Eval("JSON.stringify(1n)"))).Should().Throw<JsThrow>();
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-object-initializer", "13.2.5 Object Initializer")]
+    [SpecFact]
+    public void BigInt_literal_names_a_method_after_a_modifier() =>
+        Eval("Object.keys({ 1n() {}, *2n() {}, async 3n() {}, async* 4n() {}, get 5n() { return 0; }, set 6n(x) {} }).join()")
+            .AsString.Should().Be("1,2,3,4,5,6");
+
     // ----------------------------------------------------- Helpers
     private static JsValue Eval(string src)
     {

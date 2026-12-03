@@ -238,6 +238,15 @@ public class JsOperatorsGapTests
         ").AsBool.Should().BeFalse();
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-delete-operator-runtime-semantics-evaluation", "13.5.1.2 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Delete_of_a_string_index_or_length_is_false_and_strict_type_error()
+    {
+        Eval("[delete 'foo'.length, delete 'foo'[0], delete 'foo'.x].join()").AsString.Should().Be("false,false,true");
+        ((Action)(() => Eval("'use strict'; delete 'foo'[0];"))).Should().Throw<JsThrow>()
+            .Which.Value.AsObject.Get("name").AsString.Should().Be("TypeError");
+    }
+
     [TestMethod]
     public void Delete_unqualified_identifier_returns_true()
     {

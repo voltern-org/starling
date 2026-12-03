@@ -3113,24 +3113,18 @@ public sealed partial class JsVm
                 {
                     var key = Pop(stack, ref sp);
                     var receiver = Pop(stack, ref sp);
-                    if (!receiver.IsObject)
+                    // §13.5.1.2 — a primitive base deletes from its wrapper, so a
+                    // string's index or length is not deletable; null and
+                    // undefined throw.
+                    if (receiver.IsNullish)
                     {
-                        // §13.5.1: ToObject for primitives so we can delete keys
-                        // on a wrapper — wrappers report success since no own
-                        // properties exist matching the key. For null/undefined
-                        // the spec throws TypeError.
-                        if (receiver.IsNullish)
-                        {
-                            throw new JsThrow(_runtime.Realm.NewTypeError(
-                                "Cannot convert undefined or null to object"));
-                        }
-
-                        var boxed = AbstractOperations.ToObject(_runtime.Realm, receiver);
-                        Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(boxed.Delete(AbstractOperations.ToPropertyKey(this, key))));
-                        break;
+                        throw new JsThrow(_runtime.Realm.NewTypeError(
+                            "Cannot convert undefined or null to object"));
                     }
+
+                    var delTarget = receiver.IsObject ? receiver.AsObject : AbstractOperations.ToObject(_runtime.Realm, receiver);
                     var delKey = AbstractOperations.ToPropertyKey(this, key);
-                    var deleted = receiver.AsObject.Delete(delKey);
+                    var deleted = delTarget.Delete(delKey);
                     // §13.5.1.2 — in strict code, `delete` of a non-configurable
                     // own property is a TypeError (sloppy returns false instead).
                     if (!deleted && frame.FrameStrict)
