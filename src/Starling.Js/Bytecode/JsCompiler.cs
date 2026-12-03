@@ -2349,8 +2349,13 @@ public sealed partial class JsCompiler
         // finally block's value is DISCARDED (`6; try { 7; } finally { 8; }` → 7).
         // Reset before the block so the try's own value overwrites the prior
         // statement's; the finally body's effect on the register is saved/restored
-        // around it (see below).
-        EmitCompletionReset();
+        // around it (see below). A try made by the `using` desugar stands for
+        // the original statement list, which keeps the running value.
+        if (!ts.IsUsingScope)
+        {
+            EmitCompletionReset();
+        }
+
         if (!hasHandler && !hasFinalizer)
         {
             EmitStatement(ts.Block);
@@ -2378,7 +2383,7 @@ public sealed partial class JsCompiler
     {
         var hasHandler = ts.Handler is not null;
         var hasFinalizer = ts.Finalizer is not null;
-        EmitStatement(ts.Block);
+        EmitTryBlock(ts);
         _b.Emit(Opcode.LeaveTry);
         int jumpPastHandler = -1;
         if (hasHandler && !hasFinalizer)
@@ -3948,6 +3953,9 @@ public sealed partial class JsCompiler
                 _b.EmitU16(Opcode.LoadConst, _b.AddConstant((double)ic.Phase));
 
                 _b.Emit(Opcode.DynamicImport);
+                return;
+            case DisposeOperation dop:
+                _b.Emit(Opcode.LoadDisposeOperation, (byte)dop.Op);
                 return;
             case ImportMetaExpression:
                 // wp:M3-03c — `import.meta`: push the running module's meta object.

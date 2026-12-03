@@ -63,6 +63,14 @@ public ref partial struct JsParser
         var end = _current.End;
         // §16.1.1 — Script top-level lexical/var early errors.
         CheckScopeEarlyErrors(body, ScopeKind.TopLevel);
+        if (_module)
+        {
+            body = LowerUsingModule(body);
+        }
+        else
+        {
+            RejectUsingIn(body, "at the top level of a script");
+        }
         // §13.2.5.1 — any object literal carrying a CoverInitializedName that was
         // never reinterpreted as a destructuring pattern was used as a value,
         // which is an early SyntaxError.
@@ -172,6 +180,16 @@ public ref partial struct JsParser
             case JsTokenKind.Const: return ParseVar("const");
             case JsTokenKind.With: return ParseWith();
         }
+        // §14.3.1 — `using x = e` and `await using x = e`.
+        if (IsUsingDeclarationStart())
+        {
+            return ParseUsingDeclaration(isAwait: false);
+        }
+
+        if (IsAwaitUsingDeclarationStart())
+        {
+            return ParseUsingDeclaration(isAwait: true);
+        }
         // 'let' is contextual; treat as variable decl when followed by an
         // identifier or pattern starter, else expression statement.
         if (_current.Kind == JsTokenKind.Identifier && _current.TextEquals("let")
@@ -257,7 +275,7 @@ public ref partial struct JsParser
             // §14.2.1 — Block early errors: no duplicate LexicallyDeclaredNames
             // and no lexical/var collision.
             CheckScopeEarlyErrors(body, ScopeKind.Block);
-            return new BlockStatement(body, start, end);
+            return new BlockStatement(LowerUsingScope(body), start, end);
         }
         finally
         {
@@ -378,9 +396,37 @@ public ref partial struct JsParser
 
         // Initializer: VariableDeclaration | Expression | empty.
         AstNode? init = null;
+        var usingHead = false;
+        var usingAwait = false;
         if (!Check(JsTokenKind.Semicolon))
         {
-            if (_current.Kind == JsTokenKind.Var
+            if (IsUsingForHead(out usingAwait))
+            {
+                usingHead = true;
+                var ud = ParseUsingForHead(usingAwait);
+                init = ud;
+                if (ud.Declarations.Count == 1 && ud.Declarations[0].Init is null)
+                {
+                    if (Check(JsTokenKind.In))
+                    {
+                        throw new JsParseException("a using declaration may not be the head of a for-in loop", ud.Start);
+                    }
+
+                    if (IsContextualOf())
+                    {
+                        return LowerUsingForOf(FinishForOf(start, ud, isAwait), usingAwait);
+                    }
+                }
+
+                foreach (var d in ud.Declarations)
+                {
+                    if (d.Init is null)
+                    {
+                        throw new JsParseException("missing initializer in using declaration", d.Start);
+                    }
+                }
+            }
+            else if (_current.Kind == JsTokenKind.Var
                 || _current.Kind == JsTokenKind.Const
                 || (_current.Kind == JsTokenKind.Identifier && _current.TextEquals("let")
                     && IsLetDeclarationStart()))
@@ -478,7 +524,8 @@ public ref partial struct JsParser
         Expect(JsTokenKind.RParen, "expected ')' to close for-loop header");
         var body = ParseIterationBody();
         CheckForHeadLexicalVsBodyVar(init, body);
-        return new ForStatement(init, test, update, body, start, body.End);
+        var forStatement = new ForStatement(init, test, update, body, start, body.End);
+        return usingHead ? LowerUsingFor(forStatement, usingAwait) : forStatement;
     }
 
     private bool IsContextualOf()
@@ -627,7 +674,7 @@ public ref partial struct JsParser
         // The catch Block's top-level LexicallyDeclaredNames: let/const/class and
         // any directly-nested FunctionDeclaration (which is lexical in a Block).
         var lexical = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var stmt in body.Body)
+        foreach (var stmt in OpenUsingScope(body.Body))
         {
             switch (stmt)
             {
@@ -710,7 +757,7 @@ public ref partial struct JsParser
     /// <summary>§14.13 LabeledStatement — <c>identifier : Statement</c>.
     /// The caller must have verified that the current token is an Identifier
     /// and the next token is a Colon before calling this method.</summary>
-    private LabeledStatement ParseLabeledStatement()
+    private Statement ParseLabeledStatement()
     {
         var start = _current.Start;
         var label = _current.Lexeme;
@@ -762,7 +809,7 @@ public ref partial struct JsParser
             _forbidLabelledFunction = savedForbid;
             _activeLabels.RemoveAt(_activeLabels.Count - 1);
         }
-        return new LabeledStatement(label, body, start, body.End);
+        return (Statement?)LabelUsingFor(label, body, start) ?? new LabeledStatement(label, body, start, body.End);
     }
 
     // -----------------------------------------------------------------------
@@ -820,6 +867,7 @@ public ref partial struct JsParser
         }
 
         CheckScopeEarlyErrors(caseBody, ScopeKind.Block);
+        RejectUsingIn(caseBody, "in a case clause");
         return new SwitchStatement(disc, cases, start, end);
     }
 

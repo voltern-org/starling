@@ -530,6 +530,11 @@ public enum Opcode : byte
     /// module code (no matching module record).</summary>
     LoadImportMeta,
 
+    /// <summary>Push the realm's native function for the dispose operation
+    /// named by the u8 operand (a <c>DisposeOp</c>). Only the <c>using</c>
+    /// desugar emits it.</summary>
+    LoadDisposeOperation,
+
     /// <summary>wp:M3-20 — §10.4.4 CreateMappedArgumentsObject (Starling builds
     /// the simpler unmapped form, §10.4.4 / §10.4.4.6 CreateUnmappedArgumentsObject):
     /// materialize the current frame's <c>arguments</c> object — an

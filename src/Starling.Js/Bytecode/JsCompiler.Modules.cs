@@ -128,10 +128,7 @@ public sealed partial class JsCompiler
         // textual position).
         HoistModuleFunctionDeclarations(program.Body);
 
-        foreach (var stmt in program.Body)
-        {
-            EmitModuleItem(stmt);
-        }
+        EmitModuleItems(program.Body);
 
         _b.Emit(Opcode.Halt);
         var chunk = _b.Build(name);

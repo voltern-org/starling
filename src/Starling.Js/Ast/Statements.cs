@@ -98,7 +98,12 @@ public sealed record TryStatement(
     CatchClause? Handler,
     BlockStatement? Finalizer,
     JsPosition Start, JsPosition End)
-    : Statement(Start, End);
+    : Statement(Start, End)
+{
+    /// <summary>True only for the try statement that the <c>using</c> lowering
+    /// makes to dispose a scope; source text can not produce it.</summary>
+    internal bool IsUsingScope { get; init; }
+}
 
 public sealed record CatchClause(
     Expression? Param,       // Identifier in this slice (destructuring is M3-02d)

@@ -269,6 +269,7 @@ public static class Disassembler
                         sb.Append("  ; ").Append(FormatConstant(chunk.Constants[nameIdx]));
                         break;
                     }
+                case Opcode.LoadDisposeOperation:
                 case Opcode.YieldDelegate:
                     {
                         var isAsync = code[i];

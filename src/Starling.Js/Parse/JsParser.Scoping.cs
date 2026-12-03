@@ -187,7 +187,7 @@ public ref partial struct JsParser
         // function declarations are var-scoped at the body top level and may
         // legally shadow a parameter, so they are excluded).
         HashSet<string>? lexical = null;
-        foreach (var stmt in body.Body)
+        foreach (var stmt in OpenUsingScope(body.Body))
         {
             switch (stmt)
             {
@@ -250,6 +250,12 @@ public ref partial struct JsParser
             throw new JsParseException(
                 "lexical declaration cannot appear in a single-statement context",
                 _current.Start);
+        }
+
+        if (IsUsingDeclarationStart() || IsAwaitUsingDeclarationStart())
+        {
+            throw new JsParseException(
+                "using declaration cannot appear in a single-statement context", _current.Start);
         }
 
         if (!_strict && _current.Kind == JsTokenKind.Identifier && _current.TextEquals("let")

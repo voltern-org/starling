@@ -2557,6 +2557,10 @@ public sealed partial class JsVm
         var constants = frame.Constants;
         switch (op)
         {
+            case Opcode.LoadDisposeOperation:
+                Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(
+                    Intrinsics.DisposeOps.Get(_runtime.Realm, (Intrinsics.DisposeOp)code[ip++])));
+                break;
             // wp:M3-72 — direct-eval caller-scope read. Resolve a free
             // identifier (matching a caller binding name) against the live
             // caller frame, falling back to a checked global load on a miss.

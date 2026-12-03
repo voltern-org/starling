@@ -369,7 +369,7 @@ public ref partial struct JsParser
             // §15.2.1 — the FunctionBody's own lexical/var early errors.
             CheckScopeEarlyErrors(body, ScopeKind.TopLevel);
             _lastBodyContainsUseStrict = _prologueHadUseStrict;
-            return (new BlockStatement(body, start, end), _strict);
+            return (new BlockStatement(LowerUsingScope(body), start, end), _strict);
         }
         finally
         {
