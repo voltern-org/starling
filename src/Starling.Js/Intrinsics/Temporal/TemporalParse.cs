@@ -48,16 +48,41 @@ internal sealed record ParsedIsoDateTime
     /// <summary>Null for start of day: the string has no time. A leap second is 59.</summary>
     public required IsoTime? Time { get; init; }
 
-    /// <summary>The string has the <c>Z</c> designator. Then <see cref="OffsetString"/> is null.</summary>
-    public required bool Z { get; init; }
-
-    /// <summary>The numeric UTC offset as written, for ParseDateTimeUTCOffset.</summary>
-    public required string? OffsetString { get; init; }
+    /// <summary>Null when the string has neither <c>Z</c> nor a numeric offset.</summary>
+    public required ParsedUtcOffset? UtcOffset { get; init; }
 
     public required string? TimeZoneAnnotation { get; init; }
 
     /// <summary>The first calendar annotation, not canonicalized.</summary>
     public required string? Calendar { get; init; }
+}
+
+/// <summary>The UTC offset of an ISO date-time string: the <c>Z</c> designator or a numeric offset.</summary>
+internal abstract record ParsedUtcOffset
+{
+    private ParsedUtcOffset()
+    {
+    }
+
+    public static ParsedUtcOffset Z { get; } = new UtcDesignator();
+
+    public sealed record UtcDesignator : ParsedUtcOffset;
+
+    /// <summary>A numeric offset as written, possibly with sub-minute parts.</summary>
+    public sealed record Numeric : ParsedUtcOffset
+    {
+        public Numeric(string text)
+        {
+            if (!TemporalParse.TryParseDateTimeUtcOffset(text, out _))
+            {
+                throw new ArgumentException("Not a UTC offset string.", nameof(text));
+            }
+
+            Text = text;
+        }
+
+        public string Text { get; }
+    }
 }
 
 /// <summary>Spec Time Zone Identifier Parse Record: a name or an offset.</summary>
@@ -68,10 +93,30 @@ internal abstract record ParsedTimeZoneIdentifier
     }
 
     /// <summary>A syntactically valid IANA name, not necessarily an available time zone.</summary>
-    public sealed record Named(string Name) : ParsedTimeZoneIdentifier;
+    public sealed record Named : ParsedTimeZoneIdentifier
+    {
+        public Named(string name)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(name);
+            Name = name;
+        }
 
-    /// <summary>An offset time zone, in the open interval of ±1440 minutes.</summary>
-    public sealed record Offset(int OffsetMinutes) : ParsedTimeZoneIdentifier;
+        public string Name { get; }
+    }
+
+    public sealed record Offset : ParsedTimeZoneIdentifier
+    {
+        public Offset(int offsetMinutes)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(offsetMinutes, -MinutesPerDay);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(offsetMinutes, MinutesPerDay);
+            OffsetMinutes = offsetMinutes;
+        }
+
+        public int OffsetMinutes { get; }
+    }
+
+    private const int MinutesPerDay = 1440;
 }
 
 /// <summary>The RFC 9557 / ISO 8601 string grammar of Temporal over plain strings.
@@ -149,9 +194,9 @@ internal static class TemporalParse
                     Hour = node.Hour,
                     Minute = node.Minute,
                     Second = node.Second == 60 ? 59 : node.Second,
-                    Millisecond = (int)(f / 1_000_000),
-                    Microsecond = (int)(f / 1_000 % 1_000),
-                    Nanosecond = (int)(f % 1_000),
+                    Millisecond = (int)(f / TemporalMath.NsPerMillisecond),
+                    Microsecond = (int)(f % TemporalMath.NsPerMillisecond / TemporalMath.NsPerMicrosecond),
+                    Nanosecond = (int)(f % TemporalMath.NsPerMicrosecond),
                 };
             }
 
@@ -161,8 +206,9 @@ internal static class TemporalParse
                 Month = node.HasMonth ? node.Month : 1,
                 Day = node.HasDay ? node.Day : 1,
                 Time = time,
-                Z = node.Z,
-                OffsetString = node.OffsetLength > 0 ? text.Substring(node.OffsetStart, node.OffsetLength) : null,
+                UtcOffset = node.Z ? ParsedUtcOffset.Z
+                    : node.OffsetLength > 0 ? new ParsedUtcOffset.Numeric(text.Substring(node.OffsetStart, node.OffsetLength))
+                    : null,
                 TimeZoneAnnotation = node.TimeZoneLength > 0 ? text.Substring(node.TimeZoneStart, node.TimeZoneLength) : null,
                 Calendar = calendar,
             };
@@ -234,19 +280,17 @@ internal static class TemporalParse
             return TryParseTimeZoneIdentifier(annotation, out result);
         }
 
-        if (parsed.Z)
+        switch (parsed.UtcOffset)
         {
-            result = new ParsedTimeZoneIdentifier.Named("UTC");
-            return true;
+            case ParsedUtcOffset.UtcDesignator:
+                result = new ParsedTimeZoneIdentifier.Named("UTC");
+                return true;
+            case ParsedUtcOffset.Numeric numeric:
+                // A sub-minute offset is valid in the string but not as a time zone.
+                return TryParseTimeZoneIdentifier(numeric.Text, out result);
+            default:
+                return false;
         }
-
-        if (parsed.OffsetString is { } offset)
-        {
-            // A sub-minute offset is valid in the string but not as a time zone.
-            return TryParseTimeZoneIdentifier(offset, out result);
-        }
-
-        return false;
     }
 
     /// <summary>ParseTemporalCalendarString: the calendar annotation of an ISO string,
@@ -410,9 +454,9 @@ internal static class TemporalParse
                 subNs %= TemporalMath.NsPerSecond;
             }
 
-            ms = subNs / 1_000_000;
-            us = subNs / 1_000 % 1_000;
-            ns = subNs % 1_000;
+            ms = subNs / TemporalMath.NsPerMillisecond;
+            us = subNs % TemporalMath.NsPerMillisecond / TemporalMath.NsPerMicrosecond;
+            ns = subNs % TemporalMath.NsPerMicrosecond;
         }
 
         double Signed(double v) => negative && v != 0 ? -v : v;
@@ -474,8 +518,6 @@ internal static class TemporalParse
 
     private static bool IsValidMonthDay(int month, int day) =>
         !(day == 31 && month is 2 or 4 or 6 or 9 or 11) && !(month == 2 && day == 30);
-
-    private static bool IsLeapYear(int year) => year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 
     /// <summary>The parse nodes that ParseISODateTime reads. Offsets index the input string.</summary>
     private struct Node
@@ -724,7 +766,7 @@ internal static class TemporalParse
             {
                 var extended = TryChar('-');
                 if (DateMonth(out var month) && (!extended || TryChar('-')) && DateDay(out var day)
-                    && IsValidMonthDay(month, day) && !(month == 2 && day == 29 && !IsLeapYear(year)))
+                    && IsValidMonthDay(month, day) && !(month == 2 && day == 29 && !TemporalMath.IsLeapYear(year)))
                 {
                     node.HasYear = node.HasMonth = node.HasDay = true;
                     node.Year = year;
@@ -754,14 +796,12 @@ internal static class TemporalParse
             {
                 var afterMinute = Pos;
                 var sep = extended ? TryChar(':') : true;
-                var secondStart = Pos;
                 if (sep && TwoDigits(out second) && second <= 60)
                 {
                     Fraction(out fs, out fl);
                 }
                 else
                 {
-                    Pos = secondStart;
                     second = 0;
                     Pos = afterMinute;
                 }

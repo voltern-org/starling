@@ -54,10 +54,9 @@ public class TemporalParseTests
     {
         TemporalParse.TryParseIsoDateTime("1976-11-18T15:23+05:30:00.5[!Europe/Paris][foo=bar][u-ca=hebrew][u-ca=gregory]",
             IsoStringFormats.DateTime, out var r).Should().BeTrue();
-        r!.OffsetString.Should().Be("+05:30:00.5");
+        r!.UtcOffset.Should().Be(new ParsedUtcOffset.Numeric("+05:30:00.5"));
         r.TimeZoneAnnotation.Should().Be("Europe/Paris");
         r.Calendar.Should().Be("hebrew");
-        r.Z.Should().BeFalse();
     }
 
     [TestMethod]
@@ -65,10 +64,10 @@ public class TemporalParseTests
     {
         TemporalParse.TryParseIsoDateTime("15:23+05:30:00.5", IsoStringFormats.Time, out var r).Should().BeTrue();
         r!.Time.Should().Be(new IsoTime { Hour = 15, Minute = 23, Second = 0, Millisecond = 0, Microsecond = 0, Nanosecond = 0 });
-        r.OffsetString.Should().Be("+05:30:00.5");
+        r.UtcOffset.Should().Be(new ParsedUtcOffset.Numeric("+05:30:00.5"));
         TemporalParse.TryParseIsoDateTime("1970-01-01T00:02:00.000000000+00:02[+01:30]", IsoStringFormats.Instant, out r).Should().BeTrue();
         r!.Time.Should().Be(new IsoTime { Hour = 0, Minute = 2, Second = 0, Millisecond = 0, Microsecond = 0, Nanosecond = 0 });
-        r.OffsetString.Should().Be("+00:02");
+        r.UtcOffset.Should().Be(new ParsedUtcOffset.Numeric("+00:02"));
         r.TimeZoneAnnotation.Should().Be("+01:30");
     }
 
@@ -77,11 +76,12 @@ public class TemporalParseTests
     {
         TemporalParse.TryParseIsoDateTime("2020-01-01T00:00Z", IsoStringFormats.ZonedDateTime, out _).Should().BeFalse();
         TemporalParse.TryParseIsoDateTime("2020-01-01T00:00z[UTC]", IsoStringFormats.ZonedDateTime, out var r).Should().BeTrue();
-        r!.Z.Should().BeTrue();
+        r!.UtcOffset.Should().Be(ParsedUtcOffset.Z);
         r.TimeZoneAnnotation.Should().Be("UTC");
         TemporalParse.TryParseIsoDateTime("2020-01-01[-08:00]", IsoStringFormats.ZonedDateTime, out r).Should().BeTrue();
         r!.Time.Should().BeNull();
         r.TimeZoneAnnotation.Should().Be("-08:00");
+        r.UtcOffset.Should().BeNull();
     }
 
     [TestMethod]
@@ -168,6 +168,7 @@ public class TemporalParseTests
     [TestMethod]
     [DataRow("+00:00", 0L)]
     [DataRow("-00", 0L)]
+    [DataRow("-00:30", -1_800_000_000_000L)]
     [DataRow("+0530", 19_800_000_000_000L)]
     [DataRow("-23:59:59.999999999", -86_399_999_999_999L)]
     [DataRow("+01:00:00,5", 3_600_500_000_000L)]
@@ -202,6 +203,7 @@ public class TemporalParseTests
     [TestMethod]
     [DataRow("-08:00", -480)]
     [DataRow("+0545", 345)]
+    [DataRow("-00:30", -30)]
     [DataRow("-00", 0)]
     [DataRow("2020-01-01T00:00+01:00", 60)]
     [DataRow("2020-01-01T00:00Z[-02:30]", -150)]
@@ -209,6 +211,16 @@ public class TemporalParseTests
     {
         TemporalParse.TryParseTemporalTimeZoneString(text, out var r).Should().BeTrue();
         r.Should().Be(new ParsedTimeZoneIdentifier.Offset(offsetMinutes));
+    }
+
+    [TestMethod]
+    public void Parse_records_reject_values_outside_their_ranges()
+    {
+        FluentActions.Invoking(() => new ParsedTimeZoneIdentifier.Offset(1440)).Should().Throw<ArgumentOutOfRangeException>();
+        FluentActions.Invoking(() => new ParsedTimeZoneIdentifier.Offset(-1440)).Should().Throw<ArgumentOutOfRangeException>();
+        FluentActions.Invoking(() => new ParsedTimeZoneIdentifier.Named("")).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => new ParsedUtcOffset.Numeric("Z")).Should().Throw<ArgumentException>();
+        new ParsedTimeZoneIdentifier.Offset(-1439).OffsetMinutes.Should().Be(-1439);
     }
 
     [TestMethod]
