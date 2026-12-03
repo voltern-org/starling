@@ -3921,7 +3921,7 @@ public sealed partial class JsVm
                         throw new JsThrow(_runtime.Realm.NewTypeError("Cannot define private field on non-object"));
                     }
 
-                    if (receiver.AsObject.HasOwn(name))
+                    if (receiver.AsObject.HasPrivateBrand(ResolvePrivateBrand(frame, name)))
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(
                             "Cannot initialize the same private member twice on the same object"));

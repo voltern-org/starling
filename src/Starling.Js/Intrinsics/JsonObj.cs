@@ -658,17 +658,6 @@ public static class JsonObj
                 var entries = new List<string>();
                 foreach (var k in keys)
                 {
-                    if (!obj.HasOwn(k))
-                    {
-                        continue;
-                    }
-
-                    var desc = obj.GetOwnPropertyDescriptor(k);
-                    if (desc is null || !desc.Value.Enumerable)
-                    {
-                        continue;
-                    }
-
                     var serialized = SerializeProperty(k, obj);
                     if (serialized is null)
                     {

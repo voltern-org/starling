@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>End-to-end coverage for ECMA-262 §28.2 Proxy + §10.5 trap semantics.</summary>
@@ -327,6 +328,48 @@ public class ProxyTests
             p.x;
         ");
         act.Should().Throw<JsThrow>();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-hasownproperty", "7.3.12 HasOwnProperty")]
+    [SpecFact]
+    public void Own_property_checks_forward_to_target_without_getOwnPropertyDescriptor_trap()
+    {
+        const string proxy = @"
+            var p = new Proxy({a:1}, {
+                get: function(t, k, r) { return Reflect.get(t, k, r); },
+                has: function(t, k) { return k in t; }
+            });";
+
+        Eval(proxy + "[Object.prototype.hasOwnProperty.call(p, 'a'), Object.hasOwn(p, 'a'), Object.hasOwn(p, 'b')].join();")
+            .AsString.Should().Be("true,true,false");
+        Eval(proxy + "JSON.stringify(p);").AsString.Should().Be("{\"a\":1}");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-getownproperty-p", "10.5.5 [[GetOwnProperty]]")]
+    [SpecFact]
+    public void HasOwnProperty_calls_getOwnPropertyDescriptor_trap()
+    {
+        Eval(@"
+            var log = [];
+            var p = new Proxy({}, {
+                getOwnPropertyDescriptor: function(t, k) { log.push(k); return { value: 1, configurable: true }; }
+            });
+            Object.prototype.hasOwnProperty.call(p, 'x') + ':' + log.join();
+        ").AsString.Should().Be("true:x");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-privatefieldadd", "7.3.27 PrivateFieldAdd")]
+    [SpecFact]
+    public void Private_field_on_a_proxy_receiver_ignores_the_target_fields()
+    {
+        Eval(@"
+            class Base { constructor(o) { return o; } }
+            class C extends Base { #x = 1; static has(o) { return #x in o; } }
+            var t = {};
+            new C(new Proxy(t, {}));
+            new C(new Proxy(t, {}));
+            C.has(t);
+        ").AsBool.Should().BeFalse();
     }
 
     private static JsValue Eval(string src)

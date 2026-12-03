@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>
@@ -321,6 +322,13 @@ public class JsonTests
     public void Parse_and_stringify_round_trip_ordinary_nesting()
         => Eval("JSON.stringify(JSON.parse('['.repeat(200) + '{\"a\":[1]}' + ']'.repeat(200))).length;")
             .AsNumber.Should().Be(409);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-serializejsonobject", "25.5.4.5 SerializeJSONObject")]
+    [SpecFact]
+    public void Stringify_reads_each_proxy_property_descriptor_once()
+        => Eval("var n = 0; var p = new Proxy({a:1,b:2}, { getOwnPropertyDescriptor: function(t,k){ n++; return Reflect.getOwnPropertyDescriptor(t,k); } });"
+                + "JSON.stringify(p) + ' ' + n;")
+            .AsString.Should().Be("{\"a\":1,\"b\":2} 2");
 
     private static JsValue Eval(string src)
     {

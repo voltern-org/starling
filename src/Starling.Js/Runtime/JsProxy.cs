@@ -217,6 +217,14 @@ public sealed class JsProxy : JsObject
     public override PropertyDescriptor? GetOwnPropertyDescriptor(JsSymbol symbol)
         => GetOwnPropertyDescriptorImpl(JsPropertyKey.Symbol(symbol));
 
+    // HasOwnProperty (§7.3.12) is [[GetOwnProperty]] on a proxy; the base
+    // implementation would read the proxy's own, always empty, property bag.
+    public override bool HasOwn(string name)
+        => GetOwnPropertyDescriptorImpl(JsPropertyKey.String(name)) is not null;
+
+    public override bool HasOwn(JsSymbol symbol)
+        => GetOwnPropertyDescriptorImpl(JsPropertyKey.Symbol(symbol)) is not null;
+
     private PropertyDescriptor? GetOwnPropertyDescriptorImpl(JsPropertyKey key)
     {
         var (target, handler) = RequireLive("getOwnPropertyDescriptor");
