@@ -194,6 +194,23 @@ public class JsParserEarlyErrorTests
         Ok("for (x of a) {}");
     }
 
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-for-statement", "14.7.4 The for Statement")]
+    public void For_head_declaration_needs_an_initializer_for_const_and_patterns()
+    {
+        Bad("for (const x; ; ) ;");
+        Bad("for (const x = 5, y; ; ) ;");
+        Bad("for (const [z]; ; ) ;");
+        Bad("for (let [z]; ; ) ;");
+        Bad("for (var {z}; ; ) ;");
+        Bad("for (var a, [b]; ; ) ;");
+        Ok("for (let x, y = 5; ; ) ;");
+        Ok("for (var x; ; ) ;");
+        Ok("for (let [z] = [3]; ; ) ;");
+        Ok("for (const [z] of []) ;");
+        Ok("for (var {z} in {}) ;");
+    }
+
     [TestMethod]
     public void For_of_rhs_is_single_assignment_expression()
     {

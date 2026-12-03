@@ -481,6 +481,16 @@ public ref partial struct JsParser
                         return FinishForOf(start, vd, isAwait);
                     }
                 }
+
+                // §14.3.1, §14.3.2 — outside a for-in/of head, a const binding
+                // and a binding pattern each need an initializer.
+                foreach (var d in ((VariableDeclaration)init).Declarations)
+                {
+                    if (d.Init is null && (kind == "const" || d.Id is not Identifier))
+                    {
+                        throw new JsParseException("missing initializer in for-loop declaration", d.Start);
+                    }
+                }
             }
             else
             {
