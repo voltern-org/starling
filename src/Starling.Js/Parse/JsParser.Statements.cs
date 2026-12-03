@@ -159,6 +159,14 @@ public ref partial struct JsParser
     private Statement ParseStatement()
     {
         NestingGuard.Ensure(_current.Start);
+        // §12.7.2 — an escaped reserved word is never the keyword. `yield` has
+        // its own token kind but is an identifier outside generators and strict
+        // code, where the expression parser decides.
+        if (_current.Kind is not (JsTokenKind.Identifier or JsTokenKind.Yield))
+        {
+            RejectEscapedKeyword(_current);
+        }
+
         switch (_current.Kind)
         {
             case JsTokenKind.LBrace: return ParseBlock();
@@ -578,6 +586,7 @@ public ref partial struct JsParser
             // `eval`/`arguments` (`for ({ eval } in …)` in strict mode).
             CheckAssignmentTarget((Expression)left, ((Expression)left).Start);
         }
+        RejectEscapedKeyword(_current);
         Advance(); // 'in'
         var right = ParseExpressionNoEof();
         Expect(JsTokenKind.RParen, "expected ')' after for-in head");
@@ -807,6 +816,13 @@ public ref partial struct JsParser
         {
             throw new JsParseException(
                 "'await' may not be used as a label in an async context or module", start);
+        }
+
+        // §14.13.1 — a LabelIdentifier is an Identifier, so strict code
+        // rejects a strict reserved word such as `let` or `static`.
+        if (_strict && IsStrictReservedWord(label))
+        {
+            throw new JsParseException($"'{label}' is a reserved word and may not be used as a label in strict mode", start);
         }
 
         // §14.13.1 — ContainsDuplicateLabels: a label may not be reused inside

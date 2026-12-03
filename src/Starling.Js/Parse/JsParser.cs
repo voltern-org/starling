@@ -825,6 +825,7 @@ public ref partial struct JsParser
                                 or JsTokenKind.Instanceof
                || (_current.Kind == JsTokenKind.In && _disallowInDepth == 0))
         {
+            RejectEscapedKeyword(_current);
             var op = _current.Kind; Advance();
             var right = ParseShift();
             left = new BinaryExpression(op, left, right, left.Start, right.End);

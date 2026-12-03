@@ -6788,6 +6788,9 @@ public sealed partial class JsCompiler
             case MemberExpression me:
                 StoreMemberTarget(me);
                 return;
+            case SuperPropertyExpression sp:
+                EmitStoreToMemberReference(EmitMemberReference(sp), null);
+                return;
             case AssignmentExpression { Op: JsTokenKind.Eq } a:
                 EmitDefaultedPattern(a.Target, a.Value, isDeclaration);
                 return;
@@ -7100,9 +7103,9 @@ public sealed partial class JsCompiler
                     case ArrayElemKind.Rest:
                         // §13.15.5.5 AssignmentRestElement — a member target's
                         // reference is evaluated before the iterator is drained.
-                        if (!isDeclaration && elem.Target is MemberExpression restTarget)
+                        if (!isDeclaration && elem.Target is MemberExpression or SuperPropertyExpression)
                         {
-                            var restRef = EmitMemberReference(restTarget);
+                            var restRef = EmitMemberReference(elem.Target!);
                             _b.EmitSlot(Opcode.LoadLocal, handleSlot);
                             _b.Emit(Opcode.IteratorRest);
                             EmitStoreToMemberReference(restRef, null);
@@ -7120,9 +7123,9 @@ public sealed partial class JsCompiler
                         // reference, the reference (`obj` and a computed key)
                         // must be evaluated BEFORE the iterator is stepped, so a
                         // throwing reference does not call next().
-                        if (!isDeclaration && elem.Target is MemberExpression meTarget)
+                        if (!isDeclaration && elem.Target is MemberExpression or SuperPropertyExpression)
                         {
-                            var elemRef = EmitMemberReference(meTarget);
+                            var elemRef = EmitMemberReference(elem.Target!);
                             _b.EmitSlot(Opcode.LoadLocal, handleSlot);
                             _b.Emit(Opcode.IteratorBindNext);   // [value]
                             EmitStoreToMemberReference(elemRef, elem.Default);
@@ -7168,14 +7171,37 @@ public sealed partial class JsCompiler
     /// ahead of the value it receives: the base object and, for a computed
     /// member, the raw key expression value (ToPropertyKey runs at the store,
     /// §13.15.5.6).</summary>
-    private readonly record struct MemberReference(MemberExpression Member, int ObjSlot, int KeySlot);
+    private readonly record struct MemberReference(Expression Member, int ObjSlot, int KeySlot);
 
     /// <summary>§13.15.5.5 / §13.15.5.6 — evaluate a member destructuring
     /// target's reference (object, and the computed key) before the value it
     /// receives is read, so a throwing reference aborts first.</summary>
-    private MemberReference EmitMemberReference(MemberExpression me)
+    private MemberReference EmitMemberReference(Expression target)
     {
         var objSlot = _b.ReserveLocal();
+        if (target is SuperPropertyExpression sp)
+        {
+            // §13.3.7.3 MakeSuperPropertyReference — the key is evaluated, then
+            // the base is the home object's prototype; `this` is checked first.
+            var superKeySlot = _b.ReserveLocal();
+            _b.Emit(Opcode.LoadSuperBase);
+            _b.Emit(Opcode.Pop);
+            if (sp.Computed)
+            {
+                EmitExpression(sp.Property);
+            }
+            else
+            {
+                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(((Identifier)sp.Property).Name));
+            }
+
+            _b.EmitSlot(Opcode.StoreLocal, superKeySlot);
+            _b.Emit(Opcode.LoadSuperBase);
+            _b.EmitSlot(Opcode.StoreLocal, objSlot);
+            return new MemberReference(sp, objSlot, superKeySlot);
+        }
+
+        var me = (MemberExpression)target;
         EmitExpression(me.Object);
         _b.EmitSlot(Opcode.StoreLocal, objSlot);
         var keySlot = -1;
@@ -7194,7 +7220,6 @@ public sealed partial class JsCompiler
     /// when the value is undefined. Consumes the value.</summary>
     private void EmitStoreToMemberReference(MemberReference r, Expression? fallback)
     {
-        var me = r.Member;
         var valueSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, valueSlot);
 
@@ -7212,6 +7237,16 @@ public sealed partial class JsCompiler
 
         // Store value into the pre-evaluated reference.
         _b.EmitSlot(Opcode.LoadLocal, r.ObjSlot);
+        if (r.Member is SuperPropertyExpression)
+        {
+            _b.EmitSlot(Opcode.LoadLocal, r.KeySlot);
+            _b.EmitSlot(Opcode.LoadLocal, valueSlot);
+            _b.Emit(Opcode.StoreSuperComputed);
+            _b.Emit(Opcode.Pop);
+            return;
+        }
+
+        var me = (MemberExpression)r.Member;
         if (me.Computed)
         {
             _b.EmitSlot(Opcode.LoadLocal, r.KeySlot);
@@ -7312,8 +7347,8 @@ public sealed partial class JsCompiler
         // §9.1.1.2 — an identifier target inside a `with` resolves its
         // Reference here too, before the source Get.
         ResolveWithLeafBeforeGet(target);
-        MemberReference? targetRef = !isDeclaration && target is MemberExpression me
-            ? EmitMemberReference(me)
+        MemberReference? targetRef = !isDeclaration && target is MemberExpression or SuperPropertyExpression
+            ? EmitMemberReference(target)
             : null;
 
         _b.EmitSlot(Opcode.LoadLocal, srcSlot);
@@ -7345,8 +7380,8 @@ public sealed partial class JsCompiler
     {
         // §13.15.5.4 RestDestructuringAssignmentEvaluation — a member target's
         // reference is evaluated before the properties are copied.
-        MemberReference? targetRef = !isDeclaration && target is MemberExpression me
-            ? EmitMemberReference(me)
+        MemberReference? targetRef = !isDeclaration && target is MemberExpression or SuperPropertyExpression
+            ? EmitMemberReference(target)
             : null;
         _b.EmitSlot(Opcode.LoadLocal, srcSlot);
         foreach (var ex in exclusions)

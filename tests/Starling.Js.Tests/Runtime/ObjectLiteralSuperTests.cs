@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Runtime;
 
@@ -188,6 +189,23 @@ public class ObjectLiteralSuperTests
         ").ParseProgram();
         act.Should().Throw<JsParseException>();
     }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-iteratordestructuringassignmentevaluation", "13.15.5.5 Runtime Semantics: IteratorDestructuringAssignmentEvaluation")]
+    public void Super_property_destructuring_target_sets_through_the_super_base()
+        => Eval(@"
+            var log = [];
+            var proto = { set a(v) { log.push('a=' + v); }, set b(v) { log.push('b=' + v); } };
+            var o = {
+                m() {
+                    [super.a, super[(log.push('key'), 'b')]] = (function* () { log.push('n1'); yield 'x'; log.push('n2'); yield 'y'; })();
+                    ({ p: super.a } = { p: 'z' });
+                    return log.join();
+                }
+            };
+            Object.setPrototypeOf(o, proto);
+            o.m();
+        ").AsString.Should().Be("n1,a=x,key,n2,b=y,a=z");
 
     private static JsValue Eval(string src)
     {

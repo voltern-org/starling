@@ -382,6 +382,28 @@ public class JsParserEarlyErrorTests
     }
 
     [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-keywords-and-reserved-words", "12.7.2 Keywords and Reserved Words")]
+    public void Escaped_reserved_words_are_not_keywords()
+    {
+        Bad(@"\u0064o {} while (0)");
+        Bad(@"for (var x i\u006e {}) ;");
+        Bad(@"x \u0069n {}");
+        Ok(@"var o = { \u0069n: 1 }; o.\u0069n");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-labelled-statements-static-semantics-early-errors", "14.13.1 Static Semantics: Early Errors")]
+    public void Strict_reserved_word_is_not_a_label_in_strict_code()
+    {
+        Ok("let: 42");
+        Ok(@"l\u0065t: 42; st\u0061tic: 1");
+        Bad("'use strict'; let: 42");
+        Bad("'use strict'\n let: 42");
+        Bad(@"'use strict'; l\u0065t: 42");
+        Bad(@"'use strict'; if (1) st\u0061tic: 42;");
+    }
+
+    [SpecFact]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-labelled-statements-static-semantics-early-errors", "14.13.1 Static Semantics: Early Errors")]
     public void Label_identifier_rules()
     {
