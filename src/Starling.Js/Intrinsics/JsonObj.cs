@@ -59,8 +59,8 @@ public static class JsonObj
             var wrapper = realm.NewOrdinaryObject();
             wrapper.DefineOwnProperty("",
                 PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
-            var result = state.SerializeProperty("", wrapper);
-            return result is null ? JsValue.Undefined : JsValue.String(result);
+            var sb = new StringBuilder();
+            return state.SerializeProperty("", wrapper, sb) ? JsValue.String(sb.ToString()) : JsValue.Undefined;
         });
 
         // §25.5.3 JSON.rawJSON (text): a frozen null-prototype object whose text
@@ -633,9 +633,11 @@ public static class JsonObj
             return list;
         }
 
-        /// <summary>SerializeJSONProperty(key, holder). Returns null for
-        /// undefined, which the caller omits or writes as <c>null</c>.</summary>
-        public string? SerializeProperty(string key, JsObject holder)
+        /// <summary>SerializeJSONProperty(key, holder), appended to <paramref name="sb"/>.
+        /// Returns false for undefined, which the caller omits or writes as <c>null</c>.
+        /// One builder serves the whole call: copying each child's text into its parent
+        /// made deep indented output quadratic in depth.</summary>
+        public bool SerializeProperty(string key, JsObject holder, StringBuilder sb)
         {
             var value = AbstractOperations.Get(Vm, holder, key);
 
@@ -661,7 +663,8 @@ public static class JsonObj
                 var obj = value.AsObject;
                 if (obj is JsRawJson)
                 {
-                    return AbstractOperations.Get(Vm, obj, "rawJSON").AsString;
+                    sb.Append(AbstractOperations.Get(Vm, obj, "rawJSON").AsString);
+                    return true;
                 }
 
                 if (obj is JsStringObject)
@@ -684,58 +687,125 @@ public static class JsonObj
             switch (value.Kind)
             {
                 case JsValueKind.Null:
-                    return "null";
+                    sb.Append("null");
+                    return true;
                 case JsValueKind.Boolean:
-                    return value.AsBool ? "true" : "false";
+                    sb.Append(value.AsBool ? "true" : "false");
+                    return true;
                 case JsValueKind.String:
-                    return QuoteJsonString(value.AsString);
+                    AppendQuoted(sb, value.AsString);
+                    return true;
                 case JsValueKind.Number:
-                    return double.IsFinite(value.AsNumber) ? JsValue.ToStringValue(value) : "null";
+                    sb.Append(double.IsFinite(value.AsNumber) ? JsValue.ToStringValue(value) : "null");
+                    return true;
                 case JsValueKind.BigInt:
                     throw new JsThrow(_realm.NewTypeError("Do not know how to serialize a BigInt"));
                 case JsValueKind.Object when !AbstractOperations.IsCallable(value):
-                    return JsArray.IsArray(value, _realm) ? SerializeArray(value.AsObject) : SerializeObject(value.AsObject);
+                    if (JsArray.IsArray(value, _realm))
+                    {
+                        SerializeArray(value.AsObject, sb);
+                    }
+                    else
+                    {
+                        SerializeObject(value.AsObject, sb);
+                    }
+
+                    return true;
                 default:
-                    return null;
+                    return false;
             }
         }
 
-        private string SerializeObject(JsObject obj)
+        private void SerializeObject(JsObject obj, StringBuilder sb)
         {
             EnterContainer(obj);
             _level++;
             var keys = _propertyList ?? (IEnumerable<string>)obj.EnumerableKeys().ToArray();
-            var parts = new List<string>();
+            sb.Append('{');
+            var any = false;
             foreach (var k in keys)
             {
-                var serialized = SerializeProperty(k, obj);
-                if (serialized is not null)
+                var mark = sb.Length;
+                AppendSeparator(sb, any);
+                AppendQuoted(sb, k);
+                sb.Append(_gap.Length == 0 ? ":" : ": ");
+                if (SerializeProperty(k, obj, sb))
                 {
-                    parts.Add(QuoteJsonString(k) + (_gap.Length == 0 ? ":" : ": ") + serialized);
+                    any = true;
+                }
+                else
+                {
+                    sb.Length = mark;
                 }
             }
 
-            var result = Join('{', parts, '}');
+            Close(sb, any, '}');
             _stack.Remove(obj);
             _level--;
-            return result;
         }
 
-        private string SerializeArray(JsObject arr)
+        private void SerializeArray(JsObject arr, StringBuilder sb)
         {
             EnterContainer(arr);
             _level++;
             var len = LengthOfArrayLike(_realm, arr);
-            var parts = new List<string>();
+            sb.Append('[');
             for (long i = 0; i < len; i++)
             {
-                parts.Add(SerializeProperty(IndexKey(i), arr) ?? "null");
+                AppendSeparator(sb, i > 0);
+                if (!SerializeProperty(IndexKey(i), arr, sb))
+                {
+                    sb.Append("null");
+                }
             }
 
-            var result = Join('[', parts, ']');
+            Close(sb, len > 0, ']');
             _stack.Remove(arr);
             _level--;
-            return result;
+        }
+
+        private void AppendSeparator(StringBuilder sb, bool notFirst)
+        {
+            if (notFirst)
+            {
+                sb.Append(',');
+            }
+
+            if (_gap.Length > 0)
+            {
+                AppendIndent(sb, _level);
+                CheckLength(sb);
+            }
+        }
+
+        private void Close(StringBuilder sb, bool any, char close)
+        {
+            if (any && _gap.Length > 0)
+            {
+                AppendIndent(sb, _level - 1);
+            }
+
+            CheckLength(sb);
+            sb.Append(close);
+        }
+
+        private void AppendIndent(StringBuilder sb, int level)
+        {
+            sb.Append('\n');
+            for (var i = 0; i < level; i++)
+            {
+                sb.Append(_gap);
+            }
+        }
+
+        // The longest string the engine can hold (see JsValue); beyond it a
+        // StringBuilder would run the process out of memory first.
+        private void CheckLength(StringBuilder sb)
+        {
+            if (sb.Length > 0x3FFFFFDF)
+            {
+                throw new JsThrow(_realm.NewRangeError("Invalid string length"));
+            }
         }
 
         private void EnterContainer(JsObject obj)
@@ -746,30 +816,12 @@ public static class JsonObj
                 throw new JsThrow(_realm.NewTypeError("Converting circular structure to JSON"));
             }
         }
-
-        private string Join(char open, List<string> parts, char close)
-        {
-            if (parts.Count == 0)
-            {
-                return $"{open}{close}";
-            }
-
-            if (_gap.Length == 0)
-            {
-                return open + string.Join(',', parts) + close;
-            }
-
-            var stepback = new StringBuilder().Insert(0, _gap, _level - 1).ToString();
-            var indent = stepback + _gap;
-            return open + "\n" + indent + string.Join(",\n" + indent, parts) + "\n" + stepback + close;
-        }
     }
 
     /// <summary>§25.5.4.3 QuoteJSONString. Lone surrogates are escaped so
     /// the output is well-formed Unicode.</summary>
-    private static string QuoteJsonString(string s)
+    private static void AppendQuoted(StringBuilder sb, string s)
     {
-        var sb = new StringBuilder(s.Length + 2);
         sb.Append('"');
         for (var i = 0; i < s.Length; i++)
         {
@@ -802,6 +854,5 @@ public static class JsonObj
         }
 
         sb.Append('"');
-        return sb.ToString();
     }
 }

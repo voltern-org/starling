@@ -373,6 +373,19 @@ public class JsonTests
             seen.join();
         ").AsString.Should().Be("a=1.0,0=2e0,1=\"x\",b=undefined,c=undefined,=undefined");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-serializejsonobject", "25.5.4.5 SerializeJSONObject")]
+    [SpecFact]
+    [Timeout(5_000)]
+    public void Stringify_indents_deep_nesting_in_linear_time()
+        // Node 22 prints the same length. Copying each level's text into its
+        // parent took 43 s for this input.
+        => Eval(@"
+            var o = {}, c = o;
+            for (var i = 0; i < 2000; i++) { c.a = {}; c = c.a; }
+            var s = JSON.stringify(o, null, 10);
+            s.length + ',' + s.slice(0, 18) + ',' + s.slice(-13).trim();
+        ").AsString.Should().Be("40018002,{\n          \"a\": {,}\n}");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
