@@ -299,7 +299,7 @@ public static class TypedArrayCtors
     /// <summary>§23.2.4.2 TypedArrayCreate + §23.2.4.3 ValidateTypedArray.</summary>
     private static JsTypedArray TypedArrayCreate(JsRealm realm, JsValue ctor, JsValue[] args, int? mustHaveLength, bool forWrite)
     {
-        var result = AbstractOperations.Construct(realm.ActiveVm, ctor, args);
+        var result = AbstractOperations.ConstructInRealm(realm, ctor, args, newTarget: null);
         if (!result.IsObject || result.AsObject is not JsTypedArray ta)
         {
             throw new JsThrow(realm.NewTypeError("Constructor did not return a TypedArray"));

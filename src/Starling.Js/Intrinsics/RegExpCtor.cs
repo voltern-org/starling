@@ -976,7 +976,7 @@ public static class RegExpCtor
         var s = AbstractOperations.ToStringJs(vm, args.Length > 0 ? args[0] : JsValue.Undefined);
         var species = AbstractOperations.SpeciesConstructor(realm, r, realm.RegExpConstructor!);
         var flags = AbstractOperations.ToStringJs(vm, AbstractOperations.Get(vm, r, "flags"));
-        var matcherV = AbstractOperations.Construct(vm, species, new[] { thisV, JsValue.String(flags) });
+        var matcherV = AbstractOperations.ConstructInRealm(realm, species, new[] { thisV, JsValue.String(flags) }, newTarget: null);
 
         if (!matcherV.IsObject)
         {
@@ -1651,8 +1651,8 @@ public static class RegExpCtor
         var newFlags = flags.Contains('y') ? flags : flags + "y";
         var unicode = flags.Contains('u') || flags.Contains('v');
 
-        var splitterV = AbstractOperations.Construct(vm, species,
-            new[] { JsValue.Object(rx), JsValue.String(newFlags) });
+        var splitterV = AbstractOperations.ConstructInRealm(realm, species,
+            new[] { JsValue.Object(rx), JsValue.String(newFlags) }, newTarget: null);
         if (!splitterV.IsObject)
         {
             throw new JsThrow(realm.NewTypeError("Constructed splitter is not an object"));

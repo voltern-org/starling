@@ -231,7 +231,7 @@ public static class ArrayBufferCtor
         var (first, final) = ResolveBounds(realm, buffer.ByteLength, args);
         var newLen = Math.Max(final - first, 0);
         var ctor = AbstractOperations.SpeciesConstructor(realm, buffer, arrayBufferCtor);
-        var created = AbstractOperations.Construct(realm.ActiveVm, ctor, new[] { JsValue.Number(newLen) });
+        var created = AbstractOperations.ConstructInRealm(realm, ctor, new[] { JsValue.Number(newLen) }, newTarget: null);
         if (!created.IsObject || created.AsObject is not JsArrayBuffer { IsShared: false } result)
         {
             throw new JsThrow(realm.NewTypeError("ArrayBuffer species constructor did not return an ArrayBuffer"));

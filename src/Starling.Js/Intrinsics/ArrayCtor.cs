@@ -436,7 +436,7 @@ public static class ArrayCtor
 
     private static JsObject ConstructTarget(JsRealm realm, JsValue ctor, JsValue[] args)
     {
-        var created = AbstractOperations.Construct(realm.ActiveVm, ctor, args);
+        var created = AbstractOperations.ConstructInRealm(realm, ctor, args, newTarget: null);
         if (!created.IsObject)
         {
             throw new JsThrow(realm.NewTypeError("Constructor did not produce an object"));
@@ -938,7 +938,7 @@ public static class ArrayCtor
             throw new JsThrow(realm.NewTypeError("@@species is not a constructor"));
         }
 
-        var created = AbstractOperations.Construct(vm, species, new[] { JsValue.Number(length) });
+        var created = AbstractOperations.ConstructInRealm(realm, species, new[] { JsValue.Number(length) }, newTarget: null);
         if (!created.IsObject)
         {
             throw new JsThrow(realm.NewTypeError("@@species did not construct an object"));

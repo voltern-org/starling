@@ -903,7 +903,7 @@ public static class PromiseCtor
             slots[1] = eargs.Length > 1 ? eargs[1] : JsValue.Undefined;
             return JsValue.Undefined;
         }, isConstructor: false);
-        var promiseV = AbstractOperations.Construct(vm, c, new[] { JsValue.Object(executor) });
+        var promiseV = AbstractOperations.ConstructInRealm(realm, c, new[] { JsValue.Object(executor) }, newTarget: null);
         if (!AbstractOperations.IsCallable(slots[0]) || !AbstractOperations.IsCallable(slots[1]))
         {
             throw new JsThrow(realm.NewTypeError("Promise executor did not receive callable resolving functions"));

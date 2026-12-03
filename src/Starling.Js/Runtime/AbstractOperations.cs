@@ -924,6 +924,24 @@ public static class AbstractOperations
         };
     }
 
+    /// <summary>§7.3.15 Construct, called by a built-in of
+    /// <paramref name="callerRealm"/>. A realm without an active VM, such as one
+    /// whose built-in another realm calls, gets its primary VM, so errors raised
+    /// after a constructor body returns belong to <paramref name="callerRealm"/>.</summary>
+    internal static JsValue ConstructInRealm(JsRealm callerRealm, JsValue ctor, JsValue[] args, JsObject? newTarget)
+    {
+        if (callerRealm.ActiveVm is not null || callerRealm.OwnerRuntime is null)
+        {
+            return Construct(callerRealm.ActiveVm, ctor, args, newTarget);
+        }
+
+        return ConstructWithOwnerVm(callerRealm.OwnerRuntime, ctor, args, newTarget);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue ConstructWithOwnerVm(JsRuntime owner, JsValue ctor, JsValue[] args, JsObject? newTarget)
+        => owner.WithActiveVm(vm => Construct(vm, ctor, args, newTarget));
+
     /// <summary>wp:M3-83 — mirror <see cref="CallForeignRealm"/> for
     /// [[Construct]]: a VM-less host construct of a foreign-realm function
     /// runs on that realm's own VM. Kept out of <see cref="Construct"/> so

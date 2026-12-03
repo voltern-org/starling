@@ -179,7 +179,7 @@ public static class ReflectObj
 
             // §28.1.2 validates newTarget before the list is read.
             var argsArr = FunctionCtor.CreateListFromArrayLike(realm, argList);
-            return AbstractOperations.Construct(realm.ActiveVm, target, argsArr, newTarget);
+            return AbstractOperations.ConstructInRealm(realm, target, argsArr, newTarget);
         });
 
         // Reflect[@@toStringTag] = "Reflect"

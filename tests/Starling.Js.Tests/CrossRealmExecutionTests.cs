@@ -160,6 +160,36 @@ public class CrossRealmExecutionTests
         new JsVm(host).Run(script).AsString.Should().Be("true,true,true,true,true");
     }
 
+    /// <summary>A built-in of a realm with no running script, such as
+    /// <c>Reflect.construct</c>, a species lookup or a promise capability, is the caller of the
+    /// constructor it runs. Errors raised after the constructor's body returns
+    /// belong to the built-in's realm; errors the body throws keep their own.</summary>
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ecmascript-function-objects-construct-argumentslist-newtarget", "[[Construct]]")]
+    public void Construct_errors_from_an_idle_realm_builtin_come_from_that_realm()
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("other", JsValue.Object(foreign.Realm.GlobalObject));
+
+        var script = Starling.Js.Bytecode.JsCompiler.CompileForEval(new Starling.Js.Parse.JsParser("""
+            function kind(f) {
+              try { f(); return 'none'; }
+              catch (e) { return e instanceof other.Error ? 'other ' + e.name : e instanceof Error ? 'host ' + e.name : 'value'; }
+            }
+            var NullReturn = class extends Object { constructor() { return null; } };
+            var NoSuper = class extends Object { constructor() {} };
+            var Throws = class { constructor() { throw new TypeError(); } };
+            function species(C) { return { [other.Symbol.species]: C }; }
+            function slice(C) { var b = new other.ArrayBuffer(8); b.constructor = species(C); return () => b.slice(0); }
+            function map(C) { var a = new other.Array(1); a.constructor = species(C); return () => a.map(x => x); }
+            [C => () => other.Reflect.construct(C, []), slice, map, C => () => other.Promise.resolve.call(C)]
+              .map(path => [NullReturn, NoSuper, Throws].map(C => kind(path(C))).join('/')).join();
+            """).ParseProgram());
+
+        new JsVm(host).Run(script).AsString.Should().Be(string.Join(",", Enumerable.Repeat("other TypeError/other ReferenceError/host TypeError", 4)));
+    }
+
     /// <summary>Unrelated runtimes of one embedder must not share registered
     /// symbols; a runtime created in the same agent must.</summary>
     [TestMethod]

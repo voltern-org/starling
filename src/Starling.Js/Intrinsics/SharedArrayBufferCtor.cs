@@ -159,7 +159,7 @@ public static class SharedArrayBufferCtor
         var newLen = (int)Math.Max(final - first, 0);
 
         var ctor = AbstractOperations.SpeciesConstructor(realm, buffer, Of(realm).Constructor);
-        var created = AbstractOperations.Construct(realm.ActiveVm, ctor, [JsValue.Number(newLen)]);
+        var created = AbstractOperations.ConstructInRealm(realm, ctor, [JsValue.Number(newLen)], newTarget: null);
         if (!created.IsObject || created.AsObject is not JsArrayBuffer { IsShared: true } result)
         {
             throw new JsThrow(realm.NewTypeError("SharedArrayBuffer species constructor did not return a SharedArrayBuffer"));
