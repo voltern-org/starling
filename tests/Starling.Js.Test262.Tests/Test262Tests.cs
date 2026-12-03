@@ -11,10 +11,9 @@ namespace Starling.Js.Test262.Tests;
 /// so CI without the corpus stays green.
 ///
 /// One test per top-level corpus bucket (language, built-ins, intl402, annexB,
-/// staging), each with its own ratchet floor and results files
+/// staging), each with its own floor and results files
 /// (<c>results/summary-&lt;bucket&gt;.txt</c> / <c>failures-&lt;bucket&gt;.txt</c>).
-/// A floor of 0 means report-only — set it to the measured baseline once the
-/// bucket has one, then ratchet upward as conformance improves.
+/// A floor of 0 means report-only.
 ///
 /// Config via environment variables:
 ///   STARLING_TEST262_FILTER  case-insensitive path substring filter
@@ -35,17 +34,19 @@ public class Test262Tests
 
     public TestContext TestContext { get; set; } = null!;
 
-    // Ratchet floors, percent. Raise deliberately after a measured improvement;
-    // never lower. 0 = report-only (bucket not yet baselined).
-    private const double LanguageFloor = 99.4d; // 99.54% — destructuring IteratorClose and target order, with/eval scope, ToNumeric updates, delete bindings, arrow new/this (2026-12-02)
+    // Floors, percent of every scenario in the bucket, skipped ones included.
+    // Each is the measured rate when it was last set. A fall in the passing
+    // count is a regression to fix, not a reason to lower a floor.
+    // 0 = report-only.
+    private const double LanguageFloor = 99.45d;
 
-    private const double BuiltInsFloor = 95.9d; // 96.02% — Iterator 5.7->100, Promise 71.5->100, Function 77.5->99.6 (2026-07-07)
+    private const double BuiltInsFloor = 80.27d;
 
-    private const double Intl402Floor = 99.5d;  // 99.81% — DateTimeFormat/Collator/Locale/ListFormat/RelativeTimeFormat/Segmenter/PluralRules/DisplayNames engines (2026-07-07)
+    private const double Intl402Floor = 33.23d;
 
-    private const double AnnexBFloor = 85d;   // 85.38% — + catch-pattern bindings forced catch-local in eval/script tops (2026-07-06)
+    private const double AnnexBFloor = 100d;
 
-    private const double StagingFloor = 61d;   // 61.51% after the day-2 sweep + agent merges (2026-07-06)
+    private const double StagingFloor = 95.78d;
 
     [TestMethod]
     public void Conformance_default_scope() =>
@@ -154,27 +155,28 @@ public class Test262Tests
                 case Outcome.Skip:
                     skip++;
                     cur.Skip++;
-                    break; // not counted in denominator
+                    break;
             }
         }
         sw.Stop();
 
         var ran = pass + fail + timeoutN;
-        var rate = ran == 0 ? 0d : 100d * pass / ran;
+        var total = ran + skip;
+        var rate = total == 0 ? 0d : 100d * pass / total;
 
         var report = new StringBuilder();
         report.AppendLine($"Test262 conformance [{label}] — {DateTime.UtcNow:u}");
         report.AppendLine($"dirs=[{string.Join(",", dirs)}] filter={filter ?? "(none)"} max={(max == 0 ? "∞" : max.ToString())} workers={(workers == 0 ? "serial" : workers.ToString())} unskip=[{string.Join(",", Test262Runner.UnskippedFeatures.Order(StringComparer.Ordinal))}]");
-        report.AppendLine($"files={files.Length} scenarios_run={ran} pass={pass} fail={fail} timeout={timeoutN} skip={skip}");
-        report.AppendLine($"PASS RATE: {rate:F2}%  ({pass}/{ran})  in {sw.Elapsed.TotalSeconds:F1}s");
+        report.AppendLine($"files={files.Length} scenarios_run={ran} pass={pass} fail={fail} timeout={timeoutN} skip={skip} scenarios_total={total}");
+        report.AppendLine($"PASS RATE: {rate:F2}%  ({pass}/{total})  in {sw.Elapsed.TotalSeconds:F1}s");
         report.AppendLine($"ZERO FAILURES: {(fail == 0 && timeoutN == 0 ? "yes" : "no")}  fail={fail} timeout={timeoutN}");
         report.AppendLine();
         report.AppendLine("By category:");
         report.AppendLine("      pass    fail timeout    skip     rate  category");
         foreach (var (cat, c) in byCat)
         {
-            var total = c.Pass + c.Fail + c.Timeout;
-            report.AppendLine($"  {c.Pass,8}{c.Fail,8}{c.Timeout,8}{c.Skip,8}{100d * c.Pass / Math.Max(1, total),8:F1}%  {cat}");
+            var catTotal = c.Pass + c.Fail + c.Timeout + c.Skip;
+            report.AppendLine($"  {c.Pass,8}{c.Fail,8}{c.Timeout,8}{c.Skip,8}{100d * c.Pass / Math.Max(1, catTotal),8:F1}%  {cat}");
         }
 
         report.AppendLine();

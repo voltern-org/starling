@@ -54,8 +54,8 @@ public sealed class Test262Runner
 
     /// <summary>Test262 <c>features</c> tags that fall outside our targeted
     /// ECMAScript level (ES2024 / ES15): post-ES2024 proposals (ES2025+ and
-    /// Stage-3 proposals) and explicitly out-of-scope subsystems (worker-only
-    /// shared memory, tail calls, ECMA-402 Intl). An ES2024-conformant engine
+    /// Stage-3 proposals) and explicitly out-of-scope ECMA-402 (Intl)
+    /// features. An ES2024-conformant engine
     /// is not expected to implement these, so they are skipped rather than
     /// counted as failures. Kept deliberately conservative — only features that
     /// are unambiguously beyond ES2024.</summary>
@@ -63,41 +63,12 @@ public sealed class Test262Runner
     {
         // Stage-3 proposals (not in any published edition):
         "decorators",
-        "explicit-resource-management",
         "Temporal",
-        "ShadowRealm",
         "import-attributes",
-        "import-assertions",
-
-        // Source-phase imports (`import source x from …`, `import.source(…)`):
-        // a Stage-3 proposal beyond ES2024. Test262 tags it `source-phase-imports`
-        // (plural); the earlier singular spelling never matched, so these were
-        // run and counted as failures.
-        "source-phase-imports",
-        "source-phase-import",
-        "import-defer",
-        "tail-call-optimization",
-
-        // Worker-only shared memory is outside this runner's scope:
-        "Atomics",
-        "SharedArrayBuffer",
-
-        // ES2025+ library proposals:
-        "set-methods",
-        "Float16Array",
-        "uint8array-base64",
-        "regexp-duplicate-named-groups",
-        "promise-try",
-        "regexp-escape",
-        "regexp-modifiers",
-        "Array.fromAsync",
-        "json-parse-with-source",
-        "iterator-sequencing",
 
         // ECMA-402 (Intl) is outside this runner's scope:
         "Intl.DurationFormat",
         "Intl-enumeration",
-        "Intl.Locale-info",
     };
 
     /// <summary>Tags from <see cref="OutOfScopeFeatures"/> to run anyway, read
@@ -166,7 +137,9 @@ public sealed class Test262Runner
         {
             if (OutOfScopeFeatures.Contains(f) && !UnskippedFeatures.Contains(f))
             {
-                return new[] { new ScenarioResult(rel, ScenarioMode.NonStrict, Outcome.Skip, "out-of-scope:" + f) };
+                // One skip per scenario the file defines, so a skipped file
+                // weighs in the rate as much as it would if it ran.
+                return Modes(meta).Select(m => new ScenarioResult(rel, m, Outcome.Skip, "out-of-scope:" + f)).ToArray();
             }
         }
 
@@ -572,7 +545,7 @@ public sealed class Test262Runner
 
             if (trimmed.StartsWith("flags:", StringComparison.Ordinal))
             {
-                AddInlineList(trimmed["flags:".Length..], meta.Flags);
+                CollectList(lines, ref i, trimmed["flags:".Length..], meta.Flags);
             }
             else if (trimmed.StartsWith("features:", StringComparison.Ordinal))
             {
