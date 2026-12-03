@@ -223,9 +223,10 @@ public static class ObjectCtor
     }
 
     /// <summary>§6.2.5.6 ToPropertyDescriptor — read a JS object's hint
-    /// fields and produce a host <see cref="PropertyDescriptor"/>. Throws
-    /// TypeError on data+accessor mix per spec.</summary>
-    private static PropertyDescriptor ToPropertyDescriptor(JsRealm realm, JsValue input)
+    /// fields and produce a host <see cref="PropertyDescriptor"/> with the
+    /// fields the object specified. Throws TypeError on data+accessor mix per
+    /// spec.</summary>
+    private static (PropertyDescriptor Descriptor, DescriptorFields Present) ToPropertyDescriptor(JsRealm realm, JsValue input)
     {
         if (!input.IsObject)
         {
@@ -289,12 +290,13 @@ public static class ObjectCtor
                 "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute"));
         }
 
+        var present = DescriptorFields.Build(hasValue, hasWritable, hasEnumerable, hasConfigurable, hasGet, hasSet);
         if (hasGet || hasSet)
         {
-            return PropertyDescriptor.Accessor(getter, setter, enumerable, configurable);
+            return (PropertyDescriptor.Accessor(getter, setter, enumerable, configurable), present);
         }
 
-        return PropertyDescriptor.Data(value, writable, enumerable, configurable);
+        return (PropertyDescriptor.Data(value, writable, enumerable, configurable), present);
     }
 
     // ====================================================================
@@ -391,7 +393,7 @@ public static class ObjectCtor
         // accessor-provided descriptors run, and so a bad descriptor throws
         // before ANY define lands), then apply in order. Symbol keys count.
         var keys = new List<JsPropertyKey>(p.OwnPropertyKeys);
-        var pending = new List<(JsPropertyKey Key, PropertyDescriptor Desc, JsObject Source)>();
+        var pending = new List<(JsPropertyKey Key, PropertyDescriptor Desc, DescriptorFields Present)>();
         foreach (var key in keys)
         {
             var d = p.GetOwnPropertyDescriptor(key);
@@ -401,13 +403,13 @@ public static class ObjectCtor
             }
 
             var descVal = AbstractOperations.Get(realm.ActiveVm, p, key);
-            var desc = ToPropertyDescriptor(realm, descVal);
-            pending.Add((key, desc, descVal.AsObject));
+            var (desc, present) = ToPropertyDescriptor(realm, descVal);
+            pending.Add((key, desc, present));
         }
 
-        foreach (var (key, desc, source) in pending)
+        foreach (var (key, desc, present) in pending)
         {
-            if (!Starling.Js.Runtime.JsMappedArguments.DefineFromUser(target, key, desc, source))
+            if (!Starling.Js.Runtime.JsMappedArguments.DefineFromUser(target, key, desc, present))
             {
                 throw new JsThrow(realm.NewTypeError($"Cannot define property '{key}'"));
             }
@@ -434,8 +436,8 @@ public static class ObjectCtor
 
         var target = args[0].AsObject;
         var key = AbstractOperations.ToPropertyKey(realm.ActiveVm, args[1]);
-        var desc = ToPropertyDescriptor(realm, args[2]);
-        if (!Starling.Js.Runtime.JsMappedArguments.DefineFromUser(target, key, desc, args[2].AsObject))
+        var (desc, present) = ToPropertyDescriptor(realm, args[2]);
+        if (!Starling.Js.Runtime.JsMappedArguments.DefineFromUser(target, key, desc, present))
         {
             throw new JsThrow(realm.NewTypeError($"Cannot redefine property '{key}'"));
         }

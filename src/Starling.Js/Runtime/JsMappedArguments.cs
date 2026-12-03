@@ -240,25 +240,25 @@ public sealed class JsMappedArguments : JsObject
     private bool DefinePartial(string name, PropertyDescriptor desc, DescriptorFields present)
         => DefineOwnPropertyPartial(JsPropertyKey.String(name), desc, present);
 
-    /// <summary>Define <paramref name="desc"/> (already resolved from
-    /// <paramref name="descSource"/>) on <paramref name="target"/>, routing through
+    /// <summary>Define <paramref name="desc"/>, whose specified fields are
+    /// <paramref name="present"/>, on <paramref name="target"/>, routing through
     /// the §10.4.4.2 mapped path when the target is a mapped arguments object so
     /// parameter mappings update / unmap correctly based on field presence. Used by
     /// the user-facing <c>Object.defineProperty</c> / <c>Object.defineProperties</c>
     /// / <c>Reflect.defineProperty</c> entry points.</summary>
     public static bool DefineFromUser(JsObject target, JsPropertyKey key,
-        PropertyDescriptor desc, JsObject descSource)
+        PropertyDescriptor desc, DescriptorFields present)
     {
         if (target is JsMappedArguments ma && !key.IsSymbol)
         {
-            return ma.DefineOwnPropertyMapped(key.AsString, desc, DescriptorFields.FromSource(descSource));
+            return ma.DefineOwnPropertyMapped(key.AsString, desc, present);
         }
         // §10.1.6 OrdinaryDefineOwnProperty with the field-presence info threaded
         // through from §6.2.5.6 ToPropertyDescriptor — preserves attributes the
         // caller did NOT specify (e.g. defineProperty(o,'a',{value:11}) keeps
         // [[Enumerable]] from the existing descriptor). Without this routing the
         // collapsed PropertyDescriptor's default flags clobber the prior state.
-        return target.DefineOwnPropertyPartial(key, desc, DescriptorFields.FromSource(descSource));
+        return target.DefineOwnPropertyPartial(key, desc, present);
     }
 }
 

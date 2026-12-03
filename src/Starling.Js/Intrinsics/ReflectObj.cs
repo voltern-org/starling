@@ -74,7 +74,7 @@ public static class ReflectObj
             var descObj = args.Length > 2 ? args[2] : JsValue.Undefined;
             var desc = ToPropertyDescriptor(realm, descObj);
             return JsValue.Boolean(
-                Starling.Js.Runtime.JsMappedArguments.DefineFromUser(target, key, desc, descObj.AsObject));
+                Starling.Js.Runtime.JsMappedArguments.DefineFromUser(target, key, desc, DescriptorFields.FromSource(descObj.AsObject)));
         });
 
         DefineMethod(realm, reflect, "getPrototypeOf", length: 1, (thisV, args) =>
