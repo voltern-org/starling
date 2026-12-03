@@ -343,15 +343,4 @@ public readonly struct DescriptorFields
         => d.IsAccessor
             ? Build(value: false, writable: false, enumerable: true, configurable: true, get: true, set: true)
             : Build(value: true, writable: true, enumerable: true, configurable: true, get: false, set: false);
-
-    /// <summary>§6.2.5.6 — read which fields a descriptor source object actually
-    /// specified (own-or-inherited <c>Has</c>, matching ToPropertyDescriptor).</summary>
-    public static DescriptorFields FromSource(JsObject descObj)
-        => Build(
-            value: descObj.Has("value"),
-            writable: descObj.Has("writable"),
-            enumerable: descObj.Has("enumerable"),
-            configurable: descObj.Has("configurable"),
-            get: descObj.Has("get"),
-            set: descObj.Has("set"));
 }

@@ -426,6 +426,38 @@ public class ProxyTests
             .AsString.Should().Be("TypeError");
     }
 
+    private const string DescriptorTrapLog = @"
+        function traps(define) {
+            var has = [], get = [];
+            var d = new Proxy({ value: 1, writable: true, enumerable: true, configurable: true }, {
+                has: function (t, k) { has.push(k); return k in t; },
+                get: function (t, k, r) { get.push(k); return Reflect.get(t, k, r); }
+            });
+            define(d);
+            return has.join(' ') + ' | ' + get.join(' ');
+        }";
+
+    private const string OneReadPerField =
+        "enumerable configurable value writable get set | enumerable configurable value writable";
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-topropertydescriptor", "6.2.6.5 ToPropertyDescriptor")]
+    [SpecFact]
+    public void Object_defineProperty_reads_each_descriptor_field_once()
+        => Eval(DescriptorTrapLog + "traps(function (d) { Object.defineProperty({}, 'x', d); });")
+            .AsString.Should().Be(OneReadPerField);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-topropertydescriptor", "6.2.6.5 ToPropertyDescriptor")]
+    [SpecFact]
+    public void Object_defineProperties_reads_each_descriptor_field_once()
+        => Eval(DescriptorTrapLog + "traps(function (d) { Object.defineProperties({}, { x: d }); });")
+            .AsString.Should().Be(OneReadPerField);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-topropertydescriptor", "6.2.6.5 ToPropertyDescriptor")]
+    [SpecFact]
+    public void Reflect_defineProperty_reads_each_descriptor_field_once()
+        => Eval(DescriptorTrapLog + "traps(function (d) { Reflect.defineProperty({}, 'x', d); });")
+            .AsString.Should().Be(OneReadPerField);
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

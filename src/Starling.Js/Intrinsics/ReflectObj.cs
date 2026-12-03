@@ -72,9 +72,8 @@ public static class ReflectObj
             var target = RequireObject(realm, args, 0, "defineProperty");
             var key = AbstractOperations.ToPropertyKey(realm.ActiveVm, args.Length > 1 ? args[1] : JsValue.Undefined);
             var descObj = args.Length > 2 ? args[2] : JsValue.Undefined;
-            var desc = ToPropertyDescriptor(realm, descObj);
-            return JsValue.Boolean(
-                Starling.Js.Runtime.JsMappedArguments.DefineFromUser(target, key, desc, DescriptorFields.FromSource(descObj.AsObject)));
+            var (desc, present) = ToPropertyDescriptor(realm, descObj);
+            return JsValue.Boolean(Starling.Js.Runtime.JsMappedArguments.DefineFromUser(target, key, desc, present));
         });
 
         DefineMethod(realm, reflect, "getPrototypeOf", length: 1, (thisV, args) =>
@@ -233,7 +232,7 @@ public static class ReflectObj
         return JsValue.Object(obj);
     }
 
-    private static PropertyDescriptor ToPropertyDescriptor(JsRealm realm, JsValue input)
+    private static (PropertyDescriptor Desc, DescriptorFields Present) ToPropertyDescriptor(JsRealm realm, JsValue input)
     {
         if (!input.IsObject)
         {
@@ -297,12 +296,13 @@ public static class ReflectObj
                 "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute"));
         }
 
+        var present = DescriptorFields.Build(hasValue, hasWritable, hasEnumerable, hasConfigurable, hasGet, hasSet);
         if (hasGet || hasSet)
         {
-            return PropertyDescriptor.Accessor(getter, setter, enumerable, configurable);
+            return (PropertyDescriptor.Accessor(getter, setter, enumerable, configurable), present);
         }
 
-        return PropertyDescriptor.Data(value, writable, enumerable, configurable);
+        return (PropertyDescriptor.Data(value, writable, enumerable, configurable), present);
     }
 
     private static JsValue[] CreateListFromArrayLike(JsRealm realm, JsValue v)
