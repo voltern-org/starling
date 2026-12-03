@@ -324,6 +324,23 @@ public class DirectEvalCallerScopeTests
             r.join();
             """).AsString.Should().Be("spread,many");
 
+    // A direct-eval candidate that is not the eval intrinsic and cannot replace
+    // its frame (inside try, or not in tail position) is an ordinary call and
+    // has the same call depth.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-function-calls-runtime-semantics-evaluation", "13.3.6.1")]
+    [SpecFact]
+    public void Eval_candidate_that_is_not_eval_has_ordinary_call_depth()
+        => Eval("""
+            var r = [];
+            eval = function (n) { 'use strict'; try { return n === 0 ? 'try' : eval(...[n - 1]); } catch (e) { return e.name; } };
+            r.push(eval(2000));
+            eval = function (n) { 'use strict'; if (n === 0) { return 'spread'; } var v = eval(...[n - 1]); return v; };
+            r.push(eval(2000));
+            eval = function (n) { 'use strict'; try { return n === 0 ? 'plain' : eval(n - 1); } catch (e) { return e.name; } };
+            r.push(eval(2000));
+            r.join();
+            """).AsString.Should().Be("try,spread,plain");
+
     // §19.2.1.1 step 6 — new.target is valid in eval code only inside function
     // code, so an arrow outside any function cannot pass it to eval.
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]

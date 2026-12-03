@@ -3167,6 +3167,12 @@ public sealed partial class JsVm
                         break;
                     }
 
+                    // Keep the fallback call on the heap frame chain, as an ordinary call does.
+                    if (TryPushCall(callee, JsValue.Undefined, callArgs, frame, ip, sp, maxSp, out _))
+                    {
+                        break;
+                    }
+
                     Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Call(this, callee, JsValue.Undefined, callArgs));
                     break;
                 }
