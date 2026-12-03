@@ -262,6 +262,10 @@ public class JsObject
     /// "Error" for these regardless of prototype identity.</summary>
     public bool IsErrorExotic { get; internal set; }
 
+    /// <summary>The entries of every WeakMap that has this object as a key;
+    /// null until the first one.</summary>
+    internal WeakMapEntries? WeakMapEntries;
+
     /// <summary>The [[Extensible]] internal slot. When false, new own properties
     /// are rejected. Virtual so exotic objects (notably <see cref="JsProxy"/>)
     /// can route through the <c>isExtensible</c> trap.</summary>

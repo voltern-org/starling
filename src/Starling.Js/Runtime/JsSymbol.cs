@@ -14,6 +14,10 @@ public sealed class JsSymbol
     public string? Description { get; }
     public long Id { get; }
 
+    /// <summary>The entries of every WeakMap that has this symbol as a key;
+    /// null until the first one.</summary>
+    internal WeakMapEntries? WeakMapEntries;
+
     public string DescriptiveString => Description is null ? "Symbol()" : $"Symbol({Description})";
 
     public override string ToString() => DescriptiveString;

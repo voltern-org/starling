@@ -122,6 +122,55 @@ public class WeakMapTests
         Eval("typeof (new WeakMap())[Symbol.iterator];").AsString.Should().Be("undefined");
     }
 
+    [TestMethod]
+    [Timeout(5_000)]
+    public void A_deep_chain_of_entries_survives_a_full_collection()
+    {
+        // Each value is the next key. Stored in a ConditionalWeakTable, one
+        // collection of this chain runs for minutes and stops every thread.
+        var runtime = new JsRuntime();
+        var vm = new JsVm(runtime);
+        vm.Run(JsCompiler.Compile(new JsParser("""
+            var m = new WeakMap(), head = {};
+            for (var key = head, i = 0; i < 8000; i++, key = m.get(key)) { m.set(key, {}); }
+            """).ParseProgram(), "<chain>"));
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        vm.Run(JsCompiler.CompileForEval(new JsParser("""
+            var n = 0;
+            for (var k = head; m.has(k); k = m.get(k)) { n++; }
+            n;
+            """).ParseProgram())).AsNumber.Should().Be(8000);
+    }
+
+    [TestMethod]
+    public void An_entry_does_not_keep_its_value_alive_after_the_key_dies()
+    {
+        var runtime = new JsRuntime();
+        var map = new JsWeakMap(runtime.Realm);
+        var value = SetEntryWithUnreachableKey(runtime.Realm, map);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        value.TryGetTarget(out _).Should().BeFalse();
+        GC.KeepAlive(map);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<JsObject> SetEntryWithUnreachableKey(JsRealm realm, JsWeakMap map)
+    {
+        var key = realm.NewOrdinaryObject();
+        var value = realm.NewOrdinaryObject();
+        WeakKey.TryCreate(realm, JsValue.Object(key), out var weakKey).Should().BeTrue();
+        map.Set(weakKey, JsValue.Object(value));
+        return new WeakReference<JsObject>(value);
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
