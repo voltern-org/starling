@@ -304,6 +304,7 @@ public sealed class ModuleLoader
         // Stash the binding order on the record via a side table so Link can
         // wire upvalue cells in slot order.
         _bindingOrders[record] = compiled.BindingOrder;
+        _initializers[record] = compiled;
         return record;
     }
 
@@ -322,6 +323,10 @@ public sealed class ModuleLoader
     }
 
     private readonly Dictionary<ModuleRecord, IReadOnlyList<ModuleBindingSlot>> _bindingOrders = new();
+
+    /// <summary>The compiled function-declaration initializer of each source
+    /// text module, until <see cref="Link"/> runs it.</summary>
+    private readonly Dictionary<ModuleRecord, ModuleCompilation> _initializers = new();
 
     // -----------------------------------------------------------------------
     // Phase 2 — link (§16.2.1.5.2 Link): allocate cells, resolve imports,
@@ -387,6 +392,18 @@ public sealed class ModuleLoader
         // indirect re-exports) at link time as a SyntaxError, BEFORE evaluation.
         ValidateModuleExports(record);
 
+        if (_initializers.Remove(record, out var compiled))
+        {
+            var bindings = new JsValue[compiled.InitializerBindings.Count];
+            for (var i = 0; i < bindings.Length; i++)
+            {
+                bindings[i] = upvalues[compiled.InitializerBindings[i]];
+            }
+
+            var initializer = new JsFunction(record.Url, compiled.Initializer, arityDeclared: 0, bindings);
+            (_runtime.Realm.ActiveVm ?? new JsVm(_runtime)).CallFunction(initializer, JsValue.Undefined, Array.Empty<JsValue>());
+        }
+
         record.Status = ModuleStatus.Linked;
     }
 
@@ -448,10 +465,7 @@ public sealed class ModuleLoader
 
         if (entry.IsNamespace)
         {
-            // Namespace import: back the local name with a cell holding the
-            // module namespace object (built lazily, after the target links).
-            var ns = GetOrBuildNamespace(target);
-            return new Cell(JsValue.Object(ns));
+            return NamespaceCell(target);
         }
 
         var cell = ResolveExportCell(target, entry.ImportName, new HashSet<string>(StringComparer.Ordinal));
@@ -492,9 +506,7 @@ public sealed class ModuleLoader
         {
             if (e.IsStar && e.ExportName == exportName && e.ModuleRequest is not null)
             {
-                var dep = Resolve(e.ModuleRequest, module.Url);
-                var ns = GetOrBuildNamespace(dep);
-                return new Cell(JsValue.Object(ns));
+                return NamespaceCell(Resolve(e.ModuleRequest, module.Url));
             }
 
             if (!e.IsLocal && !e.IsStar && e.ExportName == exportName && e.ImportName is not null)
@@ -593,6 +605,8 @@ public sealed class ModuleLoader
     /// is unnecessary — it only has to be strictly increasing within a walk.</summary>
     private int _dfsCounter;
 
+    private int _executionCounter;
+
     /// <summary>Transient per-module collection of <em>forward</em> async
     /// dependency promises discovered during the DFS: promises of already-settled-
     /// or-settling dependency SCCs that this module must wait on before its body
@@ -672,6 +686,10 @@ public sealed class ModuleLoader
             }
         }
 
+        // A synchronous module executes here in the spec, once its own
+        // dependencies are visited, so this index is its execution order.
+        module.ExecutionOrder = _executionCounter++;
+
         // SCC root? Pop the component (everything pushed at or after this module).
         if (module.DfsAncestorIndex == module.DfsIndex)
         {
@@ -682,10 +700,11 @@ public sealed class ModuleLoader
                 popped = stack[^1];
                 stack.RemoveAt(stack.Count - 1);
                 popped.OnEvalStack = false;
-                members.Add(popped); // pop order == DFS post-order (deepest first)
+                members.Add(popped);
             }
             while (!ReferenceEquals(popped, module));
 
+            members.Sort(static (x, y) => x.ExecutionOrder.CompareTo(y.ExecutionOrder));
             FinishScc(members);
         }
     }
@@ -944,7 +963,8 @@ public sealed class ModuleLoader
         foreach (var name in ExportedNames(module, new HashSet<string>(StringComparer.Ordinal)))
         {
             var cell = ResolveExportCell(module, name, new HashSet<string>(StringComparer.Ordinal));
-            if (cell is not null)
+            // An ambiguous star export is not in [[Exports]].
+            if (cell is not null && !ReferenceEquals(cell, AmbiguousExport))
             {
                 exports[name] = cell;
             }
@@ -953,6 +973,22 @@ public sealed class ModuleLoader
         ns.RefreshExportNames();
         return ns;
     }
+
+    /// <summary>The one cell that holds a module's namespace object. Every
+    /// namespace binding of the module shares it, so two star exports that
+    /// reach the same namespace resolve to the same binding.</summary>
+    private Cell NamespaceCell(ModuleRecord module)
+    {
+        if (!_namespaceCells.TryGetValue(module, out var cell))
+        {
+            cell = new Cell(JsValue.Object(GetOrBuildNamespace(module)));
+            _namespaceCells[module] = cell;
+        }
+
+        return cell;
+    }
+
+    private readonly Dictionary<ModuleRecord, Cell> _namespaceCells = new();
 
     /// <summary>Collect every name exported by a module, expanding
     /// <c>export *</c> re-exports (excluding <c>default</c>, per spec).</summary>

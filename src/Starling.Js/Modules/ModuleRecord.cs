@@ -105,6 +105,11 @@ public sealed class ModuleRecord
     /// visited.</summary>
     internal int DfsAncestorIndex { get; set; } = -1;
 
+    /// <summary>The order in which the evaluation DFS finished visiting this
+    /// module's dependencies. Members of one strongly connected component run
+    /// in this order.</summary>
+    internal int ExecutionOrder { get; set; } = -1;
+
     /// <summary>True while this module sits on the evaluation DFS stack — i.e. a
     /// dependency edge that lands here is a cyclic back-edge.</summary>
     internal bool OnEvalStack { get; set; }

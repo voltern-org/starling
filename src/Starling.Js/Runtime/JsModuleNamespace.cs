@@ -94,8 +94,9 @@ public sealed class JsModuleNamespace : JsObject
         {
             return null;
         }
-        // Live data descriptor: value reflects the binding's current value.
-        return PropertyDescriptor.Data(cell.Value, writable: true, enumerable: true, configurable: false);
+
+        // Step 4 reads the value with [[Get]], which throws for a binding in TDZ.
+        return PropertyDescriptor.Data(Get(name), writable: true, enumerable: true, configurable: false);
     }
 
     public override PropertyDescriptor? GetOwnPropertyDescriptor(JsSymbol symbol)
@@ -201,7 +202,9 @@ public sealed class JsModuleNamespace : JsObject
     public override bool Has(JsSymbol symbol)
         => ReferenceEquals(symbol, SymbolCtor.ToStringTag);
 
-    public override bool HasOwn(string name) => IsExport(name);
+    /// <summary>HasOwnProperty runs [[GetOwnProperty]], so this throws a
+    /// ReferenceError for an export whose binding is in TDZ.</summary>
+    public override bool HasOwn(string name) => GetOwnPropertyDescriptor(name) is not null;
 
     public override bool HasOwn(JsSymbol symbol)
         => ReferenceEquals(symbol, SymbolCtor.ToStringTag);
@@ -269,5 +272,15 @@ public sealed class JsModuleNamespace : JsObject
 
     /// <summary>The exported names are enumerable data properties;
     /// <c>@@toStringTag</c> is not enumerable, so it is excluded.</summary>
-    public override IEnumerable<string> EnumerableKeys() => _sortedNames;
+    public override IEnumerable<string> EnumerableKeys()
+    {
+        // Enumeration reads each key's descriptor, which throws for a binding
+        // in TDZ.
+        foreach (var name in _sortedNames)
+        {
+            _ = Get(name);
+        }
+
+        return _sortedNames;
+    }
 }

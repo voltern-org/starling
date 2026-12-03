@@ -2811,6 +2811,11 @@ public sealed partial class JsCompiler
                     {
                         _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(id.Name));
                     }
+                    else if (functionScoped && _moduleBindingUpvalues is not null
+                        && _moduleBindingUpvalues.ContainsKey(id.Name))
+                    {
+                        StoreModuleBinding(id.Name);
+                    }
                     else
                     {
                         if (!TryResolveLocal(id.Name, out var slot))
@@ -6461,6 +6466,13 @@ public sealed partial class JsCompiler
                     _b.EmitU16(Opcode.DeclareGlobalVar, _b.AddConstant(id.Name));
                     return;
                 }
+                // A module-level `var` already has a module cell.
+                if (functionScoped && _moduleBindingUpvalues is not null
+                    && _moduleBindingUpvalues.ContainsKey(id.Name))
+                {
+                    return;
+                }
+
                 // `var` is function-scoped: bind in _scopes[0]. If it's already
                 // there (e.g. preallocated as a captured-var cell, or a prior
                 // var/param of the same name), reuse it — no shadowing block slot.

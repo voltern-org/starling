@@ -87,8 +87,9 @@ public sealed partial class JsCompiler
         var requested = new List<ModuleRequest>();
         var bindingOrder = new List<ModuleBindingSlot>();
 
-        CollectImportEntries(program.Body, imports, requested);
-        CollectExportEntries(program.Body, exports, requested);
+        CollectImportEntries(program.Body, imports);
+        CollectExportEntries(program.Body, exports);
+        CollectRequestedModules(program.Body, requested);
         ConvertImportedLocalExports(imports, exports);
 
         // 1) Reserve an upvalue slot for every local top-level binding name…
@@ -99,6 +100,16 @@ public sealed partial class JsCompiler
         var lexicalLocals = new HashSet<string>(StringComparer.Ordinal);
         var constLocals = new HashSet<string>(StringComparer.Ordinal);
         CollectLocalBindingNames(program.Body, localNames, lexicalLocals, constLocals);
+
+        // A `var` nested in a top-level block or loop head is also a module
+        // binding (VarDeclaredNames), not a global.
+        foreach (var varName in Parse.JsParser.EvalVarDeclaredNames(program))
+        {
+            if (!localNames.Contains(varName))
+            {
+                localNames.Add(varName);
+            }
+        }
         foreach (var local in localNames)
         {
             ReserveModuleBinding(local, isImport: false, bindingOrder,
@@ -123,10 +134,20 @@ public sealed partial class JsCompiler
         _scriptGlobalCapturedNames.IntersectWith(_moduleBindingUpvalues!.Keys);
         _capturedNames.ExceptWith(_moduleBindingUpvalues!.Keys);
 
-        // Hoist module-top function declarations (they bind into the upvalue
-        // cell so importers see them, and so they are callable before their
-        // textual position).
-        HoistModuleFunctionDeclarations(program.Body);
+        // InitializeEnvironment creates the module's function declarations at
+        // link time, before any module in a cycle evaluates. A child compiler
+        // emits them into a separate chunk whose upvalues are module bindings.
+        var initializer = new JsCompiler(parent: this);
+        initializer._b.IsStrict = true;
+        initializer._b.SourcePath = name;
+        initializer.HoistModuleFunctionDeclarations(program.Body);
+        initializer._b.Emit(Opcode.Halt);
+        var initializerChunk = initializer._b.Build(name);
+        var initializerBindings = new List<int>(initializer._upvalues.Count);
+        foreach (var up in initializer._upvalues)
+        {
+            initializerBindings.Add(up.Index);
+        }
 
         EmitModuleItems(program.Body);
 
@@ -139,7 +160,11 @@ public sealed partial class JsCompiler
         // the body as an Async-kind function.
         var hasTopLevelAwait = ModuleBodyHasTopLevelAwait(program.Body);
 
-        return new ModuleCompilation(chunk, imports, exports, requested, bindingOrder, hasTopLevelAwait);
+        return new ModuleCompilation(chunk, imports, exports, requested, bindingOrder, hasTopLevelAwait)
+        {
+            Initializer = initializerChunk,
+            InitializerBindings = initializerBindings,
+        };
     }
 
     // -----------------------------------------------------------------------
@@ -495,7 +520,7 @@ public sealed partial class JsCompiler
     // -----------------------------------------------------------------------
 
     private static void CollectImportEntries(
-        IReadOnlyList<Statement> body, List<ModuleImportEntry> imports, List<ModuleRequest> requested)
+        IReadOnlyList<Statement> body, List<ModuleImportEntry> imports)
     {
         foreach (var s in body)
         {
@@ -505,7 +530,6 @@ public sealed partial class JsCompiler
             }
 
             var request = new ModuleRequest(imp.Source, imp.Attributes, imp.Phase);
-            AddRequested(requested, request);
             foreach (var spec in imp.Specifiers)
             {
                 switch (spec)
@@ -527,7 +551,7 @@ public sealed partial class JsCompiler
     }
 
     private static void CollectExportEntries(
-        IReadOnlyList<Statement> body, List<ModuleExportEntry> exports, List<ModuleRequest> requested)
+        IReadOnlyList<Statement> body, List<ModuleExportEntry> exports)
     {
         foreach (var s in body)
         {
@@ -557,11 +581,6 @@ public sealed partial class JsCompiler
                     var namedRequest = named.Source is null
                         ? null
                         : new ModuleRequest(named.Source, named.Attributes, ImportPhase.Evaluation);
-                    if (namedRequest is not null)
-                    {
-                        AddRequested(requested, namedRequest);
-                    }
-
                     foreach (var spec in named.Specifiers)
                     {
                         var exportName = ModuleExportName(spec.Exported);
@@ -577,7 +596,6 @@ public sealed partial class JsCompiler
                     break;
                 case ExportAllDeclaration all:
                     var allRequest = new ModuleRequest(all.Source, all.Attributes, ImportPhase.Evaluation);
-                    AddRequested(requested, allRequest);
                     exports.Add(new ModuleExportEntry(
                         all.ExportedName?.Name, allRequest, ModuleExportEntry.StarReexport, null));
                     break;
@@ -617,6 +635,28 @@ public sealed partial class JsCompiler
 
     /// <summary>Local binding name for the synthetic <c>default</c> export.</summary>
     internal const string DefaultBindingName = "*default*";
+
+    /// <summary>The distinct module requests of import and re-export
+    /// declarations, in source order. Evaluation visits dependencies in this
+    /// order.</summary>
+    private static void CollectRequestedModules(IReadOnlyList<Statement> body, List<ModuleRequest> requested)
+    {
+        foreach (var s in body)
+        {
+            switch (s)
+            {
+                case ImportDeclaration imp:
+                    AddRequested(requested, new ModuleRequest(imp.Source, imp.Attributes, imp.Phase));
+                    break;
+                case ExportNamedDeclaration { Source: { } source } named:
+                    AddRequested(requested, new ModuleRequest(source, named.Attributes, ImportPhase.Evaluation));
+                    break;
+                case ExportAllDeclaration all:
+                    AddRequested(requested, new ModuleRequest(all.Source, all.Attributes, ImportPhase.Evaluation));
+                    break;
+            }
+        }
+    }
 
     private static void AddRequested(List<ModuleRequest> requested, ModuleRequest spec)
     {
@@ -853,7 +893,7 @@ public sealed partial class JsCompiler
     /// binding's upvalue cell.</summary>
     private void StoreModuleBinding(string name)
     {
-        if (!_moduleBindingUpvalues!.TryGetValue(name, out var idx))
+        if (!TryResolveUpvalue(name, out var idx))
         {
             throw new InvalidOperationException($"module binding '{name}' not reserved");
         }
@@ -1037,7 +1077,16 @@ public sealed record ModuleCompilation(
     IReadOnlyList<ModuleExportEntry> Exports,
     IReadOnlyList<ModuleRequest> RequestedModules,
     IReadOnlyList<ModuleBindingSlot> BindingOrder,
-    bool HasTopLevelAwait = false);
+    bool HasTopLevelAwait = false)
+{
+    /// <summary>Creates the module's function declarations. The loader runs it
+    /// at link time.</summary>
+    public required Chunk Initializer { get; init; }
+
+    /// <summary>For each upvalue of <see cref="Initializer"/>, the index of the
+    /// <see cref="BindingOrder"/> slot whose cell it receives.</summary>
+    public required IReadOnlyList<int> InitializerBindings { get; init; }
+}
 
 /// <summary>One upvalue slot in a compiled module body. Locals get a fresh cell
 /// from the loader; imports reuse the exporting module's cell, identified by
