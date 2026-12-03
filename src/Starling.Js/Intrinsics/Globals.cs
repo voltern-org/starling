@@ -60,7 +60,9 @@ public static class Globals
         try
         {
             var program = new JsParser(source).ParseProgram();
-            chunk = JsCompiler.CompileForEval(program, name);
+            // §19.2.1.1 and §10.2.3 — indirect eval code and dynamic functions run with
+            // the running ScriptOrModule, which is the import() referrer.
+            chunk = JsCompiler.CompileForEval(program, JsVm.CurrentScriptPath ?? name);
         }
         catch (JsParseException ex)
         {

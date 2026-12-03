@@ -400,7 +400,8 @@ public sealed partial class JsVm
 
             // §19.2.1.1 — thread the caller's PrivateEnvironment so eval'd code
             // resolves private names (`this.#m`) against the enclosing class.
-            chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, callerVarNames,
+            // §19.2.1.1 — eval code runs with the caller's ScriptOrModule, the import() referrer.
+            chunk = JsCompiler.CompileForDirectEval(program, CurrentScriptPath ?? "<eval>", callerNames, callerVarNames,
                 callerFunctionDepth, injectVars, caller?.Body.PrivateNameScope);
         }
         catch (Parse.JsParseException ex)

@@ -27,6 +27,25 @@ public class ModuleConformanceTests
             modules.TryGetValue(resolvedUrl, out var src) ? src : null;
     }
 
+    /// <summary>A host that resolves <c>./name</c> only against a referrer in a directory.</summary>
+    private sealed class RelativeHost(Dictionary<string, string> modules) : IModuleHost
+    {
+        public string? Resolve(string specifier, string? referrer)
+        {
+            var slash = referrer?.LastIndexOf('/') ?? -1;
+            if (!specifier.StartsWith("./", StringComparison.Ordinal) || slash < 0)
+            {
+                return modules.ContainsKey(specifier) ? specifier : null;
+            }
+
+            var url = referrer![..(slash + 1)] + specifier[2..];
+            return modules.ContainsKey(url) ? url : null;
+        }
+
+        public string? FetchSource(string resolvedUrl) =>
+            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+    }
+
     /// <summary>A host that also serves raw bytes, for <c>bytes</c> modules.</summary>
     private sealed class BytesHost(Dictionary<string, string> modules, Dictionary<string, byte[]> bytes) : IModuleHost
     {
@@ -599,5 +618,26 @@ public class ModuleConformanceTests
             ["main"] = "import { '*' as y } from 'a'; import { z, ns } from 'b';"
                 + " report(JSON.stringify([y, z, ns['*'], Object.keys(ns)]));",
         }), "main").AsString.Should().Be("[\"ok\",\"ok\",\"ok\",[\"*\"]]");
+    }
+
+    // Eval code and dynamic functions run with the ScriptOrModule of the code that created them.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1 PerformEval")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinaryfunctioncreate", "10.2.3 OrdinaryFunctionCreate")]
+    [SpecFact]
+    public void Import_in_eval_and_dynamic_functions_resolves_against_the_caller()
+    {
+        RunGraph(new RelativeHost(new Dictionary<string, string>
+        {
+            ["dir/dep"] = "export default 'ok';",
+            ["dir/main"] = @"
+                const loads = [
+                    eval(""import('./dep')""),
+                    (0, eval)(""import('./dep')""),
+                    new Function(""return import('./dep')"")(),
+                    eval(""(async () => import('./dep'))()""),
+                ];
+                const results = await Promise.allSettled(loads);
+                report(results.map(r => r.status === 'fulfilled' ? r.value.default : r.reason.name).join());",
+        }), "dir/main").AsString.Should().Be("ok,ok,ok,ok");
     }
 }
