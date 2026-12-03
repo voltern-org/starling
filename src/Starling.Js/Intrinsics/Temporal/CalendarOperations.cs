@@ -125,19 +125,15 @@ internal abstract partial class CalendarSystem
 
             if (yearInBounds)
             {
-                if (!TryMonthFromCode((int)fields.Year!.Value, code, out var month))
-                {
-                    // A leap month this year lacks; overflow decides later.
-                    fields.Month ??= month;
-                }
-                else if (fields.Month is { } given && given != month)
+                // A leap month the year lacks gives the constrained month; overflow
+                // decides later, but a given ordinal month must still agree with it.
+                TryMonthFromCode((int)fields.Year!.Value, code, out var month);
+                if (fields.Month is { } given && given != month)
                 {
                     throw CalendarException.Range("month and monthCode do not agree");
                 }
-                else
-                {
-                    fields.Month = month;
-                }
+
+                fields.Month = month;
             }
             else
             {

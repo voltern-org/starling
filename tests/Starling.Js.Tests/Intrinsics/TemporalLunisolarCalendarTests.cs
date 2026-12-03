@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Js.Bytecode;
 using Starling.Js.Intrinsics.Temporal;
+using Starling.Js.Parse;
+using Starling.Js.Runtime;
 using Starling.Spec;
 
 namespace Starling.Js.Tests.Intrinsics;
@@ -125,5 +128,22 @@ public class TemporalLunisolarCalendarTests
         var one = cal.ToEpochDays(5784, 6, startDay);
         var two = cal.ToEpochDays(5785, 6, 29);
         cal.DateUntil(one, two, Enum.Parse<TemporalUnit>(unit)).Should().Be(new DateDuration(years, months, 0, days));
+    }
+
+    // 5784 is a leap year (Adar I is ordinal 6); 5785 is common, where M05L constrains to ordinal 6.
+    [TestMethod]
+    [Spec("intl-era-monthcode", "https://tc39.es/proposal-intl-era-monthcode/#sec-temporal-nonisoresolvefields", "NonISOResolveFields")]
+    [DataRow("{ year: 5785, month: 5, monthCode: 'M05L', day: 1 }", "undefined", "RangeError")]
+    [DataRow("{ year: 5785, month: 7, monthCode: 'M05L', day: 1 }", "undefined", "RangeError")]
+    [DataRow("{ year: 5785, month: 6, monthCode: 'M05L', day: 1 }", "undefined", "M06,6")]
+    [DataRow("{ year: 5785, month: 6, monthCode: 'M05L', day: 1 }", "{ overflow: 'reject' }", "RangeError")]
+    [DataRow("{ year: 5785, monthCode: 'M05L', day: 1 }", "undefined", "M06,6")]
+    [DataRow("{ year: 5785, monthCode: 'M05L', day: 1 }", "{ overflow: 'reject' }", "RangeError")]
+    [DataRow("{ year: 5784, month: 6, monthCode: 'M05L', day: 1 }", "{ overflow: 'reject' }", "M05L,6")]
+    [DataRow("{ year: 5784, month: 7, monthCode: 'M05L', day: 1 }", "undefined", "RangeError")]
+    public void Hebrew_month_must_agree_with_constrained_leap_month_code(string bag, string options, string expected)
+    {
+        var src = $"try {{ const d = Temporal.PlainDate.from({{ ...{bag}, calendar: 'hebrew' }}, {options}); d.monthCode + ',' + d.month }} catch (e) {{ e.constructor.name }}";
+        new JsVm(new JsRuntime()).Run(JsCompiler.CompileForEval(new JsParser(src).ParseProgram())).AsString.Should().Be(expected);
     }
 }
