@@ -76,6 +76,11 @@ public class RegexBackendParityTests
             new object[] { @"(a\1){2}", "aaa", RegexFlags.None },
             // .NET numbers named groups after unnamed ones.
             new object[] { @"(.)(?<a>a)(?<b>\1)(\2)", "baba", RegexFlags.None },
+            // .NET merges duplicate names into one group.
+            new object[] { @"(?<x>a)|(?<x>b)", "b", RegexFlags.None },
+            // .NET inline options are not JS modifiers.
+            new object[] { @"(?i:a)b", "Ab", RegexFlags.None },
+            new object[] { @"(?i:a){0}b", "b", RegexFlags.None },
         };
 
     [TestMethod]

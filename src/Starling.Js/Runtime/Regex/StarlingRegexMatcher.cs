@@ -24,6 +24,7 @@ public sealed class StarlingRegexMatcher : IRegexMatcher
     public RegexFlags Flags => _compiled.Flags;
     public int CaptureCount => _compiled.CaptureCount;
     public IReadOnlyDictionary<string, int> NamedCaptures => _compiled.NamedCaptures;
+    public IReadOnlyList<string?> GroupNames => _compiled.GroupNames;
 
     public IRegexMatch? Exec(string input, int start)
     {

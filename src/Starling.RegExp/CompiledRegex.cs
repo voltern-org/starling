@@ -11,11 +11,16 @@ public sealed class CompiledRegex
     public RegexProgram Program { get; }
     public int CaptureCount => Program.CaptureCount;
     public System.Collections.Generic.IReadOnlyDictionary<string, int> NamedCaptures => Program.NamedCaptures;
+    public System.Collections.Generic.IReadOnlyList<string?> GroupNames => Program.GroupNames;
+
+    /// <summary>True when the pattern has a modifier group <c>(?ims-ims:…)</c>.</summary>
+    public bool HasModifiers { get; }
 
     private readonly RegexPikeVm _vm;
 
-    public CompiledRegex(string source, RegexFlags flags, RegexProgram program)
+    public CompiledRegex(string source, RegexFlags flags, RegexProgram program, bool hasModifiers)
     {
+        HasModifiers = hasModifiers;
         Source = source;
         Flags = flags;
         Program = program;
@@ -30,8 +35,8 @@ public sealed class CompiledRegex
     {
         var parser = new RegexParser(pattern, flags);
         var ast = parser.Parse();
-        var compiler = new RegexCompiler(flags, parser.CaptureCount, parser.NamedCaptures);
+        var compiler = new RegexCompiler(flags, parser.CaptureCount, parser.NamedCaptures, parser.GroupNames);
         var program = compiler.Compile(ast);
-        return new CompiledRegex(pattern, flags, program);
+        return new CompiledRegex(pattern, flags, program, parser.HasModifiers);
     }
 }

@@ -41,6 +41,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     public RegexFlags Flags => _flags;
     public int CaptureCount => _captureCount;
     public IReadOnlyDictionary<string, int> NamedCaptures => _namedCaptures;
+    public IReadOnlyList<string?> GroupNames { get; }
 
     /// <summary>Delegate a literal whole-string replace to System.Text's
     /// single-pass <see cref="NetRegex.Replace(string,string)"/> — the same
@@ -69,6 +70,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         _flags = pikeForm.Flags;
         _captureCount = pikeForm.CaptureCount;
         _namedCaptures = pikeForm.NamedCaptures;
+        GroupNames = pikeForm.GroupNames;
     }
 
     /// <summary>Build a .NET-backed matcher from the already-compiled Pike VM
@@ -81,7 +83,10 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
 
         // .NET keeps a group's value from an earlier loop iteration; JS clears
         // it at the start of each iteration.
-        if (pikeForm.Program.ResetsLoopCaptures || !IsTranslatable(source, flags))
+        // Duplicate group names: .NET merges them into one group. Modifier
+        // groups: .NET inline options differ from (?ims-ims:…).
+        if (pikeForm.Program.ResetsLoopCaptures || pikeForm.HasModifiers || HasDuplicateNames(pikeForm)
+            || !IsTranslatable(source, flags))
         {
             return null;
         }
@@ -122,6 +127,20 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         var groupKey = BuildGroupKey(pikeForm);
         var sticky = (flags & RegexFlags.Sticky) != 0;
         return new DotNetRegexMatcher(regex, sticky, groupKey, pikeForm);
+    }
+
+    private static bool HasDuplicateNames(CompiledRegex pikeForm)
+    {
+        var named = 0;
+        foreach (var name in pikeForm.GroupNames)
+        {
+            if (name is not null)
+            {
+                named++;
+            }
+        }
+
+        return named != pikeForm.NamedCaptures.Count;
     }
 
     // Map JS group index (0..CaptureCount) to the key used to fetch the .NET

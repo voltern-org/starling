@@ -20,4 +20,8 @@ public sealed record BackrefNode(int Group) : RegexNode;
 public sealed record NamedBackrefNode(string Name) : RegexNode;
 public sealed record LookaroundNode(bool Behind, bool Negative, RegexNode Child) : RegexNode;
 
+/// <summary><c>(?ims-ims:…)</c>: <paramref name="Add"/> and <paramref name="Remove"/>
+/// hold only IgnoreCase, Multiline and DotAll.</summary>
+public sealed record ModifierNode(RegexFlags Add, RegexFlags Remove, RegexNode Child) : RegexNode;
+
 public enum AnchorKind { StartOfInput, EndOfInput, WordBoundary, NonWordBoundary }

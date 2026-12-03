@@ -9,19 +9,25 @@ public sealed class RegexCompiler
     private readonly List<RegexCharClass> _klasses = new();
     private readonly List<RegexProgram> _subs = new();
     private readonly RegexFlags _flags;
-    private readonly bool _ignoreCase;
+    // Modifier groups change these two for their body.
+    private bool _ignoreCase;
+    private bool _multiline;
     private readonly bool _captureGroups;
     private readonly int _captureCount;
     private readonly IReadOnlyDictionary<string, int> _namedCaptures;
+    private readonly IReadOnlyList<string?> _groupNames;
     private readonly bool _reversed;
     private int _loopCount;
     private readonly List<RegexRepeat> _repeats = new();
     private bool _resetsLoopCaptures;
 
-    public RegexCompiler(RegexFlags flags, int captureCount, IReadOnlyDictionary<string, int> named, bool captureGroups = true, bool reversed = false)
+    public RegexCompiler(RegexFlags flags, int captureCount, IReadOnlyDictionary<string, int> named, IReadOnlyList<string?> groupNames,
+        bool captureGroups = true, bool reversed = false)
     {
+        _groupNames = groupNames;
         _flags = flags;
         _ignoreCase = (flags & RegexFlags.IgnoreCase) != 0;
+        _multiline = (flags & RegexFlags.Multiline) != 0;
         _captureGroups = captureGroups;
         _captureCount = captureCount;
         _namedCaptures = named;
@@ -38,6 +44,7 @@ public sealed class RegexCompiler
         return new RegexProgram(_code, _klasses, _subs, _captureCount, _namedCaptures, _reversed, _loopCount, _repeats)
         {
             ResetsLoopCaptures = _resetsLoopCaptures,
+            GroupNames = _groupNames,
         };
     }
 
@@ -83,14 +90,27 @@ public sealed class RegexCompiler
                 Emit(RegexOp.CharClass, AddKlass(klass.Klass), 0);
                 return;
             case AnchorNode anchor:
+                // Arg1 = 1: ^ and $ also match at line terminators; \b and \B
+                // use the u/v + i word characters (§22.2.2.9.3).
                 Emit(anchor.Kind switch
                 {
                     AnchorKind.StartOfInput => RegexOp.AssertStart,
                     AnchorKind.EndOfInput => RegexOp.AssertEnd,
                     AnchorKind.WordBoundary => RegexOp.AssertWordBoundary,
                     _ => RegexOp.AssertNonWordBoundary,
-                }, 0, 0);
+                }, anchor.Kind is AnchorKind.StartOfInput or AnchorKind.EndOfInput
+                    ? (_multiline ? 1 : 0)
+                    : (_ignoreCase && (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0 ? 1 : 0), 0);
                 return;
+            case ModifierNode mod:
+                {
+                    var (ignoreCase, multiline) = (_ignoreCase, _multiline);
+                    _ignoreCase = Apply(mod, RegexFlags.IgnoreCase, _ignoreCase);
+                    _multiline = Apply(mod, RegexFlags.Multiline, _multiline);
+                    Walk(mod.Child);
+                    (_ignoreCase, _multiline) = (ignoreCase, multiline);
+                    return;
+                }
             case SequenceNode seq:
                 // A lookbehind sub-program consumes right-to-left, so its
                 // concatenation compiles in reverse source order.
@@ -132,8 +152,9 @@ public sealed class RegexCompiler
                     }
                     return;
                 }
+            // Backref Arg2: bit 1 = by name (see NamedBackrefNode), bit 2 = ignore case.
             case BackrefNode bref:
-                Emit(RegexOp.Backref, bref.Group, 0);
+                Emit(RegexOp.Backref, bref.Group, _ignoreCase ? 2 : 0);
                 return;
             case NamedBackrefNode nbref:
                 if (!_namedCaptures.TryGetValue(nbref.Name, out var ni))
@@ -141,14 +162,18 @@ public sealed class RegexCompiler
                     throw new RegexSyntaxException($"Invalid named backreference: {nbref.Name}");
                 }
 
-                Emit(RegexOp.Backref, ni, 0);
+                // Arg2 = 1: match whichever group of that name participated;
+                // duplicate names live in separate alternatives.
+                Emit(RegexOp.Backref, ni, 1 | (_ignoreCase ? 2 : 0));
                 return;
             case LookaroundNode la:
                 {
                     // The sub-program shares the outer capture numbering; a
                     // successful positive assertion propagates its captures
                     // back out (the VM copies the sub slots, minus group 0).
-                    var subCompiler = new RegexCompiler(_flags, _captureCount, _namedCaptures,
+                    var subFlags = _flags & ~(RegexFlags.IgnoreCase | RegexFlags.Multiline);
+                    subFlags |= (_ignoreCase ? RegexFlags.IgnoreCase : 0) | (_multiline ? RegexFlags.Multiline : 0);
+                    var subCompiler = new RegexCompiler(subFlags, _captureCount, _namedCaptures, _groupNames,
                         captureGroups: _captureGroups, reversed: la.Behind);
                     var subProg = subCompiler.Compile(la.Child);
                     _resetsLoopCaptures |= subProg.ResetsLoopCaptures;
@@ -159,6 +184,9 @@ public sealed class RegexCompiler
                 }
         }
     }
+
+    private static bool Apply(ModifierNode mod, RegexFlags flag, bool current) =>
+        (mod.Add & flag) != 0 || (current && (mod.Remove & flag) == 0);
 
     private void WalkAlternation(AlternationNode alt)
     {
@@ -343,6 +371,8 @@ public sealed class RegexCompiler
                 }
             case GroupNode g:
                 return EstimateSize(g.Child) + 2;
+            case ModifierNode m:
+                return EstimateSize(m.Child);
             case QuantifierNode q:
                 {
                     var child = EstimateSize(q.Child);
@@ -392,6 +422,7 @@ public sealed class RegexCompiler
         NamedBackrefNode => true,
         QuantifierNode q => q.Min == 0 || CanMatchEmpty(q.Child),
         GroupNode g => CanMatchEmpty(g.Child),
+        ModifierNode m => CanMatchEmpty(m.Child),
         SequenceNode seq => AllCanMatchEmpty(seq.Items),
         AlternationNode alt => AnyCanMatchEmpty(alt.Alternatives),
         _ => false,
@@ -428,8 +459,9 @@ public sealed class RegexCompiler
     private bool HasBackrefInto(RegexNode node, int min, int max) => node switch
     {
         BackrefNode b => b.Group >= min && b.Group <= max,
-        NamedBackrefNode nb => _namedCaptures.TryGetValue(nb.Name, out var g) && g >= min && g <= max,
+        NamedBackrefNode nb => HasNamedGroupIn(nb.Name, min, max),
         GroupNode g => HasBackrefInto(g.Child, min, max),
+        ModifierNode m => HasBackrefInto(m.Child, min, max),
         SequenceNode seq => seq.Items.Any(i => HasBackrefInto(i, min, max)),
         AlternationNode alt => alt.Alternatives.Any(a => HasBackrefInto(a, min, max)),
         QuantifierNode q => HasBackrefInto(q.Child, min, max),
@@ -437,12 +469,26 @@ public sealed class RegexCompiler
         _ => false,
     };
 
+    private bool HasNamedGroupIn(string name, int min, int max)
+    {
+        for (var g = min; g <= max && g < _groupNames.Count; g++)
+        {
+            if (_groupNames[g] == name)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True when a capture inside the subtree can stay unset while
     /// the subtree matches: it sits in an alternative, an optional
     /// quantifier or a lookaround.</summary>
     private static bool HasConditionalCapture(RegexNode node) => node switch
     {
         GroupNode g => HasConditionalCapture(g.Child),
+        ModifierNode m => HasConditionalCapture(m.Child),
         SequenceNode seq => seq.Items.Any(HasConditionalCapture),
         AlternationNode or LookaroundNode => TryGetCaptureRange(node, out _, out _),
         QuantifierNode q => q.Min == 0 ? TryGetCaptureRange(q.Child, out _, out _) : HasConditionalCapture(q.Child),
@@ -488,6 +534,9 @@ public sealed class RegexCompiler
                 return;
             case QuantifierNode q:
                 ScanCaptures(q.Child, ref min, ref max);
+                return;
+            case ModifierNode m:
+                ScanCaptures(m.Child, ref min, ref max);
                 return;
             case LookaroundNode la:
                 ScanCaptures(la.Child, ref min, ref max);

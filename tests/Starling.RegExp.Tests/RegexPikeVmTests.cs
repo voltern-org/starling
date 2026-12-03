@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using AwesomeAssertions;
+using Starling.Spec;
 
 namespace Starling.RegExp.Tests;
 
@@ -257,5 +258,31 @@ public class RegexPikeVmTests
         failure.Should().BeNull();
         result.Should().NotBeNull();
         result!.Group(0).Should().Be("");
+    }
+
+    private const string CompileAtomUrl = "https://tc39.es/ecma262/#sec-compileatom";
+
+    [Spec("ecma262", CompileAtomUrl, "22.2.2.7 CompileAtom")]
+    [SpecFact]
+    public void Named_backreference_reads_the_participating_duplicate_group()
+    {
+        Run("(?:(?<a>x)|(?<a>y))\\k<a>", "", "yy")!.Group(0).Should().Be("yy");
+        Run("(?:(?<a>x)|(?<a>y))\\k<a>", "", "yx").Should().BeNull();
+    }
+
+    [Spec("ecma262", CompileAtomUrl, "22.2.2.7 CompileAtom")]
+    [SpecFact]
+    public void Modifier_groups_scope_their_flags_to_their_body()
+    {
+        Run("(?i:a)b", "", "Ab").Should().NotBeNull();
+        Run("(?i:a)b", "", "AB").Should().BeNull();
+        Run("(?-i:a)b", "i", "aB").Should().NotBeNull();
+        Run("(?-i:a)b", "i", "Ab").Should().BeNull();
+        Run("(?m:^b)", "", "a\nb").Should().NotBeNull();
+        Run("(?s:a.b)", "", "a\nb").Should().NotBeNull();
+        Run("a(?-s:.)b", "s", "a\nb").Should().BeNull();
+        Run("(?i:(a)\\1)", "", "aA").Should().NotBeNull();
+        Run("(?i:(a))\\1", "", "aA").Should().BeNull();
+        Run("(a)(?-i:\\1)", "i", "aA").Should().BeNull();
     }
 }

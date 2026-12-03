@@ -595,6 +595,22 @@ public static class RegExpCtor
         }
     }
 
+    /// <summary>The group named <paramref name="name"/> that participated in
+    /// the match, else its first group. Duplicate names live in separate
+    /// alternatives, so at most one participates.</summary>
+    private static int ParticipatingGroup(IReadOnlyList<string?> groupNames, int[] spanBuffer, string name, int first)
+    {
+        for (var g = first; g < groupNames.Count; g++)
+        {
+            if (spanBuffer[g * 2] >= 0 && groupNames[g] == name)
+            {
+                return g;
+            }
+        }
+
+        return first;
+    }
+
     // Build the §22.2.7.2 result array from a span buffer already filled by
     // IRegexMatcher.ExecSpans. spanBuffer holds (start,end) pairs for groups
     // 0..CaptureCount, with (-1,-1) for a non-participating group. Substrings
@@ -627,8 +643,9 @@ public static class RegExpCtor
         if (re.Compiled.NamedCaptures.Count > 0)
         {
             var g = new JsObject(null);
-            foreach (var (name, idx) in re.Compiled.NamedCaptures)
+            foreach (var (name, first) in re.Compiled.NamedCaptures)
             {
+                var idx = ParticipatingGroup(re.Compiled.GroupNames, spanBuffer, name, first);
                 int gs = spanBuffer[idx * 2];
                 int ge = spanBuffer[idx * 2 + 1];
                 g.DefineOwnProperty(name,
@@ -643,9 +660,8 @@ public static class RegExpCtor
         if ((re.Flags & RegexFlags.HasIndices) != 0)
         {
             var indicesArr = new JsArray(realm, captureCount + 1);
-            JsObject? indexGroups = re.Compiled.NamedCaptures.Count > 0 ? new JsObject(null) : null;
-            // Inverse map so each pair array is built once and shared with the
-            // named entry, as MakeMatchIndicesIndexPairArray does.
+            // Each pair array is built once and shared with the named entry,
+            // as MakeMatchIndicesIndexPairArray does.
             for (var i = 0; i <= captureCount; i++)
             {
                 int gs = spanBuffer[i * 2];
@@ -660,16 +676,18 @@ public static class RegExpCtor
                 }
 
                 indicesArr.Push(pairVal);
-                if (indexGroups is not null && i > 0)
+            }
+
+            JsObject? indexGroups = null;
+            if (re.Compiled.NamedCaptures.Count > 0)
+            {
+                indexGroups = new JsObject(null);
+                foreach (var (name, first) in re.Compiled.NamedCaptures)
                 {
-                    foreach (var (name, idx) in re.Compiled.NamedCaptures)
-                    {
-                        if (idx == i)
-                        {
-                            indexGroups.DefineOwnProperty(name,
-                                PropertyDescriptor.Data(pairVal, writable: true, enumerable: true, configurable: true));
-                        }
-                    }
+                    var idx = ParticipatingGroup(re.Compiled.GroupNames, spanBuffer, name, first);
+                    indexGroups.DefineOwnProperty(name,
+                        PropertyDescriptor.Data(indicesArr[idx],
+                            writable: true, enumerable: true, configurable: true));
                 }
             }
 

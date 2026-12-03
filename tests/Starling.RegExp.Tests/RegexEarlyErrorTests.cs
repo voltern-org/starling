@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using AwesomeAssertions;
+using Starling.Spec;
 
 namespace Starling.RegExp.Tests;
 
@@ -52,6 +53,25 @@ public class RegexEarlyErrorTests
     [TestMethod]
     public void Duplicate_group_name_same_alternative_nested_in_group_is_error()
         => Act("(?:(?<n>a)(?<n>b))", "u").Should().Throw<RegexSyntaxException>();
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-patterns-static-semantics-early-errors", "22.2.1.1 Static Semantics: Early Errors")]
+    [SpecFact]
+    public void Duplicate_group_name_after_a_disjunction_that_binds_it_is_error()
+        => Act("(?:(?<a>x)|y)(?<a>z)").Should().Throw<RegexSyntaxException>();
+
+    // ----- Modifiers ------------------------------------------------------------
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-patterns-static-semantics-early-errors", "22.2.1.1 Static Semantics: Early Errors")]
+    [SpecFact]
+    public void Modifier_groups_reject_repeated_unknown_and_empty_flags()
+    {
+        Act("(?ii:a)").Should().Throw<RegexSyntaxException>();
+        Act("(?i-i:a)").Should().Throw<RegexSyntaxException>();
+        Act("(?-:a)").Should().Throw<RegexSyntaxException>();
+        Act("(?g:a)").Should().Throw<RegexSyntaxException>();
+        Act("(?ims-:a)").Should().NotThrow();
+        Act("(?-ims:a)").Should().NotThrow();
+    }
 
     // ----- Malformed GroupSpecifier / GroupName -------------------------------
 

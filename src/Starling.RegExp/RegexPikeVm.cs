@@ -444,7 +444,7 @@ public sealed class RegexPikeVm
                             continue;
                         }
                     case RegexOp.AssertStart:
-                        if (pos == 0 || ((_flags & RegexFlags.Multiline) != 0 && pos > 0
+                        if (pos == 0 || (ins.Arg1 != 0 && pos > 0
                             && RegexCharClass.IsLineTerminator(input[pos - 1])))
                         {
                             t = new Thread(t.Pc + 1, t.Slots);
@@ -452,7 +452,7 @@ public sealed class RegexPikeVm
                         }
                         break;
                     case RegexOp.AssertEnd:
-                        if (pos == input.Length || ((_flags & RegexFlags.Multiline) != 0 && pos < input.Length
+                        if (pos == input.Length || (ins.Arg1 != 0 && pos < input.Length
                             && RegexCharClass.IsLineTerminator(input[pos])))
                         {
                             t = new Thread(t.Pc + 1, t.Slots);
@@ -460,14 +460,14 @@ public sealed class RegexPikeVm
                         }
                         break;
                     case RegexOp.AssertWordBoundary:
-                        if (IsWordBoundary(input, pos))
+                        if (IsWordBoundary(input, pos, ins.Arg1 != 0))
                         {
                             t = new Thread(t.Pc + 1, t.Slots);
                             continue;
                         }
                         break;
                     case RegexOp.AssertNonWordBoundary:
-                        if (!IsWordBoundary(input, pos))
+                        if (!IsWordBoundary(input, pos, ins.Arg1 != 0))
                         {
                             t = new Thread(t.Pc + 1, t.Slots);
                             continue;
@@ -489,12 +489,38 @@ public sealed class RegexPikeVm
         }
     }
 
-    private static bool IsWordBoundary(ReadOnlySpan<char> s, int pos)
+    /// <summary>The group sharing <paramref name="group"/>'s name that has a
+    /// capture, or <paramref name="group"/> when none has.</summary>
+    private static int ParticipatingGroup(RegexProgram prog, int[] slots, int group)
     {
-        bool before = pos > 0 && RegexCharClass.IsWordChar(s[pos - 1]);
-        bool after = pos < s.Length && RegexCharClass.IsWordChar(s[pos]);
+        var names = prog.GroupNames;
+        if (group >= names.Count || names[group] is not { } name)
+        {
+            return group;
+        }
+
+        for (var g = 1; g < names.Count; g++)
+        {
+            if (slots[g * 2 + 1] >= 0 && names[g] == name)
+            {
+                return g;
+            }
+        }
+
+        return group;
+    }
+
+    /// <summary><paramref name="unicodeIgnoreCase"/>: under u/v with i, U+017F
+    /// and U+212A canonicalize to word characters (§22.2.2.9.3).</summary>
+    private static bool IsWordBoundary(ReadOnlySpan<char> s, int pos, bool unicodeIgnoreCase)
+    {
+        bool before = pos > 0 && IsWordChar(s[pos - 1], unicodeIgnoreCase);
+        bool after = pos < s.Length && IsWordChar(s[pos], unicodeIgnoreCase);
         return before != after;
     }
+
+    private static bool IsWordChar(char c, bool unicodeIgnoreCase) =>
+        RegexCharClass.IsWordChar(c) || (unicodeIgnoreCase && c is '\u017F' or '\u212A');
 
     private static RegexMatch MakeMatchFromSlots(string input, int matchStart, int matchEnd, int[] slots)
     {
@@ -601,7 +627,7 @@ public sealed class RegexPikeVm
                         pc++;
                         continue;
                     case RegexOp.AssertStart:
-                        if (pos == 0 || ((_flags & RegexFlags.Multiline) != 0 && pos > 0
+                        if (pos == 0 || (ins.Arg1 != 0 && pos > 0
                             && RegexCharClass.IsLineTerminator(input[pos - 1])))
                         {
                             pc++;
@@ -609,7 +635,7 @@ public sealed class RegexPikeVm
                         }
                         goto Fail;
                     case RegexOp.AssertEnd:
-                        if (pos == input.Length || ((_flags & RegexFlags.Multiline) != 0 && pos < input.Length
+                        if (pos == input.Length || (ins.Arg1 != 0 && pos < input.Length
                             && RegexCharClass.IsLineTerminator(input[pos])))
                         {
                             pc++;
@@ -617,10 +643,10 @@ public sealed class RegexPikeVm
                         }
                         goto Fail;
                     case RegexOp.AssertWordBoundary:
-                        if (IsWordBoundary(input, pos)) { pc++; continue; }
+                        if (IsWordBoundary(input, pos, ins.Arg1 != 0)) { pc++; continue; }
                         goto Fail;
                     case RegexOp.AssertNonWordBoundary:
-                        if (!IsWordBoundary(input, pos)) { pc++; continue; }
+                        if (!IsWordBoundary(input, pos, ins.Arg1 != 0)) { pc++; continue; }
                         goto Fail;
                     case RegexOp.Char:
                         {
@@ -733,6 +759,11 @@ public sealed class RegexPikeVm
                                 goto Fail;
                             }
 
+                            if ((ins.Arg2 & 1) != 0)
+                            {
+                                idx = ParticipatingGroup(prog, slots, idx);
+                            }
+
                             var s = slots[idx * 2];
                             var e = slots[idx * 2 + 1];
                             if (s < 0 || e < 0)
@@ -755,7 +786,7 @@ public sealed class RegexPikeVm
                             {
                                 var a = input[s + k];
                                 var b = input[cmpStart + k];
-                                if ((_flags & RegexFlags.IgnoreCase) != 0)
+                                if ((ins.Arg2 & 2) != 0)
                                 {
                                     if (!CaseFoldEquals(a, b)) { brMatched = false; break; }
                                 }

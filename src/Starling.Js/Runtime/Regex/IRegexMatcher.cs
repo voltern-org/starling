@@ -26,6 +26,11 @@ public interface IRegexMatcher
     /// left-to-right). The Pike VM's view, used identically by both backends.</summary>
     IReadOnlyDictionary<string, int> NamedCaptures { get; }
 
+    /// <summary>Group name of each capture index, null for index 0 and for
+    /// unnamed groups. Duplicate named groups (in separate alternatives)
+    /// share a name; <see cref="NamedCaptures"/> holds only the first.</summary>
+    IReadOnlyList<string?> GroupNames { get; }
+
     /// <summary>Run the regex against <paramref name="input"/> starting the scan
     /// at <paramref name="start"/>. Returns <c>null</c> on no match. Matches the
     /// Pike VM contract: a non-sticky run scans forward from <paramref name="start"/>.</summary>

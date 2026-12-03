@@ -386,6 +386,37 @@ public class RegExpTests
     public void Deeply_nested_optional_groups_compile_in_linear_time()
         => Run("new RegExp('(?:'.repeat(40) + 'a' + ')?'.repeat(40)).test('a');").AsBool.Should().BeTrue();
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexpbuiltinexec", "22.2.7.2 RegExpBuiltinExec")]
+    [SpecFact]
+    public void Duplicate_named_groups_read_the_participating_group()
+    {
+        Run("var m = /(?<a>x)|(?<a>y)/d.exec('y'); m.groups.a + ':' + m.indices.groups.a;").AsString.Should().Be("y:0,1");
+        Run("Object.keys(/(?:(?<x>a)|(?<y>a)(?<x>b))/.exec('ab').groups).join();").AsString.Should().Be("x,y");
+        Run("'xy'.replace(/(?<a>x)|(?<a>y)/g, '[$<a>]');").AsString.Should().Be("[x][y]");
+        Run("/(?:(?<a>x)|(?<a>y))\\k<a>/.exec('yy')[0];").AsString.Should().Be("yy");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-compileatom", "22.2.2.7 CompileAtom")]
+    [SpecFact]
+    public void Modifier_groups_change_flags_for_their_body_only()
+    {
+        Run("[/(?i:a)b/.test('Ab'), /(?i:a)b/.test('AB'), /(?-i:a)b/i.test('aB'), /(?-i:a)b/i.test('Ab')].join();")
+            .AsString.Should().Be("true,false,true,false");
+        Run("[/(?m:^b)/.test('a\\nb'), /(?s:a.b)/.test('a\\nb'), /a(?-s:.)b/s.test('a\\nb')].join();")
+            .AsString.Should().Be("true,true,false");
+        Run("var r = /(?i:a)/; r.ignoreCase + ':' + r.flags;").AsString.Should().Be("false:");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-wordcharacters", "22.2.2.9.3 WordCharacters")]
+    [SpecFact]
+    public void Unicode_ignore_case_word_characters_and_complements()
+    {
+        Run("[/\\w/ui.test('\\u017f'), /\\W/ui.test('\\u017f'), /\\W/ui.test('S'), /\\b/ui.test('\\u212a'), /\\b/i.test('\\u212a')].join();")
+            .AsString.Should().Be("true,false,false,true,false");
+        Run("[/\\P{Lu}/ui.test('A'), /\\P{Lowercase}/vi.test('a'), /\\P{Lowercase}/vi.test('A')].join();")
+            .AsString.Should().Be("true,false,false");
+    }
+
     [TestMethod]
     public void Backtracking_past_the_choice_limit_throws_range_error()
     {

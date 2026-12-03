@@ -27,6 +27,10 @@ public sealed class RegexProgram
     /// group, such as System.Text.RegularExpressions, disagree on these.</summary>
     public required bool ResetsLoopCaptures { get; init; }
 
+    /// <summary>Group name of each capture index; null for index 0 and for
+    /// unnamed groups. Duplicate named groups share a name.</summary>
+    public required IReadOnlyList<string?> GroupNames { get; init; }
+
     /// <summary>Counted loops, indexed by the Repeat* instructions.</summary>
     public IReadOnlyList<RegexRepeat> Repeats { get; }
 

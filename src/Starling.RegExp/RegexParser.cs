@@ -28,7 +28,8 @@ namespace Starling.RegExp;
 public sealed class RegexParser
 {
     private readonly string _src;
-    private readonly RegexFlags _flags;
+    // Modifier groups change IgnoreCase, Multiline and DotAll for their body.
+    private RegexFlags _flags;
     private readonly bool _unicode;
     private int _i;
     private int _captureCount;
@@ -41,7 +42,15 @@ public sealed class RegexParser
     // alternative branch by ParseAlternation.
     private readonly HashSet<string> _activeNames = new();
     public int CaptureCount => _captureCount;
+
+    /// <summary>True when the pattern has a modifier group, even one that
+    /// compiles to no instructions.</summary>
+    public bool HasModifiers { get; private set; }
     public Dictionary<string, int> NamedCaptures { get; } = new();
+
+    /// <summary>Group name of each capture index (index 0 and unnamed groups
+    /// are null). Duplicate names in separate alternatives share a name.</summary>
+    public List<string?> GroupNames { get; } = [null];
 
     public RegexParser(string src, RegexFlags flags)
     {
@@ -124,11 +133,13 @@ public sealed class RegexParser
         // do NOT conflict with the same name in a sibling branch (ES2025), so we
         // snapshot/restore _activeNames around each alternative.
         var outer = new HashSet<string>(_activeNames);
+        var bound = new HashSet<string>(outer);
         var alts = new List<RegexNode>();
 
         _activeNames.Clear();
         _activeNames.UnionWith(outer);
         alts.Add(ParseSequence());
+        bound.UnionWith(_activeNames);
 
         while (_i < _src.Length && _src[_i] == '|')
         {
@@ -136,12 +147,13 @@ public sealed class RegexParser
             _activeNames.Clear();
             _activeNames.UnionWith(outer);
             alts.Add(ParseSequence());
+            bound.UnionWith(_activeNames);
         }
 
-        // After the disjunction, restore the enclosing scope: the names bound in
-        // any branch remain reachable for sequential siblings of this whole
-        // disjunction, so propagate their union outward.
-        _activeNames.UnionWith(outer);
+        // A name bound in any branch can participate alongside the sequential
+        // siblings of the whole disjunction.
+        _activeNames.Clear();
+        _activeNames.UnionWith(bound);
         return alts.Count == 1 ? alts[0] : new AlternationNode(alts);
     }
 
@@ -412,9 +424,12 @@ public sealed class RegexParser
                             // Keep first index for a name; duplicates across
                             // alternatives share the name but get distinct slots.
                             NamedCaptures.TryAdd(name, capture.Value);
+                            GroupNames.Add(name);
                         }
                         break;
                     }
+                case 'i' or 'm' or 's' or '-':
+                    return ParseModifierGroup();
                 default:
                     throw new RegexSyntaxException($"Invalid group qualifier (?{ch} at index {_i})");
             }
@@ -422,6 +437,7 @@ public sealed class RegexParser
         else
         {
             capture = ++_currentCapture;
+            GroupNames.Add(null);
         }
         var inner = ParseAlternation();
         if (_i >= _src.Length || _src[_i] != ')')
@@ -436,6 +452,72 @@ public sealed class RegexParser
         }
 
         return new GroupNode(capture, name, inner);
+    }
+
+    /// <summary>RegExp modifiers: <c>(?</c> flags [<c>-</c> flags] <c>:</c>
+    /// Disjunction <c>)</c>, with <c>_i</c> just past <c>(?</c>. Early errors:
+    /// a flag other than i, m, s; a flag twice; both lists empty.</summary>
+    private ModifierNode ParseModifierGroup()
+    {
+        HasModifiers = true;
+        var add = ParseModifierFlags(RegexFlags.None);
+        var remove = RegexFlags.None;
+        if (_i < _src.Length && _src[_i] == '-')
+        {
+            _i++;
+            remove = ParseModifierFlags(add);
+            if (add == RegexFlags.None && remove == RegexFlags.None)
+            {
+                throw new RegexSyntaxException("Invalid regular expression modifiers: (?-:");
+            }
+        }
+
+        if (_i >= _src.Length || _src[_i] != ':')
+        {
+            throw new RegexSyntaxException($"Invalid group qualifier at index {_i}");
+        }
+
+        _i++;
+        var outer = _flags;
+        _flags = (_flags | add) & ~remove;
+        var inner = ParseAlternation();
+        _flags = outer;
+        if (_i >= _src.Length || _src[_i] != ')')
+        {
+            throw new RegexSyntaxException("Unterminated group");
+        }
+
+        _i++;
+        return new ModifierNode(add, remove, inner);
+    }
+
+    private RegexFlags ParseModifierFlags(RegexFlags seen)
+    {
+        var flags = RegexFlags.None;
+        while (_i < _src.Length)
+        {
+            var flag = _src[_i] switch
+            {
+                'i' => RegexFlags.IgnoreCase,
+                'm' => RegexFlags.Multiline,
+                's' => RegexFlags.DotAll,
+                _ => RegexFlags.None,
+            };
+            if (flag == RegexFlags.None)
+            {
+                break;
+            }
+
+            if (((flags | seen) & flag) != 0)
+            {
+                throw new RegexSyntaxException($"Repeated regular expression modifier '{_src[_i]}'");
+            }
+
+            flags |= flag;
+            _i++;
+        }
+
+        return flags;
     }
 
     /// <summary>Parses a GroupName body: a RegExpIdentifierName followed by
@@ -1478,8 +1560,37 @@ public sealed class RegexParser
             throw new RegexSyntaxException($"Unsupported Unicode property: {raw}");
         }
 
-        var caseInsensitive = (_flags & RegexFlags.IgnoreCase) != 0;
-        return new RegexCharClass(baseRanges, negated, caseInsensitive);
+        return EscapeClass(baseRanges, negated, (_flags & RegexFlags.IgnoreCase) != 0);
+    }
+
+    /// <summary>§22.2.2.9.3 WordCharacters: under u/v with i, U+017F and
+    /// U+212A canonicalize into [A-Za-z0-9_] and are word characters.</summary>
+    private RegexCharClass WordClass(bool negated)
+    {
+        if (!_unicode || (_flags & RegexFlags.IgnoreCase) == 0)
+        {
+            return new RegexCharClass(RegexCharClass.Word(), negated, caseInsensitive: false);
+        }
+
+        var ranges = new List<(int, int)>(RegexCharClass.Word()) { (0x017F, 0x017F), (0x212A, 0x212A) };
+        return EscapeClass(ranges, negated, caseInsensitive: true);
+    }
+
+    /// <summary>Under u with i, a complemented escape such as <c>\W</c> or
+    /// <c>\P{…}</c> is the set of all other characters, and a character
+    /// matches when one of its case variants is in that set.</summary>
+    private RegexCharClass EscapeClass(List<(int, int)> ranges, bool negated, bool caseInsensitive)
+    {
+        // Under v, §22.2.2.9 folds the base set before it complements it,
+        // which is what the negated case-insensitive class computes.
+        if (!negated || !caseInsensitive || (_flags & RegexFlags.UnicodeSets) != 0)
+        {
+            return new RegexCharClass(ranges, negated, caseInsensitive);
+        }
+
+        var complement = new List<(int, int)>();
+        new RegexCharClass(ranges, negated: true, caseInsensitive: false).CopyRangesInto(complement);
+        return new RegexCharClass(complement, negated: false, caseInsensitive: true);
     }
 
     private RegexNode ParseEscape()
@@ -1497,8 +1608,8 @@ public sealed class RegexParser
             case 'B': _i++; return new AnchorNode(AnchorKind.NonWordBoundary);
             case 'd': _i++; return new CharClassNode(new RegexCharClass(RegexCharClass.Digits(), false, false));
             case 'D': _i++; return new CharClassNode(new RegexCharClass(RegexCharClass.Digits(), true, false));
-            case 'w': _i++; return new CharClassNode(new RegexCharClass(RegexCharClass.Word(), false, false));
-            case 'W': _i++; return new CharClassNode(new RegexCharClass(RegexCharClass.Word(), true, false));
+            case 'w': _i++; return new CharClassNode(WordClass(negated: false));
+            case 'W': _i++; return new CharClassNode(WordClass(negated: true));
             case 's': _i++; return new CharClassNode(new RegexCharClass(RegexCharClass.Whitespace(), false, false));
             case 'S': _i++; return new CharClassNode(new RegexCharClass(RegexCharClass.Whitespace(), true, false));
             case 'p':

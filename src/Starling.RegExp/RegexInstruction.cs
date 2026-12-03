@@ -15,11 +15,11 @@ public enum RegexOp
     Match,       // accept
     SaveStart,   // record capture[Arg1].start = sp
     SaveEnd,     // record capture[Arg1].end = sp
-    AssertStart, // ^
-    AssertEnd,   // $
-    AssertWordBoundary,
-    AssertNonWordBoundary,
-    Backref,     // attempt to match the prior captured text of group Arg1
+    AssertStart, // ^; Arg1 = 1 also matches after a line terminator (multiline)
+    AssertEnd,   // $; Arg1 = 1 also matches before a line terminator (multiline)
+    AssertWordBoundary,    // \b; Arg1 = 1 counts U+017F and U+212A as word characters (u/v with i)
+    AssertNonWordBoundary, // \B; Arg1 as for AssertWordBoundary
+    Backref,     // match the captured text of group Arg1; Arg2 bit 1: use the participating group of the same name, bit 2: ignore case
     Lookaround,  // begin lookaround; Arg1=sub-program index in Subs; Arg2=negative?(1:0)|behind?(2:0)
     ResetCaptures, // clear capture slots for groups Arg1..Arg2 (RepeatMatcher per-iteration reset)
     MarkPos,     // record current input position in loop slot Arg1
