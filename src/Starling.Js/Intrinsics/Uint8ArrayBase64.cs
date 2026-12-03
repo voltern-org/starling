@@ -361,10 +361,8 @@ internal static class Uint8ArrayBase64
                     return new DecodeResult(read, bytes, BadInput);
                 }
 
-                var before = bytes.Count;
                 if (!DecodeChunk(chunk, chunkLength, lastChunk == LastChunkHandling.Strict, bytes))
                 {
-                    bytes.RemoveRange(before, bytes.Count - before);
                     return new DecodeResult(read, bytes, BadInput);
                 }
 

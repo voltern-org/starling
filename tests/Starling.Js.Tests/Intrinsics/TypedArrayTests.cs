@@ -203,8 +203,8 @@ public class TypedArrayTests
         Eval("Uint8Array.fromBase64(' SG\\nk= ').join();").AsString.Should().Be("72,105");
         Eval("Uint8Array.fromBase64('-_8', { alphabet: 'base64url' }).join();").AsString.Should().Be("251,255");
         Eval("Uint8Array.fromHex('00fF10').toHex();").AsString.Should().Be("00ff10");
-        Action badPadding = () => Eval("Uint8Array.fromBase64('SGk', { lastChunkHandling: 'strict' });");
-        badPadding.Should().Throw<JsThrow>();
+        Eval("try { Uint8Array.fromBase64('SGk', { lastChunkHandling: 'strict' }); 'none'; } catch (e) { e.constructor.name; }")
+            .AsString.Should().Be("SyntaxError");
     }
 
     [TestMethod]
