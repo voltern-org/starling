@@ -60,6 +60,30 @@ internal static class TemporalDifference
             TemporalMath.GetUtcEpochNanoseconds(two), one, null, calendar, largestUnit, increment, smallestUnit, mode);
     }
 
+    /// <summary>Spec DifferencePlainDateTimeWithTotal.</summary>
+    public static double DifferencePlainDateTimeWithTotal(JsRealm realm, IsoDateTime one, IsoDateTime two, string calendar,
+        TemporalUnit unit)
+    {
+        if (TemporalMath.CompareIsoDateTime(one, two) == 0)
+        {
+            return 0;
+        }
+
+        if (!TemporalMath.IsoDateTimeWithinLimits(one) || !TemporalMath.IsoDateTimeWithinLimits(two))
+        {
+            throw TemporalBuiltins.RangeError(realm, "date-time is outside the supported range");
+        }
+
+        var diff = DifferenceIsoDateTime(one, two, calendar, unit);
+        if (unit == TemporalUnit.Nanosecond)
+        {
+            return TemporalMath.ToDouble(diff.TimeNs);
+        }
+
+        return TotalRelativeDuration(realm, diff, TemporalMath.GetUtcEpochNanoseconds(one),
+            TemporalMath.GetUtcEpochNanoseconds(two), one, null, calendar, unit);
+    }
+
     /// <summary>Spec RoundRelativeDuration: rounds <paramref name="duration"/>,
     /// which runs from <paramref name="isoDateTime"/> to
     /// <paramref name="destEpochNs"/>, then bubbles carries up to

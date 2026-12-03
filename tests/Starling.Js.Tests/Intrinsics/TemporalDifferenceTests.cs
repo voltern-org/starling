@@ -58,6 +58,8 @@ public class TemporalDifferenceTests
     [DataRow(2023, 1, 2, "Hour", 24)]
     public void Total_is_the_fraction_of_the_unit_window(int year, int month, int day, string unit, double expected)
     {
+        // From 2023-01-01: 14 of the 28 days after one month is 1.5 months; 45 of 365 days is 45/365 years; 15 of the
+        // 30 days before -1 month (Dec 1 back to Nov 1) is -1.5 months; 14 days is 2 weeks; 1 day is 24 hours.
         var realm = new JsRuntime().Realm;
         var origin = new IsoDateTime(new IsoDate(2023, 1, 1), IsoTime.Midnight);
         var dest = new IsoDateTime(new IsoDate(year, month, day), IsoTime.Midnight);
@@ -66,5 +68,59 @@ public class TemporalDifferenceTests
         TemporalDifference.TotalRelativeDuration(realm, duration, TemporalMath.GetUtcEpochNanoseconds(origin),
             TemporalMath.GetUtcEpochNanoseconds(dest), origin, null, "iso8601", Enum.Parse<TemporalUnit>(unit))
             .Should().Be(expected);
+    }
+
+    private static IsoDateTime At(int year, int month, int day, int hour) =>
+        new(new IsoDate(year, month, day), new IsoTime { Hour = hour, Minute = 0, Second = 0, Millisecond = 0, Microsecond = 0, Nanosecond = 0 });
+
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-nudgetodayortime", "7.5.36 NudgeToDayOrTime")]
+    [SpecFact]
+    public void Day_or_time_rounding_uses_the_increment_and_keeps_days()
+    {
+        // 1 day 19 hours is 43 hours; halfExpand to a multiple of 6 hours gives 42 hours, which is 1 day 18 hours.
+        var result = TemporalDifference.DifferencePlainDateTimeWithRounding(new JsRuntime().Realm, At(2023, 1, 1, 0),
+            At(2023, 1, 2, 19), "iso8601", TemporalUnit.Day, 6, TemporalUnit.Hour, RoundingMode.HalfExpand);
+        result.Date.Should().Be(new DateDuration(0, 0, 0, 1));
+        result.TimeNs.Should().Be(TemporalMath.NsPerDay * 18 / 24);
+    }
+
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-bubblerelativeduration", "7.5.37 BubbleRelativeDuration")]
+    [SpecFact]
+    public void Expanded_months_bubble_up_to_a_year()
+    {
+        // 2023-01-01 to 2023-12-20 is 11 months 19 days; 19 of December's 31 days rounds up to 12 months, which is
+        // exactly one year from the origin.
+        var result = TemporalDifference.DifferencePlainDateTimeWithRounding(new JsRuntime().Realm, At(2023, 1, 1, 0),
+            At(2023, 12, 20, 0), "iso8601", TemporalUnit.Year, 1, TemporalUnit.Month, RoundingMode.HalfExpand);
+        result.Date.Should().Be(new DateDuration(1, 0, 0, 0));
+    }
+
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-nudgetocalendarunit", "7.5.34 NudgeToCalendarUnit")]
+    [SpecFact]
+    public void Destination_past_the_window_shifts_it_by_one_increment()
+    {
+        // An unbalanced 40 days from 2023-01-01 ends on Feb 10, after the first month window [Jan 1, Feb 1]. The
+        // shifted window is [Feb 1, Mar 1], and trunc gives 1 month.
+        var origin = At(2023, 1, 1, 0);
+        var dest = At(2023, 2, 10, 0);
+        var result = TemporalDifference.RoundRelativeDuration(new JsRuntime().Realm,
+            new InternalDuration(new DateDuration(0, 0, 0, 40), 0), TemporalMath.GetUtcEpochNanoseconds(origin),
+            TemporalMath.GetUtcEpochNanoseconds(dest), origin, null, "iso8601", TemporalUnit.Month, 1, TemporalUnit.Month,
+            RoundingMode.Trunc);
+        result.Date.Should().Be(new DateDuration(0, 1, 0, 0));
+    }
+
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-differenceplaindatetimewithtotal", "5.5.14 DifferencePlainDateTimeWithTotal")]
+    [SpecFact]
+    public void Total_between_date_times()
+    {
+        var realm = new JsRuntime().Realm;
+        // 1 month and 14 days 12 hours, of the 28-day February window: 1 + 14.5 / 28.
+        TemporalDifference.DifferencePlainDateTimeWithTotal(realm, At(2023, 1, 1, 0), At(2023, 2, 15, 12), "iso8601",
+            TemporalUnit.Month).Should().Be(1 + (14.5 / 28));
+        TemporalDifference.DifferencePlainDateTimeWithTotal(realm, At(2023, 1, 2, 0), At(2023, 1, 1, 0), "iso8601",
+            TemporalUnit.Nanosecond).Should().Be(-86_400_000_000_000d);
+        TemporalDifference.DifferencePlainDateTimeWithTotal(realm, At(2023, 1, 1, 0), At(2023, 1, 1, 0), "iso8601",
+            TemporalUnit.Year).Should().Be(0);
     }
 }
