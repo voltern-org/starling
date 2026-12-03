@@ -4564,7 +4564,8 @@ public sealed partial class JsVm
 
                     var classCtor = BuildClassRuntime(template, baseClassValue,
                         ctorUps, methodUpvalues, fieldUpvalues, staticBlockUpvalues,
-                        methodComputedKeys, fieldComputedKeys, outerPrivateMap, selfNameCell);
+                        methodComputedKeys, fieldComputedKeys, frame.EvalScope, frame.FrameVarStore,
+                        outerPrivateMap, selfNameCell);
                     Push(frame, ref stack, ref sp, ref maxSp, classCtor);
                     break;
                 }
@@ -6267,10 +6268,26 @@ public sealed partial class JsVm
         JsValue[][] staticBlockUpvalues,
         JsValue[] methodComputedKeys,
         JsValue[] fieldComputedKeys,
+        EvalScope? evalScope,
+        EvalVarStore? evalVarStore,
         Dictionary<string, string>? inheritedPrivate,
         Cell? selfNameCell = null)
     {
         var realm = _runtime.Realm;
+
+        // Class functions resolve free names through a direct eval's caller
+        // scope and eval-declared vars, as LoadFunction and MakeClosure do.
+        JsFunction Instance(JsFunction fnTemplate, IReadOnlyList<JsValue> upvalues)
+        {
+            var fn = JsFunction.CreateInstance(realm, fnTemplate, upvalues);
+            fn.CapturedEvalScope = evalScope;
+            if (evalVarStore is not null)
+            {
+                fn.CapturedEvalVarStore = evalVarStore;
+            }
+
+            return fn;
+        }
         JsObject? parentCtor = null;
         JsObject? parentProto;
         if (template.HasExtends)
@@ -6315,7 +6332,7 @@ public sealed partial class JsVm
         var protoObj = new JsObject(parentProto);
 
         // Build the constructor function instance.
-        var ctorInstance = JsFunction.CreateInstance(realm, template.ConstructorTemplate, ctorUpvalues);
+        var ctorInstance = Instance(template.ConstructorTemplate, ctorUpvalues);
 
         // §6.2.12 — each class evaluation creates fresh private names.
         // Brand checks and element storage share the per-evaluation key,
@@ -6383,7 +6400,7 @@ public sealed partial class JsVm
         for (var i = 0; i < template.Methods.Count; i++)
         {
             var m = template.Methods[i];
-            var fnInstance = JsFunction.CreateInstance(realm, m.Template, methodUpvalues[i]);
+            var fnInstance = Instance(m.Template, methodUpvalues[i]);
             fnInstance.PrivateNameMap = evalPrivateMap;
             fnInstance.HomeObject = m.IsStatic ? ctorInstance : protoObj;
             var owner = m.IsStatic ? (JsObject)ctorInstance : protoObj;
@@ -6516,7 +6533,7 @@ public sealed partial class JsVm
                 // value; RunFieldInits defines the property under ick. An absent
                 // initializer ⇒ a thunk returning undefined.
                 var thunk = f.InitializerTemplate is not null
-                    ? JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i])
+                    ? Instance(f.InitializerTemplate, fieldUpvalues[i])
                     : MakeUndefinedReturningThunk(realm);
                 thunk.PrivateNameMap = evalPrivateMap;
                 // wp:M3-71 — an instance field initializer has [[HomeObject]] =
@@ -6542,7 +6559,7 @@ public sealed partial class JsVm
                 }
                 else
                 {
-                    var initFn = JsFunction.CreateInstance(realm, thunkInit, fieldUpvalues[i]);
+                    var initFn = Instance(thunkInit, fieldUpvalues[i]);
                     initFn.PrivateNameMap = evalPrivateMap;
                     // wp:M3-71 — [[HomeObject]] = class prototype so `super.x`
                     // (incl. inside a direct eval in the initializer) resolves.
@@ -6584,7 +6601,7 @@ public sealed partial class JsVm
                 && template.StaticBlocks[nextBlock].PrecedingStaticFields <= staticFieldCount; nextBlock++)
             {
                 var sb = template.StaticBlocks[nextBlock];
-                var sbFn = JsFunction.CreateInstance(realm, sb.Template, staticBlockUpvalues[nextBlock]);
+                var sbFn = Instance(sb.Template, staticBlockUpvalues[nextBlock]);
                 sbFn.PrivateNameMap = evalPrivateMap;
                 sbFn.HomeObject = ctorInstance;
                 AbstractOperations.Call(this, JsValue.Object(sbFn), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
@@ -6610,7 +6627,7 @@ public sealed partial class JsVm
                 var value = JsValue.Undefined;
                 if (f.InitializerTemplate is not null)
                 {
-                    var initFnC = JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i]);
+                    var initFnC = Instance(f.InitializerTemplate, fieldUpvalues[i]);
                     initFnC.PrivateNameMap = evalPrivateMap;
                     initFnC.HomeObject = ctorInstance;
                     value = AbstractOperations.Call(this, JsValue.Object(initFnC), JsValue.Object(ctorInstance), ThunkArguments(i));
@@ -6643,7 +6660,7 @@ public sealed partial class JsVm
                 }
                 return;
             }
-            var initFn = JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i]);
+            var initFn = Instance(f.InitializerTemplate, fieldUpvalues[i]);
             initFn.PrivateNameMap = evalPrivateMap;
             initFn.HomeObject = ctorInstance;
             AbstractOperations.Call(this, JsValue.Object(initFn), JsValue.Object(ctorInstance), ThunkArguments(i));

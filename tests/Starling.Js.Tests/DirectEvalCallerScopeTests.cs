@@ -499,4 +499,27 @@ public class DirectEvalCallerScopeTests
               })();
             })();
             """, "ReferenceError");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Class_created_by_eval_code_sees_the_caller_and_eval_bindings()
+        => Eval("""
+            (function () {
+              var v = "v";
+              return eval(`
+                var w = "w";
+                class B {}
+                class D extends B {
+                  constructor() { super(); this.c = v + w; }
+                  m() { return v + w; }
+                  static s() { return v + w; }
+                  f = v + w;
+                  static g = v + w;
+                  static { D.b = v + w; }
+                }
+                var d = new D();
+                [d.c, d.m(), D.s(), d.f, D.g, D.b].join();
+              `);
+            })();
+            """).AsString.Should().Be("vw,vw,vw,vw,vw,vw");
 }
