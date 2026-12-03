@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 [TestClass]
@@ -134,6 +135,15 @@ public class JsFunctionTests
     }
 
     // ----- Helpers --------------------------------------------------------
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-meta-properties", "13.3.12 Meta Properties")]
+    public void New_target_in_a_parameter_default_is_the_function_new_target()
+        => Eval("""
+            function f(a = new.target) { return { a }; }
+            var o = { m(a = () => new.target) { return a(); } };
+            [new f().a === f, f().a === undefined, o.m() === undefined].join()
+            """).AsString.Should().Be("true,true,true");
 
     private static JsValue Eval(string src)
     {

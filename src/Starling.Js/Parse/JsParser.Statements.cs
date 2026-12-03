@@ -1163,6 +1163,10 @@ public ref partial struct JsParser
         // enclosing class static block's `arguments`/`await` rules end here.
         var savedInStatic = _inStaticBlock;
         _inStaticBlock = false;
+        // §15.2.1 — only arrows forbid new.target outside a function, and they
+        // do not use this list, so parameter defaults see the function's own.
+        var savedNewTarget = _newTargetDepth;
+        _newTargetDepth++;
         try
         {
             while (!Check(JsTokenKind.RParen))
@@ -1186,6 +1190,7 @@ public ref partial struct JsParser
         {
             _inFormalParameters = savedInParams;
             _inStaticBlock = savedInStatic;
+            _newTargetDepth = savedNewTarget;
         }
         return parameters;
     }

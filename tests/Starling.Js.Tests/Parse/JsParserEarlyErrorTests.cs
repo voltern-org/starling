@@ -492,6 +492,9 @@ public class JsParserEarlyErrorTests
         Bad("() => { new.target; };");
         Bad("() => new.target;");
         Ok("function f() { () => new.target; }");
+        Ok("function f(a = new.target) {}");
+        Ok("({ m(a = () => new.target) {} });");
+        Bad("(a = new.target) => a;");
     }
 
     [SpecFact]
