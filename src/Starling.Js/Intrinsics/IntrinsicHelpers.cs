@@ -128,8 +128,8 @@ internal static class IntrinsicHelpers
     /// (plain call) the default is returned. This is what lets
     /// `class X extends Builtin {}` produce instances whose [[Prototype]] is
     /// <c>X.prototype</c> while still carrying the builtin's internal slots.</summary>
-    public static JsObject NewTargetPrototype(JsVm? vm, JsValue thisV, JsObject defaultProto)
-        => NewTargetPrototype(vm, thisV, defaultProto, intrinsicSelector: null);
+    public static JsObject NewTargetPrototype(JsRealm realm, JsValue thisV, JsObject defaultProto)
+        => NewTargetPrototype(realm, thisV, defaultProto, intrinsicSelector: null);
 
     /// <summary>§10.1.13 GetPrototypeFromConstructor: when new.target's
     /// `prototype` is not an object, the intrinsic default comes from
@@ -137,9 +137,10 @@ internal static class IntrinsicHelpers
     /// <paramref name="intrinsicSelector"/>; <paramref name="defaultProto"/>
     /// covers the callers that haven't opted in and function objects whose
     /// realm is unknown.</summary>
-    public static JsObject NewTargetPrototype(JsVm? vm, JsValue thisV, JsObject defaultProto,
+    public static JsObject NewTargetPrototype(JsRealm realm, JsValue thisV, JsObject defaultProto,
         Func<JsRealm, JsObject>? intrinsicSelector)
     {
+        var vm = realm.ActiveVm;
         if (AbstractOperations.IsNativeConstruct(thisV))
         {
             var proto = AbstractOperations.Get(vm, thisV.AsObject, "prototype");
@@ -150,7 +151,7 @@ internal static class IntrinsicHelpers
 
             // GetFunctionRealm runs even without a selector: a revoked proxy
             // new.target must throw.
-            if (FunctionRealm(thisV.AsObject) is { } fnRealm && intrinsicSelector is not null)
+            if (FunctionRealm(thisV.AsObject, realm) is { } fnRealm && intrinsicSelector is not null)
             {
                 return intrinsicSelector(fnRealm);
             }
@@ -158,7 +159,9 @@ internal static class IntrinsicHelpers
         return defaultProto;
     }
 
-    internal static JsRealm? FunctionRealm(JsObject fn)
+    /// <summary>§7.3.24 GetFunctionRealm. A revoked proxy throws a TypeError of
+    /// <paramref name="currentRealm"/>, the realm of the running built-in.</summary>
+    internal static JsRealm? FunctionRealm(JsObject fn, JsRealm currentRealm)
     {
         while (true)
         {
@@ -172,7 +175,7 @@ internal static class IntrinsicHelpers
                     fn = bf.Target;
                     continue;
                 case JsProxy proxy:
-                    fn = proxy.LiveTarget("GetFunctionRealm");
+                    fn = proxy.LiveTarget("GetFunctionRealm", currentRealm);
                     continue;
                 default:
                     return null;

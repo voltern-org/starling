@@ -31,7 +31,7 @@ public static class SetCtor
                     throw new JsThrow(realm.NewTypeError("Constructor Set requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.SetPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.SetPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);

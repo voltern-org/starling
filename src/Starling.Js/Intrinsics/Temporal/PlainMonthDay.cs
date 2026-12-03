@@ -34,7 +34,7 @@ internal static class TemporalPlainMonthDay
 
             var date = new IsoDate((int)y, (int)m, (int)d);
             CheckLimits(realm, date);
-            return JsValue.Object(Create(realm, date, calendar, IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto,
+            return JsValue.Object(Create(realm, date, calendar, IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto,
                 r => TemporalIntrinsics.For(r).PlainMonthDayPrototype)));
         }, out proto);
         intrinsics.PlainMonthDayPrototype = proto;

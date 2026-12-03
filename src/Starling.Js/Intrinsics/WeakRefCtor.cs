@@ -18,7 +18,7 @@ public static class WeakRefCtor
                     throw new JsThrow(realm.NewTypeError("Constructor WeakRef requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.WeakRefPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.WeakRefPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);

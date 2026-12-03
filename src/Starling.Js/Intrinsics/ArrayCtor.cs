@@ -35,7 +35,7 @@ public static class ArrayCtor
             (newTarget, args) =>
             {
                 var arr = ConstructArray(realm, args);
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, static r => r.ArrayPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, static r => r.ArrayPrototype);
                 if (!ReferenceEquals(instProto, proto))
                 {
                     arr.SetPrototypeOf(instProto);
@@ -910,7 +910,7 @@ public static class ArrayCtor
         // "no constructor": the result is a plain current-realm array and the
         // foreign @@species is never read.
         if (ctorV.IsObject && AbstractOperations.IsConstructor(ctorV)
-            && IntrinsicHelpers.FunctionRealm(ctorV.AsObject) is { } fnRealm
+            && IntrinsicHelpers.FunctionRealm(ctorV.AsObject, realm) is { } fnRealm
             && !ReferenceEquals(fnRealm, realm)
             && ReferenceEquals(ctorV.AsObject, fnRealm.ArrayConstructor))
         {

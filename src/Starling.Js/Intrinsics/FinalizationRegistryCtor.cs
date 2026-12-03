@@ -18,7 +18,7 @@ public static class FinalizationRegistryCtor
                     throw new JsThrow(realm.NewTypeError("Constructor FinalizationRegistry requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.FinalizationRegistryPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.FinalizationRegistryPrototype);
                 return JsValue.Object(Construct(realm, runtime, instProto, args));
             },
             isConstructor: true);

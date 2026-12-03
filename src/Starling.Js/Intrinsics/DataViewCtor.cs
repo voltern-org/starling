@@ -62,7 +62,7 @@ public static class DataViewCtor
 
             // §25.3.2.1 steps 10-14: getting the prototype off new.target can run
             // user code that detaches or shrinks the buffer, so re-validate.
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.DataViewPrototype);
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.DataViewPrototype);
             if (buffer.IsDetached)
             {
                 throw new JsThrow(realm.NewTypeError("DataView viewed buffer is detached"));

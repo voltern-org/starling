@@ -67,7 +67,7 @@ internal static class TemporalPlainDateTime
                 throw TemporalBuiltins.RangeError(realm, "date-time is outside the supported range");
             }
 
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.PlainDateTimePrototype,
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, intrinsics.PlainDateTimePrototype,
                 r => TemporalIntrinsics.For(r).PlainDateTimePrototype);
             return JsValue.Object(Create(realm, dateTime, calendar, instProto));
         }, out var proto);

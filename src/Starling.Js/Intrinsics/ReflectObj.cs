@@ -167,7 +167,6 @@ public static class ReflectObj
 
             var target = args[0];
             var argList = args.Length > 1 ? args[1] : JsValue.Undefined;
-            var argsArr = FunctionCtor.CreateListFromArrayLike(realm, argList);
             JsObject? newTarget = null;
             if (args.Length > 2)
             {
@@ -178,6 +177,9 @@ public static class ReflectObj
 
                 newTarget = args[2].AsObject;
             }
+
+            // §28.1.2 validates newTarget before the list is read.
+            var argsArr = FunctionCtor.CreateListFromArrayLike(realm, argList);
             return AbstractOperations.Construct(realm.ActiveVm, target, argsArr, newTarget);
         });
 

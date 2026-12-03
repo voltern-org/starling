@@ -27,7 +27,7 @@ public static class NumberCtor
             if (IntrinsicHelpers.IsConstructInvocation(newTarget))
             {
                 var box = realm.BoxNumber(JsValue.Number(n));
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.NumberPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.NumberPrototype);
                 if (!ReferenceEquals(instProto, proto))
                 {
                     box.SetPrototypeOf(instProto);

@@ -47,7 +47,7 @@ public static class PromiseCtor
             // §27.2.3.1 step 3: OrdinaryCreateFromConstructor — prototype from
             // new.target so `class P extends Promise {}` produces a P-prototyped
             // promise carrying the [[PromiseState]] slots.
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto,
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto,
                 static r => r.PromisePrototype);
             var promise = new JsPromise(instProto);
             var (resolve, reject) = CreateResolvingFunctions(realm, promise);

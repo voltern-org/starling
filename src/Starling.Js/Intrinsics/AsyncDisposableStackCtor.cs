@@ -19,7 +19,7 @@ internal static class AsyncDisposableStackCtor
                 throw new JsThrow(realm.NewTypeError("Constructor AsyncDisposableStack requires 'new'"));
             }
 
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto,
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto,
                 static r => r.AsyncDisposableStackPrototype!);
             return JsValue.Object(new JsDisposableStack(instProto, DisposeHint.Async));
         }, isConstructor: true);

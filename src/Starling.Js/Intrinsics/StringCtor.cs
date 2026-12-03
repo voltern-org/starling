@@ -51,7 +51,7 @@ public static class StringCtor
             {
                 // §22.1.1.1 step 5: StringCreate with OrdinaryCreateFromConstructor —
                 // prototype comes from new.target so `class S extends String {}` works.
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, stringProto, static r => r.StringPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, stringProto, static r => r.StringPrototype);
                 return JsValue.Object(CreateStringObject(realm, text, instProto));
             }
             return JsValue.String(text);

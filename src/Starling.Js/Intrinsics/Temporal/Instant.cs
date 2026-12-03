@@ -20,7 +20,7 @@ internal static class TemporalInstant
         {
             var epochNs = ToBigInt(realm, TemporalBuiltins.Arg(args, 0));
             RequireValidEpochNs(realm, epochNs);
-            var proto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.InstantPrototype,
+            var proto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, intrinsics.InstantPrototype,
                 static r => TemporalIntrinsics.For(r).InstantPrototype);
             return JsValue.Object(new InstantObject(proto, epochNs));
         }, out var proto);

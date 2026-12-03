@@ -148,4 +148,27 @@ public class CrossRealmExecutionTests
         AbstractOperations.SameValue(fromHost, Registered(sibling)).Should().BeTrue();
         AbstractOperations.SameValue(fromHost, Registered(unrelated)).Should().BeFalse();
     }
+
+    /// <summary>GetFunctionRealm on a new.target proxy revoked while its
+    /// <c>prototype</c> is read throws a TypeError of the running built-in's
+    /// realm: a host script constructing the foreign <c>Object</c> gets the
+    /// foreign TypeError.</summary>
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getfunctionrealm", "7.3.24 GetFunctionRealm")]
+    [SpecFact]
+    public void Revoked_new_target_proxy_throws_the_constructor_realm_typeerror()
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("ForeignObject", foreign.GetGlobal("Object"));
+        host.SetGlobal("ForeignTypeError", foreign.GetGlobal("TypeError"));
+        var result = new JsVm(host).Run(Js.Bytecode.JsCompiler.CompileForEval(new Js.Parse.JsParser("""
+            var r = Proxy.revocable(function () {}, {
+                get: function (t, k) { if (k === 'prototype') { r.revoke(); return undefined; } return t[k]; }
+            });
+            try { Reflect.construct(ForeignObject, [], r.proxy); 'none'; }
+            catch (e) { e.constructor === ForeignTypeError ? 'foreign' : e.constructor === TypeError ? 'host' : 'other'; }
+            """).ParseProgram()));
+
+        result.AsString.Should().Be("foreign");
+    }
 }

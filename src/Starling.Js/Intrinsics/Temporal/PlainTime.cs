@@ -30,7 +30,7 @@ internal static class TemporalPlainTime
                 throw TemporalBuiltins.RangeError(realm, "time is out of range");
             }
 
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.PlainTimePrototype,
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, intrinsics.PlainTimePrototype,
                 r => TemporalIntrinsics.For(r).PlainTimePrototype);
             var time = new IsoTime
             {

@@ -16,7 +16,7 @@ internal static class SuppressedErrorCtor
         {
             // A plain call uses the active function as new.target, so the
             // default prototype applies.
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto,
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto,
                 static r => r.SuppressedErrorPrototype!);
             var message = args.Length > 2 ? args[2] : JsValue.Undefined;
             var instance = new JsObject(instProto) { IsErrorExotic = true };

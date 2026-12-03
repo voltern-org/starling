@@ -20,7 +20,7 @@ public static class WeakMapCtor
                     throw new JsThrow(realm.NewTypeError("Constructor WeakMap requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.WeakMapPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.WeakMapPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);

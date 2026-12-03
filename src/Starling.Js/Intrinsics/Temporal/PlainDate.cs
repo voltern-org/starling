@@ -26,7 +26,7 @@ internal static class TemporalPlainDate
                 throw TemporalBuiltins.RangeError(realm, "date is not a valid ISO date");
             }
 
-            var prototype = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.PlainDatePrototype,
+            var prototype = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, intrinsics.PlainDatePrototype,
                 r => TemporalIntrinsics.For(r).PlainDatePrototype);
             return JsValue.Object(Create(realm, new IsoDate((int)year, (int)month, (int)day), calendar, prototype));
         }, out var proto);

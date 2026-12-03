@@ -69,7 +69,7 @@ public static class IteratorIntrinsics
                 throw new JsThrow(realm.NewTypeError("Abstract class Iterator not directly constructable"));
             }
 
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, iterProto,
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, iterProto,
                 static r => r.IteratorPrototype);
             return JsValue.Object(new JsObject(instProto));
         }, isConstructor: true);

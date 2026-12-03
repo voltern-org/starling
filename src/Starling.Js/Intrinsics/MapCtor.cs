@@ -24,7 +24,7 @@ public static class MapCtor
                     throw new JsThrow(realm.NewTypeError("Constructor Map requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.MapPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.MapPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);

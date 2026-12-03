@@ -23,7 +23,7 @@ internal static partial class TemporalZonedDateTime
             TemporalInstant.RequireValidEpochNs(realm, epochNs);
             var timeZone = TimeZoneFromIdentifier(realm, TemporalBuiltins.Arg(args, 1));
             var calendar = CalendarFromIdentifier(realm, TemporalBuiltins.Arg(args, 2));
-            var proto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.ZonedDateTimePrototype,
+            var proto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, intrinsics.ZonedDateTimePrototype,
                 static r => TemporalIntrinsics.For(r).ZonedDateTimePrototype);
             return JsValue.Object(new ZonedDateTimeObject(proto, epochNs, timeZone, calendar));
         }, out var proto);

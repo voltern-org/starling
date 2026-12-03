@@ -30,7 +30,7 @@ internal static class TemporalDuration
 
             var record = FromArray(fields);
             RequireValid(realm, record);
-            var proto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.DurationPrototype,
+            var proto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, intrinsics.DurationPrototype,
                 r => TemporalIntrinsics.For(r).DurationPrototype);
             return JsValue.Object(new DurationObject(proto, record));
         }, out var proto);

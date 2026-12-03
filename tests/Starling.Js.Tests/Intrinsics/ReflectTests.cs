@@ -165,8 +165,11 @@ public class ReflectTests
         => Eval(@"
             function count() { return { n: arguments.length }; }
             var args = { length: { valueOf: function () { return '2'; } }, 0: 'a', 1: 'b' };
-            Reflect.apply(count, undefined, args).n + ',' + Reflect.construct(count, args).n;
-        ").AsString.Should().Be("2,2");
+            var bad = { length: { valueOf: function () { throw 'sentinel'; } } };
+            var order;
+            try { Reflect.construct(count, bad, {}); order = 'none'; } catch (e) { order = e === 'sentinel' ? 'list first' : e.constructor.name; }
+            Reflect.apply(count, undefined, args).n + ',' + Reflect.construct(count, args).n + ',' + order;
+        ").AsString.Should().Be("2,2,TypeError");
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-getfunctionrealm", "7.3.24 GetFunctionRealm")]
     [SpecFact]

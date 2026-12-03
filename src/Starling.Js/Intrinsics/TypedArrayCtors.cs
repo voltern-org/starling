@@ -68,12 +68,12 @@ public static class TypedArrayCtors
             if (!firstArg.IsObject)
             {
                 var elementLength = ArrayBufferCtor.ToIndex(realm, firstArg);
-                var lenProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto,
+                var lenProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto,
                     r => FindRealmTypePrototype(r, name));
                 return JsValue.Object(Allocate(realm, lenProto, kind, elementLength));
             }
 
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto,
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto,
                 r => FindRealmTypePrototype(r, name));
             return JsValue.Object(Construct(realm, instProto, kind, args));
         }, isConstructor: true);

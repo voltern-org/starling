@@ -56,7 +56,7 @@ public static class ErrorCtor
             // §20.5.1.1 / OrdinaryCreateFromConstructor: when constructed via a
             // derived class (`class E extends Error {}`), super() threads E as
             // new.target so the instance's [[Prototype]] is E.prototype.
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.ErrorPrototype);
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.ErrorPrototype);
             var instance = new JsObject(instProto) { IsErrorExotic = true };
             ApplyMessageAndCause(realm, instance, args.Length > 0 ? args[0] : JsValue.Undefined, args.Length > 1 ? args[1] : JsValue.Undefined);
             return JsValue.Object(instance);
@@ -108,7 +108,7 @@ public static class ErrorCtor
     {
         var ctor = new JsNativeFunction(name, (newTarget, args) =>
         {
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, protoSelector);
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, protoSelector);
             var instance = new JsObject(instProto) { IsErrorExotic = true };
             ApplyMessageAndCause(realm, instance, args.Length > 0 ? args[0] : JsValue.Undefined, args.Length > 1 ? args[1] : JsValue.Undefined);
             return JsValue.Object(instance);
@@ -130,7 +130,7 @@ public static class ErrorCtor
         {
             // §20.5.7.1: create the object, then message, then cause, and only
             // then iterate `errors`.
-            var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.AggregateErrorPrototype);
+            var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, r => r.AggregateErrorPrototype);
             var instance = new JsObject(instProto) { IsErrorExotic = true };
             ApplyMessageAndCause(realm, instance, args.Length > 1 ? args[1] : JsValue.Undefined, args.Length > 2 ? args[2] : JsValue.Undefined);
             var errors = IterableToArray(realm, args.Length > 0 ? args[0] : JsValue.Undefined);

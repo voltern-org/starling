@@ -34,7 +34,7 @@ public static class ObjectCtor
             if (IntrinsicHelpers.IsConstructInvocation(newTarget)
                 && !ReferenceEquals(newTarget.AsObject, ctor))
             {
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, objectProto, static r => r.ObjectPrototype);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, objectProto, static r => r.ObjectPrototype);
                 return JsValue.Object(realm.NewObjectWithProto(instProto));
             }
             var value = args.Length > 0 ? args[0] : JsValue.Undefined;

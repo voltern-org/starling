@@ -35,7 +35,7 @@ public static class FunctionCtor
             // produced function is re-parented to S.prototype for instanceof.
             if (fn.IsObject)
             {
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, funcProto,
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, funcProto,
                     static r => r.FunctionPrototype);
                 if (!ReferenceEquals(instProto, funcProto))
                 {

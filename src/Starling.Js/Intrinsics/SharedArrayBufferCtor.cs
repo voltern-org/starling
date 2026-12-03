@@ -74,7 +74,7 @@ public static class SharedArrayBufferCtor
             throw new JsThrow(realm.NewRangeError("SharedArrayBuffer length exceeds maxByteLength"));
         }
 
-        var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, Of(realm).Prototype,
+        var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, Of(realm).Prototype,
             r => Of(r).Prototype);
 
         // CreateSharedByteDataBlock throws RangeError for a block it cannot create.
