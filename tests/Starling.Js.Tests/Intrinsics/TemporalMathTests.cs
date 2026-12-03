@@ -11,6 +11,24 @@ namespace Starling.Js.Tests.Intrinsics;
 [TestClass]
 public class TemporalMathTests
 {
+    private static IsoTime T(int h, int m, int s, int ms, int us, int ns)
+        => new() { Hour = h, Minute = m, Second = s, Millisecond = ms, Microsecond = us, Nanosecond = ns };
+
+    private static DurationRecord D(double y, double mo, double w, double d, double h, double mi, double s, double ms, double us, double ns)
+        => new()
+        {
+            Years = y,
+            Months = mo,
+            Weeks = w,
+            Days = d,
+            Hours = h,
+            Minutes = mi,
+            Seconds = s,
+            Milliseconds = ms,
+            Microseconds = us,
+            Nanoseconds = ns,
+        };
+
     [TestMethod]
     public void Epoch_days_round_trip_across_eras_and_match_DateOnly()
     {
@@ -47,8 +65,8 @@ public class TemporalMathTests
     public void Date_time_limits_are_one_day_outside_the_instant_limits()
     {
         var t0 = IsoTime.Midnight;
-        var t1 = new IsoTime(0, 0, 0, 0, 0, 1);
-        var last = new IsoTime(23, 59, 59, 999, 999, 999);
+        var t1 = T(0, 0, 0, 0, 0, 1);
+        var last = T(23, 59, 59, 999, 999, 999);
         TemporalMath.IsoDateTimeWithinLimits(new(new IsoDate(-271821, 4, 19), t0)).Should().BeFalse();
         TemporalMath.IsoDateTimeWithinLimits(new(new IsoDate(-271821, 4, 19), t1)).Should().BeTrue();
         TemporalMath.IsoDateTimeWithinLimits(new(new IsoDate(275760, 9, 13), last)).Should().BeTrue();
@@ -72,16 +90,16 @@ public class TemporalMathTests
         d.Should().Be(new IsoDate(2021, 12, 1));
         TemporalMath.TryRegulateIsoDate(2021, 2, 29, Overflow.Reject, out _).Should().BeFalse();
         TemporalMath.TryRegulateTime(24, 60, 60, 1000, -1, 1000, Overflow.Constrain, out var t).Should().BeTrue();
-        t.Should().Be(new IsoTime(23, 59, 59, 999, 0, 999));
+        t.Should().Be(T(23, 59, 59, 999, 0, 999));
         TemporalMath.TryRegulateTime(12, 0, 60, 0, 0, 0, Overflow.Reject, out _).Should().BeFalse();
     }
 
     [TestMethod]
     public void Balance_time_carries_negative_values_into_the_previous_day()
     {
-        TemporalMath.BalanceTime(0, 0, 0, 0, 0, -1).Should().Be((-1L, new IsoTime(23, 59, 59, 999, 999, 999)));
-        TemporalMath.BalanceTime(49, 0, 0, 0, 0, 0).Should().Be((2L, new IsoTime(1, 0, 0, 0, 0, 0)));
-        TemporalMath.EpochNsToIsoDateTime(-1, 0).Should().Be(new IsoDateTime(new IsoDate(1969, 12, 31), new IsoTime(23, 59, 59, 999, 999, 999)));
+        TemporalMath.BalanceTime(0, 0, 0, 0, 0, -1).Should().Be((-1L, T(23, 59, 59, 999, 999, 999)));
+        TemporalMath.BalanceTime(49, 0, 0, 0, 0, 0).Should().Be((2L, T(1, 0, 0, 0, 0, 0)));
+        TemporalMath.EpochNsToIsoDateTime(-1, 0).Should().Be(new IsoDateTime(new IsoDate(1969, 12, 31), T(23, 59, 59, 999, 999, 999)));
         TemporalMath.EpochNsToIsoDateTime(0, -TemporalMath.NsPerHour * 5).Date.Should().Be(new IsoDate(1969, 12, 31));
     }
 
@@ -116,13 +134,13 @@ public class TemporalMathTests
     [TestMethod]
     public void Round_time_carries_into_the_next_day()
     {
-        TemporalMath.RoundTime(new IsoTime(23, 59, 59, 500, 0, 0), 1, TemporalUnit.Second, RoundingMode.HalfExpand)
+        TemporalMath.RoundTime(T(23, 59, 59, 500, 0, 0), 1, TemporalUnit.Second, RoundingMode.HalfExpand)
             .Should().Be((1L, IsoTime.Midnight));
-        TemporalMath.RoundTime(new IsoTime(13, 46, 23, 123, 456, 789), 15, TemporalUnit.Minute, RoundingMode.Floor)
-            .Should().Be((0L, new IsoTime(13, 45, 0, 0, 0, 0)));
-        TemporalMath.RoundTime(new IsoTime(12, 0, 0, 0, 0, 0), 1, TemporalUnit.Day, RoundingMode.HalfExpand)
+        TemporalMath.RoundTime(T(13, 46, 23, 123, 456, 789), 15, TemporalUnit.Minute, RoundingMode.Floor)
+            .Should().Be((0L, T(13, 45, 0, 0, 0, 0)));
+        TemporalMath.RoundTime(T(12, 0, 0, 0, 0, 0), 1, TemporalUnit.Day, RoundingMode.HalfExpand)
             .Should().Be((1L, IsoTime.Midnight));
-        TemporalMath.RoundTime(new IsoTime(11, 59, 59, 999, 999, 999), 1, TemporalUnit.Day, RoundingMode.HalfExpand)
+        TemporalMath.RoundTime(T(11, 59, 59, 999, 999, 999), 1, TemporalUnit.Day, RoundingMode.HalfExpand)
             .Should().Be((0L, IsoTime.Midnight));
     }
 
@@ -168,15 +186,15 @@ public class TemporalMathTests
     [TestMethod]
     public void Duration_validity_uses_exact_seconds_and_one_sign()
     {
-        var maxSeconds = new DurationRecord(0, 0, 0, 0, 0, 0, 9007199254740991, 0, 0, 0);
+        var maxSeconds = D(0, 0, 0, 0, 0, 0, 9007199254740991, 0, 0, 0);
         TemporalMath.IsValidDuration(maxSeconds).Should().BeTrue();
         TemporalMath.IsValidDuration(maxSeconds with { Nanoseconds = 999_999_999 }).Should().BeTrue();
         TemporalMath.IsValidDuration(maxSeconds with { Milliseconds = 1000 }).Should().BeFalse();
-        TemporalMath.IsValidDuration(new DurationRecord(1, 0, 0, 0, -1, 0, 0, 0, 0, 0)).Should().BeFalse();
-        TemporalMath.IsValidDuration(new DurationRecord(4294967295, 0, 0, 0, 0, 0, 0, 0, 0, 0)).Should().BeTrue();
-        TemporalMath.IsValidDuration(new DurationRecord(4294967296, 0, 0, 0, 0, 0, 0, 0, 0, 0)).Should().BeFalse();
-        TemporalMath.IsValidDuration(new DurationRecord(0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0)).Should().BeFalse();
-        TemporalMath.DefaultTemporalLargestUnit(new DurationRecord(0, 0, 0, 0, 0, 3, 0, 0, 1, 0)).Should().Be(TemporalUnit.Minute);
+        TemporalMath.IsValidDuration(D(1, 0, 0, 0, -1, 0, 0, 0, 0, 0)).Should().BeFalse();
+        TemporalMath.IsValidDuration(D(4294967295, 0, 0, 0, 0, 0, 0, 0, 0, 0)).Should().BeTrue();
+        TemporalMath.IsValidDuration(D(4294967296, 0, 0, 0, 0, 0, 0, 0, 0, 0)).Should().BeFalse();
+        TemporalMath.IsValidDuration(D(0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0)).Should().BeFalse();
+        TemporalMath.DefaultTemporalLargestUnit(D(0, 0, 0, 0, 0, 3, 0, 0, 1, 0)).Should().Be(TemporalUnit.Minute);
     }
 
     [TestMethod]
@@ -184,10 +202,10 @@ public class TemporalMathTests
     {
         var internalDuration = new InternalDuration(new DateDuration(0, 0, 0, 0), -((TemporalMath.NsPerDay * 2) + TemporalMath.NsPerHour + 5));
         TemporalMath.TryDurationFromInternal(internalDuration, TemporalUnit.Day, out var r).Should().BeTrue();
-        r.Should().Be(new DurationRecord(0, 0, 0, -2, -1, 0, 0, 0, 0, -5));
+        r.Should().Be(D(0, 0, 0, -2, -1, 0, 0, 0, 0, -5));
         double.IsNegative(r.Minutes).Should().BeFalse();
         TemporalMath.TryDurationFromInternal(internalDuration, TemporalUnit.Minute, out r).Should().BeTrue();
-        r.Should().Be(new DurationRecord(0, 0, 0, 0, 0, -49 * 60, 0, 0, 0, -5));
+        r.Should().Be(D(0, 0, 0, 0, 0, -49 * 60, 0, 0, 0, -5));
         TemporalMath.TryDurationFromInternal(new InternalDuration(default, TemporalMath.MaxTimeDuration), TemporalUnit.Second, out _)
             .Should().BeFalse();
     }
@@ -210,7 +228,7 @@ public class TemporalMathTests
         TemporalFormat.PadIsoYear(976).Should().Be("0976");
         TemporalFormat.PadIsoYear(-1).Should().Be("-000001");
         TemporalFormat.PadIsoYear(10000).Should().Be("+010000");
-        var t = new IsoTime(1, 2, 3, 450, 0, 0);
+        var t = T(1, 2, 3, 450, 0, 0);
         TemporalFormat.FormatTimeString(t, null).Should().Be("01:02:03.45");
         TemporalFormat.FormatTimeString(t, 0).Should().Be("01:02:03");
         TemporalFormat.FormatTimeString(t, 4).Should().Be("01:02:03.4500");

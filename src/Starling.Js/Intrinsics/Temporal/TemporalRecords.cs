@@ -13,19 +13,49 @@ internal readonly record struct IsoDate(int Year, int Month, int Day);
 
 /// <summary>Wall-clock time. Each field is in its normal range, except that
 /// a parsed leap second (60) is constrained by the caller.</summary>
-internal readonly record struct IsoTime(int Hour, int Minute, int Second, int Millisecond, int Microsecond, int Nanosecond)
+internal readonly record struct IsoTime
 {
     public static IsoTime Midnight => default;
+
+    public required int Hour { get; init; }
+
+    public required int Minute { get; init; }
+
+    public required int Second { get; init; }
+
+    public required int Millisecond { get; init; }
+
+    public required int Microsecond { get; init; }
+
+    public required int Nanosecond { get; init; }
 }
 
 internal readonly record struct IsoDateTime(IsoDate Date, IsoTime Time);
 
 /// <summary>The ten Duration fields as Number values. Each field is an
 /// integer; all non-zero fields have the same sign.</summary>
-internal readonly record struct DurationRecord(
-    double Years, double Months, double Weeks, double Days,
-    double Hours, double Minutes, double Seconds,
-    double Milliseconds, double Microseconds, double Nanoseconds);
+internal readonly record struct DurationRecord
+{
+    public required double Years { get; init; }
+
+    public required double Months { get; init; }
+
+    public required double Weeks { get; init; }
+
+    public required double Days { get; init; }
+
+    public required double Hours { get; init; }
+
+    public required double Minutes { get; init; }
+
+    public required double Seconds { get; init; }
+
+    public required double Milliseconds { get; init; }
+
+    public required double Microseconds { get; init; }
+
+    public required double Nanoseconds { get; init; }
+}
 
 /// <summary>Date part of an internal duration record (spec Date Duration Record).</summary>
 internal readonly record struct DateDuration(double Years, double Months, double Weeks, double Days);
@@ -34,20 +64,51 @@ internal readonly record struct DateDuration(double Years, double Months, double
 /// duration in nanoseconds. |TimeNs| is below 2^53 × 10^9.</summary>
 internal readonly record struct InternalDuration(DateDuration Date, BigInteger TimeNs);
 
-/// <summary>Result of the calendar's ISO-to-date projection (spec Calendar Date Record).</summary>
-internal readonly record struct CalendarDateRecord(
-    string? Era, int? EraYear, int Year, int Month, string MonthCode, int Day,
-    int DayOfWeek, int DayOfYear, int? WeekOfYear, int? YearOfWeek,
-    int DaysInWeek, int DaysInMonth, int DaysInYear, int MonthsInYear, bool InLeapYear);
+/// <summary>Spec Calendar Date Record: the calendar's fields for one ISO date.</summary>
+internal readonly record struct CalendarDateRecord
+{
+    /// <summary>Null when the calendar has no eras.</summary>
+    public required string? Era { get; init; }
+
+    public required int? EraYear { get; init; }
+
+    public required int Year { get; init; }
+
+    public required int Month { get; init; }
+
+    public required string MonthCode { get; init; }
+
+    public required int Day { get; init; }
+
+    public required int DayOfWeek { get; init; }
+
+    public required int DayOfYear { get; init; }
+
+    /// <summary>Null when the calendar has no week numbering.</summary>
+    public required int? WeekOfYear { get; init; }
+
+    public required int? YearOfWeek { get; init; }
+
+    public required int DaysInWeek { get; init; }
+
+    public required int DaysInMonth { get; init; }
+
+    public required int DaysInYear { get; init; }
+
+    public required int MonthsInYear { get; init; }
+
+    public required bool InLeapYear { get; init; }
+}
 
 /// <summary>Spec ToSecondsStringPrecisionRecord result. <see cref="Precision"/>
 /// is null for "auto", -1 for "minute", otherwise 0 to 9 digits.</summary>
 internal readonly record struct SecondsStringPrecision(int? Precision, TemporalUnit Unit, long Increment);
 
-/// <summary>Temporal units, largest first. The numeric order is used by
-/// LargerOfTwoTemporalUnits: a smaller value is a larger unit.</summary>
+/// <summary>Temporal units, largest first: among Year to Nanosecond a smaller
+/// value is a larger unit. <see cref="Auto"/> is the option value "auto".</summary>
 internal enum TemporalUnit
 {
+    Unknown,
     Year,
     Month,
     Week,
@@ -63,6 +124,7 @@ internal enum TemporalUnit
 
 internal enum TemporalUnitGroup
 {
+    Unknown,
     Date,
     Time,
     DateTime,
@@ -70,6 +132,7 @@ internal enum TemporalUnitGroup
 
 internal enum RoundingMode
 {
+    Unknown,
     Ceil,
     Floor,
     Expand,
@@ -83,12 +146,14 @@ internal enum RoundingMode
 
 internal enum Overflow
 {
+    Unknown,
     Constrain,
     Reject,
 }
 
 internal enum Disambiguation
 {
+    Unknown,
     Compatible,
     Earlier,
     Later,
@@ -97,6 +162,7 @@ internal enum Disambiguation
 
 internal enum OffsetOption
 {
+    Unknown,
     Prefer,
     Use,
     Ignore,
@@ -105,6 +171,7 @@ internal enum OffsetOption
 
 internal enum ShowCalendarName
 {
+    Unknown,
     Auto,
     Always,
     Never,
@@ -113,6 +180,7 @@ internal enum ShowCalendarName
 
 internal enum ShowTimeZoneName
 {
+    Unknown,
     Auto,
     Never,
     Critical,
@@ -120,6 +188,7 @@ internal enum ShowTimeZoneName
 
 internal enum ShowOffset
 {
+    Unknown,
     Auto,
     Never,
 }
@@ -127,6 +196,7 @@ internal enum ShowOffset
 /// <summary>Spec OffsetBehaviour for InterpretISODateTimeOffset.</summary>
 internal enum OffsetBehaviour
 {
+    Unknown,
     Option,
     Exact,
     Wall,
