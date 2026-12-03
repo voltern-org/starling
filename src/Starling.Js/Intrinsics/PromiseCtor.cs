@@ -138,6 +138,29 @@ public static class PromiseCtor
             RequireObjectReceiver(thisV, "resolve");
             return PromiseResolve(realm, thisV, args.Length > 0 ? args[0] : JsValue.Undefined);
         });
+        // §27.2.4.8 Promise.try(callback, ...args).
+        IntrinsicHelpers.DefineMethod(realm, ctor, "try", 1, (thisV, args) =>
+        {
+            RequireObjectReceiver(thisV, "try");
+            var capability = NewPromiseCapability(realm, thisV);
+            var callback = args.Length > 0 ? args[0] : JsValue.Undefined;
+            var callArgs = args.Length > 1 ? args[1..] : Array.Empty<JsValue>();
+            JsValue settle;
+            JsValue value;
+            try
+            {
+                value = AbstractOperations.Call(realm.ActiveVm, callback, JsValue.Undefined, callArgs);
+                settle = capability.Resolve;
+            }
+            catch (JsThrow ex)
+            {
+                value = ex.Value;
+                settle = capability.Reject;
+            }
+
+            AbstractOperations.Call(realm.ActiveVm, settle, JsValue.Undefined, new[] { value });
+            return JsValue.Object(capability.Promise);
+        });
         IntrinsicHelpers.DefineMethod(realm, ctor, "withResolvers", 0, (thisV, args) =>
         {
             RequireObjectReceiver(thisV, "withResolvers");

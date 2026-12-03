@@ -11,21 +11,21 @@ public sealed class JsWeakSet : JsObject
 {
     private static readonly object Sentinel = new();
 
-    private readonly ConditionalWeakTable<JsObject, object> _table = new();
+    private readonly ConditionalWeakTable<object, object> _table = new();
 
     public JsWeakSet(JsRealm realm) : base(realm.WeakSetPrototype) { }
 
-    public bool Has(JsObject value) => _table.TryGetValue(value, out _);
+    public bool Has(WeakKey value) => _table.TryGetValue(value.Target, out _);
 
-    public void Add(JsObject value)
+    public void Add(WeakKey value)
     {
-        if (_table.TryGetValue(value, out _))
+        if (_table.TryGetValue(value.Target, out _))
         {
             return;
         }
 
-        _table.Add(value, Sentinel);
+        _table.Add(value.Target, Sentinel);
     }
 
-    public bool Delete(JsObject value) => _table.Remove(value);
+    public bool Delete(WeakKey value) => _table.Remove(value.Target);
 }

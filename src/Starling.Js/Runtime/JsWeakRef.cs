@@ -18,15 +18,32 @@ namespace Starling.Js.Runtime;
 /// </remarks>
 public sealed class JsWeakRef : JsObject
 {
-    private readonly WeakReference<JsObject> _target;
+    private readonly WeakReference<JsObject>? _object;
 
-    public JsWeakRef(JsRealm realm, JsObject target) : base(realm.WeakRefPrototype)
+    // A symbol target is held strongly. The spec allows an implementation to
+    // keep any target alive, and the kept-alive set only holds objects.
+    private readonly JsSymbol? _symbol;
+
+    public JsWeakRef(JsRealm realm, WeakKey target) : base(realm.WeakRefPrototype)
     {
-        ArgumentNullException.ThrowIfNull(target);
-        _target = new WeakReference<JsObject>(target);
+        if (target.Value.IsObject)
+        {
+            _object = new WeakReference<JsObject>(target.Value.AsObject);
+        }
+        else
+        {
+            _symbol = target.Value.AsSymbol;
+        }
     }
 
-    /// <summary>Try to retrieve the target. Returns <c>true</c> + the target
-    /// when still alive; <c>false</c> otherwise.</summary>
-    public bool TryGetTarget(out JsObject? target) => _target.TryGetTarget(out target!);
+    /// <summary>The target, or undefined once it is reclaimed.</summary>
+    public JsValue Deref()
+    {
+        if (_symbol is not null)
+        {
+            return JsValue.Symbol(_symbol);
+        }
+
+        return _object!.TryGetTarget(out var obj) ? JsValue.Object(obj) : JsValue.Undefined;
+    }
 }

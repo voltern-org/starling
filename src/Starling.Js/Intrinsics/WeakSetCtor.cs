@@ -18,7 +18,7 @@ public static class WeakSetCtor
                     throw new JsThrow(realm.NewTypeError("Constructor WeakSet requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.WeakSetPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);
@@ -33,35 +33,20 @@ public static class WeakSetCtor
         IntrinsicHelpers.DefineMethod(realm, proto, "add", 1, (thisV, args) =>
         {
             var s = ThisWeakSet(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
-            {
-                throw new JsThrow(realm.NewTypeError("WeakSet value must be an object"));
-            }
-
-            s.Add(args[0].AsObject);
+            s.Add(WeakKey.Require(realm, args.Length > 0 ? args[0] : JsValue.Undefined, "WeakSet value"));
             return thisV;
         });
 
         IntrinsicHelpers.DefineMethod(realm, proto, "has", 1, (thisV, args) =>
         {
             var s = ThisWeakSet(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
-            {
-                return JsValue.False;
-            }
-
-            return JsValue.Boolean(s.Has(args[0].AsObject));
+            return JsValue.Boolean(args.Length > 0 && WeakKey.TryCreate(realm, args[0], out var key) && s.Has(key));
         });
 
         IntrinsicHelpers.DefineMethod(realm, proto, "delete", 1, (thisV, args) =>
         {
             var s = ThisWeakSet(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
-            {
-                return JsValue.False;
-            }
-
-            return JsValue.Boolean(s.Delete(args[0].AsObject));
+            return JsValue.Boolean(args.Length > 0 && WeakKey.TryCreate(realm, args[0], out var key) && s.Delete(key));
         });
 
         realm.WeakSetConstructor = ctor;

@@ -31,7 +31,7 @@ public static class SetCtor
                     throw new JsThrow(realm.NewTypeError("Constructor Set requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.SetPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);
@@ -209,22 +209,27 @@ public static class SetCtor
             throw new JsThrow(realm.NewTypeError("set-like argument must be an object"));
         }
 
+        var vm = realm.ActiveVm;
         var obj = other.AsObject;
-        var rawSize = AbstractOperations.Get(realm.ActiveVm, obj, "size");
-        var numSize = JsValue.ToNumber(rawSize);
+        var numSize = AbstractOperations.ToNumber(realm, AbstractOperations.Get(vm, obj, "size"));
         if (double.IsNaN(numSize))
         {
             throw new JsThrow(realm.NewTypeError("set-like.size must be a number"));
         }
 
-        var size = numSize < 0 ? 0 : Math.Floor(numSize);
-        var has = AbstractOperations.Get(realm.ActiveVm, obj, "has");
+        var size = AbstractOperations.IntegerOrInfinity(numSize);
+        if (size < 0)
+        {
+            throw new JsThrow(realm.NewRangeError("set-like.size must not be negative"));
+        }
+
+        var has = AbstractOperations.Get(vm, obj, "has");
         if (!AbstractOperations.IsCallable(has))
         {
             throw new JsThrow(realm.NewTypeError("set-like.has must be callable"));
         }
 
-        var keys = AbstractOperations.Get(realm.ActiveVm, obj, "keys");
+        var keys = AbstractOperations.Get(vm, obj, "keys");
         if (!AbstractOperations.IsCallable(keys))
         {
             throw new JsThrow(realm.NewTypeError("set-like.keys must be callable"));
@@ -242,35 +247,64 @@ public static class SetCtor
         }
 
         var next = AbstractOperations.Get(realm.ActiveVm, iter.AsObject, "next");
-        if (!AbstractOperations.IsCallable(next))
+        return new IteratorRecord(iter, next, Done: false);
+    }
+
+    /// <summary>§7.4.8 IteratorStepValue; returns false when the iterator is done.</summary>
+    private static bool StepValue(JsRealm realm, ref IteratorRecord record, out JsValue value)
+    {
+        var next = AbstractOperations.IteratorStep(realm, realm.ActiveVm, ref record);
+        if (next is null)
         {
-            throw new JsThrow(realm.NewTypeError("set-like.keys() iterator missing next"));
+            value = JsValue.Undefined;
+            return false;
         }
 
-        return new IteratorRecord(iter, next, Done: false);
+        value = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
+        return true;
+    }
+
+    private static bool OtherHas(JsRealm realm, SetRecord rec, JsValue v)
+        => JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, rec.HasFn, JsValue.Object(rec.Other), new[] { v }));
+
+    private static JsSet Copy(JsRealm realm, JsSet source)
+    {
+        var result = new JsSet(realm);
+        foreach (var v in source.LiveValues())
+        {
+            result.Add(v);
+        }
+
+        return result;
+    }
+
+    // The spec walks O.[[SetData]] by index and rereads its length after every
+    // `has` call, so elements that the callback appends are visited too.
+    private static bool NextLive(JsSet set, ref int index, out JsValue value)
+    {
+        while (index < set.SlotCount)
+        {
+            if (set.TryGetSlot(index++, out value))
+            {
+                return true;
+            }
+        }
+
+        value = JsValue.Undefined;
+        return false;
     }
 
     private static JsValue Union(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var self = ThisSet(realm, thisV);
         var rec = GetSetRecord(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        var result = new JsSet(realm);
-        foreach (var v in self.LiveValues())
+        var record = OpenKeysIterator(realm, rec);
+        var result = Copy(realm, self);
+        while (StepValue(realm, ref record, out var v))
         {
             result.Add(v);
         }
 
-        var record = OpenKeysIterator(realm, rec);
-        while (true)
-        {
-            var next = AbstractOperations.IteratorStep(realm, realm.ActiveVm, ref record);
-            if (next is null)
-            {
-                break;
-            }
-
-            result.Add(AbstractOperations.IteratorValue(realm.ActiveVm, next.Value));
-        }
         return JsValue.Object(result);
     }
 
@@ -279,15 +313,12 @@ public static class SetCtor
         var self = ThisSet(realm, thisV);
         var rec = GetSetRecord(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
         var result = new JsSet(realm);
-
-        // Spec optimization: walk the smaller side. With size info we can
-        // pick the receiver vs the other.
         if (self.Count <= rec.Size)
         {
-            foreach (var v in self.LiveValues())
+            var index = 0;
+            while (NextLive(self, ref index, out var v))
             {
-                var inOther = AbstractOperations.Call(realm.ActiveVm, rec.HasFn, JsValue.Object(rec.Other), new[] { v });
-                if (JsValue.ToBoolean(inOther))
+                if (OtherHas(realm, rec, v))
                 {
                     result.Add(v);
                 }
@@ -296,21 +327,15 @@ public static class SetCtor
         else
         {
             var record = OpenKeysIterator(realm, rec);
-            while (true)
+            while (StepValue(realm, ref record, out var v))
             {
-                var next = AbstractOperations.IteratorStep(realm, realm.ActiveVm, ref record);
-                if (next is null)
-                {
-                    break;
-                }
-
-                var v = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
                 if (self.Has(v))
                 {
                     result.Add(v);
                 }
             }
         }
+
         return JsValue.Object(result);
     }
 
@@ -318,38 +343,27 @@ public static class SetCtor
     {
         var self = ThisSet(realm, thisV);
         var rec = GetSetRecord(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        var result = new JsSet(realm);
-
+        var result = Copy(realm, self);
         if (self.Count <= rec.Size)
         {
-            foreach (var v in self.LiveValues())
+            // Walk the copy, not O: the callback may mutate O.
+            foreach (var v in result.LiveValues().ToArray())
             {
-                var inOther = AbstractOperations.Call(realm.ActiveVm, rec.HasFn, JsValue.Object(rec.Other), new[] { v });
-                if (!JsValue.ToBoolean(inOther))
+                if (OtherHas(realm, rec, v))
                 {
-                    result.Add(v);
+                    result.Delete(v);
                 }
             }
         }
         else
         {
-            foreach (var v in self.LiveValues())
-            {
-                result.Add(v);
-            }
-
             var record = OpenKeysIterator(realm, rec);
-            while (true)
+            while (StepValue(realm, ref record, out var v))
             {
-                var next = AbstractOperations.IteratorStep(realm, realm.ActiveVm, ref record);
-                if (next is null)
-                {
-                    break;
-                }
-
-                result.Delete(AbstractOperations.IteratorValue(realm.ActiveVm, next.Value));
+                result.Delete(v);
             }
         }
+
         return JsValue.Object(result);
     }
 
@@ -357,23 +371,12 @@ public static class SetCtor
     {
         var self = ThisSet(realm, thisV);
         var rec = GetSetRecord(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        var result = new JsSet(realm);
-        foreach (var v in self.LiveValues())
-        {
-            result.Add(v);
-        }
-
         var record = OpenKeysIterator(realm, rec);
-        while (true)
+        var result = Copy(realm, self);
+        while (StepValue(realm, ref record, out var v))
         {
-            var next = AbstractOperations.IteratorStep(realm, realm.ActiveVm, ref record);
-            if (next is null)
-            {
-                break;
-            }
-
-            var v = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
-            if (result.Has(v))
+            // Membership in O decides, not membership in the result.
+            if (self.Has(v))
             {
                 result.Delete(v);
             }
@@ -382,6 +385,7 @@ public static class SetCtor
                 result.Add(v);
             }
         }
+
         return JsValue.Object(result);
     }
 
@@ -394,14 +398,15 @@ public static class SetCtor
             return JsValue.False;
         }
 
-        foreach (var v in self.LiveValues())
+        var index = 0;
+        while (NextLive(self, ref index, out var v))
         {
-            var inOther = AbstractOperations.Call(realm.ActiveVm, rec.HasFn, JsValue.Object(rec.Other), new[] { v });
-            if (!JsValue.ToBoolean(inOther))
+            if (!OtherHas(realm, rec, v))
             {
                 return JsValue.False;
             }
         }
+
         return JsValue.True;
     }
 
@@ -415,21 +420,15 @@ public static class SetCtor
         }
 
         var record = OpenKeysIterator(realm, rec);
-        while (true)
+        while (StepValue(realm, ref record, out var v))
         {
-            var next = AbstractOperations.IteratorStep(realm, realm.ActiveVm, ref record);
-            if (next is null)
-            {
-                break;
-            }
-
-            var v = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
             if (!self.Has(v))
             {
                 AbstractOperations.IteratorClose(realm.ActiveVm, record);
                 return JsValue.False;
             }
         }
+
         return JsValue.True;
     }
 
@@ -437,13 +436,12 @@ public static class SetCtor
     {
         var self = ThisSet(realm, thisV);
         var rec = GetSetRecord(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-
         if (self.Count <= rec.Size)
         {
-            foreach (var v in self.LiveValues())
+            var index = 0;
+            while (NextLive(self, ref index, out var v))
             {
-                var inOther = AbstractOperations.Call(realm.ActiveVm, rec.HasFn, JsValue.Object(rec.Other), new[] { v });
-                if (JsValue.ToBoolean(inOther))
+                if (OtherHas(realm, rec, v))
                 {
                     return JsValue.False;
                 }
@@ -452,15 +450,8 @@ public static class SetCtor
         else
         {
             var record = OpenKeysIterator(realm, rec);
-            while (true)
+            while (StepValue(realm, ref record, out var v))
             {
-                var next = AbstractOperations.IteratorStep(realm, realm.ActiveVm, ref record);
-                if (next is null)
-                {
-                    break;
-                }
-
-                var v = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
                 if (self.Has(v))
                 {
                     AbstractOperations.IteratorClose(realm.ActiveVm, record);
@@ -468,6 +459,7 @@ public static class SetCtor
                 }
             }
         }
+
         return JsValue.True;
     }
 }

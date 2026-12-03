@@ -18,7 +18,7 @@ public static class WeakRefCtor
                     throw new JsThrow(realm.NewTypeError("Constructor WeakRef requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.WeakRefPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);
@@ -33,16 +33,16 @@ public static class WeakRefCtor
         // §26.1.3.2 deref()
         IntrinsicHelpers.DefineMethod(realm, proto, "deref", 0, (thisV, _) =>
         {
-            var wr = ThisWeakRef(realm, thisV);
-            if (!wr.TryGetTarget(out var target) || target is null)
-            {
-                return JsValue.Undefined;
-            }
+            var target = ThisWeakRef(realm, thisV).Deref();
             // Spec: add to the kept-alive set so the target stays observable
             // for the rest of the current job. The runtime clears this set at
             // the end of the microtask drain.
-            realm.KeptAlive.Add(target);
-            return JsValue.Object(target);
+            if (target.IsObject)
+            {
+                realm.KeptAlive.Add(target.AsObject);
+            }
+
+            return target;
         });
 
         realm.WeakRefConstructor = ctor;
@@ -52,16 +52,14 @@ public static class WeakRefCtor
 
     private static JsWeakRef Construct(JsRealm realm, JsObject instProto, JsValue[] args)
     {
-        // §26.1.1.1: target must be an Object (not null, not a primitive,
-        // not undefined).
-        if (args.Length == 0 || !args[0].IsObject)
+        // §26.1.1.1 step 2: CanBeHeldWeakly(target).
+        var target = WeakKey.Require(realm, args.Length > 0 ? args[0] : JsValue.Undefined, "WeakRef target");
+        if (target.Value.IsObject)
         {
-            throw new JsThrow(realm.NewTypeError("WeakRef: target must be an object"));
+            // Pin in the kept-alive set on construction per §26.1.1.1 step 4.
+            realm.KeptAlive.Add(target.Value.AsObject);
         }
 
-        var target = args[0].AsObject;
-        // Pin in the kept-alive set on construction per §26.1.1.1 step 4.
-        realm.KeptAlive.Add(target);
         var wr = new JsWeakRef(realm, target);
         if (!ReferenceEquals(instProto, realm.WeakRefPrototype))
         {

@@ -24,7 +24,7 @@ public static class MapCtor
                     throw new JsThrow(realm.NewTypeError("Constructor Map requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.MapPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);
@@ -38,6 +38,9 @@ public static class MapCtor
             (thisV, _) => thisV, isConstructor: false);
         ctor.DefineOwnProperty(SymbolCtor.Species,
             PropertyDescriptor.Accessor(speciesGetter, null, enumerable: false, configurable: true));
+
+        // §24.1.2.1 Map.groupBy(items, callbackfn).
+        IntrinsicHelpers.DefineMethod(realm, ctor, "groupBy", 2, (_, args) => GroupBy(realm, args));
 
         // -------- Prototype
         proto.DefineOwnProperty("constructor",
@@ -75,6 +78,45 @@ public static class MapCtor
         });
 
         IntrinsicHelpers.DefineMethod(realm, proto, "forEach", 1, (thisV, args) => ForEach(realm, thisV, args));
+
+        // Upsert proposal: Map.prototype.getOrInsert(key, value).
+        IntrinsicHelpers.DefineMethod(realm, proto, "getOrInsert", 2, (thisV, args) =>
+        {
+            var m = ThisMap(realm, thisV);
+            var key = args.Length > 0 ? args[0] : JsValue.Undefined;
+            if (m.TryGetValue(key, out var existing))
+            {
+                return existing;
+            }
+
+            var value = args.Length > 1 ? args[1] : JsValue.Undefined;
+            m.Set(key, value);
+            return value;
+        });
+
+        // Upsert proposal: Map.prototype.getOrInsertComputed(key, callbackfn).
+        IntrinsicHelpers.DefineMethod(realm, proto, "getOrInsertComputed", 2, (thisV, args) =>
+        {
+            var m = ThisMap(realm, thisV);
+            var key = args.Length > 0 ? args[0] : JsValue.Undefined;
+            var callback = args.Length > 1 ? args[1] : JsValue.Undefined;
+            if (!AbstractOperations.IsCallable(callback))
+            {
+                throw new JsThrow(realm.NewTypeError("Map.prototype.getOrInsertComputed: callback must be a function"));
+            }
+
+            key = JsMap.NormalizeKey(key);
+
+            if (m.TryGetValue(key, out var existing))
+            {
+                return existing;
+            }
+
+            // The callback may insert the key itself; the computed value wins.
+            var value = AbstractOperations.Call(realm.ActiveVm, callback, JsValue.Undefined, new[] { key });
+            m.Set(key, value);
+            return value;
+        });
 
         IntrinsicHelpers.DefineMethod(realm, proto, "keys", 0, (thisV, _) =>
             JsValue.Object(new JsMapIterator(realm, ThisMap(realm, thisV), MapIteratorKind.Key)));
@@ -159,6 +201,61 @@ public static class MapCtor
             }
         }
         return map;
+    }
+
+    /// <summary>§24.1.2.1 Map.groupBy — GroupBy with the zero key coercion:
+    /// keys compare by SameValueZero and -0 becomes +0.</summary>
+    private static JsValue GroupBy(JsRealm realm, JsValue[] args)
+    {
+        var items = args.Length > 0 ? args[0] : JsValue.Undefined;
+        var callback = args.Length > 1 ? args[1] : JsValue.Undefined;
+        if (items.IsNullish)
+        {
+            throw new JsThrow(realm.NewTypeError("Map.groupBy requires an iterable"));
+        }
+
+        if (!AbstractOperations.IsCallable(callback))
+        {
+            throw new JsThrow(realm.NewTypeError("Map.groupBy: callback must be a function"));
+        }
+
+        var vm = realm.ActiveVm;
+        var result = new JsMap(realm);
+        var record = AbstractOperations.GetIterator(realm, vm, items);
+        long k = 0;
+        while (true)
+        {
+            var step = AbstractOperations.IteratorStep(realm, vm, ref record);
+            if (step is null)
+            {
+                break;
+            }
+
+            var value = AbstractOperations.IteratorValue(vm, step.Value);
+            JsValue key;
+            try
+            {
+                key = AbstractOperations.Call(vm, callback, JsValue.Undefined, new[] { value, JsValue.Number(k) });
+            }
+            catch (JsThrow)
+            {
+                AbstractOperations.IteratorClose(vm, record, isThrowing: true);
+                throw;
+            }
+
+            key = JsMap.NormalizeKey(key);
+
+            if (!result.TryGetValue(key, out var group))
+            {
+                group = JsValue.Object(new JsArray(realm));
+                result.Set(key, group);
+            }
+
+            ((JsArray)group.AsObject).Push(value);
+            k++;
+        }
+
+        return JsValue.Object(result);
     }
 
     private static JsMap ThisMap(JsRealm realm, JsValue thisV)

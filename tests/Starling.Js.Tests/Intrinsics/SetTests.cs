@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>End-to-end coverage for <c>Set</c> + ES2025 set-theoretic
@@ -218,6 +219,19 @@ public class SetTests
     {
         Eval("new Set([1,2]).isDisjointFrom(new Set([3,4]));").AsBool.Should().BeTrue();
         Eval("new Set([1,2]).isDisjointFrom(new Set([2,3]));").AsBool.Should().BeFalse();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getsetrecord", "24.2.1.2 GetSetRecord")]
+    [SpecFact]
+    public void Set_like_size_uses_StringToNumber()
+    {
+        var r = Eval(@"
+            function size(v) {
+                var like = { size: v, has() { return false; }, keys() { return [][Symbol.iterator](); } };
+                try { return String(new Set([1]).union(like).size); } catch (e) { return e.constructor.name; }
+            }
+            size('\uFEFF1') + ',' + size('infinity');");
+        r.AsString.Should().Be("1,TypeError");
     }
 
     private static JsValue Eval(string src)

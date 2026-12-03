@@ -2,8 +2,9 @@ using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
 
-/// <summary>§24.3 The WeakMap constructor + prototype. Keys must be objects;
-/// no iteration / no <c>size</c>.</summary>
+/// <summary>§24.3 The WeakMap constructor + prototype. Keys must be objects
+/// or symbols that are not registered with <c>Symbol.for</c>; no iteration /
+/// no <c>size</c>.</summary>
 public static class WeakMapCtor
 {
     public static void Install(JsRealm realm)
@@ -19,7 +20,7 @@ public static class WeakMapCtor
                     throw new JsThrow(realm.NewTypeError("Constructor WeakMap requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.WeakMapPrototype);
                 return JsValue.Object(Construct(realm, instProto, args));
             },
             isConstructor: true);
@@ -34,46 +35,65 @@ public static class WeakMapCtor
         IntrinsicHelpers.DefineMethod(realm, proto, "get", 1, (thisV, args) =>
         {
             var m = ThisWeakMap(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
-            {
-                return JsValue.Undefined;
-            }
-
-            return m.Get(args[0].AsObject);
+            return WeakKey.TryCreate(realm, Arg(args, 0), out var key) && m.TryGetValue(key, out var value)
+                ? value
+                : JsValue.Undefined;
         });
 
         IntrinsicHelpers.DefineMethod(realm, proto, "set", 2, (thisV, args) =>
         {
             var m = ThisWeakMap(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
-            {
-                throw new JsThrow(realm.NewTypeError("WeakMap key must be an object"));
-            }
-
-            m.Set(args[0].AsObject, args.Length > 1 ? args[1] : JsValue.Undefined);
+            m.Set(WeakKey.Require(realm, Arg(args, 0), "WeakMap key"), Arg(args, 1));
             return thisV;
         });
 
         IntrinsicHelpers.DefineMethod(realm, proto, "has", 1, (thisV, args) =>
         {
             var m = ThisWeakMap(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
-            {
-                return JsValue.False;
-            }
-
-            return JsValue.Boolean(m.Has(args[0].AsObject));
+            return JsValue.Boolean(WeakKey.TryCreate(realm, Arg(args, 0), out var key) && m.Has(key));
         });
 
         IntrinsicHelpers.DefineMethod(realm, proto, "delete", 1, (thisV, args) =>
         {
             var m = ThisWeakMap(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
+            return JsValue.Boolean(WeakKey.TryCreate(realm, Arg(args, 0), out var key) && m.Delete(key));
+        });
+
+        // Upsert proposal: WeakMap.prototype.getOrInsert(key, value).
+        IntrinsicHelpers.DefineMethod(realm, proto, "getOrInsert", 2, (thisV, args) =>
+        {
+            var m = ThisWeakMap(realm, thisV);
+            var key = WeakKey.Require(realm, Arg(args, 0), "WeakMap key");
+            if (m.TryGetValue(key, out var existing))
             {
-                return JsValue.False;
+                return existing;
             }
 
-            return JsValue.Boolean(m.Delete(args[0].AsObject));
+            var value = Arg(args, 1);
+            m.Set(key, value);
+            return value;
+        });
+
+        // Upsert proposal: WeakMap.prototype.getOrInsertComputed(key, callbackfn).
+        IntrinsicHelpers.DefineMethod(realm, proto, "getOrInsertComputed", 2, (thisV, args) =>
+        {
+            var m = ThisWeakMap(realm, thisV);
+            var key = WeakKey.Require(realm, Arg(args, 0), "WeakMap key");
+            var callback = Arg(args, 1);
+            if (!AbstractOperations.IsCallable(callback))
+            {
+                throw new JsThrow(realm.NewTypeError("WeakMap.prototype.getOrInsertComputed: callback must be a function"));
+            }
+
+            if (m.TryGetValue(key, out var existing))
+            {
+                return existing;
+            }
+
+            // The callback may insert the key itself; the computed value wins.
+            var value = AbstractOperations.Call(realm.ActiveVm, callback, JsValue.Undefined, new[] { key.Value });
+            m.Set(key, value);
+            return value;
         });
 
         realm.WeakMapConstructor = ctor;
@@ -139,6 +159,8 @@ public static class WeakMapCtor
         }
         return m;
     }
+
+    private static JsValue Arg(JsValue[] args, int index) => args.Length > index ? args[index] : JsValue.Undefined;
 
     private static JsWeakMap ThisWeakMap(JsRealm realm, JsValue thisV)
     {

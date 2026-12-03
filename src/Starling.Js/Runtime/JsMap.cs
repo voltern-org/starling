@@ -48,6 +48,18 @@ public sealed class JsMap : JsObject
 
     public bool Has(JsValue key) => _lookup.ContainsKey(NormalizeKey(key));
 
+    public bool TryGetValue(JsValue key, out JsValue value)
+    {
+        if (_lookup.TryGetValue(NormalizeKey(key), out var i))
+        {
+            value = _entries[i].Value;
+            return true;
+        }
+
+        value = JsValue.Undefined;
+        return false;
+    }
+
     public JsValue Get(JsValue key)
     {
         return _lookup.TryGetValue(NormalizeKey(key), out var i)
@@ -107,7 +119,7 @@ public sealed class JsMap : JsObject
 
     /// <summary>§7.2.11 normalizer — folds <c>-0</c> to <c>+0</c> so the
     /// dictionary stores a single canonical key per Map spec semantics.</summary>
-    private static JsValue NormalizeKey(JsValue key)
+    internal static JsValue NormalizeKey(JsValue key)
     {
         if (key.Kind == JsValueKind.Number && key.AsNumber == 0.0)
         {

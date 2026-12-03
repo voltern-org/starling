@@ -18,7 +18,7 @@ public static class FinalizationRegistryCtor
                     throw new JsThrow(realm.NewTypeError("Constructor FinalizationRegistry requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, r => r.FinalizationRegistryPrototype);
                 return JsValue.Object(Construct(realm, runtime, instProto, args));
             },
             isConstructor: true);
@@ -34,32 +34,22 @@ public static class FinalizationRegistryCtor
         IntrinsicHelpers.DefineMethod(realm, proto, "register", 2, (thisV, args) =>
         {
             var fr = ThisRegistry(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
-            {
-                throw new JsThrow(realm.NewTypeError("FinalizationRegistry.register: target must be an object"));
-            }
-
-            var target = args[0].AsObject;
+            var targetV = args.Length > 0 ? args[0] : JsValue.Undefined;
+            var target = WeakKey.Require(realm, targetV, "FinalizationRegistry.register: target");
             var held = args.Length > 1 ? args[1] : JsValue.Undefined;
             // Spec: heldValue must not be the same as target.
-            if (held.IsObject && ReferenceEquals(held.AsObject, target))
+            if (AbstractOperations.SameValue(targetV, held))
             {
                 throw new JsThrow(realm.NewTypeError("FinalizationRegistry.register: heldValue must not be the target"));
             }
 
-            JsObject? token = null;
-            if (args.Length > 2)
+            var t = args.Length > 2 ? args[2] : JsValue.Undefined;
+            WeakKey? token = WeakKey.TryCreate(realm, t, out var tokenKey) ? tokenKey : null;
+            if (token is null && !t.IsUndefined)
             {
-                var t = args[2];
-                if (t.IsObject)
-                {
-                    token = t.AsObject;
-                }
-                else if (!t.IsUndefined)
-                {
-                    throw new JsThrow(realm.NewTypeError("FinalizationRegistry.register: unregisterToken must be an object or undefined"));
-                }
+                throw new JsThrow(realm.NewTypeError("FinalizationRegistry.register: unregisterToken must be an object, a non-registered symbol or undefined"));
             }
+
             fr.Register(target, held, token);
             return JsValue.Undefined;
         });
@@ -68,12 +58,8 @@ public static class FinalizationRegistryCtor
         IntrinsicHelpers.DefineMethod(realm, proto, "unregister", 1, (thisV, args) =>
         {
             var fr = ThisRegistry(realm, thisV);
-            if (args.Length == 0 || !args[0].IsObject)
-            {
-                throw new JsThrow(realm.NewTypeError("FinalizationRegistry.unregister: token must be an object"));
-            }
-
-            return JsValue.Boolean(fr.Unregister(args[0].AsObject));
+            var token = WeakKey.Require(realm, args.Length > 0 ? args[0] : JsValue.Undefined, "FinalizationRegistry.unregister: token");
+            return JsValue.Boolean(fr.Unregister(token));
         });
 
         realm.FinalizationRegistryConstructor = ctor;

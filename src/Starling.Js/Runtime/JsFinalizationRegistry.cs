@@ -28,18 +28,19 @@ public sealed class JsFinalizationRegistry : JsObject
         _cleanupCallback = cleanupCallback;
     }
 
-    /// <summary>§26.2.3.2 — record a weak entry.</summary>
-    public void Register(JsObject target, JsValue heldValue, JsObject? unregisterToken)
+    /// <summary>§26.2.3.2 — record a weak entry. A null token means the entry
+    /// cannot be unregistered.</summary>
+    public void Register(WeakKey target, JsValue heldValue, WeakKey? unregisterToken)
     {
         _entries.Add(new Entry(
-            new WeakReference<JsObject>(target),
+            new WeakReference<object>(target.Target),
             heldValue,
-            unregisterToken is null ? null : new WeakReference<JsObject>(unregisterToken)));
+            unregisterToken is { } token ? new WeakReference<object>(token.Target) : null));
     }
 
     /// <summary>§26.2.3.3 — remove every entry registered with the given
     /// token. Returns <c>true</c> when at least one entry was removed.</summary>
-    public bool Unregister(JsObject token)
+    public bool Unregister(WeakKey token)
     {
         var removed = false;
         for (var i = _entries.Count - 1; i >= 0; i--)
@@ -55,7 +56,7 @@ public sealed class JsFinalizationRegistry : JsObject
                 continue;
             }
 
-            if (ReferenceEquals(t, token))
+            if (ReferenceEquals(t, token.Target))
             {
                 _entries.RemoveAt(i);
                 removed = true;
@@ -113,7 +114,7 @@ public sealed class JsFinalizationRegistry : JsObject
     internal JsRuntime? JsRuntimeHandle { get; set; }
 
     private sealed record Entry(
-        WeakReference<JsObject> Target,
+        WeakReference<object> Target,
         JsValue HeldValue,
-        WeakReference<JsObject>? Token);
+        WeakReference<object>? Token);
 }
