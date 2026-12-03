@@ -1313,11 +1313,17 @@ public sealed partial class JsVm
                     case Opcode.ResolveGlobalReference:
                         {
                             var name = (string)constants[ReadU16(code, ref ip)]!;
-                            var target = frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out _)
-                                ? GlobalReferenceEvalVar
-                                : _runtime.Realm.GlobalLexicals.ContainsKey(name) || _runtime.Realm.GlobalObject.Has(name)
-                                    ? GlobalReferenceGlobalEnv
-                                    : GlobalReferenceUnresolvable;
+                            // An eval var Reference keeps the binding's cell, which
+                            // names its owning store even after a delete.
+                            if (frame.FrameVarStore is { } refVars && refVars.TryGet(name, out var refCell))
+                            {
+                                Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(refCell));
+                                break;
+                            }
+
+                            var target = _runtime.Realm.GlobalLexicals.ContainsKey(name) || _runtime.Realm.GlobalObject.Has(name)
+                                ? GlobalReferenceGlobalEnv
+                                : GlobalReferenceUnresolvable;
                             Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(target));
                             break;
                         }
@@ -1325,21 +1331,37 @@ public sealed partial class JsVm
                         {
                             var name = (string)constants[ReadU16(code, ref ip)]!;
                             var value = Pop(stack, ref sp);
-                            var target = (int)Pop(stack, ref sp).AsNumber;
-                            if (target == GlobalReferenceUnresolvable)
+                            var reference = Pop(stack, ref sp);
+                            if (reference.IsObject)
+                            {
+                                // §9.1.1.1.5 — write the binding in the store that
+                                // owned it when the Reference resolved.
+                                var refCell = (Cell)reference.AsObject;
+                                if (frame.FrameVarStore is { } refVars
+                                    && refVars.TryGetDeleted(refCell, out var owner, out var deletedName))
+                                {
+                                    if (owner.TryGetOwn(deletedName, out var current))
+                                    {
+                                        current.Value = value;
+                                    }
+                                    else if (frame.FrameStrict)
+                                    {
+                                        throw new JsThrow(_runtime.Realm.NewReferenceError(deletedName + " is not defined"));
+                                    }
+                                    else
+                                    {
+                                        refCell.Value = value;
+                                        owner.Recreate(deletedName, refCell);
+                                    }
+                                }
+                                else
+                                {
+                                    refCell.Value = value;
+                                }
+                            }
+                            else if ((int)reference.AsNumber == GlobalReferenceUnresolvable && frame.FrameStrict)
                             {
                                 throw new JsThrow(_runtime.Realm.NewReferenceError(name + " is not defined"));
-                            }
-
-                            if (target == GlobalReferenceEvalVar)
-                            {
-                                // A deleted eval var is a binding that no longer exists.
-                                if (frame.FrameVarStore is not { } varStore || !varStore.TryGet(name, out var evCell))
-                                {
-                                    throw new JsThrow(_runtime.Realm.NewReferenceError(name + " is not defined"));
-                                }
-
-                                evCell.Value = value;
                             }
                             else
                             {
@@ -6275,7 +6297,6 @@ public sealed partial class JsVm
     // Keep a global assignment from switching to eval-var lookup after its
     // right side creates an eval binding.
     private const int GlobalReferenceUnresolvable = 0;
-    private const int GlobalReferenceEvalVar = 1;
     private const int GlobalReferenceGlobalEnv = 2;
 
     /// <summary>§9.1.1.4.5 SetMutableBinding on the global Environment Record:

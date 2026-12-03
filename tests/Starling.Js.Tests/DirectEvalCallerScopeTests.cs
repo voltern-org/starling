@@ -556,4 +556,40 @@ public class DirectEvalCallerScopeTests
               `);
             })();
             """).AsString.Should().Be("vw,vw,vw,vw,vw,vw");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s", "9.1.1.1.5 SetMutableBinding")]
+    [SpecFact]
+    public void Strict_write_to_an_eval_var_deleted_by_the_right_side_throws()
+        => Eval("""
+            function g1() {
+              eval('var x = 1');
+              function h() {
+                eval('var x = 10');
+                function del() { return delete x; }
+                var f = function () { 'use strict'; x = (del(), 5); };
+                try { f(); } catch (e) { return e.constructor.name + '|g=' + x; }
+                return 'ok|g=' + x;
+              }
+              return h();
+            }
+            g1();
+            """).AsString.Should().Be("ReferenceError|g=1");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s", "9.1.1.1.5 SetMutableBinding")]
+    [SpecFact]
+    public void Sloppy_write_to_an_eval_var_deleted_by_the_right_side_recreates_it()
+        => Eval("""
+            function g1() {
+              eval('var x = 1');
+              function h() {
+                eval('var x = 10');
+                function del() { return delete x; }
+                var f = function () { x = (del(), 5); };
+                f();
+                return x;
+              }
+              return h() + '|' + x;
+            }
+            g1();
+            """).AsString.Should().Be("5|1");
 }

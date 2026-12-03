@@ -122,14 +122,14 @@ public enum Opcode : byte
     /// so the key's evaluation aborts the whole class/object definition.</summary>
     LoadGlobalChecked, // [u16 nameIdx] → push global by name, throw ReferenceError if absent
     StoreGlobal,    // [u16 nameIdx] → pop value, store global
-    /// <summary>[u16 nameIdx] — select unresolvable, eval-var lookup, or the
-    /// global environment before a strict assignment's right side runs
-    /// (§13.15.2 step 1.a). Push the numeric target category.</summary>
+    /// <summary>[u16 nameIdx] — resolve an assignment target before its right
+    /// side runs (§13.15.2 step 1.a): push the eval var's Cell, or the numeric
+    /// category unresolvable or global environment.</summary>
     ResolveGlobalReference,
     /// <summary>[u16 nameIdx] — stack: [..., target, value] → [..., value].
-    /// An unresolvable target throws ReferenceError after the right side.
-    /// A global target bypasses eval vars created by the right side.
-    /// Eval-var targets retain the frame's chained lookup.</summary>
+    /// An unresolvable target throws ReferenceError after the right side in
+    /// strict code. A global target bypasses eval vars created by the right
+    /// side. An eval-var target (its Cell) writes the store that owned it.</summary>
     StoreGlobalReference,
     /// <summary>[u16 nameIdx] — gap:script-top-var-not-global. Idempotent
     /// CreateGlobalVarBinding (§16.1.7 / §9.1.1.4.16): if the global object

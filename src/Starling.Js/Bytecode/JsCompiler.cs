@@ -5210,7 +5210,9 @@ public sealed partial class JsCompiler
             // name resolves its Reference before the right side runs. It throws
             // if that Reference was unresolvable, and writes the Environment
             // Record found then, even if the right side created a nearer binding.
-            if (a.Op == JsTokenKind.Eq && _b.IsStrict && !IsFnSelfName(id.Name)
+            // Sloppy code does the same where an eval var may own the name, so a
+            // right side that deletes that var recreates it in the same record.
+            if (a.Op == JsTokenKind.Eq && (_b.IsStrict || _evalVarsMayShadow) && !IsFnSelfName(id.Name)
                 && !TryResolveLocal(id.Name, out _) && !TryResolveUpvalue(id.Name, out _)
                 && _callerScopeNames?.Contains(id.Name) != true)
             {
