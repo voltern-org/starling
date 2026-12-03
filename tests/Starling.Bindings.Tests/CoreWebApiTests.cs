@@ -82,6 +82,23 @@ public sealed class CoreWebApiTests
     }
 
     [TestMethod]
+    [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/structured-data.html#structureddeserialize", "2.7.7")]
+    public void Structured_clone_keeps_each_typed_array_kind_and_backing_buffer()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            var types = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array,
+                Uint32Array, Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array];
+            var buffer = new ArrayBuffer(32);
+            var copy = structuredClone({ buffer, views: types.map(T => new T(buffer, 8, 2)) });
+            globalThis.match = copy.buffer !== buffer && copy.views.every((v, i) => v.buffer === copy.buffer
+                && v.byteOffset === 8 && v.length === 2 && Object.getPrototypeOf(v) === types[i].prototype
+                && Object.prototype.toString.call(v) === '[object ' + types[i].name + ']');
+            """);
+        env.Runtime.GetGlobal("match").AsBool.Should().BeTrue();
+    }
+
+    [TestMethod]
     public void Text_encoding_base64_structuredClone_and_dom_exception_are_available()
     {
         var env = FetchTests.NewEnv("https://example.test/");

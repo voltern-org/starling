@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using Starling.Js.Runtime;
 using Value = Starling.Js.Hosting.SerializedValue;
@@ -7,6 +8,26 @@ namespace Starling.Bindings;
 
 internal static class StructuredClone
 {
+    private static readonly FrozenDictionary<Value.ElementType, (JsTypedArrayKind Kind, string Constructor)> ArrayKinds =
+        new Dictionary<Value.ElementType, (JsTypedArrayKind, string)>
+        {
+            [Value.ElementType.Int8] = (JsTypedArrayKind.Int8, "Int8Array"),
+            [Value.ElementType.Uint8] = (JsTypedArrayKind.Uint8, "Uint8Array"),
+            [Value.ElementType.Uint8Clamped] = (JsTypedArrayKind.Uint8Clamped, "Uint8ClampedArray"),
+            [Value.ElementType.Int16] = (JsTypedArrayKind.Int16, "Int16Array"),
+            [Value.ElementType.Uint16] = (JsTypedArrayKind.Uint16, "Uint16Array"),
+            [Value.ElementType.Int32] = (JsTypedArrayKind.Int32, "Int32Array"),
+            [Value.ElementType.Uint32] = (JsTypedArrayKind.Uint32, "Uint32Array"),
+            [Value.ElementType.Float16] = (JsTypedArrayKind.Float16, "Float16Array"),
+            [Value.ElementType.Float32] = (JsTypedArrayKind.Float32, "Float32Array"),
+            [Value.ElementType.Float64] = (JsTypedArrayKind.Float64, "Float64Array"),
+            [Value.ElementType.BigInt64] = (JsTypedArrayKind.BigInt64, "BigInt64Array"),
+            [Value.ElementType.BigUint64] = (JsTypedArrayKind.BigUint64, "BigUint64Array"),
+        }.ToFrozenDictionary();
+
+    private static readonly FrozenDictionary<JsTypedArrayKind, Value.ElementType> ElementTypes =
+        ArrayKinds.ToFrozenDictionary(pair => pair.Value.Kind, pair => pair.Key);
+
     public static Value Serialize(JsRealm realm, JsValue source)
     {
         var seen = new Dictionary<JsObject, Value>(ReferenceEqualityComparer.Instance);
@@ -40,7 +61,7 @@ internal static class StructuredClone
                 JsSet => new Value.Set(),
                 JsArray a => new Value.Array((uint)a.LengthLong),
                 JsArrayBuffer { IsDetached: false, IsShared: false } b => new Value.Buffer(b.GetSpan().ToArray()),
-                JsTypedArray { IsOutOfBounds: false } a => new Value.TypedArray(Enum.Parse<Value.ElementType>(a.Kind.ToString()),
+                JsTypedArray { IsOutOfBounds: false } a when ElementTypes.TryGetValue(a.Kind, out var type) => new Value.TypedArray(type,
                     (Value.Buffer)Visit(JsValue.Object(a.Buffer)), a.ByteOffset, a.Length),
                 JsDataView { IsOutOfBounds: false } d => new Value.DataView((Value.Buffer)Visit(JsValue.Object(d.Buffer)), d.ByteOffset, d.ViewByteLength),
                 FileObject f => new Value.File(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified),
@@ -54,13 +75,13 @@ internal static class StructuredClone
             switch (copy)
             {
                 case Value.Map m:
-                    foreach (var (key, item) in ((JsMap)obj).LiveEntries())
+                    foreach (var (key, item) in ((JsMap)obj).LiveEntries().ToArray())
                     {
                         m.Entries.Add((Visit(key), Visit(item)));
                     }
                     break;
                 case Value.Set s:
-                    foreach (var item in ((JsSet)obj).LiveValues())
+                    foreach (var item in ((JsSet)obj).LiveValues().ToArray())
                     {
                         s.Values.Add(Visit(item));
                     }
@@ -69,7 +90,10 @@ internal static class StructuredClone
                     var props = copy is Value.Object o ? o.Properties : ((Value.Array)copy).Properties;
                     foreach (var key in obj.EnumerableKeys().ToArray())
                     {
-                        props.Add(key, Visit(obj.Get(key)));
+                        if (obj.HasOwn(key))
+                        {
+                            props.Add(key, Visit(AbstractOperations.Get(realm.ActiveVm, obj, key)));
+                        }
                     }
                     break;
             }
@@ -108,7 +132,7 @@ internal static class StructuredClone
                 Value.Array => new JsArray(realm),
                 Value.Object => realm.NewOrdinaryObject(),
                 Value.Buffer b => CoreWebApiBinding.NewArrayBuffer(realm, b.Bytes),
-                Value.TypedArray a => new JsTypedArray(Prototype(a.Type + "Array"), Enum.Parse<JsTypedArrayKind>(a.Type.ToString()),
+                Value.TypedArray a when ArrayKinds.TryGetValue(a.Type, out var kind) => new JsTypedArray(Prototype(kind.Constructor), kind.Kind,
                     (JsArrayBuffer)Visit(a.Backing).AsObject, a.ByteOffset, a.Length),
                 Value.DataView d => new JsDataView(realm.DataViewPrototype, (JsArrayBuffer)Visit(d.Backing).AsObject, d.ByteOffset, d.ByteLength, false),
                 Value.Blob b => new BlobObject(Prototype("Blob"), b.Bytes.ToArray(), b.Type),

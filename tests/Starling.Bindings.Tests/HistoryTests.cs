@@ -9,6 +9,59 @@ namespace Starling.Bindings.Tests;
 public sealed class HistoryTests
 {
     [TestMethod]
+    [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal", "2.7.4")]
+    public void Pushed_state_reads_initial_enumerable_keys_that_are_still_own_properties()
+    {
+        var (runtime, _) = BuildEnv("https://example.com/");
+        Eval(runtime, """
+            var source = { get first() {
+                delete this.removed;
+                this.added = 8;
+                Object.defineProperty(this, 'kept', { enumerable: false });
+                return this.kept + 1;
+            }, removed: 4, kept: 6 };
+            Object.setPrototypeOf(source, { removed: 5 });
+            history.pushState(source, '');
+            var saved = history.state;
+            result = [Object.keys(saved).join(','), saved.first, saved.kept].join(':');
+            """).AsString.Should().Be("first,kept:7:6");
+    }
+
+    [TestMethod]
+    [DataRow("history.pushState(source, '', '/other')")]
+    [DataRow("history.replaceState(source, '', '/other')")]
+    [DataRow("structuredClone(source)")]
+    [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal", "2.7.4")]
+    public void Throwing_getter_preserves_exception_and_history(string operation)
+    {
+        var (runtime, _) = BuildEnv("https://example.com/start");
+        Eval(runtime, $$"""
+            history.replaceState({ n: 1 }, '');
+            var previous = history.state;
+            var sentinel = {}, caught, source = { get n() { throw sentinel; } };
+            try { {{operation}}; } catch (e) { caught = e; }
+            result = [caught === sentinel, history.state === previous, history.length, location.pathname].join(':');
+            """).AsString.Should().Be("true:true:1:/start");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal", "2.7.4")]
+    public void Structured_clone_snapshots_collection_entries_before_reading_nested_getters()
+    {
+        var (runtime, _) = BuildEnv("https://example.com/");
+        Eval(runtime, """
+            var map = new Map(), set = new Set();
+            var key = { get n() { map.clear(); return 7; } };
+            var item = { get n() { set.clear(); return 9; } };
+            map.set(key, key); map.set('last', 2);
+            set.add(item); set.add('last');
+            var copy = structuredClone({ map, set, key, item });
+            result = [copy.key.n, copy.map.get(copy.key) === copy.key, copy.map.get('last'),
+                copy.item.n, copy.set.has(copy.item), copy.set.has('last')].join(':');
+            """).AsString.Should().Be("7:true:2:9:true:true");
+    }
+
+    [TestMethod]
     [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-state", "7.2.3")]
     public void Pushed_state_is_a_snapshot_with_stable_identity_until_traversal()
     {
