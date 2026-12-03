@@ -339,6 +339,14 @@ public sealed partial class JsCompiler
         // analysis must precede BindFunctionParameters so a captured + mutated
         // constructor parameter is promoted to a Cell (PromoteParamCell).
         sub.RunCaptureAnalysisForFunction(parameters, bodyBlock.Body);
+        // §10.2.2 [[Construct]] step 6 — a base constructor runs
+        // InitializeInstanceElements before its parameter defaults. A derived
+        // constructor runs them right after super(...).
+        if (!hasExtends)
+        {
+            sub._b.Emit(Opcode.RunFieldInits);
+        }
+
         // wp:M3-81 — a class constructor is a non-arrow function; its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
         sub.BindFunctionParameters(parameters, markInitializer: true, selfName: null);
@@ -356,14 +364,6 @@ public sealed partial class JsCompiler
         }
         else
         {
-            // Prologue:
-            //   Base class:    RunFieldInits before user body
-            //   Derived class: deferred — emitted right after super(...)
-            if (!hasExtends)
-            {
-                sub._b.Emit(Opcode.RunFieldInits);
-            }
-
             // wp:M3-04c2 — pre-allocate Cell slots for captured var/let/const
             // and hoist nested function declarations, exactly like
             // EmitFunctionBody, so closures formed in the constructor body
@@ -405,6 +405,7 @@ public sealed partial class JsCompiler
         var template = new JsFunction(ctorName, chunk, arity)
         {
             ConstructorKind = hasExtends ? ClassConstructorKind.Derived : ClassConstructorKind.Base,
+            SourceText = body.SourceText,
         };
         upvalues = sub._upvalues;
         return template;

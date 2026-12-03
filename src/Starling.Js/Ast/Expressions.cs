@@ -252,7 +252,12 @@ public sealed record ClassBody(
     IReadOnlyList<PropertyField> Fields,
     IReadOnlyList<BlockStatement> StaticBlocks,
     JsPosition Start, JsPosition End)
-    : AstNode(Start, End);
+    : AstNode(Start, End)
+{
+    /// <summary>§20.2.3.5 — the source text of the whole class, from its
+    /// first decorator or <c>class</c> keyword to the closing brace.</summary>
+    public required string SourceText { get; init; }
+}
 
 /// <summary>
 /// A method definition inside a class body. <see cref="Key"/> is an

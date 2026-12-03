@@ -29,6 +29,42 @@ public class ClassFieldTests
         ").AsString.Should().Be("TypeError,TypeError,TypeError,TypeError,TypeError,TypeError");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ecmascript-function-objects-construct-argumentslist-newtarget", "10.2.2 [[Construct]]")]
+    [SpecFact]
+    public void Base_constructor_initializes_fields_before_parameter_defaults()
+    {
+        Eval(@"
+            var out = [];
+            class A { #x = 'hello' + (out.push('field'), ''); constructor(o = (out.push('default'), this.#x)) { this.v = o; } }
+            out.push(new A().v);
+            class B { f = (() => { throw 10; })(); constructor(o = (() => { throw 20; })()) {} }
+            try { new B(); } catch (e) { out.push(e); }
+            out.join();
+        ").AsString.Should().Be("field,default,hello,10");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-static-semantics-propname", "8.6.5 Static Semantics: PropName")]
+    [SpecFact]
+    public void String_literal_constructor_key_is_the_class_constructor()
+    {
+        Eval(@"
+            class A { 'constructor'() { return {}; } }
+            class B extends class {} { ""constructor""() { return {}; } }
+            class C { ['constructor']() { return 1; } }
+            [new A() instanceof A, new B() instanceof B, new C().constructor() === 1].join();
+        ").AsString.Should().Be("false,false,true");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-function.prototype.tostring", "20.2.3.5 Function.prototype.toString")]
+    [SpecFact]
+    public void Class_toString_returns_the_class_source_text()
+    {
+        Eval(@"
+            class D extends Object { m() {} }
+            [(class {}).toString(), ((class   X {})).toString(), D.toString(), (class { constructor(a) {} }).toString()].join('|');
+        ").AsString.Should().Be("class {}|class   X {}|class D extends Object { m() {} }|class { constructor(a) {} }");
+    }
+
     [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Class auto-accessors")]
     [SpecFact]
     public void Accessor_initializer_function_takes_the_element_name()

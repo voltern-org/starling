@@ -42,6 +42,11 @@ public ref partial struct JsParser
         return new ClassDeclaration(name, baseClass, body, start, end) { Decorators = decorators };
     }
 
+    /// <summary>§15.7.1, §8.6.5 — PropName of a non-computed key is
+    /// "constructor" for both an identifier and a string literal.</summary>
+    private static bool IsConstructorPropName(Expression key)
+        => key is Identifier { Name: "constructor" } or StringLiteral { Value: "constructor" };
+
     /// <summary>Parse a class expression. The keyword <c>class</c> is the
     /// current token. The optional name binding is visible only inside the
     /// body per §15.7.5 (ClassExpression Static Semantics: BoundNames).</summary>
@@ -80,7 +85,7 @@ public ref partial struct JsParser
 
         try
         {
-            var body = ParseClassBody();
+            var body = ParseClassBody(start);
             return (baseClass, body, body.End);
         }
         finally
@@ -92,7 +97,7 @@ public ref partial struct JsParser
         }
     }
 
-    private ClassBody ParseClassBody()
+    private ClassBody ParseClassBody(JsPosition classStart)
     {
         NestingGuard.Ensure(_current.Start);
         var start = _current.Start;
@@ -139,7 +144,10 @@ public ref partial struct JsParser
             }
             var end = _current.End;
             Expect(JsTokenKind.RBrace, "expected '}' to close class body");
-            return new ClassBody(ctor, methods, fields, staticBlocks, start, end);
+            return new ClassBody(ctor, methods, fields, staticBlocks, start, end)
+            {
+                SourceText = SourceSlice(classStart, end),
+            };
         }
         finally
         {
@@ -420,7 +428,7 @@ public ref partial struct JsParser
             && !isAsync && !isGenerator
             && !computed
             && !isPrivate
-            && key is Identifier { Name: "constructor" };
+            && IsConstructorPropName(key);
         if (isCtor)
         {
             methodKind = MethodKind.Constructor;
@@ -432,7 +440,7 @@ public ref partial struct JsParser
         // A generator/async method named "constructor" (non-static) is a
         // SyntaxError (§15.7.1 Early Errors).
         if (!isStatic && (isAsync || isGenerator) && !computed && !isPrivate
-            && key is Identifier { Name: "constructor" })
+            && IsConstructorPropName(key))
         {
             throw new JsParseException(
                 "class constructor may not be a generator or async method", memberStart);
@@ -441,7 +449,7 @@ public ref partial struct JsParser
         // (`get constructor`/`set constructor`). A non-computed, non-private
         // method named "constructor" is the constructor itself (isCtor above).
         if (!isStatic && methodKind is MethodKind.Get or MethodKind.Set
-            && !computed && !isPrivate && key is Identifier { Name: "constructor" })
+            && !computed && !isPrivate && IsConstructorPropName(key))
         {
             throw new JsParseException(
                 "class constructor may not be an accessor", memberStart);
