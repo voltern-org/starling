@@ -343,6 +343,19 @@ public class FunctionTests
             .AsString.Should().Be("function [Symbol.split]() { [native code] }|function [Symbol.hasInstance]() { [native code] }");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-forbidden-extensions", "Forbidden Extensions")]
+    public void Only_plain_sloppy_functions_have_own_caller_and_arguments()
+    {
+        Run("""
+            var o = { m() {}, get g() {}, set s(v) {} };
+            var fns = [o.m, Object.getOwnPropertyDescriptor(o, 'g').get, Object.getOwnPropertyDescriptor(o, 's').set];
+            var r = fns.map(f => f.hasOwnProperty('caller') || f.hasOwnProperty('arguments'));
+            r.push(function () {}.hasOwnProperty('arguments'));
+            r.join();
+            """).AsString.Should().Be("false,false,false,true");
+    }
+
     // ---------------------------------------------------------------- Helpers
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-createdynamicfunction", "20.2.1.1.1 CreateDynamicFunction")]

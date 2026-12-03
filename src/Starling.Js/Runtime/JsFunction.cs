@@ -226,7 +226,7 @@ public sealed class JsFunction : JsObject
         // poisoned prototype path.
         if (!template.Body.IsStrict && template.Kind == JsFunctionKind.Normal
             && template.ConstructorKind == ClassConstructorKind.None
-            && !template.Body.IsArrow && template.HomeObject is null)
+            && !template.Body.IsArrow && !template.IsMethodDefinition && template.HomeObject is null)
         {
             fn.DefineOwnProperty("arguments",
                 PropertyDescriptor.Data(JsValue.Null, writable: false, enumerable: false, configurable: false));
