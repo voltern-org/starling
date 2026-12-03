@@ -21,6 +21,11 @@ namespace Starling.Js.Runtime;
 /// </remarks>
 public class JsObject
 {
+    /// <summary>§B.3.6 [[IsHTMLDDA]]: <c>typeof</c> gives <c>"undefined"</c>,
+    /// ToBoolean gives false, and the object is loosely equal to <c>null</c>
+    /// and <c>undefined</c>. Hosts set it for <c>document.all</c>.</summary>
+    public bool IsHTMLDDA { get; init; }
+
     // ----- String-keyed storage -----
     // Fast mode: _shape != null, values in _slots. Dictionary mode: _shape ==
     // null, descriptors in _properties (+ _stringKeyOrder for creation order).

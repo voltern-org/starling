@@ -434,6 +434,12 @@ public sealed class Test262Runner
                 return vm.RunEval(chunk);
             }, isConstructor: false)));
 
+        // $262.IsHTMLDDA — an object with the [[IsHTMLDDA]] slot (§B.3.6).
+        // Calling it with no argument or "" returns null, as the harness expects.
+        host.Set("IsHTMLDDA", JsValue.Object(new JsNativeFunction(realm, "IsHTMLDDA", length: 0,
+            (_, _) => JsValue.Null, isConstructor: false)
+        { IsHTMLDDA = true }));
+
         // $262.createRealm() — spin up an independent realm and return its $262.
         host.Set("createRealm", JsValue.Object(new JsNativeFunction(realm, "createRealm", length: 0,
             (_, _) =>

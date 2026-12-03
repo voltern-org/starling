@@ -152,7 +152,7 @@ public readonly struct JsValue : IEquatable<JsValue>
         JsValueKind.Boolean => v._num != 0,
         JsValueKind.Number => v._num != 0 && !double.IsNaN(v._num),
         JsValueKind.String => v.StringLength > 0,
-        JsValueKind.Object => true,
+        JsValueKind.Object => !((JsObject)v._ref!).IsHTMLDDA,
         JsValueKind.BigInt => !((BigInteger)v._ref!).IsZero,
         JsValueKind.Symbol => true,
         _ => false,
@@ -407,6 +407,12 @@ public readonly struct JsValue : IEquatable<JsValue>
         }
         // null == undefined.
         if (a.IsNullish && b.IsNullish)
+        {
+            return true;
+        }
+
+        // §B.3.6.2 — an [[IsHTMLDDA]] object equals null and undefined.
+        if ((a.IsNullish && b.IsObject && b.AsObject.IsHTMLDDA) || (b.IsNullish && a.IsObject && a.AsObject.IsHTMLDDA))
         {
             return true;
         }
