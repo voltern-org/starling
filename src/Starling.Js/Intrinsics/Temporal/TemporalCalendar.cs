@@ -18,6 +18,25 @@ internal static class TemporalCalendar
         return canonical is not null;
     }
 
+    /// <summary>The calendar argument of a Temporal constructor: undefined is
+    /// iso8601, a non-string is a TypeError, an unknown id a RangeError.</summary>
+    public static string CanonicalizeCalendarArgument(JsRealm realm, JsValue calendar)
+    {
+        if (calendar.IsUndefined)
+        {
+            return Iso8601;
+        }
+
+        if (!calendar.IsString)
+        {
+            throw TemporalBuiltins.TypeError(realm, "calendar must be a string");
+        }
+
+        return TryCanonicalizeCalendar(calendar.AsString, out var canonical)
+            ? canonical
+            : throw TemporalBuiltins.RangeError(realm, $"unsupported calendar: {calendar.AsString}");
+    }
+
     /// <summary>The implementation of a canonical calendar id.</summary>
     public static CalendarSystem Get(string calendar) => CalendarSystem.ForId(calendar);
 
