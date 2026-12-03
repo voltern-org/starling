@@ -120,6 +120,22 @@ public class UsingDeclarationTests
             log.join();
             """).AsString.Should().Be("n2,dispose head");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-continue-statement", "14.8 The continue Statement")]
+    [SpecFact]
+    public void Each_label_of_a_for_loop_reaches_the_loop()
+    {
+        Eval(Prelude + """
+            var n = 0;
+            a: b: for (using r = res('head'); n < 3; n++) { if (n === 0) { continue a; } if (n === 1) { continue b; } log.push('n' + n); }
+            log.join();
+            """).AsString.Should().Be("n2,dispose head");
+        Eval("""
+            var s = '';
+            a: b: c: for (let i = 0; i < 4; i++) { if (i === 0) { continue a; } if (i === 3) { break a; } s += i; }
+            s;
+            """).AsString.Should().Be("12");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-class-definitions-static-semantics-early-errors", "15.7.1 Static Semantics: Early Errors")]
     [SpecFact]
     public void Await_using_is_an_error_in_a_class_static_block()

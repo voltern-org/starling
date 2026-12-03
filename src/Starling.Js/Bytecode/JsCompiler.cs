@@ -2531,6 +2531,20 @@ public sealed partial class JsCompiler
         _b.Emit(Opcode.EndFinally);
     }
 
+    /// <summary>Outer labels of a label chain that ends in a loop, mapped to
+    /// the chain's innermost label.</summary>
+    private readonly Dictionary<string, string> _labelAliases = new(StringComparer.Ordinal);
+
+    private static LabeledStatement InnermostLabeled(LabeledStatement ls)
+    {
+        while (ls.Body is LabeledStatement inner)
+        {
+            ls = inner;
+        }
+
+        return ls;
+    }
+
     /// <summary>wp:M3-03e — emit a labeled statement. Strips the label and
     /// passes it to the inner statement so that a labeled switch or loop can
     /// register the label on its <see cref="LoopFrame"/>. After the inner
@@ -2545,6 +2559,21 @@ public sealed partial class JsCompiler
         // synthetic switch-like break-only frame.
         switch (ls.Body)
         {
+            // §14.13.4 — every label of `a: b: loop` names the loop. The loop
+            // frame holds the innermost label; an outer one resolves to it.
+            case LabeledStatement inner when InnermostLabeled(inner).Body is WhileStatement or DoWhileStatement
+                or ForStatement or ForOfStatement or ForInStatement:
+                _labelAliases[ls.Label] = InnermostLabeled(inner).Label;
+                try
+                {
+                    EmitLabeledStatement(inner);
+                }
+                finally
+                {
+                    _labelAliases.Remove(ls.Label);
+                }
+
+                return;
             case WhileStatement w:
                 EmitWhile(w, ls.Label);
                 return;
@@ -3646,6 +3675,10 @@ public sealed partial class JsCompiler
         }
 
         LoopFrame? targetFrame = null;
+        if (label is not null && _labelAliases.TryGetValue(label, out var innermost))
+        {
+            label = innermost;
+        }
 
         if (label is not null)
         {

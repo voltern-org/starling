@@ -379,11 +379,12 @@ public ref partial struct JsParser
 
     /// <summary>A label on <c>for (using …; …)</c> names the loop, not the
     /// block that holds its scope, so <c>continue label</c> still reaches it.
+    /// An inner label has already moved onto the loop.
     /// Returns null when <paramref name="body"/> is not such a block.</summary>
     private static BlockStatement? LabelUsingFor(string label, Statement body, JsPosition start)
     {
-        if (body is not BlockStatement { Body: [_, _, TryStatement { IsUsingScope: true, Block.Body: [ForStatement { Init: VariableDeclaration init } loop] } ts] } block
-            || !IsUsing(init, out _))
+        if (body is not BlockStatement { Body: [_, _, TryStatement { IsUsingScope: true, Block.Body: [var loop] } ts] } block
+            || Unlabel(loop) is not ForStatement { Init: VariableDeclaration init } || !IsUsing(init, out _))
         {
             return null;
         }
