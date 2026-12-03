@@ -51,11 +51,27 @@ public class JsForHeaderNoInTests
             "for (var x = {...'x' in {}, a: 'x' in {}}; false;) ;",
             "for (var [a = 'x' in {}] = []; false;) ;",
             "for (var {a = 'x' in {}, b: c = 'x' in {}} = {}; false;) ;",
+            "for (var f = () => class { x = 'x' in {}; static y = 'x' in {}; #z = 'x' in {}; }; false;) ;",
+            "for (var f = () => class { accessor x = 'x' in {}; }; false;) ;",
+            "class C extends Object { m() { for (var f = () => super['x' in {}]; false;) ; } }",
         ];
         foreach (var source in sources)
         {
             var parse = () => new JsParser(source).ParseProgram();
             parse.Should().NotThrow(source);
+        }
+
+        // Controls: an `in` outside those boundaries still ends the initializer.
+        string[] controls =
+        [
+            "for (var f = () => class { x = 0 }.x in {}; false;) ;",
+            "for (var f = () => g('x') in {}; false;) ;",
+            "for (var f = () => c ? 0 : 'x' in {}; false;) ;",
+        ];
+        foreach (var source in controls)
+        {
+            var parse = () => new JsParser(source).ParseProgram();
+            parse.Should().Throw<JsParseException>(source);
         }
 
         Eval("var r; for (var o = {v: 'x' in {x: 1}}; r === undefined;) { r = o.v; } r").AsBool.Should().BeTrue();

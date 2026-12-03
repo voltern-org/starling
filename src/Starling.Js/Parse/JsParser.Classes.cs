@@ -400,7 +400,7 @@ public ref partial struct JsParser
                 _moduleTopAwait = false;
                 _superPropertyDepth = savedFieldSuper + 1;
                 _newTargetDepth = savedFieldNewTarget + 1;
-                try { init = ParseAssignment(); }
+                try { init = ParseAssignmentAllowingIn(); }
                 finally { _moduleTopAwait = savedFieldModuleAwait; _superPropertyDepth = savedFieldSuper; _newTargetDepth = savedFieldNewTarget; }
             }
             var fieldEnd = _current.End;
@@ -673,7 +673,7 @@ public ref partial struct JsParser
             _newTargetDepth = savedNewTarget + 1;
             try
             {
-                init = ParseAssignment();
+                init = ParseAssignmentAllowingIn();
             }
             finally
             {
@@ -825,7 +825,7 @@ public ref partial struct JsParser
                 throw new JsParseException("'super' keyword unexpected here", start);
             }
 
-            var expr = ParseAssignment();
+            var expr = ParseBracketedExpressionAllowingIn();
             var end = _current.End;
             Expect(JsTokenKind.RBracket, "expected ']' after computed super key");
             return new SuperPropertyExpression(expr, Computed: true, start, end);
