@@ -328,7 +328,7 @@ public class JsObject
     internal void AddPrivateBrand(string mangledName, JsObject? methodHolder)
         => (_privateBrands ??= new Dictionary<string, JsObject?>(StringComparer.Ordinal)).TryAdd(mangledName, methodHolder);
 
-    /// <summary>The spec's [[PrivateElements]] values, keyed by mangled private name.
+    /// <summary>The spec's [[PrivateElements]] values, keyed by private brand name.
     /// They are not properties: no internal method, Proxy trap or key list sees them,
     /// and integrity levels do not change them.</summary>
     private Dictionary<string, PropertyDescriptor>? _privateElements;

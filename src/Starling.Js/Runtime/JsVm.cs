@@ -4127,7 +4127,7 @@ public sealed partial class JsVm
                     // invokes any getter; a §13.3.4 get on a set-only accessor is
                     // a TypeError.
                     var obj = receiver.AsObject;
-                    var (getDesc, _) = FindPrivateDescriptor(obj, name, ResolvePrivateBrand(frame, name));
+                    var (getDesc, _) = FindPrivateDescriptor(obj, ResolvePrivateBrand(frame, name));
                     if (getDesc is { IsAccessor: true } ga)
                     {
                         if (ga.Getter is null)
@@ -4163,7 +4163,7 @@ public sealed partial class JsVm
                     // private method is a TypeError. A private field writes its
                     // own slot directly.
                     var sobj = receiver.AsObject;
-                    var (setDesc, ownsField) = FindPrivateDescriptor(sobj, name, ResolvePrivateBrand(frame, name));
+                    var (setDesc, ownsField) = FindPrivateDescriptor(sobj, ResolvePrivateBrand(frame, name));
                     if (setDesc is { IsAccessor: true } sa)
                     {
                         if (sa.Setter is null)
@@ -4183,7 +4183,7 @@ public sealed partial class JsVm
                     }
                     else
                     {
-                        sobj.SetPrivateElement(name, PropertyDescriptor.Data(value, writable: true, enumerable: false, configurable: false));
+                        sobj.SetPrivateElement(ResolvePrivateBrand(frame, name), PropertyDescriptor.Data(value, writable: true, enumerable: false, configurable: false));
                     }
                     Push(frame, ref stack, ref sp, ref maxSp, value);
                     break;
@@ -4213,7 +4213,7 @@ public sealed partial class JsVm
                             "Cannot initialize the same private member twice on the same object"));
                     }
 
-                    receiver.AsObject.SetPrivateElement(name,
+                    receiver.AsObject.SetPrivateElement(ResolvePrivateBrand(frame, name),
                         PropertyDescriptor.Data(value, writable: true, enumerable: false, configurable: false));
                     // §7.3.28 PrivateFieldAdd installs the private element onto
                     // the receiver's [[PrivateElements]] — i.e. the brand. The
@@ -6237,9 +6237,11 @@ public sealed partial class JsVm
                         writable: false, enumerable: false, configurable: true));
                 }
 
-                if (m.MangledPrivateKey is not null)
+                if (m.MangledPrivateKey is { } privateKey)
                 {
-                    InstallPrivateMethodOrAccessor(owner, keyForInstall, m.Kind, fnInstance);
+                    InstallPrivateMethodOrAccessor(owner,
+                        evalPrivateMap is not null && evalPrivateMap.TryGetValue(privateKey, out var methodBrand) ? methodBrand : privateKey,
+                        m.Kind, fnInstance);
                 }
                 else
                 {
@@ -6442,11 +6444,12 @@ public sealed partial class JsVm
                 var key = f.MangledPrivateKey ?? f.StaticKey!;
                 if (f.MangledPrivateKey is not null)
                 {
-                    ctorInstance.SetPrivateElement(key,
+                    var fieldBrand = evalPrivateMap is not null && evalPrivateMap.TryGetValue(key, out var fUniq) ? fUniq : key;
+                    ctorInstance.SetPrivateElement(fieldBrand,
                         PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: false, configurable: false));
                     // §15.7.10 — only the constructor object carries the brand
                     // for a static private field.
-                    ctorInstance.AddPrivateBrand(evalPrivateMap is not null && evalPrivateMap.TryGetValue(key, out var fUniq) ? fUniq : key);
+                    ctorInstance.AddPrivateBrand(fieldBrand);
                 }
                 else
                 {
@@ -6527,25 +6530,19 @@ public sealed partial class JsVm
         obj.PreventExtensions();
     }
 
-    /// <summary>Locate a private member's descriptor for a mangled name: a
-    /// private field lives as an OWN property on the instance (defined via
-    /// <see cref="Opcode.DefinePrivateField"/>); a private method/accessor lives
-    /// on the class prototype (or the constructor, for statics). Returns the
-    /// descriptor and whether it was found as an own property of
-    /// <paramref name="obj"/> (i.e. a field, which the caller may write
-    /// directly).</summary>
     /// <summary>§7.3.27 PrivateElementFind — a private method or accessor is
     /// read from the object that holds it (never through the receiver, which
     /// may be a Proxy or an object that does not inherit the class prototype);
-    /// a private field is an own property of the receiver.</summary>
-    private static (PropertyDescriptor? Desc, bool Own) FindPrivateDescriptor(JsObject obj, string name, string brand)
+    /// a private field is a private element of the receiver. Both are keyed by
+    /// the brand, which is unique to one evaluation of the class.</summary>
+    private static (PropertyDescriptor? Desc, bool Own) FindPrivateDescriptor(JsObject obj, string brand)
     {
         if (obj.PrivateMethodHolder(brand) is { } holder)
         {
-            return (holder.GetPrivateElement(name), false);
+            return (holder.GetPrivateElement(brand), false);
         }
 
-        return (obj.GetPrivateElement(name), true);
+        return (obj.GetPrivateElement(brand), true);
     }
 
     private static void InstallMethodOrAccessor(JsObject owner, string key, Starling.Js.Bytecode.ClassMethodKind kind, JsFunction fn)

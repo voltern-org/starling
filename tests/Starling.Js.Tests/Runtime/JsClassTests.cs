@@ -686,6 +686,29 @@ public class JsClassTests
         ").AsString.Should().Be("a,block1,b:late,block2");
     }
 
+    // §15.7.14 — each evaluation of a class creates new Private Names, so two
+    // classes from one class expression keep separate fields on one object.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Each_class_evaluation_has_its_own_private_field_storage()
+    {
+        Eval(@"
+            function make(v) {
+                return class extends (class { constructor(o) { return o; } }) {
+                    #x = v;
+                    static g(o) { return o.#x; }
+                    static s(o, w) { o.#x = w; }
+                };
+            }
+            var o = {};
+            var A = make(1), B = make(2);
+            new A(o); new B(o);
+            var before = A.g(o) + ',' + B.g(o);
+            A.s(o, 3);
+            before + '|' + A.g(o) + ',' + B.g(o);
+        ").AsString.Should().Be("1,2|3,2");
+    }
+
     // ----------------------------------------------------- Helpers
 
     private static void ExpectTypeError(string src)
