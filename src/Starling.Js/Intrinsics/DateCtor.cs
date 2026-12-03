@@ -199,6 +199,13 @@ public static class DateCtor
 
             return JsValue.String(FormatIsoString(d.TimeValueMs));
         });
+        IntrinsicHelpers.DefineMethod(realm, proto, "toTemporalInstant", 0, (thisV, _) =>
+        {
+            // Temporal: NumberToBigInt(t) × 10^6 throws RangeError for an invalid date.
+            var d = RequireDate(realm, thisV);
+            var epochNs = BigIntOps.NumberToBigInt(realm, d.TimeValueMs) * Temporal.TemporalMath.NsPerMillisecond;
+            return JsValue.Object(Temporal.TemporalInstant.Create(realm, epochNs, Temporal.TemporalIntrinsics.For(realm).InstantPrototype));
+        });
         IntrinsicHelpers.DefineMethod(realm, proto, "toJSON", 1, (thisV, _) =>
         {
             // §21.4.4.37 — generic: ToObject(this), ToPrimitive(number) to
