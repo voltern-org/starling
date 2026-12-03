@@ -29,7 +29,7 @@ public static class PromiseCtor
         // executor runs synchronously, receiving the (resolve, reject)
         // pair built from this promise's capability. Any thrown value
         // becomes the rejection reason.
-        var ctor = new JsNativeFunction("Promise", (newTarget, args) =>
+        var ctor = new JsNativeFunction(realm, "Promise", 1, (newTarget, args) =>
         {
             // §27.2.3.1 step 1: Promise requires `new` (or a derived super()).
             if (!IntrinsicHelpers.IsConstructInvocation(newTarget))

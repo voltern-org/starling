@@ -51,7 +51,7 @@ public static class ErrorCtor
     private static JsNativeFunction InstallError(JsRealm realm)
     {
         var proto = realm.ErrorPrototype;
-        var ctor = new JsNativeFunction("Error", (newTarget, args) =>
+        var ctor = new JsNativeFunction(realm, "Error", 1, (newTarget, args) =>
         {
             // §20.5.1.1 / OrdinaryCreateFromConstructor: when constructed via a
             // derived class (`class E extends Error {}`), super() threads E as
@@ -106,7 +106,7 @@ public static class ErrorCtor
     private static void InstallSubclass(JsRealm realm, string name, JsObject proto, JsNativeFunction parentCtor,
         Func<JsRealm, JsObject> protoSelector)
     {
-        var ctor = new JsNativeFunction(name, (newTarget, args) =>
+        var ctor = new JsNativeFunction(realm, name, 1, (newTarget, args) =>
         {
             var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, protoSelector);
             var instance = new JsObject(instProto) { IsErrorExotic = true };
@@ -126,7 +126,7 @@ public static class ErrorCtor
     private static void InstallAggregateError(JsRealm realm, JsNativeFunction parentCtor)
     {
         var proto = realm.AggregateErrorPrototype;
-        var ctor = new JsNativeFunction("AggregateError", (newTarget, args) =>
+        var ctor = new JsNativeFunction(realm, "AggregateError", 2, (newTarget, args) =>
         {
             // §20.5.7.1: create the object, then message, then cause, and only
             // then iterate `errors`.

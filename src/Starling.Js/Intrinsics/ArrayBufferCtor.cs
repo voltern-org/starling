@@ -12,7 +12,7 @@ public static class ArrayBufferCtor
         var proto = realm.ArrayBufferPrototype;
 
         JsNativeFunction? ctor = null;
-        ctor = new JsNativeFunction("ArrayBuffer", (newTarget, args) =>
+        ctor = new JsNativeFunction(realm, "ArrayBuffer", 1, (newTarget, args) =>
         {
             // §25.1.4.1 step 1: requires `new`. OrdinaryCreateFromConstructor
             // picks the prototype from new.target for `class B extends ArrayBuffer {}`.

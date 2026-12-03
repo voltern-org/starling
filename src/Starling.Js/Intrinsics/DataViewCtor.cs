@@ -13,7 +13,7 @@ public static class DataViewCtor
         var proto = realm.DataViewPrototype;
 
         JsNativeFunction? ctor = null;
-        ctor = new JsNativeFunction("DataView", (newTarget, args) =>
+        ctor = new JsNativeFunction(realm, "DataView", 1, (newTarget, args) =>
         {
             if (!IntrinsicHelpers.IsConstructInvocation(newTarget))
             {

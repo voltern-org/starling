@@ -24,7 +24,7 @@ public static class ObjectCtor
         // ----------------------------------------------------------- Constructor
         // §20.1.1 The Object Constructor — called as Object(v) or new Object(v).
         JsNativeFunction? ctor = null;
-        ctor = new JsNativeFunction("Object", (newTarget, args) =>
+        ctor = new JsNativeFunction(realm, "Object", 1, (newTarget, args) =>
         {
             // §20.1.1.1 step 1: when constructed with a new.target that is NOT
             // the Object constructor itself (i.e. a subclass via super()),

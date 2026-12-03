@@ -55,7 +55,7 @@ public static class IteratorIntrinsics
         var iterProto = realm.IteratorPrototype;
 
         JsNativeFunction? ctorBox = null;
-        var ctor = new JsNativeFunction("Iterator", (newTarget, args) =>
+        var ctor = new JsNativeFunction(realm, "Iterator", 0, (newTarget, args) =>
         {
             // §27.1.3.1 — Iterator is abstract: plain calls and direct `new
             // Iterator()` both throw; only subclass super() reaches the body.

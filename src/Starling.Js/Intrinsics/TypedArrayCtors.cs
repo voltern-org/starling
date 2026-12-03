@@ -32,7 +32,7 @@ public static class TypedArrayCtors
     /// concrete constructors inherit.</summary>
     private static JsNativeFunction InstallAbstractCtor(JsRealm realm, JsObject shared)
     {
-        var ctor = new JsNativeFunction("TypedArray", (_, _) =>
+        var ctor = new JsNativeFunction(realm, "TypedArray", 0, (_, _) =>
             throw new JsThrow(realm.NewTypeError("Abstract class TypedArray not directly constructable")), isConstructor: true);
         ctor.SetPrototypeOf(realm.FunctionPrototype);
         ArrayBufferCtor.DefineData(ctor, "prototype", JsValue.Object(shared), false, false, false);
@@ -52,7 +52,7 @@ public static class TypedArrayCtors
         var proto = new JsObject(realm.TypedArrayPrototype);
 
         JsNativeFunction? ctor = null;
-        ctor = new JsNativeFunction(name, (newTarget, args) =>
+        ctor = new JsNativeFunction(realm, name, 3, (newTarget, args) =>
         {
             // §23.2.5.1 step 1: a TypedArray constructor requires `new` (or a
             // derived super()). Resolve the instance prototype from new.target

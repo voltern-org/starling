@@ -136,7 +136,8 @@ public class CrossRealmExecutionTests
 
     /// <summary>When new.target's <c>prototype</c> is not an object, the
     /// instance gets the intrinsic prototype of new.target's realm, not of the
-    /// constructor's realm.</summary>
+    /// constructor's realm. A bound built-in constructor has no
+    /// <c>prototype</c>; its realm is its target's.</summary>
     [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-getprototypefromconstructor", "GetPrototypeFromConstructor")]
     public void Constructors_take_the_fallback_prototype_from_the_new_target_realm()
@@ -151,6 +152,21 @@ public class CrossRealmExecutionTests
             [Object.getPrototypeOf(Reflect.construct(ArrayBuffer, [8], C)) === other.ArrayBuffer.prototype,
              Object.getPrototypeOf(Reflect.construct(RegExp, ['a'], C)) === other.RegExp.prototype].join();
             """).AsString.Should().Be("true,true");
+
+        // A bound subclass constructor inherits its parent's "prototype"; a
+        // proxy that hides it makes GetFunctionRealm follow proxy, then bound
+        // function, to the constructor.
+        RunIn(host, """
+            var args = { DataView: [new ArrayBuffer(1)], Promise: [function () {}], AggregateError: [[]] };
+            var hidden = name => new other.Proxy(other[name].bind(null), { get: (t, k) => k === 'prototype' ? undefined : t[k] });
+            var bound = ['ArrayBuffer', 'DataView', 'Promise', 'Object', 'Function', 'Iterator', 'Error']
+              .map(name => [name, other[name].bind(null)]);
+            var proxied = ['TypeError', 'AggregateError', 'Int8Array'].map(name => [name, hidden(name)]);
+            bound.concat(proxied)
+              .filter(([name, nt]) => Object.getPrototypeOf(Reflect.construct(globalThis[name], args[name] || [], nt))
+                !== other[name].prototype)
+              .map(([name]) => name).join();
+            """).AsString.Should().BeEmpty("each constructor must take new.target's function realm");
     }
 
     /// <summary>A script in one realm can resume an async generator that

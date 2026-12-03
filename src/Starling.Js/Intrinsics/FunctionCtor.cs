@@ -28,7 +28,7 @@ public static class FunctionCtor
         // the last argument is the body, the rest are comma-joined into the
         // parameter list. We synthesize `(function anonymous(<params>){<body>})`,
         // compile it in global (eval) scope, and return the resulting function.
-        var ctor = new JsNativeFunction("Function", (newTarget, args) =>
+        var ctor = new JsNativeFunction(realm, "Function", 1, (newTarget, args) =>
         {
             var fn = BuildDynamicFunction(realm, args);
             // §20.2.1.1 CreateDynamicFunction uses OrdinaryCreateFromConstructor

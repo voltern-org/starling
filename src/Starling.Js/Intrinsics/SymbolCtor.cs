@@ -47,7 +47,7 @@ public static class SymbolCtor
 
         // §20.4.1.1 — Symbol has [[Construct]] (so `class S extends Symbol`
         // is valid), but step 1 throws when NewTarget is not undefined.
-        var ctor = new JsNativeFunction("Symbol", (newTarget, args) =>
+        var ctor = new JsNativeFunction(realm, "Symbol", 0, (newTarget, args) =>
         {
             if (IntrinsicHelpers.IsConstructInvocation(newTarget))
             {
