@@ -89,6 +89,13 @@ internal static class IdlInterfaces
     public static void Getter(JsRealm realm, JsObject target, string name, Func<JsValue, JsValue> getter) =>
         EventTargetBinding.DefineAccessor(realm, target, name, Translating(realm, (thisValue, _) => getter(thisValue)));
 
+    public static void Accessor(JsRealm realm, JsObject target, string name, Func<JsValue, JsValue> get, Action<JsValue, JsValue> set) =>
+        EventTargetBinding.DefineAccessor(realm, target, name, Translating(realm, (self, _) => get(self)), Translating(realm, (self, args) =>
+        {
+            set(self, IdlMarshal.Argument(args, 0));
+            return JsValue.Undefined;
+        }));
+
     /// <summary><paramref name="length"/> is the number of required arguments.</summary>
     public static void Operation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body) =>
         EventTargetBinding.DefineMethod(realm, target, name, Translating(realm, body), length);

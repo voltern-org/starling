@@ -176,11 +176,11 @@ public static class ReflectedAttributes
     // The standard requires a descendant of a shadow-including ancestor. Starling
     // compares roots, which is the same when no shadow tree is involved.
     private static bool InScope(Element element, Element target) =>
-        ReferenceEquals(element.GetRootNode(), target.GetRootNode());
+        ReferenceEquals(element.GetRootNode(default), target.GetRootNode(default));
 
     private static Element? FindById(Element element, string id)
     {
-        foreach (var node in element.GetRootNode().Descendants())
+        foreach (var node in element.GetRootNode(default).Descendants())
         {
             if (node is Element candidate && candidate.GetAttribute("id") == id)
             {

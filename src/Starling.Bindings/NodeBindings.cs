@@ -15,7 +15,7 @@ namespace Starling.Bindings;
 /// <remarks>
 /// <para><b>Selector grammar:</b> <c>querySelector</c> / <c>querySelectorAll</c>
 /// / <c>matches</c> / <c>closest</c> delegate to the full <c>Starling.Css</c>
-/// selector engine (<see cref="QuerySelectorEngine"/>), so compound selectors,
+/// selector engine (<see cref="Starling.Css.Selectors.QuerySelectorEngine"/>), so compound selectors,
 /// combinators, attribute selectors, <c>:nth-*</c>, and <c>:is/:where/:not</c>
 /// all work. An unparseable selector throws a JS <c>SyntaxError</c>.</para>
 /// <para><b>innerHTML / outerHTML / insertAdjacentHTML:</b> these go through the
@@ -77,48 +77,13 @@ public static class NodeBindings
         InstallElement(realm);
         InstallDocument(realm);
 
-        // Generated bindings: emitted from Web IDL by tools/Starling.IdlGen. These
-        // overwrite the mechanical members (simple attributes and methods) defined
-        // above with code generated from the spec. Members that need custom
-        // marshalling stay with the Starling binding and are on the generator's
-        // skip list.
-        // Behavioral equivalence is held by the binding + Web Platform Test suites.
-        Generated.CoreDomBindingsGenerated.InstallAll(realm);
-
-        // Re-layer behaviors the mechanical generator can't model on top of the
-        // generated members it just installed.
-        ReapplyScriptSrcAwareSetAttribute(realm);
+        DomTreeBindings.Install(realm);
     }
 
     /// <summary>The effects of a write to a reflected attribute other than the
     /// attribute change, such as "prepare a script" for <c>script.src</c>.</summary>
     internal static void AfterReflectedAttributeSet(JsRealm realm, Element e, string attr) =>
         MaybeTriggerScriptSrc(realm, e, attr);
-
-    /// <summary>The generated <c>setAttribute</c> does the mechanical attribute
-    /// write (with the spec arity/exception marshalling). Real browsers also run
-    /// HTML §4.12.1 "prepare a script" when <c>src</c> is set on a parser-inserted
-    /// empty <c>&lt;script&gt;</c> (the deferred-bundle pattern) or an iframe, so
-    /// re-define it to fire that hook after the write. Runs after the generated
-    /// install so it wins on Element.prototype.</summary>
-    private static void ReapplyScriptSrcAwareSetAttribute(JsRealm realm)
-    {
-        if (realm.ElementPrototype is not { } elProto)
-        {
-            return;
-        }
-
-        EventTargetBinding.DefineMethod(realm, elProto, "setAttribute", (thisV, args) =>
-        {
-            var receiver = IdlMarshal.Receiver<Element>(realm, thisV, "Element", "setAttribute");
-            var name = IdlMarshal.RequireString(realm, args, 0, "setAttribute", 2);
-            var value = IdlMarshal.RequireString(realm, args, 1, "setAttribute", 2);
-            try { receiver.SetAttribute(name, value); }
-            catch (Starling.Dom.DomException ex) { throw IdlMarshal.Translate(realm, ex); }
-            MaybeTriggerScriptSrc(realm, receiver, name);
-            return IdlMarshal.Void();
-        }, length: 2);
-    }
 
     // =====================================================================
     //                              Node
@@ -377,30 +342,6 @@ public static class NodeBindings
         nodeProto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(nodeCtor), writable: true, enumerable: false, configurable: true));
 
-        // DOM §4.4 nodeType constants — on both Node constructor and Node.prototype
-        // so both `Node.ELEMENT_NODE` and `node.ELEMENT_NODE` resolve.
-        foreach (var (name, value) in new[] {
-            ("ELEMENT_NODE", 1), ("ATTRIBUTE_NODE", 2), ("TEXT_NODE", 3),
-            ("CDATA_SECTION_NODE", 4), ("ENTITY_REFERENCE_NODE", 5), ("ENTITY_NODE", 6),
-            ("PROCESSING_INSTRUCTION_NODE", 7), ("COMMENT_NODE", 8), ("DOCUMENT_NODE", 9),
-            ("DOCUMENT_TYPE_NODE", 10), ("DOCUMENT_FRAGMENT_NODE", 11), ("NOTATION_NODE", 12) })
-        {
-            var v = JsValue.Number(value);
-            nodeCtor.DefineOwnProperty(name, PropertyDescriptor.Data(v, writable: false, enumerable: true, configurable: false));
-            nodeProto.DefineOwnProperty(name, PropertyDescriptor.Data(v, writable: false, enumerable: true, configurable: false));
-        }
-
-        // DOM §4.4.4 compareDocumentPosition bit-mask constants.
-        foreach (var (name, value) in new[] {
-            ("DOCUMENT_POSITION_DISCONNECTED", 1), ("DOCUMENT_POSITION_PRECEDING", 2),
-            ("DOCUMENT_POSITION_FOLLOWING", 4), ("DOCUMENT_POSITION_CONTAINS", 8),
-            ("DOCUMENT_POSITION_CONTAINED_BY", 16), ("DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32) })
-        {
-            var v = JsValue.Number(value);
-            nodeCtor.DefineOwnProperty(name, PropertyDescriptor.Data(v, writable: false, enumerable: true, configurable: false));
-            nodeProto.DefineOwnProperty(name, PropertyDescriptor.Data(v, writable: false, enumerable: true, configurable: false));
-        }
-
         realm.NodeConstructor = nodeCtor;
         realm.GlobalObject.DefineOwnProperty("Node",
             PropertyDescriptor.Data(JsValue.Object(nodeCtor), writable: true, enumerable: false, configurable: true));
@@ -599,11 +540,6 @@ public static class NodeBindings
             e.Attributes.RemoveNamedItem(attr.Name);
             return JsValue.Object(DomWrappers.WrapAttr(realm, attr));
         }, length: 1);
-
-        // NOTE: `setAttribute` is emitted by the Web IDL generator (mechanical
-        // attribute write + arity/exception marshalling). The HTML §4.12.1
-        // "prepare a script" hook it can't know about is re-layered on top after
-        // the generated installs run — see ReapplyScriptSrcAwareSetAttribute.
 
         // `script.async` IDL property. Reflects the boolean `async` content
         // attribute so `el.async = true` is observable by the engine's script
@@ -2874,18 +2810,6 @@ public static class NodeBindings
             IFrameBinding.OnSrcSet(realm, e);
         }
     }
-
-    // Internal so the generated nodeName override binding can reuse it.
-    internal static string NormalizeNodeName(Node n) => n switch
-    {
-        // Like tagName: HTML-namespace elements are ASCII-uppercased, others keep case.
-        Element e => e.Namespace == Element.HtmlNamespace ? e.TagName.ToUpperInvariant() : e.TagName,
-        Document => "#document",
-        Text => "#text",
-        Comment => "#comment",
-        DocumentFragment => "#document-fragment",
-        _ => n.NodeName,
-    };
 
     // ---- DOM Living Standard helpers ----------------------------------------
 

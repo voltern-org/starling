@@ -2,6 +2,8 @@ using Starling.Dom.Events;
 
 namespace Starling.Dom;
 
+public readonly record struct GetRootNodeOptions(bool Composed);
+
 /// <summary>
 /// Base DOM node. v1 keeps children as a simple doubly-linked list inside the
 /// parent (O(1) Append/Remove, O(n) by-index lookup). See 05_DOM.md §Design choices.
@@ -52,6 +54,12 @@ public abstract class Node : EventTarget
 
     public virtual string NodeName => Kind.ToString();
 
+    public ushort NodeType => (ushort)Kind;
+
+    public string QualifiedNodeName => this is Element element ? element.QualifiedTagName : NodeName;
+
+    public IReadOnlyList<Element> Children => ChildElements();
+
     public virtual string? NodeValue
     {
         get => null;
@@ -59,6 +67,8 @@ public abstract class Node : EventTarget
     }
 
     public Node AppendChild(Node child) => InsertBefore(child, null);
+
+    public Node PreAppend(Node child) => PreInsert(child, null);
 
     /// <summary>
     /// WHATWG DOM §4.2.3 "pre-insert(node, child)": ensure pre-insertion validity,
@@ -174,9 +184,8 @@ public abstract class Node : EventTarget
     /// <summary>WHATWG DOM §4.4 "isSameNode": identity comparison.</summary>
     public bool IsSameNode(Node? other) => ReferenceEquals(this, other);
 
-    /// <summary>WHATWG DOM §4.4 "getRootNode": the topmost ancestor (the
-    /// composed flag is not honored, matching the prior binding).</summary>
-    public Node GetRootNode()
+    /// <summary>The topmost ancestor. Composed roots are not distinct in this tree.</summary>
+    public Node GetRootNode(GetRootNodeOptions options)
     {
         var root = this;
         while (root.ParentNode is { } parent)
@@ -350,7 +359,7 @@ public abstract class Node : EventTarget
             return 0;
         }
 
-        if (!ReferenceEquals(GetRootNode(), other.GetRootNode()))
+        if (!ReferenceEquals(GetRootNode(default), other.GetRootNode(default)))
         {
             int selfHash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
             int otherHash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(other);
@@ -964,6 +973,7 @@ public abstract class Node : EventTarget
         return i >= 0 ? (name[..i], name[(i + 1)..]) : (null, name);
     }
 
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public virtual string TextContent
     {
         get

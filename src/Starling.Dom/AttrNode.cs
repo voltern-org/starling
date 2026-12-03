@@ -110,6 +110,7 @@ public sealed class AttrNode : Node
         set => Value = value ?? "";
     }
 
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public override string TextContent
     {
         get => _value;

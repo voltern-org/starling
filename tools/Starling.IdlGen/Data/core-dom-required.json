@@ -1,0 +1,8 @@
+[
+  "Node.cloneNode",
+  "Document.body",
+  "Document.head",
+  "Document.title",
+  "Document.getElementsByName",
+  "Document.createElement"
+]

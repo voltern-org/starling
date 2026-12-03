@@ -34,6 +34,7 @@ public abstract class CharacterData : Node
         set => Data = value ?? string.Empty;
     }
 
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public override string TextContent
     {
         get => Data;

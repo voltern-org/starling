@@ -4,22 +4,32 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Starling.IdlGen.Merging;
 using Starling.IdlGen.Model;
-using Starling.IdlGen.Overrides;
 
 namespace Starling.IdlGen.Emit;
 
-public sealed class SurfaceManifestEmitter(WebIdlModel model, OverrideSet overrides)
+public sealed class SurfaceManifestEmitter(WebIdlModel model, IReadOnlySet<string> required)
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
+    private static readonly string[] Interfaces = ["EventTarget", "Node", "Element", "Document", "CharacterData", "Text", "Comment", "DocumentFragment", "DocumentType", "ProcessingInstruction", "Attr"];
 
-    public string Emit(IReadOnlyList<string> interfaceNames)
+    public static SurfaceManifestEmitter ForCoreDom(WebIdlModel model, string repoRoot)
+    {
+        var config = InterfaceBindingsConfig.Load(repoRoot);
+        var group = config.Groups.Single(g => g.Name == "DomTree");
+        var path = Path.Combine(repoRoot, "tools", "Starling.IdlGen", "Data", "core-dom-required.json");
+        var required = JsonSerializer.Deserialize(File.ReadAllText(path), SurfaceManifestJson.Default.HashSetString)
+            ?? throw new InvalidOperationException($"{path}: expected required member names.");
+        foreach (var extension in group.Extensions)
+        {
+            required.UnionWith(extension.Members.Select(name => $"{extension.Interface}.{name}"));
+        }
+
+        return new SurfaceManifestEmitter(model, required);
+    }
+
+    public string Emit()
     {
         var members = new List<SurfaceMember>();
-        foreach (var interfaceName in interfaceNames)
+        foreach (var interfaceName in Interfaces)
         {
             if (!model.Interfaces.TryGetValue(interfaceName, out var iface))
             {
@@ -46,7 +56,7 @@ public sealed class SurfaceManifestEmitter(WebIdlModel model, OverrideSet overri
         var emittedNames = members
             .Select(m => $"{m.Interface}.{m.Name}")
             .ToHashSet(StringComparer.Ordinal);
-        var missingRequired = overrides.RequiredSurface
+        var missingRequired = required
             .Where(name => !emittedNames.Contains(name))
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToList();
@@ -67,10 +77,10 @@ public sealed class SurfaceManifestEmitter(WebIdlModel model, OverrideSet overri
         {
             Schema = 1,
             Source = "testdata/webref/idl",
-            Interfaces = [.. interfaceNames],
+            Interfaces = Interfaces,
             Members = members,
         };
-        return JsonSerializer.Serialize(manifest, JsonOptions) + Environment.NewLine;
+        return JsonSerializer.Serialize(manifest, SurfaceManifestJson.Default.SurfaceManifest) + Environment.NewLine;
     }
 
     private SurfaceMember Attribute(string interfaceName, IdlAttribute attr)
@@ -85,7 +95,7 @@ public sealed class SurfaceManifestEmitter(WebIdlModel model, OverrideSet overri
             Type = TypeName(type),
             Nullable = type.Nullable,
             Readonly = attr.Readonly,
-            Required = overrides.IsSurfaceRequired(interfaceName, attr.Name),
+            Required = required.Contains($"{interfaceName}.{attr.Name}"),
             Descriptor = new SurfaceDescriptor
             {
                 Kind = "accessor",
@@ -109,7 +119,7 @@ public sealed class SurfaceManifestEmitter(WebIdlModel model, OverrideSet overri
             Nullable = returnType.Nullable,
             ArgumentCount = op.Arguments.Count,
             RequiredArguments = requiredArgs,
-            Required = overrides.IsSurfaceRequired(interfaceName, name),
+            Required = required.Contains($"{interfaceName}.{name}"),
             Descriptor = new SurfaceDescriptor
             {
                 Kind = "method",
@@ -131,7 +141,7 @@ public sealed class SurfaceManifestEmitter(WebIdlModel model, OverrideSet overri
             Static = false,
             Type = TypeName(type),
             Nullable = type.Nullable,
-            Required = overrides.IsSurfaceRequired(interfaceName, constant.Name),
+            Required = true,
             Descriptor = new SurfaceDescriptor
             {
                 Kind = "data",
@@ -191,6 +201,11 @@ public sealed record SurfaceManifest
     [JsonPropertyName("members")]
     public required IReadOnlyList<SurfaceMember> Members { get; init; }
 }
+
+[JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(SurfaceManifest))]
+[JsonSerializable(typeof(HashSet<string>))]
+internal sealed partial class SurfaceManifestJson : JsonSerializerContext;
 
 public sealed record SurfaceMember
 {

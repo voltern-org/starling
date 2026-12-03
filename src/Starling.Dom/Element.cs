@@ -57,6 +57,10 @@ public class Element : Node
 
     public override string NodeName => TagName;
 
+    public string QualifiedTagName => Namespace == HtmlNamespace ? TagName.ToUpperInvariant() : TagName;
+
+    public string? NamespaceURI => Namespace.Length == 0 ? null : Namespace;
+
     public string LocalName { get; }
 
     /// <summary>HTML §4.12.1 "already started" flag of a <c>script</c> element.

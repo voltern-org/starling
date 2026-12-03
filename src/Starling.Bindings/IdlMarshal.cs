@@ -134,7 +134,7 @@ internal static class IdlMarshal
 
     /// <summary>Wrap a DOM object as a JS value, preserving wrapper identity, or
     /// null.</summary>
-    public static JsValue Wrap(JsRealm realm, EventTarget? target) =>
+    public static JsValue Wrap<T>(JsRealm realm, T? target) where T : EventTarget =>
         target is { } t ? JsValue.Object(DomWrappers.Wrap(realm, t)) : JsValue.Null;
 
     /// <summary>Translate a DOM-layer exception to a thrown JS DOMException.</summary>
@@ -171,18 +171,6 @@ internal static class IdlMarshal
         }
 
         return JsValue.ToStringValue(args[index]);
-    }
-
-    /// <summary>Convert a required boolean argument via the spec ToBoolean.</summary>
-    public static bool RequireBool(JsRealm realm, JsValue[] args, int index, string op, int requiredCount)
-    {
-        if (args.Length < requiredCount)
-        {
-            throw new JsThrow(realm.NewTypeError(
-                $"Failed to execute '{op}': {requiredCount} argument{(requiredCount == 1 ? "" : "s")} required, but only {args.Length} present."));
-        }
-
-        return JsValue.ToBoolean(index < args.Length ? args[index] : JsValue.Undefined);
     }
 
     /// <summary>Convert a required <c>unsigned long</c> argument via the Web IDL
@@ -228,30 +216,6 @@ internal static class IdlMarshal
     public static JsValue WrapString(string? value) =>
         value is { } v ? JsValue.String(v) : JsValue.Null;
 
-    /// <summary>Wrap a boolean return.</summary>
-    public static JsValue WrapBool(bool value) => JsValue.Boolean(value);
-
-    /// <summary>Wrap a number return.</summary>
-    public static JsValue WrapNumber(double value) => JsValue.Number(value);
-
-    /// <summary>Wrap a nullable boolean return.</summary>
-    public static JsValue WrapNullableBool(bool? value) =>
-        value is { } v ? JsValue.Boolean(v) : JsValue.Null;
-
-    /// <summary>Wrap a nullable number return.</summary>
-    public static JsValue WrapNullableNumber(double? value) =>
-        value is { } v ? JsValue.Number(v) : JsValue.Null;
-
-    /// <summary>Return Web IDL undefined for void operations.</summary>
-    public static JsValue Void() => JsValue.Undefined;
-
-    /// <summary>Wrap a node sequence as a static NodeList (a snapshot).</summary>
-    public static JsValue WrapNodeList(JsRealm realm, IEnumerable<Node> nodes)
-    {
-        var snapshot = nodes.Cast<Node>().ToList();
-        return NodeBindings.BuildNodeList(realm, () => snapshot);
-    }
-
     /// <summary>Wrap a node sequence as a real JS Array of wrapped nodes. Starling
     /// returns these from querySelectorAll for .map/.filter ergonomics.</summary>
     public static JsValue WrapNodeArray(JsRealm realm, IEnumerable<Node> nodes)
@@ -271,15 +235,6 @@ internal static class IdlMarshal
         var items = strings.Select(JsValue.String).Cast<JsValue>().ToList();
         return NodeBindings.MakeArray(realm, items);
     }
-
-    /// <summary>An optional boolean argument: null when absent or undefined.</summary>
-    public static bool? NullableBool(JsValue[] args, int index) =>
-        index >= args.Length || args[index].IsUndefined ? null : JsValue.ToBoolean(args[index]);
-
-    /// <summary>A nullable string argument: null when null or undefined, else the
-    /// spec ToString. Used for nullable DOMString? args like NS namespaces.</summary>
-    public static string? NullableString(JsValue[] args, int index) =>
-        index >= args.Length || args[index].IsNullish ? null : JsValue.ToStringValue(args[index]);
 
     /// <summary>Coerce a variadic (Node or DOMString)... argument list to nodes:
     /// a wrapped node stays a node, a string becomes a Text node in the context's

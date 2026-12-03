@@ -1,0 +1,197 @@
+{
+  "name": "DomTree",
+  "interfaces": [],
+  "extensions": [
+    {
+      "interface": "Node",
+      "members": [
+        "nodeType",
+        "nodeName",
+        "isConnected",
+        "ownerDocument",
+        "parentNode",
+        "parentElement",
+        "childNodes",
+        "firstChild",
+        "lastChild",
+        "previousSibling",
+        "nextSibling",
+        "nodeValue",
+        "textContent",
+        "getRootNode",
+        "hasChildNodes",
+        "normalize",
+        "isEqualNode",
+        "isSameNode",
+        "compareDocumentPosition",
+        "contains",
+        "lookupPrefix",
+        "lookupNamespaceURI",
+        "isDefaultNamespace",
+        "insertBefore",
+        "appendChild",
+        "replaceChild",
+        "removeChild"
+      ]
+    },
+    {
+      "interface": "Element",
+      "members": [
+        "namespaceURI",
+        "prefix",
+        "localName",
+        "tagName",
+        "id",
+        "className",
+        "classList",
+        "attributes",
+        "children",
+        "firstElementChild",
+        "lastElementChild",
+        "childElementCount",
+        "previousElementSibling",
+        "nextElementSibling",
+        "hasAttributes",
+        "getAttributeNames",
+        "getAttribute",
+        "getAttributeNS",
+        "setAttribute",
+        "setAttributeNS",
+        "removeAttribute",
+        "removeAttributeNS",
+        "toggleAttribute",
+        "hasAttribute",
+        "hasAttributeNS",
+        "closest",
+        "matches",
+        "webkitMatchesSelector",
+        "getElementsByTagName",
+        "getElementsByTagNameNS",
+        "getElementsByClassName",
+        "prepend",
+        "append",
+        "replaceChildren",
+        "querySelector",
+        "querySelectorAll",
+        "before",
+        "after",
+        "replaceWith",
+        "remove"
+      ]
+    },
+    {
+      "interface": "Document",
+      "members": [
+        "contentType",
+        "doctype",
+        "documentElement",
+        "currentScript",
+        "children",
+        "firstElementChild",
+        "lastElementChild",
+        "childElementCount",
+        "getElementsByTagName",
+        "getElementsByTagNameNS",
+        "getElementsByClassName",
+        "createDocumentFragment",
+        "createTextNode",
+        "createComment",
+        "createProcessingInstruction",
+        "getElementById",
+        "prepend",
+        "append",
+        "replaceChildren",
+        "querySelector",
+        "querySelectorAll"
+      ]
+    },
+    {
+      "interface": "CharacterData",
+      "members": [
+        "data",
+        "length",
+        "previousElementSibling",
+        "nextElementSibling",
+        "substringData",
+        "appendData",
+        "insertData",
+        "deleteData",
+        "replaceData",
+        "before",
+        "after",
+        "replaceWith",
+        "remove"
+      ]
+    },
+    {
+      "interface": "Text",
+      "members": [
+        "wholeText",
+        "splitText"
+      ]
+    },
+    {
+      "interface": "DocumentFragment",
+      "members": [
+        "children",
+        "firstElementChild",
+        "lastElementChild",
+        "childElementCount",
+        "getElementById",
+        "prepend",
+        "append",
+        "replaceChildren",
+        "querySelector",
+        "querySelectorAll"
+      ]
+    },
+    {
+      "interface": "DocumentType",
+      "members": [
+        "name",
+        "publicId",
+        "systemId",
+        "before",
+        "after",
+        "replaceWith",
+        "remove"
+      ]
+    },
+    {
+      "interface": "ProcessingInstruction",
+      "members": [
+        "target"
+      ]
+    },
+    {
+      "interface": "Attr",
+      "members": [
+        "prefix",
+        "localName",
+        "name",
+        "value",
+        "ownerElement",
+        "specified"
+      ]
+    }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "Element.attributes",
+    "Element.classList",
+    "Element.setAttribute"
+  ],
+  "notImplemented": [],
+  "implementedAs": {
+    "Node.nodeName": "QualifiedNodeName",
+    "Node.appendChild": "PreAppend",
+    "Node.replaceChild": "PreReplace",
+    "Node.removeChild": "PreRemove",
+    "Node.insertBefore": "PreInsert",
+    "Element.tagName": "QualifiedTagName",
+    "Element.remove": "RemoveFromParent",
+    "CharacterData.remove": "RemoveFromParent",
+    "DocumentType.remove": "RemoveFromParent",
+    "Element.webkitMatchesSelector": "Matches"
+  }
+}

@@ -3,7 +3,6 @@
 using AwesomeAssertions;
 using Starling.IdlGen.Emit;
 using Starling.IdlGen.Merging;
-using Starling.IdlGen.Overrides;
 using Starling.IdlGen.Parsing;
 
 namespace Starling.IdlGen.Tests;
@@ -39,8 +38,7 @@ public sealed class SurfaceManifestEmitterTests
         var model = IdlMerger.Merge(Directory.EnumerateFiles(idlDir, "*.idl")
             .OrderBy(p => p, StringComparer.Ordinal)
             .Select(p => IdlParser.Parse(File.ReadAllText(p))));
-        var overrides = OverrideSet.Load(OverrideSet.RepoPath(root));
-        return new SurfaceManifestEmitter(model, overrides).Emit(BindingsEmitter.CoreDomInterfaces);
+        return SurfaceManifestEmitter.ForCoreDom(model, root).Emit();
     }
 
     private static string FindRepoRoot()

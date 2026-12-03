@@ -1,8 +1,15 @@
 {
-  "namespaces": ["Starling.Dom", "Starling.Html"],
+  "namespaces": ["Starling.Css.Selectors", "Starling.Dom", "Starling.Html"],
   "eventTargets": [
     { "name": "Node", "implementation": "Node" },
     { "name": "Document", "implementation": "Document" },
-    { "name": "DocumentFragment", "implementation": "DocumentFragment" }
+    { "name": "DocumentFragment", "implementation": "DocumentFragment" },
+    { "name": "Element", "implementation": "Element" },
+    { "name": "CharacterData", "implementation": "CharacterData" },
+    { "name": "Text", "implementation": "Text" },
+    { "name": "Comment", "implementation": "Comment" },
+    { "name": "DocumentType", "implementation": "DocumentType" },
+    { "name": "ProcessingInstruction", "implementation": "ProcessingInstruction" },
+    { "name": "Attr", "implementation": "AttrNode" }
   ]
 }

@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using Starling.Bindings.Generated;
 using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
@@ -7,10 +6,6 @@ using Starling.Js.Runtime;
 
 namespace Starling.Bindings.Tests;
 
-// Proves the generated binding glue actually works, not just that it compiles.
-// The real bindings are installed first, then the generated installers overwrite
-// the members they cover, so driving them from real JS exercises the generated
-// accessors and methods against a real DOM.
 [TestClass]
 public sealed class GeneratedBindingsRuntimeTests
 {
@@ -19,8 +14,6 @@ public sealed class GeneratedBindingsRuntimeTests
     {
         var (runtime, _) = BuildEnvWithGenerated();
 
-        // id (generated getter), setAttribute / hasAttribute (generated methods),
-        // and tagName via the generated OVERRIDE binding (HTML uppercasing).
         var result = Eval(runtime, """
             var e = document.createElement('div');
             e.setAttribute('id', 'foo');
@@ -117,12 +110,10 @@ public sealed class GeneratedBindingsRuntimeTests
     }
 
     [TestMethod]
-    public void Generated_node_type_override_returns_the_spec_code()
+    public void Node_type_returns_the_spec_code()
     {
         var (runtime, _) = BuildEnvWithGenerated();
 
-        // nodeType comes from the override getter mapping the NodeKind enum to its
-        // integer DOM code: Element = 1, Text = 3, Comment = 8.
         Eval(runtime, """
             var e = document.createElement('div');
             var t = document.createTextNode('x');
@@ -188,8 +179,6 @@ public sealed class GeneratedBindingsRuntimeTests
     {
         var (runtime, _) = BuildEnvWithGenerated();
 
-        // namespaceURI is an override getter: the HTML namespace for createElement,
-        // and the value is a real string (not null) for HTML elements.
         Eval(runtime, """
             var e = document.createElement('div');
             result = e.namespaceURI;
@@ -201,8 +190,6 @@ public sealed class GeneratedBindingsRuntimeTests
     {
         var (runtime, _) = BuildEnvWithGenerated();
 
-        // children is a generated override getter returning a live HTMLCollection
-        // of element children, skipping the text node.
         Eval(runtime, """
             var f = document.createDocumentFragment();
             f.appendChild(document.createElement('a'));
@@ -217,8 +204,6 @@ public sealed class GeneratedBindingsRuntimeTests
     {
         var (runtime, _) = BuildEnvWithGenerated();
 
-        // Attr is a newly targeted interface: name/value/ownerElement are
-        // generated accessors over the AttrNode host, and value writes through.
         Eval(runtime, """
             var e = document.createElement('div');
             e.setAttribute('data-x', 'one');
@@ -272,9 +257,6 @@ public sealed class GeneratedBindingsRuntimeTests
 
         var runtime = new JsRuntime();
         WindowBinding.Install(runtime, doc, new WindowInstallOptions());
-
-        // Overwrite the covered prototype members with the generated versions.
-        CoreDomBindingsGenerated.InstallAll(runtime.Realm);
 
         return (runtime, doc);
     }

@@ -39,6 +39,9 @@ public sealed record InterfaceBindingsGroup
 
     public required IReadOnlyList<InterfaceExtension> Extensions { get; init; }
 
+    /// <summary>Implementation identifiers for members whose C# and IDL names differ.</summary>
+    public IReadOnlyDictionary<string, string>? ImplementedAs { get; init; }
+
     /// <summary>Interfaces whose constructor passes the associated Document of
     /// the global object as the first argument.</summary>
     public required IReadOnlyList<string> AssociatedDocumentConstructors { get; init; }

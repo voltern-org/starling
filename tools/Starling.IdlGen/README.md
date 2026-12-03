@@ -8,25 +8,24 @@ Run from the repo root:
 ```bash
 dotnet run --project tools/Starling.IdlGen -- parse
 dotnet run --project tools/Starling.IdlGen -- model
-dotnet run --project tools/Starling.IdlGen -- coverage --notes
 dotnet run --project tools/Starling.IdlGen -- emit
 ```
 
 - `parse` checks each input file and prints a summary. It takes an optional
   directory, such as a webref checkout.
 - `model` merges partial interfaces and mixins, then lists unresolved includes.
-- `coverage` reports generated members and gaps. `--notes` lists gap members.
-  It exits non-zero if the configured per-interface minimums are not met.
-- `emit` writes to `src/Starling.Bindings/Generated/`: the binding installers
-  to `CoreDomBindings.g.cs`, the declarative members to
-  `DeclarativeMembers.g.cs`, and one `{Name}Bindings.g.cs` file for each group
+- `emit` writes to `src/Starling.Bindings/Generated/`: the declarative members
+  to `DeclarativeMembers.g.cs` and one `{Name}Bindings.g.cs` file for each group
   of interface bindings. It also writes the surface manifest to
   `testdata/webref/core-dom-surface.json`.
 - `manifest` writes only the surface manifest. It records member names,
   argument counts, nullability, and property descriptors for binding tests.
 
-For `CoreDomBindings.g.cs`, the generator maps IDL members to C# members in
-`Starling.Dom` by reflection. `Overrides/overrides.json` contains entries for members that need custom binding code. The generator fails if this file is missing. Review generated diffs after `emit`.
+The core DOM manifest derives descriptors from the merged IDL for eleven
+interfaces. The runtime harness checks the shape of the constants, the
+`DomTree` extension members and the hand-written members in
+`Data/core-dom-required.json`. The [whole-surface baseline](#whole-surface-baseline)
+checks coverage independently of which installer supplies a member.
 
 ```bash
 dotnet build src/Starling.Bindings/Starling.Bindings.csproj
@@ -107,9 +106,13 @@ The other keys of a group:
 
 - `interfaces`: each generated interface and its implementation type. A parent
   in the same group comes before its children.
-- `extensions`: operations that the generator adds to an interface that a
+- `extensions`: attributes and operations that the generator adds to an interface that a
   hand-written installer defines. `Window` has no implementation type, so its
   operations are escape hatches.
+- `implementedAs`: an optional map from `Interface.member` to a single C#
+  identifier. For example, `Node.insertBefore` calls `Node.PreInsert`, which
+  checks hierarchy constraints before inserting the node. An entry cannot
+  contain a C# expression.
 - `associatedDocumentConstructors`: interfaces whose constructor gets the
   associated `Document` of the global object as its first argument.
 
@@ -122,9 +125,13 @@ The other keys of a group:
 
 The generator converts these types: `boolean`, `unsigned short`,
 `unsigned long`, `short` (as a result), `DOMString`, an interface with an
-implementation type, and a dictionary whose members are all required. It has no
-binding for a writable or static attribute, an overloaded, static or special
-operation, a variadic argument, or an iterable.
+implementation type, and dictionaries with required members or boolean members
+that default to false. Writable attributes use the IDL conversion for setters.
+The DOM tree group also uses nullable strings, live `HTMLCollection` results,
+node and string arrays, and variadic `(Node or DOMString)` arguments. Selector
+operations call extension members in `Starling.Css.Selectors`. The element's
+`attributes` and `classList` getters cache script wrappers. Its `setAttribute`
+escape hatch notifies the realm after writing a `src` attribute.
 
 ## Whole-surface baseline
 

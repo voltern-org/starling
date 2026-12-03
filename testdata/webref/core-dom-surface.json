@@ -23,7 +23,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -38,7 +38,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -68,7 +68,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -83,7 +83,7 @@
       "type": "DOMString?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -98,7 +98,7 @@
       "type": "boolean",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -113,7 +113,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -129,7 +129,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -146,7 +146,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -163,7 +163,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -195,7 +195,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -212,7 +212,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -243,7 +243,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -258,7 +258,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -274,7 +274,7 @@
       "nullable": false,
       "argumentCount": 0,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -291,7 +291,7 @@
       "nullable": false,
       "argumentCount": 3,
       "requiredArguments": 3,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -308,7 +308,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -325,7 +325,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -464,7 +464,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -606,7 +606,7 @@
       "type": "unsigned long",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -621,7 +621,7 @@
       "type": "HTMLCollection",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -685,7 +685,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -954,7 +954,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -1021,7 +1021,7 @@
       "type": "(HTMLScriptElement or SVGScriptElement)?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -1096,7 +1096,7 @@
       "type": "DocumentType?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -1271,7 +1271,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -1464,7 +1464,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -1606,7 +1606,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -3419,7 +3419,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3602,7 +3602,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3790,7 +3790,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3806,7 +3806,7 @@
       "type": "unsigned long",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -3821,7 +3821,7 @@
       "type": "HTMLCollection",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -3836,7 +3836,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -3852,7 +3852,7 @@
       "nullable": true,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3868,7 +3868,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -3901,7 +3901,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3918,7 +3918,7 @@
       "nullable": true,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3935,7 +3935,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3952,7 +3952,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3969,7 +3969,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3986,7 +3986,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -4002,7 +4002,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -4017,7 +4017,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -4033,7 +4033,7 @@
       "nullable": false,
       "argumentCount": 0,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -4050,7 +4050,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -4066,7 +4066,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -4097,7 +4097,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -4131,7 +4131,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -4977,7 +4977,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -5010,7 +5010,7 @@
       "type": "unsigned long",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -5245,7 +5245,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -5312,7 +5312,7 @@
       "nullable": true,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -5329,7 +5329,7 @@
       "nullable": false,
       "argumentCount": 0,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -5465,7 +5465,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -5550,7 +5550,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -5567,7 +5567,7 @@
       "nullable": false,
       "argumentCount": 0,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -5681,7 +5681,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -5745,7 +5745,7 @@
       "type": "DOMString?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -5760,7 +5760,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -5835,7 +5835,7 @@
       "type": "DOMString?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -5851,7 +5851,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -5867,7 +5867,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -5966,7 +5966,7 @@
       "nullable": false,
       "argumentCount": 0,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -6000,7 +6000,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -6034,7 +6034,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -6051,7 +6051,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -6296,7 +6296,7 @@
       "nullable": false,
       "argumentCount": 3,
       "requiredArguments": 3,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -6460,7 +6460,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -6477,7 +6477,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -6543,7 +6543,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6558,7 +6558,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6573,7 +6573,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6588,7 +6588,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6603,7 +6603,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6618,7 +6618,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6633,7 +6633,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6648,7 +6648,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6663,7 +6663,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6678,7 +6678,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6693,7 +6693,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6708,7 +6708,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6723,7 +6723,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6738,7 +6738,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6753,7 +6753,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6768,7 +6768,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6783,7 +6783,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6798,7 +6798,7 @@
       "static": false,
       "type": "unsigned short",
       "nullable": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "data",
         "writable": false,
@@ -6978,7 +6978,7 @@
       "type": "boolean",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -6994,7 +6994,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -7060,7 +7060,7 @@
       "nullable": true,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -7077,7 +7077,7 @@
       "nullable": true,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -7154,7 +7154,7 @@
       "nullable": false,
       "argumentCount": 0,
       "requiredArguments": 0,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -7185,7 +7185,7 @@
       "type": "Element?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -7294,7 +7294,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -7393,7 +7393,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -7409,7 +7409,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,

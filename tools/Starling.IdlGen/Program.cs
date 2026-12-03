@@ -1,8 +1,6 @@
 using Starling.IdlGen.Emit;
-using Starling.IdlGen.Mapping;
 using Starling.IdlGen.Merging;
 using Starling.IdlGen.Model;
-using Starling.IdlGen.Overrides;
 using Starling.IdlGen.Parsing;
 
 namespace Starling.IdlGen;
@@ -31,119 +29,24 @@ public static class Program
             "model" => RunModel(idlDir),
             "emit" => RunEmit(idlDir, repoRoot),
             "manifest" => RunManifest(idlDir, repoRoot),
-            "coverage" => RunCoverage(idlDir, repoRoot, args.Contains("--notes")),
             _ => Help(),
         };
     }
 
     private static int Help()
     {
-        Console.WriteLine("usage: starling-idlgen <parse|model|emit|manifest|coverage>");
+        Console.WriteLine("usage: starling-idlgen <parse|model|emit|manifest>");
         return 0;
-    }
-
-    // Reports member coverage: handled (generated or deliberately marked) versus
-    // gaps the generator cannot emit yet, by cause. Drives the 99% goal.
-    private static int RunCoverage(string idlDir, string repoRoot, bool notes = false)
-    {
-        var model = LoadModel(idlDir);
-        string overridesPath = OverrideSet.RepoPath(repoRoot);
-        var emitter = new BindingsEmitter(model, new ClrMap(), OverrideSet.Load(overridesPath));
-        emitter.Emit(BindingsEmitter.CoreDomInterfaces, out var stats);
-
-        int generated = stats.Accessors + stats.Methods + stats.Constants;
-        int deliberate = 0, gap = 0;
-        var gapByCause = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        foreach (string note in stats.SkipNotes)
-        {
-            if (note.Contains(": not in model", StringComparison.Ordinal)
-                || note.Contains(": no CLR type", StringComparison.Ordinal)
-                || note.Contains(": no prototype slot", StringComparison.Ordinal))
-            {
-                continue;   // interface-level, not a member
-            }
-
-            if (note.Contains("override skip", StringComparison.Ordinal)) { deliberate++; continue; }
-
-            gap++;
-            int colon = note.IndexOf(": ", StringComparison.Ordinal);
-            string cause = colon >= 0 ? note[(colon + 2)..] : note;
-            gapByCause[cause] = gapByCause.GetValueOrDefault(cause) + 1;
-        }
-
-        int total = generated + deliberate + gap;
-        double coverage = total == 0 ? 100d : 100d * (generated + deliberate) / total;
-
-        Console.WriteLine($"Coverage over {BindingsEmitter.CoreDomInterfaces.Length} interfaces:");
-        Console.WriteLine($"  generated={generated} deliberate(skip/override)={deliberate} gaps={gap} total={total}");
-        Console.WriteLine($"  COVERAGE: {coverage:F1}%  ({generated + deliberate}/{total} handled)");
-
-        // Per-interface coverage with the per-interface gates. A gate fails the
-        // command (non-zero exit) when an interface drops below its floor.
-        string gatesPath = CoverageGates.DefaultPath(repoRoot);
-        var gates = File.Exists(gatesPath) ? CoverageGates.Load(gatesPath) : null;
-        bool gateFailed = false;
-        Console.WriteLine("Per-interface coverage:");
-        foreach (var iface in stats.PerInterface)
-        {
-            int? min = gates?.MinPercent.TryGetValue(iface.Interface, out var m) == true ? m : null;
-            string status = min is null ? "(no gate)"
-                : iface.CoveragePercent + 1e-9 >= min ? $"gate {min}% OK"
-                : $"gate {min}% FAIL";
-            if (min is not null && iface.CoveragePercent + 1e-9 < min)
-            {
-                gateFailed = true;
-            }
-
-            Console.WriteLine($"  {iface.CoveragePercent,5:F1}%  {iface.Interface,-22} (gen {iface.Generated}, deliberate {iface.Deliberate}, gap {iface.Gap})  {status}");
-        }
-        if (gates is not null)
-        {
-            var ungated = stats.PerInterface.Select(i => i.Interface)
-                .Where(n => !gates.MinPercent.ContainsKey(n)).ToList();
-            if (ungated.Count > 0)
-            {
-                Console.WriteLine($"  WARNING: target interfaces with no gate: {string.Join(", ", ungated)}");
-                gateFailed = true;
-            }
-        }
-
-        Console.WriteLine("Gaps by cause:");
-        foreach (var (cause, count) in gapByCause.OrderByDescending(kv => kv.Value))
-        {
-            Console.WriteLine($"  {count,4}  {cause}");
-        }
-
-        if (notes)
-        {
-            Console.WriteLine("Gap members:");
-            foreach (string note in stats.SkipNotes
-                         .Where(n => !n.Contains("override skip", StringComparison.Ordinal)
-                                  && !n.Contains(": not in model", StringComparison.Ordinal)
-                                  && !n.Contains(": no CLR type", StringComparison.Ordinal)
-                                  && !n.Contains(": no prototype slot", StringComparison.Ordinal))
-                         .OrderBy(n => n, StringComparer.Ordinal))
-            {
-                Console.WriteLine($"    {note}");
-            }
-        }
-        return gateFailed ? 1 : 0;
     }
 
     private static int RunEmit(string idlDir, string repoRoot)
     {
         var model = LoadModel(idlDir);
-        string overridesPath = OverrideSet.RepoPath(repoRoot);
-        var emitter = new BindingsEmitter(model, new ClrMap(), OverrideSet.Load(overridesPath));
-        string code = emitter.Emit(BindingsEmitter.CoreDomInterfaces, out var stats);
 
         string genDir = Path.Combine(repoRoot, "src", "Starling.Bindings", "Generated");
         Directory.CreateDirectory(genDir);
 
-        string outPath = Path.Combine(genDir, "CoreDomBindings.g.cs");
-        File.WriteAllText(outPath, code);
-
-        string manifestPath = WriteSurfaceManifest(model, repoRoot, overridesPath);
+        string manifestPath = WriteSurfaceManifest(model, repoRoot);
 
         string declarative = EmitDeclarativeMembers(idlDir, repoRoot, out var members);
         string declarativePath = Path.Combine(genDir, "DeclarativeMembers.g.cs");
@@ -167,8 +70,6 @@ public static class Program
             }
         }
 
-        Console.WriteLine($"Wrote {outPath}");
-        Console.WriteLine($"  accessors={stats.Accessors} setters={stats.Setters} methods={stats.Methods} constants={stats.Constants} skipped={stats.SkippedMembers}");
         Console.WriteLine($"Wrote {manifestPath}");
         return 0;
     }
@@ -176,16 +77,14 @@ public static class Program
     private static int RunManifest(string idlDir, string repoRoot)
     {
         var model = LoadModel(idlDir);
-        string overridesPath = OverrideSet.RepoPath(repoRoot);
-        string manifestPath = WriteSurfaceManifest(model, repoRoot, overridesPath);
+        string manifestPath = WriteSurfaceManifest(model, repoRoot);
         Console.WriteLine($"Wrote {manifestPath}");
         return 0;
     }
 
-    private static string WriteSurfaceManifest(WebIdlModel model, string repoRoot, string overridesPath)
+    private static string WriteSurfaceManifest(WebIdlModel model, string repoRoot)
     {
-        string manifest = new SurfaceManifestEmitter(model, OverrideSet.Load(overridesPath))
-            .Emit(BindingsEmitter.CoreDomInterfaces);
+        string manifest = SurfaceManifestEmitter.ForCoreDom(model, repoRoot).Emit();
         string manifestPath = Path.Combine(repoRoot, "testdata", "webref", "core-dom-surface.json");
         File.WriteAllText(manifestPath, manifest);
         return manifestPath;

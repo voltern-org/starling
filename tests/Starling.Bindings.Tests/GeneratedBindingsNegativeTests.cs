@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using Starling.Bindings.Generated;
 using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
@@ -181,9 +180,6 @@ public sealed class GeneratedBindingsNegativeTests
 
         var runtime = new JsRuntime();
         WindowBinding.Install(runtime, doc, new WindowInstallOptions());
-
-        // Overwrite the covered prototype members with the generated versions.
-        CoreDomBindingsGenerated.InstallAll(runtime.Realm);
 
         return (runtime, doc);
     }
