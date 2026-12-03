@@ -274,7 +274,11 @@ public static class ArrayBufferCtor
         }
 
         var result = new JsArrayBuffer(realm.ArrayBufferPrototype, newLen);
-        buffer.GetSpan(first, newLen).CopyTo(result.GetSpan());
+        if (newLen > 0)
+        {
+            buffer.GetSpan(first, newLen).CopyTo(result.GetSpan());
+        }
+
         result.MarkImmutable();
         return JsValue.Object(result);
     }

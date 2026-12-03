@@ -107,14 +107,6 @@ public sealed class JsArrayBuffer : JsObject
     {
     }
 
-    public JsArrayBuffer Slice(JsObject? prototype, int begin, int end)
-    {
-        var len = Math.Max(end - begin, 0);
-        var copy = new byte[len];
-        GetSpan(begin, len).CopyTo(copy);
-        return new JsArrayBuffer(prototype, copy);
-    }
-
     public override string ToString() => "[object ArrayBuffer]";
 }
 
