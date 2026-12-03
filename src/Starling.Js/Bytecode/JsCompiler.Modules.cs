@@ -89,6 +89,7 @@ public sealed partial class JsCompiler
 
         CollectImportEntries(program.Body, imports, requested);
         CollectExportEntries(program.Body, exports, requested);
+        ConvertImportedLocalExports(imports, exports);
 
         // 1) Reserve an upvalue slot for every local top-level binding name…
         //    distinguishing lexical (let/const/class/default) from var/function
@@ -578,6 +579,36 @@ public sealed partial class JsCompiler
                     exports.Add(new ModuleExportEntry(
                         all.ExportedName?.Name, all.Source, ModuleExportEntry.StarReexport, null));
                     break;
+            }
+        }
+    }
+
+    /// <summary>§16.2.1.7.1 ParseModule step 10: <c>export { x }</c> where
+    /// <c>x</c> is an imported binding is a re-export of that import, because an
+    /// imported name has no local cell. A namespace import becomes
+    /// <c>export * as x from</c>, which binds the same namespace object.</summary>
+    private static void ConvertImportedLocalExports(
+        List<ModuleImportEntry> imports, List<ModuleExportEntry> exports)
+    {
+        for (var i = 0; i < exports.Count; i++)
+        {
+            var e = exports[i];
+            if (!e.IsLocal || e.LocalName is null)
+            {
+                continue;
+            }
+
+            foreach (var imp in imports)
+            {
+                if (imp.LocalName != e.LocalName)
+                {
+                    continue;
+                }
+
+                exports[i] = imp.IsNamespace
+                    ? new ModuleExportEntry(e.ExportName, imp.ModuleRequest, ModuleExportEntry.StarReexport, null)
+                    : new ModuleExportEntry(e.ExportName, imp.ModuleRequest, imp.ImportName, null);
+                break;
             }
         }
     }
