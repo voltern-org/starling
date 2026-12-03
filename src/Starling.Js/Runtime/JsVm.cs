@@ -3329,7 +3329,7 @@ public sealed partial class JsVm
                         // sync result's `value` (it may itself be a thenable),
                         // then rebuild {value: awaited, done} so the loop's
                         // following await observes a fully-settled element.
-                        Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(WrapSyncIteratorResult(resultV)));
+                        Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(WrapSyncIteratorResult(resultV, handle.Record)));
                     }
                     else
                     {
@@ -5117,7 +5117,7 @@ public sealed partial class JsVm
     {
         if (yd.SyncWrapped)
         {
-            value = JsValue.Object(WrapSyncIteratorResult(value));
+            value = JsValue.Object(WrapSyncIteratorResult(value, processingReturn ? null : yd.Record));
         }
 
         yd.Phase = YieldDelegatePhase.AwaitInnerResult;
@@ -6806,7 +6806,9 @@ public sealed partial class JsVm
     /// promise that resolves to <c>{value: await syncResult.value, done}</c>,
     /// so a sync iterable of promises iterated by <c>for await</c> unwraps each
     /// element.</summary>
-    private JsPromise WrapSyncIteratorResult(JsValue syncResult)
+    // closeOnRejection is the sync iterator to close when the value's promise
+    // rejects; null for a return() result, which leaves the iterator open.
+    private JsPromise WrapSyncIteratorResult(JsValue syncResult, IteratorRecord? closeOnRejection)
     {
         var realm = _runtime.Realm;
         if (!syncResult.IsObject)
@@ -6816,20 +6818,36 @@ public sealed partial class JsVm
 
         var done = JsValue.ToBoolean(AbstractOperations.Get(this, syncResult.AsObject, "done"));
         var value = AbstractOperations.Get(this, syncResult.AsObject, "value");
+        var close = done ? null : closeOnRejection;
 
         var onFulfill = new JsNativeFunction("", (thisV, args) =>
         {
             var v = args.Length > 0 ? args[0] : JsValue.Undefined;
             return IteratorIntrinsics.MakeResult(realm, v, done);
         }, isConstructor: false);
+        var onReject = JsValue.Undefined;
+        if (close is { } closeRecord)
+        {
+            onReject = JsValue.Object(new JsNativeFunction("", (thisV, args) =>
+            {
+                AbstractOperations.IteratorClose(realm.ActiveVm, closeRecord, isThrowing: true);
+                throw new JsThrow(args.Length > 0 ? args[0] : JsValue.Undefined);
+            }, isConstructor: false));
+        }
+
         try
         {
-            return PromiseCtor.ResolveAndThen(realm, value, JsValue.Object(onFulfill), JsValue.Undefined);
+            return PromiseCtor.ResolveAndThen(realm, value, JsValue.Object(onFulfill), onReject);
         }
         catch (JsThrow e)
         {
-            // AsyncFromSyncIteratorContinuation — an abrupt
-            // PromiseResolve rejects the result promise.
+            // AsyncFromSyncIteratorContinuation steps 6-7: an abrupt
+            // PromiseResolve closes the sync iterator, then rejects the result.
+            if (close is { } record)
+            {
+                AbstractOperations.IteratorClose(this, record, isThrowing: true);
+            }
+
             var rejected = new JsPromise(realm.PromisePrototype);
             PromiseCtor.Reject(realm, rejected, e.Value);
             return rejected;

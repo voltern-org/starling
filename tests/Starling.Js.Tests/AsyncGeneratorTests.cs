@@ -533,6 +533,76 @@ public class AsyncGeneratorTests
         runtime.GetGlobal("r3").AsString.Should().Be("undefined:true");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncfromsynciteratorcontinuation", "27.1.6.4 AsyncFromSyncIteratorContinuation")]
+    [SpecFact]
+    public void For_await_closes_a_sync_iterator_when_its_value_rejects()
+    {
+        var (runtime, _) = Eval(@"
+            var returns = 0;
+            var it = { [Symbol.iterator]() { return {
+                next() { return { value: Promise.reject('boom'), done: false }; },
+                return() { returns++; return {}; } }; } };
+            (async function () { for await (var x of it) {} })()
+                .then(function () { globalThis.r = 'fulfilled'; }, function (e) { globalThis.r = e + ':' + returns; });
+        ");
+        runtime.GetGlobal("r").AsString.Should().Be("boom:1");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncfromsynciteratorcontinuation", "27.1.6.4 AsyncFromSyncIteratorContinuation")]
+    [SpecFact]
+    public void Yield_star_closes_a_sync_iterator_when_a_next_or_throw_value_rejects()
+    {
+        var (runtime, _) = Eval(@"
+            var returns = { next: 0, throw: 0 };
+            function make(name) { return { [Symbol.iterator]() { return {
+                next() { return { value: name === 'next' ? Promise.reject('n') : 1, done: false }; },
+                throw(e) { return { value: Promise.reject('t'), done: false }; },
+                return() { returns[name]++; return {}; } }; } }; }
+            async function* g(name) { yield* make(name); }
+            var a = g('next');
+            a.next().then(null, function (e) { globalThis.rn = e + ':' + returns.next; });
+            var b = g('throw');
+            b.next().then(function () { return b.throw('x'); })
+                .then(null, function (e) { globalThis.rt = e + ':' + returns.throw; });
+        ");
+        runtime.GetGlobal("rn").AsString.Should().Be("n:1");
+        runtime.GetGlobal("rt").AsString.Should().Be("t:1");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-%asyncfromsynciteratorprototype%.return", "27.1.5.2.2 %AsyncFromSyncIteratorPrototype%.return")]
+    [SpecFact]
+    public void Yield_star_does_not_close_again_when_a_return_value_rejects()
+    {
+        var (runtime, _) = Eval(@"
+            var returns = 0;
+            var it = { [Symbol.iterator]() { return {
+                next() { return { value: 1, done: false }; },
+                return() { returns++; return { value: Promise.reject('r'), done: false }; } }; } };
+            async function* g() { yield* it; }
+            var gen = g();
+            gen.next().then(function () { return gen.return(); })
+                .then(function () { globalThis.r = 'fulfilled'; }, function (e) { globalThis.r = e + ':' + returns; });
+        ");
+        runtime.GetGlobal("r").AsString.Should().Be("r:1");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncfromsynciteratorcontinuation", "27.1.6.4 AsyncFromSyncIteratorContinuation")]
+    [SpecFact]
+    public void For_await_closes_a_sync_iterator_when_promise_resolve_throws()
+    {
+        var (runtime, _) = Eval(@"
+            var returns = 0;
+            var poisoned = Promise.resolve(1);
+            Object.defineProperty(poisoned, 'constructor', { get() { throw 'poison'; } });
+            var it = { [Symbol.iterator]() { return {
+                next() { return { value: poisoned, done: false }; },
+                return() { returns++; return {}; } }; } };
+            (async function () { for await (var x of it) {} })()
+                .then(function () { globalThis.r = 'fulfilled'; }, function (e) { globalThis.r = e + ':' + returns; });
+        ");
+        runtime.GetGlobal("r").AsString.Should().Be("poison:1");
+    }
+
     private static (JsRuntime runtime, JsValue result) Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
