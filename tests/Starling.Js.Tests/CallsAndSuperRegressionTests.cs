@@ -317,6 +317,17 @@ public class CallsAndSuperRegressionTests
             new Swizzled().base + '|' + (caught instanceof Marker);
             """).AsString.Should().Be("true|true");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Function_in_class_computed_key_writes_enclosing_variable()
+        => Eval("""
+            (function () {
+                var r;
+                class A { [(function () { r = 1; return "k"; })()]() {} }
+                return r + typeof A.prototype.k;
+            })();
+            """).AsString.Should().Be("1function");
+
     private static JsValue EvalDrained(string src)
     {
         var runtime = new JsRuntime();

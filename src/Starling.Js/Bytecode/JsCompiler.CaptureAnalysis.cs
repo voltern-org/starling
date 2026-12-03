@@ -1462,6 +1462,11 @@ internal static class CaptureAnalysis
 
         foreach (var m in body.Methods)
         {
+            if (m.Computed)
+            {
+                WalkExpressionInOuter(m.Key, outerCaptured);
+            }
+
             AddFreeNames(m.Params, m.Body.Body, outerCaptured);
         }
 
@@ -2090,6 +2095,11 @@ internal static class CaptureAnalysis
 
         foreach (var m in body.Methods)
         {
+            if (m.Computed)
+            {
+                InnerExpression(m.Key, scopes, outerCaptured);
+            }
+
             InnerNestedFunctionFreeNames(m.Params, m.Body.Body, scopes, outerCaptured);
         }
 
