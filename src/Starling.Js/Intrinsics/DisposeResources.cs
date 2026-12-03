@@ -104,6 +104,37 @@ internal sealed class DisposeCapability
         return new AsyncDisposal(realm, stack, error);
     }
 
+    /// <summary>DisposeResources with Await, driven by <see cref="NativeAwait"/>.
+    /// The promise fulfils with undefined or rejects with the final error.</summary>
+    internal JsPromise DisposeAsync(JsRealm realm, JsValue? error)
+    {
+        var promise = new JsPromise(realm.PromisePrototype);
+        Drive(realm, BeginAsync(realm, error), promise);
+        return promise;
+    }
+
+    private static void Drive(JsRealm realm, AsyncDisposal disposal, JsPromise promise)
+    {
+        if (disposal.Next() is { } awaited)
+        {
+            NativeAwait.Await(realm, awaited, _ => Drive(realm, disposal, promise), reason =>
+            {
+                disposal.Reject(reason);
+                Drive(realm, disposal, promise);
+            });
+            return;
+        }
+
+        if (disposal.Error is { } final)
+        {
+            PromiseCtor.Reject(realm, promise, final);
+        }
+        else
+        {
+            PromiseCtor.Resolve(realm, promise, JsValue.Undefined);
+        }
+    }
+
     private static JsValue Suppress(JsRealm realm, JsValue? error, JsValue thrown)
         => error is { } pending ? SuppressedErrorCtor.Create(realm, thrown, pending) : thrown;
 

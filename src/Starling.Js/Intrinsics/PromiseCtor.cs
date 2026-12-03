@@ -469,7 +469,7 @@ public static class PromiseCtor
     }
 
     /// <summary>§27.2.5.4.1 PerformPromiseThen.</summary>
-    private static JsValue PerformPromiseThen(JsRealm realm, JsPromise self,
+    internal static JsValue PerformPromiseThen(JsRealm realm, JsPromise self,
         JsValue onFulfilled, JsValue onRejected, PromiseCapability capability)
     {
         var fulfillHandler = AbstractOperations.IsCallable(onFulfilled) ? onFulfilled : JsValue.Undefined;
@@ -557,7 +557,7 @@ public static class PromiseCtor
     /// <summary>§27.2.4.7.1 PromiseResolve(C, x) — returns x verbatim when it
     /// is a promise whose observable <c>constructor</c> is C; otherwise
     /// builds a C-capability promise and resolves it with x.</summary>
-    private static JsValue PromiseResolve(JsRealm realm, JsValue c, JsValue x)
+    internal static JsValue PromiseResolve(JsRealm realm, JsValue c, JsValue x)
     {
         if (x.IsObject && x.AsObject is JsPromise)
         {
@@ -880,7 +880,7 @@ public static class PromiseCtor
 
     /// <summary>§27.2.1.5 NewPromiseCapability, specialized for the
     /// built-in Promise constructor.</summary>
-    private static PromiseCapability NewPromiseCapability(JsRealm realm)
+    internal static PromiseCapability NewPromiseCapability(JsRealm realm)
     {
         var promise = new JsPromise(realm.PromisePrototype);
         var (resolve, reject) = CreateResolvingFunctions(realm, promise);

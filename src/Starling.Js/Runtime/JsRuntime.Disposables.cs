@@ -11,5 +11,6 @@ public sealed partial class JsRuntime
     {
         SuppressedErrorCtor.Install(Realm);
         DisposableStackCtor.Install(Realm);
+        AsyncDisposableStackCtor.Install(Realm);
     }
 }
