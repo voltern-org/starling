@@ -1,6 +1,6 @@
 # JavaScript engine
 
-`Starling.Js` is Starling's own JavaScript engine: a parser, a bytecode compiler and a virtual machine. `Starling.RegExp` is its regular expression engine. The engine targets the current ECMAScript and ECMA-402 (Intl) drafts, including the stage 3 proposals listed below. Decorators are the exception: they parse but do not run.
+`Starling.Js` is Starling's own JavaScript engine: a parser, a bytecode compiler and a virtual machine. `Starling.RegExp` is its regular expression engine. The engine targets the current ECMAScript and ECMA-402 (Intl) drafts, including the stage 3 proposals listed below. Decorators are a partial exception: a decorator runs, but it must return `undefined`.
 
 Conformance is measured with the official Test262 suite. [The Test262 runner](../tests/Starling.Js.Test262.Tests/README.md) owns the scope, the skipped feature tags and the floors. A pass rate over Test262 does not establish compatibility with a whole browser.
 
@@ -19,7 +19,7 @@ Conformance is measured with the official Test262 suite. [The Test262 runner](..
 | Base64 and hex | `Uint8Array.fromBase64`, `fromHex`, and the prototype methods `toBase64`, `toHex`, `setFromBase64` and `setFromHex`. | None known. |
 | RegExp | Flags `dgimsuvy`, modifier groups such as `(?i:…)` and `(?-m:…)`, and `RegExp.escape`. | See [RegExp backends](#regexp-backends). |
 | Atomics and SharedArrayBuffer | Growable `SharedArrayBuffer`, the `Atomics` operations, `Atomics.wait`, `Atomics.waitAsync`, `Atomics.notify` and `Atomics.pause`. | `Atomics.wait` throws a `TypeError` unless the host sets `JsRuntime.CanBlock`. When the stored value matches, `Atomics.waitAsync` with a timeout of 0 returns `"timed-out"` at once. A positive finite timeout fires only when the host sets `JsRuntime.EnqueueTimeoutJob`; without it, the wait ends only on `Atomics.notify`. |
-| Decorators | The parser accepts decorators. `accessor` class fields work. | A decorated class or class element throws a `SyntaxError` at compile time, because decorators are not applied yet. |
+| Decorators | Class, method, getter, setter, field and `accessor` decorators run. They apply in the proposal's order: static methods, instance methods, static fields, instance fields, then the class. Each decorator receives the decorated value (`undefined` for a field) and a context. A class decorator's context has `kind` and `name`; an element decorator's context also has `static` and `private`. All decorator expressions are evaluated in source order. Class decorator expressions are evaluated outside the class's private environment, and element decorator expressions inside it. A member decorator such as `@obj.dec`, `@(obj?.dec)` or `@(super.dec)` is called with its base as `this`. | A decorator that returns a value other than `undefined`, and a call to `context.addInitializer`, throw a `TypeError` ([#138](https://github.com/voltern-org/starling/issues/138)). The context has no `access` or `metadata`. Known order and optional-chain gaps: [#303](https://github.com/voltern-org/starling/issues/303), [#304](https://github.com/voltern-org/starling/issues/304) and [#305](https://github.com/voltern-org/starling/issues/305). |
 
 Other recent library additions are present: `Array.fromAsync`, the iterator helpers with `Iterator.concat` and `Iterator.zip`, `Math.sumPrecise`, `JSON.rawJSON`, `Error.isError`, `Promise.try`, `Map` and `WeakMap` `getOrInsert`, and `ArrayBuffer` `transfer`, `resize` and `sliceToImmutable`.
 
@@ -36,5 +36,5 @@ Other recent library additions are present: `Array.fromAsync`, the iterator help
 
 ## Next work
 
-- Apply decorators: class, method, field, getter, setter and `accessor` decorators, with `addInitializer`.
+- Complete decorators ([#138](https://github.com/voltern-org/starling/issues/138)): replacement values, `addInitializer`, `context.access` and `context.metadata`.
 - Add a module type with a source-phase form, such as WebAssembly.
