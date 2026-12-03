@@ -9,5 +9,6 @@ public sealed partial class JsRuntime
     {
         var g = (JsGlobalObject)Realm.GlobalObject;
         g.ReserveLazyGlobal("SharedArrayBuffer", () => SharedArrayBufferCtor.Install(Realm));
+        g.ReserveLazyGlobal("Atomics", () => AtomicsObj.Install(Realm));
     }
 }
