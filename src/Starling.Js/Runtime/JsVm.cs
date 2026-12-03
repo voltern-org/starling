@@ -2813,6 +2813,13 @@ public sealed partial class JsVm
                         JsValue.Boolean(frame.FrameVarStore?.HasVarOverSelfName(selfName) == true));
                     break;
                 }
+            case Opcode.DeleteVarOverSelfName:
+                {
+                    var selfName = (Cell)Pop(stack, ref sp).AsObject;
+                    Push(frame, ref stack, ref sp, ref maxSp,
+                        JsValue.Boolean(frame.FrameVarStore?.DeleteVarOverSelfName(selfName) == true));
+                    break;
+                }
             case Opcode.InitEvalScope:
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;

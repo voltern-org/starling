@@ -93,14 +93,16 @@ internal sealed class EvalVarStore
     /// configurable). Returns true if one was present.</summary>
     public bool Delete(string name) => _byName.Remove(name);
 
-    private HashSet<Cell>? _varsOverSelfName;
+    private Dictionary<Cell, JsValue>? _varsOverSelfName;
 
     /// <summary>§19.2.1.4 — an eval <c>var</c> or function declaration of the
     /// function-expression name creates a mutable binding in the function's
     /// variable environment that shadows the immutable self-name. The binding
-    /// shares the self-name's cell, so only this record tells writes apart.</summary>
+    /// shares the self-name's cell, so this record tells writes apart and keeps
+    /// the self-name's value for a later <c>delete</c>.</summary>
     public void MarkVarOverSelfName(Cell selfName)
-        => (_varsOverSelfName ??= new HashSet<Cell>(ReferenceEqualityComparer.Instance)).Add(selfName);
+        => (_varsOverSelfName ??= new Dictionary<Cell, JsValue>(ReferenceEqualityComparer.Instance))
+            .TryAdd(selfName, selfName.Value);
 
     /// <summary>Has an eval declared a <c>var</c> over the self-name stored in
     /// <paramref name="selfName"/>? The owning function's store is this one or
@@ -109,8 +111,25 @@ internal sealed class EvalVarStore
     {
         for (var s = this; s is not null; s = s.Parent)
         {
-            if (s._varsOverSelfName is { } set && set.Contains(selfName))
+            if (s._varsOverSelfName is { } map && map.ContainsKey(selfName))
             {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Delete the eval <c>var</c> over the self-name stored in
+    /// <paramref name="selfName"/> and restore the self-name's value. Returns
+    /// false when no such var exists.</summary>
+    public bool DeleteVarOverSelfName(Cell selfName)
+    {
+        for (var s = this; s is not null; s = s.Parent)
+        {
+            if (s._varsOverSelfName is { } map && map.Remove(selfName, out var original))
+            {
+                selfName.Value = original;
                 return true;
             }
         }

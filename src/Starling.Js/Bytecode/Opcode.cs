@@ -265,6 +265,10 @@ public enum Opcode : byte
     /// a sloppy direct eval in the owning function declared a <c>var</c> over
     /// it (§19.2.1.4), so a write to the name writes that mutable var.</summary>
     HasVarOverSelfName,
+    /// <summary>Pop a function-expression self-name's cell. When a sloppy
+    /// direct eval declared a <c>var</c> over it, delete that var, restore the
+    /// self-name's value and push true; otherwise push false (§19.2.1.4).</summary>
+    DeleteVarOverSelfName,
     /// <summary>[u16 nameIdx][u16 upIdx][u16 slot] — store in the local slot the
     /// cell that the name resolves to: a var that a direct eval added to this
     /// frame's variable environment, else the upvalue's cell (§19.2.1.4).

@@ -342,7 +342,7 @@ public class JsDestructuringTests
     }
 
     [TestMethod]
-    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-propertybindinginitialization", "14.3.3.1 PropertyBindingInitialization")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-destructuring-binding-patterns-runtime-semantics-propertybindinginitialization", "14.3.3.1 PropertyBindingInitialization")]
     public void Assignment_to_a_const_in_a_computed_binding_key_throws_TypeError()
     {
         // A computed key is ordinary code, not the declaration's own

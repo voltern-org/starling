@@ -4449,40 +4449,7 @@ public sealed partial class JsCompiler
         // shares the self-name's storage.
         if (IsFnSelfName(name))
         {
-            var isLocal = TryResolveLocal(name, out var selfSlot);
-            var selfUp = -1;
-            if (isLocal)
-            {
-                _b.EmitSlot(Opcode.LoadLocal, selfSlot);
-            }
-            else if (TryResolveUpvalue(name, out selfUp))
-            {
-                _b.EmitUpvalue(Opcode.LoadUpvalueCell, selfUp);
-            }
-
-            _b.Emit(Opcode.HasVarOverSelfName);
-            var toVar = _b.EmitJump(Opcode.JumpIfTrue);
-            if (_b.IsStrict)
-            {
-                _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(name));
-            }
-            else
-            {
-                _b.Emit(Opcode.Pop);
-            }
-
-            var done = _b.EmitJump(Opcode.Jump);
-            _b.PatchJump(toVar);
-            if (isLocal)
-            {
-                EmitStoreLocalSlot(selfSlot);
-            }
-            else
-            {
-                _b.EmitUpvalue(Opcode.StoreUpvalue, selfUp);
-            }
-
-            _b.PatchJump(done);
+            EmitSelfNameStore(name);
             return;
         }
 
@@ -4540,6 +4507,58 @@ public sealed partial class JsCompiler
         {
             _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(name));
         }
+    }
+
+    /// <summary>Push the cell of the function-expression self-name
+    /// <paramref name="name"/> and return where it lives.</summary>
+    private (bool IsLocal, int Index) EmitLoadSelfNameCell(string name)
+    {
+        if (TryResolveLocal(name, out var slot))
+        {
+            _b.EmitSlot(Opcode.LoadLocal, slot);
+            return (true, slot);
+        }
+
+        if (!TryResolveUpvalue(name, out var upIdx))
+        {
+            throw new InvalidOperationException("The function-expression name '" + name + "' resolves to no binding.");
+        }
+
+        _b.EmitUpvalue(Opcode.LoadUpvalueCell, upIdx);
+        return (false, upIdx);
+    }
+
+    /// <summary>Store the value on the stack to the function-expression
+    /// self-name <paramref name="name"/>. §15.2.5 — the binding is immutable:
+    /// a strict write throws TypeError and a sloppy write is dropped.
+    /// §19.2.1.4 — once a sloppy direct eval declares a var of that name, the
+    /// write goes to that var, which shares the self-name's cell.</summary>
+    private void EmitSelfNameStore(string name)
+    {
+        var (isLocal, index) = EmitLoadSelfNameCell(name);
+        _b.Emit(Opcode.HasVarOverSelfName);
+        var toVar = _b.EmitJump(Opcode.JumpIfTrue);
+        if (_b.IsStrict)
+        {
+            _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(name));
+        }
+        else
+        {
+            _b.Emit(Opcode.Pop);
+        }
+
+        var done = _b.EmitJump(Opcode.Jump);
+        _b.PatchJump(toVar);
+        if (isLocal)
+        {
+            EmitStoreLocalSlot(index);
+        }
+        else
+        {
+            _b.EmitUpvalue(Opcode.StoreUpvalue, index);
+        }
+
+        _b.PatchJump(done);
     }
 
     private void EmitIdLoadStatic(string name, bool checkedGlobal = true)
@@ -4993,6 +5012,15 @@ public sealed partial class JsCompiler
 
     private void EmitIdDeleteStatic(string name)
     {
+        // §19.2.1.4 — a var that a sloppy direct eval declared over the
+        // function-expression name is deletable; the self-name is not.
+        if (IsFnSelfName(name))
+        {
+            EmitLoadSelfNameCell(name);
+            _b.Emit(Opcode.DeleteVarOverSelfName);
+            return;
+        }
+
         // wp:M3-73 — in a non-strict direct eval (whose caller is a function),
         // `delete name` for a free identifier may target a binding the eval
         // introduced into the caller's var-environment. Those bindings are
@@ -7135,6 +7163,12 @@ public sealed partial class JsCompiler
 
     private void StoreBindingIdentifierStatic(string name)
     {
+        if (IsFnSelfName(name))
+        {
+            EmitSelfNameStore(name);
+            return;
+        }
+
         // Captured-local writes route through the cell.
         if (TryResolveLocal(name, out var slot))
         {

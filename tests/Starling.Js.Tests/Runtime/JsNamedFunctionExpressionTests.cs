@@ -247,6 +247,48 @@ public class JsNamedFunctionExpressionTests
         => Eval("(function e(){ (function(){ e; eval('var e'); })(); return typeof e; })();")
             .AsString.Should().Be("function");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
+    [SpecFact]
+    public void Pattern_and_loop_targets_do_not_write_the_self_name_in_sloppy_code()
+        => Eval("""
+            [
+              (function e(){ [e] = [5]; return typeof e; })(),
+              (function e(){ ({ a: e } = { a: 5 }); return typeof e; })(),
+              (function e(){ for (e of [5]); return typeof e; })(),
+              (function e(){ for (e in { k: 1 }); return typeof e; })(),
+            ].join();
+            """).AsString.Should().Be("function,function,function,function");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
+    [SpecFact]
+    public void Pattern_and_loop_targets_throw_TypeError_on_the_self_name_in_strict_code()
+        => Eval("""
+            function run(f) { try { f(); return 'no error'; } catch (x) { return x.name; } }
+            [
+              run(function e(){ 'use strict'; [e] = [5]; }),
+              run(function e(){ 'use strict'; for (e of [5]); }),
+            ].join();
+            """).AsString.Should().Be("TypeError,TypeError");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Pattern_target_writes_an_eval_var_over_the_self_name()
+        => Eval("(function e(){ eval('var e = 1'); [e] = [5]; return e; })();")
+            .AsNumber.Should().Be(5);
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Delete_removes_an_eval_var_over_the_self_name_and_reveals_the_function()
+        => Eval("""
+            var f = function e(){
+              eval('var e = 1');
+              var deleted = delete e;
+              e = 3;
+              return [deleted, e === f, delete e].join();
+            };
+            f();
+            """).AsString.Should().Be("true,true,false");
+
     // §15.4.4 DefineMethod — a method definition has no own name binding, so
     // the name inside the method resolves to the outer binding.
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-definemethod", "15.4.4")]
