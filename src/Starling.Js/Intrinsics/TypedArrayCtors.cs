@@ -500,8 +500,7 @@ public static class TypedArrayCtors
     /// immutable buffer.</summary>
     private static JsTypedArray SpeciesCreate(JsRealm realm, JsTypedArray exemplar, JsValue[] args, bool forWrite)
     {
-        var defaultCtor = JsValue.Object(IntrinsicCtor(realm, exemplar.Kind));
-        var ctor = ArrayBufferCtor.SpeciesConstructor(realm, exemplar, defaultCtor);
+        var ctor = AbstractOperations.SpeciesConstructor(realm, exemplar, IntrinsicCtor(realm, exemplar.Kind));
         var result = TypedArrayCreate(realm, ctor, args, args.Length == 1 && args[0].IsNumber ? (int)args[0].AsNumber : null, forWrite);
         if (result.IsBigIntKind != exemplar.IsBigIntKind)
         {

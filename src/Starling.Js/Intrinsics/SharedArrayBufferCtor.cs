@@ -143,7 +143,7 @@ public static class SharedArrayBufferCtor
         var final = relativeEnd < 0 ? Math.Max(len + relativeEnd, 0) : Math.Min(relativeEnd, len);
         var newLen = (int)Math.Max(final - first, 0);
 
-        var ctor = SpeciesConstructor(realm, buffer, Of(realm).Constructor);
+        var ctor = AbstractOperations.SpeciesConstructor(realm, buffer, Of(realm).Constructor);
         var created = AbstractOperations.Construct(realm.ActiveVm, ctor, [JsValue.Number(newLen)]);
         if (!created.IsObject || created.AsObject is not JsArrayBuffer { IsShared: true } result)
         {
@@ -162,34 +162,6 @@ public static class SharedArrayBufferCtor
 
         buffer.GetSpan((int)first, newLen).CopyTo(result.GetSpan(0, newLen));
         return JsValue.Object(result);
-    }
-
-    /// <summary>§7.3.22 SpeciesConstructor.</summary>
-    private static JsValue SpeciesConstructor(JsRealm realm, JsObject obj, JsObject defaultCtor)
-    {
-        var c = AbstractOperations.Get(realm.ActiveVm, obj, "constructor");
-        if (c.IsUndefined)
-        {
-            return JsValue.Object(defaultCtor);
-        }
-
-        if (!c.IsObject)
-        {
-            throw new JsThrow(realm.NewTypeError("object.constructor is not an object"));
-        }
-
-        var s = AbstractOperations.Get(realm.ActiveVm, c.AsObject, JsPropertyKey.Symbol(SymbolCtor.Species));
-        if (s.IsUndefined || s.IsNull)
-        {
-            return JsValue.Object(defaultCtor);
-        }
-
-        if (AbstractOperations.IsConstructor(s))
-        {
-            return s;
-        }
-
-        throw new JsThrow(realm.NewTypeError("object.constructor[Symbol.species] is not a constructor"));
     }
 
     private static JsArrayBuffer ThisShared(JsRealm realm, JsValue thisV, string what)

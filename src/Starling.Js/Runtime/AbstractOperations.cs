@@ -495,6 +495,37 @@ public static class AbstractOperations
         return obj is JsFunction or JsNativeFunction or JsBoundFunction;
     }
 
+    /// <summary>§7.3.22 SpeciesConstructor. Returns the constructor to call:
+    /// <c>o.constructor[@@species]</c>, or <paramref name="defaultConstructor"/>
+    /// when either is undefined (or the species is null).</summary>
+    internal static JsValue SpeciesConstructor(JsRealm realm, JsObject o, JsObject defaultConstructor)
+    {
+        var vm = realm.ActiveVm;
+        var c = Get(vm, o, "constructor");
+        if (c.IsUndefined)
+        {
+            return JsValue.Object(defaultConstructor);
+        }
+
+        if (!c.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("constructor property is not an object"));
+        }
+
+        var s = Get(vm, c.AsObject, JsPropertyKey.Symbol(Starling.Js.Intrinsics.SymbolCtor.Species));
+        if (s.IsNullish)
+        {
+            return JsValue.Object(defaultConstructor);
+        }
+
+        if (IsConstructor(s))
+        {
+            return s;
+        }
+
+        throw new JsThrow(realm.NewTypeError("[Symbol.species] is not a constructor"));
+    }
+
     /// <summary>§7.2.4 IsConstructor.</summary>
     public static bool IsConstructor(JsValue value)
     {

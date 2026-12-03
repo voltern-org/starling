@@ -507,36 +507,6 @@ public static class RegExpCtor
         return (uint)mod;
     }
 
-    /// <summary>§7.3.24 SpeciesConstructor(rx, %RegExp%) — returns the
-    /// constructor value to Construct with.</summary>
-    private static JsValue SpeciesConstructorOf(JsRealm realm, JsObject obj)
-    {
-        var vm = realm.ActiveVm;
-        var c = AbstractOperations.Get(vm, obj, "constructor");
-        if (c.IsUndefined)
-        {
-            return JsValue.Object(realm.RegExpConstructor!);
-        }
-
-        if (!c.IsObject)
-        {
-            throw new JsThrow(realm.NewTypeError("constructor is not an object"));
-        }
-
-        var sp = AbstractOperations.Get(vm, c.AsObject, JsPropertyKey.Symbol(SymbolCtor.Species));
-        if (sp.IsUndefined || sp.IsNull)
-        {
-            return JsValue.Object(realm.RegExpConstructor!);
-        }
-
-        if (!AbstractOperations.IsConstructor(sp))
-        {
-            throw new JsThrow(realm.NewTypeError("@@species is not a constructor"));
-        }
-
-        return sp;
-    }
-
     /// <summary>§7.2.10 SameValue for the lastIndex save/restore protocol
     /// (distinguishes -0 from +0; NaN equals NaN).</summary>
     private static bool SameValueJs(JsValue a, JsValue b)
@@ -967,7 +937,7 @@ public static class RegExpCtor
         var r = thisV.AsObject;
         var vm = realm.ActiveVm;
         var s = AbstractOperations.ToStringJs(vm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        var species = SpeciesConstructorOf(realm, r);
+        var species = AbstractOperations.SpeciesConstructor(realm, r, realm.RegExpConstructor!);
         var flags = AbstractOperations.ToStringJs(vm, AbstractOperations.Get(vm, r, "flags"));
         var matcherV = AbstractOperations.Construct(vm, species, new[] { thisV, JsValue.String(flags) });
 
@@ -1598,7 +1568,7 @@ public static class RegExpCtor
         // §22.2.6.14 order: S, species constructor, flags string, splitter
         // construction, then the limit's ToUint32 — each step observable.
         var s = AbstractOperations.ToStringJs(vm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        var species = SpeciesConstructorOf(realm, rx);
+        var species = AbstractOperations.SpeciesConstructor(realm, rx, realm.RegExpConstructor!);
         var flags = AbstractOperations.ToStringJs(vm, AbstractOperations.Get(vm, rx, "flags"));
         var newFlags = flags.Contains('y') ? flags : flags + "y";
         var unicode = flags.Contains('u') || flags.Contains('v');

@@ -425,35 +425,6 @@ public static class PromiseCtor
         return AbstractOperations.Call(vm, method, target, args);
     }
 
-    /// <summary>§7.3.24 SpeciesConstructor(O, defaultConstructor).</summary>
-    private static JsValue SpeciesConstructor(JsRealm realm, JsObject obj, JsObject defaultCtor)
-    {
-        var vm = realm.ActiveVm;
-        var c = AbstractOperations.Get(vm, obj, "constructor");
-        if (c.IsUndefined)
-        {
-            return JsValue.Object(defaultCtor);
-        }
-
-        if (!c.IsObject)
-        {
-            throw new JsThrow(realm.NewTypeError("constructor value is not an object"));
-        }
-
-        var species = AbstractOperations.Get(vm, c.AsObject, JsPropertyKey.Symbol(SymbolCtor.Species));
-        if (species.IsNullish)
-        {
-            return JsValue.Object(defaultCtor);
-        }
-
-        if (AbstractOperations.IsConstructor(species))
-        {
-            return species;
-        }
-
-        throw new JsThrow(realm.NewTypeError("@@species is not a constructor"));
-    }
-
     private static JsValue Then(JsRealm realm, JsValue thisV, JsValue onFulfilled, JsValue onRejected)
     {
         if (!thisV.IsObject || thisV.AsObject is not JsPromise self)
@@ -463,7 +434,7 @@ public static class PromiseCtor
 
         // §27.2.5.4 step 3–4: the chained promise comes from the species
         // constructor, so subclass `then` yields subclass instances.
-        var speciesC = SpeciesConstructor(realm, self, realm.PromiseConstructor!);
+        var speciesC = AbstractOperations.SpeciesConstructor(realm, self, realm.PromiseConstructor!);
         var capability = NewPromiseCapability(realm, speciesC);
         return PerformPromiseThen(realm, self, onFulfilled, onRejected, capability);
     }
@@ -517,7 +488,7 @@ public static class PromiseCtor
             throw new JsThrow(realm.NewTypeError("Promise.prototype.finally called on non-object"));
         }
 
-        var speciesC = SpeciesConstructor(realm, thisV.AsObject, realm.PromiseConstructor!);
+        var speciesC = AbstractOperations.SpeciesConstructor(realm, thisV.AsObject, realm.PromiseConstructor!);
 
         JsValue thenFinally;
         JsValue catchFinally;
