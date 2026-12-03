@@ -58,6 +58,23 @@ public class IntlTemporalFormatTests
             .AsString.Should().Be("07:05");
     }
 
+    // CLDR 49: ar-EG has the default numbering system arab; ar has latn.
+    [Spec("ecma402", "https://tc39.es/ecma402/#sec-resolvelocale", "9.2.7 ResolveLocale")]
+    [SpecFact]
+    public void DateTimeFormat_uses_the_locale_default_numbering_system()
+    {
+        const string Describe = "function d(f) { var o = f.resolvedOptions(); return f.format(Date.UTC(2024, 0, 13)) + '|' + o.locale + '|' + o.numberingSystem; }";
+        const string Opts = "{ day: 'numeric', timeZone: 'UTC' }";
+        Eval(Describe + "d(new Intl.DateTimeFormat('ar-EG', " + Opts + "));").AsString.Should().Be("\u0661\u0663|ar-EG|arab");
+        Eval(Describe + "d(new Intl.DateTimeFormat('ar-EG', { localeMatcher: 'lookup', day: 'numeric', timeZone: 'UTC' }));").AsString.Should().Be("\u0661\u0663|ar-EG|arab");
+        Eval(Describe + "d(new Intl.DateTimeFormat('ar-EG', { localeMatcher: 'best fit', day: 'numeric', timeZone: 'UTC' }));").AsString.Should().Be("\u0661\u0663|ar-EG|arab");
+        Eval(Describe + "d(new Intl.DateTimeFormat(new Intl.DateTimeFormat('ar-EG').resolvedOptions().locale, " + Opts + "));").AsString.Should().Be("\u0661\u0663|ar-EG|arab");
+        Eval(Describe + "d(new Intl.DateTimeFormat('ar', " + Opts + "));").AsString.Should().Be("13|ar|latn");
+        Eval(Describe + "d(new Intl.DateTimeFormat('ar-EG', { numberingSystem: 'latn', day: 'numeric', timeZone: 'UTC' }));").AsString.Should().Be("13|ar-EG|latn");
+        Eval(Describe + "d(new Intl.DateTimeFormat('ar-EG-u-nu-latn', " + Opts + "));").AsString.Should().Be("13|ar-EG-u-nu-latn|latn");
+        Eval(Describe + "d(new Intl.DateTimeFormat('ar-u-nu-arab', " + Opts + "));").AsString.Should().Be("\u0661\u0663|ar-u-nu-arab|arab");
+    }
+
     // 2024-03-10 is 1 Ramadan 1445 in the tabular astronomical-epoch calendar.
     [Spec("ecma402", "https://tc39.es/ecma402/#sec-formatdatetimepattern", "11.5.6 FormatDateTimePattern")]
     [SpecFact]

@@ -446,7 +446,7 @@ public static partial class IntlObj
         "ja" or "ja-JP" or "ko" or "ko-KR" or
         "zh" or "zh-CN" or "zh-TW" or "zh-HK" or "zh-MO" or
         "pt" or "pt-BR" or "pt-PT" or "nl" or "nl-NL" or
-        "ar" or "ar-SA" or "th" or "th-TH" or "ru" or "ru-RU" or
+        "ar" or "ar-EG" or "ar-SA" or "th" or "th-TH" or "ru" or "ru-RU" or
         "tr" or "tr-TR" or "pl" or "pl-PL" or "sv" or "sv-SE" or "sr" or "sr-RS" or
         "fa" or "gv" or "sl";
 

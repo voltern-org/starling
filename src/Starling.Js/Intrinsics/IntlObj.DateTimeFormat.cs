@@ -409,7 +409,10 @@ public static partial class IntlObj
         }
         else
         {
-            nu = DefaultNumberingSystem;
+            nu = TryParseUnicodeLocaleId(baseName, out var baseId)
+                && DefaultNumberingSystemFor(baseId) is var localeNu && NumberingSystemDigits.ContainsKey(localeNu)
+                ? localeNu
+                : DefaultNumberingSystem;
             reflectNu = false;
         }
 

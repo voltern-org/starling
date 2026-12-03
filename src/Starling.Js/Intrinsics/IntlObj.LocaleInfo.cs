@@ -94,7 +94,7 @@ public static partial class IntlObj
         Method("getCalendars", loc => MakeStringArray(realm, KeywordOr(loc, "ca", () => CalendarsFor(loc))));
         Method("getCollations", loc => MakeStringArray(realm, KeywordOr(loc, "co", () => CollationsFor(loc.Id.Language))));
         Method("getHourCycles", loc => MakeStringArray(realm, KeywordOr(loc, "hc", () => [DefaultHourCycleFor(loc)])));
-        Method("getNumberingSystems", loc => MakeStringArray(realm, KeywordOr(loc, "nu", () => [DefaultNumberingSystemFor(loc)])));
+        Method("getNumberingSystems", loc => MakeStringArray(realm, KeywordOr(loc, "nu", () => [DefaultNumberingSystemFor(loc.Id)])));
         Method("getTimeZones", loc =>
         {
             if (loc.Id.Region is not { } region)
@@ -151,11 +151,11 @@ public static partial class IntlObj
     private static string DefaultHourCycleFor(IntlLocaleObject loc)
         => HourCycleByRegion.GetValueOrDefault(LikelyRegionOf(loc), "h23");
 
-    private static string DefaultNumberingSystemFor(IntlLocaleObject loc)
+    private static string DefaultNumberingSystemFor(UnicodeLocaleId id)
     {
-        var language = loc.Id.Language;
-        var script = loc.Id.Script;
-        var region = loc.Id.Region;
+        var language = id.Language;
+        var script = id.Script;
+        var region = id.Region;
         string?[] candidates =
         [
             script is not null && region is not null ? language + "-" + script + "-" + region : null,
