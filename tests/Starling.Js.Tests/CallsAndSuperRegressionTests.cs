@@ -8,8 +8,9 @@ using Starling.Spec;
 namespace Starling.Js.Tests;
 
 /// <summary>
-/// Regressions in for-in, <c>super</c> references inside arrows and
-/// <c>delete super</c>, checked by running scripts.
+/// Regressions in for-in, <c>super</c> references inside arrows,
+/// <c>delete super</c> and the <c>arguments</c> binding, checked by running
+/// scripts.
 /// </summary>
 [TestClass]
 public class CallsAndSuperRegressionTests
@@ -144,6 +145,16 @@ public class CallsAndSuperRegressionTests
             var o = { __proto__: base, m() { return delete super.inner.k; } };
             o.m() + ',' + ('k' in base.inner);
             """).AsString.Should().Be("true,false");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    [SpecFact]
+    public void Arguments_is_bound_when_only_an_await_operand_uses_it()
+        => Eval("""
+            var seen = 'unset';
+            async function f() { await (seen = arguments[0]); }
+            f('first');
+            seen;
+            """).AsString.Should().Be("first");
 
     private static JsValue Eval(string src)
     {

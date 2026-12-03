@@ -1045,6 +1045,8 @@ internal static class CaptureAnalysis
                 return op.Rest is not null && ArgRefExpr(op.Rest.Argument);
             case SuperPropertyExpression sp2: return sp2.Computed && ArgRefExpr(sp2.Property);
             case SuperCallExpression scx: return scx.Arguments.Any(ArgRefExpr);
+            case YieldExpression yld: return ArgRefExpr(yld.Argument);
+            case AwaitExpression aw: return ArgRefExpr(aw.Argument);
             default: return false;
         }
     }
