@@ -306,7 +306,7 @@ public ref partial struct JsParser
         Expect(JsTokenKind.LParen, "( expected after 'with'");
         var obj = ParseExpressionNoEof();
         Expect(JsTokenKind.RParen, "expected ')' to close with-head");
-        var body = ParseSubStatement();
+        var body = ParseIterationBody();
         return new WithStatement(obj, body, start, body.End);
     }
 
@@ -338,12 +338,23 @@ public ref partial struct JsParser
         var test = ParseExpressionNoEof();
         Expect(JsTokenKind.RParen, "expected ')'");
         // Annex B.3.4 — a sloppy-mode FunctionDeclaration is permitted as the
-        // body of an if (and its else).
-        var cons = ParseSubStatement(allowSloppyFunction: true);
+        // body of an if (and its else), but a labelled one is not (§14.6.1).
+        var savedForbid = _forbidLabelledFunction;
+        Statement cons;
         Statement? alt = null;
-        if (Match(JsTokenKind.Else))
+        try
         {
-            alt = ParseSubStatement(allowSloppyFunction: true);
+            _forbidLabelledFunction = true;
+            cons = ParseSubStatement(allowSloppyFunction: true);
+            if (Match(JsTokenKind.Else))
+            {
+                _forbidLabelledFunction = true;
+                alt = ParseSubStatement(allowSloppyFunction: true);
+            }
+        }
+        finally
+        {
+            _forbidLabelledFunction = savedForbid;
         }
 
         return new IfStatement(test, cons, alt, start, (alt ?? cons).End);
@@ -806,29 +817,25 @@ public ref partial struct JsParser
         Advance(); // identifier
         Advance(); // ':'
         // §14.13.1 — a LabelledStatement body is a LabelledItem, which forbids
-        // lexical/class declarations; Annex B.3.2 permits a sloppy plain
-        // function declaration — EXCEPT:
-        //  - when this label chain is the body of an iteration statement
-        //    (`for (;;) lbl: function f(){}`) — the extension does not apply, or
-        //  - when the function is under MORE THAN ONE label
-        //    (`a: b: function f(){}`) — only a single directly-applied label
-        //    qualifies for the Annex B.3.2 LabelledFunctionDeclaration form.
-        // So if this label's own body is itself a LabelledStatement, the inner
-        // (nested) label may not introduce a sloppy function — set the forbid
-        // flag for the nested parse. The flag is cleared by ParseSubStatement
-        // once a non-label statement (a block, etc.) is entered.
-        var bodyIsLabel = _current.Kind == JsTokenKind.Identifier
-            && _lex.Peek().Kind == JsTokenKind.Colon;
+        // lexical/class declarations; Annex B.3.1 permits a sloppy plain
+        // function declaration under any number of labels (`a: b: function
+        // f(){}`), except when the label chain is the body of an iteration
+        // statement (`for (;;) lbl: function f(){}`). The flag is cleared by
+        // ParseSubStatement once a non-label statement (a block, etc.) is entered.
         var allowFn = !_forbidLabelledFunction;
         var savedForbid = _forbidLabelledFunction;
-        if (bodyIsLabel)
-        {
-            _forbidLabelledFunction = true;
-        }
 
         Statement body;
         _activeLabels.Add(label);
-        try { body = ParseSubStatement(allowSloppyFunction: allowFn); }
+        try
+        {
+            // §B.3.1 — `l: function f(){}` binds f in the enclosing scope, so it
+            // must not get the synthetic block an if-arm function gets.
+            body = allowFn && !_strict && _current.Kind == JsTokenKind.Function
+                && _lex.Peek().Kind != JsTokenKind.Star
+                ? ParseStatement()
+                : ParseSubStatement(allowSloppyFunction: allowFn);
+        }
         finally
         {
             _forbidLabelledFunction = savedForbid;

@@ -1425,7 +1425,7 @@ internal static class CaptureAnalysis
         // Hoisted function declarations are bound at function-top scope per §14.1.18.
         foreach (var s in body)
         {
-            if (s is FunctionDeclaration fd)
+            if (Parse.JsParser.Unlabel(s) is FunctionDeclaration fd)
             {
                 scopes.Peek().Add(fd.Name.Name);
             }
@@ -1668,7 +1668,7 @@ internal static class CaptureAnalysis
                             AddBindingNames(d.Id, scopes.Peek());
                         }
                     }
-                    else if (s2 is FunctionDeclaration fd2)
+                    else if (Parse.JsParser.Unlabel(s2) is FunctionDeclaration fd2)
                     {
                         scopes.Peek().Add(fd2.Name.Name);
                     }
@@ -2056,7 +2056,7 @@ internal static class CaptureAnalysis
 
         foreach (var s in body)
         {
-            if (s is FunctionDeclaration fd)
+            if (Parse.JsParser.Unlabel(s) is FunctionDeclaration fd)
             {
                 scopes.Peek().Add(fd.Name.Name);
             }

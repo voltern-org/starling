@@ -32,6 +32,8 @@ public ref partial struct JsParser
     {
         var lexical = new Dictionary<string, JsPosition>(StringComparer.Ordinal);
         var varNames = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string>? sloppyFunctionNames = null;
+        var strict = _strict;
 
         foreach (var stmt in body)
         {
@@ -48,28 +50,12 @@ public ref partial struct JsParser
                     AddLexical(lexical, cd.Name.Name, cd.Name.Start);
                     break;
                 case FunctionDeclaration fd:
-                    if (kind == ScopeKind.Block)
-                    {
-                        AddLexical(lexical, fd.Name.Name, fd.Name.Start);
-                    }
-                    else
-                    {
-                        varNames.Add(fd.Name.Name); // var-scoped at function/script top level
-                    }
-
+                    AddFunction(fd);
                     break;
                 case LabeledStatement lab when Unlabel(lab) is FunctionDeclaration lfd:
-                    // A labelled function declaration is sloppy-only and is
-                    // var-scoped for these purposes; treat like a plain function.
-                    if (kind == ScopeKind.Block)
-                    {
-                        AddLexical(lexical, lfd.Name.Name, lfd.Name.Start);
-                    }
-                    else
-                    {
-                        varNames.Add(lfd.Name.Name);
-                    }
-
+                    // A labelled function declaration is sloppy-only and binds
+                    // like a plain function.
+                    AddFunction(lfd);
                     break;
             }
         }
@@ -89,6 +75,34 @@ public ref partial struct JsParser
                 throw new JsParseException(
                     $"'{kv.Key}' is already declared as a var binding", kv.Value);
             }
+        }
+
+        void AddFunction(FunctionDeclaration fd)
+        {
+            var name = fd.Name.Name;
+            if (kind == ScopeKind.TopLevel)
+            {
+                varNames.Add(name); // var-scoped at function/script top level
+                return;
+            }
+
+            // §B.3.2.4 / §B.3.2.5 — in sloppy code, names bound only by plain
+            // FunctionDeclarations may repeat in a Block or CaseBlock.
+            if (!strict && !fd.Generator && !fd.Async)
+            {
+                sloppyFunctionNames ??= new HashSet<string>(StringComparer.Ordinal);
+                if (sloppyFunctionNames.Contains(name))
+                {
+                    return;
+                }
+
+                if (!lexical.ContainsKey(name))
+                {
+                    sloppyFunctionNames.Add(name);
+                }
+            }
+
+            AddLexical(lexical, name, fd.Name.Start);
         }
     }
 
@@ -137,7 +151,7 @@ public ref partial struct JsParser
         }
     }
 
-    private static Statement Unlabel(Statement s)
+    internal static Statement Unlabel(Statement s)
     {
         while (s is LabeledStatement lab)
         {
@@ -320,7 +334,8 @@ public ref partial struct JsParser
     }
 
     /// <summary>Parse the body of an iteration statement
-    /// (<c>for</c>/<c>for-in</c>/<c>for-of</c>/<c>while</c>/<c>do-while</c>). Same
+    /// (<c>for</c>/<c>for-in</c>/<c>for-of</c>/<c>while</c>/<c>do-while</c>) or of
+    /// <c>with</c> (§14.11.1). Same
     /// as <see cref="ParseSubStatement"/> but additionally forbids a labelled
     /// FunctionDeclaration body (Annex B.3.2 does not extend to iteration
     /// bodies, so <c>for (;;) lbl: function f(){}</c> is always a SyntaxError).</summary>

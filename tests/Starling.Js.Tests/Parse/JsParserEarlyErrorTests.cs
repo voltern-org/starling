@@ -172,10 +172,12 @@ public class JsParserEarlyErrorTests
         Bad("for (var x of []) lbl: function f() {}");
         Bad("while (false) lbl: function f() {}");
         Bad("do lbl: function f() {} while (false);");
-        Bad("if (false) a: b: function f() {}");      // double label anywhere
+        Bad("if (false) a: b: function f() {}");      // §14.6.1 IsLabelledFunction, any label depth
         Ok("lbl: function f() {}");                    // sloppy single label — legal
         Ok("for (;;) { lbl: function f() {} }");        // function inside a block — legal
-        Ok("if (false) lbl: function f() {}");          // single label in if body — legal
+        Bad("if (false) lbl: function f() {}");         // §14.6.1 IsLabelledFunction
+        Ok("a: b: function f() {}");                   // §B.3.1 any number of labels
+        Bad("with ({}) lbl: function f() {}");
     }
 
     // ----- for-of / for-in head & destructuring (§14.7.5) ------------------

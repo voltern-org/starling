@@ -374,6 +374,12 @@ public sealed partial class JsCompiler
     /// block binding but must NOT leak into the var environment.</summary>
     private HashSet<string>? _annexBCandidates;
 
+    /// <summary>Annex B §B.3.3 — block-level function declarations that are not
+    /// candidates even though another declaration of the same name is (an
+    /// enclosing block declares the name). Their evaluation skips the
+    /// var write-through.</summary>
+    private readonly HashSet<FunctionDeclaration> _annexBBlocked = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>Function-expression self-name bindings (§15.2.5) — writes are
     /// TypeError in strict code and silently ignored in sloppy code, distinct
     /// from const's always-throw.</summary>
@@ -761,7 +767,7 @@ public sealed partial class JsCompiler
                 };
                 foreach (var s in p.Body)
                 {
-                    CollectAnnexBFnNames(s, abNames, topLevel: true, abPath);
+                    CollectAnnexBFnNames(s, abNames, topLevel: true, abPath, _annexBBlocked);
                 }
 
                 _annexBCandidates = new HashSet<string>(abNames, StringComparer.Ordinal);
@@ -905,7 +911,7 @@ public sealed partial class JsCompiler
             abLexPath[0].UnionWith(constNames);
             foreach (var s in p.Body)
             {
-                CollectAnnexBFnNames(s, blockFns, topLevel: true, abLexPath);
+                CollectAnnexBFnNames(s, blockFns, topLevel: true, abLexPath, _annexBBlocked);
             }
 
             _annexBCandidates = new HashSet<string>(blockFns, StringComparer.Ordinal);
@@ -994,25 +1000,32 @@ public sealed partial class JsCompiler
     /// var slot, undefined until the block runs. Call after
     /// <see cref="HoistFunctionDeclarations"/> so top-level function names
     /// already occupy the scope.</summary>
-    private void HoistAnnexBBlockFunctions(IReadOnlyList<Statement> body)
+    private void HoistAnnexBBlockFunctions(IReadOnlyList<Statement> body, IReadOnlyList<Expression> parameters)
     {
         if (_b.IsStrict)
         {
             return;
         }
 
+        // §B.3.2.1 step ii — a name in parameterNames is never a candidate.
+        var paramNames = new List<string>();
+        foreach (var p in parameters)
+        {
+            CollectBoundNames(p, paramNames);
+        }
+
         var names = new List<string>();
         var lexPath = new List<HashSet<string>>();
         foreach (var s in body)
         {
-            CollectAnnexBFnNames(s, names, topLevel: true, lexPath);
+            CollectAnnexBFnNames(s, names, topLevel: true, lexPath, _annexBBlocked);
         }
 
         foreach (var name in names)
         {
             // A function-scope LEXICAL of the same name suppresses the copy
             // entirely; `arguments` is never a candidate.
-            if (name == "arguments" || IsLexicalLocal(name))
+            if (name == "arguments" || IsLexicalLocal(name) || paramNames.Contains(name))
             {
                 continue;
             }
@@ -1045,7 +1058,8 @@ public sealed partial class JsCompiler
     /// function's own block. Same-named vars / sibling function declarations do
     /// NOT suppress (they share the var binding). <paramref name="lexPath"/>
     /// carries the lexical-name sets of the containers walked so far.</summary>
-    private static void CollectAnnexBFnNames(Statement? s, List<string> into, bool topLevel, List<HashSet<string>> lexPath)
+    private static void CollectAnnexBFnNames(Statement? s, List<string> into, bool topLevel, List<HashSet<string>> lexPath,
+        HashSet<FunctionDeclaration> blocked)
     {
         Parse.NestingGuard.Ensure(s);
         switch (s)
@@ -1053,33 +1067,41 @@ public sealed partial class JsCompiler
             case null:
                 return;
             case FunctionDeclaration fd:
-                if (!topLevel && !fd.Generator && !fd.Async
-                    && !lexPath.Any(set => set.Contains(fd.Name.Name)))
+                if (!topLevel && !fd.Generator && !fd.Async)
                 {
-                    into.Add(fd.Name.Name);
+                    if (!lexPath.Any(set => set.Contains(fd.Name.Name)))
+                    {
+                        into.Add(fd.Name.Name);
+                    }
+                    else
+                    {
+                        // Another declaration of the same name may still be a
+                        // candidate; this one must not write through.
+                        blocked.Add(fd);
+                    }
                 }
 
                 return; // never descend into the function's own body
             case ClassDeclaration:
                 return;
             case BlockStatement b:
-                WalkContainer(b.Body, into, lexPath);
+                WalkContainer(b.Body, into, lexPath, blocked);
                 return;
             case IfStatement ifs:
-                CollectAnnexBFnNames(ifs.Consequent, into, topLevel: false, lexPath);
-                CollectAnnexBFnNames(ifs.Alternate, into, topLevel: false, lexPath);
+                CollectAnnexBFnNames(ifs.Consequent, into, topLevel: false, lexPath, blocked);
+                CollectAnnexBFnNames(ifs.Alternate, into, topLevel: false, lexPath, blocked);
                 return;
             case WhileStatement w:
-                CollectAnnexBFnNames(w.Body, into, topLevel: false, lexPath);
+                CollectAnnexBFnNames(w.Body, into, topLevel: false, lexPath, blocked);
                 return;
             case DoWhileStatement dw:
-                CollectAnnexBFnNames(dw.Body, into, topLevel: false, lexPath);
+                CollectAnnexBFnNames(dw.Body, into, topLevel: false, lexPath, blocked);
                 return;
             case ForStatement f:
                 {
                     var head = LoopHeadLexicals(f.Init as VariableDeclaration);
                     if (head is not null) { lexPath.Add(head); }
-                    CollectAnnexBFnNames(f.Body, into, topLevel: false, lexPath);
+                    CollectAnnexBFnNames(f.Body, into, topLevel: false, lexPath, blocked);
                     if (head is not null) { lexPath.RemoveAt(lexPath.Count - 1); }
                     return;
                 }
@@ -1087,7 +1109,7 @@ public sealed partial class JsCompiler
                 {
                     var head = LoopHeadLexicals(fin.Left as VariableDeclaration);
                     if (head is not null) { lexPath.Add(head); }
-                    CollectAnnexBFnNames(fin.Body, into, topLevel: false, lexPath);
+                    CollectAnnexBFnNames(fin.Body, into, topLevel: false, lexPath, blocked);
                     if (head is not null) { lexPath.RemoveAt(lexPath.Count - 1); }
                     return;
                 }
@@ -1095,7 +1117,7 @@ public sealed partial class JsCompiler
                 {
                     var head = LoopHeadLexicals(fof.Left as VariableDeclaration);
                     if (head is not null) { lexPath.Add(head); }
-                    CollectAnnexBFnNames(fof.Body, into, topLevel: false, lexPath);
+                    CollectAnnexBFnNames(fof.Body, into, topLevel: false, lexPath, blocked);
                     if (head is not null) { lexPath.RemoveAt(lexPath.Count - 1); }
                     return;
                 }
@@ -1108,11 +1130,11 @@ public sealed partial class JsCompiler
                         all.AddRange(c.Consequent);
                     }
 
-                    WalkContainer(all, into, lexPath);
+                    WalkContainer(all, into, lexPath, blocked);
                     return;
                 }
             case TryStatement t:
-                WalkContainer(t.Block.Body, into, lexPath);
+                WalkContainer(t.Block.Body, into, lexPath, blocked);
                 if (t.Handler is not null)
                 {
                     // §B.3.3.3 + §B.3.5 — a DESTRUCTURED catch parameter
@@ -1129,31 +1151,43 @@ public sealed partial class JsCompiler
                     }
 
                     lexPath.Add(catchNames);
-                    WalkContainer(t.Handler.Body.Body, into, lexPath);
+                    WalkContainer(t.Handler.Body.Body, into, lexPath, blocked);
                     lexPath.RemoveAt(lexPath.Count - 1);
                 }
 
                 if (t.Finalizer is not null)
                 {
-                    WalkContainer(t.Finalizer.Body, into, lexPath);
+                    WalkContainer(t.Finalizer.Body, into, lexPath, blocked);
                 }
 
                 return;
             case LabeledStatement lab:
-                CollectAnnexBFnNames(lab.Body, into, topLevel, lexPath);
+                CollectAnnexBFnNames(lab.Body, into, topLevel, lexPath, blocked);
                 return;
         }
 
-        static void WalkContainer(IReadOnlyList<Statement> body, List<string> into, List<HashSet<string>> lexPath)
+        static void WalkContainer(IReadOnlyList<Statement> body, List<string> into, List<HashSet<string>> lexPath,
+            HashSet<FunctionDeclaration> blocked)
         {
             var lex = ContainerLexicals(body);
-            lexPath.Add(lex);
+            // The container's own function declarations are lexical for every
+            // nested scope: `{ function f(){} { function f(){} } }` — replacing
+            // the inner one with `var f` is an early error, so it is no candidate.
+            HashSet<string>? withFns = null;
             foreach (var x in body)
             {
-                CollectAnnexBFnNames(x, into, topLevel: false, lexPath);
+                if (Parse.JsParser.Unlabel(x) is FunctionDeclaration cfd)
+                {
+                    (withFns ??= new HashSet<string>(lex, StringComparer.Ordinal)).Add(cfd.Name.Name);
+                }
             }
 
-            lexPath.RemoveAt(lexPath.Count - 1);
+            foreach (var x in body)
+            {
+                lexPath.Add(withFns is null || Parse.JsParser.Unlabel(x) is FunctionDeclaration ? lex : withFns);
+                CollectAnnexBFnNames(x, into, topLevel: false, lexPath, blocked);
+                lexPath.RemoveAt(lexPath.Count - 1);
+            }
         }
 
         // let/const/class names declared directly in this container (sibling
@@ -1223,7 +1257,8 @@ public sealed partial class JsCompiler
         var hoisted = new List<(FunctionDeclaration Fd, int? Slot)>();
         foreach (var s in body)
         {
-            if (s is not FunctionDeclaration fd)
+            // §B.3.1 — a sloppy labelled function declaration binds like an unlabelled one.
+            if (Parse.JsParser.Unlabel(s) is not FunctionDeclaration fd)
             {
                 continue;
             }
@@ -1306,7 +1341,7 @@ public sealed partial class JsCompiler
                 // (lenient) global var; an injected direct eval writes the
                 // caller's var environment; a function body writes the
                 // synthesized Annex B var slot.
-                if (!_b.IsStrict && _scopes.Count > 1)
+                if (!_b.IsStrict && _scopes.Count > 1 && !_annexBBlocked.Contains(fd))
                 {
                     var fnName = fd.Name.Name;
                     if (IsScriptTop && !_directEvalLocalVars
@@ -1558,7 +1593,7 @@ public sealed partial class JsCompiler
         // so hoisted function bodies capture same-scope class/let/const names.
         HoistFunctionDeclarations(fd.Body.Body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        HoistAnnexBBlockFunctions(fd.Body.Body);
+        HoistAnnexBBlockFunctions(fd.Body.Body, fd.Params);
         // wp:M3-20 — synthesize the `arguments` object if the body reads it.
         MaybeBindArguments(fd.Params, fd.Body.Body);
         // §10.2.1.1 — box `this` if a nested arrow reads it.
@@ -2826,10 +2861,21 @@ public sealed partial class JsCompiler
                     }
                     // gap:script-top-var-not-global — at script top, the
                     // binding is a global property (not a local slot), so
-                    // the initializer write routes through StoreGlobal.
+                    // the initializer write routes through StoreGlobal. §B.3.4 —
+                    // inside `catch (x)`, `var x = e` writes the catch parameter,
+                    // the only block-local binding a var name can resolve to.
+                    // Script-scope slots (such as cells a global direct eval
+                    // preallocates) stay behind the global property.
                     else if (IsScriptTop && !_directEvalLocalVars)
                     {
-                        _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(id.Name));
+                        if (TryResolveBlockLocal(id.Name, out var catchSlot))
+                        {
+                            EmitStoreLocalSlot(catchSlot);
+                        }
+                        else
+                        {
+                            _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(id.Name));
+                        }
                     }
                     else if (functionScoped && _moduleBindingUpvalues is not null
                         && _moduleBindingUpvalues.ContainsKey(id.Name))
@@ -4450,6 +4496,22 @@ public sealed partial class JsCompiler
         return false;
     }
 
+    /// <summary>Like <see cref="TryResolveLocal"/>, but skips the outermost
+    /// scope, so only a binding of an enclosing block or catch clause matches.</summary>
+    private bool TryResolveBlockLocal(string name, out int slot)
+    {
+        for (var i = _scopes.Count - 1; i > 0; i--)
+        {
+            if (_scopes[i].TryGetValue(name, out slot))
+            {
+                return true;
+            }
+        }
+
+        slot = -1;
+        return false;
+    }
+
     /// <summary>
     /// Lazy upvalue resolution per §10.2.1.2. Walks the enclosing
     /// compiler chain: if a parent has <paramref name="name"/> as a
@@ -5843,7 +5905,7 @@ public sealed partial class JsCompiler
         // IIFE/webpack/bundler code.
         sub.HoistFunctionDeclarations(fe.Body.Body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        sub.HoistAnnexBBlockFunctions(fe.Body.Body);
+        sub.HoistAnnexBBlockFunctions(fe.Body.Body, fe.Params);
         // wp:M3-20 — arrows have no own `arguments` (they inherit lexically),
         // so only ordinary function expressions synthesize one.
         if (!isArrow)
@@ -6227,9 +6289,10 @@ public sealed partial class JsCompiler
 
         var blockFns = new List<string>();
         var lexPath = new List<HashSet<string>>();
+        var blocked = new HashSet<FunctionDeclaration>();
         foreach (var s in body)
         {
-            CollectAnnexBFnNames(s, blockFns, topLevel: true, lexPath);
+            CollectAnnexBFnNames(s, blockFns, topLevel: true, lexPath, blocked);
         }
 
         return blockFns.Contains(name);

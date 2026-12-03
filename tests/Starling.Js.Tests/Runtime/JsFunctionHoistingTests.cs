@@ -65,6 +65,72 @@ public class JsFunctionHoistingTests
         => Eval("(function(){ function m(){return n();} function o(){return n();} function n(){return 5;} return m()+o(); })()")
             .AsNumber.Should().Be(10);
 
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-block-level-function-declarations-web-legacy-compatibility-semantics", "B.3.2.1 Changes to FunctionDeclarationInstantiation")]
+    public void Sloppy_block_function_is_undefined_before_its_block_and_set_after()
+        => Eval("(function () { var before = typeof f; { function f() {} } return before + ':' + typeof f; })()")
+            .AsString.Should().Be("undefined:function");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-block-level-function-declarations-web-legacy-compatibility-semantics", "B.3.2.1 Changes to FunctionDeclarationInstantiation")]
+    public void Sloppy_block_function_in_a_block_that_does_not_run_stays_undefined()
+        => Eval("(function () { if (false) { function f() {} } return typeof f; })()")
+            .AsString.Should().Be("undefined");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-block-level-function-declarations-web-legacy-compatibility-semantics", "B.3.2.1 Changes to FunctionDeclarationInstantiation")]
+    public void Let_between_the_block_and_the_function_scope_suppresses_the_var()
+        => Eval("(function () { { let f = 1; { function f() {} } } return typeof f; })()")
+            .AsString.Should().Be("undefined");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-variablestatements-in-catch-blocks", "B.3.4 VariableStatements in Catch Blocks")]
+    public void Block_function_inside_a_catch_with_the_same_parameter_name_writes_the_var()
+        => Eval("(function () { try { throw 0; } catch (f) { { function f() {} } } return typeof f; })()")
+            .AsString.Should().Be("function");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarations-in-ifstatement-statement-clauses", "B.3.3 FunctionDeclarations in IfStatement Statement Clauses")]
+    public void Function_declaration_as_an_if_clause_binds_the_var_when_the_clause_runs()
+        => Eval("(function () { if (true) function f() {} if (false) function g() {} return typeof f + ':' + typeof g; })()")
+            .AsString.Should().Be("function:undefined");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-block-level-function-declarations-web-legacy-compatibility-semantics", "B.3.2.1 Changes to FunctionDeclarationInstantiation")]
+    public void Strict_block_function_stays_in_its_block()
+        => Eval("(function () { 'use strict'; { function f() {} } return typeof f; })()")
+            .AsString.Should().Be("undefined");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-block-duplicates-allowed-static-semantics", "B.3.2.4 Changes to Block Static Semantics: Early Errors")]
+    public void Sloppy_duplicate_block_functions_keep_the_last()
+    {
+        Eval("(function () { { function f() { return 1; } function f() { return 2; } } return f(); })()")
+            .AsNumber.Should().Be(2);
+        Eval("(function () { switch (1) { case 1: function f() { return 1; } default: function f() { return 2; } } return f(); })()")
+            .AsNumber.Should().Be(2);
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-block-level-function-declarations-web-legacy-compatibility-semantics", "B.3.2.1 Changes to FunctionDeclarationInstantiation")]
+    public void Block_function_named_like_a_parameter_does_not_replace_it()
+        => Eval("(function (f) { { function f() {} } return typeof f; })(1)").AsString.Should().Be("number");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-labelled-function-declarations", "B.3.1 Labelled Function Declarations")]
+    public void Labelled_function_binds_in_the_enclosing_scope()
+        => Eval("(function () { a: b: function f() { return 3; } return f(); })()").AsNumber.Should().Be(3);
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-variablestatements-in-catch-blocks", "B.3.4 VariableStatements in Catch Blocks")]
+    public void Script_top_var_in_a_catch_with_the_same_name_writes_the_parameter()
+        => Eval("try { throw 1; } catch (x) { var x = 2; } typeof x").AsString.Should().Be("undefined");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.3 EvalDeclarationInstantiation")]
+    public void Global_direct_eval_var_captured_by_a_function_is_a_global_property()
+        => Eval("eval('var x = 1; function g() { return x; }'); typeof x").AsString.Should().Be("number");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
