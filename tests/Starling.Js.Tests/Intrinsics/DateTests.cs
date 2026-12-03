@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>JS-surface tests for the Date intrinsic (B4-2). Uses the invariant
@@ -174,6 +175,108 @@ public class DateTests
         // YYYY-MM-DD parses as UTC midnight.
         Run("new Date('2024-01-15').getUTCFullYear();").AsNumber.Should().Be(2024);
         Run("new Date('2024-01-15').getUTCHours();").AsNumber.Should().Be(0);
+    }
+
+    private const string DateParseUrl = "https://tc39.es/ecma262/#sec-date.parse";
+
+    // Expected values are what V8 returns with the time zone set to UTC.
+    [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
+    [SpecFact]
+    public void Date_parse_reads_iso_like_strings_with_a_space_and_short_fields()
+    {
+        ParseResults(
+            ("1997-03-08 1:1:1.01", 857782861010),
+            ("1997-3-8 11:19:20", 857819960000),
+            ("+001997-3-8 11:19:20", 857819960000),
+            ("1997-03-08 11:19", 857819940000),
+            ("1997-03-08 11:19:10-07", 857845150000),
+            ("2016-11-01 10:00:00.123456", 1477994400123),
+            ("2016/11/01 10:00:00", 1477994400000),
+            ("1997-03-08 11", double.NaN),
+            ("1997-03-08T11:19:10-07", double.NaN),
+            ("1997-3-8T11:19:20", double.NaN),
+            ("1997-03-08T1:19", double.NaN)).Should().BeEmpty();
+    }
+
+    [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
+    [SpecFact]
+    public void Date_parse_maps_two_digit_years_and_orders_numeric_dates()
+    {
+        ParseResults(
+            ("1/2/99", 915235200000),
+            ("1/2/0", 946771200000),
+            ("12/31/49", 2524521600000),
+            ("5/1/50", -620784000000),
+            ("99/1/2", 915235200000),
+            ("32/1/2", 1956614400000),
+            ("13/13/13", double.NaN),
+            ("99/1/99", double.NaN),
+            ("0/10/0", double.NaN)).Should().BeEmpty();
+    }
+
+    [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
+    [SpecFact]
+    public void Date_parse_accepts_a_month_name_in_any_position()
+    {
+        ParseResults(
+            ("may 1 1999", 925516800000),
+            ("1 may 1999", 925516800000),
+            ("1 1999 may", 925516800000),
+            ("may 1999 1", 925516800000),
+            ("1999 may 1", 925516800000),
+            ("1999 1 may", 925516800000),
+            ("May 1, 49", 2503440000000),
+            ("Sept 9 2001", 999993600000),
+            ("may 1999 1999", double.NaN),
+            ("may 0 0", double.NaN)).Should().BeEmpty();
+    }
+
+    [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
+    [SpecFact]
+    public void Date_parse_applies_zone_names_offsets_and_am_pm()
+    {
+        ParseResults(
+            ("Tue, 01 Nov 2016 01:23:45 EST", 1477981425000),
+            ("Tue, 1 Nov 2016 01:23:45 +0530", 1477943625000),
+            ("Tue Nov 01 2016 01:23:45 GMT+05:30", 1477943625000),
+            ("Nov 1 2016 01:23:45 UTC+2", 1477956225000),
+            ("Nov 1 2016 01:23:45 PDT", 1477988625000),
+            ("11/01/2016 10:30 PM", 1478039400000),
+            ("11/01/2016 12:00 AM", 1477958400000),
+            ("10:30 pm 11/01/2016", 1478039400000),
+            ("11/01/2016 10:30:15.5 am", 1477996215500),
+            ("1/1/2000 13:00 PM", double.NaN)).Should().BeEmpty();
+    }
+
+    [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
+    [SpecFact]
+    public void Date_parse_returns_NaN_for_garbage_and_out_of_range_numbers()
+    {
+        ParseResults(
+            ("(comment) Nov 1 2016", 1477958400000),
+            ("1/1/2016 10:00:00:00", 1451642400000),
+            ("hello", double.NaN),
+            ("2016 hello", double.NaN),
+            ("hello2016", double.NaN),
+            ("1/1/1 99999999999:00", double.NaN),
+            ("99999999999/1/1", double.NaN),
+            ("Nov 1 2016 + 5", double.NaN),
+            ("Nov 1 2016 )", double.NaN)).Should().BeEmpty();
+    }
+
+    private static List<string> ParseResults(params (string Input, double Expected)[] cases)
+    {
+        var mismatches = new List<string>();
+        foreach (var (input, expected) in cases)
+        {
+            var actual = Run($"Date.parse('{input}');").AsNumber;
+            if (!actual.Equals(expected))
+            {
+                mismatches.Add($"{input}: expected {expected}, got {actual}");
+            }
+        }
+
+        return mismatches;
     }
 
     private static JsValue Run(string src)
