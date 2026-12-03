@@ -131,7 +131,7 @@ internal static class TemporalMath
 
     public static bool IsValidEpochNanoseconds(BigInteger epochNs) => epochNs >= MinEpochNs && epochNs <= MaxEpochNs;
 
-    public static bool IsoDateWithinLimits(IsoDate date) => IsoDateTimeWithinLimits(new IsoDateTime(date, new IsoTime(12, 0, 0, 0, 0, 0)));
+    public static bool IsoDateWithinLimits(IsoDate date) => IsoDateTimeWithinLimits(new IsoDateTime(date, IsoTime.Midnight with { Hour = 12 }));
 
     public static bool IsoDateTimeWithinLimits(IsoDateTime dateTime)
     {
@@ -205,7 +205,15 @@ internal static class TemporalMath
             nanosecond = Math.Clamp(nanosecond, 0, 999);
         }
 
-        result = new IsoTime((int)hour, (int)minute, (int)second, (int)millisecond, (int)microsecond, (int)nanosecond);
+        result = new IsoTime
+        {
+            Hour = (int)hour,
+            Minute = (int)minute,
+            Second = (int)second,
+            Millisecond = (int)millisecond,
+            Microsecond = (int)microsecond,
+            Nanosecond = (int)nanosecond,
+        };
         return true;
     }
 
@@ -291,7 +299,15 @@ internal static class TemporalMath
         var ms = (int)(ns / NsPerMillisecond);
         ns %= NsPerMillisecond;
         var us = (int)(ns / NsPerMicrosecond);
-        return new IsoTime(hour, minute, second, ms, us, (int)(ns % NsPerMicrosecond));
+        return new IsoTime
+        {
+            Hour = hour,
+            Minute = minute,
+            Second = second,
+            Millisecond = ms,
+            Microsecond = us,
+            Nanosecond = (int)(ns % NsPerMicrosecond),
+        };
     }
 
     /// <summary>Spec AddTimeDurationToTime.</summary>
@@ -575,9 +591,9 @@ internal static class TemporalMath
         _ => throw new ArgumentOutOfRangeException(nameof(unit)),
     };
 
-    public static bool IsDateUnit(TemporalUnit unit) => unit <= TemporalUnit.Day;
+    public static bool IsDateUnit(TemporalUnit unit) => unit is >= TemporalUnit.Year and <= TemporalUnit.Day;
 
-    public static bool IsCalendarUnit(TemporalUnit unit) => unit <= TemporalUnit.Week;
+    public static bool IsCalendarUnit(TemporalUnit unit) => unit is >= TemporalUnit.Year and <= TemporalUnit.Week;
 
     public static TemporalUnit LargerOfTwoTemporalUnits(TemporalUnit a, TemporalUnit b) => a <= b ? a : b;
 
@@ -641,7 +657,7 @@ internal static class TemporalMath
         {
             if (fields[i] != 0)
             {
-                return (TemporalUnit)i;
+                return TemporalUnit.Year + i;
             }
         }
 
@@ -703,11 +719,19 @@ internal static class TemporalMath
         }
 
         // Signs are applied on exact integers so a zero field stays +0.
-        result = new DurationRecord(
-            d.Date.Years + 0.0, d.Date.Months + 0.0, d.Date.Weeks + 0.0,
-            ToDouble(new BigInteger(d.Date.Days) + (days * sign)),
-            ToDouble(hours * sign), ToDouble(minutes * sign), ToDouble(seconds * sign),
-            ToDouble(ms * sign), ToDouble(us * sign), ToDouble(ns * sign));
+        result = new DurationRecord
+        {
+            Years = d.Date.Years + 0.0,
+            Months = d.Date.Months + 0.0,
+            Weeks = d.Date.Weeks + 0.0,
+            Days = ToDouble(new BigInteger(d.Date.Days) + (days * sign)),
+            Hours = ToDouble(hours * sign),
+            Minutes = ToDouble(minutes * sign),
+            Seconds = ToDouble(seconds * sign),
+            Milliseconds = ToDouble(ms * sign),
+            Microseconds = ToDouble(us * sign),
+            Nanoseconds = ToDouble(ns * sign),
+        };
         return IsValidDuration(result);
     }
 

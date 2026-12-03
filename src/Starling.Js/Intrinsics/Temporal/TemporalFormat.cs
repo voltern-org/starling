@@ -80,13 +80,15 @@ internal static class TemporalFormat
     {
         var sign = offsetNs >= 0 ? "+" : "-";
         var abs = Math.Abs(offsetNs);
-        var time = new IsoTime(
-            (int)(abs / TemporalMath.NsPerHour),
-            (int)(abs / TemporalMath.NsPerMinute % 60),
-            (int)(abs / TemporalMath.NsPerSecond % 60),
-            (int)(abs / TemporalMath.NsPerMillisecond % 1000),
-            (int)(abs / TemporalMath.NsPerMicrosecond % 1000),
-            (int)(abs % 1000));
+        var time = new IsoTime
+        {
+            Hour = (int)(abs / TemporalMath.NsPerHour),
+            Minute = (int)(abs / TemporalMath.NsPerMinute % 60),
+            Second = (int)(abs / TemporalMath.NsPerSecond % 60),
+            Millisecond = (int)(abs / TemporalMath.NsPerMillisecond % 1000),
+            Microsecond = (int)(abs / TemporalMath.NsPerMicrosecond % 1000),
+            Nanosecond = (int)(abs % 1000),
+        };
         var wholeMinutes = abs % TemporalMath.NsPerMinute == 0;
         return sign + FormatTimeString(time, wholeMinutes ? -1 : null);
     }
