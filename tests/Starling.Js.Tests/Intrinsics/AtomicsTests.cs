@@ -23,6 +23,30 @@ public class AtomicsTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-tobigint", "ToBigInt")]
+    public void Operations_on_a_BigInt64Array_throw_TypeError_for_a_Number_value()
+    {
+        const string Probe = "try { {0}; 'none'; } catch (e) { e.constructor.name; }";
+        string[] calls =
+        [
+            "Atomics.store(b64, 0, 1)",
+            "Atomics.add(b64, 0, 1)",
+            "Atomics.exchange(b64, 0, 1)",
+            "Atomics.compareExchange(b64, 0, 0n, 1)",
+            "Atomics.compareExchange(b64, 0, 0, 1n)",
+            "Atomics.waitAsync(b64, 0, 0)",
+        ];
+        foreach (var call in calls)
+        {
+            Eval("var b64 = new BigInt64Array(new SharedArrayBuffer(8));" + Probe.Replace("{0}", call, StringComparison.Ordinal))
+                .AsString.Should().Be("TypeError", call);
+        }
+
+        Eval("var b64 = new BigInt64Array(1); Atomics.store(b64, 0, 1n) + ':' + Atomics.add(b64, 0, '2') + ':' + b64[0]")
+            .AsString.Should().Be("1:1:3");
+    }
+
+    [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-dowait", "DoWait")]
     public void WaitAsync_with_a_finite_timeout_leaves_the_promise_pending()
     {
