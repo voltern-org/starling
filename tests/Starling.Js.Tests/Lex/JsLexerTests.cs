@@ -1,5 +1,7 @@
 using AwesomeAssertions;
 using Starling.Js.Lex;
+using Starling.Js.Ast;
+using Starling.Js.Parse;
 using Starling.Spec;
 namespace Starling.Js.Tests.Lex;
 
@@ -309,6 +311,35 @@ public class JsLexerTests
         new JsLexer("/* nope", sink).Drain();
         sink.Errors.Should().ContainSingle()
             .Which.code.Should().Be(JsLexError.UnterminatedComment);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-html-like-comments", "B.1.1 HTML-like Comments")]
+    [SpecFact]
+    public void Html_close_comment_starts_a_comment_only_at_line_start()
+    {
+        Kinds("x = 1\n  /* c */ --> ignored").Should().Equal(
+            JsTokenKind.Identifier, JsTokenKind.Eq, JsTokenKind.NumericLiteral, JsTokenKind.EndOfFile);
+        Kinds("x-->0").Should().Equal(
+            JsTokenKind.Identifier, JsTokenKind.MinusMinus, JsTokenKind.Gt,
+            JsTokenKind.NumericLiteral, JsTokenKind.EndOfFile);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-html-like-comments", "B.1.1 HTML-like Comments")]
+    [SpecFact]
+    public void Html_close_comment_after_a_multi_line_template_is_a_syntax_error()
+    {
+        var act = () => new JsParser("`a\nb` --> c").ParseProgram();
+        act.Should().Throw<JsParseException>();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-html-like-comments", "B.1.1 HTML-like Comments")]
+    [SpecFact]
+    public void Html_open_comment_inside_arrow_parameters_is_skipped()
+    {
+        var program = new JsParser("f = (<!-- ) '\n...a) => a;").ParseProgram();
+        program.Body.Should().ContainSingle().Which.Should().BeOfType<ExpressionStatement>()
+            .Which.Expression.Should().BeOfType<AssignmentExpression>()
+            .Which.Value.Should().BeOfType<ArrowFunctionExpression>();
     }
 
     // ----- Punctuators ----------------------------------------------------

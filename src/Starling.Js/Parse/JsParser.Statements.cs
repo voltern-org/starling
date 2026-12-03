@@ -91,6 +91,10 @@ public ref partial struct JsParser
     public Program ParseModule()
     {
         _module = true;          // goal symbol is Module (persists through the parse)
+        // The constructor lexed the first token as Script; rescan it without
+        // HTML-like comments (§B.1.1).
+        _lex.RestartAsModule();
+        _current = _lex.Next();
         _strict = true;          // §11.2.2 — module code is always strict
         _moduleTopAwait = true;  // §16.2.1.6.2 — module top level is [+Await]
         var program = ParseProgram();

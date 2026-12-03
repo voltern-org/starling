@@ -62,6 +62,15 @@ public ref struct JsLexer
     /// is true) if the escape it just consumed was syntactically invalid.</summary>
     private bool _lastEscapeWasInvalid;
 
+    /// <summary>§B.1.1 — HTML-like comments belong to the Script goal only.</summary>
+    private bool _module;
+
+    /// <summary>§B.1.1 — true while only whitespace and comments stand between
+    /// the scan position and the start of the input or a line terminator, so a
+    /// <c>--&gt;</c> here starts a comment. A line terminator inside a token
+    /// does not count.</summary>
+    private bool _atLineStart = true;
+
     public JsLexer(string source, IJsLexErrorSink? errors = null)
         : this(source.AsMemory(), errors)
     {
@@ -82,6 +91,20 @@ public ref struct JsLexer
     }
 
     internal ReadOnlySpan<char> Source => _src;
+
+    /// <summary>Rescan from the first character under the Module goal, which
+    /// has no HTML-like comments (§B.1.1). The parser calls this before it
+    /// consumes any token.</summary>
+    internal void RestartAsModule()
+    {
+        _module = true;
+        _i = 0;
+        _line = 1;
+        _col = 1;
+        _hasPeeked = false;
+        _precedingLineTerm = false;
+        _atLineStart = true;
+    }
 
     /// <summary>Return the next token, advancing the stream. EOF is sticky.</summary>
     public JsToken Next()
@@ -188,7 +211,7 @@ public ref struct JsLexer
 
                 continue;
             }
-            if (c == '/' && i + 1 < _src.Length && _src[i + 1] == '/')
+            if ((c == '/' && i + 1 < _src.Length && _src[i + 1] == '/') || StartsHtmlOpenComment(i))
             {
                 while (i < _src.Length && _src[i] != '\n')
                 {
@@ -224,7 +247,7 @@ public ref struct JsLexer
         {
             var c = _src[i];
             if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { i++; continue; }
-            if (c == '/' && i + 1 < _src.Length && _src[i + 1] == '/')
+            if ((c == '/' && i + 1 < _src.Length && _src[i + 1] == '/') || StartsHtmlOpenComment(i))
             {
                 while (i < _src.Length && _src[i] != '\n')
                 {
@@ -248,6 +271,10 @@ public ref struct JsLexer
         }
         return i + 1 < _src.Length && _src[i] == '=' && _src[i + 1] == '>';
     }
+
+    private bool StartsHtmlOpenComment(int i)
+        => !_module && i + 3 < _src.Length && _src[i] == '<' && _src[i + 1] == '!'
+            && _src[i + 2] == '-' && _src[i + 3] == '-';
 
     /// <summary>Drain to a list. Useful for tests; not for production parsing.</summary>
     public List<JsToken> Drain()
@@ -283,6 +310,7 @@ public ref struct JsLexer
         var start = CurrentPos();
         var precededByLT = _precedingLineTerm;
         _precedingLineTerm = false;
+        _atLineStart = false;
 
         if (_i >= _src.Length)
         {
@@ -352,6 +380,7 @@ public ref struct JsLexer
         var start = CurrentPos();
         var precededByLT = _precedingLineTerm;
         _precedingLineTerm = false;
+        _atLineStart = false;
 
         if (_i >= _src.Length || _src[_i] != '/')
         {
@@ -540,6 +569,7 @@ public ref struct JsLexer
             if (IsLineTerminator(c))
             {
                 _precedingLineTerm = true;
+                _atLineStart = true;
                 // CRLF counts as one line break.
                 if (c == '\r' && _i + 1 < _src.Length && _src[_i + 1] == '\n')
                 {
@@ -554,17 +584,35 @@ public ref struct JsLexer
             if (c == '/' && _i + 1 < _src.Length)
             {
                 var next = _src[_i + 1];
-                if (next == '/') { SkipLineComment(); continue; }
+                if (next == '/') { SkipLineComment(2); continue; }
                 if (next == '*') { SkipBlockComment(); continue; }
+            }
+            // §B.1.1 — in a Script, `<!--` starts a line comment anywhere, and
+            // `-->` does so at the start of a line: only whitespace and comments
+            // stand between it and a line terminator or the start of the input.
+            // Elsewhere `x-->0` stays `x-- > 0`.
+            if (StartsHtmlOpenComment(_i))
+            {
+                SkipLineComment(4);
+                continue;
+            }
+            if (!_module && _atLineStart && _i + 2 < _src.Length
+                && c == '-' && _src[_i + 1] == '-' && _src[_i + 2] == '>')
+            {
+                SkipLineComment(3);
+                continue;
             }
             break;
         }
     }
 
-    private void SkipLineComment()
+    private void SkipLineComment(int openerLength)
     {
-        // Already at "//".
-        Advance(); Advance();
+        for (var k = 0; k < openerLength; k++)
+        {
+            Advance();
+        }
+
         while (_i < _src.Length && !IsLineTerminator(_src[_i]))
         {
             Advance();
@@ -585,6 +633,7 @@ public ref struct JsLexer
             if (IsLineTerminator(_src[_i]))
             {
                 _precedingLineTerm = true;
+                _atLineStart = true;
                 if (_src[_i] == '\r' && _i + 1 < _src.Length && _src[_i + 1] == '\n')
                 {
                     AdvanceRaw();
