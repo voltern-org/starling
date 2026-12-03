@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Collections.Frozen;
 using System.Globalization;
 using System.Numerics;
 using Starling.Js.Runtime;
@@ -18,9 +17,6 @@ public static partial class IntlObj
     private static readonly string[] TimeUnitStyles = ["long", "short", "narrow", "numeric", "2-digit"];
     private static readonly string[] SubsecondUnitStyles = ["long", "short", "narrow", "numeric"];
     private static readonly string[] DisplayValues = ["auto", "always"];
-
-    // Locales whose unit names NumberFormat carries; the time separator of each is ":".
-    private static readonly FrozenSet<string> DurationFormatLocales = FrozenSet.Create(StringComparer.Ordinal, "en");
 
     private sealed class DurationFormatState
     {
@@ -473,7 +469,7 @@ public static partial class IntlObj
                 else
                 {
                     list = groups[^1];
-                    list.Add(new DurationPart("literal", ":", null));
+                    list.Add(new DurationPart("literal", TimeSeparatorFor(df.Locale), null));
                 }
 
                 foreach (var p in PartitionNumberPattern(nf, value))

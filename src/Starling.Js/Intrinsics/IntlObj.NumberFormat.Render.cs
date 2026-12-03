@@ -59,6 +59,12 @@ public static partial class IntlObj
             return "en";
         }
 
+        var lang = LanguageOf(n);
+        if (StripExtensions(n) == lang && UnitLocaleNumbersByLocale.ContainsKey(lang))
+        {
+            return lang;
+        }
+
         return string.Empty;
     }
 
@@ -81,6 +87,11 @@ public static partial class IntlObj
                 return (",", " ", GroupSize3);
             default:
                 {
+                    if (UnitLocaleNumbersByLocale.TryGetValue(g, out var numbers))
+                    {
+                        return (numbers.Decimal, numbers.Group, GroupSize3);
+                    }
+
                     var nfi = st.Culture.NumberFormat;
                     var sizes = nfi.NumberGroupSizes is { Length: > 0 } s ? s : GroupSize3;
                     var dec = string.IsNullOrEmpty(nfi.NumberDecimalSeparator) ? "." : nfi.NumberDecimalSeparator;
@@ -306,7 +317,7 @@ public static partial class IntlObj
     /// <summary>Builds the unit affixes around the number. The tested
     /// kilometer-per-hour forms carry locale overrides; everything else uses
     /// the en CLDR-style tables (compound "a-per-b" composed generically).</summary>
-    private static (List<NumPart> Prefix, List<NumPart> Suffix) UnitAffixes(NumberFormatState st, string g, bool pluralOne)
+    private static (List<NumPart> Prefix, List<NumPart> Suffix) UnitAffixes(NumberFormatState st, string g, string plural)
     {
         var prefix = new List<NumPart>();
         var suffix = new List<NumPart>();
@@ -374,6 +385,12 @@ public static partial class IntlObj
             }
         }
 
+        if (TryDurationUnitAffixes(g, unit, display, plural, prefix, suffix))
+        {
+            return (prefix, suffix);
+        }
+
+        var pluralOne = plural == "one";
         string text;
         bool attach;
         var perIdx = unit.IndexOf("-per-", StringComparison.Ordinal);
@@ -446,7 +463,7 @@ public static partial class IntlObj
         var g = LocaleGroup(st);
         var num = new List<NumPart>();
         string sign;
-        var pluralOne = false;
+        var plural = "other";
         if (x.IsNaN)
         {
             sign = st.SignDisplay == "always" ? "+" : "";
@@ -464,7 +481,7 @@ public static partial class IntlObj
             var result = FormatNumericToString(st, work.Shift(-exponent));
             var roundedZero = result.Rounded.IsZero;
             sign = SignFor(st, x.Negative, roundedZero);
-            pluralOne = result.Int == "1" && result.Frac.Length == 0;
+            plural = UnitPluralCategory(g, result.Int, result.Frac);
             var intD = result.Int;
             if (intD.Length < st.MinIntegerDigits)
             {
@@ -499,13 +516,13 @@ public static partial class IntlObj
                         num.Add(new NumPart("literal", ce.Space));
                     }
 
-                    num.Add(new NumPart("compact", pluralOne ? ce.One : ce.Other));
+                    num.Add(new NumPart("compact", plural == "one" ? ce.One : ce.Other));
                 }
             }
         }
 
         var parts = new List<NumPart>();
-        WrapStyle(st, g, sign, pluralOne, num, parts);
+        WrapStyle(st, g, sign, plural, num, parts);
         MapPartsDigits(parts, st.NumberingSystem);
         return parts;
     }
@@ -519,6 +536,7 @@ public static partial class IntlObj
         {
             "false" => false,
             "min2" => len > primary + 1,
+            "auto" => len > primary + MinimumGroupingDigits(LocaleGroup(st)) - 1,
             _ => len > primary,
         };
         if (!grouped || primary <= 0)
@@ -547,7 +565,7 @@ public static partial class IntlObj
         num.Add(new NumPart("integer", intD[start..]));
     }
 
-    private static void WrapStyle(NumberFormatState st, string g, string sign, bool pluralOne, List<NumPart> num, List<NumPart> parts)
+    private static void WrapStyle(NumberFormatState st, string g, string sign, string plural, List<NumPart> num, List<NumPart> parts)
     {
         void AddSign()
         {
@@ -576,7 +594,7 @@ public static partial class IntlObj
 
             case "unit":
                 {
-                    var (prefix, suffix) = UnitAffixes(st, g, pluralOne);
+                    var (prefix, suffix) = UnitAffixes(st, g, plural);
                     parts.AddRange(prefix);
                     AddSign();
                     parts.AddRange(num);
@@ -593,7 +611,7 @@ public static partial class IntlObj
                         AddSign();
                         parts.AddRange(num);
                         parts.Add(new NumPart("literal", " "));
-                        parts.Add(new NumPart("currency", pluralOne ? one : other));
+                        parts.Add(new NumPart("currency", plural == "one" ? one : other));
                         break;
                     }
 

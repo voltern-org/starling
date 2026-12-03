@@ -1,22 +1,43 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Writes the C# source of the CLDR tables that Intl reads to stdout:
-#   python3 tools/gen-intl-locale-data.py <cldr-json-dir> > src/Starling.Js/Intrinsics/IntlObj.LocaleData.cs
-# <cldr-json-dir> holds files of one unicode-org/cldr-json release:
-#   weekData.json, timeData.json, calendarPreferenceData.json, coverageLevels.json (cldr-core),
-#   currencies.json (cldr-numbers-full/main/en), localeDisplayNames.json (cldr-localenames-full/main/en),
-#   numbers/<locale>.json (cldr-numbers-full/main/<locale>/numbers.json for each modern locale).
+#   python3 tools/gen-intl-locale-data.py > src/Starling.Js/Intrinsics/IntlObj.LocaleData.cs
+# It downloads its input from the unicode-org/cldr-json 49.0.0 release on GitHub (BASE below):
+# cldr-core supplemental weekData, timeData and calendarPreferenceData and coverageLevels.json,
+# cldr-numbers-full numbers.json of each locale with effective modern coverage and currencies.json
+# of en, cldr-localenames-full localeDisplayNames.json of en, and cldr-units-full units.json and
+# cldr-misc-full listPatterns.json of each locale in unit_locales.
 import json
-import os
-import sys
 import textwrap
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
-root = sys.argv[1]
+RELEASE = '49.0.0'
+BASE = f'https://raw.githubusercontent.com/unicode-org/cldr-json/{RELEASE}/cldr-json/'
 
 
-def load(*parts):
-    with open(os.path.join(root, *parts), encoding='utf-8') as f:
-        return json.load(f)
+def fetch(path):
+    with urllib.request.urlopen(BASE + path) as response:
+        return json.load(response)
+
+
+for package in ('cldr-core', 'cldr-numbers-full', 'cldr-localenames-full', 'cldr-units-full', 'cldr-misc-full'):
+    assert fetch(package + '/package.json')['version'] == RELEASE, package
+
+
+def load(name, locale=None):
+    paths = {
+        'weekData.json': 'cldr-core/supplemental/weekData.json',
+        'timeData.json': 'cldr-core/supplemental/timeData.json',
+        'calendarPreferenceData.json': 'cldr-core/supplemental/calendarPreferenceData.json',
+        'coverageLevels.json': 'cldr-core/coverageLevels.json',
+        'currencies.json': 'cldr-numbers-full/main/en/currencies.json',
+        'localeDisplayNames.json': 'cldr-localenames-full/main/en/localeDisplayNames.json',
+        'numbers': f'cldr-numbers-full/main/{locale}/numbers.json',
+        'units': f'cldr-units-full/main/{locale}/units.json',
+        'lists': f'cldr-misc-full/main/{locale}/listPatterns.json',
+    }
+    return fetch(paths[name])
 
 
 core = load('weekData.json')
@@ -69,13 +90,25 @@ default_calendars = calendars('001')
 calendar_data = [f'{r}:' + ','.join(calendars(r)) for r in sorted(cal_pref)
                  if is_region(r) and r != '001' and calendars(r) != default_calendars]
 
-modern = sorted(k for k, v in load('coverageLevels.json')['coverageLevels'].items() if v == 'modern')
-numbering_data = []
+modern = sorted(k for k, v in load('coverageLevels.json')['effectiveCoverageLevels'].items() if v == 'modern')
+with ThreadPoolExecutor(16) as pool:
+    numbers_by_locale = dict(zip(modern, pool.map(lambda l: load('numbers', l), modern)))
+default_nu = {}
 for locale in modern:
-    main = load('numbers', locale + '.json')['main']
-    nu = main[next(iter(main))]['numbers']['defaultNumberingSystem']
-    if nu != 'latn':
-        numbering_data.append(f'{locale}:{nu}')
+    main = numbers_by_locale[locale]['main']
+    default_nu[locale] = main[next(iter(main))]['numbers']['defaultNumberingSystem']
+
+
+def inherited_nu(locale):
+    # Intl looks up language-script-region, language-script, language-region, then language.
+    while '-' in locale:
+        locale = locale.rsplit('-', 1)[0]
+        if locale in default_nu:
+            return default_nu[locale]
+    return 'latn'
+
+
+numbering_data = [f'{l}:{nu}' for l, nu in sorted(default_nu.items()) if nu != inherited_nu(l)]
 
 currencies = load('currencies.json')['main']['en']['numbers']['currencies']
 currency_data = [f'{code}={c["displayName"]}' for code, c in sorted(currencies.items())]
@@ -83,8 +116,38 @@ calendar_names = load('localeDisplayNames.json')['main']['en']['localeDisplayNam
 calendar_name_data = [f'{bcp47_calendar.get(k, k)}={v}' for k, v in sorted(calendar_names.items())
                       if not k.startswith('_') and '-alt-' not in k]
 
+# Locales whose duration unit names, unit list patterns and number symbols Intl carries in full.
+unit_locales = ['de', 'es', 'sr', 'zh']
+duration_units = ['year', 'month', 'week', 'day', 'hour', 'minute', 'second',
+                  'millisecond', 'microsecond', 'nanosecond']
+widths = ['long', 'short', 'narrow']
+number_symbol_data = []
+unit_list_data = []
+duration_unit_data = []
+for locale in unit_locales:
+    numbers = load('numbers', locale)['main'][locale]['numbers']
+    symbols = numbers['symbols-numberSystem-latn']
+    number_symbol_data.append('|'.join([locale, symbols['decimal'], symbols['group'],
+                                        numbers['minimumGroupingDigits'], symbols['timeSeparator']]))
+    lists = load('lists', locale)['main'][locale]['listPatterns']
+    for width in widths:
+        key = 'listPattern-type-unit' + ('' if width == 'long' else '-' + width)
+        p = lists[key]
+        assert p['start'] == p['middle'], (locale, width)
+        seps = [p[k].removeprefix('{0}').removesuffix('{1}') for k in ('2', 'middle', 'end')]
+        unit_list_data.append('|'.join([locale, width] + seps))
+    units = load('units', locale)['main'][locale]['units']
+    for unit in duration_units:
+        for width in widths:
+            u = units[width]['duration-' + unit]
+            forms = [u.get('unitPattern-count-' + c, '') for c in ('one', 'few', 'other')]
+            assert forms[2] and all('|' not in f for f in forms), (locale, unit, width)
+            duration_unit_data.append('|'.join([locale, unit, width] + forms))
+
 for entry in currency_data + calendar_name_data:
     assert '|' not in entry, entry
+for entry in number_symbol_data + unit_list_data + duration_unit_data:
+    assert ';' not in entry, entry
 
 
 def const(name, items, sep, doc):
@@ -104,15 +167,22 @@ parts = [
     const('CldrCalendarsByRegion', calendar_data, ' ',
           'Region:preferred calendars, most preferred first; unlisted regions use ' + ','.join(default_calendars) + '.'),
     const('CldrNumberingSystemByLocale', numbering_data, ' ',
-          'Modern-coverage locale:default numbering system; unlisted locales use latn.'),
+          'Effective modern-coverage locale:default numbering system where it differs from its truncated parent; unlisted locales without a listed parent use latn.'),
     const('CldrEnCurrencyNames', currency_data, '|', 'English currency display names, code=name, separated by |.'),
     const('CldrEnCalendarNames', calendar_name_data, '|', 'English calendar display names, type=name, separated by |.'),
+    const('CldrUnitLocaleNumbers', number_symbol_data, ';',
+          'locale|decimal|group|minimum grouping digits|time separator, separated by ;.'),
+    const('CldrUnitListPatterns', unit_list_data, ';',
+          'locale|width|pair separator|middle separator|end separator of the unit list patterns, separated by ;.'),
+    const('CldrDurationUnitPatterns', duration_unit_data, ';',
+          'locale|unit|width|one|few|other duration unit patterns, empty when CLDR uses other, separated by ;.'),
 ]
 
 print(f'''// <auto-generated>
 // Unicode CLDR {version} (unicode-org/cldr-json): supplemental weekData, timeData and
-// calendarPreferenceData, default numbering systems and English display names.
-// Generated by tools/gen-intl-locale-data.py.
+// calendarPreferenceData, default numbering systems, English display names, and the
+// duration units, unit list patterns and number symbols of the locales in unit_locales.
+// Generated by `python3 tools/gen-intl-locale-data.py` from cldr-json {RELEASE}.
 // </auto-generated>
 
 namespace Starling.Js.Intrinsics;

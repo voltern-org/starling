@@ -39,6 +39,11 @@ public static partial class IntlObj
     private static ListPatterns ListPatternsFor(string locale, string type, string style)
     {
         var lang = locale.Split('-')[0];
+        if (type == "unit" && UnitListPatternsByLocale.TryGetValue(lang + "|" + style, out var unitPatterns))
+        {
+            return unitPatterns;
+        }
+
         if (lang == "es")
         {
             return type switch

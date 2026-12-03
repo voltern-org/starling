@@ -56,10 +56,26 @@ public class IntlDurationFormatTests
     [SpecFact]
     public void Locales_without_duration_unit_names_resolve_to_the_default_locale()
     {
-        Eval("new Intl.DurationFormat('de', { style: 'long' }).resolvedOptions().locale;").AsString.Should().Be("en");
-        Eval("new Intl.DurationFormat('de', { style: 'long' }).format({ hours: 2 });").AsString.Should().Be("2 hours");
-        Eval("Intl.DurationFormat.supportedLocalesOf(['de', 'en-US', 'fr']).join();").AsString.Should().Be("en-US");
+        Eval("new Intl.DurationFormat('fr', { style: 'long' }).resolvedOptions().locale;").AsString.Should().Be("en");
+        Eval("new Intl.DurationFormat('fr', { style: 'long' }).format({ hours: 2 });").AsString.Should().Be("2 hours");
+        Eval("Intl.DurationFormat.supportedLocalesOf(['fr', 'en-US', 'sr-Thai-RS', 'de', 'zh-CN']).join();")
+            .AsString.Should().Be("en-US,sr-Thai-RS,de,zh-CN");
         Eval("new Intl.DurationFormat('en-u-nu-arab').resolvedOptions().locale;").AsString.Should().Be("en-u-nu-arab");
+    }
+
+    // Expected strings come from the CLDR 49 de and sr unit and list patterns.
+    [Spec("ecma402", "https://tc39.es/ecma402/#sec-partitiondurationformatpattern", "13.5.7 PartitionDurationFormatPattern")]
+    [SpecFact]
+    public void Format_uses_the_locale_unit_plural_list_and_decimal_data()
+    {
+        Eval("new Intl.DurationFormat('de', { style: 'long' }).format({ hours: 1, minutes: 2, seconds: 3 });")
+            .AsString.Should().Be("1 Stunde, 2 Minuten und 3 Sekunden");
+        Eval("new Intl.DurationFormat('de', { style: 'digital' }).format({ hours: 1, minutes: 2, seconds: 3, milliseconds: 400 });")
+            .AsString.Should().Be("1:02:03,4");
+        Eval("new Intl.DurationFormat('sr', { style: 'long' }).format({ years: 21, months: 3, days: 5 });")
+            .AsString.Should().Be("21 година, 3 месеца и 5 дана");
+        Eval("[1234, 12345].map(n => new Intl.NumberFormat('es').format(n)).join(' ');")
+            .AsString.Should().Be("1234 12.345");
     }
 
     [Spec("ecma402", "https://tc39.es/ecma402/#sec-partitiondurationformatpattern", "13.5.7 PartitionDurationFormatPattern")]

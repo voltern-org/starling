@@ -153,13 +153,25 @@ public static partial class IntlObj
 
     private static string DefaultNumberingSystemFor(IntlLocaleObject loc)
     {
-        if (loc.Id.Script is { } script
-            && NumberingSystemByLocale.TryGetValue(loc.Id.Language + "-" + script, out var scriptNu))
+        var language = loc.Id.Language;
+        var script = loc.Id.Script;
+        var region = loc.Id.Region;
+        string?[] candidates =
+        [
+            script is not null && region is not null ? language + "-" + script + "-" + region : null,
+            script is not null ? language + "-" + script : null,
+            region is not null ? language + "-" + region : null,
+            language,
+        ];
+        foreach (var candidate in candidates)
         {
-            return scriptNu;
+            if (candidate is not null && NumberingSystemByLocale.TryGetValue(candidate, out var nu))
+            {
+                return nu;
+            }
         }
 
-        return NumberingSystemByLocale.GetValueOrDefault(loc.Id.Language, DefaultNumberingSystem);
+        return DefaultNumberingSystem;
     }
 
     private static List<string> CollationsFor(string language)

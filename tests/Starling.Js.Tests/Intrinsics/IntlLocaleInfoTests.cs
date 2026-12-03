@@ -42,6 +42,9 @@ public class IntlLocaleInfoTests
         Eval("new Intl.Locale('en-GB').getHourCycles().join();").AsString.Should().Be("h23");
         Eval("new Intl.Locale('bn').getNumberingSystems().join();").AsString.Should().Be("beng");
         Eval("new Intl.Locale('en').getNumberingSystems().join();").AsString.Should().Be("latn");
+        Eval("new Intl.Locale('ar-EG').getNumberingSystems().join();").AsString.Should().Be("arab");
+        Eval("new Intl.Locale('ar').getNumberingSystems().join();").AsString.Should().Be("latn");
+        Eval("new Intl.Locale('bn-IN').getNumberingSystems().join();").AsString.Should().Be("latn");
         Eval("new Intl.Locale('ar').getTextInfo().direction;").AsString.Should().Be("rtl");
         Eval("new Intl.Locale('en').getTextInfo().direction;").AsString.Should().Be("ltr");
         Eval("new Intl.Locale('en-NZ').getTimeZones().join();").AsString.Should().Be("Pacific/Auckland,Pacific/Chatham");
