@@ -15,45 +15,23 @@ internal static class TemporalFormat
             ? year.ToString("D4", s_inv)
             : (year < 0 ? "-" : "+") + Math.Abs((long)year).ToString("D6", s_inv);
 
-    /// <summary>Spec FormatTimeString. <paramref name="precision"/> is null for
-    /// auto, -1 for minute, else 0 to 9 fractional digits.</summary>
-    public static string FormatTimeString(IsoTime time, int? precision)
+    /// <summary>Spec FormatTimeString.</summary>
+    public static string FormatTimeString(IsoTime time, TimePrecision precision)
     {
         var hm = time.Hour.ToString("D2", s_inv) + ":" + time.Minute.ToString("D2", s_inv);
-        if (precision == -1)
+        if (precision is TimePrecision.MinutePrecision)
         {
             return hm;
         }
 
-        var subSecond = (time.Millisecond * 1_000_000) + (time.Microsecond * 1_000) + time.Nanosecond;
-        return hm + ":" + FormatFractionalSeconds(time.Second, subSecond, precision);
-    }
-
-    /// <summary>Spec FormatFractionalSeconds.</summary>
-    private static string FormatFractionalSeconds(int second, int subSecondNs, int? precision)
-    {
-        var ss = second.ToString("D2", s_inv);
-        string fraction;
-        if (precision is null)
+        var ss = time.Second.ToString("D2", s_inv);
+        var subSecondNs = (time.Millisecond * 1_000_000) + (time.Microsecond * 1_000) + time.Nanosecond;
+        var fraction = precision switch
         {
-            if (subSecondNs == 0)
-            {
-                return ss;
-            }
-
-            fraction = subSecondNs.ToString("D9", s_inv).TrimEnd('0');
-        }
-        else
-        {
-            if (precision == 0)
-            {
-                return ss;
-            }
-
-            fraction = subSecondNs.ToString("D9", s_inv)[..precision.Value];
-        }
-
-        return ss + "." + fraction;
+            TimePrecision.DigitsPrecision digits => subSecondNs.ToString("D9", s_inv)[..digits.Count],
+            _ => subSecondNs == 0 ? "" : subSecondNs.ToString("D9", s_inv).TrimEnd('0'),
+        };
+        return fraction.Length == 0 ? hm + ":" + ss : hm + ":" + ss + "." + fraction;
     }
 
     /// <summary>Spec TemporalDateToString date part (no annotation): <c>YYYY-MM-DD</c>.</summary>
@@ -61,7 +39,7 @@ internal static class TemporalFormat
         => PadIsoYear(date.Year) + "-" + date.Month.ToString("D2", s_inv) + "-" + date.Day.ToString("D2", s_inv);
 
     /// <summary>Spec ISODateTimeToString date and time part (no annotation).</summary>
-    public static string FormatIsoDateTime(IsoDateTime dateTime, int? precision)
+    public static string FormatIsoDateTime(IsoDateTime dateTime, TimePrecision precision)
         => FormatIsoDate(dateTime.Date) + "T" + FormatTimeString(dateTime.Time, precision);
 
     /// <summary>Spec FormatCalendarAnnotation. Empty for "never", and for
@@ -90,7 +68,7 @@ internal static class TemporalFormat
             Nanosecond = (int)(abs % 1000),
         };
         var wholeMinutes = abs % TemporalMath.NsPerMinute == 0;
-        return sign + FormatTimeString(time, wholeMinutes ? -1 : null);
+        return sign + FormatTimeString(time, wholeMinutes ? TimePrecision.Minute : TimePrecision.Auto);
     }
 
     /// <summary>Spec FormatDateTimeUTCOffsetRounded: rounded to minutes, <c>±HH:MM</c>.</summary>

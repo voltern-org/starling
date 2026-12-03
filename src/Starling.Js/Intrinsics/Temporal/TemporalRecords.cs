@@ -100,9 +100,35 @@ internal readonly record struct CalendarDateRecord
     public required bool InLeapYear { get; init; }
 }
 
-/// <summary>Spec ToSecondsStringPrecisionRecord result. <see cref="Precision"/>
-/// is null for "auto", -1 for "minute", otherwise 0 to 9 digits.</summary>
-internal readonly record struct SecondsStringPrecision(int? Precision, TemporalUnit Unit, long Increment);
+/// <summary>Seconds precision of an ISO time string: automatic, minutes
+/// only, or a fixed number of fractional digits (0 to 9).</summary>
+internal abstract record TimePrecision
+{
+    private TimePrecision()
+    {
+    }
+
+    public static TimePrecision Auto { get; } = new AutoPrecision();
+
+    public static TimePrecision Minute { get; } = new MinutePrecision();
+
+    public static TimePrecision Digits(int count)
+        => count is >= 0 and <= 9 ? new DigitsPrecision(count) : throw new ArgumentOutOfRangeException(nameof(count));
+
+    public sealed record AutoPrecision : TimePrecision;
+
+    public sealed record MinutePrecision : TimePrecision;
+
+    public sealed record DigitsPrecision : TimePrecision
+    {
+        internal DigitsPrecision(int count) => Count = count;
+
+        public int Count { get; }
+    }
+}
+
+/// <summary>Spec ToSecondsStringPrecisionRecord result.</summary>
+internal readonly record struct SecondsStringPrecision(TimePrecision Precision, TemporalUnit Unit, long Increment);
 
 /// <summary>Temporal units, largest first: among Year to Nanosecond a smaller
 /// value is a larger unit. <see cref="Auto"/> is the option value "auto".</summary>

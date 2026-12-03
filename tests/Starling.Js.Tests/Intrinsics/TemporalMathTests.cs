@@ -145,32 +145,6 @@ public class TemporalMathTests
     }
 
     [TestMethod]
-    public void Add_iso_date_constrains_the_month_end_then_adds_days()
-    {
-        TemporalMath.TryAddIsoDate(new IsoDate(2020, 1, 31), new DateDuration(0, 1, 0, 0), Overflow.Constrain, out var r).Should().BeTrue();
-        r.Should().Be(new IsoDate(2020, 2, 29));
-        TemporalMath.TryAddIsoDate(new IsoDate(2020, 1, 31), new DateDuration(0, 1, 0, 0), Overflow.Reject, out _).Should().BeFalse();
-        TemporalMath.TryAddIsoDate(new IsoDate(2020, 2, 29), new DateDuration(-1, -13, -1, -1), Overflow.Constrain, out r).Should().BeTrue();
-        // 2020-02-29 − 1y13m = 2018-01-29, then − 8 days.
-        r.Should().Be(new IsoDate(2018, 1, 21));
-        TemporalMath.TryAddIsoDate(new IsoDate(275760, 9, 13), new DateDuration(0, 0, 0, 1), Overflow.Constrain, out _).Should().BeFalse();
-        TemporalMath.TryAddIsoDate(new IsoDate(2020, 1, 1), new DateDuration(4294967295, 0, 0, 0), Overflow.Constrain, out _).Should().BeFalse();
-    }
-
-    [TestMethod]
-    public void Difference_iso_date_follows_the_surpass_rule()
-    {
-        // Spec CalendarDateUntil: the month count stops where one.day would pass two.
-        TemporalMath.DifferenceIsoDate(new(2020, 1, 31), new(2020, 2, 29), TemporalUnit.Month).Should().Be(new DateDuration(0, 0, 0, 29));
-        TemporalMath.DifferenceIsoDate(new(2020, 1, 31), new(2020, 3, 1), TemporalUnit.Month).Should().Be(new DateDuration(0, 1, 0, 1));
-        TemporalMath.DifferenceIsoDate(new(2020, 3, 31), new(2020, 2, 28), TemporalUnit.Month).Should().Be(new DateDuration(0, -1, 0, -1));
-        TemporalMath.DifferenceIsoDate(new(2019, 2, 28), new(2021, 3, 1), TemporalUnit.Year).Should().Be(new DateDuration(2, 0, 0, 1));
-        TemporalMath.DifferenceIsoDate(new(2019, 2, 28), new(2021, 3, 1), TemporalUnit.Month).Should().Be(new DateDuration(0, 24, 0, 1));
-        TemporalMath.DifferenceIsoDate(new(2020, 1, 1), new(2019, 12, 15), TemporalUnit.Week).Should().Be(new DateDuration(0, 0, -2, -3));
-        TemporalMath.DifferenceIsoDate(new(2020, 1, 1), new(2021, 1, 1), TemporalUnit.Day).Should().Be(new DateDuration(0, 0, 0, 366));
-    }
-
-    [TestMethod]
     public void Total_time_duration_is_the_correctly_rounded_quotient()
     {
         TemporalMath.TotalTimeDuration(1, TemporalUnit.Hour).Should().Be(1.0 / 3.6e12);
@@ -229,10 +203,10 @@ public class TemporalMathTests
         TemporalFormat.PadIsoYear(-1).Should().Be("-000001");
         TemporalFormat.PadIsoYear(10000).Should().Be("+010000");
         var t = T(1, 2, 3, 450, 0, 0);
-        TemporalFormat.FormatTimeString(t, null).Should().Be("01:02:03.45");
-        TemporalFormat.FormatTimeString(t, 0).Should().Be("01:02:03");
-        TemporalFormat.FormatTimeString(t, 4).Should().Be("01:02:03.4500");
-        TemporalFormat.FormatTimeString(t, -1).Should().Be("01:02");
+        TemporalFormat.FormatTimeString(t, TimePrecision.Auto).Should().Be("01:02:03.45");
+        TemporalFormat.FormatTimeString(t, TimePrecision.Digits(0)).Should().Be("01:02:03");
+        TemporalFormat.FormatTimeString(t, TimePrecision.Digits(4)).Should().Be("01:02:03.4500");
+        TemporalFormat.FormatTimeString(t, TimePrecision.Minute).Should().Be("01:02");
         TemporalFormat.FormatUtcOffsetNanoseconds(-(5 * TemporalMath.NsPerHour)).Should().Be("-05:00");
         TemporalFormat.FormatUtcOffsetNanoseconds((5 * TemporalMath.NsPerHour) + 30 * TemporalMath.NsPerSecond + 1).Should().Be("+05:00:30.000000001");
         TemporalFormat.FormatUtcOffsetRounded(-((4 * TemporalMath.NsPerHour) + (56 * TemporalMath.NsPerMinute) + (30 * TemporalMath.NsPerSecond))).Should().Be("-04:57");

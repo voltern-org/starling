@@ -11,10 +11,8 @@ internal sealed class ZonedDateTimeObject(JsObject prototype, BigInteger epochNs
     public string Calendar { get; } = calendar;
 }
 
-/// <summary>Temporal.ZonedDateTime, part A: constructor, <c>from</c>,
-/// <c>compare</c>, getters, <c>with*</c>, <c>equals</c>, conversions and
-/// string output. Part B (arithmetic, rounding, transitions) is in
-/// <c>ZonedDateTime.Arithmetic.cs</c>.</summary>
+/// <summary>Temporal.ZonedDateTime. Arithmetic, rounding and transitions
+/// are in <c>ZonedDateTime.Arithmetic.cs</c>.</summary>
 internal static partial class TemporalZonedDateTime
 {
     public static void Install(JsRealm realm, TemporalIntrinsics intrinsics, JsObject ns)

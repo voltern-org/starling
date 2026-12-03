@@ -65,7 +65,7 @@ internal static class TemporalBuiltins
 
     public static JsThrow TypeError(JsRealm realm, string message) => new(realm.NewTypeError(message));
 
-    /// <summary>TypeError for a member whose lane has not built it yet.</summary>
+    /// <summary>TypeError for a member that is not implemented.</summary>
     public static JsThrow NotImplemented(JsRealm realm, string member)
         => new(realm.NewTypeError(member + " is not implemented yet"));
 }
