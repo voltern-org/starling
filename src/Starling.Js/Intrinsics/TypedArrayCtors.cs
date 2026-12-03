@@ -23,6 +23,7 @@ public static class TypedArrayCtors
         InstallType(realm, abstractCtor, "Float64Array", JsTypedArrayKind.Float64);
         InstallType(realm, abstractCtor, "BigInt64Array", JsTypedArrayKind.BigInt64);
         InstallType(realm, abstractCtor, "BigUint64Array", JsTypedArrayKind.BigUint64);
+        Uint8ArrayBase64.Install(realm);
     }
 
     /// <summary>§23.2.1 the %TypedArray% abstract constructor — never directly

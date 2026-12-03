@@ -194,6 +194,29 @@ public class TypedArrayTests
         Eval("var d = new DataView(new ArrayBuffer(8)); d.setBigUint64(0, 9007199254740993n, true); d.getBigUint64(0, true) === 9007199254740993n;").AsBool.Should().BeTrue();
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-uint8array.prototype.tobase64", "Uint8Array.prototype.toBase64")]
+    public void Uint8Array_base64_and_hex_round_trip_with_both_alphabets()
+    {
+        Eval("new Uint8Array([72, 105]).toBase64();").AsString.Should().Be("SGk=");
+        Eval("new Uint8Array([251, 255]).toBase64({ alphabet: 'base64url', omitPadding: true });").AsString.Should().Be("-_8");
+        Eval("Uint8Array.fromBase64(' SG\\nk= ').join();").AsString.Should().Be("72,105");
+        Eval("Uint8Array.fromBase64('-_8', { alphabet: 'base64url' }).join();").AsString.Should().Be("251,255");
+        Eval("Uint8Array.fromHex('00fF10').toHex();").AsString.Should().Be("00ff10");
+        Action badPadding = () => Eval("Uint8Array.fromBase64('SGk', { lastChunkHandling: 'strict' });");
+        badPadding.Should().Throw<JsThrow>();
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-uint8array.prototype.setfrombase64", "Uint8Array.prototype.setFromBase64")]
+    public void Uint8Array_setFrom_methods_report_progress_and_keep_bytes_written_before_an_error()
+    {
+        Eval("var r = new Uint8Array(2).setFromHex('abcdef'); r.read + ':' + r.written;").AsString.Should().Be("4:2");
+        Eval("var r = new Uint8Array(8).setFromBase64('SGVsbG8='); r.read + ':' + r.written;").AsString.Should().Be("8:5");
+        Eval("var t = new Uint8Array(6); var kind; try { t.setFromBase64('SGVsbG8!'); } catch (e) { kind = e.constructor.name; } kind + ':' + t.join();")
+            .AsString.Should().Be("SyntaxError:72,101,108,0,0,0");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
