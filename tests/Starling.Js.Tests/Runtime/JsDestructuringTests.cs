@@ -359,6 +359,29 @@ public class JsDestructuringTests
             """).AsString.Should().Be("TypeError,TypeError,TypeError");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-string-exotic-objects-getownproperty-p", "10.4.3.1 String [[GetOwnProperty]]")]
+    public void Index_key_in_a_pattern_reads_the_string_character()
+        => Eval("""var {0: a, 1: b, 5: c} = "xy"; [a, b, c].join();""").AsString.Should().Be("x,y,");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-string-exotic-objects-getownproperty-p", "10.4.3.1 String [[GetOwnProperty]]")]
+    public void Index_key_in_a_for_of_head_pattern_reads_the_string_character()
+        => Eval("""var r = []; for (const {0: c} of ["ab"]) { r.push(c); } r.join();""").AsString.Should().Be("a");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getv", "7.3.3 GetV")]
+    public void Index_key_past_the_string_end_reads_String_prototype_with_the_primitive_as_this()
+        => Eval("""
+            Object.defineProperty(String.prototype, 7, {
+                configurable: true,
+                get() { "use strict"; return typeof this + ":" + this; },
+            });
+            var {7: g} = "xy";
+            delete String.prototype[7];
+            g;
+            """).AsString.Should().Be("string:xy");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

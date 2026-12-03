@@ -1427,15 +1427,20 @@ public sealed partial class JsVm
                             if (!obj.IsNullish)
                             {
                                 // String "length" is just the code-unit count — read it
-                                // directly, no boxed String object. Every other primitive
-                                // property lives on the prototype chain, reached without a
-                                // wrapper: §6.2.5.5 runs [[Get]] with the primitive as the
-                                // receiver. A string's only other exotic own keys are
-                                // canonical indices, which arrive as computed access, never a
-                                // named LoadProperty, so no box is ever needed here.
+                                // directly, no boxed String object. A string's other exotic
+                                // own keys are canonical indices, which a pattern such as
+                                // `{ 0: c } = s` names as a constant, so they go through the
+                                // String wrapper. Every other primitive property lives on the
+                                // prototype chain, reached without a wrapper: §6.2.5.5 runs
+                                // [[Get]] with the primitive as the receiver.
                                 if (obj.IsString && name == "length")
                                 {
                                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(obj.StringLength));
+                                }
+                                else if (obj.IsString && JsArray.IsArrayIndex(name, out _))
+                                {
+                                    Push(frame, ref stack, ref sp, ref maxSp,
+                                        AbstractOperations.Get(this, AbstractOperations.ToObject(_runtime.Realm, obj), name, obj));
                                 }
                                 else
                                 {
