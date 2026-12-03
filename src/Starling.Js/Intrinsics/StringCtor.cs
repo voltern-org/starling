@@ -839,7 +839,7 @@ public static class StringCtor
     private static JsValue Match(JsRealm realm, JsValue thisV, JsValue[] args, bool all)
     {
         // §22.1.3.13 String.prototype.match / §22.1.3.14 matchAll: if the
-        // argument is neither undefined nor null, delegate to its
+        // argument is an Object, delegate to its
         // [Symbol.match] / [Symbol.matchAll] method when present — the argument
         // need not be a genuine RegExp. (Only this delegation makes core-js's
         // DELEGATES_TO_SYMBOL feature-detect pass; without it core-js wraps the

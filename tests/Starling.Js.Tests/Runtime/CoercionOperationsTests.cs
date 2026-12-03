@@ -58,6 +58,25 @@ public class CoercionOperationsTests
             """).AsString.Should().Be("Cannot convert a Symbol value to a number|5,6|9");
     }
 
+    [Spec("ecma262", ToNumberUrl, "7.1.4 ToNumber")]
+    [SpecFact]
+    public void Built_ins_that_need_a_Number_reject_a_BigInt()
+    {
+        Eval("""
+            const results = [];
+            const tries = [
+                () => Math.max.apply(null, { length: 1n }),
+                () => [1].values().take(1n),
+                () => new Intl.NumberFormat('en', { minimumFractionDigits: 1n }),
+                () => new Intl.DateTimeFormat('en').format(1n),
+            ];
+            for (const f of tries) {
+                try { f(); results.push('none'); } catch (e) { results.push(e instanceof TypeError); }
+            }
+            results.join()
+            """).AsString.Should().Be("true,true,true,true");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-stringtonumber", "7.1.4.1.1 StringToNumber")]
     [SpecFact]
     [DataRow("'  12.5\\n'", 12.5)]
