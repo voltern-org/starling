@@ -528,6 +528,12 @@ public class JsParserEarlyErrorTests
             Action act = () => JsCompiler.Compile(new JsParser(src).ParseProgram());
             act.Should().Throw<JsParseException>(src).WithMessage("*decorators are not supported*");
         }
+
+        foreach (var src in new[] { "export @a class C {}", "@a export default class {}", "export class C { @a m() {} }" })
+        {
+            Action act = () => JsCompiler.CompileModule(new JsParser(src).ParseModule());
+            act.Should().Throw<JsParseException>(src).WithMessage("*decorators are not supported*");
+        }
     }
 
     [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Class auto-accessors")]

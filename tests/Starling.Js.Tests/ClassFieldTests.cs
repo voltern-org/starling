@@ -39,11 +39,15 @@ public class ClassFieldTests
                 accessor #y = () => 0;
                 static accessor 'z' = class {};
                 accessor 1 = function () {};
+                accessor ['w'] = function () {};
+                static accessor [Symbol('s')] = () => 0;
+                ['v'] = function () {};
                 getY() { return this.#y; }
             }
             var c = new C();
-            [c.x.name, c.getY().name, C.z.name, c[1].name].join();
-        ").AsString.Should().Be("x,#y,z,1");
+            [c.x.name, c.getY().name, C.z.name, c[1].name, c.w.name,
+                C[Object.getOwnPropertySymbols(C)[0]].name, c.v.name].join();
+        ").AsString.Should().Be("x,#y,z,1,w,[s],v");
     }
 
     private static JsValue Eval(string src)

@@ -296,9 +296,11 @@ public sealed class JsFunction : JsObject
 /// initializer (with <c>this</c> bound to the instance) and returns the
 /// value; the runtime defines the own property under
 /// <see cref="ComputedKey"/>. <see cref="FieldKey"/> is unused in that case.
-/// </para></summary>
+/// </para>
+/// <para><see cref="ThunkArguments"/> are passed to <see cref="Thunk"/>: the
+/// field's key when the initializer names an anonymous function from it.</para></summary>
 public sealed record InstanceFieldInit(
-    string FieldKey, bool IsPrivate, JsFunction Thunk, JsPropertyKey? ComputedKey = null);
+    string FieldKey, bool IsPrivate, JsFunction Thunk, JsValue[] ThunkArguments, JsPropertyKey? ComputedKey = null);
 
 /// <summary>
 /// ES2024 §10.2.1 [[ConstructorKind]] internal slot. Distinguishes between

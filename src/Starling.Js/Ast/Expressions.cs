@@ -314,6 +314,11 @@ public sealed record PropertyField(
     /// known only at run time. For an <c>accessor</c> field this is the
     /// element's name, not the hidden storage key.</summary>
     public required string? FunctionName { get; init; }
+
+    /// <summary>For the storage field of an <c>accessor</c> element, the
+    /// element's key node, which its getter and setter share. Null for an
+    /// ordinary field.</summary>
+    public required Expression? AccessorKey { get; init; }
 }
 
 /// <summary>

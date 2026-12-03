@@ -409,6 +409,7 @@ public ref partial struct JsParser
             {
                 Decorators = decorators,
                 FunctionName = computed ? null : StaticElementName(key),
+                AccessorKey = null,
             });
             return;
         }
@@ -670,8 +671,16 @@ public ref partial struct JsParser
             _moduleTopAwait = false;
             _superPropertyDepth = savedSuper + 1;
             _newTargetDepth = savedNewTarget + 1;
-            try { init = ParseAssignment(); }
-            finally { _moduleTopAwait = savedModuleAwait; _superPropertyDepth = savedSuper; _newTargetDepth = savedNewTarget; }
+            try
+            {
+                init = ParseAssignment();
+            }
+            finally
+            {
+                _moduleTopAwait = savedModuleAwait;
+                _superPropertyDepth = savedSuper;
+                _newTargetDepth = savedNewTarget;
+            }
         }
 
         var end = _current.End;
@@ -685,6 +694,7 @@ public ref partial struct JsParser
         {
             Decorators = decorators,
             FunctionName = computed ? null : StaticElementName(key),
+            AccessorKey = key,
         });
 
         Expression Storage() => new MemberExpression(new ThisExpression(memberStart, end),

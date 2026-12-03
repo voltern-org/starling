@@ -4086,7 +4086,7 @@ public sealed partial class JsVm
                         foreach (var init in inits)
                         {
                             var value = AbstractOperations.Call(
-                                this, JsValue.Object(init.Thunk), frame.ThisV, Array.Empty<JsValue>());
+                                this, JsValue.Object(init.Thunk), frame.ThisV, init.ThunkArguments);
                             // wp:M3-04f — computed-key instance fields: the thunk
                             // returns the initializer value; define the own data
                             // property under the key resolved at class-definition
@@ -4145,7 +4145,9 @@ public sealed partial class JsVm
                         }
 
                         fieldUpvalues[i] = ups;
-                        fieldComputedKeys[i] = template.Fields[i].IsComputed ? Pop(stack, ref sp) : JsValue.Undefined;
+                        fieldComputedKeys[i] = template.Fields[i].IsComputed || template.Fields[i].InitializerTakesKey
+                            ? Pop(stack, ref sp)
+                            : JsValue.Undefined;
                     }
                     var methodUpvalues = new JsValue[template.Methods.Count][];
                     var methodComputedKeys = new JsValue[template.Methods.Count];
@@ -6016,7 +6018,7 @@ public sealed partial class JsVm
                 // the class prototype so `super.x` (incl. inside a direct eval in
                 // the initializer) resolves against the parent prototype.
                 thunk.HomeObject = protoObj;
-                instanceFieldInits.Add(new InstanceFieldInit("", IsPrivate: false, thunk, ick));
+                instanceFieldInits.Add(new InstanceFieldInit("", IsPrivate: false, thunk, ThunkArguments(i), ick));
             }
             else
             {
@@ -6030,7 +6032,8 @@ public sealed partial class JsVm
                     instanceFieldInits.Add(new InstanceFieldInit(
                         f.MangledPrivateKey ?? f.StaticKey!,
                         f.MangledPrivateKey is not null,
-                        nullThunk));
+                        nullThunk,
+                        []));
                 }
                 else
                 {
@@ -6042,7 +6045,8 @@ public sealed partial class JsVm
                     instanceFieldInits.Add(new InstanceFieldInit(
                         f.MangledPrivateKey ?? f.StaticKey!,
                         f.MangledPrivateKey is not null,
-                        initFn));
+                        initFn,
+                        ThunkArguments(i)));
                 }
             }
         }
@@ -6104,7 +6108,7 @@ public sealed partial class JsVm
                     var initFnC = JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i]);
                     initFnC.PrivateNameMap = evalPrivateMap;
                     initFnC.HomeObject = ctorInstance;
-                    value = AbstractOperations.Call(this, JsValue.Object(initFnC), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
+                    value = AbstractOperations.Call(this, JsValue.Object(initFnC), JsValue.Object(ctorInstance), ThunkArguments(i));
                 }
                 DefineStaticField(sck, value);
                 return;
@@ -6129,8 +6133,13 @@ public sealed partial class JsVm
             var initFn = JsFunction.CreateInstance(realm, f.InitializerTemplate, fieldUpvalues[i]);
             initFn.PrivateNameMap = evalPrivateMap;
             initFn.HomeObject = ctorInstance;
-            AbstractOperations.Call(this, JsValue.Object(initFn), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
+            AbstractOperations.Call(this, JsValue.Object(initFn), JsValue.Object(ctorInstance), ThunkArguments(i));
         }
+
+        // A field whose name is known only at run time passes its key to the
+        // initializer, which names an anonymous function from it.
+        JsValue[] ThunkArguments(int i)
+            => template.Fields[i].InitializerTakesKey ? [fieldComputedKeys[i]] : [];
 
         // §7.3.6 CreateDataPropertyOrThrow — a static block can make the
         // class non-extensible before a later static field.

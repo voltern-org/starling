@@ -140,6 +140,7 @@ public sealed partial class JsCompiler
             // Compile each method template.
             var methodEntries = new List<MethodEntry>();
             var sharedKeySlot = -1;
+            var accessorKeySlots = new Dictionary<Expression, int>(ReferenceEqualityComparer.Instance);
             for (var i = 0; i < body.Methods.Count; i++)
             {
                 var md = body.Methods[i];
@@ -165,6 +166,7 @@ public sealed partial class JsCompiler
                         if (sharesKey)
                         {
                             sharedKeySlot = _b.ReserveLocal();
+                            accessorKeySlots[md.Key] = sharedKeySlot;
                             _b.Emit(Opcode.Dup);
                             EmitStoreLocalSlot(sharedKeySlot);
                         }
@@ -187,6 +189,12 @@ public sealed partial class JsCompiler
                 {
                     EmitComputedKey(f.Key);
                     _b.Emit(Opcode.ToPropertyKey);
+                }
+                else if (entry.InitializerTakesKey)
+                {
+                    // An accessor's storage field reuses the key its getter
+                    // and setter evaluated.
+                    _b.EmitSlot(Opcode.LoadLocal, accessorKeySlots[f.AccessorKey!]);
                 }
                 EmitUpvaluePushes(fieldUps);
             }
@@ -514,7 +522,7 @@ public sealed partial class JsCompiler
 
         if (field.Initializer is null)
         {
-            return (new FieldEntry(staticKey, mangled, field.IsStatic, null, 0, field.Computed), Array.Empty<UpvalueRef>());
+            return (new FieldEntry(staticKey, mangled, field.IsStatic, null, 0, InitializerTakesKey: false, field.Computed), Array.Empty<UpvalueRef>());
         }
 
         // §15.7.1 Static Semantics: Early Errors — "It is a Syntax Error if
@@ -554,16 +562,18 @@ public sealed partial class JsCompiler
         // §10.2.1.1 — box `this` (the instance / constructor) for a nested arrow
         // inside the initializer (e.g. `#f = () => this.#g`).
         sub.MaybeBindLexicalThis();
+        // §15.7.10 step 3 — NamedEvaluation with the field's name. A computed
+        // name arrives as the thunk's first argument.
+        var takesKey = field.FunctionName is null && IsAnonymousFunctionDefinition(field.Initializer);
         if (field.Computed)
         {
-            sub.EmitExpression(field.Initializer);
+            EmitInitializer();
             sub._b.Emit(Opcode.Return);
         }
         else
         {
             sub._b.Emit(Opcode.LoadThis);
-            // §15.7.10 step 3 — NamedEvaluation with the field's name.
-            sub.EmitNamedEvaluation(field.Initializer, field.FunctionName ?? "");
+            EmitInitializer();
             if (mangled is not null)
             {
                 sub._b.EmitU16(Opcode.DefinePrivateField, sub._b.AddConstant(mangled));
@@ -580,9 +590,27 @@ public sealed partial class JsCompiler
         // §16.1.7 — stamp in-scope private names for a direct eval in the init.
         sub._b.PrivateNameScope = sub.FlattenPrivateScopes();
         sub._privateScopes.Pop();
+
+        void EmitInitializer()
+        {
+            if (!takesKey)
+            {
+                sub.EmitNamedEvaluation(field.Initializer, field.FunctionName ?? "");
+                return;
+            }
+
+            sub._b.Emit(Opcode.LoadCallerArgs);
+            sub.EmitExpression(new NumericLiteral(0, field.Start, field.Start));
+            sub._b.Emit(Opcode.LoadComputed);       // [key]
+            sub.EmitExpression(field.Initializer);  // [key, fn]
+            sub._b.Emit(Opcode.SetFunctionNameComputed);
+            sub._b.Emit(Opcode.Swap);
+            sub._b.Emit(Opcode.Pop);                // [fn]
+        }
+
         var chunk = sub._b.Build($"#field-init:{(staticKey ?? mangled ?? "[computed]")}");
         var initTemplate = new JsFunction("", chunk, 0);
-        return (new FieldEntry(staticKey, mangled, field.IsStatic, initTemplate, sub._upvalues.Count, field.Computed), sub._upvalues);
+        return (new FieldEntry(staticKey, mangled, field.IsStatic, initTemplate, sub._upvalues.Count, takesKey, field.Computed), sub._upvalues);
     }
 
     private (StaticBlockEntry Entry, IReadOnlyList<UpvalueRef> Upvalues) CompileStaticBlockEntry(BlockStatement block)
