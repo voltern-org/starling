@@ -247,6 +247,40 @@ public class Test262Tests
                     var worker = running[i];
                     if (!worker.Process.HasExited)
                     {
+                        if (!IsStalled(worker, timeoutMs))
+                        {
+                            continue;
+                        }
+
+                        // A worker can hang where the per-scenario cancellation
+                        // cannot reach, for example a long garbage collection.
+                        // Kill it, record each scenario of the file it was on as
+                        // a timeout, and requeue the files after it.
+                        worker.Process.Kill(entireProcessTree: true);
+                        worker.Process.WaitForExit();
+                        var partial = ReadWorkerResults(worker.Job, worker.OutputPath, root, exitCode: 0, standardError: "");
+                        results.AddRange(partial);
+                        var done = partial.Select(r => r.File).ToHashSet(StringComparer.Ordinal);
+                        var hung = Array.FindIndex(worker.Job.Files, f => !done.Contains(Path.GetRelativePath(root, f)));
+                        if (hung >= 0)
+                        {
+                            var hungPath = worker.Job.Files[hung];
+                            var meta = Test262Runner.ParseMetadata(File.ReadAllText(hungPath));
+                            foreach (var mode in Test262Runner.Modes(meta))
+                            {
+                                results.Add(new ScenarioResult(Path.GetRelativePath(root, hungPath),
+                                    mode, Outcome.Timeout, "worker stalled; killed by watchdog"));
+                            }
+                            if (hung + 1 < worker.Job.Files.Length)
+                            {
+                                pending.Enqueue(new WorkerJob(nextJobId++, worker.Job.Files[(hung + 1)..]));
+                            }
+                        }
+
+                        completedFiles += hung >= 0 ? hung + 1 : worker.Job.Files.Length;
+                        File.WriteAllText(progressPath, $"{Math.Min(completedFiles, files.Length)}/{files.Length}: worker {worker.Job.Id} killed by watchdog\n");
+                        worker.Process.Dispose();
+                        running.RemoveAt(i);
                         continue;
                     }
 
@@ -310,6 +344,24 @@ public class Test262Tests
         }
 
         return new RunningWorker(job, outputPath, process, process.StandardError.ReadToEndAsync());
+    }
+
+    /// <summary>A healthy worker writes each file's results when the file
+    /// ends, and one file is at most two scenarios of the per-scenario timeout
+    /// plus the two-second cancellation grace. A worker whose output has not
+    /// grown for longer than that, with margin, is stalled.</summary>
+    private static bool IsStalled(RunningWorker worker, int timeoutMs)
+    {
+        var length = File.Exists(worker.OutputPath) ? new FileInfo(worker.OutputPath).Length : 0;
+        var now = Environment.TickCount64;
+        if (length != worker.OutputLength)
+        {
+            worker.OutputLength = length;
+            worker.LastProgress = now;
+            return false;
+        }
+
+        return now - worker.LastProgress > 2L * (timeoutMs + 2_000) + 10_000;
     }
 
     private static List<ScenarioResult> ReadWorkerResults(WorkerJob job, string outputPath, string root, int exitCode, string standardError)
@@ -401,7 +453,12 @@ public class Test262Tests
 
     private sealed record WorkerJob(int Id, string[] Files);
 
-    private sealed record RunningWorker(WorkerJob Job, string OutputPath, Process Process, Task<string> StandardError);
+    private sealed record RunningWorker(WorkerJob Job, string OutputPath, Process Process, Task<string> StandardError)
+    {
+        public long OutputLength { get; set; } = -1;
+
+        public long LastProgress { get; set; } = Environment.TickCount64;
+    }
 }
 
 internal static class Test262WorkerProgram

@@ -30,6 +30,13 @@ The parent test process runs files through child worker processes by default.
 Set `STARLING_TEST262_WORKERS=0` for serial in-process debugging, or set a
 positive number to choose the worker count.
 
+A worker writes its results after each file. When a worker's output does not
+grow for `2 × (timeout + 2 s) + 10 s`, the parent kills the worker. This covers
+hangs that the per-scenario timeout cannot interrupt, such as a long garbage
+collection. Each scenario of the file it was running counts as a timeout with
+the detail `worker stalled; killed by watchdog`, and the rest of its files run
+in a new worker. With the default 5 s timeout the limit is 24 s.
+
 ## How to run
 
 ```bash

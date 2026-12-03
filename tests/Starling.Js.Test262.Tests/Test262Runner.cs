@@ -178,7 +178,7 @@ public sealed class Test262Runner
         return results;
     }
 
-    private static IEnumerable<ScenarioMode> Modes(Test262Metadata meta)
+    internal static IEnumerable<ScenarioMode> Modes(Test262Metadata meta)
     {
         if (meta.IsRaw) { yield return ScenarioMode.Raw; yield break; }
         // Module code is always strict (§11.2.2) and is parsed/run as-is by the
