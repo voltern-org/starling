@@ -780,6 +780,8 @@ public static class AbstractOperations
         }
 
         t_nativeCallDepth++;
+        var outerNewTarget = t_nativeNewTarget;
+        t_nativeNewTarget = null;
         try
         {
             return nat.Body(thisValue, args);
@@ -808,6 +810,32 @@ public static class AbstractOperations
         finally
         {
             t_nativeCallDepth--;
+            t_nativeNewTarget = outerNewTarget;
+        }
+    }
+
+    /// <summary>The NewTarget of the native constructor body running on this
+    /// thread, or null while a native runs as a plain call. A native body
+    /// receives NewTarget and a call's receiver in the same parameter, so this
+    /// is what tells the two apart.</summary>
+    [ThreadStatic] private static JsObject? t_nativeNewTarget;
+
+    /// <summary>True when the running native body was entered through
+    /// [[Construct]] with <paramref name="thisV"/> as NewTarget.</summary>
+    internal static bool IsNativeConstruct(JsValue thisV)
+        => t_nativeNewTarget is { } newTarget && thisV.IsObject && ReferenceEquals(thisV.AsObject, newTarget);
+
+    private static JsValue ConstructNative(JsNativeFunction nat, JsObject newTarget, JsValue[] args)
+    {
+        var outerNewTarget = t_nativeNewTarget;
+        t_nativeNewTarget = newTarget;
+        try
+        {
+            return nat.Body(JsValue.Object(newTarget), args);
+        }
+        finally
+        {
+            t_nativeNewTarget = outerNewTarget;
         }
     }
 
@@ -851,7 +879,7 @@ public static class AbstractOperations
         newTarget ??= ctor.AsObject;
         return ctor.AsObject switch
         {
-            JsNativeFunction nat => nat.Body(JsValue.Object(newTarget), args),
+            JsNativeFunction nat => ConstructNative(nat, newTarget, args),
             JsFunction fn => vm is not null
                 ? vm.ConstructFunction(fn, args, newTarget)
                 : ConstructForeignRealm(fn, args, newTarget),

@@ -338,10 +338,10 @@ public sealed partial class JsCompiler
             // wp:M3-20 — class constructors are non-arrow functions; give them
             // an `arguments` object when the body reads it.
             sub.MaybeBindArguments(parameters, bodyBlock.Body);
-            // §10.2.1.1 — box `this` for a nested arrow. For a derived ctor the
-            // cell starts undefined and EmitSuperCall re-stores it once super()
-            // binds `this` (StoreLexicalThisCell). Until then the cell is in
-            // TDZ, so an arrow reading `this` throws ReferenceError.
+            // §10.2.1.1 — box `this` for a nested arrow. A derived ctor's cell
+            // is in TDZ until super() binds `this` and EmitSuperCall stores it
+            // (StoreLexicalThisCell), so an arrow reading `this` before that
+            // throws ReferenceError.
             if (hasExtends)
             {
                 sub.BindDerivedLexicalThis();

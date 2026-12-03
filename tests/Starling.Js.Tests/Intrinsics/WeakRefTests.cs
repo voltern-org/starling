@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>End-to-end coverage for <c>WeakRef</c> (B4-6).</summary>
@@ -81,6 +82,15 @@ public class WeakRefTests
     // can force generation-2 collections + drain the finalization callback.
     // .NET's WeakReference reclamation is non-deterministic enough that an
     // inline test would be flaky.
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-weak-ref-target", "26.1.1.1 WeakRef ( target )")]
+    [SpecFact]
+    public void Call_with_a_constructor_receiver_throws()
+    {
+        Eval(@"
+            try { WeakRef.call(Object, {}); 'no throw'; } catch (e) { e instanceof TypeError; }
+        ").AsBool.Should().BeTrue();
+    }
 
     private static JsValue Eval(string src)
     {

@@ -6106,8 +6106,7 @@ public sealed partial class JsVm
                     initFnC.HomeObject = ctorInstance;
                     value = AbstractOperations.Call(this, JsValue.Object(initFnC), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
                 }
-                ctorInstance.DefineOwnProperty(sck,
-                    PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
+                DefineStaticField(sck, value);
                 return;
             }
             if (f.InitializerTemplate is null)
@@ -6123,8 +6122,7 @@ public sealed partial class JsVm
                 }
                 else
                 {
-                    ctorInstance.DefineOwnProperty(key,
-                        PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: true, configurable: true));
+                    DefineStaticField(JsPropertyKey.String(key), JsValue.Undefined);
                 }
                 return;
             }
@@ -6132,6 +6130,17 @@ public sealed partial class JsVm
             initFn.PrivateNameMap = evalPrivateMap;
             initFn.HomeObject = ctorInstance;
             AbstractOperations.Call(this, JsValue.Object(initFn), JsValue.Object(ctorInstance), Array.Empty<JsValue>());
+        }
+
+        // §7.3.6 CreateDataPropertyOrThrow — a static block can make the
+        // class non-extensible before a later static field.
+        void DefineStaticField(JsPropertyKey key, JsValue value)
+        {
+            if (!ctorInstance.DefineOwnProperty(key,
+                PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true)))
+            {
+                throw new JsThrow(realm.NewTypeError("Cannot define a class field"));
+            }
         }
 
     }
@@ -6599,10 +6608,10 @@ public sealed partial class JsVm
             RunPrologue(frame);
         }
 
-        // §15.5.2 step 2 — OrdinaryCreateFromConstructor runs after
-        // FunctionDeclarationInstantiation, so a parameter default that
-        // replaces `g.prototype` decides the generator's [[Prototype]]. Only
-        // an object value replaces %GeneratorPrototype%.
+        // §15.6.2 EvaluateAsyncGeneratorBody step 2 — OrdinaryCreateFromConstructor
+        // runs after FunctionDeclarationInstantiation, so a parameter default
+        // that replaces `g.prototype` decides the generator's [[Prototype]].
+        // Only an object value replaces %AsyncGeneratorPrototype%.
         var fnProto = AbstractOperations.Get(this, fn, "prototype");
         if (fnProto.IsObject)
         {

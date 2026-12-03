@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -16,6 +17,18 @@ namespace Starling.Js.Tests;
 [TestClass]
 public class AsyncGeneratorTests
 {
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-evaluateasyncgeneratorbody", "15.6.2 EvaluateAsyncGeneratorBody")]
+    [SpecFact]
+    public void Prototype_is_read_after_parameter_instantiation()
+    {
+        var (runtime, _) = Eval(@"
+            var replacement = Object.create(Object.getPrototypeOf(async function* () {}).prototype);
+            async function* g(a = (g.prototype = replacement)) {}
+            globalThis.same = Object.getPrototypeOf(g()) === replacement;
+        ");
+        runtime.GetGlobal("same").AsBool.Should().BeTrue();
+    }
+
     [TestMethod]
     public void Next_returns_promise_of_value_done()
     {

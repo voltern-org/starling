@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>End-to-end coverage for ECMA-262 §20.4 Symbol primitives and intrinsics.</summary>
@@ -143,6 +144,29 @@ public class SymbolTests
         var act = () => Eval("var o = { [Symbol.toPrimitive]: function() { return {}; } }; o + 0;");
         act.Should().Throw<JsThrow>()
             .Which.Value.AsObject.Get("name").AsString.Should().Be("TypeError");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-symbol-description", "20.4.1.1 Symbol ( [ description ] )")]
+    [SpecFact]
+    public void Call_with_a_constructor_receiver_returns_a_symbol()
+    {
+        Eval(@"
+            class K { static S = Symbol; }
+            typeof Symbol.call(Object, 'x') + ',' + typeof Reflect.apply(Symbol, Array, []) + ',' + typeof K.S('x');
+        ").AsString.Should().Be("symbol,symbol,symbol");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-symbol-description", "20.4.1.1 Symbol ( [ description ] )")]
+    [SpecFact]
+    public void Construct_throws_but_extends_is_allowed()
+    {
+        Eval(@"
+            class S extends Symbol {}
+            var r = [];
+            try { new Symbol(); } catch (e) { r.push(e instanceof TypeError); }
+            try { new S(); } catch (e) { r.push(e instanceof TypeError); }
+            r.join();
+        ").AsString.Should().Be("true,true");
     }
 
     private static JsValue Eval(string src)

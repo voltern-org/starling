@@ -111,15 +111,15 @@ internal static class IntrinsicHelpers
     //   * `new X()`            → thisV is the ctor object X (its own new.target).
     //   * derived `super(...)` → thisV is the DERIVED class constructor.
     //   * plain `X()` call     → thisV is undefined / the receiver (NOT a ctor).
-    // A construct invocation is therefore detected by `thisV` being a
-    // constructor object; the same object is the new.target whose `.prototype`
-    // OrdinaryCreateFromConstructor uses for the instance's [[Prototype]].
+    // A plain call can also pass a constructor as the receiver
+    // (`Symbol.call(Object)`), so the dispatch records which one happened; the
+    // new.target is the object whose `.prototype` OrdinaryCreateFromConstructor
+    // uses for the instance's [[Prototype]].
 
     /// <summary>True iff a native constructor body was reached as a
-    /// [[Construct]] (`new`/derived `super()`) rather than a plain call — i.e.
-    /// the first arg (new.target) is a constructor object.</summary>
+    /// [[Construct]] (`new`/derived `super()`) rather than a plain call.</summary>
     public static bool IsConstructInvocation(JsValue thisV)
-        => thisV.IsObject && AbstractOperations.IsConstructor(thisV);
+        => AbstractOperations.IsNativeConstruct(thisV);
 
     /// <summary>§10.1.13 OrdinaryCreateFromConstructor prototype resolution for a
     /// native constructor. Given the new.target carried in <paramref name="thisV"/>
