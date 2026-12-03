@@ -47,6 +47,8 @@ public static class Disassembler
                 case Opcode.InitGlobalLex:
                 case Opcode.AnnexBGlobalFnBind:
                 case Opcode.SetFunctionName:
+                case Opcode.ThrowConstAssignment:
+                case Opcode.ThrowReferenceError:
                 case Opcode.DefineGetter:
                 case Opcode.DefineSetter:
                 case Opcode.DefineDataProperty:

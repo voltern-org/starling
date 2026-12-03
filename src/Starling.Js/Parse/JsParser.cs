@@ -1762,7 +1762,7 @@ public ref partial struct JsParser
         {
             var (mkey, mcomputed) = ParsePropertyKey();
             var (mparams, mbody, mend, mstrict) = ParseMethodTail(isAsync: mAsync, isGenerator: mGenerator);
-            var mname = mkey is Identifier mki ? mki : null;
+            var mname = mkey is Identifier mki && !mcomputed ? mki : null;
             var mfn = MakeFnExpression(mname, mparams, mbody, start, mend, mGenerator, mAsync, mstrict);
             return new ObjectProperty(mkey, mfn,
                 Shorthand: false, Computed: mcomputed, start, mend, IsMethod: true);
@@ -1807,7 +1807,7 @@ public ref partial struct JsParser
         if (Check(JsTokenKind.LParen))
         {
             var (parameters, body, endPos, mstrict) = ParseMethodTail();
-            var methodName = key is Identifier ki ? ki : null;
+            var methodName = key is Identifier ki && !computed ? ki : null;
             var method = MakeFnExpression(methodName, parameters, body, start, endPos, strict: mstrict);
             return new ObjectProperty(key, method,
                 Shorthand: false, Computed: computed, start, endPos, IsMethod: true);

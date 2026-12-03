@@ -8,8 +8,8 @@ using Starling.Spec;
 namespace Starling.Js.Tests;
 
 /// <summary>
-/// Regressions in for-in and <c>super</c> references inside arrows,
-/// checked by running scripts.
+/// Regressions in for-in, <c>super</c> references inside arrows and
+/// <c>delete super</c>, checked by running scripts.
 /// </summary>
 [TestClass]
 public class CallsAndSuperRegressionTests
@@ -135,6 +135,15 @@ public class CallsAndSuperRegressionTests
             new Y();
             out.join(',');
             """).AsString.Should().Be("read ReferenceError,write ReferenceError,g:Y");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-delete-operator-runtime-semantics-evaluation", "13.5.1.2 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Delete_of_property_of_super_property_deletes_on_the_value()
+        => Eval("""
+            var base = { inner: { k: 1 } };
+            var o = { __proto__: base, m() { return delete super.inner.k; } };
+            o.m() + ',' + ('k' in base.inner);
+            """).AsString.Should().Be("true,false");
 
     private static JsValue Eval(string src)
     {

@@ -289,6 +289,10 @@ public enum Opcode : byte
     /// bindings are immutable and an assignment is a runtime TypeError). The
     /// operand names the binding for the message.</summary>
     ThrowConstAssignment,
+    /// <summary>[u16 messageConst] — throw a ReferenceError with the constant
+    /// message. Emitted for <c>delete super.x</c> (§13.5.1.2 step 5.a) after
+    /// the super reference is evaluated.</summary>
+    ThrowReferenceError,
     RequireObjectCoercible, // peek top-of-stack; throw a TypeError if it is null/undefined (§7.2.1). Used before object-destructuring property access.
     SetFunctionName, // [u16 nameConst] peek top-of-stack; if it is an anonymous function/class (name===""), set its `name` own property to the constant string. §named-evaluation.
     SetFunctionNameComputed, // stack: [..., key, value] — infer anonymous function/class name from a computed property key.

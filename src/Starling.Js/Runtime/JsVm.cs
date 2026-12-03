@@ -2990,6 +2990,11 @@ public sealed partial class JsVm
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(exists));
                     break;
                 }
+            case Opcode.ThrowReferenceError:
+                {
+                    var messageIdx = ReadU16(code, ref ip);
+                    throw new JsThrow(_runtime.Realm.NewReferenceError((string)constants[messageIdx]!));
+                }
             case Opcode.ThrowConstAssignment:
                 {
                     // §16.2.1.6.2 — an assignment to an immutable binding (a

@@ -1517,9 +1517,18 @@ public sealed partial class JsCompiler
 
     /// <summary>§named-evaluation — emit <paramref name="rhs"/> and, if it is an
     /// anonymous function definition, stamp <paramref name="name"/> onto the
-    /// resulting function/class. The leaves the value on the stack either way.</summary>
-    private void EmitNamedEvaluation(Expression rhs, string name)
+    /// resulting function/class. The leaves the value on the stack either way.
+    /// A null <paramref name="name"/> emits <paramref name="rhs"/> unnamed: a
+    /// parenthesized assignment target such as <c>(f) = function(){}</c> is not
+    /// an IdentifierRef, so §13.15.2 does not name the function.</summary>
+    private void EmitNamedEvaluation(Expression rhs, string? name)
     {
+        if (name is null)
+        {
+            EmitExpression(rhs);
+            return;
+        }
+
         if (rhs is ClassExpression { Name: null, IsParenthesized: false } anonClass)
         {
             EmitClassValue(null, anonClass.BaseClass, anonClass.Body, inferredName: name);
@@ -4642,13 +4651,26 @@ public sealed partial class JsCompiler
     /// <c>delete x</c> is a no-op that yields <c>true</c>.</summary>
     private void EmitDelete(UnaryExpression u)
     {
+        if (u.Argument is SuperPropertyExpression sup)
+        {
+            // §13.5.1.2 step 5.a — evaluate the super reference (GetThisBinding,
+            // then the key expression without ToPropertyKey), then throw.
+            _b.Emit(Opcode.LoadSuperBase);
+            _b.Emit(Opcode.Pop);
+            if (sup.Computed)
+            {
+                EmitExpression(sup.Property);
+                _b.Emit(Opcode.Pop);
+            }
+
+            _b.EmitU16(Opcode.ThrowReferenceError, _b.AddConstant("Unsupported reference to 'super'"));
+            // The throw never falls through; keep the expression's stack shape.
+            _b.Emit(Opcode.LoadTrue);
+            return;
+        }
+
         if (u.Argument is MemberExpression me)
         {
-            // Reject `delete super.x` — §13.5.1.2 throws SyntaxError.
-            if (me.Object is SuperPropertyExpression)
-            {
-                throw new Parse.JsParseException("delete of super property is a SyntaxError", u.Start);
-            }
             // Private fields cannot be deleted (early error per §13.5.1).
             if (!me.Computed && me.Property is PrivateNameExpression)
             {
@@ -4771,7 +4793,7 @@ public sealed partial class JsCompiler
             {
                 EmitWithReferenceUpdate(id.Name, () =>
                 {
-                    EmitNamedEvaluation(a.Value, id.Name);
+                    EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
                     _b.Emit(Opcode.Dup);
                 }, read: false);
                 return;
@@ -4786,7 +4808,7 @@ public sealed partial class JsCompiler
             else
             {
                 // §named-evaluation — `x = function(){}` names the function "x".
-                EmitNamedEvaluation(a.Value, id.Name);
+                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
             }
             _b.Emit(Opcode.Dup); // assignment is an expression — leaves value on stack
             // Assigning to a captured upvalue must
@@ -4981,7 +5003,7 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.Dup);                // [cur, cur]
                 var j = _b.EmitJump(jmp);           // pops one cur; [cur] if short-circuit
                 _b.Emit(Opcode.Pop);                // assign path: drop cur → []
-                EmitNamedEvaluation(a.Value, id.Name); // [rhs]
+                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name); // [rhs]
                 _b.Emit(Opcode.Dup);                // [rhs, rhs] — keep result after store
                 EmitStoreLocalSlot(slot);           // [rhs]
                 _b.PatchJump(j);                    // merge: [cur] or [rhs]
@@ -4994,7 +5016,7 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.Dup);
                 var j = _b.EmitJump(jmp);
                 _b.Emit(Opcode.Pop);
-                EmitNamedEvaluation(a.Value, id.Name);
+                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
                 _b.Emit(Opcode.Dup);
                 // §16.2.1.6.2 — `import ||= …` etc. writes to an immutable binding
                 // (only on the assign path; the short-circuit path skips it).
@@ -5018,7 +5040,7 @@ public sealed partial class JsCompiler
             _b.Emit(Opcode.Dup);
             var jg = _b.EmitJump(jmp);
             _b.Emit(Opcode.Pop);
-            EmitNamedEvaluation(a.Value, id.Name);
+            EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
             _b.Emit(Opcode.Dup);
             _b.EmitU16(Opcode.StoreGlobal, nameIdx);  // [rhs]
             _b.PatchJump(jg);
