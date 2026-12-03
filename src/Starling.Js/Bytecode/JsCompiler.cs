@@ -3486,11 +3486,11 @@ public sealed partial class JsCompiler
             EmitExpression(fi.Right);
         }
 
-        _b.Emit(Opcode.Dup);
-        _b.Emit(Opcode.EnumerateKeys);
+        _b.Emit(Opcode.EnumerateKeys);      // [ToObject(src), keys]
         var keysSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, keysSlot);
-        // [src] still on the stack — coerce nullish to undefined-safe and stash.
+        // The coerced source is still on the stack; stash it for the
+        // per-key existence check (ForInKeyExists).
         var srcSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, srcSlot);
 
@@ -3540,15 +3540,15 @@ public sealed partial class JsCompiler
         var jExit = _b.EmitJump(Opcode.JumpIfTrue);
 
         // §14.7.5.9 — skip a key that has been deleted (or otherwise no longer
-        // exists) since the snapshot was taken: `if (!(key in src)) continue;`.
-        // The snapshot's keys are strings (own + inherited enumerable), so a
-        // HasProperty check correctly skips deleted own keys while still
-        // visiting inherited ones.
+        // exists) since the snapshot was taken. The snapshot's keys are
+        // strings (own + inherited enumerable), so the lookup along the
+        // prototype chain skips deleted own keys while still visiting
+        // inherited ones.
         _b.EmitSlot(Opcode.LoadLocal, keysSlot);
         _b.EmitSlot(Opcode.LoadLocal, iSlot);
         _b.Emit(Opcode.LoadComputed);       // [key]
         _b.EmitSlot(Opcode.LoadLocal, srcSlot); // [key, src]
-        _b.Emit(Opcode.In);                 // [bool] — HasProperty(src, key)
+        _b.Emit(Opcode.ForInKeyExists);     // [bool]
         var jVisit = _b.EmitJump(Opcode.JumpIfTrue);
         // deleted → skip to the increment.
         var jSkip = _b.EmitJump(Opcode.Jump);

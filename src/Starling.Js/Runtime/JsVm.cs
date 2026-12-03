@@ -2960,6 +2960,26 @@ public sealed partial class JsVm
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(strings));
                     break;
                 }
+            case Opcode.ForInKeyExists:
+                {
+                    // §14.7.5.9 EnumerateObjectProperties — a key deleted before
+                    // it is visited is skipped. The lookup uses [[GetOwnProperty]]
+                    // along [[GetPrototypeOf]], so a Proxy's `has` trap never runs.
+                    var source = Pop(stack, ref sp).AsObject;
+                    var key = Pop(stack, ref sp).AsString;
+                    var exists = false;
+                    for (var o = source; o is not null; o = o.GetPrototypeOf())
+                    {
+                        if (o.GetOwnPropertyDescriptor(key) is not null)
+                        {
+                            exists = true;
+                            break;
+                        }
+                    }
+
+                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(exists));
+                    break;
+                }
             case Opcode.ThrowConstAssignment:
                 {
                     // §16.2.1.6.2 — an assignment to an immutable binding (a
@@ -3244,6 +3264,9 @@ public sealed partial class JsVm
                     if (!src.IsNullish)
                     {
                         var obj = AbstractOperations.ToObject(_runtime.Realm, src);
+                        // The loop's per-key check runs against the coerced
+                        // object, so a primitive source has keys to look up.
+                        src = JsValue.Object(obj);
                         var emitted = new HashSet<string>(StringComparer.Ordinal);
                         var shadowed = new HashSet<string>(StringComparer.Ordinal);
                         // §10.1.11.1 OrdinaryOwnPropertyKeys ordering: integer
@@ -3300,6 +3323,7 @@ public sealed partial class JsVm
                             snapshot.Push(JsValue.String(k));
                         }
                     }
+                    Push(frame, ref stack, ref sp, ref maxSp, src);
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(snapshot));
                     break;
                 }

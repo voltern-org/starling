@@ -445,14 +445,19 @@ public enum Opcode : byte
     Dup2,
 
     // ----- for…in (B7-followup-b) -----
-    /// <summary>Pop a value; if it's null or undefined, push an empty
-    /// <see cref="Starling.Js.Runtime.JsArray"/>. Otherwise coerce to object
-    /// and push a JsArray snapshot of enumerable string keys (own + inherited,
+    /// <summary>Pop a value; if it's null or undefined, push it back and an
+    /// empty <see cref="Starling.Js.Runtime.JsArray"/>. Otherwise coerce it to
+    /// an object, push that object, then push a JsArray snapshot of enumerable string keys (own + inherited,
     /// dedup'd so shadowed names appear once with the most-derived shadowing
     /// rule, in insertion order per §14.7.5.10 ForIn/OfHeadEvaluation). The
     /// for…in loop iterates this snapshot, ignoring any later mutation per
     /// spec.</summary>
     EnumerateKeys,
+    /// <summary>Pop the for-in source object, pop a string key, push whether
+    /// the source or an object on its prototype chain still has an own
+    /// property with that key (§14.7.5.9). Calls [[GetOwnProperty]] and
+    /// [[GetPrototypeOf]], never [[HasProperty]].</summary>
+    ForInKeyExists,
 
     // ----- Generators / async (B1b-2c) -----
     /// <summary>[u8 kind] — Suspend the current frame. <c>kind</c>:
