@@ -639,19 +639,14 @@ public static partial class DateCtor
 
     internal static double ParseDate(string input)
     {
-        if (string.IsNullOrWhiteSpace(input))
-        {
-            return double.NaN;
-        }
-
-        var s = input.Trim();
-        if (TryParseIso(s, out var iso))
+        if (TryParseIso(input, out var iso))
         {
             return iso;
         }
 
         // Other strings are implementation-defined (§21.4.3.2); accept what V8 accepts.
-        return ParseLegacyDate(s);
+        // The input is not trimmed: V8 reads a leading or trailing U+2028 as a word and rejects it.
+        return ParseLegacyDate(input);
     }
 
     /// <summary>The §21.4.1.15 Date Time String Format: YYYY or ±YYYYYY, then

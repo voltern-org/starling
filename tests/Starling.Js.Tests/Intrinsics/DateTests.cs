@@ -264,6 +264,29 @@ public class DateTests
             ("Nov 1 2016 )", double.NaN)).Should().BeEmpty();
     }
 
+    [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
+    [SpecFact]
+    public void Date_parse_keeps_a_line_terminator_inside_a_word()
+    {
+        // U+2028 and U+2029 do not end a word, so "Nov\u2028em" is a month name; U+3000 does end it.
+        ParseResults(
+            ("1 Nov\\u2028em 2000", 973036800000),
+            ("1 Nov\\u2029em 2000", 973036800000),
+            ("1 Nov\\u3000em 2000", double.NaN),
+            ("\\u20281 Nov 2000", double.NaN),
+            ("1 Nov 2000\\u2029", double.NaN),
+            ("\\n2000-01-01", 946684800000),
+            (" 2000-01-01T10:00Z", double.NaN)).Should().BeEmpty();
+    }
+
+    [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
+    [SpecFact]
+    public void Date_parse_rejects_an_offset_too_large_to_represent()
+    {
+        // V8 wraps this offset in 32-bit arithmetic and returns a date; Starling returns NaN.
+        Run("Date.parse('Jan 1 2000 00:00 +1193047:00');").AsNumber.Should().Be(double.NaN);
+    }
+
     private static List<string> ParseResults(params (string Input, double Expected)[] cases)
     {
         var mismatches = new List<string>();

@@ -37,7 +37,7 @@ is preserved.
 Path: `src/Starling.Js/Intrinsics/DateCtor.LegacyParse.cs`
 
 Source: V8 `src/date/dateparser.h`, `dateparser-inl.h` and `dateparser.cc`,
-commit `5f752dc05462`, <https://github.com/v8/v8/tree/main/src/date>
+commit `5f752dc05462`, <https://github.com/v8/v8/tree/5f752dc05462/src/date>
 
 License: BSD-3-Clause:
 

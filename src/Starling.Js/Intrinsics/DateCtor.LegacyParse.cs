@@ -457,7 +457,10 @@ public static partial class DateCtor
 
         private bool IsDigit => _ch is >= '0' and <= '9';
 
-        private bool IsWhiteSpace => AbstractOperations.IsJsWhiteSpace((char)_ch);
+        private bool IsWhiteSpaceOrLineTerminator => AbstractOperations.IsJsWhiteSpace((char)_ch);
+
+        // A word ends at white space but not at a line terminator, so U+2028 inside "Nov\u2028em" keeps the month name.
+        private bool IsWhiteSpace => _ch is not ('\n' or '\r' or 0x2028 or 0x2029) && IsWhiteSpaceOrLineTerminator;
 
         private DateToken Scan()
         {
@@ -523,7 +526,7 @@ public static partial class DateCtor
                 return new DateToken(DateTokenKind.Keyword, length, 0, DateKeyword.Unknown);
             }
 
-            if (IsWhiteSpace)
+            if (IsWhiteSpaceOrLineTerminator)
             {
                 Advance();
                 return new DateToken(DateTokenKind.WhiteSpace, _index - start, -1, DateKeyword.Unknown);
@@ -739,6 +742,8 @@ public static partial class DateCtor
 
             var hour = AbsoluteHour == NoValue ? 0 : AbsoluteHour;
             var minute = AbsoluteMinute == NoValue ? 0 : AbsoluteMinute;
+            // V8 computes this in 32-bit unsigned arithmetic, so a huge hour wraps to a small
+            // offset there; rejecting it here is a deliberate difference.
             var total = hour * 3600L + minute * 60L;
             if (total > MaxOffsetSeconds)
             {
