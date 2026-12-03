@@ -54,7 +54,7 @@ public ref partial struct JsParser
             return target;
         }
 
-        var fallback = ParseAssignment();
+        var fallback = ParseAssignmentAllowingIn();
         return new AssignmentPattern(target, fallback, target.Start, fallback.End);
     }
 
@@ -96,7 +96,7 @@ public ref partial struct JsParser
             Expression? fallback = null;
             if (Match(JsTokenKind.Eq))
             {
-                fallback = ParseAssignment();
+                fallback = ParseAssignmentAllowingIn();
             }
 
             elements.Add(new ArrayPatternBindingElement(inner, fallback, elementStart, (fallback ?? inner).End));
@@ -163,7 +163,7 @@ public ref partial struct JsParser
             Expression? fallback = null;
             if (Match(JsTokenKind.Eq))
             {
-                fallback = ParseAssignment();
+                fallback = ParseAssignmentAllowingIn();
             }
 
             return new ObjectPatternProperty(key, target, Shorthand: false, computed,
@@ -180,7 +180,7 @@ public ref partial struct JsParser
             Expression? fallback = null;
             if (Match(JsTokenKind.Eq))
             {
-                fallback = ParseAssignment();
+                fallback = ParseAssignmentAllowingIn();
             }
 
             return new ObjectPatternProperty(key, id, Shorthand: true, Computed: false,

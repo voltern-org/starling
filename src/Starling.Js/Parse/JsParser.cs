@@ -1311,6 +1311,18 @@ public ref partial struct JsParser
         finally { _disallowInDepth = savedNoIn; }
     }
 
+    /// <summary>Parse an AssignmentExpression that the grammar always marks
+    /// <c>[+In]</c>: an argument, an object property value, or a parameter or
+    /// binding-element initializer. A for-header <c>[~In]</c> restriction is
+    /// suspended for its duration.</summary>
+    private Expression ParseAssignmentAllowingIn()
+    {
+        var savedNoIn = _disallowInDepth;
+        _disallowInDepth = 0;
+        try { return ParseAssignment(); }
+        finally { _disallowInDepth = savedNoIn; }
+    }
+
     private List<Expression> ParseArgumentList()
     {
         var args = new List<Expression>();
@@ -1325,12 +1337,12 @@ public ref partial struct JsParser
             {
                 var start = _current.Start;
                 Advance();
-                var inner = ParseAssignment();
+                var inner = ParseAssignmentAllowingIn();
                 args.Add(new SpreadElement(inner, start, inner.End));
             }
             else
             {
-                args.Add(ParseAssignment());
+                args.Add(ParseAssignmentAllowingIn());
             }
             if (!Match(JsTokenKind.Comma))
             {
@@ -1712,7 +1724,7 @@ public ref partial struct JsParser
             {
                 var sstart = _current.Start;
                 Advance();
-                var inner = ParseAssignment();
+                var inner = ParseAssignmentAllowingIn();
                 var spreadKey = new Identifier("", sstart, sstart);  // sentinel for spread
                 var spreadElem = new SpreadElement(inner, sstart, inner.End);
                 props.Add(new ObjectProperty(spreadKey, spreadElem,
@@ -1841,7 +1853,7 @@ public ref partial struct JsParser
 
         if (Match(JsTokenKind.Colon))
         {
-            var value = ParseAssignment();
+            var value = ParseAssignmentAllowingIn();
             // B.3.1 — a `__proto__ : value` data property (literal, non-computed
             // key) sets the prototype; more than one in an object literal is an
             // early SyntaxError. Flag this colon-form so the literal can dedup.
@@ -1856,7 +1868,7 @@ public ref partial struct JsParser
         if (!computed && key is Identifier id && Match(JsTokenKind.Eq))
         {
             CheckShorthandIdentifier(keyToken);
-            var fallback = ParseAssignment();
+            var fallback = ParseAssignmentAllowingIn();
             var target = new AssignmentExpression(JsTokenKind.Eq, id, fallback, id.Start, fallback.End);
             return new ObjectProperty(key, target,
                 Shorthand: true, Computed: false, start, fallback.End);

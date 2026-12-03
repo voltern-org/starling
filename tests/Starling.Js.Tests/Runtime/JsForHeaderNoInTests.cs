@@ -35,6 +35,34 @@ public class JsForHeaderNoInTests
 
     [SpecFact]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-for-statement", "14.7.4 The for Statement")]
+    public void In_operator_is_allowed_where_the_grammar_says_plus_In_in_a_for_initializer()
+    {
+        // Arguments, object property values, and parameter and binding-element
+        // initializers are [+In] even inside a for header or a concise body.
+        string[] sources =
+        [
+            "for (var f = () => g('x' in {}); false;) ;",
+            "for (var f = () => (a = 'x' in {}) => a; false;) ;",
+            "for (var f = () => 0 || {a: 'x' in {}}; false;) ;",
+            "for (var f = () => function (a = 'x' in {}) {}; false;) ;",
+            "for (var f = () => new G(...['x' in {}], 'x' in {}); false;) ;",
+            "for (var f = () => ({a = 'x' in {}} = {}); false;) ;",
+            "for (var x = g('x' in {}); false;) ;",
+            "for (var x = {...'x' in {}, a: 'x' in {}}; false;) ;",
+            "for (var [a = 'x' in {}] = []; false;) ;",
+            "for (var {a = 'x' in {}, b: c = 'x' in {}} = {}; false;) ;",
+        ];
+        foreach (var source in sources)
+        {
+            var parse = () => new JsParser(source).ParseProgram();
+            parse.Should().NotThrow(source);
+        }
+
+        Eval("var r; for (var o = {v: 'x' in {x: 1}}; r === undefined;) { r = o.v; } r").AsBool.Should().BeTrue();
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-for-statement", "14.7.4 The for Statement")]
     public void For_in_loop_still_parses_after_the_fix()
         => Eval("var s=''; for(var k in {a:1,b:2}) s+=k; s").AsString.Should().Be("ab");
 
