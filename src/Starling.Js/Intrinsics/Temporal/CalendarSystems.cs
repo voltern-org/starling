@@ -146,6 +146,8 @@ internal abstract partial class CalendarSystem
         ["persian"] = new PersianCalendar(),
         ["islamic-civil"] = new TabularIslamicCalendar("islamic-civil", TabularIslamicCalendar.CivilEpochRd),
         ["islamic-tbla"] = new TabularIslamicCalendar("islamic-tbla", TabularIslamicCalendar.CivilEpochRd - 1),
+        ["hebrew"] = new HebrewCalendar(),
+        ["islamic-umalqura"] = new UmmAlQuraCalendar(),
     };
 
     /// <summary>CanonicalizeCalendar: ASCII-lowercase, map aliases, and check
