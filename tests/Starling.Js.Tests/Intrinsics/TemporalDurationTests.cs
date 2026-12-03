@@ -164,11 +164,30 @@ public class TemporalDurationTests
     [DataRow("D.from({ months: 1 }).total({ unit: 'day', relativeTo: 'garbage' })", "RangeError")]
     [DataRow("D.from({ days: 45 }).round({ smallestUnit: 'month', relativeTo: '2020-01-01' }).toString()", "P1M")]
     [DataRow("D.from({ hours: 25 }).round({ largestUnit: 'day', smallestUnit: 'hour', roundingIncrement: 2, relativeTo: '2020-01-01' }).toString()", "P1DT2H")]
-    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: { year: 2020, month: 1, day: 1, timeZone: 'UTC' } })", "TypeError")]
-    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: '2020-01-01[UTC]' })", "TypeError")]
+    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: { year: 2020, month: 1, day: 1, timeZone: 'UTC' } })", "-1")]
+    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: '2020-01-01[UTC]' })", "-1")]
+    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: '2020-01-01[Not/AZone]' })", "RangeError")]
     [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: '2020-01-01T00:00Z' })", "RangeError")]
     [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: { year: 2020, month: 1, day: 1, get calendar() { throw new EvalError(); } } })", "EvalError")]
     public void RelativeTo_a_plain_date_resolves_calendar_units(string expr, string expected)
+    {
+        Run($"errName(() => {expr})").Should().Be(expected);
+    }
+
+    // America/New_York moves from -05:00 to -04:00 at 2024-03-10T02:00, so that day lasts 23 hours,
+    // and back to -05:00 at 2024-11-03T02:00, so that day lasts 25 hours.
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-gettemporalrelativetooption", "13.19 GetTemporalRelativeToOption")]
+    [SpecFact]
+    [DataRow("D.compare({ days: 1 }, { hours: 24 }, { relativeTo: '2024-03-10T00:00[America/New_York]' })", "-1")]
+    [DataRow("D.compare({ days: 1 }, { hours: 24 }, { relativeTo: '2024-03-10' })", "0")]
+    [DataRow("D.from({ hours: 47 }).total({ unit: 'day', relativeTo: '2024-03-09T12:00[America/New_York]' })", "2")]
+    [DataRow("D.from({ hours: 47 }).round({ largestUnit: 'day', relativeTo: '2024-03-09T12:00[America/New_York]' }).toString()", "P2D")]
+    [DataRow("D.from({ days: 1 }).total({ unit: 'hour', relativeTo: '2024-03-10T05:00Z[America/New_York]' })", "23")]
+    [DataRow("D.from({ days: 1 }).total({ unit: 'hour', relativeTo: { year: 2024, month: 3, day: 10, timeZone: 'America/New_York' } })", "23")]
+    [DataRow("D.from({ days: 1 }).total({ unit: 'hour', relativeTo: '2024-03-10T00:00-07:00[America/New_York]' })", "RangeError")]
+    [DataRow("D.from({ days: -1 }).total({ unit: 'hour', relativeTo: '2024-11-04T00:00[America/New_York]' })", "-25")]
+    [DataRow("D.from({ hours: -25 }).round({ largestUnit: 'day', relativeTo: '2024-11-04T00:00[America/New_York]' }).toString()", "-P1D")]
+    public void RelativeTo_a_zoned_date_time_uses_real_day_lengths(string expr, string expected)
     {
         Run($"errName(() => {expr})").Should().Be(expected);
     }

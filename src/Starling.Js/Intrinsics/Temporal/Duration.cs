@@ -192,12 +192,21 @@ internal static class TemporalDuration
         return any ? result : throw TemporalBuiltins.TypeError(realm, "a duration-like object needs at least one duration field");
     }
 
-    private readonly record struct PlainRelativeTo(IsoDate Date, string Calendar);
+    /// <summary>Spec GetTemporalRelativeToOption result: a plain date or a
+    /// zoned date-time. Null stands for an undefined <c>relativeTo</c>.</summary>
+    private abstract record RelativeTo
+    {
+        private RelativeTo()
+        {
+        }
 
-    /// <summary>Spec GetTemporalRelativeToOption. Null when <c>relativeTo</c>
-    /// is undefined. A relativeTo with a time zone throws a TypeError until
-    /// ZonedDateTime arithmetic exists.</summary>
-    private static PlainRelativeTo? GetRelativeTo(JsRealm realm, JsObject? options)
+        public sealed record Plain(IsoDate Date, string Calendar) : RelativeTo;
+
+        public sealed record Zoned(BigInteger EpochNs, TimeZoneId TimeZone, string Calendar) : RelativeTo;
+    }
+
+    /// <summary>Spec GetTemporalRelativeToOption.</summary>
+    private static RelativeTo? GetRelativeTo(JsRealm realm, JsObject? options)
     {
         var value = options is null ? JsValue.Undefined : AbstractOperations.Get(realm.ActiveVm, options, "relativeTo");
         if (value.IsUndefined)
@@ -205,57 +214,120 @@ internal static class TemporalDuration
             return null;
         }
 
+        var offsetBehaviour = OffsetBehaviour.Option;
+        var matchExactly = true;
+        TimeZoneId? timeZone;
+        string? offsetString;
+        string calendar;
+        IsoDate isoDate;
+        IsoTime? time;
         if (value.IsObject)
         {
             switch (value.AsObject)
             {
-                case ZonedDateTimeObject:
-                    throw ZonedRelativeToNotImplemented(realm);
+                case ZonedDateTimeObject zoned:
+                    return new RelativeTo.Zoned(zoned.EpochNs, zoned.TimeZone, zoned.Calendar);
                 case PlainDateObject date:
-                    return new PlainRelativeTo(date.Date, date.Calendar);
+                    return new RelativeTo.Plain(date.Date, date.Calendar);
                 case PlainDateTimeObject dateTime:
-                    return new PlainRelativeTo(dateTime.DateTime.Date, dateTime.Calendar);
+                    return new RelativeTo.Plain(dateTime.DateTime.Date, dateTime.Calendar);
             }
 
             var bag = value.AsObject;
-            var bagCalendar = TemporalCalendar.GetTemporalCalendarIdentifierWithIsoDefault(realm, bag);
-            var fields = TemporalOptions.PrepareCalendarFields(realm, bagCalendar, bag, TemporalFieldNames.Date,
+            calendar = TemporalCalendar.GetTemporalCalendarIdentifierWithIsoDefault(realm, bag);
+            var fields = TemporalOptions.PrepareCalendarFields(realm, calendar, bag, TemporalFieldNames.Date,
                 TemporalFieldNames.Time | TemporalFieldNames.Offset | TemporalFieldNames.TimeZone, TemporalFieldNames.None, partial: false);
-            var bagDate = TemporalCalendar.CalendarDateFromFields(realm, bagCalendar, fields, Overflow.Constrain);
-            return fields.TimeZone is null ? new PlainRelativeTo(bagDate, bagCalendar) : throw ZonedRelativeToNotImplemented(realm);
+            isoDate = TemporalCalendar.CalendarDateFromFields(realm, calendar, fields, Overflow.Constrain);
+            TemporalMath.TryRegulateTime(fields.Hour ?? 0, fields.Minute ?? 0, fields.Second ?? 0, fields.Millisecond ?? 0,
+                fields.Microsecond ?? 0, fields.Nanosecond ?? 0, Overflow.Constrain, out var bagTime);
+            time = bagTime;
+            timeZone = fields.TimeZone;
+            offsetString = fields.Offset;
+            if (offsetString is null)
+            {
+                offsetBehaviour = OffsetBehaviour.Wall;
+            }
         }
-
-        if (!value.IsString)
+        else
         {
-            throw TemporalBuiltins.TypeError(realm, "relativeTo must be a Temporal object, a property bag or a string");
+            if (!value.IsString)
+            {
+                throw TemporalBuiltins.TypeError(realm, "relativeTo must be a Temporal object, a property bag or a string");
+            }
+
+            if (!TemporalParse.TryParseIsoDateTime(value.AsString, IsoStringFormats.ZonedDateTime | IsoStringFormats.DateTime, out var parsed))
+            {
+                throw TemporalBuiltins.RangeError(realm, $"'{value.AsString}' is not a valid relativeTo string");
+            }
+
+            offsetString = (parsed.UtcOffset as ParsedUtcOffset.Numeric)?.Text;
+            timeZone = parsed.TimeZoneAnnotation is { } annotation
+                ? TemporalTimeZone.ToTemporalTimeZoneIdentifier(realm, JsValue.String(annotation))
+                : null;
+            if (timeZone is not null)
+            {
+                if (parsed.UtcOffset is ParsedUtcOffset.UtcDesignator)
+                {
+                    offsetBehaviour = OffsetBehaviour.Exact;
+                }
+                else if (offsetString is null)
+                {
+                    offsetBehaviour = OffsetBehaviour.Wall;
+                }
+
+                matchExactly = offsetString is not null && HasSubMinutePart(offsetString);
+            }
+
+            if (!TemporalCalendar.TryCanonicalizeCalendar(parsed.Calendar ?? TemporalCalendar.Iso8601, out calendar))
+            {
+                throw TemporalBuiltins.RangeError(realm, $"{parsed.Calendar} is not a supported calendar");
+            }
+
+            isoDate = new IsoDate(parsed.Year!.Value, parsed.Month, parsed.Day);
+            time = parsed.Time;
         }
 
-        if (!TemporalParse.TryParseIsoDateTime(value.AsString, IsoStringFormats.ZonedDateTime | IsoStringFormats.DateTime, out var parsed))
+        if (timeZone is null)
         {
-            throw TemporalBuiltins.RangeError(realm, $"'{value.AsString}' is not a valid relativeTo string");
+            return TemporalMath.IsoDateWithinLimits(isoDate)
+                ? new RelativeTo.Plain(isoDate, calendar)
+                : throw TemporalBuiltins.RangeError(realm, "relativeTo is outside the supported range");
         }
 
-        if (parsed.TimeZoneAnnotation is not null)
+        long offsetNs = 0;
+        if (offsetBehaviour == OffsetBehaviour.Option && !TemporalParse.TryParseDateTimeUtcOffset(offsetString!, out offsetNs))
         {
-            throw ZonedRelativeToNotImplemented(realm);
+            throw TemporalBuiltins.RangeError(realm, $"{offsetString} is not a valid UTC offset");
         }
 
-        if (!TemporalCalendar.TryCanonicalizeCalendar(parsed.Calendar ?? TemporalCalendar.Iso8601, out var calendar))
-        {
-            throw TemporalBuiltins.RangeError(realm, $"{parsed.Calendar} is not a supported calendar");
-        }
-
-        var isoDate = new IsoDate(parsed.Year!.Value, parsed.Month, parsed.Day);
-        return TemporalMath.IsoDateWithinLimits(isoDate)
-            ? new PlainRelativeTo(isoDate, calendar)
-            : throw TemporalBuiltins.RangeError(realm, "relativeTo is outside the supported range");
+        var epochNs = TemporalTimeZone.InterpretIsoDateTimeOffset(realm, isoDate, time, offsetBehaviour, offsetNs, timeZone,
+            Disambiguation.Compatible, OffsetOption.Reject, matchExactly);
+        return new RelativeTo.Zoned(epochNs, timeZone, calendar);
     }
 
-    private static JsThrow ZonedRelativeToNotImplemented(JsRealm realm)
-        => TemporalBuiltins.NotImplemented(realm, "relativeTo with a time zone");
+    /// <summary>True when a UTC offset string has a seconds part, which the
+    /// spec reads as more than one MinuteSecond parse node.</summary>
+    private static bool HasSubMinutePart(string offsetString)
+    {
+        var digits = 0;
+        foreach (var c in offsetString)
+        {
+            if (c is '.' or ',')
+            {
+                break;
+            }
+
+            if (char.IsAsciiDigit(c))
+            {
+                digits++;
+            }
+        }
+
+        return digits > 4;
+    }
 
     /// <summary>Spec DateDurationDays.</summary>
-    private static double DateDurationDays(JsRealm realm, DateDuration date, PlainRelativeTo relativeTo)
+    private static double DateDurationDays(JsRealm realm, DateDuration date, RelativeTo.Plain relativeTo)
     {
         var yearsMonthsWeeks = date with { Days = 0 };
         if (TemporalMath.DateDurationSign(yearsMonthsWeeks) == 0)
@@ -272,7 +344,7 @@ internal static class TemporalDuration
     /// <summary>The ISO date-time and the end ISO date-time of
     /// <paramref name="duration"/> from midnight of <paramref name="relativeTo"/>,
     /// as Temporal.Duration.prototype.round and total compute them.</summary>
-    private static (IsoDateTime Start, IsoDateTime End) RelativeSpan(JsRealm realm, in DurationRecord duration, PlainRelativeTo relativeTo)
+    private static (IsoDateTime Start, IsoDateTime End) RelativeSpan(JsRealm realm, in DurationRecord duration, RelativeTo.Plain relativeTo)
     {
         var internalDuration = TemporalMath.ToInternalDurationWith24HourDays(duration);
         var (days, time) = TemporalMath.AddTimeDurationToTime(IsoTime.Midnight, internalDuration.TimeNs);
@@ -315,14 +387,29 @@ internal static class TemporalDuration
             return 0;
         }
 
+        var largestUnit1 = TemporalMath.DefaultTemporalLargestUnit(one);
+        var largestUnit2 = TemporalMath.DefaultTemporalLargestUnit(two);
         var duration1 = TemporalMath.ToInternalDuration(one);
         var duration2 = TemporalMath.ToInternalDuration(two);
+        if (relativeTo is RelativeTo.Zoned zoned && (TemporalMath.IsDateUnit(largestUnit1) || TemporalMath.IsDateUnit(largestUnit2)))
+        {
+            var after1 = TemporalZonedDateTime.AddZonedDateTime(realm, zoned.EpochNs, zoned.TimeZone, zoned.Calendar, duration1,
+                Overflow.Constrain);
+            var after2 = TemporalZonedDateTime.AddZonedDateTime(realm, zoned.EpochNs, zoned.TimeZone, zoned.Calendar, duration2,
+                Overflow.Constrain);
+            return after1.CompareTo(after2) switch
+            {
+                < 0 => -1,
+                > 0 => 1,
+                _ => 0,
+            };
+        }
+
         double days1 = one.Days;
         double days2 = two.Days;
-        if (TemporalMath.IsCalendarUnit(TemporalMath.DefaultTemporalLargestUnit(one))
-            || TemporalMath.IsCalendarUnit(TemporalMath.DefaultTemporalLargestUnit(two)))
+        if (TemporalMath.IsCalendarUnit(largestUnit1) || TemporalMath.IsCalendarUnit(largestUnit2))
         {
-            if (relativeTo is not { } plain)
+            if (relativeTo is not RelativeTo.Plain plain)
             {
                 throw TemporalBuiltins.RangeError(realm, "comparing durations with years, months or weeks requires relativeTo");
             }
@@ -416,7 +503,16 @@ internal static class TemporalDuration
             throw TemporalBuiltins.RangeError(realm, "roundingIncrement must be 1 when rounding to a date unit with a larger largestUnit");
         }
 
-        if (relativeTo is { } plain)
+        if (relativeTo is RelativeTo.Zoned zoned)
+        {
+            var targetEpochNs = TemporalZonedDateTime.AddZonedDateTime(realm, zoned.EpochNs, zoned.TimeZone, zoned.Calendar,
+                TemporalMath.ToInternalDuration(duration), Overflow.Constrain);
+            var zonedDifference = TemporalZonedDateTime.DifferenceZonedDateTimeWithRounding(realm, zoned.EpochNs, targetEpochNs,
+                zoned.TimeZone, zoned.Calendar, largestUnit, increment, smallestUnit, mode);
+            return FromInternal(realm, zonedDifference, TemporalMath.IsDateUnit(largestUnit) ? TemporalUnit.Hour : largestUnit);
+        }
+
+        if (relativeTo is RelativeTo.Plain plain)
         {
             var (start, end) = RelativeSpan(realm, duration, plain);
             var difference = TemporalDifference.DifferencePlainDateTimeWithRounding(realm, start, end, plain.Calendar, largestUnit,
@@ -473,7 +569,15 @@ internal static class TemporalDuration
         var relativeTo = GetRelativeTo(realm, options);
         var unit = TemporalOptions.GetTemporalUnitValuedOption(realm, options, "unit", required: true);
         TemporalOptions.ValidateTemporalUnitValue(realm, unit, TemporalUnitGroup.DateTime, []);
-        if (relativeTo is { } plain)
+        if (relativeTo is RelativeTo.Zoned zoned)
+        {
+            var targetEpochNs = TemporalZonedDateTime.AddZonedDateTime(realm, zoned.EpochNs, zoned.TimeZone, zoned.Calendar,
+                TemporalMath.ToInternalDuration(duration), Overflow.Constrain);
+            return TemporalZonedDateTime.DifferenceZonedDateTimeWithTotal(realm, zoned.EpochNs, targetEpochNs, zoned.TimeZone,
+                zoned.Calendar, unit!.Value);
+        }
+
+        if (relativeTo is RelativeTo.Plain plain)
         {
             var (start, end) = RelativeSpan(realm, duration, plain);
             return DifferencePlainDateTimeWithTotal(realm, start, end, plain.Calendar, unit!.Value);
