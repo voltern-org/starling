@@ -191,18 +191,7 @@ internal abstract partial class CalendarSystem
         long day;
         if (fields.Year is { } year)
         {
-            // The year only regulates the month and day, but it must contain a representable date.
-            if (year < -YearBound || year > YearBound ||
-                ToEpochDays((int)year + 1, 1, 1) <= MinEpochDays || ToEpochDays((int)year, 1, 1) > MaxEpochDays)
-            {
-                throw CalendarException.Range("year is outside the supported range");
-            }
-
-            // Regulate in the given year first, then look up the reference year.
-            var epoch = DateToEpochDays(fields, reject);
-            var ymd = FromEpochDays(epoch);
-            code = MonthCodeOf(ymd.Year, ymd.Month);
-            day = ymd.Day;
+            (code, day) = RegulateMonthDayInYear(fields, year, reject);
         }
         else
         {
@@ -249,6 +238,21 @@ internal abstract partial class CalendarSystem
         }
 
         throw CalendarException.Range($"month code {code} and day {day} have no reference year");
+    }
+
+    /// <summary>The month code and day that a month-day with a year names,
+    /// regulated in that year before the reference year is looked up.</summary>
+    protected (MonthCode Code, int Day) RegulateMonthDayInYear(CalendarFields fields, long year, bool reject)
+    {
+        // The year only regulates the month and day, but it must contain a representable date.
+        if (year < -YearBound || year > YearBound ||
+            ToEpochDays((int)year + 1, 1, 1) <= MinEpochDays || ToEpochDays((int)year, 1, 1) > MaxEpochDays)
+        {
+            throw CalendarException.Range("year is outside the supported range");
+        }
+
+        var ymd = FromEpochDays(DateToEpochDays(fields, reject));
+        return (MonthCodeOf(ymd.Year, ymd.Month), ymd.Day);
     }
 
     /// <summary>CalendarDateAdd. The caller checks the result against the date limits.</summary>

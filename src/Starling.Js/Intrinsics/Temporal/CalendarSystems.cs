@@ -148,6 +148,8 @@ internal abstract partial class CalendarSystem
         ["islamic-tbla"] = new TabularIslamicCalendar("islamic-tbla", TabularIslamicCalendar.CivilEpochRd - 1),
         ["hebrew"] = new HebrewCalendar(),
         ["islamic-umalqura"] = new UmmAlQuraCalendar(),
+        ["chinese"] = ChineseCalendar.Chinese,
+        ["dangi"] = ChineseCalendar.Dangi,
     };
 
     /// <summary>CanonicalizeCalendar: ASCII-lowercase, map aliases, and check
@@ -175,8 +177,6 @@ internal abstract partial class CalendarSystem
             "ethiopic-amete-alem" => "ethioaa",
             _ => lower,
         };
-        // Calendars not implemented yet (chinese, dangi, hebrew, islamic-umalqura)
-        // are rejected like unknown ones, so no operation meets a missing calendar.
         return s_byId.ContainsKey(lower) ? lower : null;
     }
 

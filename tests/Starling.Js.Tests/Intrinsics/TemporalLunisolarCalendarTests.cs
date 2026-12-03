@@ -9,7 +9,7 @@ using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>Expected values come from test262 (intl402/Temporal/PlainDate/from/extreme-dates.js)
-/// and from published Hebrew and Umm al-Qura dates, not from the implementation.</summary>
+/// and from published Hebrew, Umm al-Qura, Chinese and Korean dates, not from the implementation.</summary>
 [TestClass]
 public class TemporalLunisolarCalendarTests
 {
@@ -38,6 +38,11 @@ public class TemporalLunisolarCalendarTests
     [DataRow("islamic-umalqura", 1445, 1, 1, 2023, 7, 19)]
     [DataRow("islamic-umalqura", 1445, 9, 1, 2024, 3, 11)]
     [DataRow("islamic-umalqura", 1446, 1, 1, 2024, 7, 7)]
+    [DataRow("chinese", 1900, 1, 1, 1900, 1, 31)]
+    [DataRow("chinese", 2023, 3, 1, 2023, 3, 22)]
+    [DataRow("chinese", 2024, 1, 1, 2024, 2, 10)]
+    [DataRow("chinese", 2025, 1, 1, 2025, 1, 29)]
+    [DataRow("dangi", 2024, 1, 1, 2024, 2, 10)]
     public void Known_dates(string id, int y, int m, int d, int isoY, int isoM, int isoD)
     {
         var cal = CalendarSystem.ForId(id);
@@ -48,9 +53,9 @@ public class TemporalLunisolarCalendarTests
 
     [TestMethod]
     [Spec("intl-era-monthcode", "https://tc39.es/proposal-intl-era-monthcode/", "Calendar conversions")]
-    public void Both_calendars_round_trip_day_by_day()
+    public void Lunisolar_calendars_round_trip_day_by_day()
     {
-        foreach (var id in new[] { "hebrew", "islamic-umalqura" })
+        foreach (var id in new[] { "hebrew", "islamic-umalqura", "chinese", "dangi" })
         {
             var cal = CalendarSystem.ForId(id);
             var prev = cal.FromEpochDays(-800_000);
@@ -106,6 +111,12 @@ public class TemporalLunisolarCalendarTests
     [DataRow("hebrew", "M05L", 30, 1970)]
     [DataRow("islamic-umalqura", "M07", 30, 1969)]
     [DataRow("islamic-umalqura", "M12", 30, 1971)]
+    [DataRow("chinese", "M02L", 1, 1947)]
+    [DataRow("chinese", "M03", 30, 1966)]
+    [DataRow("dangi", "M03", 30, 1968)]
+    [DataRow("chinese", "M11L", 10, 2033)]
+    [DataRow("chinese", "M11L", 11, 2034)]
+    [DataRow("chinese", "M12", 29, 1972)]
     public void Month_day_reference_years(string id, string monthCode, int day, int isoYear)
     {
         var cal = TemporalCalendar.Get(id);
@@ -144,6 +155,35 @@ public class TemporalLunisolarCalendarTests
     public void Hebrew_month_must_agree_with_constrained_leap_month_code(string bag, string options, string expected)
     {
         var src = $"try {{ const d = Temporal.PlainDate.from({{ ...{bag}, calendar: 'hebrew' }}, {options}); d.monthCode + ',' + d.month }} catch (e) {{ e.constructor.name }}";
+        new JsVm(new JsRuntime()).Run(JsCompiler.CompileForEval(new JsParser(src).ParseProgram())).AsString.Should().Be(expected);
+    }
+
+    // 2023 has a leap M02L in both calendars; 2024 has no leap month.
+    [TestMethod]
+    [Spec("intl-era-monthcode", "https://tc39.es/proposal-intl-era-monthcode/", "Chinese and dangi month codes")]
+    public void Chinese_leap_month_codes_skip_backward()
+    {
+        var cal = CalendarSystem.ForId("chinese");
+        cal.MonthsInYear(2023).Should().Be(13);
+        cal.MonthCodeOf(2023, 3).Should().Be(new MonthCode(2, true));
+        cal.MonthCodeOf(2023, 4).Should().Be(new MonthCode(3, false));
+        cal.TryMonthFromCode(2023, new MonthCode(2, true), out var month).Should().BeTrue();
+        month.Should().Be(3);
+        cal.TryMonthFromCode(2024, new MonthCode(2, true), out month).Should().BeFalse();
+        month.Should().Be(2);
+        cal.BalanceYearMonth(2023, 14).Should().Be((2024L, 1));
+        cal.BalanceYearMonth(2024, 0).Should().Be((2023L, 13));
+    }
+
+    [TestMethod]
+    [Spec("intl-era-monthcode", "https://tc39.es/proposal-intl-era-monthcode/#sec-temporal-nonisomonthdaytoisoreferencedate", "NonISOMonthDayToISOReferenceDate")]
+    [DataRow("{ monthCode: 'M01L', day: 1 }", "undefined", "M01,1972-02-15")]
+    [DataRow("{ monthCode: 'M01L', day: 1 }", "{ overflow: 'reject' }", "RangeError")]
+    [DataRow("{ monthCode: 'M08L', day: 30 }", "undefined", "M08,1971-10-18")]
+    [DataRow("{ monthCode: 'M05', day: 31 }", "{ overflow: 'reject' }", "RangeError")]
+    public void Chinese_month_day_without_reference_year(string bag, string options, string expected)
+    {
+        var src = $"try {{ const d = Temporal.PlainMonthDay.from({{ ...{bag}, calendar: 'chinese' }}, {options}); d.monthCode + ',' + d.toString({{ calendarName: 'never' }}) }} catch (e) {{ e.constructor.name }}";
         new JsVm(new JsRuntime()).Run(JsCompiler.CompileForEval(new JsParser(src).ParseProgram())).AsString.Should().Be(expected);
     }
 }
