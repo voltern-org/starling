@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>
@@ -13,6 +14,21 @@ namespace Starling.Js.Tests.Intrinsics;
 public class MathTests
 {
     // ---------------------------------------------------------- constants
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-math.expm1", "21.3.2.15 Math.expm1")]
+    [SpecFact]
+    public void Math_expm1_stays_finite_until_the_double_range_ends()
+    {
+        Eval("Math.expm1(709.5);").AsNumber.Should().Be(1.3549863193146328e308);
+        Eval("Math.expm1(710);").AsNumber.Should().Be(double.PositiveInfinity);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-math.log1p", "21.3.2.21 Math.log1p")]
+    [SpecFact]
+    public void Math_log1p_stays_finite_for_large_arguments()
+    {
+        Eval("Math.log1p(1e308);").AsNumber.Should().Be(709.1962086421661);
+    }
 
     [TestMethod]
     public void Math_PI_matches_system_pi()
@@ -37,7 +53,8 @@ public class MathTests
         Eval("Math.E;").AsNumber.Should().Be(System.Math.E);
     }
 
-    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-value-properties-of-the-math-object", "21.3.1 Value Properties of the Math Object")]
+    [SpecFact]
     public void Math_all_eight_constants_present_with_expected_values()
     {
         Eval("Math.LN10;").AsNumber.Should().Be(System.Math.Log(10));

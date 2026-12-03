@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 [TestClass]
@@ -30,7 +31,8 @@ public class BooleanTests
         Eval("new Boolean(false) ? 1 : 2;").AsNumber.Should().Be(1);
     }
 
-    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-properties-of-the-boolean-prototype-object", "20.3.3 Properties of the Boolean Prototype Object")]
+    [SpecFact]
     public void Boolean_prototype_methods_work_on_primitives_and_reject_wrong_receivers()
     {
         Eval("(true).toString();").AsString.Should().Be("true");

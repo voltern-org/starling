@@ -29,7 +29,7 @@ public static class MathObj
         DefineConst(math, "E", SysMath.E);
         DefineConst(math, "LN10", SysMath.Log(10));
         DefineConst(math, "LN2", SysMath.Log(2));
-        DefineConst(math, "LOG10E", 0.4342944819032518); // 1 / ln(10) rounds one ulp high
+        DefineConst(math, "LOG10E", 0.4342944819032518); // 1 / ln(10) in double arithmetic is one ulp low
         DefineConst(math, "LOG2E", 1.0 / SysMath.Log(2));
         DefineConst(math, "PI", SysMath.PI);
         DefineConst(math, "SQRT1_2", SysMath.Sqrt(0.5));
@@ -246,22 +246,113 @@ public static class MathObj
         return SysMath.Sqrt(sum) * max;
     }
 
-    /// <summary>e^x − 1 without cancellation near 0 (Kahan's method).</summary>
+    /// <summary>e^x − 1 by the fdlibm algorithm: accurate near 0 and monotone.</summary>
     private static double Expm1(double x)
     {
-        if (double.IsNaN(x) || x == 0 || x > 709)
+        const double ln2Hi = 6.93147180369123816490e-01;
+        const double ln2Lo = 1.90821492927058770002e-10;
+        const double invLn2 = 1.44269504088896338700e+00;
+        const double q1 = -3.33333333333331316428e-02;
+        const double q2 = 1.58730158725481460165e-03;
+        const double q3 = -7.93650757867487942473e-05;
+        const double q4 = 4.00821782732936239552e-06;
+        const double q5 = -2.01099218183624371326e-07;
+
+        var high = (uint)(BitConverter.DoubleToInt64Bits(x) >> 32);
+        var negative = (high & 0x80000000u) != 0;
+        high &= 0x7FFFFFFFu;
+
+        if (high >= 0x4043687Au)
         {
-            return x > 709 ? double.PositiveInfinity : x;
+            // |x| >= 56 ln 2
+            if (high >= 0x7FF00000u)
+            {
+                return double.IsNaN(x) ? x : negative ? -1 : x;
+            }
+
+            if (x > 7.09782712893383973096e+02)
+            {
+                return double.PositiveInfinity;
+            }
+
+            if (negative)
+            {
+                return -1;
+            }
         }
 
-        var u = SysMath.Exp(x);
-        if (u == 1)
+        int k;
+        double c = 0;
+        if (high > 0x3FD62E42u)
         {
-            return x;
+            // |x| > ln 2 / 2: reduce to x − k ln 2.
+            double hi;
+            double lo;
+            if (high < 0x3FF0A2B2u)
+            {
+                k = negative ? -1 : 1;
+                hi = negative ? x + ln2Hi : x - ln2Hi;
+                lo = negative ? -ln2Lo : ln2Lo;
+            }
+            else
+            {
+                k = (int)((invLn2 * x) + (negative ? -0.5 : 0.5));
+                hi = x - (k * ln2Hi);
+                lo = k * ln2Lo;
+            }
+
+            x = hi - lo;
+            c = (hi - x) - lo;
+        }
+        else if (high < 0x3C900000u)
+        {
+            return x; // |x| < 2^-54, including ±0
+        }
+        else
+        {
+            k = 0;
         }
 
-        var um1 = u - 1;
-        return um1 == -1 ? -1 : um1 * x / SysMath.Log(u);
+        var hfx = 0.5 * x;
+        var hxs = x * hfx;
+        var r1 = 1 + (hxs * (q1 + (hxs * (q2 + (hxs * (q3 + (hxs * (q4 + (hxs * q5)))))))));
+        var t = 3.0 - (r1 * hfx);
+        var e = hxs * ((r1 - t) / (6.0 - (x * t)));
+        if (k == 0)
+        {
+            return x - ((x * e) - hxs);
+        }
+
+        e = (x * (e - c)) - c;
+        e -= hxs;
+        if (k == -1)
+        {
+            return (0.5 * (x - e)) - 0.5;
+        }
+
+        if (k == 1)
+        {
+            return x < -0.25 ? -2.0 * (e - (x + 0.5)) : 1 + (2.0 * (x - e));
+        }
+
+        double y;
+        if (k <= -2 || k > 56)
+        {
+            y = 1 - (e - x);
+            return SysMath.ScaleB(y, k) - 1;
+        }
+
+        if (k < 20)
+        {
+            y = (1 - SysMath.ScaleB(1.0, -k)) - (e - x);
+        }
+        else
+        {
+            y = x - (e + SysMath.ScaleB(1.0, -k));
+            y += 1;
+        }
+
+        return SysMath.ScaleB(y, k);
     }
 
     /// <summary>ln(1 + x) without cancellation near 0.</summary>
@@ -273,7 +364,7 @@ public static class MathObj
         }
 
         var u = 1 + x;
-        return u == 1 ? x : SysMath.Log(u) * x / (u - 1);
+        return u == 1 ? x : SysMath.Log(u) * (x / (u - 1));
     }
 
     /// <summary>JS-style Math.round: rounds half toward +∞, with NaN / ±Infinity

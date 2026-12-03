@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 [TestClass]
@@ -128,7 +129,8 @@ public class NumberTests
         Eval("(-'1e1000').toString();").AsString.Should().Be("-Infinity");
     }
 
-    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-properties-of-the-number-prototype-object", "21.1.3 Properties of the Number Prototype Object")]
+    [SpecFact]
     public void Number_methods_throw_on_invalid_receivers_and_ranges()
     {
         // Number.prototype holds [[NumberData]] +0, so only foreign receivers throw.
