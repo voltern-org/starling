@@ -112,16 +112,16 @@ public class JsObject
     /// redefine / migrate to dictionary mode) or is relinked. A proto-chain read
     /// cache and an add-transition write cache snapshot this and re-check it on a
     /// hit: an unchanged epoch proves no prototype anywhere gained or lost the
-    /// cached name, so the cached holder slot / add transition stays valid. The
-    /// engine runs JS on one thread at a time (cooperative generator handoff), so
-    /// this plain counter needs no synchronization.</summary>
+    /// cached name, so the cached holder slot / add transition stays valid. Agents
+    /// on other threads bump it too, so the increment is atomic: a lost bump could
+    /// move the epoch back and revalidate a stale cache.</summary>
     internal static int ProtoEpoch;
 
     private void BumpEpochIfPrototype()
     {
         if (_isUsedAsPrototype)
         {
-            ProtoEpoch++;
+            Interlocked.Increment(ref ProtoEpoch);
         }
     }
 

@@ -27,7 +27,15 @@ public sealed class CompiledRegex
         _vm = new RegexPikeVm(program, flags);
     }
 
-    public RegexMatch? Exec(string input, int start) => _vm.Exec(input, start);
+    /// <summary>Safe to call from several threads: one compiled regex can serve
+    /// agents on different threads, and the VM reuses its scratch buffers.</summary>
+    public RegexMatch? Exec(string input, int start)
+    {
+        lock (_vm)
+        {
+            return _vm.Exec(input, start);
+        }
+    }
 
     /// <summary>Parse + compile + wrap. Throws <see cref="RegexSyntaxException"/>
     /// on invalid pattern.</summary>
