@@ -124,7 +124,8 @@ public sealed class ModuleLoader
     /// failure path becomes a rejected promise, matching the spec's
     /// "import() always returns a promise" contract.
     /// <para>The <c>with</c> object of <paramref name="options"/> gives the
-    /// import attributes. The defer phase evaluates eagerly.</para></summary>
+    /// import attributes. The defer phase evaluates only the top-level-await
+    /// modules of the graph and fulfils with the deferred namespace.</para></summary>
     internal JsPromise ImportDynamic(JsValue specifierValue, JsValue options, Ast.ImportPhase phase, string? referrer)
     {
         var realm = _runtime.Realm;
@@ -150,7 +151,9 @@ public sealed class ModuleLoader
 
             record = LoadGraph(specifier, type, referrer);
             Link(record);
-            evalPromise = EvaluateToPromise(record);
+            evalPromise = phase == Ast.ImportPhase.Defer
+                ? EvaluateAsynchronousDependencies(record)
+                : EvaluateToPromise(record);
         }
         catch (JsThrow ex)
         {
@@ -169,12 +172,14 @@ public sealed class ModuleLoader
 
         // Chain on the evaluation promise: fulfil with the namespace once the
         // subtree (incl. any top-level await) settles; reject with its error.
-        var vm = realm.ActiveVm ?? new JsVm(_runtime);
         var onFulfill = new JsNativeFunction("", (_, _) =>
         {
             try
             {
-                PromiseCtor.Resolve(realm, result, JsValue.Object(GetOrBuildNamespace(record)));
+                var ns = phase == Ast.ImportPhase.Defer
+                    ? GetOrBuildDeferredNamespace(record)
+                    : GetOrBuildNamespace(record);
+                PromiseCtor.Resolve(realm, result, JsValue.Object(ns));
             }
             catch (JsThrow ex)
             {
@@ -187,10 +192,38 @@ public sealed class ModuleLoader
             PromiseCtor.Reject(realm, result, args.Length > 0 ? args[0] : JsValue.Undefined);
             return JsValue.Undefined;
         }, isConstructor: false);
-        var then = AbstractOperations.Get(vm, evalPromise, "then");
-        AbstractOperations.Call(vm, then, JsValue.Object(evalPromise),
-            new[] { JsValue.Object(onFulfill), JsValue.Object(onReject) });
+        PromiseCtor.PerformPromiseThen(_runtime.Realm, evalPromise, JsValue.Object(onFulfill), JsValue.Object(onReject),
+            PromiseCtor.NewPromiseCapability(_runtime.Realm));
         return result;
+    }
+
+    /// <summary>The evaluation that <c>import.defer()</c> waits for: only the
+    /// top-level-await modules of the graph, all at once.</summary>
+    private JsPromise EvaluateAsynchronousDependencies(ModuleRecord record)
+    {
+        var realm = _runtime.Realm;
+        var promises = new List<JsPromise>();
+        foreach (var m in GatherAsynchronousTransitiveDependencies(record, new HashSet<ModuleRecord>()))
+        {
+            // Evaluate returns a rejected promise rather than throwing, so a
+            // failed branch does not stop the later ones from starting.
+            try
+            {
+                promises.Add(EvaluateToPromise(m));
+            }
+            catch (JsThrow ex)
+            {
+                var rejected = new JsPromise(realm.PromisePrototype);
+                PromiseCtor.Reject(realm, rejected, ex.Value);
+                promises.Add(rejected);
+            }
+        }
+
+        var all = new JsPromise(realm.PromisePrototype);
+        WhenAll(promises,
+            onFulfilled: () => PromiseCtor.Resolve(realm, all, JsValue.Undefined),
+            onRejected: reason => PromiseCtor.Reject(realm, all, reason));
+        return all;
     }
 
     /// <summary>wp:M3-03c — return the running module's <c>import.meta</c> object
@@ -490,7 +523,9 @@ public sealed class ModuleLoader
 
         if (entry.IsNamespace)
         {
-            return NamespaceCell(target);
+            return entry.ModuleRequest.Phase == Ast.ImportPhase.Defer
+                ? DeferredNamespaceCell(target)
+                : NamespaceCell(target);
         }
 
         var cell = ResolveExportCell(target, entry.ImportName, new HashSet<string>(StringComparer.Ordinal));
@@ -531,7 +566,11 @@ public sealed class ModuleLoader
         {
             if (e.IsStar && e.ExportName == exportName && e.ModuleRequest is not null)
             {
-                return NamespaceCell(Resolve(e.ModuleRequest, module.Url));
+                // `export { ns }` of `import defer * as ns` keeps the defer phase.
+                var target = Resolve(e.ModuleRequest, module.Url);
+                return e.ModuleRequest.Phase == Ast.ImportPhase.Defer
+                    ? DeferredNamespaceCell(target)
+                    : NamespaceCell(target);
             }
 
             if (!e.IsLocal && !e.IsStar && e.ExportName == exportName && e.ImportName is not null)
@@ -621,7 +660,26 @@ public sealed class ModuleLoader
         // Drive the SCC-aware depth-first evaluation. A fresh stack per
         // top-level Evaluate call; the DFS counter only needs to be monotonic
         // within one walk.
-        InnerEvaluate(record, new List<ModuleRecord>());
+        var stack = new List<ModuleRecord>();
+        try
+        {
+            InnerEvaluate(record, stack);
+        }
+        catch (JsThrow ex)
+        {
+            // Evaluate step 10: every module still on the stack failed with
+            // this error, including cycle members whose root never finished.
+            foreach (var m in stack)
+            {
+                m.EvaluationError ??= ex;
+                m.Status = ModuleStatus.Evaluated;
+                m.OnEvalStack = false;
+                _forwardDeps.Remove(m);
+            }
+
+            throw;
+        }
+
         return record.EvaluationPromise;
     }
 
@@ -655,59 +713,19 @@ public sealed class ModuleLoader
 
         foreach (var depSpec in module.RequestedModules)
         {
-            var dep = Resolve(depSpec, module.Url);
-            if (dep.Status is ModuleStatus.Linked or ModuleStatus.Linking)
+            var required = Resolve(depSpec, module.Url);
+            if (depSpec.Phase == Ast.ImportPhase.Defer)
             {
-                // Tree edge — not yet visited in evaluation. Recurse, then take
-                // the low-link of the subtree.
-                try
+                // A deferred import runs only the asynchronous modules of its
+                // graph now; the rest runs when the namespace is first used.
+                foreach (var dep in GatherAsynchronousTransitiveDependencies(required, new HashSet<ModuleRecord>()))
                 {
-                    InnerEvaluate(dep, stack);
+                    VisitEvaluationDependency(module, dep, stack);
                 }
-                catch (JsThrow ex)
-                {
-                    // A synchronous dependency threw during its DFS. Mirror the
-                    // historical synchronous contract: adopt the error and rethrow
-                    // so an outer synchronous caller surfaces it immediately.
-                    module.EvaluationError = ex;
-                    module.Status = ModuleStatus.Evaluated;
-                    module.OnEvalStack = false;
-                    _forwardDeps.Remove(module);
-                    throw;
-                }
-
-                if (dep.OnEvalStack)
-                {
-                    // The dependency is still on the stack: it belongs to the same
-                    // (not-yet-closed) strongly connected component as us. Merge
-                    // low-links so we share an SCC root and settle jointly.
-                    module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, dep.DfsAncestorIndex);
-                }
-                else
-                {
-                    // The dependency's own SCC closed during the recursion — it is
-                    // a fully separate (forward) dependency component. If it is
-                    // still settling asynchronously, wait on its promise; if it
-                    // errored synchronously, propagate now.
-                    CollectForwardDep(module, dep);
-                }
-            }
-            else if (dep.OnEvalStack)
-            {
-                // Back-edge into a module still on the DFS stack: a cycle. Pull
-                // its discovery index into our low-link so we (and any enclosing
-                // members) share an SCC root. The body does NOT run here — the
-                // SCC root settles every member jointly (wp:M3-03d). This is the
-                // crux of the fix: previously a back-edge into an unfinished
-                // async module returned partial bindings; now it participates in
-                // the component's joint (possibly async) settlement instead.
-                module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, dep.DfsIndex);
             }
             else
             {
-                // Forward / cross edge to an already-finished component (visited in
-                // an earlier branch of this DFS, or in a prior Evaluate call).
-                CollectForwardDep(module, dep);
+                VisitEvaluationDependency(module, required, stack);
             }
         }
 
@@ -734,6 +752,149 @@ public sealed class ModuleLoader
         }
     }
 
+    /// <summary>One required module of InnerModuleEvaluation: recurse into it,
+    /// or record it as a finished component that <paramref name="module"/>
+    /// waits on.</summary>
+    private void VisitEvaluationDependency(ModuleRecord module, ModuleRecord dep, List<ModuleRecord> stack)
+    {
+        if (dep.Status is ModuleStatus.Linked or ModuleStatus.Linking)
+        {
+            // Tree edge — not yet visited in evaluation. Recurse, then take
+            // the low-link of the subtree.
+            try
+            {
+                InnerEvaluate(dep, stack);
+            }
+            catch (JsThrow ex)
+            {
+                // A synchronous dependency threw during its DFS. Mirror the
+                // historical synchronous contract: adopt the error and rethrow
+                // so an outer synchronous caller surfaces it immediately.
+                module.EvaluationError = ex;
+                module.Status = ModuleStatus.Evaluated;
+                module.OnEvalStack = false;
+                _forwardDeps.Remove(module);
+                throw;
+            }
+
+            if (dep.OnEvalStack)
+            {
+                // The dependency is still on the stack: it belongs to the same
+                // (not-yet-closed) strongly connected component as us. Merge
+                // low-links so we share an SCC root and settle jointly.
+                module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, dep.DfsAncestorIndex);
+            }
+            else
+            {
+                // The dependency's own SCC closed during the recursion — it is
+                // a fully separate (forward) dependency component. If it is
+                // still settling asynchronously, wait on its promise; if it
+                // errored synchronously, propagate now.
+                CollectForwardDep(module, dep);
+            }
+        }
+        else if (dep.OnEvalStack)
+        {
+            // Back-edge into a module still on the DFS stack: a cycle. Pull
+            // its discovery index into our low-link so we (and any enclosing
+            // members) share an SCC root. The body does NOT run here — the
+            // SCC root settles every member jointly (wp:M3-03d). This is the
+            // crux of the fix: previously a back-edge into an unfinished
+            // async module returned partial bindings; now it participates in
+            // the component's joint (possibly async) settlement instead.
+            module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, dep.DfsIndex);
+        }
+        else
+        {
+            // Forward / cross edge to an already-finished component (visited in
+            // an earlier branch of this DFS, or in a prior Evaluate call).
+            CollectForwardDep(module, dep);
+        }
+    }
+
+    /// <summary>IsModuleSCCEvaluated. An async component is marked evaluated
+    /// when it starts, so it counts as evaluated only once it settles.</summary>
+    private static bool IsSccEvaluated(ModuleRecord module) =>
+        module.Status == ModuleStatus.Evaluated
+        && module.EvaluationPromise is not { State: PromiseState.Pending };
+
+    /// <summary>GatherAsynchronousTransitiveDependencies: the unevaluated
+    /// top-level-await modules that a deferred import of
+    /// <paramref name="module"/> must evaluate first, in post-order.</summary>
+    private List<ModuleRecord> GatherAsynchronousTransitiveDependencies(ModuleRecord module, HashSet<ModuleRecord> seen)
+    {
+        var result = new List<ModuleRecord>();
+        if (!seen.Add(module) || module.Status == ModuleStatus.Evaluating || IsSccEvaluated(module))
+        {
+            return result;
+        }
+
+        if (module.HasTopLevelAwait)
+        {
+            result.Add(module);
+            return result;
+        }
+
+        foreach (var request in module.RequestedModules)
+        {
+            foreach (var m in GatherAsynchronousTransitiveDependencies(Resolve(request, module.Url), seen))
+            {
+                if (!result.Contains(m))
+                {
+                    result.Add(m);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>ReadyForSyncExecution: whether <paramref name="module"/> and its
+    /// graph can evaluate now without top-level await and without re-entering
+    /// a module that is still evaluating.</summary>
+    private bool ReadyForSyncExecution(ModuleRecord module, HashSet<ModuleRecord> seen)
+    {
+        if (!seen.Add(module) || IsSccEvaluated(module))
+        {
+            return true;
+        }
+
+        // Evaluated with a pending promise is the spec's evaluating-async.
+        if (module.Status is ModuleStatus.Evaluating or ModuleStatus.Evaluated || module.HasTopLevelAwait)
+        {
+            return false;
+        }
+
+        foreach (var request in module.RequestedModules)
+        {
+            if (!ReadyForSyncExecution(Resolve(request, module.Url), seen))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>EvaluateModuleSync: evaluate the module of a deferred namespace
+    /// on its first use, or throw its evaluation error again.</summary>
+    private void EvaluateModuleSync(ModuleRecord module)
+    {
+        var realm = _runtime.Realm;
+        if (!ReadyForSyncExecution(module, new HashSet<ModuleRecord>()))
+        {
+            throw new JsThrow(realm.NewTypeError(
+                $"Module '{module.Url}' cannot be evaluated synchronously: it or a dependency is evaluating or uses top-level await"));
+        }
+
+        var promise = Evaluate(module);
+        if (promise is { State: PromiseState.Rejected })
+        {
+            promise.IsHandled = true;
+            throw new JsThrow(promise.Result);
+        }
+    }
+
     /// <summary>Record a dependency on a <em>closed</em> component (one that is no
     /// longer on the DFS stack) for <paramref name="module"/>. A component still
     /// settling asynchronously contributes its settlement promise to
@@ -742,7 +903,9 @@ public sealed class ModuleLoader
     /// synchronous contract).</summary>
     private void CollectForwardDep(ModuleRecord module, ModuleRecord dep)
     {
-        if (dep.EvaluationError is not null && dep.EvaluationPromise is null)
+        // A dependency that already failed, synchronously or by a settled
+        // rejection, fails its importer now (InnerModuleEvaluation step 2).
+        if (dep.EvaluationError is not null && dep.EvaluationPromise is null or { State: PromiseState.Rejected })
         {
             module.EvaluationError = dep.EvaluationError;
             module.Status = ModuleStatus.Evaluated;
@@ -750,7 +913,9 @@ public sealed class ModuleLoader
             _forwardDeps.Remove(module);
             throw dep.EvaluationError;
         }
-        if (dep.EvaluationPromise is not null)
+        // A component that already finished is evaluated, not a pending
+        // asynchronous dependency.
+        if (dep.EvaluationPromise is { State: not PromiseState.Fulfilled })
         {
             var list = _forwardDeps[module];
             if (!list.Contains(dep.EvaluationPromise))
@@ -800,6 +965,8 @@ public sealed class ModuleLoader
             // For a single module this is exactly the old synchronous fast path;
             // for a synchronous cycle this preserves the (spec-correct) partial-
             // binding semantics, since members run in the same order as before.
+            // Every member stays Evaluating until the whole component has run,
+            // so a deferred namespace of a member cannot evaluate it early.
             foreach (var m in members)
             {
                 try
@@ -809,12 +976,21 @@ public sealed class ModuleLoader
                 }
                 catch (JsThrow ex)
                 {
-                    m.EvaluationError = ex;
-                    m.Status = ModuleStatus.Evaluated;
+                    foreach (var member in members)
+                    {
+                        member.EvaluationError ??= ex;
+                        member.Status = ModuleStatus.Evaluated;
+                    }
+
                     throw;
                 }
+            }
+
+            foreach (var m in members)
+            {
                 m.Status = ModuleStatus.Evaluated;
             }
+
             return;
         }
 
@@ -901,9 +1077,8 @@ public sealed class ModuleLoader
                 FailScc(members, args.Length > 0 ? args[0] : JsValue.Undefined, sccPromise);
                 return JsValue.Undefined;
             }, isConstructor: false);
-            var then = AbstractOperations.Get(vm, bodyPromise, "then");
-            AbstractOperations.Call(vm, then, JsValue.Object(bodyPromise),
-                new[] { JsValue.Object(onFulfill), JsValue.Object(onReject) });
+            PromiseCtor.PerformPromiseThen(_runtime.Realm, bodyPromise, JsValue.Object(onFulfill), JsValue.Object(onReject),
+                PromiseCtor.NewPromiseCapability(_runtime.Realm));
         }
         else
         {
@@ -936,7 +1111,6 @@ public sealed class ModuleLoader
     {
         if (promises.Count == 0) { onFulfilled(); return; }
 
-        var vm = _runtime.Realm.ActiveVm ?? new JsVm(_runtime);
         var remaining = promises.Count;
         var done = false;
 
@@ -952,9 +1126,8 @@ public sealed class ModuleLoader
                 if (!done) { done = true; onRejected(args.Length > 0 ? args[0] : JsValue.Undefined); }
                 return JsValue.Undefined;
             }, isConstructor: false);
-            var then = AbstractOperations.Get(vm, p, "then");
-            AbstractOperations.Call(vm, then, JsValue.Object(p),
-                new[] { JsValue.Object(onFulfill), JsValue.Object(onReject) });
+            PromiseCtor.PerformPromiseThen(_runtime.Realm, p, JsValue.Object(onFulfill), JsValue.Object(onReject),
+                PromiseCtor.NewPromiseCapability(_runtime.Realm));
         }
     }
 
@@ -982,9 +1155,39 @@ public sealed class ModuleLoader
         // from re-exported stars), each bound to its live cell. A name that fails
         // to resolve to a cell is dropped (it is not a usable binding).
         var exports = new Dictionary<string, Cell>(StringComparer.Ordinal);
-        var ns = new JsModuleNamespace(exports, _runtime.Realm);
+        var ns = new JsModuleNamespace(exports, _runtime.Realm, evaluate: null);
         module.Namespace = ns;
+        FillNamespace(module, ns, exports);
+        return ns;
+    }
 
+    /// <summary>GetModuleNamespace with the defer phase: the same exports as
+    /// <see cref="GetOrBuildNamespace"/>, behind a namespace that evaluates the
+    /// module on first use.</summary>
+    private JsObject GetOrBuildDeferredNamespace(ModuleRecord module)
+    {
+        if (module.DeferredNamespace is not null)
+        {
+            return module.DeferredNamespace;
+        }
+
+        var exports = new Dictionary<string, Cell>(StringComparer.Ordinal);
+        var ns = new JsModuleNamespace(exports, _runtime.Realm, () => EvaluateModuleSync(module));
+        module.DeferredNamespace = ns;
+        FillNamespace(module, ns, exports);
+
+        // A deferred namespace is never a thenable, so "then" is not one of
+        // its exports.
+        if (exports.Remove("then"))
+        {
+            ns.RefreshExportNames();
+        }
+
+        return ns;
+    }
+
+    private void FillNamespace(ModuleRecord module, JsModuleNamespace ns, Dictionary<string, Cell> exports)
+    {
         foreach (var name in ExportedNames(module, new HashSet<string>(StringComparer.Ordinal)))
         {
             var cell = ResolveExportCell(module, name, new HashSet<string>(StringComparer.Ordinal));
@@ -996,7 +1199,6 @@ public sealed class ModuleLoader
         }
 
         ns.RefreshExportNames();
-        return ns;
     }
 
     /// <summary>The one cell that holds a module's namespace object. Every
@@ -1014,6 +1216,19 @@ public sealed class ModuleLoader
     }
 
     private readonly Dictionary<ModuleRecord, Cell> _namespaceCells = new();
+
+    private Cell DeferredNamespaceCell(ModuleRecord module)
+    {
+        if (!_deferredNamespaceCells.TryGetValue(module, out var cell))
+        {
+            cell = new Cell(JsValue.Object(GetOrBuildDeferredNamespace(module)));
+            _deferredNamespaceCells[module] = cell;
+        }
+
+        return cell;
+    }
+
+    private readonly Dictionary<ModuleRecord, Cell> _deferredNamespaceCells = new();
 
     /// <summary>Collect every name exported by a module, expanding
     /// <c>export *</c> re-exports (excluding <c>default</c>, per spec).</summary>

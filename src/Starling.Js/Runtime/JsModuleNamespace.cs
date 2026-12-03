@@ -42,17 +42,33 @@ public sealed class JsModuleNamespace : JsObject
     /// recognize the realm's TDZ sentinel in a cell.</summary>
     private readonly JsRealm? _realm;
 
+    /// <summary>EvaluateModuleSync for the module of a deferred namespace
+    /// (<c>import defer</c>); null for an ordinary namespace. A string key other
+    /// than <c>"then"</c> runs it before the exports are read.</summary>
+    private readonly Action? _evaluate;
+
     /// <summary>§10.4.6 — a module namespace object has no [[Prototype]] and is
     /// not extensible from creation; build it that way. Internal because
     /// <see cref="Cell"/> (the live-binding box) is engine-internal.</summary>
-    internal JsModuleNamespace(Dictionary<string, Cell> exports, JsRealm? realm = null)
+    internal JsModuleNamespace(Dictionary<string, Cell> exports, JsRealm? realm, Action? evaluate)
         : base(prototype: null)
     {
         DisableInlineCache();
         _exports = exports;
         _realm = realm;
+        _evaluate = evaluate;
         RefreshExportNames();
     }
+
+    private string ToStringTag => _evaluate is null ? "Module" : "Deferred Module";
+
+    /// <summary>IsSymbolLikeNamespaceKey for a string key: a deferred namespace
+    /// treats <c>"then"</c> as an ordinary property, so it is never a
+    /// thenable and reading it does not evaluate the module.</summary>
+    private bool IsSymbolLike(string name) => _evaluate is not null && name == "then";
+
+    /// <summary>GetModuleExportsList: evaluate a deferred module first.</summary>
+    private void EnsureEvaluated() => _evaluate?.Invoke();
 
     internal void RefreshExportNames()
     {
@@ -90,7 +106,13 @@ public sealed class JsModuleNamespace : JsObject
     // ==========================================================
     public override PropertyDescriptor? GetOwnPropertyDescriptor(string name)
     {
-        if (!_exports.TryGetValue(name, out var cell))
+        if (IsSymbolLike(name))
+        {
+            return null;
+        }
+
+        EnsureEvaluated();
+        if (!_exports.ContainsKey(name))
         {
             return null;
         }
@@ -105,7 +127,7 @@ public sealed class JsModuleNamespace : JsObject
         // which for a namespace only has @@toStringTag.
         if (ReferenceEquals(symbol, SymbolCtor.ToStringTag))
         {
-            return PropertyDescriptor.Data(JsValue.String("Module"),
+            return PropertyDescriptor.Data(JsValue.String(ToStringTag),
                 writable: false, enumerable: false, configurable: false);
         }
 
@@ -197,7 +219,16 @@ public sealed class JsModuleNamespace : JsObject
     // ==========================================================
     //                §10.4.6.7 [[HasProperty]] (P)
     // ==========================================================
-    public override bool Has(string name) => IsExport(name);
+    public override bool Has(string name)
+    {
+        if (IsSymbolLike(name))
+        {
+            return false;
+        }
+
+        EnsureEvaluated();
+        return IsExport(name);
+    }
 
     public override bool Has(JsSymbol symbol)
         => ReferenceEquals(symbol, SymbolCtor.ToStringTag);
@@ -214,6 +245,12 @@ public sealed class JsModuleNamespace : JsObject
     // ==========================================================
     public override JsValue Get(string name)
     {
+        if (IsSymbolLike(name))
+        {
+            return JsValue.Undefined;
+        }
+
+        EnsureEvaluated();
         if (!_exports.TryGetValue(name, out var cell))
         {
             return JsValue.Undefined;
@@ -233,7 +270,7 @@ public sealed class JsModuleNamespace : JsObject
 
     public override JsValue Get(JsSymbol symbol)
         => ReferenceEquals(symbol, SymbolCtor.ToStringTag)
-            ? JsValue.String("Module")
+            ? JsValue.String(ToStringTag)
             : JsValue.Undefined;
 
     // ==========================================================
@@ -247,7 +284,16 @@ public sealed class JsModuleNamespace : JsObject
     // ==========================================================
     //                §10.4.6.10 [[Delete]] (P)
     // ==========================================================
-    public override bool Delete(string name) => !IsExport(name);
+    public override bool Delete(string name)
+    {
+        if (IsSymbolLike(name))
+        {
+            return true;
+        }
+
+        EnsureEvaluated();
+        return !IsExport(name);
+    }
 
     public override bool Delete(JsSymbol symbol)
         => !ReferenceEquals(symbol, SymbolCtor.ToStringTag);
@@ -259,16 +305,27 @@ public sealed class JsModuleNamespace : JsObject
     {
         get
         {
+            // Evaluate before the caller starts to enumerate.
+            EnsureEvaluated();
+            var keys = new List<JsPropertyKey>(_sortedNames.Count + 1);
             foreach (var name in _sortedNames)
             {
-                yield return JsPropertyKey.String(name);
+                keys.Add(JsPropertyKey.String(name));
             }
 
-            yield return JsPropertyKey.Symbol(SymbolCtor.ToStringTag);
+            keys.Add(JsPropertyKey.Symbol(SymbolCtor.ToStringTag));
+            return keys;
         }
     }
 
-    public override IEnumerable<string> Keys => _sortedNames;
+    public override IEnumerable<string> Keys
+    {
+        get
+        {
+            EnsureEvaluated();
+            return _sortedNames;
+        }
+    }
 
     /// <summary>The exported names are enumerable data properties;
     /// <c>@@toStringTag</c> is not enumerable, so it is excluded.</summary>
@@ -276,6 +333,7 @@ public sealed class JsModuleNamespace : JsObject
     {
         // Enumeration reads each key's descriptor, which throws for a binding
         // in TDZ.
+        EnsureEvaluated();
         foreach (var name in _sortedNames)
         {
             _ = Get(name);

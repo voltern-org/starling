@@ -49,6 +49,10 @@ public sealed class ModuleRecord
     /// lazily built on first <c>import * as ns</c> / namespace request.</summary>
     public JsObject? Namespace { get; internal set; }
 
+    /// <summary>The deferred namespace (<c>import defer * as ns</c>,
+    /// <c>import.defer()</c>), which evaluates the module on first use.</summary>
+    internal JsObject? DeferredNamespace { get; set; }
+
     /// <summary>wp:M3-03c — the module's <c>import.meta</c> object (§16.2.1.9
     /// HostGetImportMetaProperties), lazily built by the loader on first
     /// <c>import.meta</c> access. Carries at least <c>url</c> (the resolved

@@ -300,4 +300,178 @@ public class ModuleConformanceTests
         load.Should().Throw<JsThrow>().Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
         load.Should().Throw<JsThrow>().Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
     }
+
+    private const string DeferSpec = "https://tc39.es/proposal-defer-import-eval/";
+
+    /// <summary>Modules that log their evaluation to <c>globalThis.log</c>.</summary>
+    private static Dictionary<string, string> DeferGraph(string main) => new()
+    {
+        ["setup"] = "globalThis.log = [];",
+        ["dep"] = "import 'setup'; log.push('dep'); export const x = 1; export function then() { return 'then'; }",
+        ["main"] = main,
+    };
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "10.4.6.13 IsSymbolLikeNamespaceKey")]
+    [SpecFact]
+    public void A_deferred_namespace_evaluates_on_the_first_string_key()
+    {
+        RunGraph(DeferGraph(@"
+                import 'setup';
+                import defer * as ns from 'dep';
+                ns[Symbol.iterator]; ns.then; Object.isExtensible(ns);
+                const before = log.join();
+                const tag = ns[Symbol.toStringTag];
+                const x = ns.x;
+                report([before, tag, x, log.join()].join('|'));"), "main")
+            .AsString.Should().Be("|Deferred Module|1|dep");
+    }
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.4.1 EvaluateModuleSync")]
+    [SpecFact]
+    public void A_deferred_module_error_is_thrown_at_each_access()
+    {
+        RunGraph(new Dictionary<string, string>
+        {
+            ["dep"] = "export const x = 1; throw new RangeError('boom');",
+            ["main"] = @"
+                import defer * as ns from 'dep';
+                const errors = [];
+                for (let i = 0; i < 2; i++) { try { ns.x; } catch (e) { errors.push(e); } }
+                report(errors.length + ' ' + errors[0].name + ' ' + (errors[0] === errors[1]));",
+        }, "main").AsString.Should().Be("2 RangeError true");
+    }
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.4.1.2 ReadyForSyncExecution")]
+    [SpecFact]
+    public void A_deferred_namespace_of_an_evaluating_module_throws_a_type_error()
+    {
+        RunGraph(new Dictionary<string, string>
+        {
+            ["dep"] = "import defer * as self from 'dep'; let name; try { self.x; } catch (e) { name = e.name; } export const x = name;",
+            ["main"] = "import { x } from 'dep'; report(x);",
+        }, "main").AsString.Should().Be("TypeError");
+    }
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "13.3.10.4.1 ContinueDynamicImport")]
+    [SpecFact]
+    public void Import_defer_fulfils_with_an_unevaluated_namespace_that_is_not_a_thenable()
+    {
+        RunGraph(DeferGraph(@"
+                import 'setup';
+                import.defer('dep').then(ns => {
+                    const before = log.join();
+                    report([before, typeof ns.then, ns.x, log.join()].join('|'));
+                });"), "main")
+            .AsString.Should().Be("|undefined|1|dep");
+    }
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.5.3.2 GatherAsynchronousTransitiveDependencies")]
+    [SpecFact]
+    public void A_deferred_import_evaluates_its_top_level_await_dependencies_first()
+    {
+        RunGraph(new Dictionary<string, string>
+        {
+            ["setup"] = "globalThis.log = [];",
+            ["tla"] = "import 'setup'; await 0; log.push('tla');",
+            ["dep"] = "import 'tla'; log.push('dep'); export const x = 1;",
+            ["main"] = @"
+                import 'setup';
+                import defer * as ns from 'dep';
+                const before = log.join();
+                ns.x;
+                report(before + '|' + log.join());",
+        }, "main").AsString.Should().Be("tla|tla,dep");
+    }
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.13 GetModuleNamespace")]
+    [SpecFact]
+    public void A_reexported_deferred_namespace_stays_deferred_and_shared()
+    {
+        RunGraph(DeferGraph(@"
+                import 'setup';
+                import defer * as direct from 'dep';
+                import { ns } from 'mid';
+                const dynamic = await import.defer('dep');
+                report([ns === direct, dynamic === direct, log.join()].join('|'));").Concat(new Dictionary<string, string>
+        {
+            ["mid"] = "import defer * as ns from 'dep'; export { ns };",
+        }).ToDictionary(), "main").AsString.Should().Be("true|true|");
+    }
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.13 GetModuleNamespace")]
+    [SpecFact]
+    public void A_deferred_namespace_does_not_list_a_then_export()
+    {
+        RunGraph(DeferGraph(@"
+                import defer * as ns from 'dep';
+                import * as eager from 'dep';
+                report(Object.getOwnPropertyNames(ns).join() + '|' + Object.getOwnPropertyNames(eager).join());"), "main")
+            .AsString.Should().Be("x|then,x");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-innermoduleevaluation", "16.2.1.6.1.3.1 InnerModuleEvaluation")]
+    [SpecFact]
+    public void A_deferred_read_rethrows_a_dependency_rejection_that_already_settled()
+    {
+        RunGraph(new Dictionary<string, string>
+        {
+            ["bad"] = "await 0; throw { tag: 42 };",
+            ["wrap"] = "import 'bad'; export let x = 1;",
+            ["main"] = @"
+                let first;
+                try { await import('bad'); } catch (e) { first = e; }
+                const ns = await import.defer('wrap');
+                const errors = [];
+                for (let i = 0; i < 2; i++) { try { ns.x; } catch (e) { errors.push(e); } }
+                report([errors.length, errors[0] === first, errors[1] === first].join());",
+        }, "main").AsString.Should().Be("2,true,true");
+    }
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.4.1.2 ReadyForSyncExecution")]
+    [SpecFact]
+    public void A_deferred_namespace_of_a_cycle_member_throws_while_the_cycle_evaluates()
+    {
+        RunGraph(new Dictionary<string, string>
+        {
+            ["b"] = "import 'main'; export const x = 1;",
+            ["main"] = "import 'b'; import defer * as ns from 'b'; let r; try { r = String(ns.x); } catch (e) { r = e.name; } report(r);",
+        }, "main").AsString.Should().Be("TypeError");
+    }
+
+    [Spec("proposal-defer-import-eval", DeferSpec, "13.3.10.4.1 ContinueDynamicImport")]
+    [SpecFact]
+    public void Import_defer_starts_every_top_level_await_branch_when_one_fails()
+    {
+        RunGraph(new Dictionary<string, string>
+        {
+            ["setup"] = "globalThis.log = [];",
+            ["s"] = "throw new RangeError('s');",
+            ["t1"] = "import 's'; await 0;",
+            ["t2"] = "import 'setup'; log.push('t2'); await 0;",
+            ["w"] = "import 't1'; import 't2'; export const x = 1;",
+            ["main"] = @"
+                import 'setup';
+                let r;
+                try { await import.defer('w'); r = 'fulfilled'; } catch (e) { r = e.name; }
+                report(r + '|' + log.join());",
+        }, "main").AsString.Should().Be("RangeError|t2");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-moduleevaluation", "16.2.1.6.1.3 Evaluate")]
+    [SpecFact]
+    public void A_cycle_member_rejects_when_its_cycle_failed_on_a_cached_error()
+    {
+        RunGraph(new Dictionary<string, string>
+        {
+            ["bad"] = "await 0; throw { tag: 42 };",
+            ["a"] = "import 'b'; import 'bad'; export const a = 1;",
+            ["b"] = "import 'a'; export const b = 1;",
+            ["main"] = @"
+                const errors = [];
+                for (const m of ['bad', 'a', 'b']) {
+                    try { await import(m); errors.push(null); } catch (e) { errors.push(e); }
+                }
+                report(errors.map(e => e !== null && e === errors[0]).join());",
+        }, "main").AsString.Should().Be("true,true,true");
+    }
 }
