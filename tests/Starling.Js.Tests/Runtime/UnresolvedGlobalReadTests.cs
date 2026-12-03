@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -65,6 +66,45 @@ public class UnresolvedGlobalReadTests
             "try { otherUndeclared; globalThis.threw = false; } catch (e) { globalThis.threw = (e.name === 'ReferenceError'); }");
         rt.GetGlobal("ok").AsBool.Should().BeTrue();
         rt.GetGlobal("threw").AsBool.Should().BeTrue();
+    }
+
+    // §13.15.2 step 1.a — the left side resolves before the right side runs. A
+    // strict write to a name that was unresolvable then throws, even when the
+    // right side has created the global property in the meantime.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation", "13.15.2 Runtime Semantics: Evaluation")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-putvalue", "6.2.5.6 PutValue")]
+    [SpecFact]
+    public void Strict_assignment_resolves_the_global_reference_before_the_right_side()
+    {
+        var rt = new JsRuntime();
+        RunOn(rt, """
+            function err(f) { try { f(); return 'ok'; } catch (e) { return e.constructor.name; } }
+            globalThis.r = [
+                err(function () { 'use strict'; u1 = (globalThis.u1 = 5); }) + ':' + globalThis.u1,
+                err(function () { u2 = (globalThis.u2 = 5); }) + ':' + globalThis.u2,
+                err(function () { 'use strict'; globalThis.u3 = 1; u3 = (delete globalThis.u3, 5); }) + ':' + globalThis.u3,
+                err(function () { 'use strict'; globalThis.u4 = 1; u4 = 5; }) + ':' + globalThis.u4,
+            ].join(',');
+            """);
+        rt.GetGlobal("r").AsString.Should().Be("ReferenceError:5,ok:5,ReferenceError:undefined,ok:5");
+
+        // The write goes to the environment found before the right side ran:
+        // a has trap that creates a nearer eval var does not move it.
+        RunOn(rt, """
+            var g, observed;
+            function* factory() { yield function () { 'use strict'; edge = 1; }; eval('var edge = 2'); yield; observed = edge; }
+            g = factory();
+            var f = g.next().value;
+            var previous = Object.getPrototypeOf(globalThis);
+            Object.setPrototypeOf(globalThis, new Proxy(previous, {
+                has(t, k) { if (k !== 'edge') { return Reflect.has(t, k); } g.next(); return true; }
+            }));
+            f();
+            g.next();
+            Object.setPrototypeOf(globalThis, previous);
+            globalThis.r = JSON.stringify([globalThis.edge, observed]);
+            """);
+        rt.GetGlobal("r").AsString.Should().Be("[1,2]");
     }
 
     private static JsValue RunOn(JsRuntime rt, string src)

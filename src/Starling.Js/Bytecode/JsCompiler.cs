@@ -5148,6 +5148,20 @@ public sealed partial class JsCompiler
                 EmitEvalVarOrUpvalueAssignment(id.Name, refUpIdx, a);
                 return;
             }
+            // §13.15.2 step 1.a / §6.2.5.6 PutValue — a strict write to a global
+            // name resolves its Reference before the right side runs. It throws
+            // if that Reference was unresolvable, and writes the Environment
+            // Record found then, even if the right side created a nearer binding.
+            if (a.Op == JsTokenKind.Eq && _b.IsStrict && !IsFnSelfName(id.Name)
+                && !TryResolveLocal(id.Name, out _) && !TryResolveUpvalue(id.Name, out _)
+                && _callerScopeNames?.Contains(id.Name) != true)
+            {
+                var nameIdx = _b.AddConstant(id.Name);
+                _b.EmitU16(Opcode.ResolveGlobalReference, nameIdx);
+                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
+                _b.EmitU16(Opcode.StoreGlobalReference, nameIdx);
+                return;
+            }
             if (a.Op != JsTokenKind.Eq)
             {
                 // Compound: load + apply binary + store.

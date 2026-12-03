@@ -122,6 +122,18 @@ public enum Opcode : byte
     /// so the key's evaluation aborts the whole class/object definition.</summary>
     LoadGlobalChecked, // [u16 nameIdx] → push global by name, throw ReferenceError if absent
     StoreGlobal,    // [u16 nameIdx] → pop value, store global
+    /// <summary>[u16 nameIdx] — §9.4.2 ResolveBinding of a name that resolves
+    /// past every local and upvalue, as StoreGlobal resolves it. Push a number
+    /// for the Environment Record found: unresolvable, the frame's eval var
+    /// store, or the global environment. A strict assignment emits it before
+    /// the right side (§13.15.2 step 1.a).</summary>
+    ResolveGlobalReference,
+    /// <summary>[u16 nameIdx] — §6.2.5.6 PutValue on the Reference that
+    /// <see cref="ResolveGlobalReference"/> resolved. Stack: [..., target,
+    /// value] → [..., value]. Throws ReferenceError for an unresolvable
+    /// Reference, and writes the Environment Record found earlier, with its
+    /// write-time checks, even when the right side created a nearer binding.</summary>
+    StoreGlobalReference,
     /// <summary>[u16 nameIdx] — gap:script-top-var-not-global. Idempotent
     /// CreateGlobalVarBinding (§16.1.7 / §9.1.1.4.16): if the global object
     /// already has an own property with this name, do nothing; otherwise

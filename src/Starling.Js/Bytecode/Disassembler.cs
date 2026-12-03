@@ -42,6 +42,8 @@ public static class Disassembler
                 case Opcode.LoadGlobal:
                 case Opcode.LoadGlobalChecked:
                 case Opcode.StoreGlobal:
+                case Opcode.ResolveGlobalReference:
+                case Opcode.StoreGlobalReference:
                 case Opcode.DeclareGlobalVar:
                 case Opcode.GlobalDeclInstantiation:
                 case Opcode.InitGlobalLex:

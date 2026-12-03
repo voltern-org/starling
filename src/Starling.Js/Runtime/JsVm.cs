@@ -1283,42 +1283,46 @@ public sealed partial class JsVm
                                 evCell2.Value = value;
                                 break;
                             }
-                            // §9.1.1.4 — a global lexical binding shadows the global
-                            // object for writes too: TDZ before initialization, and
-                            // a const (immutable) binding always rejects with
-                            // TypeError (global lexicals are created strict).
-                            var realmS = _runtime.Realm;
-                            if (realmS.GlobalLexicals.Count != 0 && realmS.GlobalLexicals.TryGetValue(name, out var lexS))
-                            {
-                                if (!lexS.Initialized)
-                                {
-                                    throw new JsThrow(realmS.NewReferenceError("Cannot access '" + name + "' before initialization"));
-                                }
-                                if (!lexS.Mutable)
-                                {
-                                    throw new JsThrow(realmS.NewTypeError("Assignment to constant variable."));
-                                }
-                                lexS.Value = value;
-                                break;
-                            }
-                            var globalObj = _runtime.Realm.GlobalObject;
-                            // §9.1.1.4.16 / §13.15.2 — in strict code, assigning to an
-                            // identifier that resolves to no existing binding is a
-                            // ReferenceError (no implicit global creation). Walk the
-                            // prototype chain since inherited accessors/props count.
-                            if (frame.FrameStrict && !globalObj.Has(name))
+                            StoreGlobalEnvironment(frame, name, value);
+                            break;
+                        }
+                    case Opcode.ResolveGlobalReference:
+                        {
+                            var name = (string)constants[ReadU16(code, ref ip)]!;
+                            var target = frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out _)
+                                ? GlobalReferenceEvalVar
+                                : _runtime.Realm.GlobalLexicals.ContainsKey(name) || _runtime.Realm.GlobalObject.Has(name)
+                                    ? GlobalReferenceGlobalEnv
+                                    : GlobalReferenceUnresolvable;
+                            Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(target));
+                            break;
+                        }
+                    case Opcode.StoreGlobalReference:
+                        {
+                            var name = (string)constants[ReadU16(code, ref ip)]!;
+                            var value = Pop(stack, ref sp);
+                            var target = (int)Pop(stack, ref sp).AsNumber;
+                            if (target == GlobalReferenceUnresolvable)
                             {
                                 throw new JsThrow(_runtime.Realm.NewReferenceError(name + " is not defined"));
                             }
-                            // §10.1.9 — a strict assignment that the [[Set]] rejects
-                            // (non-writable prop, accessor without setter) throws TypeError.
-                            var ok = AbstractOperations.Set(this, globalObj, name, value, JsValue.Object(globalObj));
-                            if (!ok && frame.FrameStrict)
+
+                            if (target == GlobalReferenceEvalVar)
                             {
-                                throw new JsThrow(_runtime.Realm.NewTypeError(
-                                    "Cannot assign to read-only property '" + name + "'"));
+                                // A deleted eval var is a binding that no longer exists.
+                                if (frame.FrameVarStore is not { } varStore || !varStore.TryGet(name, out var evCell))
+                                {
+                                    throw new JsThrow(_runtime.Realm.NewReferenceError(name + " is not defined"));
+                                }
+
+                                evCell.Value = value;
+                            }
+                            else
+                            {
+                                StoreGlobalEnvironment(frame, name, value);
                             }
 
+                            Push(frame, ref stack, ref sp, ref maxSp, value);
                             break;
                         }
 
@@ -6235,6 +6239,51 @@ public sealed partial class JsVm
     private JsValue ToNumericOperand(JsValue v)
         => AbstractOperations.ToNumeric(_runtime.Realm, v);
 
+
+    // The Environment Record that ResolveGlobalReference found, kept on the
+    // stack until StoreGlobalReference writes it.
+    private const int GlobalReferenceUnresolvable = 0;
+    private const int GlobalReferenceEvalVar = 1;
+    private const int GlobalReferenceGlobalEnv = 2;
+
+    /// <summary>§9.1.1.4.5 SetMutableBinding on the global Environment Record:
+    /// the declarative part first, then the global object.</summary>
+    private void StoreGlobalEnvironment(CallFrame frame, string name, JsValue value)
+    {
+        // §9.1.1.4 — a global lexical binding shadows the global object for
+        // writes too: TDZ before initialization, and a const (immutable)
+        // binding always rejects with TypeError (global lexicals are strict).
+        var realm = _runtime.Realm;
+        if (realm.GlobalLexicals.Count != 0 && realm.GlobalLexicals.TryGetValue(name, out var lex))
+        {
+            if (!lex.Initialized)
+            {
+                throw new JsThrow(realm.NewReferenceError("Cannot access '" + name + "' before initialization"));
+            }
+            if (!lex.Mutable)
+            {
+                throw new JsThrow(realm.NewTypeError("Assignment to constant variable."));
+            }
+            lex.Value = value;
+            return;
+        }
+
+        var globalObj = realm.GlobalObject;
+        // §9.1.1.2.5 — in strict code, a binding that no longer exists on the
+        // global object (or its prototype chain) is a ReferenceError; no
+        // implicit global is created.
+        if (frame.FrameStrict && !globalObj.Has(name))
+        {
+            throw new JsThrow(realm.NewReferenceError(name + " is not defined"));
+        }
+        // §10.1.9 — a strict assignment that the [[Set]] rejects
+        // (non-writable prop, accessor without setter) throws TypeError.
+        var ok = AbstractOperations.Set(this, globalObj, name, value, JsValue.Object(globalObj));
+        if (!ok && frame.FrameStrict)
+        {
+            throw new JsThrow(realm.NewTypeError("Cannot assign to read-only property '" + name + "'"));
+        }
+    }
 
     /// <summary>B1b-2a — build a class constructor at <c>BuildClass</c>-opcode
     /// dispatch time. Sets up the prototype chain, installs methods/static
