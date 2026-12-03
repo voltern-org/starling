@@ -45,6 +45,19 @@ public class CoercionOperationsTests
         Eval("try { escape(Symbol()); 'none' } catch (e) { e instanceof TypeError }").AsBool.Should().BeTrue();
     }
 
+    [Spec("ecma262", ToNumberUrl, "7.1.4 ToNumber")]
+    [SpecFact]
+    public void Built_ins_in_other_files_coerce_with_ToPrimitive_and_reject_Symbol()
+    {
+        Eval("""
+            const results = [];
+            try { [1].values().take(Symbol()); results.push('none'); } catch (e) { results.push(e instanceof TypeError && e.message); }
+            results.push(String(Array.from([5, 6, 7].values().take({ valueOf() { return 2; } }))));
+            results.push(Math.max.apply(null, { length: { valueOf() { return 2; } }, 0: 4, 1: 9 }));
+            results.join('|')
+            """).AsString.Should().Be("Cannot convert a Symbol value to a number|5,6|9");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-stringtonumber", "7.1.4.1.1 StringToNumber")]
     [SpecFact]
     [DataRow("'  12.5\\n'", 12.5)]
@@ -90,12 +103,46 @@ public class CoercionOperationsTests
         new JsVm(host).Run(chunk).AsString.Should().Be("true,true");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarytoprimitive", "7.1.1.1 OrdinaryToPrimitive")]
+    [SpecFact]
+    public void A_failed_ToPrimitive_from_another_realm_throws_that_realms_TypeError()
+    {
+        var host = new JsRuntime();
+        var other = new JsRuntime();
+        host.SetGlobal("otherAbs", other.GetGlobal("Math").AsObject.Get("abs"));
+        host.SetGlobal("otherParseInt", other.GetGlobal("parseInt"));
+        host.SetGlobal("OtherTypeError", other.GetGlobal("TypeError"));
+        var chunk = JsCompiler.CompileForEval(new JsParser("""
+            const noPrimitive = { valueOf() { return {}; }, toString() { return {}; } };
+            const results = [];
+            for (const f of [otherAbs, otherParseInt]) {
+                try { f(noPrimitive); results.push('none'); } catch (e) { results.push(e instanceof OtherTypeError); }
+            }
+            results.push(otherAbs({ valueOf() { return -3; } }));
+            results.join()
+            """).ParseProgram());
+        new JsVm(host).Run(chunk).AsString.Should().Be("true,true,3");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-number-constructor-number-value", "21.1.1.1 Number ( value )")]
     [SpecFact]
     public void Number_of_a_BigInt_rounds_to_the_nearest_double()
     {
         Eval("Number(8692288669465520373761n)").AsNumber.Should().Be(8.692288669465521e21);
         Eval("Number(BigInt('8692288669465520373761')) === 8692288669465520373761").AsBool.Should().BeTrue();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getmethod", "7.3.10 GetMethod")]
+    [SpecFact]
+    public void GetMethod_reads_a_primitive_method_through_its_wrapper_prototype()
+    {
+        Eval("""
+            Object.defineProperty(Number.prototype, Symbol.iterator, {
+                configurable: true,
+                get() { 'use strict'; return typeof this === 'number' ? function* () { yield 7; yield 8; } : undefined; },
+            });
+            String(Array.from(Uint8Array.from(5)))
+            """).AsString.Should().Be("7,8");
     }
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-tointegerorinfinity", "7.1.5 ToIntegerOrInfinity")]

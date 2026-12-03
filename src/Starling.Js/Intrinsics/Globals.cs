@@ -142,66 +142,113 @@ public static class Globals
         return sb.ToString();
     }
 
-    /// <summary>§19.2.6.4 Encode — percent-encode UTF-8 bytes, preserving encodeURI's reserved set.</summary>
+    /// <summary>§19.2.6.5 Encode. A lone surrogate throws URIError.</summary>
     private static string Encode(JsValue value, string extraUnescaped, JsRealm realm)
     {
         var s = AbstractOperations.ToStringJs(realm, value);
-        var sb = new StringBuilder();
-        var utf8 = new UTF8Encoding(false, true);
-        foreach (var rune in s.EnumerateRunes())
+        var sb = new StringBuilder(s.Length);
+        Span<byte> bytes = stackalloc byte[4];
+        for (var i = 0; i < s.Length; i++)
         {
-            var text = rune.ToString();
-            if (text.Length == 1 && (UriUnescaped.IndexOf(text[0], StringComparison.Ordinal) >= 0 || extraUnescaped.IndexOf(text[0], StringComparison.Ordinal) >= 0))
+            var c = s[i];
+            if (c < 0x80 && (UriUnescaped.Contains(c, StringComparison.Ordinal) || extraUnescaped.Contains(c, StringComparison.Ordinal)))
             {
-                sb.Append(text[0]);
+                sb.Append(c);
                 continue;
             }
-            byte[] bytes;
-            try { bytes = utf8.GetBytes(text); }
-            catch (EncoderFallbackException) { throw new JsThrow(realm.NewUriError("URI malformed")); }
-            foreach (var b in bytes)
+
+            int codePoint = c;
+            if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+            {
+                codePoint = char.ConvertToUtf32(c, s[++i]);
+            }
+            else if (char.IsSurrogate(c))
+            {
+                throw new JsThrow(realm.NewUriError("URI malformed"));
+            }
+
+            var count = new Rune(codePoint).EncodeToUtf8(bytes);
+            for (var k = 0; k < count; k++)
             {
                 sb.Append('%');
-                sb.Append(b.ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
+                sb.Append(bytes[k].ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
             }
         }
+
         return sb.ToString();
     }
 
-    /// <summary>§19.2.6.5 Decode — validate percent triplets and UTF-8, preserving reserved escapes for decodeURI.</summary>
+    /// <summary>§19.2.6.6 Decode. decodeURI keeps the escape of a character
+    /// in the reserved set or <c>#</c> as written.</summary>
     private static string Decode(JsValue value, bool preserveReserved, JsRealm realm)
     {
         var s = AbstractOperations.ToStringJs(realm, value);
-        var sb = new StringBuilder();
-        var utf8 = new UTF8Encoding(false, true);
+        var sb = new StringBuilder(s.Length);
+        Span<byte> octets = stackalloc byte[4];
         for (var i = 0; i < s.Length;)
         {
-            if (s[i] != '%') { sb.Append(s[i++]); continue; }
-            var start = i;
-            var bytes = new List<byte>();
-            while (i < s.Length && s[i] == '%')
+            if (s[i] != '%')
             {
-                if (i + 2 >= s.Length || !IsHex(s[i + 1]) || !IsHex(s[i + 2]))
+                sb.Append(s[i++]);
+                continue;
+            }
+
+            var start = i;
+            var first = ReadOctet(s, i, realm);
+            i += 3;
+            if (first < 0x80)
+            {
+                if (preserveReserved && UriReserved.Contains((char)first, StringComparison.Ordinal))
+                {
+                    sb.Append(s, start, 3);
+                }
+                else
+                {
+                    sb.Append((char)first);
+                }
+
+                continue;
+            }
+
+            var n = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : first >= 0xC0 ? 2 : 1;
+            if (n == 1 || first >= 0xF8)
+            {
+                throw new JsThrow(realm.NewUriError("URI malformed"));
+            }
+
+            octets[0] = (byte)first;
+            for (var k = 1; k < n; k++)
+            {
+                var b = ReadOctet(s, i, realm);
+                if ((b & 0xC0) != 0x80)
                 {
                     throw new JsThrow(realm.NewUriError("URI malformed"));
                 }
 
-                bytes.Add((byte)((HexValue(s[i + 1]) << 4) | HexValue(s[i + 2])));
+                octets[k] = (byte)b;
                 i += 3;
             }
-            string decoded;
-            try { decoded = utf8.GetString(bytes.ToArray()); }
-            catch (DecoderFallbackException) { throw new JsThrow(realm.NewUriError("URI malformed")); }
-            if (preserveReserved && decoded.Length == 1 && UriReserved.IndexOf(decoded[0], StringComparison.Ordinal) >= 0)
+
+            // Rejects overlong forms, surrogate code points and values above U+10FFFF.
+            if (Rune.DecodeFromUtf8(octets[..n], out var rune, out var consumed) != System.Buffers.OperationStatus.Done || consumed != n)
             {
-                sb.Append(s, start, i - start);
+                throw new JsThrow(realm.NewUriError("URI malformed"));
             }
-            else
-            {
-                sb.Append(decoded);
-            }
+
+            sb.Append(rune.ToString());
         }
+
         return sb.ToString();
+    }
+
+    private static int ReadOctet(string s, int i, JsRealm realm)
+    {
+        if (i + 2 >= s.Length || s[i] != '%' || !IsHex(s[i + 1]) || !IsHex(s[i + 2]))
+        {
+            throw new JsThrow(realm.NewUriError("URI malformed"));
+        }
+
+        return (HexValue(s[i + 1]) << 4) | HexValue(s[i + 2]);
     }
 
     private static bool IsLegacyEscapeUnescaped(char c)

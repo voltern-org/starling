@@ -76,6 +76,23 @@ public static class AbstractOperations
             : JsValue.String("Cannot convert object to primitive value"));
     }
 
+    /// <summary>ToPrimitive in <paramref name="realm"/>. A realm with no running
+    /// VM, such as one whose built-in another realm calls, gets its primary VM,
+    /// so a failed conversion throws this realm's TypeError and not a string.</summary>
+    private static JsValue ToPrimitiveInRealm(JsRealm realm, JsValue value, string hint)
+    {
+        if (!value.IsObject || realm.ActiveVm is not null || realm.OwnerRuntime is null)
+        {
+            return ToPrimitive(realm.ActiveVm, value, hint);
+        }
+
+        return ToPrimitiveWithOwnerVm(realm.OwnerRuntime, value, hint);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue ToPrimitiveWithOwnerVm(JsRuntime owner, JsValue value, string hint)
+        => owner.WithActiveVm(vm => ToPrimitive(vm, value, hint));
+
     /// <summary>§7.1.17 ToString — spec-faithful string coercion. For objects
     /// it runs §7.1.1 ToPrimitive with the "string" hint (which invokes the
     /// object's <c>Symbol.toPrimitive</c> / <c>toString</c> / <c>valueOf</c>,
@@ -146,7 +163,7 @@ public static class AbstractOperations
         // Thread the realm's active VM so an object operand's user-defined JS
         // valueOf/toString can be dispatched (else OrdinaryToPrimitive's Call
         // throws "VM required"). Covers compound-assignment / ++ / -- / unary.
-        var prim = ToPrimitive(realm.ActiveVm, value, "number");
+        var prim = ToPrimitiveInRealm(realm, value, "number");
         if (prim.IsBigInt)
         {
             return prim;
@@ -170,7 +187,7 @@ public static class AbstractOperations
 
         if (value.IsObject)
         {
-            value = ToPrimitive(realm.ActiveVm, value, "number");
+            value = ToPrimitiveInRealm(realm, value, "number");
         }
 
         return value.Kind switch
@@ -259,7 +276,7 @@ public static class AbstractOperations
 
         if (value.IsObject)
         {
-            value = ToPrimitive(realm.ActiveVm, value, "string");
+            value = ToPrimitiveInRealm(realm, value, "string");
         }
 
         if (value.IsSymbol)
@@ -1073,19 +1090,22 @@ public static class AbstractOperations
     /// slot exists but isn't callable.</summary>
     public static JsValue GetMethod(JsVm? vm, JsValue value, JsPropertyKey key)
     {
-        if (!value.IsObject)
+        JsValue v;
+        if (value.IsObject)
         {
-            // Primitives need to box to reach prototype methods (e.g. String[Symbol.iterator]).
-            if (value.IsNullish)
-            {
-                return JsValue.Undefined;
-            }
-            // Caller is expected to ToObject before calling for primitives;
-            // we don't have a realm reference, so just return undefined for
-            // non-object primitives here.
+            v = Get(vm, value.AsObject, key);
+        }
+        else if (value.IsNullish || vm is null)
+        {
+            // Without a VM there is no realm to box against.
             return JsValue.Undefined;
         }
-        var v = Get(vm, value.AsObject, key);
+        else
+        {
+            // §7.3.3 GetV: look up through the wrapper prototype; accessors see the primitive.
+            v = GetWithReceiver(vm, ToObject(vm.Realm, value), key, value);
+        }
+
         if (v.IsUndefined || v.IsNull)
         {
             return JsValue.Undefined;

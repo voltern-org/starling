@@ -707,11 +707,11 @@ public static class StringCtor
         RequireCoercibleThis(realm, thisV);
         var searchValue = args.Length > 0 ? args[0] : JsValue.Undefined;
         var replacement = args.Length > 1 ? args[1] : JsValue.Undefined;
-        // §22.1.3.19/§22.1.3.20 step 2: when searchValue is not nullish, look
+        // §22.1.3.19/§22.1.3.20 step 2: when searchValue is an Object, look
         // up a callable [Symbol.replace] and delegate with the RAW receiver.
         // This is NOT RegExp-specific — any object exposing a callable
         // [Symbol.replace] participates (core-js feature-detects this).
-        if (!searchValue.IsNullish)
+        if (searchValue.IsObject)
         {
             // §22.1.3.20 step 2a: replaceAll requires a global regexp, checked
             // via the observable `flags` property, before @@replace lookup.
@@ -846,7 +846,7 @@ public static class StringCtor
         // native and recurses.)
         RequireCoercibleThis(realm, thisV);
         var regexp = args.Length > 0 ? args[0] : JsValue.Undefined;
-        if (!regexp.IsNullish)
+        if (regexp.IsObject)
         {
             // §22.1.3.14 step 2a: matchAll on a RegExp demands the global flag,
             // observed via the `flags` property, before the @@matchAll lookup.
@@ -882,7 +882,7 @@ public static class StringCtor
     {
         RequireCoercibleThis(realm, thisV);
         var regexp = args.Length > 0 ? args[0] : JsValue.Undefined;
-        if (!regexp.IsNullish)
+        if (regexp.IsObject)
         {
             var searcher = AbstractOperations.GetMethod(realm.ActiveVm, regexp, SymbolCtor.Search);
             if (!searcher.IsUndefined)
@@ -902,7 +902,7 @@ public static class StringCtor
         RequireCoercibleThis(realm, thisV);
         var separator = args.Length > 0 ? args[0] : JsValue.Undefined;
         var limitArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-        if (!separator.IsNullish)
+        if (separator.IsObject)
         {
             var splitter = AbstractOperations.GetMethod(realm.ActiveVm, separator, SymbolCtor.Split);
             if (!splitter.IsUndefined)

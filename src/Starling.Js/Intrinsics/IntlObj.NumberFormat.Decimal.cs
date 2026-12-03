@@ -467,6 +467,6 @@ public static partial class IntlObj
             throw new JsThrow(realm.NewTypeError("Cannot convert a Symbol value to a number"));
         }
 
-        return DecimalNum.FromDouble(NumberCtor.ToNumber(prim));
+        return DecimalNum.FromDouble(AbstractOperations.ToNumber(realm, prim));
     }
 }

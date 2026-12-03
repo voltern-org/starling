@@ -113,24 +113,6 @@ public static class NumberCtor
             : AbstractOperations.ToNumber(realm, value);
     }
 
-    internal static double ToNumber(JsValue value)
-    {
-        if (!value.IsObject)
-        {
-            return Convert(value);
-        }
-
-        var prim = AbstractOperations.ToPrimitive(value, "number");
-        return Convert(prim);
-
-        // §21.1.1.1 — Number(value) goes through ToNumeric: a BigInt argument
-        // converts to its Number value rather than throwing (unlike implicit
-        // arithmetic coercion, which is a TypeError).
-        static double Convert(JsValue v) => v.IsString
-            ? AbstractOperations.StringToNumber(v.AsString)
-            : v.IsBigInt ? AbstractOperations.BigIntegerToDouble(v.AsBigInt) : JsValue.ToNumber(v);
-    }
-
     private static bool IsInteger(JsValue value)
     {
         if (!value.IsNumber)

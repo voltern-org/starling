@@ -549,7 +549,7 @@ public static class IteratorIntrinsics
         double num;
         try
         {
-            num = NumberCtor.ToNumber(limitV);
+            num = AbstractOperations.ToNumber(realm, limitV);
         }
         catch (JsThrow ex)
         {

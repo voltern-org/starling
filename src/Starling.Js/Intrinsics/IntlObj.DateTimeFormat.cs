@@ -578,7 +578,7 @@ public static partial class IntlObj
             throw new JsThrow(realm.NewTypeError("Cannot convert a Symbol value to a number"));
         }
 
-        return NumberCtor.ToNumber(prim);
+        return AbstractOperations.ToNumber(realm, prim);
     }
 
     private static double DtfTimeClip(JsRealm realm, double ms)

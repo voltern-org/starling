@@ -171,7 +171,7 @@ public static class FunctionCtor
         var vm = realm.ActiveVm;
         var obj = argsArrayV.AsObject;
         var lenV = AbstractOperations.Get(vm, obj, "length");
-        var n = lenV.IsNumber ? lenV.AsNumber : NumberCtor.ToNumber(lenV);
+        var n = lenV.IsNumber ? lenV.AsNumber : AbstractOperations.ToNumber(realm, lenV);
         if (double.IsNaN(n) || n <= 0)
         {
             return Array.Empty<JsValue>();

@@ -1,3 +1,4 @@
+using System.Numerics;
 using SysMath = System.Math;
 using Starling.Js.Runtime;
 
@@ -149,6 +150,8 @@ public static class MathObj
         // Math.hypot: spec length === 2 (declared as (value1, value2, ...values)).
         IntrinsicHelpers.DefineMethod(realm, math, "hypot", 2, (_, args) => JsValue.Number(Hypot(ToNumbers(realm, args))));
 
+        IntrinsicHelpers.DefineMethod(realm, math, "sumPrecise", 1, (_, args) => JsValue.Number(SumPrecise(realm, Arg(args, 0))));
+
         // §21.3.1 Math[@@toStringTag] = "Math".
         math.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Math"), writable: false, enumerable: false, configurable: true));
@@ -186,6 +189,113 @@ public static class MathObj
         }
 
         return numbers;
+    }
+
+    /// <summary>§21.3.2.34 Math.sumPrecise. Elements are not coerced: a
+    /// non-Number closes the iterator and throws TypeError.</summary>
+    private static double SumPrecise(JsRealm realm, JsValue items)
+    {
+        if (items.IsNullish)
+        {
+            throw new JsThrow(realm.NewTypeError("Math.sumPrecise requires an iterable"));
+        }
+
+        var vm = realm.ActiveVm;
+        var record = AbstractOperations.GetIterator(realm, vm, items);
+        var sawPlusInfinity = false;
+        var sawMinusInfinity = false;
+        var sawNaN = false;
+        var allMinusZero = true;
+        var sum = BigInteger.Zero; // exact, in units of 2^-1074
+        var count = 0L;
+        while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } result)
+        {
+            var next = AbstractOperations.IteratorValue(vm, result);
+            count++;
+            if (count >= 9007199254740992L)
+            {
+                AbstractOperations.IteratorClose(vm, record, isThrowing: true);
+                throw new JsThrow(realm.NewRangeError("Math.sumPrecise: too many values"));
+            }
+
+            if (!next.IsNumber)
+            {
+                AbstractOperations.IteratorClose(vm, record, isThrowing: true);
+                throw new JsThrow(realm.NewTypeError("Math.sumPrecise: value is not a Number"));
+            }
+
+            var n = next.AsNumber;
+            if (double.IsNaN(n))
+            {
+                sawNaN = true;
+            }
+            else if (double.IsPositiveInfinity(n))
+            {
+                sawPlusInfinity = true;
+            }
+            else if (double.IsNegativeInfinity(n))
+            {
+                sawMinusInfinity = true;
+            }
+            else if (!(n == 0 && double.IsNegative(n)))
+            {
+                allMinusZero = false;
+                sum += ScaledMantissa(n);
+            }
+        }
+
+        if (sawNaN || (sawPlusInfinity && sawMinusInfinity))
+        {
+            return double.NaN;
+        }
+
+        if (sawPlusInfinity || sawMinusInfinity)
+        {
+            return sawPlusInfinity ? double.PositiveInfinity : double.NegativeInfinity;
+        }
+
+        return allMinusZero ? -0.0 : RoundScaled(sum);
+    }
+
+    /// <summary>A finite double as an exact integer count of 2^-1074.</summary>
+    private static BigInteger ScaledMantissa(double n)
+    {
+        var bits = BitConverter.DoubleToInt64Bits(n);
+        var exponent = (int)((bits >> 52) & 0x7FF);
+        var fraction = bits & 0xFFFFFFFFFFFFFL;
+        BigInteger mantissa = exponent == 0 ? fraction : fraction | (1L << 52);
+        var shifted = mantissa << (exponent == 0 ? 0 : exponent - 1);
+        return bits < 0 ? -shifted : shifted;
+    }
+
+    /// <summary>sum × 2^-1074 rounded to the nearest double, ties to even;
+    /// +0 for an exact zero.</summary>
+    private static double RoundScaled(BigInteger sum)
+    {
+        var negative = sum.Sign < 0;
+        var magnitude = BigInteger.Abs(sum);
+        var bits = (int)magnitude.GetBitLength();
+        double result;
+        if (bits <= 53)
+        {
+            result = SysMath.ScaleB((double)magnitude, -1074);
+        }
+        else
+        {
+            var shift = bits - 53;
+            var mantissa = magnitude >> shift;
+            var remainder = magnitude - (mantissa << shift);
+            var half = BigInteger.One << (shift - 1);
+            if (remainder > half || (remainder == half && !mantissa.IsEven))
+            {
+                mantissa += 1;
+            }
+
+            // Exact for finite results; ScaleB overflows to Infinity at 2^1024.
+            result = SysMath.ScaleB((double)mantissa, shift - 1074);
+        }
+
+        return negative ? -result : result;
     }
 
     /// <summary>§6.1.6.1.3 Number::exponentiate. IEEE pow differs for a NaN

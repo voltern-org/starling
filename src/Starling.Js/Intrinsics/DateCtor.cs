@@ -301,7 +301,7 @@ public static class DateCtor
             throw new JsThrow(realm.NewTypeError("Cannot convert a BigInt value to a number"));
         }
 
-        return NumberCtor.ToNumber(prim);
+        return AbstractOperations.ToNumber(realm, prim);
     }
 
     /// <summary>§7.1.1.1 OrdinaryToPrimitive — the toString/valueOf probe

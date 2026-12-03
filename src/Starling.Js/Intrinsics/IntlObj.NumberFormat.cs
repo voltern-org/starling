@@ -410,7 +410,7 @@ public static partial class IntlObj
             throw new JsThrow(realm.NewTypeError($"Cannot convert a Symbol value to a number for option \"{name}\""));
         }
 
-        var number = NumberCtor.ToNumber(AbstractOperations.ToPrimitive(realm.ActiveVm, value, "number"));
+        var number = AbstractOperations.ToNumber(realm, AbstractOperations.ToPrimitive(realm.ActiveVm, value, "number"));
         if (double.IsNaN(number) || number < min || number > max)
         {
             throw new JsThrow(realm.NewRangeError($"Value out of range for option \"{name}\""));
