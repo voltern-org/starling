@@ -117,7 +117,7 @@ public class TemporalCalendarTests
     [DataRow("islamicc", "islamic-civil")]
     [DataRow("ethiopic-amete-alem", "ethioaa")]
     [DataRow("Gregory", "gregory")]
-    [DataRow("hebrew", null)]
+    [DataRow("hebrew", "hebrew")]
     [DataRow("islamic", null)]
     [DataRow("islamic-rgsa", null)]
     [DataRow("", null)]

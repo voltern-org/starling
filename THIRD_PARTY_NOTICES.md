@@ -41,6 +41,16 @@ Source: <https://fonts.google.com/specimen/Open+Sans>
 
 License: Apache-2.0.
 
+## ICU Umm al-Qura Month Lengths
+
+Path: `src/Starling.Js/Intrinsics/Temporal/CalendarSystems.Lunisolar.cs` (the `s_monthLengths` table)
+
+Source: <https://github.com/unicode-org/icu/blob/main/icu4c/source/i18n/islamcal.cpp> (`UMALQURA_MONTHLENGTH`)
+
+License: Unicode License v3. See <https://github.com/unicode-org/icu/blob/main/LICENSE>.
+
+The table gives the 29- or 30-day length of each month of AH 1300 to 1600.
+
 ## W3C Webref Data
 
 Path: `testdata/webref/`
