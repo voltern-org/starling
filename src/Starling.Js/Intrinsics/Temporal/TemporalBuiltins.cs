@@ -38,11 +38,6 @@ internal static class TemporalBuiltins
         return ctor;
     }
 
-    /// <summary>Defines a writable, non-enumerable, configurable method.</summary>
-    public static JsNativeFunction DefineMethod(JsRealm realm, JsObject target, string name, int length,
-        Func<JsValue, JsValue[], JsValue> body)
-        => IntrinsicHelpers.DefineMethod(realm, target, name, length, body);
-
     /// <summary>Defines a configurable, non-enumerable accessor with a getter
     /// named <c>get <paramref name="name"/></c> and no setter.</summary>
     public static void DefineGetter(JsRealm realm, JsObject target, string name, Func<JsValue, JsValue> getter)
