@@ -13,33 +13,30 @@ internal static partial class TemporalZonedDateTime
     private static void InstallArithmetic(JsRealm realm, JsObject prototype)
     {
         TemporalBuiltins.DefineGetter(realm, prototype, "hoursInDay",
-            t => JsValue.Number(HoursInDay(realm, Receiver(realm, t, "hoursInDay"))));
+            t => JsValue.Number(HoursInDay(realm, This(realm, t, "hoursInDay"))));
         IntrinsicHelpers.DefineMethod(realm, prototype, "add", 1, (t, args) =>
-            JsValue.Object(AddDuration(realm, Receiver(realm, t, "add"), TemporalBuiltins.Arg(args, 0),
+            JsValue.Object(AddDuration(realm, This(realm, t, "add"), TemporalBuiltins.Arg(args, 0),
                 TemporalBuiltins.Arg(args, 1), subtract: false)));
         IntrinsicHelpers.DefineMethod(realm, prototype, "subtract", 1, (t, args) =>
-            JsValue.Object(AddDuration(realm, Receiver(realm, t, "subtract"), TemporalBuiltins.Arg(args, 0),
+            JsValue.Object(AddDuration(realm, This(realm, t, "subtract"), TemporalBuiltins.Arg(args, 0),
                 TemporalBuiltins.Arg(args, 1), subtract: true)));
         IntrinsicHelpers.DefineMethod(realm, prototype, "until", 1, (t, args) =>
-            JsValue.Object(Difference(realm, since: false, Receiver(realm, t, "until"), TemporalBuiltins.Arg(args, 0),
+            JsValue.Object(Difference(realm, since: false, This(realm, t, "until"), TemporalBuiltins.Arg(args, 0),
                 TemporalBuiltins.Arg(args, 1))));
         IntrinsicHelpers.DefineMethod(realm, prototype, "since", 1, (t, args) =>
-            JsValue.Object(Difference(realm, since: true, Receiver(realm, t, "since"), TemporalBuiltins.Arg(args, 0),
+            JsValue.Object(Difference(realm, since: true, This(realm, t, "since"), TemporalBuiltins.Arg(args, 0),
                 TemporalBuiltins.Arg(args, 1))));
         IntrinsicHelpers.DefineMethod(realm, prototype, "round", 1, (t, args) =>
-            JsValue.Object(Round(realm, Receiver(realm, t, "round"), TemporalBuiltins.Arg(args, 0))));
+            JsValue.Object(Round(realm, This(realm, t, "round"), TemporalBuiltins.Arg(args, 0))));
         IntrinsicHelpers.DefineMethod(realm, prototype, "startOfDay", 0, (t, _) =>
         {
-            var zdt = Receiver(realm, t, "startOfDay");
+            var zdt = This(realm, t, "startOfDay");
             var date = TemporalTimeZone.GetIsoDateTimeFor(zdt.TimeZone, zdt.EpochNs).Date;
             return JsValue.Object(WithEpochNs(realm, zdt, TemporalTimeZone.GetStartOfDay(realm, zdt.TimeZone, date)));
         });
         IntrinsicHelpers.DefineMethod(realm, prototype, "getTimeZoneTransition", 1, (t, args) =>
-            GetTimeZoneTransition(realm, Receiver(realm, t, "getTimeZoneTransition"), TemporalBuiltins.Arg(args, 0)));
+            GetTimeZoneTransition(realm, This(realm, t, "getTimeZoneTransition"), TemporalBuiltins.Arg(args, 0)));
     }
-
-    private static ZonedDateTimeObject Receiver(JsRealm realm, JsValue thisV, string method)
-        => TemporalBuiltins.Require<ZonedDateTimeObject>(realm, thisV, "Temporal.ZonedDateTime.prototype." + method);
 
     /// <summary>A ZonedDateTime with the time zone and calendar of <paramref name="zdt"/>.</summary>
     private static ZonedDateTimeObject WithEpochNs(JsRealm realm, ZonedDateTimeObject zdt, BigInteger epochNs)

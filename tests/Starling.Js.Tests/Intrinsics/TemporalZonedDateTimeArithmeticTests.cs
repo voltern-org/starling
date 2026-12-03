@@ -89,6 +89,9 @@ public class TemporalZonedDateTimeArithmeticTests
     [DataRow("z('2024-01-31T02:30[America/New_York]').add({ months: 1 }, { overflow: 'reject' })", "RangeError")]
     [DataRow("z('2024-03-11T02:30[America/New_York]').subtract({ days: 1, minutes: 1 })", "2024-03-10T03:29:00-04:00[America/New_York]")]
     [DataRow("z('+275760-09-13T00:00[UTC]').add({ nanoseconds: 1 })", "RangeError")]
+    [DataRow("z('2011-12-29T12:00[Pacific/Apia]').add({ days: 1 })", "2011-12-31T12:00:00+14:00[Pacific/Apia]")]
+    [DataRow("z('2011-12-29T12:00[Pacific/Apia]').add({ days: 1 }).hoursInDay", "24")]
+    [DataRow("z('-271821-04-20T00:00[UTC]').subtract({ nanoseconds: 1 })", "RangeError")]
     public void Add_moves_the_wall_date_then_the_exact_time(string expr, string expected)
     {
         Run($"errName(() => {expr})").Should().Be(expected);
@@ -105,6 +108,11 @@ public class TemporalZonedDateTimeArithmeticTests
     [DataRow("z('2024-01-31T00:00[America/New_York]').until(z('2024-03-01T00:00[America/New_York]'), { largestUnit: 'month' })", "P1M1D")]
     [DataRow("z('2024-03-09T12:00[America/New_York]').until(z('2024-03-11T11:00[Europe/Paris]'), { largestUnit: 'day' })", "RangeError")]
     [DataRow("z('2024-03-09T12:00[America/New_York]').until(z('2024-03-11T11:00[Europe/Paris]'))", "PT41H")]
+    [DataRow("z('2011-12-29T12:00[Pacific/Apia]').until(z('2011-12-31T12:00[Pacific/Apia]'), { largestUnit: 'day' })", "P2D")]
+    [DataRow("z('2011-12-29T12:00[Pacific/Apia]').until(z('2011-12-31T12:00[Pacific/Apia]'))", "PT24H")]
+    [DataRow("z('2024-03-09T12:00[America/New_York]').since(z('2024-03-11T11:00[America/New_York]'), { largestUnit: 'day', smallestUnit: 'day', roundingMode: 'floor' })", "-P2D")]
+    [DataRow("z('2024-03-09T12:00[America/New_York]').since(z('2024-03-11T11:00[America/New_York]'), { largestUnit: 'day', smallestUnit: 'day', roundingMode: 'ceil' })", "-P1D")]
+    [DataRow("z('-271821-04-20T00:00[UTC]').until(z('+275760-09-13T00:00[UTC]'))", "PT4800000000H")]
     public void Until_counts_calendar_days_by_wall_time_and_hours_by_exact_time(string expr, string expected)
     {
         Run($"errName(() => {expr})").Should().Be(expected);
