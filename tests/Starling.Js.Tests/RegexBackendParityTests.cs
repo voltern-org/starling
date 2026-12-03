@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Js.Runtime.Regex;
 using Starling.RegExp;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -40,9 +41,7 @@ public class RegexBackendParityTests
             new object[] { @"(?<=\$)\d+", "price $42 now", RegexFlags.None },               // lookbehind
             new object[] { @"a*", "aaab", RegexFlags.None },                                // zero-width / greedy
             new object[] { @"x?", "y", RegexFlags.None },                                   // zero-width at start
-            new object[] { @"\bword\b", "a word here", RegexFlags.None },                   // word boundary
             new object[] { @"^line$", "line\nline", RegexFlags.Multiline },                 // multiline
-            new object[] { @"HELLO", "say hello", RegexFlags.IgnoreCase },                  // ignoreCase ASCII
             new object[] { @"(?<n>\d+)", "a1b22c", RegexFlags.HasIndices },                 // indices(d) + named
             new object[] { @"(ab)+", "ababab", RegexFlags.None },                           // quantified group
             new object[] { @"colou?r", "color colour", RegexFlags.Global },                 // global iteration
@@ -92,6 +91,42 @@ public class RegexBackendParityTests
             // JS [] is an empty class; .NET takes the ']' as a member.
             new object[] { @"[]a]", "a]", RegexFlags.None },
         };
+
+    // .NET's ECMAScript mode differs from JS here: its \w and \b include
+    // U+0130 and U+0131, and its case equivalence takes U+212A for k.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-canonicalize-ch", "22.2.2.7.3 Canonicalize")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-wordcharacters", "22.2.2.9.4 WordCharacters")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regular-expressions-patterns", "B.1.2 Regular Expressions Patterns")]
+    [SpecFact]
+    [DataRow(@"\w", "\u0130a", RegexFlags.None, 1, 2)]
+    [DataRow(@"[\w]", "\u0130a", RegexFlags.None, 1, 2)]
+    [DataRow(@"[^\w]\b", "\u0130", RegexFlags.None, -1, -1)]
+    [DataRow(@"a\B", "a\u0130", RegexFlags.None, -1, -1)]
+    [DataRow(@"[\b]", "a\b", RegexFlags.None, 1, 2)]
+    [DataRow(@"[\b]x", "a\bx", RegexFlags.None, 1, 3)]
+    [DataRow(@"\\b", @"a\b", RegexFlags.None, 1, 3)]
+    [DataRow(@"\bword\b", "a word here", RegexFlags.None, 2, 6)]
+    [DataRow(@"[\x0\w]", "!a", RegexFlags.None, 1, 2)]
+    [DataRow(@"[^\x0\w]", "!a", RegexFlags.None, 0, 1)]
+    [DataRow(@"k", "\u212Ak", RegexFlags.IgnoreCase, 1, 2)]
+    [DataRow(@"HELLO", "say hello", RegexFlags.IgnoreCase, 4, 9)]
+    public void Both_backends_give_the_js_match_where_dotnet_differs(string pattern, string input,
+        RegexFlags flags, int start, int end)
+    {
+        foreach (var matcher in new[] { Starling(pattern, flags), DotNet(pattern, flags) })
+        {
+            var m = matcher.Exec(input, 0);
+            if (start < 0)
+            {
+                m.Should().BeNull($"/{pattern}/ on {matcher.GetType().Name}");
+                continue;
+            }
+
+            m.Should().NotBeNull($"/{pattern}/ on {matcher.GetType().Name}");
+            m!.Start.Should().Be(start, $"/{pattern}/ on {matcher.GetType().Name}");
+            m.End.Should().Be(end, $"/{pattern}/ on {matcher.GetType().Name}");
+        }
+    }
 
     [TestMethod]
     [DynamicData(nameof(Translatable))]

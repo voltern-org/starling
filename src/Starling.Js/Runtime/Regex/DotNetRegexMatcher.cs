@@ -100,11 +100,6 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         source = rewritten;
 
         var options = RegexOptions.ECMAScript | RegexOptions.CultureInvariant;
-        if ((flags & RegexFlags.IgnoreCase) != 0)
-        {
-            options |= RegexOptions.IgnoreCase;
-        }
-
         if ((flags & RegexFlags.DotAll) != 0)
         {
             options |= RegexOptions.Singleline;
@@ -203,6 +198,13 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             return at + 1 >= source.Length || !char.IsAsciiLetter(source[at + 1]);
         }
 
+        // An incomplete \x is the letter x in JS; .NET would read the hex
+        // digits that follow, or a rewrite placed after them.
+        if (n == 'x')
+        {
+            return at + 2 >= source.Length || !char.IsAsciiHexDigit(source[at + 1]) || !char.IsAsciiHexDigit(source[at + 2]);
+        }
+
         if (n == 'u')
         {
             return at + 4 >= source.Length || !char.IsAsciiHexDigit(source[at + 1]) || !char.IsAsciiHexDigit(source[at + 2])
@@ -244,18 +246,18 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     // ------------------------------------------------------------------
     // Fall back to the Pike VM whenever any of these is present:
     //   * the u (Unicode) or v (UnicodeSets) flag
+    //   * the i flag: .NET case equivalence is not JS Canonicalize, even for
+    //     ASCII patterns (it matches U+212A KELVIN SIGN for k)
     //   * \p{ or \P{ property escapes
-    //   * the i flag together with any non-ASCII character or a \u/\x escape
-    //     above 0x7F in the source
+    //   * \b or \B outside a class (the .NET word class has U+0130 and U+0131)
     // These are the spots where .NET's ECMAScript mode and JS diverge.
     private static bool IsTranslatable(string source, RegexFlags flags, int captureCount, bool hasNamedGroups)
     {
-        if ((flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0)
+        if ((flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets | RegexFlags.IgnoreCase)) != 0)
         {
             return false;
         }
 
-        bool ignoreCase = (flags & RegexFlags.IgnoreCase) != 0;
         bool inClass = false;
 
         for (int i = 0; i < source.Length; i++)
@@ -292,23 +294,17 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                     return false;
                 }
 
-                if (ignoreCase && (n == 'u' || n == 'x'))
+                // .NET's \b and \B test its own word class, which also has
+                // U+0130 and U+0131. In a class, \b is a backspace.
+                if (!inClass && n is 'b' or 'B')
                 {
-                    int val = ReadHexEscapeValue(source, i + 1);
-                    if (val > 0x7F)
-                    {
-                        return false;
-                    }
+                    return false;
                 }
+
                 // Skip the escaped char so a literal "\\" or "\p" inside text
                 // is not double-scanned.
                 i++;
                 continue;
-            }
-
-            if (ignoreCase && c > 0x7F)
-            {
-                return false;
             }
 
             // A quantified group whose body can match empty via one path but
@@ -341,7 +337,6 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     // to the Pike VM) for the spots a textual rewrite cannot express safely.
     private static string? RewriteForDotNet(string source, RegexFlags flags, bool hasNamedGroups)
     {
-        bool ignoreCase = (flags & RegexFlags.IgnoreCase) != 0;
         bool multiline = (flags & RegexFlags.Multiline) != 0;
         bool dotAll = (flags & RegexFlags.DotAll) != 0;
 
@@ -411,11 +406,13 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                         sb.Append("[^").Append(JsWhitespaceSet).Append(']');
                         i++;
                         continue;
+                    case 'w':
+                        // .NET's ECMAScript word class also has U+0130 and U+0131.
+                        sb.Append(inClass ? "0-9A-Za-z_" : "[0-9A-Za-z_]");
+                        i++;
+                        continue;
                     case 'W':
-                        // Under i, JS canonicalizes with ToUpperCase while .NET
-                        // folds to lowercase; the complements disagree (e.g.
-                        // U+0130), so only the exact rewrite is safe.
-                        if (inClass || ignoreCase)
+                        if (inClass)
                         {
                             return null;
                         }
@@ -496,78 +493,6 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
 
         return sb.ToString();
     }
-
-    // Parse the numeric value of a \xHH, \uHHHH, or \u{...} escape starting at
-    // escapeCharPos (the position of 'x' or 'u'). Returns -1 when malformed,
-    // which keeps the pattern translatable (the Pike VM would reject a truly
-    // bad escape; a malformed one here just means "not > 0x7F").
-    private static int ReadHexEscapeValue(string s, int escapeCharPos)
-    {
-        char kind = s[escapeCharPos];
-        int p = escapeCharPos + 1;
-        if (kind == 'x')
-        {
-            if (p + 1 >= s.Length)
-            {
-                return -1;
-            }
-
-            return TryHex2(s, p);
-        }
-        // kind == 'u'
-        if (p < s.Length && s[p] == '{')
-        {
-            int close = s.IndexOf('}', p + 1);
-            if (close < 0)
-            {
-                return -1;
-            }
-
-            return TryHexN(s, p + 1, close);
-        }
-        if (p + 3 >= s.Length)
-        {
-            return -1;
-        }
-
-        return TryHexN(s, p, p + 4);
-    }
-
-    private static int TryHex2(string s, int p)
-    {
-        int hi = HexVal(s[p]);
-        int lo = HexVal(s[p + 1]);
-        if (hi < 0 || lo < 0)
-        {
-            return -1;
-        }
-
-        return (hi << 4) | lo;
-    }
-
-    private static int TryHexN(string s, int start, int end)
-    {
-        int val = 0;
-        for (int i = start; i < end; i++)
-        {
-            int h = HexVal(s[i]);
-            if (h < 0)
-            {
-                return -1;
-            }
-
-            val = (val << 4) | h;
-        }
-        return val;
-    }
-
-    private static int HexVal(char c) => c switch
-    {
-        >= '0' and <= '9' => c - '0',
-        >= 'a' and <= 'f' => c - 'a' + 10,
-        >= 'A' and <= 'F' => c - 'A' + 10,
-        _ => -1,
-    };
 
     // ------------------------------------------------------------------
     //                       Exec
