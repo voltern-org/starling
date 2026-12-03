@@ -18,7 +18,7 @@ internal static class TemporalInstant
     {
         var ctor = TemporalBuiltins.DefineConstructor(realm, ns, "Instant", 1, (newTarget, args) =>
         {
-            var epochNs = ToBigInt(realm, TemporalBuiltins.Arg(args, 0));
+            var epochNs = BigIntOps.ToBigInt(realm, TemporalBuiltins.Arg(args, 0));
             RequireValidEpochNs(realm, epochNs);
             var proto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.InstantPrototype,
                 static r => TemporalIntrinsics.For(r).InstantPrototype);
@@ -37,7 +37,7 @@ internal static class TemporalInstant
         });
         IntrinsicHelpers.DefineMethod(realm, ctor, "fromEpochNanoseconds", 1, (_, args) =>
         {
-            var epochNs = ToBigInt(realm, TemporalBuiltins.Arg(args, 0));
+            var epochNs = BigIntOps.ToBigInt(realm, TemporalBuiltins.Arg(args, 0));
             RequireValidEpochNs(realm, epochNs);
             return JsValue.Object(Create(realm, epochNs, proto));
         });
@@ -45,7 +45,7 @@ internal static class TemporalInstant
         {
             var one = ToTemporalInstant(realm, TemporalBuiltins.Arg(args, 0));
             var two = ToTemporalInstant(realm, TemporalBuiltins.Arg(args, 1));
-            return JsValue.Number(one.CompareTo(two));
+            return JsValue.Number(Math.Sign(one.CompareTo(two)));
         });
 
         TemporalBuiltins.DefineGetter(realm, proto, "epochMilliseconds", thisV =>
@@ -166,21 +166,6 @@ internal static class TemporalInstant
             ? "Z"
             : TemporalFormat.FormatUtcOffsetRounded(TemporalTimeZone.GetOffsetNanosecondsFor(outputTimeZone, epochNs));
         return dateTimeString + timeZoneString;
-    }
-
-    /// <summary>Spec ToBigInt: TypeError for Numbers, undefined, null and Symbols.</summary>
-    internal static BigInteger ToBigInt(JsRealm realm, JsValue value)
-    {
-        var prim = AbstractOperations.ToPrimitive(realm.ActiveVm, value, "number");
-        return prim.Kind switch
-        {
-            JsValueKind.BigInt => prim.AsBigInt,
-            JsValueKind.Boolean => prim.AsBool ? BigInteger.One : BigInteger.Zero,
-            JsValueKind.String => JsValue.TryStringToBigInt(prim.AsString, out var parsed)
-                ? parsed
-                : throw new JsThrow(realm.NewSyntaxError($"Cannot convert {prim.AsString} to a BigInt")),
-            _ => throw TemporalBuiltins.TypeError(realm, $"Cannot convert {prim.Kind} to a BigInt"),
-        };
     }
 
     internal static void RequireValidEpochNs(JsRealm realm, BigInteger epochNs)

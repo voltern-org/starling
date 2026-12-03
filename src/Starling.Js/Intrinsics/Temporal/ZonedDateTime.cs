@@ -19,10 +19,10 @@ internal static partial class TemporalZonedDateTime
     {
         var ctor = TemporalBuiltins.DefineConstructor(realm, ns, "ZonedDateTime", 2, (newTarget, args) =>
         {
-            var epochNs = TemporalInstant.ToBigInt(realm, TemporalBuiltins.Arg(args, 0));
+            var epochNs = BigIntOps.ToBigInt(realm, TemporalBuiltins.Arg(args, 0));
             TemporalInstant.RequireValidEpochNs(realm, epochNs);
             var timeZone = TimeZoneFromIdentifier(realm, TemporalBuiltins.Arg(args, 1));
-            var calendar = CalendarFromIdentifier(realm, TemporalBuiltins.Arg(args, 2));
+            var calendar = TemporalCalendar.CanonicalizeCalendarArgument(realm, TemporalBuiltins.Arg(args, 2));
             var proto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.ZonedDateTimePrototype,
                 static r => TemporalIntrinsics.For(r).ZonedDateTimePrototype);
             return JsValue.Object(new ZonedDateTimeObject(proto, epochNs, timeZone, calendar));
@@ -35,7 +35,7 @@ internal static partial class TemporalZonedDateTime
         {
             var one = ToTemporalZonedDateTime(realm, TemporalBuiltins.Arg(args, 0), JsValue.Undefined);
             var two = ToTemporalZonedDateTime(realm, TemporalBuiltins.Arg(args, 1), JsValue.Undefined);
-            return JsValue.Number(one.EpochNs.CompareTo(two.EpochNs));
+            return JsValue.Number(Math.Sign(one.EpochNs.CompareTo(two.EpochNs)));
         });
 
         InstallGetters(realm, proto);
@@ -106,7 +106,7 @@ internal static partial class TemporalZonedDateTime
         {
             var zoned = This(realm, thisV, "toPlainTime");
             var dateTime = TemporalTimeZone.GetIsoDateTimeFor(zoned.TimeZone, zoned.EpochNs);
-            return JsValue.Object(TemporalPlainTime.Create(realm, dateTime.Time));
+            return JsValue.Object(TemporalPlainTime.Create(realm, dateTime.Time, TemporalIntrinsics.For(realm).PlainTimePrototype));
         });
         IntrinsicHelpers.DefineMethod(realm, proto, "toPlainDateTime", 0, (thisV, _) =>
         {
@@ -181,7 +181,7 @@ internal static partial class TemporalZonedDateTime
             timeZone = TemporalTimeZone.ToTemporalTimeZoneIdentifier(realm, JsValue.String(parsed.TimeZoneAnnotation!));
             offsetString = (parsed.UtcOffset as ParsedUtcOffset.Numeric)?.Text;
             hasUtcDesignator = parsed.UtcOffset is ParsedUtcOffset.UtcDesignator;
-            calendar = CanonicalizeCalendar(realm, parsed.Calendar ?? TemporalCalendar.Iso8601);
+            calendar = TemporalCalendar.CanonicalizeCalendarArgument(realm, JsValue.String(parsed.Calendar ?? TemporalCalendar.Iso8601));
             matchExactly = offsetString is not null && TemporalParse.OffsetHasSeconds(offsetString);
             var resolvedOptions = TemporalOptions.GetOptionsObject(realm, options);
             disambiguation = TemporalOptions.GetTemporalDisambiguationOption(realm, resolvedOptions);
@@ -247,24 +247,6 @@ internal static partial class TemporalZonedDateTime
 
         return TimeZoneId.FromParsed(parsed) ?? throw TemporalBuiltins.RangeError(realm, $"Unknown time zone: {id}");
     }
-
-    /// <summary>The calendar argument of the constructor: undefined or a String calendar id.</summary>
-    private static string CalendarFromIdentifier(JsRealm realm, JsValue value)
-    {
-        if (value.IsUndefined)
-        {
-            return TemporalCalendar.Iso8601;
-        }
-
-        return value.IsString
-            ? CanonicalizeCalendar(realm, value.AsString)
-            : throw TemporalBuiltins.TypeError(realm, "Temporal.ZonedDateTime calendar must be a string");
-    }
-
-    private static string CanonicalizeCalendar(JsRealm realm, string id)
-        => TemporalCalendar.TryCanonicalizeCalendar(id, out var canonical)
-            ? canonical
-            : throw TemporalBuiltins.RangeError(realm, $"Unknown calendar: {id}");
 
     /// <summary>Spec InterpretTemporalDateTimeFields.</summary>
     private static IsoDateTime InterpretTemporalDateTimeFields(JsRealm realm, string calendar, TemporalFields fields, Overflow overflow)
