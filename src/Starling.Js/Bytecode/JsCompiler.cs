@@ -4801,10 +4801,22 @@ public sealed partial class JsCompiler
                 throw new Parse.JsParseException("delete of a private field is a SyntaxError", u.Start);
             }
 
+            // §13.5.1.2 with §13.3.9: `delete a?.b` is true when the chain
+            // short-circuits, without deleting anything.
+            var savedChain = _chainExitJumps;
+            _chainExitJumps = HasOptionalLink(me) ? new List<int>() : null;
             EmitExpression(me.Object);
+            if (me.Optional)
+            {
+                _b.Emit(Opcode.Dup);
+                var notNullish = _b.EmitJump(Opcode.JumpIfNotNullish);
+                RouteChainExitJump(_b.EmitJump(Opcode.Jump));
+                _b.PatchJump(notNullish);
+            }
+
             if (me.Computed)
             {
-                EmitExpression(me.Property);
+                EmitNonChainSubexpression(me.Property);
             }
             else
             {
@@ -4812,6 +4824,20 @@ public sealed partial class JsCompiler
             }
 
             _b.Emit(Opcode.DeleteProperty);
+            if (_chainExitJumps is { Count: > 0 } exits)
+            {
+                var done = _b.EmitJump(Opcode.Jump);
+                foreach (var j in exits)
+                {
+                    _b.PatchJump(j);
+                }
+
+                _b.Emit(Opcode.Pop);
+                _b.Emit(Opcode.LoadTrue);
+                _b.PatchJump(done);
+            }
+
+            _chainExitJumps = savedChain;
             return;
         }
         // Non-Reference: evaluate the operand for side effects, drop, push true.

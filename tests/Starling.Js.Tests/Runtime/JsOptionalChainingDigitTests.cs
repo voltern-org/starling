@@ -112,6 +112,17 @@ public class JsOptionalChainingDigitTests
     public void Optional_method_call_with_spread_binds_this()
         => Eval("var o={base:1, sum(...a){return this.base + a.reduce(function(x,y){return x+y;},0);}}; o.sum?.(...[2,3])").AsNumber.Should().Be(6);
 
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-delete-operator-runtime-semantics-evaluation", "13.5.1.2 delete")]
+    public void Delete_of_short_circuited_chain_is_true_without_evaluating_key()
+        => Eval("var n=0, r=[delete undefined?.a, delete null?.[n++], delete null?.a.b]; r.join() + ':' + n")
+            .AsString.Should().Be("true,true,true:0");
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-delete-operator-runtime-semantics-evaluation", "13.5.1.2 delete")]
+    public void Delete_of_optional_chain_on_present_base_deletes()
+        => Eval("var o={a:{b:1}}; var r=delete o?.a.b; r + ':' + ('b' in o.a)").AsString.Should().Be("true:false");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
