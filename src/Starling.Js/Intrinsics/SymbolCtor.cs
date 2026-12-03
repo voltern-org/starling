@@ -41,12 +41,18 @@ public static class SymbolCtor
         ArgumentNullException.ThrowIfNull(realm);
         var proto = realm.SymbolPrototype;
 
-        // §20.4.1.1 Symbol(description) is a factory, not a constructor.
-        var ctor = new JsNativeFunction("Symbol", (_, args) =>
+        // §20.4.1.1 — Symbol has [[Construct]] (so `class S extends Symbol`
+        // is valid), but step 1 throws when NewTarget is not undefined.
+        var ctor = new JsNativeFunction("Symbol", (newTarget, args) =>
         {
+            if (IntrinsicHelpers.IsConstructInvocation(newTarget))
+            {
+                throw new JsThrow(realm.NewTypeError("Symbol is not a constructor"));
+            }
+
             var desc = args.Length == 0 || args[0].IsUndefined ? null : JsValue.ToStringValue(args[0]);
             return JsValue.Symbol(new JsSymbol(desc));
-        }, isConstructor: false);
+        }, isConstructor: true);
         ctor.SetPrototypeOf(realm.FunctionPrototype);
         DefineData(ctor, "name", JsValue.String("Symbol"), writable: false, enumerable: false, configurable: true);
         DefineData(ctor, "length", JsValue.Number(0), writable: false, enumerable: false, configurable: true);

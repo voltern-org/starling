@@ -3805,9 +3805,10 @@ public sealed partial class JsCompiler
             case ThisExpression:
                 // §10.2.1.1 — inside an arrow, `this` is the enclosing ordinary
                 // function's binding, captured as the synthetic <this> upvalue.
+                // Checked: a derived constructor's cell is in TDZ until super().
                 if (_b.IsArrow && TryResolveUpvalue(LexicalThisName, out var thisUp))
                 {
-                    _b.EmitUpvalue(Opcode.LoadUpvalue, thisUp);
+                    _b.EmitUpvalue(Opcode.LoadUpvalueChecked, thisUp);
                     return;
                 }
                 _b.Emit(_classMethodDepth > 0 ? Opcode.LoadThisChecked : Opcode.LoadThis);

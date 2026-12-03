@@ -2792,8 +2792,13 @@ public sealed partial class JsVm
                     var name = (string)constants[idx]!;
                     var value = Pop(stack, ref sp);
                     var obj = Pop(stack, ref sp);
-                    obj.AsObject.DefineOwnProperty(name,
-                        PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
+                    // §7.3.6 CreateDataPropertyOrThrow. A fresh object literal
+                    // never rejects; a class field target can.
+                    if (!obj.AsObject.DefineOwnProperty(name,
+                        PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true)))
+                    {
+                        throw new JsThrow(_runtime.Realm.NewTypeError("Cannot define property '" + name + "'"));
+                    }
                     Push(frame, ref stack, ref sp, ref maxSp, obj);
                     break;
                 }
@@ -4014,10 +4019,11 @@ public sealed partial class JsVm
                             // time (CreateDataPropertyOrThrow per §10.2.4.1 /
                             // §15.7.10). Non-computed thunks self-store and return
                             // undefined — nothing to do here.
-                            if (init.ComputedKey is { } ck && frame.ThisV.IsObject)
+                            if (init.ComputedKey is { } ck && frame.ThisV.IsObject
+                                && !frame.ThisV.AsObject.DefineOwnProperty(ck,
+                                    PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true)))
                             {
-                                frame.ThisV.AsObject.DefineOwnProperty(ck,
-                                    PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
+                                throw new JsThrow(_runtime.Realm.NewTypeError("Cannot define a class field"));
                             }
                         }
                     }
@@ -5710,7 +5716,9 @@ public sealed partial class JsVm
             else if (baseClassValue.IsObject && AbstractOperations.IsConstructor(baseClassValue))
             {
                 parentCtor = baseClassValue.AsObject;
-                var protoSlot = parentCtor.Get("prototype");
+                // §15.7.14 step 8.g — Get(superclass, "prototype") runs an
+                // accessor and Proxy trap exactly once.
+                var protoSlot = AbstractOperations.Get(this, parentCtor, "prototype");
                 if (protoSlot.IsObject)
                 {
                     parentProto = protoSlot.AsObject;
@@ -5782,18 +5790,10 @@ public sealed partial class JsVm
 
         evalPrivateMap ??= inheritedPrivate;
         ctorInstance.PrivateNameMap = evalPrivateMap;
-        // Override `prototype` to point at our prototype object, and link
-        // constructor back. Spec defaults: writable=false, enumerable=false,
-        // configurable=false (we use configurable=true to permit JSON-style
-        // overrides in test harnesses; functionally equivalent for the
-        // tests in B1b-2a).
-        // Match the writable=true bit set by JsFunction.CreateInstance so the
-        // §10.1.6.3 same-attributes check accepts the value swap; the class
-        // prototype slot is logically non-writable per spec, but writability
-        // is mostly observable via Object.defineProperty and we accept that
-        // (small) divergence for now.
+        // §15.7.14 step 16 — MakeConstructor(F, false, proto): `prototype` is
+        // non-writable, non-enumerable, non-configurable.
         ctorInstance.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(protoObj), writable: true, enumerable: false, configurable: false));
+            PropertyDescriptor.Data(JsValue.Object(protoObj), writable: false, enumerable: false, configurable: false));
         protoObj.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(ctorInstance), writable: true, enumerable: false, configurable: true));
         // Name override — class name takes precedence over template name.
@@ -6261,12 +6261,11 @@ public sealed partial class JsVm
         }
         else
         {
+            // §7.3.6 CreateDataPropertyOrThrow — a field defines an own
+            // property; it never runs an inherited setter.
             b.Emit(Starling.Js.Bytecode.Opcode.LoadThis);
             b.Emit(Starling.Js.Bytecode.Opcode.LoadUndefined);
-            // EmitProperty, not EmitU16: StoreProperty sites carry a [u16
-            // cacheId] operand after the name — omitting it desyncs the
-            // instruction stream (the VM reads the next opcode as the id).
-            b.EmitProperty(Starling.Js.Bytecode.Opcode.StoreProperty, b.AddConstant(field.StaticKey!));
+            b.EmitU16(Starling.Js.Bytecode.Opcode.DefineDataProperty, b.AddConstant(field.StaticKey!));
             b.Emit(Starling.Js.Bytecode.Opcode.Pop);
         }
         b.Emit(Starling.Js.Bytecode.Opcode.ReturnUndefined);
@@ -6286,14 +6285,6 @@ public sealed partial class JsVm
         var realm = _runtime.Realm;
         var frame = new SuspendedFrame(this);
         var gen = new JsGenerator(realm, frame);
-        // §27.5.1.1 — the generator object's [[Prototype]] comes from the
-        // generator FUNCTION's own `prototype` property (so `g() instanceof g`
-        // holds); %GeneratorPrototype% only backs a non-object value.
-        var fnProto = AbstractOperations.Get(this, fn, "prototype");
-        if (fnProto.IsObject)
-        {
-            gen.SetPrototypeOf(fnProto.AsObject);
-        }
         // Stamp own properties so duck-typing tests work.
         // Deep-copy: the caller's args array is pooled and reused after this
         // synchronous call returns, but the suspended frame keeps a reference to
@@ -6320,6 +6311,16 @@ public sealed partial class JsVm
         if (fn.Body.HasPrologue)
         {
             RunPrologue(frame);
+        }
+
+        // §15.5.2 step 2 — OrdinaryCreateFromConstructor runs after
+        // FunctionDeclarationInstantiation, so a parameter default that
+        // replaces `g.prototype` decides the generator's [[Prototype]]. Only
+        // an object value replaces %GeneratorPrototype%.
+        var fnProto = AbstractOperations.Get(this, fn, "prototype");
+        if (fnProto.IsObject)
+        {
+            gen.SetPrototypeOf(fnProto.AsObject);
         }
 
         return JsValue.Object(gen);
@@ -6530,6 +6531,16 @@ public sealed partial class JsVm
         if (fn.Body.HasPrologue)
         {
             RunPrologue(frame);
+        }
+
+        // §15.5.2 step 2 — OrdinaryCreateFromConstructor runs after
+        // FunctionDeclarationInstantiation, so a parameter default that
+        // replaces `g.prototype` decides the generator's [[Prototype]]. Only
+        // an object value replaces %GeneratorPrototype%.
+        var fnProto = AbstractOperations.Get(this, fn, "prototype");
+        if (fnProto.IsObject)
+        {
+            gen.SetPrototypeOf(fnProto.AsObject);
         }
 
         return JsValue.Object(gen);

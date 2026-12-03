@@ -56,6 +56,22 @@ public sealed partial class JsCompiler
         _b.Emit(Opcode.Pop);
     }
 
+    /// <summary>§9.1.1.3 — a derived constructor's <c>this</c> binding starts
+    /// uninitialized. A nested arrow sees it through a TDZ cell that
+    /// <see cref="StoreLexicalThisCell"/> fills after <c>super()</c>.</summary>
+    private void BindDerivedLexicalThis()
+    {
+        if (!IsNameCaptured(LexicalThisName))
+        {
+            return;
+        }
+
+        var slot = _b.ReserveLocal();
+        _scopes[^1][LexicalThisName] = slot;
+        _b.MarkCaptured(slot);
+        _b.EmitSlot(Opcode.InitCellLocalTdz, slot);
+    }
+
     private void EmitClassExpression(ClassExpression ce)
     {
         EmitClassValue(ce.Name, ce.BaseClass, ce.Body);
@@ -307,8 +323,16 @@ public sealed partial class JsCompiler
             sub.MaybeBindArguments(parameters, bodyBlock.Body);
             // §10.2.1.1 — box `this` for a nested arrow. For a derived ctor the
             // cell starts undefined and EmitSuperCall re-stores it once super()
-            // binds `this` (StoreLexicalThisCell).
-            sub.MaybeBindLexicalThis();
+            // binds `this` (StoreLexicalThisCell). Until then the cell is in
+            // TDZ, so an arrow reading `this` throws ReferenceError.
+            if (hasExtends)
+            {
+                sub.BindDerivedLexicalThis();
+            }
+            else
+            {
+                sub.MaybeBindLexicalThis();
+            }
             foreach (var s in bodyBlock.Body)
             {
                 sub.EmitStatement(s);
@@ -501,7 +525,9 @@ public sealed partial class JsCompiler
             }
             else
             {
-                sub._b.EmitProperty(Opcode.StoreProperty, sub._b.AddConstant(staticKey!));
+                // §7.3.6 CreateDataPropertyOrThrow, not [[Set]]: an inherited
+                // setter must not run.
+                sub._b.EmitU16(Opcode.DefineDataProperty, sub._b.AddConstant(staticKey!));
                 sub._b.Emit(Opcode.Pop);
             }
             sub._b.Emit(Opcode.ReturnUndefined);
