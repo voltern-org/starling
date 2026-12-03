@@ -64,7 +64,10 @@ public sealed partial class JsRealm
     internal Dictionary<string, System.Diagnostics.Stopwatch> ConsoleTimers { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, int> ConsoleCounts { get; } = new(StringComparer.Ordinal);
     internal int ConsoleGroupDepth { get; set; }
-    internal Dictionary<string, JsSymbol> SymbolRegistry { get; } = new(StringComparer.Ordinal);
+    /// <summary>The GlobalSymbolRegistry of this realm's agent; realms of
+    /// runtimes created with <see cref="JsRuntime.CreateRuntimeInSameAgent"/>
+    /// share one instance.</summary>
+    internal Dictionary<string, JsSymbol> SymbolRegistry { get; }
 
     // §13.2.8.4 — Tagged-template call-site cache. Keyed by the emitted
     // TemplateObjectTemplate's reference identity so every evaluation of one
@@ -394,7 +397,13 @@ public sealed partial class JsRealm
     public Modules.ModuleLoader? ModuleLoader { get; internal set; }
 
     public JsRealm()
+        : this(new Dictionary<string, JsSymbol>(StringComparer.Ordinal))
     {
+    }
+
+    internal JsRealm(Dictionary<string, JsSymbol> symbolRegistry)
+    {
+        SymbolRegistry = symbolRegistry;
         // Bootstrap order matters: Object.prototype is the root; everything
         // else inherits from it. Function.prototype inherits from
         // Object.prototype and is itself callable (the empty function) — for

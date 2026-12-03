@@ -79,6 +79,18 @@ public sealed partial class JsRuntime
     partial void InstallLaneTE();
 
     public JsRuntime()
+        : this(new Dictionary<string, JsSymbol>(StringComparer.Ordinal))
+    {
+    }
+
+    /// <summary>Creates a runtime with a new realm in the same agent as this
+    /// one: the two realms share the <c>Symbol.for</c> registry. Use it for
+    /// realms a script can reach from this one, such as
+    /// <c>$262.createRealm()</c>. A runtime made with <c>new JsRuntime()</c>
+    /// shares nothing.</summary>
+    public JsRuntime CreateRuntimeInSameAgent() => new(Realm.SymbolRegistry);
+
+    private JsRuntime(Dictionary<string, JsSymbol> symbolRegistry)
     {
         // Realm + intrinsic install is the heavyweight part of JS startup —
         // every realm constructed (per page, per worker) walks the same
@@ -86,7 +98,7 @@ public sealed partial class JsRuntime
         // engine.fetch_html / engine.parse_html in the trace timeline.
         using var realmActivity = RuntimeActivitySource.StartActivity(
             "js.realm.init", ActivityKind.Internal);
-        Realm = new JsRealm();
+        Realm = new JsRealm(symbolRegistry);
         // wp:M3-83 — back-reference so host re-entry into THIS realm (e.g. a
         // foreign $262.createRealm() realm whose eval/functions are invoked from
         // the host realm's VM) can recover this realm's own primary VM and

@@ -438,7 +438,7 @@ public sealed class Test262Runner
         host.Set("createRealm", JsValue.Object(new JsNativeFunction(realm, "createRealm", length: 0,
             (_, _) =>
             {
-                var child = new JsRuntime();
+                var child = runtime.CreateRuntimeInSameAgent();
                 // The child realm needs the same host surface a freshly-run test
                 // would have: print (for any harness it evalScripts) + $262.
                 child.RegisterGlobal("print", _ => JsValue.Undefined);

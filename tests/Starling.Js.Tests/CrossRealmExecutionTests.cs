@@ -129,4 +129,21 @@ public class CrossRealmExecutionTests
 
         threw.Should().BeTrue("a wrong-receiver private brand check must throw");
     }
+
+    /// <summary>Unrelated runtimes of one embedder must not share registered
+    /// symbols; a runtime created in the same agent must.</summary>
+    [TestMethod]
+    public void Symbol_for_registry_is_shared_only_within_an_agent()
+    {
+        var host = new JsRuntime();
+        var sibling = host.CreateRuntimeInSameAgent();
+        var unrelated = new JsRuntime();
+        static JsValue Registered(JsRuntime runtime) =>
+            AbstractOperations.Call(new JsVm(runtime), runtime.GetGlobal("eval"), JsValue.Undefined,
+                new[] { JsValue.String("Symbol.for('shared')") });
+
+        var fromHost = Registered(host);
+        AbstractOperations.SameValue(fromHost, Registered(sibling)).Should().BeTrue();
+        AbstractOperations.SameValue(fromHost, Registered(unrelated)).Should().BeFalse();
+    }
 }
