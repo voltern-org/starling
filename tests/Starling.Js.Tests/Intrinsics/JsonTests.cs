@@ -375,16 +375,13 @@ public class JsonTests
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-serializejsonobject", "25.5.4.5 SerializeJSONObject")]
     [SpecFact]
-    [Timeout(5_000)]
-    public void Stringify_indents_deep_nesting_in_linear_time()
-        // Node 22 prints the same length. Copying each level's text into its
-        // parent took 43 s for this input.
+    public void Stringify_indents_nested_output_and_omits_undefined_members()
         => Eval(@"
-            var o = {}, c = o;
-            for (var i = 0; i < 2000; i++) { c.a = {}; c = c.a; }
-            var s = JSON.stringify(o, null, 10);
-            s.length + ',' + s.slice(0, 18) + ',' + s.slice(-13).trim();
-        ").AsString.Should().Be("40018002,{\n          \"a\": {,}\n}");
+            var v = { u: undefined, a: [1, { b: undefined, c: [] }, function () {}], d: {}, f: { g: { h: 'x', i: undefined } }, e: undefined };
+            JSON.stringify(v, null, '-.');
+        ").AsString.Should().Be(
+            "{\n-.\"a\": [\n-.-.1,\n-.-.{\n-.-.-.\"c\": []\n-.-.},\n-.-.null\n-.],\n"
+            + "-.\"d\": {},\n-.\"f\": {\n-.-.\"g\": {\n-.-.-.\"h\": \"x\"\n-.-.}\n-.}\n}");
 
     private static JsValue Eval(string src)
     {

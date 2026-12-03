@@ -60,7 +60,13 @@ public static class JsonObj
             wrapper.DefineOwnProperty("",
                 PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
             var sb = new StringBuilder();
-            return state.SerializeProperty("", wrapper, sb) ? JsValue.String(sb.ToString()) : JsValue.Undefined;
+            if (!state.SerializeProperty("", wrapper, sb))
+            {
+                return JsValue.Undefined;
+            }
+
+            state.CheckLength(sb);
+            return JsValue.String(sb.ToString());
         });
 
         // §25.5.3 JSON.rawJSON (text): a frozen null-prototype object whose text
@@ -732,6 +738,7 @@ public static class JsonObj
                 if (SerializeProperty(k, obj, sb))
                 {
                     any = true;
+                    CheckLength(sb);
                 }
                 else
                 {
@@ -757,6 +764,8 @@ public static class JsonObj
                 {
                     sb.Append("null");
                 }
+
+                CheckLength(sb);
             }
 
             Close(sb, len > 0, ']');
@@ -774,7 +783,6 @@ public static class JsonObj
             if (_gap.Length > 0)
             {
                 AppendIndent(sb, _level);
-                CheckLength(sb);
             }
         }
 
@@ -785,8 +793,8 @@ public static class JsonObj
                 AppendIndent(sb, _level - 1);
             }
 
-            CheckLength(sb);
             sb.Append(close);
+            CheckLength(sb);
         }
 
         private void AppendIndent(StringBuilder sb, int level)
@@ -798,9 +806,13 @@ public static class JsonObj
             }
         }
 
-        // The longest string the engine can hold (see JsValue); beyond it a
-        // StringBuilder would run the process out of memory first.
-        private void CheckLength(StringBuilder sb)
+        // The longest string the engine can hold (see JsValue). Only committed
+        // text is checked: an object member whose value turns out undefined is
+        // rolled back, so its tentative separator and key must not count. The
+        // checks inside containers stop growth before the builder runs out of
+        // memory; the caller checks the finished text, which covers a root
+        // primitive.
+        public void CheckLength(StringBuilder sb)
         {
             if (sb.Length > 0x3FFFFFDF)
             {
