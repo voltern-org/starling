@@ -190,7 +190,7 @@ public class RegexPikeVmTests
     [TestMethod]
     public void Unicode_property_escape_letter_matches_in_class()
     {
-        Run("\\p{Letter}+", "", "abc 123")!.Group(0).Should().Be("abc");
+        Run("\\p{Letter}+", "u", "abc 123")!.Group(0).Should().Be("abc");
     }
 
     [TestMethod]

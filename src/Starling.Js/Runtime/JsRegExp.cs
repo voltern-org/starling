@@ -27,8 +27,17 @@ public sealed class JsRegExp : JsObject
     /// this regexp in place with a freshly compiled matcher.</summary>
     internal void Recompile(IRegexMatcher compiled) => Compiled = compiled;
 
-    public JsRegExp(JsRealm realm, IRegexMatcher compiled) : base(realm.RegExpPrototype)
+    /// <summary>The realm whose %RegExp% allocated this object.</summary>
+    internal JsRealm Realm { get; }
+
+    /// <summary>False for an instance of a subclass or of a constructor from
+    /// another realm; <c>compile</c> then throws (Annex B legacy features).</summary>
+    internal bool LegacyFeaturesEnabled { get; }
+
+    public JsRegExp(JsRealm realm, IRegexMatcher compiled, bool legacyFeaturesEnabled) : base(realm.RegExpPrototype)
     {
+        Realm = realm;
+        LegacyFeaturesEnabled = legacyFeaturesEnabled;
         Compiled = compiled;
         AdoptShape(LastIndexShape, new[] { JsValue.Number(0) });
     }

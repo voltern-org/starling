@@ -1438,6 +1438,11 @@ public sealed class RegexParser
                 case 'p':
                 case 'P':
                     _i++;
+                    if (!_unicode)
+                    {
+                        return esc;
+                    }
+
                     nested.Add(ParsePropertyEscape(esc == 'P'));
                     return null;
                 case 'n': _i++; return '\n';
@@ -1446,13 +1451,20 @@ public sealed class RegexParser
                 case 'v': _i++; return '\v';
                 case 'f': _i++; return '\f';
                 case '0':
+                    if (!_unicode)
+                    {
+                        return ParseLegacyOctal();
+                    }
+
                     _i++;
-                    if (_unicode && _i < _src.Length && _src[_i] >= '0' && _src[_i] <= '9')
+                    if (_i < _src.Length && _src[_i] >= '0' && _src[_i] <= '9')
                     {
                         throw new RegexSyntaxException("\\0 may not be followed by another digit under u/v flag");
                     }
 
                     return 0;
+                case >= '1' and <= '7' when !_unicode:
+                    return ParseLegacyOctal();
                 case 'b': _i++; return 0x08; // backspace in class
                 case 'x':
                     _i++;
@@ -1464,8 +1476,24 @@ public sealed class RegexParser
                     }
 
                     return ParseHex(2);
-                case 'u': _i++; return ParseUnicodeEscapeSequence();
-                case 'c': _i++; return ParseControlChar();
+                case 'u': _i++; return !_unicode && !HasHexDigits(4) ? 'u' : ParseUnicodeEscapeSequence();
+                case 'c':
+                    // Annex B ClassControlLetter: a digit or '_' after \c is
+                    // read as a control letter; any other character leaves
+                    // the backslash as a literal and the 'c' as the next atom.
+                    if (!_unicode && _i + 1 < _src.Length && !IsAsciiLetter(_src[_i + 1]))
+                    {
+                        if (_src[_i + 1] is (>= '0' and <= '9') or '_')
+                        {
+                            _i += 2;
+                            return _src[_i - 1] % 32;
+                        }
+
+                        return '\\';
+                    }
+
+                    _i++;
+                    return ParseControlChar();
                 default:
                     // §22.2.1 (u/v): only IdentityEscape characters
                     // (SyntaxCharacter or '/') may be escaped. A letter/digit
@@ -1612,6 +1640,9 @@ public sealed class RegexParser
             case 'W': _i++; return new CharClassNode(WordClass(negated: true));
             case 's': _i++; return new CharClassNode(new RegexCharClass(RegexCharClass.Whitespace(), false, false));
             case 'S': _i++; return new CharClassNode(new RegexCharClass(RegexCharClass.Whitespace(), true, false));
+            case 'p' or 'P' when !_unicode:
+                _i++;
+                return new LiteralNode(c);
             case 'p':
             case 'P':
                 {
@@ -1639,16 +1670,17 @@ public sealed class RegexParser
             case 'v': _i++; return new LiteralNode('\v');
             case 'f': _i++; return new LiteralNode('\f');
             case '0':
+                if (!_unicode)
+                {
+                    return new LiteralNode(ParseLegacyOctal());
+                }
+
                 _i++;
                 if (_i < _src.Length && _src[_i] >= '0' && _src[_i] <= '9')
                 {
-                    // \0 followed by a digit is a LegacyOctalEscape — allowed in
-                    // Annex B (non-u) but a SyntaxError under u/v.
-                    if (_unicode)
-                    {
-                        throw new RegexSyntaxException("\\0 may not be followed by another digit under u/v flag");
-                    }
+                    throw new RegexSyntaxException("\\0 may not be followed by another digit under u/v flag");
                 }
+
                 return new LiteralNode(0);
             case 'x':
                 _i++;
@@ -1658,8 +1690,17 @@ public sealed class RegexParser
                 }
 
                 return new LiteralNode(ParseHex(2));
-            case 'u': _i++; return new LiteralNode(ParseUnicodeEscapeSequence());
-            case 'c': _i++; return new LiteralNode(ParseControlChar());
+            case 'u': _i++; return new LiteralNode(!_unicode && !HasHexDigits(4) ? 'u' : ParseUnicodeEscapeSequence());
+            case 'c':
+                // Annex B ExtendedAtom: \c without a control letter is a
+                // literal backslash, and the 'c' is read as the next atom.
+                if (!_unicode && (_i + 1 >= _src.Length || !IsAsciiLetter(_src[_i + 1])))
+                {
+                    return new LiteralNode('\\');
+                }
+
+                _i++;
+                return new LiteralNode(ParseControlChar());
             case 'k':
                 {
                     // Annex B (non-u): \k is only a named backreference when the
@@ -1699,12 +1740,26 @@ public sealed class RegexParser
                         _i++;
                     }
 
-                    var n = int.Parse(_src[start.._i]);
-                    // §22.2.1.1 — under u/v a DecimalEscape must reference an
-                    // existing capture group (no octal fallback / out-of-bounds).
-                    if (_unicode && n > _captureCount)
+                    // A long digit run is never a valid group number.
+                    var isGroup = int.TryParse(_src.AsSpan(start, _i - start), out var n) && n <= _captureCount;
+                    if (!isGroup)
                     {
-                        throw new RegexSyntaxException($"Invalid backreference \\{n}: only {_captureCount} group(s)");
+                        // §22.2.1.1: under u/v a DecimalEscape must name an
+                        // existing group. Annex B reads it as a legacy octal
+                        // escape, or \8 and \9 as identity escapes.
+                        if (_unicode)
+                        {
+                            throw new RegexSyntaxException($"Invalid backreference \\{_src[start.._i]}: only {_captureCount} group(s)");
+                        }
+
+                        _i = start;
+                        if (c <= '7')
+                        {
+                            return new LiteralNode(ParseLegacyOctal());
+                        }
+
+                        _i++;
+                        return new LiteralNode(c);
                     }
 
                     return new BackrefNode(n);
@@ -1885,6 +1940,28 @@ public sealed class RegexParser
         return -1;
     }
 
+    /// <summary>Annex B LegacyOctalEscapeSequence, read at <c>_i</c>: up to
+    /// three octal digits with a value of at most 0o377.</summary>
+    private int ParseLegacyOctal()
+    {
+        var value = _src[_i++] - '0';
+        if (_i < _src.Length && IsOctalDigit(_src[_i]))
+        {
+            var first = value;
+            value = (value * 8) + (_src[_i++] - '0');
+            if (first <= 3 && _i < _src.Length && IsOctalDigit(_src[_i]))
+            {
+                value = (value * 8) + (_src[_i++] - '0');
+            }
+        }
+
+        return value;
+    }
+
+    private static bool IsOctalDigit(char c) => c is >= '0' and <= '7';
+
+    private static bool IsAsciiLetter(char c) => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z');
+
     private int ParseControlChar()
     {
         if (_i >= _src.Length)
@@ -1898,9 +1975,8 @@ public sealed class RegexParser
             _i++;
             return c % 32;
         }
-        // \c not followed by an ASCII letter is not a valid ControlEscape.
-        // (Under u/v this is strictly a SyntaxError; preserved as an error in
-        // non-u mode too, matching the prior behavior.)
+        // Without u/v the callers read the Annex B forms first, so this is the
+        // u/v SyntaxError, or a \c that ends an unterminated class.
         throw new RegexSyntaxException("Invalid \\c escape");
     }
 }

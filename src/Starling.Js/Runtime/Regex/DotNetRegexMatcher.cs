@@ -86,7 +86,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         // Duplicate group names: .NET merges them into one group. Modifier
         // groups: .NET inline options differ from (?ims-ims:…).
         if (pikeForm.Program.ResetsLoopCaptures || pikeForm.HasModifiers || HasDuplicateNames(pikeForm)
-            || !IsTranslatable(source, flags))
+            || !IsTranslatable(source, flags, pikeForm.CaptureCount, pikeForm.NamedCaptures.Count > 0))
         {
             return null;
         }
@@ -180,6 +180,65 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         return key;
     }
 
+    /// <summary>Escapes that .NET reads differently from JS without u: \c
+    /// without a letter, a short \u, legacy octal or out-of-range decimal
+    /// escapes, the backreference forms \k, \&lt; and \' where JS has an
+    /// identity escape, and a class escape beside '-', which .NET splices
+    /// into a range.</summary>
+    private static bool IsAnnexBEscape(string source, int at, bool inClass, int captureCount, bool hasNamedGroups)
+    {
+        char n = source[at];
+        if (!inClass && (n is '<' or '\'' || (n == 'k' && !hasNamedGroups)))
+        {
+            return true;
+        }
+
+        if (inClass && n is 'd' or 'D' or 'w' or 'W')
+        {
+            return source[at - 2] == '-' || (at + 1 < source.Length && source[at + 1] == '-');
+        }
+
+        if (n == 'c')
+        {
+            return at + 1 >= source.Length || !char.IsAsciiLetter(source[at + 1]);
+        }
+
+        if (n == 'u')
+        {
+            return at + 4 >= source.Length || !char.IsAsciiHexDigit(source[at + 1]) || !char.IsAsciiHexDigit(source[at + 2])
+                || !char.IsAsciiHexDigit(source[at + 3]) || !char.IsAsciiHexDigit(source[at + 4]);
+        }
+
+        if (char.IsAsciiLetter(n))
+        {
+            // An identity escape such as \a or \e names a character in .NET.
+            return !"bBdDwWsSfnrtvxkpP".Contains(n);
+        }
+
+        if (!char.IsAsciiDigit(n))
+        {
+            return false;
+        }
+
+        if (n == '0')
+        {
+            return at + 1 < source.Length && char.IsAsciiDigit(source[at + 1]);
+        }
+
+        if (inClass)
+        {
+            return true;
+        }
+
+        var end = at;
+        while (end < source.Length && char.IsAsciiDigit(source[end]))
+        {
+            end++;
+        }
+
+        return !int.TryParse(source.AsSpan(at, end - at), out var group) || group > captureCount;
+    }
+
     // ------------------------------------------------------------------
     //                       Translatability check
     // ------------------------------------------------------------------
@@ -189,7 +248,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     //   * the i flag together with any non-ASCII character or a \u/\x escape
     //     above 0x7F in the source
     // These are the spots where .NET's ECMAScript mode and JS diverge.
-    private static bool IsTranslatable(string source, RegexFlags flags)
+    private static bool IsTranslatable(string source, RegexFlags flags, int captureCount, bool hasNamedGroups)
     {
         if ((flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0)
         {
@@ -197,14 +256,36 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         }
 
         bool ignoreCase = (flags & RegexFlags.IgnoreCase) != 0;
+        bool inClass = false;
 
         for (int i = 0; i < source.Length; i++)
         {
             char c = source[i];
+            if (c == '[' && !inClass)
+            {
+                // JS reads [] and [^] as an empty class and any character;
+                // .NET takes the ']' as a class member.
+                var first = i + 1 < source.Length && source[i + 1] == '^' ? i + 2 : i + 1;
+                if (first < source.Length && source[first] == ']')
+                {
+                    return false;
+                }
+
+                inClass = true;
+            }
+            else if (c == ']')
+            {
+                inClass = false;
+            }
 
             if (c == '\\' && i + 1 < source.Length)
             {
                 char n = source[i + 1];
+                if (IsAnnexBEscape(source, i + 1, inClass, captureCount, hasNamedGroups))
+                {
+                    return false;
+                }
+
                 // \p{...} / \P{...} Unicode property escapes — not in ECMAScript mode.
                 if (n == 'p' || n == 'P')
                 {

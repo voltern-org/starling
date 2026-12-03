@@ -81,6 +81,16 @@ public class RegexBackendParityTests
             // .NET inline options are not JS modifiers.
             new object[] { @"(?i:a)b", "Ab", RegexFlags.None },
             new object[] { @"(?i:a){0}b", "b", RegexFlags.None },
+            // Without a named group \k is a literal k; \< and \' are identity
+            // escapes. .NET reads all three as backreferences.
+            new object[] { @"(a)\k<1>", "aak<1>", RegexFlags.None },
+            new object[] { @"(a)\<1>", "aa<1>", RegexFlags.None },
+            new object[] { @"(a)\'1'", "aa'1'", RegexFlags.None },
+            new object[] { @"(?<a>x)\<a>", "xx<a>", RegexFlags.None },
+            // .NET splices a class escape beside '-' into a range.
+            new object[] { @"[\d-a-z]", "b-", RegexFlags.None },
+            // JS [] is an empty class; .NET takes the ']' as a member.
+            new object[] { @"[]a]", "a]", RegexFlags.None },
         };
 
     [TestMethod]

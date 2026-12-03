@@ -3058,7 +3058,7 @@ public sealed partial class JsVm
                         }
                         chunk.RegexLiterals[regexCacheId] = compiled;
                     }
-                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(new JsRegExp(_runtime.Realm, compiled)));
+                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(new JsRegExp(_runtime.Realm, compiled, legacyFeaturesEnabled: true)));
                     break;
                 }
             case Opcode.TemplateObject:

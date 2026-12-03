@@ -288,7 +288,9 @@ public static class RegExpCtor
         {
             throw new JsThrow(realm.NewSyntaxError($"Invalid regular expression: /{source}/: {ex.Message}"));
         }
-        var re = new JsRegExp(realm, compiled);
+        var legacyFeaturesEnabled = !isConstruct
+            || (realm.RegExpConstructor is { } own && ReferenceEquals(newTarget.AsObject, own));
+        var re = new JsRegExp(realm, compiled, legacyFeaturesEnabled);
         var instProto = IntrinsicHelpers.NewTargetPrototype(vm, newTarget, realm.RegExpPrototype);
         if (!ReferenceEquals(instProto, realm.RegExpPrototype))
         {
@@ -327,6 +329,12 @@ public static class RegExpCtor
             throw new JsThrow(realm.NewTypeError("RegExp.prototype.compile called on incompatible receiver"));
         }
 
+        if (!ReferenceEquals(re.Realm, realm) || !re.LegacyFeaturesEnabled)
+        {
+            throw new JsThrow(realm.NewTypeError("RegExp.prototype.compile is not available for this RegExp"));
+        }
+
+        var vm = realm.ActiveVm;
         var patternArg = args.Length > 0 ? args[0] : JsValue.Undefined;
         var flagsArg = args.Length > 1 ? args[1] : JsValue.Undefined;
         string source;
@@ -338,13 +346,13 @@ public static class RegExpCtor
                 throw new JsThrow(realm.NewTypeError("Cannot supply flags when constructing one RegExp from another"));
             }
 
-            source = existing.Source;
+            source = existing.Compiled.Source;
             flags = existing.Flags;
         }
         else
         {
-            source = patternArg.IsUndefined ? string.Empty : JsValue.ToStringValue(patternArg);
-            var flagsStr = flagsArg.IsUndefined ? string.Empty : JsValue.ToStringValue(flagsArg);
+            source = patternArg.IsUndefined ? string.Empty : AbstractOperations.ToStringJs(vm, patternArg);
+            var flagsStr = flagsArg.IsUndefined ? string.Empty : AbstractOperations.ToStringJs(vm, flagsArg);
             if (!RegexFlagParser.TryParse(flagsStr, out flags, out var err))
             {
                 throw new JsThrow(realm.NewSyntaxError(err!));
@@ -362,7 +370,7 @@ public static class RegExpCtor
         }
 
         re.Recompile(compiled);
-        AbstractOperations.Set(realm.ActiveVm, re, "lastIndex", JsValue.Number(0));
+        SetLastIndexOrThrow(realm, re, 0);
         return thisV;
     }
 
@@ -1437,9 +1445,12 @@ public static class RegExpCtor
 
         // The fast path additionally requires a Number/undefined limit — an
         // object limit's valueOf is observable and ordered AFTER the species
-        // lookup, which only the generic path performs.
+        // lookup, which only the generic path performs. An own @@match is
+        // observable when the species constructor calls IsRegExp, so it also
+        // needs the generic path.
         var limitArg = args.Length > 1 ? args[1] : JsValue.Undefined;
         if (thisV.AsObject is not JsRegExp || !IsBuiltinExecAndFlags(realm, (JsRegExp)thisV.AsObject)
+            || thisV.AsObject.GetOwnPropertyDescriptor(SymbolCtor.Match) is not null
             || !(limitArg.IsUndefined || limitArg.IsNumber))
         {
             return GenericSymbolSplit(realm, thisV.AsObject, args);
@@ -1534,7 +1545,7 @@ public static class RegExpCtor
         {
             throw new JsThrow(realm.NewSyntaxError($"Invalid regular expression: /{source}/: {ex.Message}"));
         }
-        return new JsRegExp(realm, compiled);
+        return new JsRegExp(realm, compiled, legacyFeaturesEnabled: true);
     }
 
     public static bool IsRegExp(JsValue v) => v.IsObject && v.AsObject is JsRegExp;

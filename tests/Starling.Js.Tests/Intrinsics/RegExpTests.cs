@@ -417,6 +417,73 @@ public class RegExpTests
             .AsString.Should().Be("true,false,false");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regular-expressions-patterns", "B.1.2 Regular Expressions Patterns")]
+    [SpecFact]
+    public void Annex_b_legacy_escapes_match_their_literal_characters()
+    {
+        Run("[/\\1/.test('\\x01'), /\\0111/.exec('\\x091')[0] === '\\t1', /\\400/.exec('\\x200')[0] === ' 0', /(.)\\1/.exec('a\\x01 aa')[0]].join();")
+            .AsString.Should().Be("true,true,true,aa");
+        Run("[/7\\89/.exec('67890')[0], /[\\12-\\14]+/.exec('a\\n\\v\\fb')[0].length, /(?<a>\\a)/.test('a'), /O\\PQ/.exec('NOPQR')[0]].join();")
+            .AsString.Should().Be("789,3,true,OPQ");
+        Run("[/\\c0/.test('\\\\c0'), /[\\c0]/.exec('\\x10')[0] === '\\x10', /[\\c*]+/.exec('\\\\c*')[0], /\\u12/.test('u12'), /[\\u1]+/.exec('u1')[0]].join();")
+            .AsString.Should().Be("true,true,\\c*,true,u1");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regular-expressions-patterns", "B.1.2 Regular Expressions Patterns")]
+    [SpecFact]
+    public void Annex_b_decimal_octal_and_control_escapes()
+    {
+        Run("JSON.stringify([/\\1(a)/.exec('aa'), /(a)\\2/.exec('a\\x02'), /\\08/.exec('\\x008')]);")
+            .AsString.Should().Be("[[\"a\",\"a\"],[\"a\\u0002\",\"a\"],[\"\\u00008\"]]");
+        Run("[/\\377/.test('\\xff'), /[\\1]/.test('\\x01'), /[\\8]/.test('8'), /[\\c_]/.test('\\x1f')].join();")
+            .AsString.Should().Be("true,true,true,true");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regular-expressions-patterns", "B.1.2 Regular Expressions Patterns")]
+    [SpecFact]
+    public void Annex_b_literal_k_braces_and_property_escapes()
+    {
+        Run("JSON.stringify([/\\k/.exec('k'), /\\k<a>/.exec('k<a>'), /a{1,/.exec('a{1,'), /a{,2}/.exec('a{,2}'), /\\p{Letter}/.exec('ap{Letter}')]);")
+            .AsString.Should().Be("[[\"k\"],[\"k<a>\"],[\"a{1,\"],[\"a{,2}\"],[\"p{Letter}\"]]");
+        Run(@"['\\k<a(?<b>x)', '\\k(?<a>x)'].map(function (p) {
+                  try { new RegExp(p); return 'no error'; } catch (e) { return e.name; } }).join();")
+            .AsString.Should().Be("SyntaxError,SyntaxError");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regular-expressions-patterns", "B.1.2 Regular Expressions Patterns")]
+    [SpecFact]
+    public void Annex_b_class_ranges_with_a_class_escape_are_unions()
+    {
+        Run("[/[a-\\d]/.test('-'), /[a-\\d]/.test('5'), /[a-\\d]/.test('b'), /[\\d-\\w]/.test('-'), /[\\d-\\w]/.test('x'), /[\\d-\\w]/.test(' ')].join();")
+            .AsString.Should().Be("true,true,false,true,true,false");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype.compile", "B.2.4.1 RegExp.prototype.compile")]
+    [SpecFact]
+    public void Compile_requires_legacy_features_and_a_writable_last_index()
+    {
+        Run(@"class R extends RegExp {}
+              var r = new R('a');
+              try { r.compile('b'); 'no error'; } catch (e) { e.constructor.name + ':' + r.source; }")
+            .AsString.Should().Be("TypeError:a");
+        Run(@"var r = /a/g;
+              Object.defineProperty(r, 'lastIndex', { value: 3, writable: false });
+              try { r.compile('b'); } catch (e) { e.constructor.name + ':' + r.test('b') + ':' + r.lastIndex; }")
+            .AsString.Should().Be("TypeError:true:3");
+        Run("var r = /a/; r.compile({ toString() { return 'x+'; } }, { toString() { return 'g'; } }); r.source + '/' + r.flags;")
+            .AsString.Should().Be("x+/g");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-%symbol.split%", "22.2.6.14 RegExp.prototype [ %Symbol.split% ]")]
+    [SpecFact]
+    public void Split_reads_match_through_the_species_constructor()
+    {
+        Run(@"var r = /a/;
+              Object.defineProperty(r, Symbol.match, { get() { r.compile('b'); } });
+              r[Symbol.split]('abba').join(',');")
+            .AsString.Should().Be("a,,a");
+    }
+
     [TestMethod]
     public void Backtracking_past_the_choice_limit_throws_range_error()
     {
