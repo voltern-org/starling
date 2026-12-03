@@ -22,6 +22,7 @@ namespace Starling.Js.Test262.Tests;
 ///   STARLING_TEST262_TIMEOUT_MS  per-scenario timeout (default 5000)
 ///   STARLING_TEST262_FLOOR   floor override, percent (applies to every bucket run)
 ///   STARLING_TEST262_DIRS    ad-hoc scope for Conformance_custom_scope only
+///   STARLING_TEST262_UNSKIP  comma-separated feature tags to run despite the out-of-scope skip set
 ///   STARLING_TEST262_WORKERS parallel worker processes (default: CPU count, max 8; 0 = serial)
 ///   STARLING_TEST262_ZERO    fail when any scenario fails or times out (1/true)
 /// </summary>
@@ -37,9 +38,13 @@ public class Test262Tests
     // Ratchet floors, percent. Raise deliberately after a measured improvement;
     // never lower. 0 = report-only (bucket not yet baselined).
     private const double LanguageFloor = 99.4d; // 99.54% — destructuring IteratorClose and target order, with/eval scope, ToNumeric updates, delete bindings, arrow new/this (2026-12-02)
+
     private const double BuiltInsFloor = 95.9d; // 96.02% — Iterator 5.7->100, Promise 71.5->100, Function 77.5->99.6 (2026-07-07)
+
     private const double Intl402Floor = 99.5d;  // 99.81% — DateTimeFormat/Collator/Locale/ListFormat/RelativeTimeFormat/Segmenter/PluralRules/DisplayNames engines (2026-07-07)
+
     private const double AnnexBFloor = 85d;   // 85.38% — + catch-pattern bindings forced catch-local in eval/script tops (2026-07-06)
+
     private const double StagingFloor = 61d;   // 61.51% after the day-2 sweep + agent merges (2026-07-06)
 
     [TestMethod]

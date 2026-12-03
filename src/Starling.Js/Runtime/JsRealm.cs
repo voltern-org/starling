@@ -11,7 +11,7 @@ namespace Starling.Js.Runtime;
 /// installers fill in constructors, prototype methods, and namespace objects in
 /// dependency order during <see cref="JsRuntime"/> startup.
 /// </remarks>
-public sealed class JsRealm
+public sealed partial class JsRealm
 {
     public JsObject GlobalObject { get; }
 

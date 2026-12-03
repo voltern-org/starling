@@ -61,25 +61,56 @@ public sealed class Test262Runner
     /// are unambiguously beyond ES2024.</summary>
     internal static readonly HashSet<string> OutOfScopeFeatures = new(StringComparer.Ordinal)
     {
+        // One tag per line, so a change to one tag does not conflict with
+        // a change to its neighbour.
+
         // Stage-3 proposals (not in any published edition):
-        "decorators", "explicit-resource-management", "Temporal", "ShadowRealm",
-        "import-attributes", "import-assertions",
+        "decorators",
+        "explicit-resource-management",
+        "Temporal",
+        "ShadowRealm",
+        "import-attributes",
+        "import-assertions",
+
         // Source-phase imports (`import source x from …`, `import.source(…)`):
         // a Stage-3 proposal beyond ES2024. Test262 tags it `source-phase-imports`
         // (plural); the earlier singular spelling never matched, so these were
         // run and counted as failures.
-        "source-phase-imports", "source-phase-import",
-        "import-defer", "tail-call-optimization",
+        "source-phase-imports",
+        "source-phase-import",
+        "import-defer",
+        "tail-call-optimization",
+
         // Worker-only shared memory is outside this runner's scope:
-        "Atomics", "SharedArrayBuffer",
+        "Atomics",
+        "SharedArrayBuffer",
+
         // ES2025+ library proposals:
-        "set-methods", "Float16Array", "uint8array-base64",
-        "regexp-duplicate-named-groups", "promise-try", "regexp-escape",
+        "set-methods",
+        "Float16Array",
+        "uint8array-base64",
+        "regexp-duplicate-named-groups",
+        "promise-try",
+        "regexp-escape",
         "regexp-modifiers",
-        "Array.fromAsync", "json-parse-with-source", "iterator-sequencing",
+        "Array.fromAsync",
+        "json-parse-with-source",
+        "iterator-sequencing",
+
         // ECMA-402 (Intl) is outside this runner's scope:
-        "Intl.DurationFormat", "Intl-enumeration", "Intl.Locale-info",
+        "Intl.DurationFormat",
+        "Intl-enumeration",
+        "Intl.Locale-info",
     };
+
+    /// <summary>Tags from <see cref="OutOfScopeFeatures"/> to run anyway, read
+    /// from <c>STARLING_TEST262_UNSKIP</c> (comma-separated). Lets a lane measure
+    /// a skipped feature without editing the skip set; the skip set and the
+    /// floors change together in one change.</summary>
+    internal static readonly HashSet<string> UnskippedFeatures = new(
+        (Environment.GetEnvironmentVariable("STARLING_TEST262_UNSKIP") ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        StringComparer.Ordinal);
 
     /// <summary>Filesystem module host: resolves a (relative) specifier against
     /// the referrer's directory and reads the file. Lets dynamic <c>import()</c>
@@ -132,7 +163,7 @@ public sealed class Test262Runner
         // understate conformance against the targeted surface.
         foreach (var f in meta.Features)
         {
-            if (OutOfScopeFeatures.Contains(f))
+            if (OutOfScopeFeatures.Contains(f) && !UnskippedFeatures.Contains(f))
             {
                 return new[] { new ScenarioResult(rel, ScenarioMode.NonStrict, Outcome.Skip, "out-of-scope:" + f) };
             }

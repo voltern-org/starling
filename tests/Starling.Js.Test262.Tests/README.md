@@ -50,6 +50,10 @@ STARLING_TEST262_DIRS=language/statements/for-of \
 `STARLING_TEST262_FLOOR`, `STARLING_TEST262_WORKERS`, and
 `STARLING_TEST262_ZERO` work on every run.
 
+To measure a feature in the out-of-scope skip set (`OutOfScopeFeatures` in
+`Test262Runner.cs`) without editing it, list its tags in
+`STARLING_TEST262_UNSKIP`, for example `STARLING_TEST262_UNSKIP=Atomics,SharedArrayBuffer`.
+
 ## Reading results
 
 Keep each run's summary and bucket scope with its results. A result for one

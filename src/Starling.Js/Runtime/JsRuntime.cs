@@ -13,7 +13,7 @@ namespace Starling.Js.Runtime;
 /// <c>WindowBinding</c>. Tests and low-level hosts can still use this type
 /// directly with a custom host surface.
 /// </remarks>
-public sealed class JsRuntime
+public sealed partial class JsRuntime
 {
     // Shared ActivitySource with the rest of the engine subsystems
     // (StarlingTelemetry.SourceName = "Starling.Engine"). Telemetry listeners
@@ -51,6 +51,33 @@ public sealed class JsRuntime
             Realm.ConsoleSink = (level, message) => value(LevelName(level), message);
         }
     }
+
+    /// <summary>The shared lazy-install thunk of the ArrayBuffer, DataView and
+    /// typed array globals. A lane that adds a global to that cluster (for
+    /// example <c>Float16Array</c>) reserves it with this same delegate, so the
+    /// first touch of any name in the cluster installs all of them.</summary>
+    private Action InstallBufferCluster { get; set; } = null!;
+
+    partial void InstallLaneA1();
+    partial void InstallLaneA2();
+    partial void InstallLaneB1();
+    partial void InstallLaneB2();
+    partial void InstallLaneC();
+    partial void InstallLaneD1();
+    partial void InstallLaneD2();
+    partial void InstallLaneE1();
+    partial void InstallLaneE2();
+    partial void InstallLaneF1();
+    partial void InstallLaneF2();
+    partial void InstallLaneG();
+    partial void InstallLaneH1();
+    partial void InstallLaneH2();
+    partial void InstallLaneI();
+    partial void InstallLaneTA();
+    partial void InstallLaneTB();
+    partial void InstallLaneTC();
+    partial void InstallLaneTD();
+    partial void InstallLaneTE();
 
     public JsRuntime()
     {
@@ -92,7 +119,7 @@ public sealed class JsRuntime
         // JsGlobalObject.Materialize clears the rest from the registry.
         {
             var g = (JsGlobalObject)Realm.GlobalObject;
-            Action installBuffers = () =>
+            Action installBuffers = InstallBufferCluster = () =>
             {
                 ArrayBufferCtor.Install(Realm);
                 DataViewCtor.Install(Realm);
@@ -121,6 +148,29 @@ public sealed class JsRuntime
         BigIntCtor.Install(Realm);  // B4-3 — depends on Function.prototype only.
         ((JsGlobalObject)Realm.GlobalObject).ReserveLazyGlobal("Proxy", () => ProxyCtor.Install(Realm));   // B4-4 — depends on Function.prototype only (lazy).
         ((JsGlobalObject)Realm.GlobalObject).ReserveLazyGlobal("Reflect", () => ReflectObj.Install(Realm)); // B4-4 — depends on Symbol (for @@toStringTag) (lazy).
+        // One install hook per lane. A lane implements its own hook in
+        // JsRuntime.<Lane>.cs, so a new global needs no edit to this list.
+        // Hooks run after every built-in above is installed or reserved.
+        InstallLaneA1();
+        InstallLaneA2();
+        InstallLaneB1();
+        InstallLaneB2();
+        InstallLaneC();
+        InstallLaneD1();
+        InstallLaneD2();
+        InstallLaneE1();
+        InstallLaneE2();
+        InstallLaneF1();
+        InstallLaneF2();
+        InstallLaneG();
+        InstallLaneH1();
+        InstallLaneH2();
+        InstallLaneI();
+        InstallLaneTA();
+        InstallLaneTB();
+        InstallLaneTC();
+        InstallLaneTD();
+        InstallLaneTE();
         // §19.1 value properties of the global object. undefined/NaN/Infinity
         // are non-writable, non-enumerable, NON-configurable — which also makes
         // them "restricted global properties" (§9.1.1.4.14): a top-level

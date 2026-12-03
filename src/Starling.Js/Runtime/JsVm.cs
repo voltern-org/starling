@@ -26,7 +26,7 @@ namespace Starling.Js.Runtime;
 /// <see cref="StackOverflowException"/>.
 /// </para>
 /// </remarks>
-public sealed class JsVm
+public sealed partial class JsVm
 {
     private readonly JsRuntime _runtime;
     private readonly ILogger _log;
