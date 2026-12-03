@@ -63,6 +63,17 @@ internal sealed class Test262Agents : IDisposable
             _timers.TryAdd(timer, true);
             timer.Change(delay, Timeout.InfiniteTimeSpan);
         }
+
+        // Due stays undisposed: a callback already running may still set it.
+        public void CancelTimers()
+        {
+            foreach (var timer in _timers.Keys)
+            {
+                timer.Dispose();
+            }
+
+            _timers.Clear();
+        }
     }
 
     private sealed class Agent
@@ -126,6 +137,11 @@ internal sealed class Test262Agents : IDisposable
         foreach (var agent in _agents)
         {
             agent.Thread.Join(1_000);
+        }
+
+        foreach (var (_, jobs) in _timeouts)
+        {
+            jobs.CancelTimers();
         }
 
         _stop.Dispose();

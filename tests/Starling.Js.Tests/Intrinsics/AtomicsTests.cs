@@ -84,18 +84,28 @@ public class AtomicsTests
         var mainVm = new JsVm(main);
         var mainBuffer = (JsArrayBuffer)Run(mainVm, SharedInt32 + "i32.buffer;").AsObject;
         string? result = null;
+        Exception? failure = null;
         var worker = new Thread(() =>
         {
-            var agent = new JsRuntime { CanBlock = true };
-            agent.SetGlobal("sab", JsValue.Object(SharedArrayBufferCtor.CreateSharing(agent.Realm, mainBuffer)));
-            result = Run(new JsVm(agent), "Atomics.wait(new Int32Array(sab), 0, 0, 10000);").AsString;
-        });
+            try
+            {
+                var agent = new JsRuntime { CanBlock = true };
+                agent.SetGlobal("sab", JsValue.Object(SharedArrayBufferCtor.CreateSharing(agent.Realm, mainBuffer)));
+                result = Run(new JsVm(agent), "Atomics.wait(new Int32Array(sab), 0, 0, 10000);").AsString;
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+        })
+        { IsBackground = true };
         worker.Start();
 
         var woken = Run(mainVm,
             "var deadline = Date.now() + 5000, n = 0; while (n === 0 && Date.now() < deadline) { n = Atomics.notify(i32, 0); } n;").AsNumber;
         worker.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
 
+        failure.Should().BeNull();
         woken.Should().Be(1);
         result.Should().Be("ok");
     }
