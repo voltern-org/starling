@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -278,6 +279,19 @@ public class JsGeneratorAdvancedTests
             saw
         ");
         r.AsString.Should().Be("F");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-properties-of-generator-prototype", "Properties of the %GeneratorPrototype% Object")]
+    public void Generator_prototype_inherits_Symbol_iterator_and_owns_only_toStringTag()
+    {
+        Eval(@"
+            var proto = Object.getPrototypeOf(function* () {}).prototype;
+            var it = (function* () { yield 1; })();
+            Object.getOwnPropertySymbols(proto).map(String).join() + '|' +
+                (it[Symbol.iterator]() === it) + '|' +
+                (proto[Symbol.iterator] === Object.getPrototypeOf([][Symbol.iterator]()).__proto__[Symbol.iterator])
+        ").AsString.Should().Be("Symbol(Symbol.toStringTag)|true|true");
     }
 
     private static JsValue Eval(string src)

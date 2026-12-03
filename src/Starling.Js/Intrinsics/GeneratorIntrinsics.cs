@@ -29,12 +29,6 @@ public static class GeneratorIntrinsics
             isConstructor: false);
         proto.DefineOwnProperty("throw", PropertyDescriptor.BuiltinMethod(JsValue.Object(thr)));
 
-        // [Symbol.iterator]() { return this }
-        var iter = new JsNativeFunction(realm, "[Symbol.iterator]", 0,
-            (thisV, _) => thisV, isConstructor: false);
-        proto.DefineOwnProperty(SymbolCtor.Iterator,
-            PropertyDescriptor.BuiltinMethod(JsValue.Object(iter)));
-
         proto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Generator"), writable: false, enumerable: false, configurable: true));
 
