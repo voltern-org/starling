@@ -338,25 +338,6 @@ public static class ArrayCtor
         return arr;
     }
 
-    /// <summary>§7.3.5 GetMethod on a value (GetV semantics — primitives
-    /// resolve through their wrapper prototype).</summary>
-    private static JsValue GetMethod(JsRealm realm, JsValue value, JsPropertyKey key)
-    {
-        var obj = AbstractOperations.ToObject(realm, value);
-        var fn = AbstractOperations.Get(realm.ActiveVm, obj, key);
-        if (fn.IsNullish)
-        {
-            return JsValue.Undefined;
-        }
-
-        if (!AbstractOperations.IsCallable(fn))
-        {
-            throw new JsThrow(realm.NewTypeError("Property is not a function"));
-        }
-
-        return fn;
-    }
-
     // ============================================================
     //                       Statics: from / of
     // ============================================================
@@ -373,7 +354,7 @@ public static class ArrayCtor
             throw new JsThrow(realm.NewTypeError("Array.from: map fn must be callable"));
         }
 
-        var usingIterator = GetMethod(realm, items, JsPropertyKey.Symbol(SymbolCtor.Iterator));
+        var usingIterator = AbstractOperations.GetMethod(vm, items, SymbolCtor.Iterator);
         if (!usingIterator.IsUndefined)
         {
             var target = AbstractOperations.IsConstructor(thisV)
