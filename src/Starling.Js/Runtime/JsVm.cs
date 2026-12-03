@@ -128,6 +128,19 @@ public sealed partial class JsVm
 
     private static string NullishLabel(JsValue value) => value.IsNull ? "null" : "undefined";
 
+    /// <summary>§6.2.5.6 PutValue with a primitive base: [[Set]] on the wrapper
+    /// with the primitive as receiver, so an inherited setter sees the primitive
+    /// as <c>this</c> and a data write fails (TypeError in strict code).</summary>
+    private void StoreOnPrimitive(JsValue primitive, JsPropertyKey key, JsValue value, bool strict)
+    {
+        var wrapper = AbstractOperations.ToObject(_runtime.Realm, primitive);
+        if (!AbstractOperations.SetWithReceiver(this, wrapper, key, value, primitive) && strict)
+        {
+            throw new JsThrow(_runtime.Realm.NewTypeError(
+                "Cannot create property '" + key + "' on a primitive value"));
+        }
+    }
+
     /// <summary><c>obj[i]</c> for an integer Number key that names a dense
     /// array element or a string code unit. Both are own data properties, so
     /// the read has no observable side effects and skips the number-to-string
@@ -1525,6 +1538,10 @@ public sealed partial class JsVm
                                 throw new JsThrow(_runtime.Realm.NewTypeError(
                                     "Cannot set property '" + name + "' of " + NullishLabel(obj)));
                             }
+                            else
+                            {
+                                StoreOnPrimitive(obj, JsPropertyKey.String(name), value, frame.FrameStrict);
+                            }
                             Push(frame, ref stack, ref sp, ref maxSp, value);
                             break;
                         }
@@ -1605,6 +1622,10 @@ public sealed partial class JsVm
                                     throw new JsThrow(_runtime.Realm.NewTypeError(
                                         "Cannot assign to read-only property '" + pk + "'"));
                                 }
+                            }
+                            else
+                            {
+                                StoreOnPrimitive(obj, pk, value, frame.FrameStrict);
                             }
                             Push(frame, ref stack, ref sp, ref maxSp, value);
                             break;
@@ -4350,7 +4371,7 @@ public sealed partial class JsVm
                         Push(frame, ref stack, ref sp, ref maxSp, BigIntOps.Pow(_runtime.Realm, a.AsBigInt, b.AsBigInt));
                         break;
                     }
-                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(Math.Pow(JsValue.ToNumber(a), JsValue.ToNumber(b))));
+                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(MathObj.Pow(a.AsNumber, b.AsNumber)));
                     break;
                 }
             case Opcode.Neg:

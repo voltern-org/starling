@@ -603,6 +603,55 @@ public class JsOperatorsGapTests
             .Which.Value.AsObject.Get("name").AsString.Should().Be("TypeError");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-numeric-types-number-exponentiate", "6.1.6.1.3 Number::exponentiate")]
+    [SpecFact]
+    public void Exponent_of_unit_base_with_infinite_or_nan_exponent_is_nan()
+        => Eval("[1 ** Infinity, (-1) ** -Infinity, (-1) ** Infinity, 1 ** NaN].join()")
+            .AsString.Should().Be("NaN,NaN,NaN,NaN");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-putvalue", "6.2.5.6 PutValue")]
+    [SpecFact]
+    public void Property_store_on_a_primitive_uses_it_as_the_setter_receiver()
+        => Eval("""
+            var seen;
+            Object.defineProperty(String.prototype, 'q', { set: function (v) { 'use strict'; seen = typeof this + v; } });
+            'abc'.q = 1;
+            seen;
+            """).AsString.Should().Be("string1");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-putvalue", "6.2.5.6 PutValue")]
+    [SpecFact]
+    public void Strict_property_store_on_a_primitive_throws_type_error()
+    {
+        ((Action)(() => Eval("'use strict'; 'abc'.p = 1;"))).Should().Throw<JsThrow>()
+            .Which.Value.AsObject.Get("name").AsString.Should().Be("TypeError");
+        ((Action)(() => Eval("'use strict'; Symbol().p = 1;"))).Should().Throw<JsThrow>()
+            .Which.Value.AsObject.Get("name").AsString.Should().Be("TypeError");
+        Eval("'abc'.p = 1; 'abc'.p === undefined").AsBool.Should().BeTrue();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-static-semantics-assignmenttargettype", "B.3.6 Runtime Errors for Function Call Assignment Targets")]
+    [SpecFact]
+    public void Sloppy_call_assignment_target_throws_reference_error_after_the_call()
+    {
+        foreach (var target in new[] { "f() = 1", "f() += 1", "f()++", "--f()", "for (f() in { a: 1 }) {}", "for (f() of [1]) {}" })
+        {
+            Eval("var calls = 0; function f() { calls++; } var r; try { " + target + "; } catch (e) { r = e.name; } r + calls")
+                .AsString.Should().Be("ReferenceError1", target);
+        }
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-static-semantics-assignmenttargettype", "13.15.1 Static Semantics: Early Errors")]
+    [SpecFact]
+    public void Strict_call_assignment_target_is_a_syntax_error()
+    {
+        foreach (var target in new[] { "f() = 1", "f()++", "for (f() in o) {}" })
+        {
+            var act = () => JsCompiler.CompileForEval(new JsParser("'use strict'; " + target).ParseProgram());
+            act.Should().Throw<JsParseException>(target);
+        }
+    }
+
     // -----------------------------------------------------------------
     //                            Helpers
     // -----------------------------------------------------------------

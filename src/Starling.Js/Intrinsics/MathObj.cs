@@ -301,7 +301,7 @@ public static class MathObj
 
     /// <summary>§6.1.6.1.3 Number::exponentiate. IEEE pow differs for a NaN
     /// exponent with base 1 and for |base| = 1 with an infinite exponent.</summary>
-    private static double Pow(double b, double e)
+    internal static double Pow(double b, double e)
     {
         if (double.IsNaN(e))
         {

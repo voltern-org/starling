@@ -282,6 +282,19 @@ public class JsLexerTests
         First("\"\\u{1F600}\"").Value.Should().Be("😀");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-literals-string-literals", "12.9.4 String Literals")]
+    [SpecFact]
+    public void Backslash_before_line_or_paragraph_separator_is_a_line_continuation()
+    {
+        First("'a\\\u2028b'").Value.Should().Be("ab");
+        First("'a\\\u2029b'").Value.Should().Be("ab");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-static-semantics-tv", "12.9.6.1 Static Semantics: TV")]
+    [SpecFact]
+    public void Line_and_paragraph_separators_in_a_template_stay_as_written()
+        => First("`a\u2028b\u2029c\r\nd`").Value.Should().Be("a\u2028b\u2029c\nd");
+
     [TestMethod]
     public void Unterminated_string_reports_error()
     {
@@ -326,11 +339,10 @@ public class JsLexerTests
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-html-like-comments", "B.1.1 HTML-like Comments")]
     [SpecFact]
-    public void Html_close_comment_after_a_multi_line_template_is_a_syntax_error()
-    {
-        var act = () => new JsParser("`a\nb` --> c").ParseProgram();
-        act.Should().Throw<JsParseException>();
-    }
+    public void Html_close_comment_after_a_multi_line_template_is_not_a_comment()
+        => Kinds("`a\nb` --> c").Should().Equal(
+            JsTokenKind.TemplateNoSubstitution, JsTokenKind.MinusMinus, JsTokenKind.Gt,
+            JsTokenKind.Identifier, JsTokenKind.EndOfFile);
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-html-like-comments", "B.1.1 HTML-like Comments")]
     [SpecFact]
@@ -340,6 +352,58 @@ public class JsLexerTests
         program.Body.Should().ContainSingle().Which.Should().BeOfType<ExpressionStatement>()
             .Which.Expression.Should().BeOfType<AssignmentExpression>()
             .Which.Value.Should().BeOfType<ArrowFunctionExpression>();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-html-like-comments", "B.1.1 HTML-like Comments")]
+    [SpecFact]
+    public void Html_close_comment_inside_arrow_parameters_is_skipped()
+    {
+        var program = new JsParser("f = (\n--> )\n...a) => a;").ParseProgram();
+        program.Body.Should().ContainSingle().Which.Should().BeOfType<ExpressionStatement>()
+            .Which.Expression.Should().BeOfType<AssignmentExpression>()
+            .Which.Value.Should().BeOfType<ArrowFunctionExpression>();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-literals-regular-expression-literals", "12.9.5 Regular Expression Literals")]
+    [SpecFact]
+    public void Comment_openers_inside_a_regular_expression_do_not_hide_parentheses()
+    {
+        var html = () => new JsParser("x = (/<!--/, (a,\n b) => a + b);").ParseProgram();
+        html.Should().NotThrow();
+        var slashes = () => new JsParser("x = (/\\/\\//, (a,\n b) => a + b);").ParseProgram();
+        slashes.Should().NotThrow();
+        var inClass = () => new JsParser("x = (/[/]/, (a,\n b) => a + b);").ParseProgram();
+        inClass.Should().NotThrow();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-update-expressions", "13.4 Update Expressions")]
+    [SpecFact]
+    public void Slash_after_postfix_update_in_arrow_parameters_divides()
+    {
+        var inBody = () => new JsParser("(function () { var x = i++ / 2, f = (a, b = c / d) => a; })();").ParseProgram();
+        inBody.Should().NotThrow();
+        var inDefault = () => new JsParser("g = (a = i++ / 2, ...r) => a;").ParseProgram();
+        inDefault.Should().NotThrow();
+        var decrement = () => new JsParser("g = (a = i-- / 2, ...r) => a;").ParseProgram();
+        decrement.Should().NotThrow();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ecmascript-language-lexical-grammar", "12 ECMAScript Language: Lexical Grammar")]
+    [SpecFact]
+    public void Slash_after_a_keyword_in_arrow_parameters_opens_a_regular_expression()
+    {
+        var rest = () => new JsParser("f = (a = function (s) { return /a+/.test(s) ? (1 / 2) : 0 }, ...r) => a;").ParseProgram();
+        rest.Should().NotThrow();
+        var call = () => new JsParser("(function (s) { return /a+/.test(s) ? ((x = 1 / 2) => x)() : 0 })('a');").ParseProgram();
+        call.Should().NotThrow();
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-rules-of-automatic-semicolon-insertion", "12.10 Automatic Semicolon Insertion")]
+    [SpecFact]
+    public void Line_terminator_inside_a_template_does_not_insert_a_semicolon()
+    {
+        var act = () => new JsParser("x = `a\nb` y").ParseProgram();
+        act.Should().Throw<JsParseException>();
     }
 
     // ----- Punctuators ----------------------------------------------------

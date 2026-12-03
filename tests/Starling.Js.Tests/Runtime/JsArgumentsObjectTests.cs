@@ -190,6 +190,17 @@ public class JsArgumentsObjectTests
             generator1.next().value + '|' + generator2.next().value;
         ").AsString.Should().Be("42:undefined|10:undefined");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    [SpecFact]
+    public void Parameter_default_and_body_see_one_arguments_object()
+        => Eval("function f(a = arguments) { return a === arguments; } f()").AsBool.Should().BeTrue();
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    [SpecFact]
+    public void Var_named_arguments_starts_as_the_arguments_object()
+        => Eval("function f() { var arguments; return typeof arguments + ':' + arguments.length; } f(1, 2)")
+            .AsString.Should().Be("object:2");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

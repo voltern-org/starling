@@ -300,7 +300,9 @@ public ref partial struct JsParser
         {
             var asyncPeek = _lex.Peek();
             // `async <ident> =>` — concise async arrow with single identifier param.
-            if (asyncPeek.Kind == JsTokenKind.Identifier)
+            // §15.9 — no LineTerminator between `async` and the parameter;
+            // with one, `async` is an IdentifierReference ended by ASI.
+            if (asyncPeek.Kind == JsTokenKind.Identifier && !asyncPeek.PrecededByLineTerminator)
             {
                 // We need a 3rd token, but Peek only gives one. Save+consume.
                 var asyncTok = Advance();
@@ -384,7 +386,7 @@ public ref partial struct JsParser
             // async function expression `async function(){…}(args)` attaches its
             // call instead of orphaning the '(' — returning the bare function
             // here skipped ParseCallAndMemberTail and broke github's async IIFEs.
-            if (asyncPeek.Kind == JsTokenKind.Function)
+            if (asyncPeek.Kind == JsTokenKind.Function && !asyncPeek.PrecededByLineTerminator)
             {
                 var asyncTok = Advance(); // async
                 return ContinueAssignment(ParseFunctionExpression(asyncTok.Start, isAsync: true));
@@ -1130,6 +1132,13 @@ public ref partial struct JsParser
                 Expect(JsTokenKind.RBracket, "expected ']' after computed property");
                 node = new MemberExpression(node, idx,
                     Computed: true, Optional: false, node.Start, end);
+            }
+            else if (Check(JsTokenKind.TemplateNoSubstitution) || Check(JsTokenKind.TemplateHead))
+            {
+                // §13.3.1 — `MemberExpression TemplateLiteral` is a MemberExpression,
+                // so `new tag`x`` calls the tag first and constructs its result.
+                var quasi = ParseTemplateLiteral();
+                node = new TaggedTemplateExpression(node, quasi, node.Start, quasi.End);
             }
             else
             {

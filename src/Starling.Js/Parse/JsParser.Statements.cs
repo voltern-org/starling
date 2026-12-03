@@ -200,7 +200,8 @@ public ref partial struct JsParser
         // B1b-2c — `async function` at statement level → async function decl.
         // §12.7.2 — an escaped `async` is never the keyword.
         if (_current.Kind == JsTokenKind.Identifier && _current.TextEquals("async")
-            && !_current.ContainsEscape && _lex.Peek().Kind == JsTokenKind.Function)
+            && !_current.ContainsEscape && _lex.Peek().Kind == JsTokenKind.Function
+            && !_lex.Peek().PrecededByLineTerminator)
         {
             var asyncStart = _current.Start;
             Advance(); // async

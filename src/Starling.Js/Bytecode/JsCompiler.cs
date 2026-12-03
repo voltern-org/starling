@@ -232,6 +232,10 @@ public sealed partial class JsCompiler
     /// arguments object; anything else stays unmapped.</summary>
     private bool _paramsAreSimple;
 
+    /// <summary>True once this function created its arguments object, so the
+    /// body-time binding does not create a second one after the parameter defaults.</summary>
+    private bool _argumentsObjectBound;
+
     /// <summary>wp:M3-79 — statement completion value (§13–§14 + §13.2.13
     /// UpdateEmpty). When compiling eval / Program code (<see cref="CompileForEval"/>
     /// / <see cref="CompileForDirectEval"/>) this holds a reserved local slot that
@@ -6095,15 +6099,23 @@ public sealed partial class JsCompiler
     /// the slot is boxed into a Cell first so the closure shares the object.</summary>
     private void MaybeBindArguments(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
     {
-        // An explicit param/var/function named `arguments` shadows the implicit
-        // one — the scope already owns the name, so don't synthesize.
-        if (_scopes.Any(s => s.ContainsKey("arguments")))
+        // §10.2.11 steps 15-18 — a parameter, function or lexical declaration
+        // named `arguments` replaces the object; a `var arguments` does not, and
+        // the object becomes that var's initial value.
+        if (_argumentsObjectBound || ParamsBindArguments(parameters) || IsLexicalLocal("arguments")
+            || body.Any(st => st is FunctionDeclaration { Name.Name: "arguments" }))
         {
             return;
         }
 
         if (!CaptureAnalysis.ReferencesArguments(parameters, body))
         {
+            return;
+        }
+
+        if (TryResolveLocal("arguments", out var varSlot))
+        {
+            EmitArgumentsObject(parameters, varSlot);
             return;
         }
 
@@ -6116,6 +6128,13 @@ public sealed partial class JsCompiler
             _b.MarkCaptured(slot);
             _b.EmitSlot(Opcode.InitCellLocal, slot);
         }
+
+        EmitArgumentsObject(parameters, slot);
+    }
+
+    private void EmitArgumentsObject(IReadOnlyList<Expression> parameters, int slot)
+    {
+        _argumentsObjectBound = true;
 
         // wp:M3-80 — §10.4.4.6 CreateMappedArgumentsObject. A non-strict function
         // with a simple parameter list (every formal a plain identifier) gets the

@@ -289,7 +289,7 @@ public ref partial struct JsParser
         }
         // `async function …` declaration is never allowed as a sub-statement.
         if (_current.Kind == JsTokenKind.Identifier && _current.TextEquals("async")
-            && _lex.Peek().Kind == JsTokenKind.Function)
+            && _lex.Peek().Kind == JsTokenKind.Function && !_lex.Peek().PrecededByLineTerminator)
         {
             throw new JsParseException(
                 "async function declaration cannot appear in a single-statement context",

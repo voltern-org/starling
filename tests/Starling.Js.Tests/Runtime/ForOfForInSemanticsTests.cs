@@ -259,6 +259,22 @@ public class ForOfForInSemanticsTests
         };
     ";
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-initializers-in-forin-statement-heads", "B.3.5 Initializers in ForIn Statement Heads")]
+    [SpecFact]
+    public void Sloppy_for_in_var_initializer_runs_before_the_enumeration()
+        => Eval("var log = []; for (var x = (log.push('init'), 'i') in {}) {} log.join() + ':' + x")
+            .AsString.Should().Be("init:i");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-initializers-in-forin-statement-heads", "B.3.5 Initializers in ForIn Statement Heads")]
+    [SpecFact]
+    public void For_in_initializer_without_var_is_a_syntax_error()
+    {
+        var bare = () => new JsParser("for (x = 0 in {}) {}").ParseProgram();
+        bare.Should().Throw<JsParseException>();
+        var strict = () => new JsParser("'use strict'; for (var x = 0 in {}) {}").ParseProgram();
+        strict.Should().Throw<JsParseException>();
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

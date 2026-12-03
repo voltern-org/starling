@@ -154,6 +154,21 @@ public class JsModernSyntaxTests
         ").AsNumber.Should().Be(42);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-async-arrow-function-definitions", "15.9 Async Arrow Function Definitions")]
+    [SpecFact]
+    public void Async_before_a_line_terminator_is_an_identifier()
+    {
+        Eval("var async = 'a', x = 'b'; var r = async\nx => x; r").AsString.Should().Be("a");
+        Eval("var async = 'a'; var g = async\nfunction h() {} typeof h + ':' + g")
+            .AsString.Should().Be("function:a");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-left-hand-side-expressions", "13.3 Left-Hand-Side Expressions")]
+    [SpecFact]
+    public void New_with_a_tagged_template_calls_the_tag_then_constructs()
+        => Eval("function tag(s) { return function C() { this.v = s[0]; }; } (new tag`x`).v")
+            .AsString.Should().Be("x");
+
     // ----------------------------------------------------- Helpers
 
     private static JsValue Eval(string src)

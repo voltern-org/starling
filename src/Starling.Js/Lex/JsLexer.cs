@@ -175,17 +175,61 @@ public ref struct JsLexer
     /// arrow-parameter parse path.</summary>
     /// <remarks>
     /// Shares the approximate scan of <see cref="LookaheadIsAsyncArrow"/>:
-    /// strings, templates, and comments are skipped so their inner parens
-    /// don't unbalance the count. Regex literals are not lexed precisely —
-    /// adequate for arrow disambiguation, matching the async variant.
+    /// strings, templates, comments and regular expression literals are
+    /// skipped so their inner parens don't unbalance the count. A `/` after a
+    /// keyword such as <c>return</c> is read as division.
     /// </remarks>
     public bool LookaheadIsArrowFromParen(int afterOpenParenOffset)
     {
         var i = afterOpenParenOffset;
         var depth = 1; // caller is positioned just inside the opening (
+        // §B.1.1 — `-->` opens a comment only at the start of a line.
+        var atLineStart = false;
+        // A `/` after an operand divides; elsewhere it opens a regular
+        // expression literal, whose body may hold `(`, `)`, quotes and `//`.
+        var afterOperand = false;
         for (; i < _src.Length; i++)
         {
             var c = _src[i];
+            if (IsLineTerminator(c))
+            {
+                atLineStart = true;
+                continue;
+            }
+
+            if (IsWhitespace(c))
+            {
+                continue;
+            }
+
+            if ((c == '/' && i + 1 < _src.Length && _src[i + 1] == '/') || StartsHtmlOpenComment(i)
+                || (atLineStart && !_module && i + 2 < _src.Length && c == '-' && _src[i + 1] == '-' && _src[i + 2] == '>'))
+            {
+                while (i + 1 < _src.Length && !IsLineTerminator(_src[i + 1]))
+                {
+                    i++;
+                }
+
+                continue;
+            }
+            if (c == '/' && i + 1 < _src.Length && _src[i + 1] == '*')
+            {
+                i += 2;
+                while (i + 1 < _src.Length && !(_src[i] == '*' && _src[i + 1] == '/'))
+                {
+                    if (IsLineTerminator(_src[i]))
+                    {
+                        atLineStart = true;
+                    }
+
+                    i++;
+                }
+
+                i++; // skip the '/'
+                continue;
+            }
+
+            atLineStart = false;
             if (c == '"' || c == '\'')
             {
                 var quote = c;
@@ -199,6 +243,8 @@ public ref struct JsLexer
 
                     i++;
                 }
+
+                afterOperand = true;
                 continue;
             }
             if (c == '`')
@@ -209,26 +255,52 @@ public ref struct JsLexer
                     i++;
                 }
 
+                afterOperand = true;
                 continue;
             }
-            if ((c == '/' && i + 1 < _src.Length && _src[i + 1] == '/') || StartsHtmlOpenComment(i))
+            if (c == '/' && !afterOperand)
             {
-                while (i < _src.Length && _src[i] != '\n')
+                var inClass = false;
+                for (i++; i < _src.Length && !IsLineTerminator(_src[i]); i++)
+                {
+                    if (_src[i] == '\\')
+                    {
+                        i++;
+                    }
+                    else if (_src[i] == '[')
+                    {
+                        inClass = true;
+                    }
+                    else if (_src[i] == ']')
+                    {
+                        inClass = false;
+                    }
+                    else if (_src[i] == '/' && !inClass)
+                    {
+                        break;
+                    }
+                }
+
+                afterOperand = true;
+                continue;
+            }
+            if (IsIdStart(c))
+            {
+                var wordStart = i;
+                while (i + 1 < _src.Length && IsIdPart(_src[i + 1]))
                 {
                     i++;
                 }
 
+                // A `/` after a keyword such as `return` opens a regular expression.
+                afterOperand = !IsKeywordBeforeExpression(_src.Slice(wordStart, i + 1 - wordStart));
                 continue;
             }
-            if (c == '/' && i + 1 < _src.Length && _src[i + 1] == '*')
+            if (c is '+' or '-' && i + 1 < _src.Length && _src[i + 1] == c)
             {
-                i += 2;
-                while (i + 1 < _src.Length && !(_src[i] == '*' && _src[i + 1] == '/'))
-                {
-                    i++;
-                }
-
-                i++; // skip the '/'
+                // A postfix `++`/`--` ends an operand and a prefix one precedes
+                // one, so the pair leaves the operand state as it was.
+                i++;
                 continue;
             }
             if (c == '(')
@@ -240,6 +312,8 @@ public ref struct JsLexer
                 depth--;
                 if (depth == 0) { i++; break; }
             }
+
+            afterOperand = c is ')' or ']' or '}' or '.' || char.IsLetterOrDigit(c) || c is '_' or '$';
         }
         // Skip whitespace AND comments between ')' and a possible '=>'
         // (`( a, b ) /* e */ => body` is a valid arrow head).
@@ -275,6 +349,12 @@ public ref struct JsLexer
     private bool StartsHtmlOpenComment(int i)
         => !_module && i + 3 < _src.Length && _src[i] == '<' && _src[i + 1] == '!'
             && _src[i + 2] == '-' && _src[i + 3] == '-';
+
+    /// <summary>Reserved words after which an expression starts, so a <c>/</c>
+    /// that follows one opens a regular expression literal.</summary>
+    private static bool IsKeywordBeforeExpression(ReadOnlySpan<char> word)
+        => word is "return" or "typeof" or "instanceof" or "in" or "new" or "delete"
+            or "void" or "throw" or "case" or "do" or "else";
 
     /// <summary>Drain to a list. Useful for tests; not for production parsing.</summary>
     public List<JsToken> Drain()
@@ -512,7 +592,7 @@ public ref struct JsLexer
                             AdvanceRaw();
                         }
 
-                        _i++; _line++; _col = 1; _precedingLineTerm = true;
+                        _i++; _line++; _col = 1;
                         continue;
                     }
                     _lastEscapeWasInvalid = false;
@@ -526,14 +606,15 @@ public ref struct JsLexer
                 }
                 if (IsLineTerminator(c))
                 {
-                    // Raw newlines are legal inside templates; track them for ASI.
-                    _precedingLineTerm = true;
+                    // A line terminator inside a template is part of the token,
+                    // so it does not count for ASI before the next token.
                     if (c == '\r' && _i + 1 < _src.Length && _src[_i + 1] == '\n')
                     {
                         AdvanceRaw();
                     }
 
-                    sb.Append('\n');
+                    // §12.9.6 — only CR and CRLF normalize to LF; LS and PS stay.
+                    sb.Append(c == '\r' ? '\n' : c);
                     _i++; _line++; _col = 1;
                     continue;
                 }
@@ -1360,6 +1441,9 @@ public ref struct JsLexer
             case '"': return "\"";
             case '\\': return "\\";
             case '\n': return "";     // line continuation
+            case '\u2028':
+            case '\u2029':
+                return "";             // §12.9.4 — LS and PS are line continuations too
             case '\r':
                 if (_i < _src.Length && _src[_i] == '\n')
                 {
