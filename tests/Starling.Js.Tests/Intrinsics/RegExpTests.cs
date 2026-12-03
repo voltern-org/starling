@@ -595,6 +595,25 @@ public class RegExpTests
             r.join();
             """).AsString.Should().Be("1|2|3,SyntaxError");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-@@split", "22.2.6.14 RegExp.prototype [ @@split ]")]
+    [SpecFact]
+    public void Split_with_an_own_match_key_uses_the_sticky_species_splitter()
+        => Run("""
+            var r = /,/y;
+            r[Symbol.match] = true;
+            r[Symbol.split]("a,b").join("|");
+            """).AsString.Should().Be("a|b");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-isregexp", "7.2.6 IsRegExp")]
+    [SpecFact]
+    public void Split_reads_match_through_a_proxy_prototype_with_get_only()
+        => Run("""
+            delete RegExp.prototype[Symbol.match];
+            var p = new Proxy({}, { getOwnPropertyDescriptor() { throw new Error("gOPD"); } });
+            Object.setPrototypeOf(RegExp.prototype, p);
+            /,/[Symbol.split]("a,b").join("|");
+            """).AsString.Should().Be("a|b");
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();

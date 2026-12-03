@@ -1693,12 +1693,23 @@ public static class RegExpCtor
     }
 
     // Constructing the splitter runs IsRegExp, which reads @@match. Only a
-    // truthy data property, or none, keeps that read free of user code and
-    // the receiver treated as a RegExp.
+    // truthy data property inherited from a non-Proxy object, or none, keeps
+    // that read free of user code and the receiver treated as a RegExp. Any
+    // own @@match or a Proxy on the chain leaves the read to the generic path.
     private static bool MatchKeyIsInert(JsRegExp re)
     {
-        for (var o = (JsObject?)re; o is not null; o = o.GetPrototypeOf())
+        if (re.GetOwnPropertyDescriptor(SymbolCtor.Match) is not null)
         {
+            return false;
+        }
+
+        for (var o = re.GetPrototypeOf(); o is not null; o = o.GetPrototypeOf())
+        {
+            if (o is JsProxy)
+            {
+                return false;
+            }
+
             if (o.GetOwnPropertyDescriptor(SymbolCtor.Match) is { } d)
             {
                 return !d.IsAccessor && JsValue.ToBoolean(d.Value);
