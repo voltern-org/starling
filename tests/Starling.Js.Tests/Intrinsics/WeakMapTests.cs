@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>End-to-end coverage for <c>WeakMap</c> (B3-3).</summary>
@@ -159,6 +160,57 @@ public class WeakMapTests
 
         value.TryGetTarget(out _).Should().BeFalse();
         GC.KeepAlive(map);
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-weakmap.prototype.set", "WeakMap.prototype.set")]
+    public void Agents_on_two_threads_keep_their_own_entries_for_a_well_known_symbol_key()
+    {
+        const string Script = """
+            var maps = [];
+            for (var k = 0; k < 32; k++) { maps.push(new WeakMap()); }
+            var result = 'ok';
+            for (var i = 0; i < 20000 && result === 'ok'; i++) {
+              var m = maps[i % 32];
+              m.set(Symbol.iterator, i);
+              if (m.get(Symbol.iterator) !== i) { result = 'lost ' + i; }
+              if (i % 7 === 0) {
+                m.delete(Symbol.iterator);
+                if (m.has(Symbol.iterator)) { result = 'kept after delete ' + i; }
+              }
+            }
+            result;
+            """;
+        var results = new string?[2];
+        var start = new Barrier(2);
+        var threads = new Thread[2];
+        for (var t = 0; t < 2; t++)
+        {
+            var index = t;
+            threads[t] = new Thread(() =>
+            {
+                try
+                {
+                    var vm = new JsVm(new JsRuntime());
+                    var chunk = JsCompiler.CompileForEval(new JsParser(Script).ParseProgram());
+                    start.SignalAndWait();
+                    results[index] = vm.Run(chunk).AsString;
+                }
+                catch (Exception e)
+                {
+                    results[index] = e.GetType().Name + ": " + e.Message;
+                }
+            })
+            { IsBackground = true };
+            threads[t].Start();
+        }
+
+        foreach (var thread in threads)
+        {
+            thread.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        }
+
+        results.Should().Equal("ok", "ok");
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

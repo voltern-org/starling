@@ -12,9 +12,66 @@ public sealed class JsWeakMap : JsObject
 {
     public JsWeakMap(JsRealm realm) : base(realm.WeakMapPrototype) { }
 
-    public bool Has(WeakKey key) => EntriesOf(key) is { } entries && entries.TryGetValue(this, out _);
+    // Well-known symbols are one object for every runtime in the process, so
+    // agents on other threads can use the same symbol key at once. A symbol key
+    // locks itself; an object key belongs to one agent and needs no lock.
+    public bool Has(WeakKey key)
+    {
+        if (key.Target is JsSymbol symbol)
+        {
+            lock (symbol)
+            {
+                return HasCore(key);
+            }
+        }
+
+        return HasCore(key);
+    }
 
     public bool TryGetValue(WeakKey key, out JsValue value)
+    {
+        if (key.Target is JsSymbol symbol)
+        {
+            lock (symbol)
+            {
+                return TryGetValueCore(key, out value);
+            }
+        }
+
+        return TryGetValueCore(key, out value);
+    }
+
+    public void Set(WeakKey key, JsValue value)
+    {
+        if (key.Target is JsSymbol symbol)
+        {
+            lock (symbol)
+            {
+                SetCore(key, value);
+            }
+
+            return;
+        }
+
+        SetCore(key, value);
+    }
+
+    public bool Delete(WeakKey key)
+    {
+        if (key.Target is JsSymbol symbol)
+        {
+            lock (symbol)
+            {
+                return DeleteCore(key);
+            }
+        }
+
+        return DeleteCore(key);
+    }
+
+    private bool HasCore(WeakKey key) => EntriesOf(key) is { } entries && entries.TryGetValue(this, out _);
+
+    private bool TryGetValueCore(WeakKey key, out JsValue value)
     {
         if (EntriesOf(key) is { } entries)
         {
@@ -25,14 +82,14 @@ public sealed class JsWeakMap : JsObject
         return false;
     }
 
-    public void Set(WeakKey key, JsValue value)
+    private void SetCore(WeakKey key, JsValue value)
     {
         ref var entries = ref EntriesOf(key);
         entries ??= new WeakMapEntries();
         entries.Set(this, value);
     }
 
-    public bool Delete(WeakKey key) => EntriesOf(key) is { } entries && entries.Remove(this);
+    private bool DeleteCore(WeakKey key) => EntriesOf(key) is { } entries && entries.Remove(this);
 
     private static ref WeakMapEntries? EntriesOf(WeakKey key)
     {
