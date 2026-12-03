@@ -25,7 +25,7 @@ public static class DataViewCtor
                 throw new JsThrow(realm.NewTypeError("DataView buffer must be an ArrayBuffer"));
             }
 
-            var offset = args.Length > 1 ? ArrayBufferCtor.ToIndex(realm, args[1]) : 0;
+            var offset = args.Length > 1 ? ArrayBufferCtor.ToIndexLong(realm, args[1]) : 0;
             if (buffer.IsDetached)
             {
                 throw new JsThrow(realm.NewTypeError("DataView viewed buffer is detached"));
@@ -39,7 +39,7 @@ public static class DataViewCtor
 
             var lengthArg = args.Length > 2 ? args[2] : JsValue.Undefined;
             var lengthTracking = false;
-            var viewByteLength = 0;
+            var viewByteLength = 0L;
             if (lengthArg.IsUndefined)
             {
                 if (buffer.IsResizable)
@@ -53,8 +53,8 @@ public static class DataViewCtor
             }
             else
             {
-                viewByteLength = ArrayBufferCtor.ToIndex(realm, lengthArg);
-                if ((long)offset + viewByteLength > bufferByteLength)
+                viewByteLength = ArrayBufferCtor.ToIndexLong(realm, lengthArg);
+                if (offset + viewByteLength > bufferByteLength)
                 {
                     throw new JsThrow(realm.NewRangeError("DataView byteLength out of range"));
                 }
@@ -74,12 +74,12 @@ public static class DataViewCtor
                 throw new JsThrow(realm.NewRangeError("DataView byteOffset out of range"));
             }
 
-            if (!lengthArg.IsUndefined && (long)offset + viewByteLength > bufferByteLength)
+            if (!lengthArg.IsUndefined && offset + viewByteLength > bufferByteLength)
             {
                 throw new JsThrow(realm.NewRangeError("DataView byteLength out of range"));
             }
 
-            return JsValue.Object(new JsDataView(instProto, buffer, offset, viewByteLength, lengthTracking));
+            return JsValue.Object(new JsDataView(instProto, buffer, (int)offset, (int)viewByteLength, lengthTracking));
         }, isConstructor: true);
         ctor.SetPrototypeOf(realm.FunctionPrototype);
         ArrayBufferCtor.DefineData(ctor, "prototype", JsValue.Object(proto), false, false, false);
@@ -195,7 +195,7 @@ public static class DataViewCtor
             // §25.3.1.1 GetViewValue: receiver check, ToIndex, ToBoolean, then
             // bounds validation (detach/OOB = TypeError, range = RangeError).
             var view = ThisView(realm, thisV);
-            var offset = ArrayBufferCtor.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var offset = ArrayBufferCtor.ToIndexLong(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var le = args.Length > 1 && JsValue.ToBoolean(args[1]);
             var span = CheckedSpan(realm, view, offset, size);
             return read(span, le);
@@ -212,7 +212,7 @@ public static class DataViewCtor
                 throw new JsThrow(realm.NewTypeError("Cannot write into an immutable ArrayBuffer"));
             }
 
-            var offset = ArrayBufferCtor.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var offset = ArrayBufferCtor.ToIndexLong(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var n = ArrayBufferCtor.Number(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
             var le = args.Length > 2 && JsValue.ToBoolean(args[2]);
             var span = CheckedSpan(realm, view, offset, size);
@@ -229,7 +229,7 @@ public static class DataViewCtor
                 throw new JsThrow(realm.NewTypeError("Cannot write into an immutable ArrayBuffer"));
             }
 
-            var offset = ArrayBufferCtor.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var offset = ArrayBufferCtor.ToIndexLong(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var b = ToBigInt(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
             var le = args.Length > 2 && JsValue.ToBoolean(args[2]);
             var span = CheckedSpan(realm, view, offset, 8);
@@ -252,15 +252,15 @@ public static class DataViewCtor
         return view.ViewByteLength;
     }
 
-    private static Span<byte> CheckedSpan(JsRealm realm, JsDataView view, int offset, int size)
+    private static Span<byte> CheckedSpan(JsRealm realm, JsDataView view, long offset, int size)
     {
         var viewSize = CheckedByteLength(realm, view);
-        if ((long)offset + size > viewSize)
+        if (offset + size > viewSize)
         {
             throw new JsThrow(realm.NewRangeError("DataView byteOffset out of range"));
         }
 
-        return view.Buffer.GetSpan(view.ByteOffset + offset, size);
+        return view.Buffer.GetSpan(view.ByteOffset + (int)offset, size);
     }
 
     private static BigInteger ToBigInt(JsRealm realm, JsValue value)

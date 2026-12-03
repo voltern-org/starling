@@ -129,17 +129,17 @@ public static class TypedArrayCtors
     private static JsTypedArray ConstructFromArrayBuffer(JsRealm realm, JsObject proto, JsTypedArrayKind kind, JsArrayBuffer buffer, JsValue[] args)
     {
         var bpe = JsTypedArray.BytesPerElementOf(kind);
-        var offset = args.Length > 1 ? ArrayBufferCtor.ToIndex(realm, args[1]) : 0;
+        var offset = args.Length > 1 ? ArrayBufferCtor.ToIndexLong(realm, args[1]) : 0;
         if (offset % bpe != 0)
         {
             throw new JsThrow(realm.NewRangeError("TypedArray byteOffset must align to element size"));
         }
 
         var lengthArg = args.Length > 2 ? args[2] : JsValue.Undefined;
-        var explicitLength = -1;
+        var explicitLength = -1L;
         if (!lengthArg.IsUndefined)
         {
-            explicitLength = ArrayBufferCtor.ToIndex(realm, lengthArg);
+            explicitLength = ArrayBufferCtor.ToIndexLong(realm, lengthArg);
         }
 
         // The ToIndex coercions above can run user code; detachment is checked
@@ -159,7 +159,7 @@ public static class TypedArrayCtors
                     throw new JsThrow(realm.NewRangeError("TypedArray byteOffset out of range"));
                 }
 
-                return new JsTypedArray(proto, kind, buffer, offset, 0, lengthTracking: true, realm);
+                return new JsTypedArray(proto, kind, buffer, (int)offset, 0, lengthTracking: true, realm);
             }
 
             if (bufferByteLength % bpe != 0)
@@ -173,16 +173,16 @@ public static class TypedArrayCtors
                 throw new JsThrow(realm.NewRangeError("TypedArray byteOffset out of range"));
             }
 
-            return new JsTypedArray(proto, kind, buffer, offset, newByteLength / bpe, lengthTracking: false, realm);
+            return new JsTypedArray(proto, kind, buffer, (int)offset, (int)(newByteLength / bpe), lengthTracking: false, realm);
         }
 
-        var byteLength = (long)explicitLength * bpe;
+        var byteLength = explicitLength * bpe;
         if (offset + byteLength > bufferByteLength)
         {
             throw new JsThrow(realm.NewRangeError("TypedArray length out of range"));
         }
 
-        return new JsTypedArray(proto, kind, buffer, offset, explicitLength, lengthTracking: false, realm);
+        return new JsTypedArray(proto, kind, buffer, (int)offset, (int)explicitLength, lengthTracking: false, realm);
     }
 
     /// <summary>§23.2.5.1.c InitializeTypedArrayFromTypedArray.</summary>
@@ -356,10 +356,10 @@ public static class TypedArrayCtors
             throw new JsThrow(realm.NewTypeError("TypedArray.from mapFn must be callable"));
         }
 
-        var usingIterator = source.IsString
+        var usingIterator = source.IsNullish
             ? JsValue.Undefined
             : AbstractOperations.GetMethod(vm, source, SymbolCtor.Iterator);
-        if (source.IsString || !usingIterator.IsUndefined)
+        if (!usingIterator.IsUndefined)
         {
             var values = IteratorToList(realm, source, usingIterator);
             var target = TypedArrayCreate(realm, thisV, new[] { JsValue.Number(values.Count) }, values.Count, forWrite: true);
