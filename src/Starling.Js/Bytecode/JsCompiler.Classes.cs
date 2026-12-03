@@ -439,6 +439,7 @@ public sealed partial class JsCompiler
         // generator / async / async-generator methods; see EmitFunctionBody.
         sub.EmitPrologueEndIfSuspendable(md.Async, md.Generator);
         sub._currentIsAsyncGenerator = md.Async && md.Generator;
+        sub._tailCallsAllowed = !md.Async && !md.Generator;
         foreach (var s in md.Body.Body)
         {
             sub.EmitStatement(s);

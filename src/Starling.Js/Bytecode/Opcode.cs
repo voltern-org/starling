@@ -214,6 +214,14 @@ public enum Opcode : byte
     // ----- Calls -----
     Call,           // [u8 argc] callee + args on stack; this=Undefined
     CallMethod,     // [u8 argc] receiver + callee + args on stack; this=receiver
+    /// <summary>[u8 argc] — <see cref="Call"/> in tail position (§15.10.3
+    /// PrepareForTailCall). When nothing in this frame still has to run, the
+    /// callee's frame replaces it; otherwise it acts as <see cref="Call"/> and
+    /// the <c>Return</c> that follows returns the result.</summary>
+    TailCall,
+    /// <summary>[u8 argc] — <see cref="CallMethod"/> in tail position; see
+    /// <see cref="TailCall"/>.</summary>
+    TailCallMethod,
 
     /// <summary>wp:M3-71 — §19.2.1.1 PerformEval (direct path). Emitted only
     /// when the callee is a bare <c>eval</c> IdentifierReference that resolves
@@ -231,6 +239,10 @@ public enum Opcode : byte
     /// reads/writes, and runs the §19.2.1.3 EvalDeclarationInstantiation
     /// early-error checks. A non-string argument is returned unchanged.</summary>
     DirectEval,     // [u16 descriptorIdx][u8 argc] eval-intrinsic + args on stack
+    /// <summary>[u16 descriptorIdx][u8 argc] — <see cref="DirectEval"/> in tail
+    /// position. When the callee is not the eval intrinsic, the fallback call
+    /// replaces this frame as <see cref="TailCall"/> does.</summary>
+    TailDirectEval,
     /// <summary>wp:M3-72 — [u16 nameIdx] — caller-scope-aware identifier load.
     /// Emitted only when compiling direct-eval source for a free identifier that
     /// matches one of the caller's in-scope binding names. Consults the frame's
@@ -324,6 +336,12 @@ public enum Opcode : byte
     // ----- Apply-style calls (B3-2: call with materialized args array) -----
     CallApply,        // pop args-array + callee; this=Undefined
     CallApplyMethod,  // pop args-array + callee + receiver; this=receiver
+    /// <summary><see cref="CallApply"/> in tail position; see
+    /// <see cref="TailCall"/>.</summary>
+    TailCallApply,
+    /// <summary><see cref="CallApplyMethod"/> in tail position; see
+    /// <see cref="TailCall"/>.</summary>
+    TailCallApplyMethod,
     NewApply,         // pop args-array + ctor
 
     // ----- Classes (B1b-2a) -----

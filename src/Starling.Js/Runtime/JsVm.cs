@@ -1706,6 +1706,50 @@ public sealed partial class JsVm
                             break;
                         }
 
+                    case Opcode.TailCall:
+                    case Opcode.TailCallMethod:
+                        {
+                            var argc = code[ip++];
+                            var callArgs = RentArgs(argc);
+                            for (var i = argc - 1; i >= 0; i--)
+                            {
+                                callArgs[i] = Pop(stack, ref sp);
+                            }
+
+                            var callee = Pop(stack, ref sp);
+                            var receiver = op == Opcode.TailCallMethod ? Pop(stack, ref sp) : JsValue.Undefined;
+                            if (!IsCallableValue(callee))
+                            {
+                                throw new JsThrow(_runtime.Realm.NewTypeError(AtPos(chunk, ip, $"not a function: {JsValue.ToStringValue(callee)} (callee hint: '{_lastLoadName}')")));
+                            }
+
+                            if (CanReplaceFrameForTailCall(frame, callee))
+                            {
+                                // §15.10.3 PrepareForTailCall — discard this frame
+                                // and give its caller to the callee's frame.
+                                var replaced = frame;
+                                ReleaseFrame(replaced, stack, maxSp);
+                                _ = TryPushCall(callee, receiver, callArgs, replaced, ip, sp, maxSp, out var tailFrame);
+                                tailFrame.Caller = replaced.Caller;
+                                tailFrame.IsBarrier = replaced.IsBarrier;
+                                frame = tailFrame;
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                break;
+                            }
+
+                            if (TryPushCall(callee, receiver, callArgs, frame, ip, sp, maxSp, out var pushed))
+                            {
+                                frame = pushed;
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                break;
+                            }
+
+                            var tailResult = AbstractOperations.Call(this, callee, receiver, callArgs);
+                            ReturnArgs(callArgs);
+                            Push(frame, ref stack, ref sp, ref maxSp, tailResult);
+                            break;
+                        }
+
                     // LoadFunction — pull a pre-compiled JsFunction template
                     // out of the constant pool (empty upvalues) and wrap as
                     // an object value. Used only for non-capturing functions;
@@ -2160,6 +2204,38 @@ public sealed partial class JsVm
 
 
 
+
+                    case Opcode.TailCallApply:
+                    case Opcode.TailCallApplyMethod:
+                        {
+                            var argsArrV = Pop(stack, ref sp);
+                            var callee = Pop(stack, ref sp);
+                            var receiver = op == Opcode.TailCallApplyMethod ? Pop(stack, ref sp) : JsValue.Undefined;
+                            var applyArgs = ExtractApplyArgs(argsArrV);
+                            if (CanReplaceFrameForTailCall(frame, callee))
+                            {
+                                var replaced = frame;
+                                ReleaseFrame(replaced, stack, maxSp);
+                                _ = TryPushCall(callee, receiver, applyArgs, replaced, ip, sp, maxSp, out var tailFrame);
+                                tailFrame.Caller = replaced.Caller;
+                                tailFrame.IsBarrier = replaced.IsBarrier;
+                                frame = tailFrame;
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                break;
+                            }
+
+                            if (TryPushCall(callee, receiver, applyArgs, frame, ip, sp, maxSp, out var pushed))
+                            {
+                                frame = pushed;
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                break;
+                            }
+
+                            var applyResult = AbstractOperations.Call(this, callee, receiver, applyArgs);
+                            ReturnArgs(applyArgs);
+                            Push(frame, ref stack, ref sp, ref maxSp, applyResult);
+                            break;
+                        }
 
                     case Opcode.CallApply:
                         {
@@ -2982,6 +3058,7 @@ public sealed partial class JsVm
                     break;
                 }
             case Opcode.DirectEval:
+            case Opcode.TailDirectEval:
                 {
                     // wp:M3-71/72 — §19.2.1.1 PerformEval (direct path). The
                     // compiler emitted this for a bare-`eval` call resolving to
@@ -3027,6 +3104,16 @@ public sealed partial class JsVm
                     if (!IsCallableValue(callee))
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(AtPos(chunk, ip, $"not a function: {JsValue.ToStringValue(callee)} (callee hint: 'eval')")));
+                    }
+
+                    if (op == Opcode.TailDirectEval && CanReplaceFrameForTailCall(frame, callee))
+                    {
+                        // The hot loop sees t_current change and loads the callee's frame.
+                        ReleaseFrame(frame, stack, maxSp);
+                        _ = TryPushCall(callee, JsValue.Undefined, callArgs, frame, ip, sp, maxSp, out var tailFrame);
+                        tailFrame.Caller = frame.Caller;
+                        tailFrame.IsBarrier = frame.IsBarrier;
+                        break;
                     }
 
                     Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Call(this, callee, JsValue.Undefined, callArgs));
@@ -4801,6 +4888,37 @@ public sealed partial class JsVm
         }
 
         fn = f;
+        return true;
+    }
+
+    /// <summary>True when a tail call may replace <paramref name="frame"/>:
+    /// the callee runs on a trampolined frame, the frame returns its value
+    /// unchanged, and no catch or finally of the frame still has to run.</summary>
+    private bool CanReplaceFrameForTailCall(CallFrame frame, JsValue callee)
+    {
+        if (frame.Disposition != FrameDisposition.Call || frame.Suspension is not null)
+        {
+            return false;
+        }
+
+        if (!IsTrampolinable(callee, out var fn) || fn.ConstructorKind != ClassConstructorKind.None)
+        {
+            return false;
+        }
+
+        if (frame.TryStack is { } tryStack)
+        {
+            foreach (var tf in tryStack)
+            {
+                var done = tf.Phase == TryPhase.RunningFinally
+                    || (tf.Phase == TryPhase.CatchBody && tf.FinallyPc == -1);
+                if (!done)
+                {
+                    return false;
+                }
+            }
+        }
+
         return true;
     }
 

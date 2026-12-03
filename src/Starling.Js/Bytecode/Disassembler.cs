@@ -122,6 +122,8 @@ public static class Disassembler
                 // u8 operand opcodes
                 case Opcode.Call:
                 case Opcode.CallMethod:
+                case Opcode.TailCall:
+                case Opcode.TailCallMethod:
                 case Opcode.New:
                 case Opcode.Suspend:
                     {
@@ -132,6 +134,7 @@ public static class Disassembler
                     }
                 // wp:M3-72 — u16 + u8 — DirectEval [descriptorIdx][argc]
                 case Opcode.DirectEval:
+                case Opcode.TailDirectEval:
                     {
                         var idx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
                         i += 2;
@@ -280,6 +283,8 @@ public static class Disassembler
                     }
                 // No-operand opcodes
                 case Opcode.ToStringValue:
+                case Opcode.TailCallApply:
+                case Opcode.TailCallApplyMethod:
                 default:
                     sb.Append(op);
                     break;

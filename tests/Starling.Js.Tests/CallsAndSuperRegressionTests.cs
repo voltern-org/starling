@@ -215,6 +215,46 @@ public class CallsAndSuperRegressionTests
             typeof f() + ',' + (f() === g());
             """).AsString.Should().Be("function,true");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-preparefortailcall", "15.10.3 PrepareForTailCall")]
+    [SpecFact]
+    public void Strict_tail_calls_do_not_grow_the_call_stack()
+        => Eval("""
+            function down(n) { 'use strict'; return n === 0 ? 'down' : down(n - 1); }
+            var o = { m(n) { 'use strict'; return n === 0 ? 'm' : this.m(n - 1); } };
+            var viaEval = function (n) { 'use strict'; return n === 0 ? 'eval' : eval(n - 1); };
+            eval = viaEval;
+            class Base { up(n) { return n === 0 ? 'super' : this.viaSuper(n - 1); } }
+            class C extends Base {
+              m(n) { return n === 0 ? 'cls' : this.m(n - 1); }
+              static s(n) { return n === 0 ? 'static' : C.s(n - 1); }
+              get g() { return this.m(100000); }
+              viaSuper(n) { return super.up(...[n]); }
+            }
+            function spread(n) { 'use strict'; return n === 0 ? 'spread' : spread(...[n - 1]); }
+            var many = new Function('n', "'use strict'; return n === 0 ? 'many' : many(n - 1, " + Array(300).fill(0).join(',') + ");");
+            [down(100000), o.m(100000), viaEval(100000), new C().m(100000), C.s(100000), new C().g,
+              new C().viaSuper(100000), spread(100000), many(20000)].join(',');
+            """).AsString.Should().Be("down,m,eval,cls,static,cls,super,spread,many");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-isintailposition", "15.10.2 IsInTailPosition")]
+    [SpecFact]
+    public void Call_before_a_pending_finally_or_iterator_close_is_not_a_tail_call()
+        => Eval("""
+            var out = [];
+            function g() { return 'g'; }
+            function inFinally() { 'use strict'; try { return g(); } finally { out.push('finally'); } }
+            function inForOf() {
+              'use strict';
+              var it = { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { out.push('closed'); return {}; } }; } };
+              for (var x of it) { return g(); }
+            }
+            function sloppy(n) { return n === 0 ? 0 : sloppy(n - 1); }
+            var deep;
+            try { sloppy(100000); deep = 'no limit'; } catch (e) { deep = e.name; }
+            out.push(inFinally(), inForOf(), deep);
+            out.join(',');
+            """).AsString.Should().Be("finally,closed,g,g,RangeError");
+
     private const string BrokenPromise = """
         var out = [];
         function broken() {

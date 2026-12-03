@@ -61,6 +61,14 @@ public sealed partial class JsCompiler
     /// iterable".</summary>
     private bool _currentIsAsyncGenerator;
 
+    /// <summary>True in the body of an ordinary (not async, not generator)
+    /// function or arrow, where a strict <c>return</c> can make tail calls.</summary>
+    private bool _tailCallsAllowed;
+
+    /// <summary>Call and tagged-template nodes in tail position (§15.10.2
+    /// HasCallInTailPosition); they compile to the tail-call opcodes.</summary>
+    private HashSet<Expression>? _tailCalls;
+
     /// <summary>Stack of class private-name scopes — each frame maps the
     /// source-level name (e.g. <c>#x</c>) to its mangled own-property key
     /// for the active class. Resolution walks outer-to-inner so nested
@@ -1607,6 +1615,7 @@ public sealed partial class JsCompiler
         // boundary so the runtime can hand off here before the body runs lazily.
         EmitPrologueEndIfSuspendable(fd.Async, fd.Generator);
         _currentIsAsyncGenerator = fd.Async && fd.Generator;
+        _tailCallsAllowed = !fd.Async && !fd.Generator;
         foreach (var inner in fd.Body.Body)
         {
             EmitStatement(inner);
@@ -2326,6 +2335,11 @@ public sealed partial class JsCompiler
                 }
                 else
                 {
+                    if (_tailCallsAllowed && _b.IsStrict)
+                    {
+                        MarkTailCalls(r.Argument);
+                    }
+
                     EmitExpression(r.Argument);
                     // §14.10.1 ReturnStatement evaluation — an async generator
                     // awaits the operand of `return expr` (not a bare `return`).
@@ -4162,11 +4176,11 @@ public sealed partial class JsCompiler
         RecordPos(tte);
         if (argsAsArray)
         {
-            _b.Emit(method ? Opcode.CallApplyMethod : Opcode.CallApply);
+            _b.Emit(ApplyOpcode(tte, method));
         }
         else
         {
-            _b.Emit(method ? Opcode.CallMethod : Opcode.Call, (byte)argCount);
+            _b.Emit(CallOpcode(tte, method), (byte)argCount);
         }
     }
 
@@ -5606,7 +5620,7 @@ public sealed partial class JsCompiler
             {
                 EmitArgsAsArray(call.Arguments);
                 RecordPos(call);
-                _b.Emit(Opcode.CallApplyMethod);
+                _b.Emit(ApplyOpcode(call, method: true));
                 return;
             }
             foreach (var arg in call.Arguments)
@@ -5615,7 +5629,7 @@ public sealed partial class JsCompiler
             }
 
             RecordPos(call);
-            _b.Emit(Opcode.CallMethod, (byte)call.Arguments.Count);
+            _b.Emit(CallOpcode(call, method: true), (byte)call.Arguments.Count);
             return;
         }
 
@@ -5685,7 +5699,7 @@ public sealed partial class JsCompiler
                 // Build args array first, then apply.
                 EmitArgsAsArray(call.Arguments);
                 RecordPos(call);
-                _b.Emit(Opcode.CallApplyMethod);
+                _b.Emit(ApplyOpcode(call, method: true));
                 return;
             }
             foreach (var arg in call.Arguments)
@@ -5694,7 +5708,7 @@ public sealed partial class JsCompiler
             }
 
             RecordPos(call);
-            _b.Emit(Opcode.CallMethod, (byte)call.Arguments.Count);
+            _b.Emit(CallOpcode(call, method: true), (byte)call.Arguments.Count);
             return;
         }
 
@@ -5716,7 +5730,7 @@ public sealed partial class JsCompiler
             {
                 EmitArgsAsArray(call.Arguments);
                 RecordPos(call);
-                _b.Emit(Opcode.CallApplyMethod);
+                _b.Emit(ApplyOpcode(call, method: true));
                 return;
             }
             foreach (var arg in call.Arguments)
@@ -5725,7 +5739,7 @@ public sealed partial class JsCompiler
             }
 
             RecordPos(call);
-            _b.Emit(Opcode.CallMethod, (byte)call.Arguments.Count);
+            _b.Emit(CallOpcode(call, method: true), (byte)call.Arguments.Count);
             return;
         }
 
@@ -5768,7 +5782,7 @@ public sealed partial class JsCompiler
             }
 
             RecordPos(call);
-            _b.EmitU16(Opcode.DirectEval, descIdx);
+            _b.EmitU16(_tailCalls is not null && _tailCalls.Contains(call) ? Opcode.TailDirectEval : Opcode.DirectEval, descIdx);
             _b.EmitU8Raw(call.Arguments.Count);
             return;
         }
@@ -5792,7 +5806,7 @@ public sealed partial class JsCompiler
         {
             EmitArgsAsArray(call.Arguments);
             RecordPos(call);
-            _b.Emit(Opcode.CallApply);
+            _b.Emit(ApplyOpcode(call, method: false));
             return;
         }
         foreach (var arg in call.Arguments)
@@ -5801,7 +5815,7 @@ public sealed partial class JsCompiler
         }
 
         RecordPos(call);
-        _b.Emit(Opcode.Call, (byte)call.Arguments.Count);
+        _b.Emit(CallOpcode(call, method: false), (byte)call.Arguments.Count);
     }
 
     /// <summary>wp:M3-71 — is <paramref name="callee"/> a bare <c>eval</c>
@@ -5974,6 +5988,7 @@ public sealed partial class JsCompiler
         // generator / async (incl. async-arrow) bodies; see EmitFunctionBody.
         sub.EmitPrologueEndIfSuspendable(fe.Async, fe.Generator);
         sub._currentIsAsyncGenerator = fe.Async && fe.Generator;
+        sub._tailCallsAllowed = !fe.Async && !fe.Generator;
         foreach (var s in fe.Body.Body)
         {
             sub.EmitStatement(s);
@@ -5989,6 +6004,39 @@ public sealed partial class JsCompiler
         EmitFunctionConstructor(name, chunk, CountSimpleParams(fe.Params), sub._upvalues, kind, fe.SourceText,
             isMethod: fe.IsMethod || isArrow);
     }
+
+    /// <summary>§15.10.2 HasCallInTailPosition — record the calls whose value
+    /// <paramref name="e"/>, a strict <c>return</c> operand, returns
+    /// unchanged.</summary>
+    private void MarkTailCalls(Expression e)
+    {
+        switch (e)
+        {
+            case CallExpression or TaggedTemplateExpression:
+                (_tailCalls ??= new HashSet<Expression>(ReferenceEqualityComparer.Instance)).Add(e);
+                return;
+            case ConditionalExpression c:
+                MarkTailCalls(c.Consequent);
+                MarkTailCalls(c.Alternate);
+                return;
+            case LogicalExpression l:
+                MarkTailCalls(l.Right);
+                return;
+            case SequenceExpression { Expressions.Count: > 0 } seq:
+                MarkTailCalls(seq.Expressions[^1]);
+                return;
+        }
+    }
+
+    private Opcode CallOpcode(Expression call, bool method)
+        => _tailCalls is not null && _tailCalls.Contains(call)
+            ? method ? Opcode.TailCallMethod : Opcode.TailCall
+            : method ? Opcode.CallMethod : Opcode.Call;
+
+    private Opcode ApplyOpcode(Expression call, bool method)
+        => _tailCalls is not null && _tailCalls.Contains(call)
+            ? method ? Opcode.TailCallApplyMethod : Opcode.TailCallApply
+            : method ? Opcode.CallApplyMethod : Opcode.CallApply;
 
     /// <summary>B1b-2c — emit <c>yield expr</c> / <c>yield</c> / <c>yield* iter</c>.
     /// Pushes the value to yield, then emits a Suspend opcode (kind=0).
