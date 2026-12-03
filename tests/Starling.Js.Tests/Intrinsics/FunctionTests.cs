@@ -293,6 +293,19 @@ public class FunctionTests
         Run("ev" + "al('var evalLeak = 7;'); evalLeak;").AsNumber.Should().Be(7);
     }
 
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createdynamicfunction", "20.2.1.1.1 CreateDynamicFunction")]
+    public void GeneratorFunction_converts_parameters_then_body_with_ToString()
+    {
+        var r = Run(@"
+            var GeneratorFunction = Object.getPrototypeOf(function* () {}).constructor;
+            var order = [];
+            function arg(name, text) { return { toString() { order.push(name); return text; } }; }
+            var g = new GeneratorFunction(arg('a', 'x'), arg('b', 'y'), arg('body', 'yield x + y'));
+            order.join() + ':' + g(1, 2).next().value;");
+        r.AsString.Should().Be("a,b,body:3");
+    }
+
     // ---------------------------------------------------------------- Helpers
 
     private static JsValue Run(string src)
