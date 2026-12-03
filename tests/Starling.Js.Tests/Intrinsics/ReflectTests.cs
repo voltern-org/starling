@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>End-to-end coverage for ECMA-262 §28.1 Reflect namespace.</summary>
@@ -157,6 +158,27 @@ public class ReflectTests
         Action act = () => Eval("Reflect.apply({}, null, []);");
         act.Should().Throw<JsThrow>();
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createlistfromarraylike", "7.3.19 CreateListFromArrayLike")]
+    [SpecFact]
+    public void Apply_and_construct_convert_an_object_length_with_valueOf()
+        => Eval(@"
+            function count() { return { n: arguments.length }; }
+            var args = { length: { valueOf: function () { return '2'; } }, 0: 'a', 1: 'b' };
+            Reflect.apply(count, undefined, args).n + ',' + Reflect.construct(count, args).n;
+        ").AsString.Should().Be("2,2");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getfunctionrealm", "7.3.24 GetFunctionRealm")]
+    [SpecFact]
+    public void Construct_throws_when_newTarget_proxy_is_revoked_while_reading_prototype()
+        => Eval(@"
+            [Object, RegExp, ArrayBuffer, function () {}].map(function (C) {
+                var r = Proxy.revocable(function () {}, {
+                    get: function (t, k) { if (k === 'prototype') { r.revoke(); return undefined; } return t[k]; }
+                });
+                try { Reflect.construct(C, [], r.proxy); return 'none'; } catch (e) { return e.constructor === TypeError; }
+            }).join();
+        ").AsString.Should().Be("true,true,true,true");
 
     private static JsValue Eval(string src)
     {

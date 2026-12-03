@@ -148,7 +148,9 @@ internal static class IntrinsicHelpers
                 return proto.AsObject;
             }
 
-            if (intrinsicSelector is not null && FunctionRealm(thisV.AsObject) is { } fnRealm)
+            // GetFunctionRealm runs even without a selector: a revoked proxy
+            // new.target must throw.
+            if (FunctionRealm(thisV.AsObject) is { } fnRealm && intrinsicSelector is not null)
             {
                 return intrinsicSelector(fnRealm);
             }
@@ -169,8 +171,8 @@ internal static class IntrinsicHelpers
                 case JsBoundFunction bf:
                     fn = bf.Target;
                     continue;
-                case JsProxy { IsRevoked: false } proxy:
-                    fn = proxy.Target!;
+                case JsProxy proxy:
+                    fn = proxy.LiveTarget("GetFunctionRealm");
                     continue;
                 default:
                     return null;

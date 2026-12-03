@@ -154,7 +154,7 @@ public static class ReflectObj
             var target = args[0];
             var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
             var argList = args.Length > 2 ? args[2] : JsValue.Undefined;
-            var argsArr = CreateListFromArrayLike(realm, argList);
+            var argsArr = FunctionCtor.CreateListFromArrayLike(realm, argList);
             return AbstractOperations.Call(realm.ActiveVm, target, thisArg, argsArr);
         });
 
@@ -167,7 +167,7 @@ public static class ReflectObj
 
             var target = args[0];
             var argList = args.Length > 1 ? args[1] : JsValue.Undefined;
-            var argsArr = CreateListFromArrayLike(realm, argList);
+            var argsArr = FunctionCtor.CreateListFromArrayLike(realm, argList);
             JsObject? newTarget = null;
             if (args.Length > 2)
             {
@@ -303,29 +303,5 @@ public static class ReflectObj
         }
 
         return PropertyDescriptor.Data(value, writable, enumerable, configurable);
-    }
-
-    private static JsValue[] CreateListFromArrayLike(JsRealm realm, JsValue v)
-    {
-        if (!v.IsObject)
-        {
-            throw new JsThrow(realm.NewTypeError("CreateListFromArrayLike called on non-object"));
-        }
-
-        var obj = v.AsObject;
-        var lenV = AbstractOperations.Get(realm.ActiveVm, obj, "length");
-        var len = (int)JsValue.ToNumber(lenV);
-        if (len < 0)
-        {
-            len = 0;
-        }
-
-        var result = new JsValue[len];
-        for (var i = 0; i < len; i++)
-        {
-            result[i] = AbstractOperations.Get(realm.ActiveVm, obj,
-                i.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-        return result;
     }
 }

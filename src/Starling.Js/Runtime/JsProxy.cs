@@ -74,6 +74,9 @@ public sealed class JsProxy : JsObject
         return (t, h);
     }
 
+    /// <summary>The target, or a TypeError when the proxy is revoked.</summary>
+    internal JsObject LiveTarget(string op) => RequireLive(op).Target;
+
     private JsValue GetTrap(JsObject handler, string name)
     {
         var vm = _realm.ActiveVm;
