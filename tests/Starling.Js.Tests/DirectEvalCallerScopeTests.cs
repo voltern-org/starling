@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -219,4 +220,15 @@ public class DirectEvalCallerScopeTests
         // The injected caller var must NOT also become a global.
         => Eval("(function(){ eval('var dlocal = 1;'); })(); typeof dlocal;")
             .AsString.Should().Be("undefined");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-evaldeclarationinstantiation", "EvalDeclarationInstantiation")]
+    public void Direct_eval_var_pattern_and_for_of_head_write_the_caller_var()
+        => Eval("""
+            (function () {
+              var a = 0, b = 0, c = 0, r = '';
+              eval('var [a] = [1]; var { x: b } = { x: 2 }; for (var c of [3, 4]) { r += c; }');
+              return [a, b, c, r].join();
+            })();
+            """).AsString.Should().Be("1,2,4,34");
 }

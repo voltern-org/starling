@@ -6990,6 +6990,14 @@ public sealed partial class JsCompiler
                 return;
             }
 
+            // A direct-eval pattern leaf or for-head var that names a caller
+            // binding writes that binding, as an assignment does.
+            if (_callerScopeNames is { } cs && cs.Contains(name))
+            {
+                _b.EmitU16(Opcode.StoreEvalScope, _b.AddConstant(name));
+                return;
+            }
+
             _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(name));
         }
     }
