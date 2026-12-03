@@ -296,4 +296,17 @@ public class TemporalTimeZoneTests
             }
         }
     }
+
+    [TestMethod]
+    [Spec("temporal", Url + "getnamedtimezonenexttransition", "11.1.3 GetNamedTimeZoneNextTransition")]
+    [DataRow("America/New_York", 1_546_300_800L, 1_552_201_200L)]
+    [DataRow("America/New_York", 1_559_347_200L, 1_572_760_800L)]
+    [DataRow("Australia/Sydney", 1_546_300_800L, 1_554_566_400L)]
+    [DataRow("Australia/Sydney", 1_556_668_800L, 1_570_291_200L)]
+    [DataRow("America/Santiago", 1_546_300_800L, 1_554_606_000L)]
+    public void Next_transition_matches_the_iana_rules(string zone, long fromSeconds, long expectedSeconds)
+    {
+        TemporalTimeZone.GetNextTransition(Zone(zone), Seconds(fromSeconds)).Should().Be(Seconds(expectedSeconds));
+        TemporalTimeZone.GetPreviousTransition(Zone(zone), Seconds(expectedSeconds) + 1).Should().Be(Seconds(expectedSeconds));
+    }
 }

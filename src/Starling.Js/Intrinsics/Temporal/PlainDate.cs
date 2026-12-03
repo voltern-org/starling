@@ -20,15 +20,22 @@ internal static class TemporalPlainDate
             var year = TemporalOptions.ToIntegerWithTruncation(realm, TemporalBuiltins.Arg(args, 0));
             var month = TemporalOptions.ToIntegerWithTruncation(realm, TemporalBuiltins.Arg(args, 1));
             var day = TemporalOptions.ToIntegerWithTruncation(realm, TemporalBuiltins.Arg(args, 2));
-            var calendar = CalendarArgument(realm, TemporalBuiltins.Arg(args, 3));
-            if (!TemporalMath.IsValidIsoDate(year, month, day))
+            var calendar = TemporalCalendar.CanonicalizeCalendarArgument(realm, TemporalBuiltins.Arg(args, 3));
+            if (!TemporalMath.IsValidIsoDate(year, month, day) || year < -271821 || year > 275760)
             {
                 throw TemporalBuiltins.RangeError(realm, "date is not a valid ISO date");
             }
 
+            // CreateTemporalDate checks the limits before it reads newTarget.prototype.
+            var date = new IsoDate((int)year, (int)month, (int)day);
+            if (!TemporalMath.IsoDateWithinLimits(date))
+            {
+                throw TemporalBuiltins.RangeError(realm, "date is outside the representable range");
+            }
+
             var prototype = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.PlainDatePrototype,
                 r => TemporalIntrinsics.For(r).PlainDatePrototype);
-            return JsValue.Object(Create(realm, new IsoDate((int)year, (int)month, (int)day), calendar, prototype));
+            return JsValue.Object(Create(realm, date, calendar, prototype));
         }, out var proto);
         intrinsics.PlainDatePrototype = proto;
 
@@ -150,23 +157,6 @@ internal static class TemporalPlainDate
 
     private static PlainDateObject This(JsRealm realm, JsValue thisV, string method)
         => TemporalBuiltins.Require<PlainDateObject>(realm, thisV, "Temporal.PlainDate.prototype." + method);
-
-    private static string CalendarArgument(JsRealm realm, JsValue value)
-    {
-        if (value.IsUndefined)
-        {
-            return TemporalCalendar.Iso8601;
-        }
-
-        if (!value.IsString)
-        {
-            throw TemporalBuiltins.TypeError(realm, "calendar must be a string");
-        }
-
-        return TemporalCalendar.TryCanonicalizeCalendar(value.AsString, out var canonical)
-            ? canonical
-            : throw TemporalBuiltins.RangeError(realm, $"unsupported calendar: {value.AsString}");
-    }
 
     /// <summary>Spec CreateTemporalDate. RangeError outside the limits.</summary>
     public static PlainDateObject Create(JsRealm realm, IsoDate date, string calendar, JsObject prototype)

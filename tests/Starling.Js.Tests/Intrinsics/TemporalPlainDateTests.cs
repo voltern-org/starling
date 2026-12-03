@@ -35,6 +35,8 @@ public class TemporalPlainDateTests
     [DataRow("new Temporal.PlainDate(275760, 9, 14)", "RangeError")]
     [DataRow("new Temporal.PlainDate(2020, 1, 1, 'not-a-calendar')", "RangeError")]
     [DataRow("Temporal.PlainDate(2020, 1, 1)", "TypeError")]
+    [DataRow("new Temporal.PlainDate(1e300, 1, 1)", "RangeError")]
+    [DataRow("(() => { const nt = function () {}.bind(); Object.defineProperty(nt, 'prototype', { get() { throw new EvalError('read'); } }); return Reflect.construct(Temporal.PlainDate, [275760, 9, 14], nt); })()", "RangeError")]
     public void Constructor_validates_the_date_and_limits(string expr, string expected)
     {
         Run($"errName(() => {expr})").Should().Be(expected);
@@ -101,6 +103,48 @@ public class TemporalPlainDateTests
     [DataRow("d.toJSON()", "2020-02-29")]
     [DataRow("d.valueOf()", "TypeError")]
     public void ToString_shows_the_calendar_as_asked(string expr, string expected)
+    {
+        Run($"errName(() => {expr})").Should().Be(expected);
+    }
+
+    [Spec("temporal", Url + "temporal-differencetemporalplaindate", "3.5.14 DifferenceTemporalPlainDate")]
+    [SpecFact]
+    [DataRow("d.until('2021-03-01').toString()", "P366D")]
+    [DataRow("Temporal.PlainDate.from('2020-01-15').until('2021-03-20', { largestUnit: 'year' }).toString()", "P1Y2M5D")]
+    [DataRow("d.until('2020-05-20', { largestUnit: 'month', smallestUnit: 'month', roundingMode: 'halfExpand' }).toString()", "P3M")]
+    [DataRow("d.until('2020-05-20', { largestUnit: 'month', smallestUnit: 'month' }).toString()", "P2M")]
+    [DataRow("d.since('2020-03-05').toString()", "-P5D")]
+    [DataRow("d.since('2020-01-01', { largestUnit: 'week' }).toString()", "P8W3D")]
+    [DataRow("d.since('2020-01-01', { smallestUnit: 'week' }).toString()", "P8W")]
+    [DataRow("d.since('2020-01-01', { smallestUnit: 'week', roundingMode: 'ceil' }).toString()", "P9W")]
+    [DataRow("d.until('2020-03-05', { smallestUnit: 'hour' })", "RangeError")]
+    [DataRow("d.until(d.withCalendar('gregory'))", "RangeError")]
+    public void Until_and_since_round_relative_to_the_receiver(string expr, string expected)
+    {
+        Run($"errName(() => {expr})").Should().Be(expected);
+    }
+
+    [Spec("temporal", Url + "temporal-adddurationtodate", "3.5.15 AddDurationToDate")]
+    [SpecFact]
+    [DataRow("d.add({ hours: 49 }).toString()", "2020-03-02")]
+    [DataRow("d.subtract({ hours: 47 }).toString()", "2020-02-28")]
+    [DataRow("d.add({ years: 1 }).toString()", "2021-02-28")]
+    [DataRow("d.add({ years: 1 }, { overflow: 'reject' })", "RangeError")]
+    [DataRow("new Temporal.PlainDate(2020, 1, 31).add({ months: 1 }).toString()", "2020-02-29")]
+    [DataRow("new Temporal.PlainDate(275760, 9, 13).add({ days: 1 })", "RangeError")]
+    [DataRow("new Temporal.PlainDate(-271821, 4, 19).subtract({ days: 1 })", "RangeError")]
+    public void Add_folds_whole_days_of_time_and_constrains_the_day(string expr, string expected)
+    {
+        Run($"errName(() => {expr})").Should().Be(expected);
+    }
+
+    [Spec("temporal", Url + "temporal.plaindate.prototype.tozoneddatetime", "3.3.29 Temporal.PlainDate.prototype.toZonedDateTime")]
+    [SpecFact]
+    [DataRow("new Temporal.PlainDate(2010, 10, 17).toZonedDateTime('America/Sao_Paulo').toString()", "2010-10-17T01:00:00-02:00[America/Sao_Paulo]")]
+    [DataRow("d.toZonedDateTime({ timeZone: 'America/New_York', plainTime: { hour: 12, minute: 30 } }).toString()", "2020-02-29T12:30:00-05:00[America/New_York]")]
+    [DataRow("new Temporal.PlainDate(2024, 3, 10).toZonedDateTime({ timeZone: 'America/New_York', plainTime: '02:30' }).toString()", "2024-03-10T03:30:00-04:00[America/New_York]")]
+    [DataRow("d.toZonedDateTime({ timeZone: 'Mars/Olympus' })", "RangeError")]
+    public void ToZonedDateTime_starts_the_day_after_a_midnight_gap(string expr, string expected)
     {
         Run($"errName(() => {expr})").Should().Be(expected);
     }
