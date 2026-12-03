@@ -205,7 +205,7 @@ internal static class TemporalPlainTime
 
         // since() negates the until() result; negating the time duration first gives the same fields.
         TemporalMath.TryDurationFromInternal(new InternalDuration(default, since ? -timeNs : timeNs), settings.LargestUnit, out var result);
-        return JsValue.Object(TemporalDuration.Create(realm, result));
+        return JsValue.Object(TemporalDuration.Create(realm, result, TemporalIntrinsics.For(realm).DurationPrototype));
     }
 
     private static IsoTime This(JsRealm realm, JsValue thisV, string member) =>

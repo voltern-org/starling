@@ -25,15 +25,21 @@ internal static class TemporalFormat
             return hm;
         }
 
-        var ss = time.Second.ToString("D2", s_inv);
-        var subSecondNs = (time.Millisecond * 1_000_000) + (time.Microsecond * 1_000) + time.Nanosecond;
+        return hm + ":" + time.Second.ToString("D2", s_inv)
+            + FormatFractionalSeconds((time.Millisecond * 1_000_000) + (time.Microsecond * 1_000) + time.Nanosecond, precision);
+    }
+
+    /// <summary>Spec FormatFractionalSeconds: the decimal point and digits
+    /// of <paramref name="subSecondNs"/> (0 to 999,999,999), or empty.</summary>
+    public static string FormatFractionalSeconds(int subSecondNs, TimePrecision precision)
+    {
         var fraction = precision switch
         {
             TimePrecision.DigitsPrecision digits => subSecondNs.ToString("D9", s_inv)[..digits.Count],
             TimePrecision.AutoPrecision => subSecondNs == 0 ? "" : subSecondNs.ToString("D9", s_inv).TrimEnd('0'),
             _ => throw new UnreachableException(),
         };
-        return fraction.Length == 0 ? hm + ":" + ss : hm + ":" + ss + "." + fraction;
+        return fraction.Length == 0 ? "" : "." + fraction;
     }
 
     /// <summary>Spec TemporalDateToString date part (no annotation): <c>YYYY-MM-DD</c>.</summary>
