@@ -52,6 +52,7 @@ public static class MathObj
         DefineUnary(realm, math, "expm1", Expm1);
         DefineUnary(realm, math, "floor", SysMath.Floor);
         DefineUnary(realm, math, "fround", x => (double)(float)x);
+        DefineUnary(realm, math, "f16round", x => (double)(Half)x);
         DefineUnary(realm, math, "log", SysMath.Log);
         DefineUnary(realm, math, "log10", SysMath.Log10);
         DefineUnary(realm, math, "log1p", Log1p);

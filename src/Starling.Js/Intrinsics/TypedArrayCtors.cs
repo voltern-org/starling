@@ -20,6 +20,7 @@ public static class TypedArrayCtors
         InstallType(realm, abstractCtor, "Int32Array", JsTypedArrayKind.Int32);
         InstallType(realm, abstractCtor, "Uint32Array", JsTypedArrayKind.Uint32);
         InstallType(realm, abstractCtor, "Float32Array", JsTypedArrayKind.Float32);
+        InstallType(realm, abstractCtor, "Float16Array", JsTypedArrayKind.Float16);
         InstallType(realm, abstractCtor, "Float64Array", JsTypedArrayKind.Float64);
         InstallType(realm, abstractCtor, "BigInt64Array", JsTypedArrayKind.BigInt64);
         InstallType(realm, abstractCtor, "BigUint64Array", JsTypedArrayKind.BigUint64);

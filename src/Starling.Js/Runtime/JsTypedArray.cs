@@ -17,6 +17,7 @@ public enum JsTypedArrayKind
     Float64,
     BigInt64,
     BigUint64,
+    Float16,
 }
 
 /// <summary>ECMA-262 §10.4.5 TypedArray (integer-indexed) exotic object backed
@@ -102,7 +103,7 @@ public sealed class JsTypedArray : JsObject
     public static int BytesPerElementOf(JsTypedArrayKind kind) => kind switch
     {
         JsTypedArrayKind.Int8 or JsTypedArrayKind.Uint8 or JsTypedArrayKind.Uint8Clamped => 1,
-        JsTypedArrayKind.Int16 or JsTypedArrayKind.Uint16 => 2,
+        JsTypedArrayKind.Int16 or JsTypedArrayKind.Uint16 or JsTypedArrayKind.Float16 => 2,
         JsTypedArrayKind.Int32 or JsTypedArrayKind.Uint32 or JsTypedArrayKind.Float32 => 4,
         _ => 8,
     };
@@ -123,6 +124,7 @@ public sealed class JsTypedArray : JsObject
         JsTypedArrayKind.Float64 => "Float64Array",
         JsTypedArrayKind.BigInt64 => "BigInt64Array",
         JsTypedArrayKind.BigUint64 => "BigUint64Array",
+        JsTypedArrayKind.Float16 => "Float16Array",
         _ => throw new InvalidOperationException(),
     };
 
@@ -376,6 +378,7 @@ public sealed class JsTypedArray : JsObject
             JsTypedArrayKind.Uint16 => JsValue.Number(BinaryPrimitives.ReadUInt16LittleEndian(span)),
             JsTypedArrayKind.Int32 => JsValue.Number(BinaryPrimitives.ReadInt32LittleEndian(span)),
             JsTypedArrayKind.Uint32 => JsValue.Number(BinaryPrimitives.ReadUInt32LittleEndian(span)),
+            JsTypedArrayKind.Float16 => JsValue.Number((double)BinaryPrimitives.ReadHalfLittleEndian(span)),
             JsTypedArrayKind.Float32 => JsValue.Number(BinaryPrimitives.ReadSingleLittleEndian(span)),
             JsTypedArrayKind.Float64 => JsValue.Number(BinaryPrimitives.ReadDoubleLittleEndian(span)),
             JsTypedArrayKind.BigInt64 => JsValue.BigInt(new BigInteger(BinaryPrimitives.ReadInt64LittleEndian(span))),
@@ -450,6 +453,9 @@ public sealed class JsTypedArray : JsObject
                 break;
             case JsTypedArrayKind.Uint32:
                 BinaryPrimitives.WriteUInt32LittleEndian(span, ToUint32(n));
+                break;
+            case JsTypedArrayKind.Float16:
+                BinaryPrimitives.WriteHalfLittleEndian(span, (Half)n);
                 break;
             case JsTypedArrayKind.Float32:
                 BinaryPrimitives.WriteSingleLittleEndian(span, (float)n);

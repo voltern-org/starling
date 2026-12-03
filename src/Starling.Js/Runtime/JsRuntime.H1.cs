@@ -10,5 +10,6 @@ public sealed partial class JsRuntime
         // Hosts create ArrayBuffers before script touches the lazy buffer
         // cluster, so the byteLength accessor must exist from the start.
         ArrayBufferCtor.InstallByteLength(Realm);
+        ((JsGlobalObject)Realm.GlobalObject).ReserveLazyGlobal("Float16Array", InstallBufferCluster);
     }
 }
