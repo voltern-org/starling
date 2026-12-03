@@ -471,67 +471,21 @@ public static partial class IntlObj
         return true;
     }
 
-    private static readonly Lazy<Dictionary<string, string>> AvailableNamedTimeZones = new(() =>
-    {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // GetSystemTimeZones omits Link names (Asia/Calcutta, Etc/GMT-3, ...),
-        // so walk the zone database directory when one is present; identifiers
-        // start with an uppercase ASCII letter, which also skips zone.tab,
-        // leapseconds, posix/, right/ and friends.
-        var zoneRoot = Environment.GetEnvironmentVariable("TZDIR");
-        if (string.IsNullOrEmpty(zoneRoot) || !Directory.Exists(zoneRoot))
-        {
-            zoneRoot = "/usr/share/zoneinfo";
-        }
-
-        if (Directory.Exists(zoneRoot))
-        {
-            var rootLength = zoneRoot.Length + 1;
-            foreach (var file in Directory.EnumerateFiles(zoneRoot, "*", SearchOption.AllDirectories))
-            {
-                var id = file[rootLength..];
-                if (id.Length == 0 || !char.IsAsciiLetterUpper(id[0]) || id.Contains('.', StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                map[id] = id;
-            }
-        }
-
-        foreach (var tz in TimeZoneInfo.GetSystemTimeZones())
-        {
-            map[tz.Id] = tz.Id;
-        }
-
-        map["UTC"] = "UTC";
-        map["Etc/UTC"] = "Etc/UTC";
-        map["Etc/GMT"] = "Etc/GMT";
-        map["GMT"] = "GMT";
-        return map;
-    });
-
     private static bool TryResolveNamedTimeZone(string request, out string id, out TimeZoneInfo? zone)
     {
         zone = null;
-        if (!AvailableNamedTimeZones.Value.TryGetValue(request, out var resolved))
+        if (!IntlTimeZoneData.TryGetIdentifier(request, out id))
         {
-            id = string.Empty;
             return false;
         }
 
-        id = resolved;
-        if (resolved is "UTC" or "Etc/UTC" or "Etc/GMT" or "GMT")
+        if (IntlTimeZoneData.GetPrimaryIdentifier(id) == "UTC")
         {
             return true;
         }
 
-        if (!TimeZoneInfo.TryFindSystemTimeZoneById(resolved, out zone))
-        {
-            zone = null;
-        }
-
-        return true;
+        zone = IntlTimeZoneData.FindSystemZone(id);
+        return zone is not null;
     }
 
     private static int DtfOffsetMinutes(DateTimeFormatState st, double ms)

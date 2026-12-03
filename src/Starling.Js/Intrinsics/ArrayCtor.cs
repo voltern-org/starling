@@ -1124,6 +1124,8 @@ public static class ArrayCtor
             return JsValue.String(string.Empty);
         }
 
+        // ECMA-402 §19.5.1: each element receives exactly (locales, options).
+        JsValue[] elementArgs = [args.Length > 0 ? args[0] : JsValue.Undefined, args.Length > 1 ? args[1] : JsValue.Undefined];
         try
         {
             for (long i = 0; i < len; i++)
@@ -1152,7 +1154,7 @@ public static class ArrayCtor
                     throw new JsThrow(realm.NewTypeError("toLocaleString is not callable"));
                 }
 
-                var s = AbstractOperations.Call(vm, method, v, args);
+                var s = AbstractOperations.Call(vm, method, v, elementArgs);
                 sb.Append(AbstractOperations.ToStringJs(vm, s));
             }
         }

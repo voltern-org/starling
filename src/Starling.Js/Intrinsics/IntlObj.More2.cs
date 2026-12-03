@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -316,6 +317,23 @@ public static partial class IntlObj
         public string? LanguageDisplay { get; } = languageDisplay;
     }
 
+    private static readonly FrozenDictionary<string, string> EnCurrencyNames = ParseNameTable(CldrEnCurrencyNames);
+
+    private static readonly FrozenDictionary<string, string> EnCalendarNames = ParseNameTable(CldrEnCalendarNames);
+
+    /// <summary>Reads a generated "key=name|key=name" table.</summary>
+    private static FrozenDictionary<string, string> ParseNameTable(string data)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in data.Split('|'))
+        {
+            var sep = entry.IndexOf('=', StringComparison.Ordinal);
+            map[entry[..sep]] = entry[(sep + 1)..];
+        }
+
+        return map.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
     private static void InstallDisplayNames(JsRealm realm, JsObject intl)
     {
         var proto = new JsObject(realm.ObjectPrototype);
@@ -509,28 +527,10 @@ public static partial class IntlObj
                     throw new JsThrow(realm.NewRangeError($"Invalid currency code: '{code}'"));
                 }
 
-                return code.ToUpperInvariant() switch
-                {
-                    "USD" => "US Dollar",
-                    "EUR" => "Euro",
-                    "GBP" => "British Pound",
-                    "JPY" => "Japanese Yen",
-                    "CNY" => "Chinese Yuan",
-                    "CHF" => "Swiss Franc",
-                    "CAD" => "Canadian Dollar",
-                    "AUD" => "Australian Dollar",
-                    _ => null,
-                };
+                return EnCurrencyNames.GetValueOrDefault(code.ToUpperInvariant());
 
             case "calendar":
-                return code switch
-                {
-                    "gregory" => "Gregorian Calendar",
-                    "iso8601" => "ISO-8601 Calendar",
-                    "buddhist" => "Buddhist Calendar",
-                    "chinese" => "Chinese Calendar",
-                    _ => null,
-                };
+                return EnCalendarNames.GetValueOrDefault(code);
 
             case "dateTimeField":
                 return code switch

@@ -247,13 +247,13 @@ public static partial class IntlObj
     private static JsValue SupportedValuesOf(JsRealm realm, JsValue keyValue)
     {
         var key = AbstractOperations.ToStringJs(realm.ActiveVm, keyValue);
-        var values = key switch
+        IReadOnlyList<string> values = key switch
         {
-            "calendar" => new[] { "gregory", "buddhist", "chinese", "iso8601" },
-            "collation" => new[] { "default", "emoji", "eor" },
-            "currency" => new[] { "EUR", "GBP", "JPY", "USD" },
+            "calendar" => SupportedCalendars.Where(c => c is not ("islamic" or "islamic-rgsa")).Order(StringComparer.Ordinal).ToArray(),
+            "collation" => KnownCollations,
+            "currency" => EnCurrencyNames.Keys.Order(StringComparer.Ordinal).ToArray(),
             "numberingSystem" => NumberingSystemDigits.Keys.Order(StringComparer.Ordinal).ToArray(),
-            "timeZone" => new[] { "UTC", "America/New_York", "Europe/London" },
+            "timeZone" => IntlTimeZoneData.PrimaryIdentifiers,
             "unit" => SanctionedUnits.Order(StringComparer.Ordinal).ToArray(),
             _ => throw new JsThrow(realm.NewRangeError("invalid key for Intl.supportedValuesOf"))
         };
