@@ -171,8 +171,10 @@ public sealed record ModuleRequest(string Specifier, IReadOnlyList<ImportAttribu
 public sealed record ModuleImportEntry(ModuleRequest ModuleRequest, string ImportName, string LocalName)
 {
     /// <summary>Sentinel <see cref="ImportName"/> for a namespace import
-    /// (<c>import * as ns from "..."</c>).</summary>
-    public const string NamespaceImport = "*";
+    /// (<c>import * as ns from "..."</c>). The lone surrogate keeps it apart
+    /// from every export name, which must be well-formed (§16.2.1.1), including
+    /// the string name <c>"*"</c>.</summary>
+    public const string NamespaceImport = "\uD800*";
 
     public bool IsNamespace => ImportName == NamespaceImport;
 }
@@ -195,8 +197,10 @@ public sealed record ModuleExportEntry(
     string? LocalName)
 {
     /// <summary>Sentinel <see cref="ImportName"/> for an <c>export * from</c>
-    /// re-export-all entry.</summary>
-    public const string StarReexport = "*";
+    /// re-export-all entry. The lone surrogate keeps it apart from every export
+    /// name, which must be well-formed (§16.2.1.1), including the string name
+    /// <c>"*"</c>.</summary>
+    public const string StarReexport = "\uD800*";
 
     public bool IsLocal => ModuleRequest is null;
     public bool IsStar => ImportName == StarReexport;

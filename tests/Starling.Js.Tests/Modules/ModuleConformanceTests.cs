@@ -585,4 +585,19 @@ public class ModuleConformanceTests
                 report(errors.map(e => e !== null && e === errors[0]).join());",
         }), "main").AsString.Should().Be("true,true,true");
     }
+
+    // A string export name "*" is an ordinary name, not a namespace import or a star re-export.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-static-semantics-importentriesformodule", "16.2.2.3 ImportEntriesForModule")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-static-semantics-exportentriesformodule", "16.2.3.3 ExportEntriesForModule")]
+    [SpecFact]
+    public void Export_name_star_is_an_ordinary_name()
+    {
+        RunGraph(new MapHost(new Dictionary<string, string>
+        {
+            ["a"] = "var x = 'ok'; export { x as '*' };",
+            ["b"] = "export { '*' as z } from 'a'; export * as ns from 'a';",
+            ["main"] = "import { '*' as y } from 'a'; import { z, ns } from 'b';"
+                + " report(JSON.stringify([y, z, ns['*'], Object.keys(ns)]));",
+        }), "main").AsString.Should().Be("[\"ok\",\"ok\",\"ok\",[\"*\"]]");
+    }
 }
