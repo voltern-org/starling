@@ -5976,12 +5976,13 @@ public sealed partial class JsCompiler
             // variable environment are then visible to the rest of the frame AND
             // to closures it creates (which snapshot the store at creation).
             _b.HasDirectEval = true;
+            var tail = _tailCalls is not null && _tailCalls.Contains(call);
             EmitExpression(call.Callee);                  // [callee]
             if (argsAsArray)
             {
                 EmitArgsAsArray(call.Arguments);          // [callee, args]
                 RecordPos(call);
-                _b.EmitU16(Opcode.DirectEvalApply, descIdx);
+                _b.EmitU16(tail ? Opcode.TailDirectEvalApply : Opcode.DirectEvalApply, descIdx);
                 return;
             }
 
@@ -5991,7 +5992,7 @@ public sealed partial class JsCompiler
             }
 
             RecordPos(call);
-            _b.EmitU16(_tailCalls is not null && _tailCalls.Contains(call) ? Opcode.TailDirectEval : Opcode.DirectEval, descIdx);
+            _b.EmitU16(tail ? Opcode.TailDirectEval : Opcode.DirectEval, descIdx);
             _b.EmitU8Raw(call.Arguments.Count);
             return;
         }

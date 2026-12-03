@@ -3101,6 +3101,7 @@ public sealed partial class JsVm
             case Opcode.DirectEval:
             case Opcode.TailDirectEval:
             case Opcode.DirectEvalApply:
+            case Opcode.TailDirectEvalApply:
                 {
                     // wp:M3-71/72 — §19.2.1.1 PerformEval (direct path). The
                     // compiler emitted this for a bare-`eval` call resolving to
@@ -3111,7 +3112,7 @@ public sealed partial class JsVm
                     // to an ordinary indirect call with this=undefined.
                     var descIdx = ReadU16(code, ref ip);
                     JsValue[] callArgs;
-                    if (op == Opcode.DirectEvalApply)
+                    if (op is Opcode.DirectEvalApply or Opcode.TailDirectEvalApply)
                     {
                         // §13.3.6.1 — `eval(...args)` is still a direct eval.
                         callArgs = ExtractApplyArgs(Pop(stack, ref sp));
@@ -3156,7 +3157,7 @@ public sealed partial class JsVm
                         throw new JsThrow(_runtime.Realm.NewTypeError(AtPos(chunk, ip, $"not a function: {JsValue.ToStringValue(callee)} (callee hint: 'eval')")));
                     }
 
-                    if (op == Opcode.TailDirectEval && CanReplaceFrameForTailCall(frame, callee))
+                    if ((op is Opcode.TailDirectEval or Opcode.TailDirectEvalApply) && CanReplaceFrameForTailCall(frame, callee))
                     {
                         // The hot loop sees t_current change and loads the callee's frame.
                         ReleaseFrame(frame, stack, maxSp);

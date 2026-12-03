@@ -310,6 +310,20 @@ public class DirectEvalCallerScopeTests
             (function(){ var x = 'local'; return eval(...['x']) + ',' + eval(...[], 'x', 1); })();
             """).AsString.Should().Be("local,local");
 
+    // A spread or long argument list keeps a direct-eval candidate in tail
+    // position a tail call when the callee is not the eval intrinsic.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-preparefortailcall", "15.10.3 PrepareForTailCall")]
+    [SpecFact]
+    public void Spread_eval_candidate_in_tail_position_is_a_tail_call()
+        => Eval("""
+            var spread = function (n) { 'use strict'; return n === 0 ? 'spread' : eval(...[n - 1]); };
+            var many = new Function('n', "'use strict'; return n === 0 ? 'many' : eval(n - 1, " + Array(300).fill(0).join(',') + ");");
+            var r = [];
+            eval = spread; r.push(eval(20000));
+            eval = many; r.push(eval(20000));
+            r.join();
+            """).AsString.Should().Be("spread,many");
+
     // §19.2.1.1 step 6 — new.target is valid in eval code only inside function
     // code, so an arrow outside any function cannot pass it to eval.
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1")]
