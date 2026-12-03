@@ -3923,17 +3923,21 @@ public sealed partial class JsCompiler
                 EmitSuperCall(sc);
                 return;
             case ImportCallExpression ic:
-                // wp:M3-03c — `import(spec)`: evaluate the specifier, drop the
-                // (forward-compat, currently ignored) options arg, and let the
-                // runtime hand the string-coerced specifier + referrer to the
-                // loader, pushing the resulting Promise.
+                // `import(spec, options)` and `import.source/defer(...)`: push the
+                // specifier, the options (or undefined) and the phase; the
+                // runtime hands them to the loader.
                 EmitExpression(ic.Specifier);
                 if (ic.Options is not null)
                 {
-                    // Evaluate options for side-effect order, then discard.
                     EmitExpression(ic.Options);
-                    _b.Emit(Opcode.Pop);
                 }
+                else
+                {
+                    _b.Emit(Opcode.LoadUndefined);
+                }
+
+                _b.EmitU16(Opcode.LoadConst, _b.AddConstant((double)ic.Phase));
+
                 _b.Emit(Opcode.DynamicImport);
                 return;
             case ImportMetaExpression:

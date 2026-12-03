@@ -39,7 +39,7 @@ public sealed class ModuleLoader
 {
     private readonly JsRuntime _runtime;
     private readonly IModuleHost _host;
-    private readonly Dictionary<string, ModuleRecord> _registry = new(StringComparer.Ordinal);
+    private readonly Dictionary<ModuleKey, ModuleRecord> _registry = new();
 
     public ModuleLoader(JsRuntime runtime, IModuleHost host)
     {
@@ -58,7 +58,7 @@ public sealed class ModuleLoader
     /// re-running.</summary>
     public ModuleRecord LoadAndEvaluate(string specifier, string? referrer = null)
     {
-        var record = LoadGraph(specifier, referrer);
+        var record = LoadGraph(specifier, ModuleType.JavaScript, referrer);
         Link(record);
 
         // wp:M3-03b — kick off evaluation (returns a Promise for a TLA graph,
@@ -122,8 +122,10 @@ public sealed class ModuleLoader
     /// that fulfils with the module's namespace object or rejects with the first
     /// resolve/fetch/link/evaluation error. Never throws synchronously — every
     /// failure path becomes a rejected promise, matching the spec's
-    /// "import() always returns a promise" contract.</summary>
-    internal JsPromise ImportDynamic(JsValue specifierValue, string? referrer)
+    /// "import() always returns a promise" contract.
+    /// <para>The <c>with</c> object of <paramref name="options"/> gives the
+    /// import attributes. The defer phase evaluates eagerly.</para></summary>
+    internal JsPromise ImportDynamic(JsValue specifierValue, JsValue options, Ast.ImportPhase phase, string? referrer)
     {
         var realm = _runtime.Realm;
         var result = new JsPromise(realm.PromisePrototype);
@@ -132,13 +134,21 @@ public sealed class ModuleLoader
         JsPromise evalPromise;
         try
         {
-            // §13.3.10.1 step 5: ToString(specifier). A throw here (e.g. a
-            // Symbol specifier) becomes a rejection, not a synchronous throw.
-            var specifier = JsValue.ToStringValue(
-                specifierValue.IsObject
-                    ? AbstractOperations.ToPrimitive(realm.ActiveVm, specifierValue, "string")
-                    : specifierValue);
-            record = LoadGraph(specifier, referrer);
+            // ToString(specifier) and the options checks reject the promise;
+            // they never throw synchronously.
+            var specifier = AbstractOperations.ToStringJs(realm.ActiveVm, specifierValue);
+            var type = ReadImportAttributesType(options);
+
+            // GetModuleSource runs before the module's dependencies load. A
+            // source text module and a JSON module have no source phase.
+            if (phase == Ast.ImportPhase.Source)
+            {
+                LoadModule(specifier, type, referrer);
+                throw new JsThrow(realm.NewSyntaxError(
+                    $"Module '{specifier}' has no source phase representation"));
+            }
+
+            record = LoadGraph(specifier, type, referrer);
             Link(record);
             evalPromise = EvaluateToPromise(record);
         }
@@ -195,7 +205,9 @@ public sealed class ModuleLoader
             return null;
         }
 
-        return _registry.TryGetValue(url, out var record) ? GetOrBuildMeta(record) : null;
+        return _registry.TryGetValue(new ModuleKey(url, ModuleType.JavaScript), out var record)
+            ? GetOrBuildMeta(record)
+            : null;
     }
 
     /// <summary>Lazily build (and cache) a module's <c>import.meta</c> object.
@@ -219,18 +231,58 @@ public sealed class ModuleLoader
     // Phase 1 — load + parse + compile the whole graph (§16.2.1.5.1 step graph)
     // -----------------------------------------------------------------------
 
-    private ModuleRecord LoadGraph(string specifier, string? referrer)
+    private ModuleRecord LoadGraph(string specifier, ModuleType type, string? referrer)
     {
-        var url = ResolveOrThrow(specifier, referrer);
-        if (_registry.TryGetValue(url, out var existing))
+        var record = LoadModule(specifier, type, referrer);
+        LoadDependencies(record, new HashSet<ModuleRecord>());
+        return record;
+    }
+
+    /// <summary>Load every module that <paramref name="record"/> depends on,
+    /// transitively. A module that has started linking already has its whole
+    /// graph loaded. An unlinked module in the registry may have been loaded
+    /// without its dependencies (a source phase import), so the walk continues
+    /// through it.</summary>
+    private void LoadDependencies(ModuleRecord record, HashSet<ModuleRecord> visited)
+    {
+        if (record.Status != ModuleStatus.Unlinked || !visited.Add(record))
+        {
+            return;
+        }
+
+        foreach (var dep in record.RequestedModules)
+        {
+            LoadDependencies(LoadModule(dep, ModuleType.JavaScript, record.Url), visited);
+        }
+    }
+
+    /// <summary>Resolve, fetch, parse and register one module, without its
+    /// dependencies. Returns the registered record when the (URL, type) pair
+    /// is already loaded.</summary>
+    private ModuleRecord LoadModule(string specifier, ModuleType type, string? referrer)
+    {
+        var key = new ModuleKey(ResolveOrThrow(specifier, referrer), type);
+        if (_registry.TryGetValue(key, out var existing))
         {
             return existing;
         }
 
-        var source = _host.FetchSource(url)
+        var source = _host.FetchSource(key.Url)
             ?? throw new JsThrow(_runtime.Realm.NewError(
-                _runtime.Realm.TypeErrorPrototype, $"Failed to fetch module: {url}"));
+                _runtime.Realm.TypeErrorPrototype, $"Failed to fetch module: {key.Url}"));
 
+        var record = type switch
+        {
+            ModuleType.JavaScript => CreateSourceTextModule(key.Url, source),
+            ModuleType.Json => CreateJsonModule(key.Url, source),
+            _ => throw new ArgumentOutOfRangeException(nameof(type)),
+        };
+        _registry[key] = record;
+        return record;
+    }
+
+    private ModuleRecord CreateSourceTextModule(string url, string source)
+    {
         // §16.2.1.6 — parse under the Module goal: module code is strict and an
         // implicit [+Await] context at top level, and the Module-specific early
         // errors (duplicate exports, escaped reserved words in import/export,
@@ -246,15 +298,20 @@ public sealed class ModuleLoader
         // Stash the binding order on the record via a side table so Link can
         // wire upvalue cells in slot order.
         _bindingOrders[record] = compiled.BindingOrder;
-        _registry[url] = record;
+        return record;
+    }
 
-        // Recurse into dependencies (depth-first) so the whole graph is present
-        // before linking. Cycles terminate via the registry check above.
-        foreach (var dep in record.RequestedModules)
-        {
-            LoadGraph(dep, url);
-        }
-
+    /// <summary>CreateDefaultExportSyntheticModule for a JSON module: the only
+    /// export is <c>default</c>, the result of %JSON.parse% on the source.</summary>
+    private ModuleRecord CreateJsonModule(string url, string source)
+    {
+        var value = JsonObj.ParseText(_runtime.Realm, source);
+        var compiled = JsCompiler.CompileModule(new JsParser("").ParseModule(), url);
+        var record = new ModuleRecord(url, compiled.Chunk, Array.Empty<ModuleImportEntry>(),
+            new[] { new ModuleExportEntry("default", null, null, JsCompiler.DefaultBindingName) },
+            Array.Empty<string>());
+        record.LocalBindings[JsCompiler.DefaultBindingName] = new Cell(value);
+        _bindingOrders[record] = new[] { new ModuleBindingSlot(JsCompiler.DefaultBindingName, false, null) };
         return record;
     }
 
@@ -956,7 +1013,7 @@ public sealed class ModuleLoader
     private ModuleRecord Resolve(string specifier, string referrer)
     {
         var url = ResolveOrThrow(specifier, referrer);
-        return _registry.TryGetValue(url, out var rec)
+        return _registry.TryGetValue(new ModuleKey(url, ModuleType.JavaScript), out var rec)
             ? rec
             : throw new JsThrow(_runtime.Realm.NewError(
                 _runtime.Realm.TypeErrorPrototype, $"Module not loaded: {url}"));
@@ -966,7 +1023,90 @@ public sealed class ModuleLoader
         _host.Resolve(specifier, referrer)
         ?? throw new JsThrow(_runtime.Realm.NewError(
             _runtime.Realm.TypeErrorPrototype, $"Failed to resolve module specifier: {specifier}"));
+
+    /// <summary>EvaluateImportCall steps for the options argument. Reads every
+    /// enumerable own property of <c>options.with</c> before it checks any
+    /// value, as EnumerableOwnProperties does. A non-string value is a
+    /// TypeError, a key other than <c>type</c> a TypeError, and a type other
+    /// than <c>json</c> a TypeError.</summary>
+    private ModuleType ReadImportAttributesType(JsValue options)
+    {
+        var realm = _runtime.Realm;
+        if (options.IsUndefined)
+        {
+            return ModuleType.JavaScript;
+        }
+
+        if (!options.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("The second argument of import() must be an object"));
+        }
+
+        var vm = realm.ActiveVm;
+        var attributes = AbstractOperations.Get(vm, options.AsObject, "with");
+        if (attributes.IsUndefined)
+        {
+            return ModuleType.JavaScript;
+        }
+
+        if (!attributes.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("The 'with' option of import() must be an object"));
+        }
+
+        var obj = attributes.AsObject;
+        var entries = new List<(string Key, JsValue Value)>();
+        foreach (var key in new List<JsPropertyKey>(obj.OwnPropertyKeys))
+        {
+            if (key.IsSymbol || obj.GetOwnPropertyDescriptor(key) is not { Enumerable: true })
+            {
+                continue;
+            }
+
+            entries.Add((key.AsString, AbstractOperations.Get(vm, obj, key)));
+        }
+
+        string? type = null;
+        foreach (var (key, value) in entries)
+        {
+            if (!value.IsString)
+            {
+                throw new JsThrow(realm.NewTypeError($"Import attribute '{key}' must have a string value"));
+            }
+
+            if (key == "type")
+            {
+                type = value.AsString;
+            }
+        }
+
+        foreach (var (key, _) in entries)
+        {
+            if (key != "type")
+            {
+                throw new JsThrow(realm.NewTypeError($"Unsupported import attribute '{key}'"));
+            }
+        }
+
+        return type switch
+        {
+            null => ModuleType.JavaScript,
+            "json" => ModuleType.Json,
+            _ => throw new JsThrow(realm.NewTypeError($"Unsupported module type '{type}'")),
+        };
+    }
 }
+
+/// <summary>The kind of module record a request loads. The module map holds one
+/// record for each (URL, type) pair.</summary>
+internal enum ModuleType
+{
+    Unknown = 0,
+    JavaScript,
+    Json,
+}
+
+internal readonly record struct ModuleKey(string Url, ModuleType Type);
 
 /// <summary>Host hook for specifier resolution and source fetching. Lets the
 /// engine plug its file:// + http fetch path in while tests use an in-memory

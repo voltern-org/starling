@@ -86,8 +86,8 @@ public sealed record ExportSpecifier(
 /// <param name="Specifier">The module-specifier expression (string-coerced at
 /// runtime). A rejection — not a synchronous throw — surfaces resolve/fetch/eval
 /// failures.</param>
-/// <param name="Options">Optional second argument (import attributes / assertions).
-/// Parsed for forward compatibility but currently ignored by the runtime.</param>
+/// <param name="Options">Optional second argument. Its <c>with</c> object gives
+/// the import attributes.</param>
 /// <param name="Start">Source start position.</param>
 /// <param name="End">Source end position.</param>
 public sealed record ImportCallExpression(
@@ -95,7 +95,21 @@ public sealed record ImportCallExpression(
     Expression? Options,
     JsPosition Start,
     JsPosition End)
-    : Expression(Start, End);
+    : Expression(Start, End)
+{
+    /// <summary><see cref="ImportPhase.Source"/> for <c>import.source(…)</c>,
+    /// <see cref="ImportPhase.Defer"/> for <c>import.defer(…)</c>.</summary>
+    public required ImportPhase Phase { get; init; }
+}
+
+/// <summary>The phase an import asks for (ECMA-262 ModuleRequest [[Phase]]).</summary>
+public enum ImportPhase
+{
+    Unknown = 0,
+    Evaluation,
+    Source,
+    Defer,
+}
 
 /// <summary>
 /// wp:M3-03c — ES2024 §13.3.12 ImportMeta: the <c>import.meta</c> meta-property.

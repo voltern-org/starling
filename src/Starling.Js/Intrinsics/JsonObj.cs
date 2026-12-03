@@ -138,6 +138,10 @@ public static class JsonObj
             new[] { JsValue.String(key), val.IsUndefined ? JsValue.Undefined : holder.Get(key) });
     }
 
+    /// <summary>%JSON.parse% without a reviver, independent of the global
+    /// <c>JSON</c> binding. Throws a SyntaxError for invalid text.</summary>
+    internal static JsValue ParseText(JsRealm realm, string text) => new JsonParser(text, realm).ParseRoot();
+
     // ===========================================================
     // Parser — RFC 8259 with the ECMAScript additions on numbers
     // ===========================================================

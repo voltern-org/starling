@@ -3399,11 +3399,14 @@ public sealed partial class JsVm
                     // the script path — so a relative specifier would otherwise
                     // resolve against the cwd). Fall back to Name for the
                     // top-level chunk whose Name already is the path.
+                    var phase = Pop(stack, ref sp);
+                    var options = Pop(stack, ref sp);
                     var spec = Pop(stack, ref sp);
                     var loader = _runtime.Realm.ModuleLoader
                         ?? throw new JsThrow(_runtime.Realm.NewTypeError(
                             "dynamic import() is not supported in this context (no module loader)"));
-                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(loader.ImportDynamic(spec, chunk.SourcePath ?? chunk.Name)));
+                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(loader.ImportDynamic(
+                        spec, options, (Ast.ImportPhase)(int)phase.AsNumber, chunk.SourcePath ?? chunk.Name)));
                     break;
                 }
             case Opcode.LoadImportMeta:

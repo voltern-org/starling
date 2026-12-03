@@ -50,4 +50,18 @@ public class ImportedBindingExportTests
 
         Run(modules).Should().Be("[[\"A\",\"Local\",\"Vector3\",\"bump\",\"count\"],\"function\",true,2,2]");
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-exports-static-semantics-exportentries", "16.2.3.3 ExportEntries")]
+    [SpecFact]
+    public void Export_specifier_as_default_is_a_live_binding()
+    {
+        var modules = new Dictionary<string, string>
+        {
+            ["a"] = "let d = 1; export { d as default }; export function set(v) { d = v; }",
+            ["main"] = "import value, { set } from 'a'; import * as A from 'a'; const before = value; set(5);"
+                + " report(JSON.stringify([before, value, A.default]));",
+        };
+
+        Run(modules).Should().Be("[1,5,5]");
+    }
 }

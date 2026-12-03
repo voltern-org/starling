@@ -66,6 +66,14 @@ public ref partial struct JsParser
         {
             Advance(); // .
             var meta = ExpectIdentifierName("expected 'meta' after 'import.'");
+            // import.source(…) and import.defer(…): the phase name must be
+            // followed by an argument list, and may not contain an escape.
+            if ((meta.TextEquals("source") || meta.TextEquals("defer")) && !meta.ContainsEscape
+                && Check(JsTokenKind.LParen))
+            {
+                return ParseImportCallArguments(start, meta.TextEquals("source") ? ImportPhase.Source : ImportPhase.Defer);
+            }
+
             if (!meta.TextEquals("meta"))
             {
                 throw new JsParseException(
@@ -91,23 +99,37 @@ public ref partial struct JsParser
 
         if (Check(JsTokenKind.LParen))
         {
-            Advance(); // (
-            var specifier = ParseAssignment();
-            Expression? options = null;
-            if (Match(JsTokenKind.Comma) && !Check(JsTokenKind.RParen))
-            {
-                options = ParseAssignment(); // import attributes — parsed, ignored
-            }
-            // tolerate a trailing comma: import(spec,) / import(spec, opts,)
-            Match(JsTokenKind.Comma);
-            var end = _current.End;
-            Expect(JsTokenKind.RParen, "expected ')' to close dynamic import call");
-            return new ImportCallExpression(specifier, options, start, end);
+            return ParseImportCallArguments(start, ImportPhase.Evaluation);
         }
 
         throw new JsParseException(
             "'import' is only valid as 'import(...)' or 'import.meta' in expression position",
             _current.Start);
+    }
+
+    /// <summary>Parse <c>( AssignmentExpression [, AssignmentExpression] [,] )</c>
+    /// of an ImportCall. The specifier is required and may not be a spread.</summary>
+    private ImportCallExpression ParseImportCallArguments(JsPosition start, ImportPhase phase)
+    {
+        Expect(JsTokenKind.LParen, "expected '(' after import");
+        // The arguments are [+In] even inside a `for` header.
+        var savedNoIn = _disallowInDepth;
+        _disallowInDepth = 0;
+        try
+        {
+            var specifier = ParseAssignment();
+            Expression? options = null;
+            if (Match(JsTokenKind.Comma) && !Check(JsTokenKind.RParen))
+            {
+                options = ParseAssignment();
+                Match(JsTokenKind.Comma);
+            }
+
+            var end = _current.End;
+            Expect(JsTokenKind.RParen, "expected ')' to close dynamic import call");
+            return new ImportCallExpression(specifier, options, start, end) { Phase = phase };
+        }
+        finally { _disallowInDepth = savedNoIn; }
     }
 
     /// <summary>Parse ES2024 §16.2.2 ImportDeclaration.</summary>
