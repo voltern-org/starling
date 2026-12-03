@@ -160,6 +160,290 @@ public static class AbstractOperations
         return JsValue.Number(JsValue.ToNumber(prim));
     }
 
+    /// <summary>§7.1.4 ToNumber with the realm's active VM, so an object runs
+    /// §7.1.1 ToPrimitive (hint number) and user <c>valueOf</c>/<c>toString</c>.
+    /// Symbol and BigInt throw the realm's TypeError. Strings follow §7.1.4.1.1
+    /// StringToNumber. The static <see cref="JsValue.ToNumber"/> keeps its
+    /// VM-less behavior for host callers.</summary>
+    public static double ToNumber(JsRealm realm, JsValue value)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        if (value.IsNumber)
+        {
+            return value.AsNumber;
+        }
+
+        if (value.IsObject)
+        {
+            value = ToPrimitive(realm.ActiveVm, value, "number");
+        }
+
+        return value.Kind switch
+        {
+            JsValueKind.String => StringToNumber(value.AsString),
+            JsValueKind.Symbol => throw new JsThrow(realm.NewTypeError("Cannot convert a Symbol value to a number")),
+            JsValueKind.BigInt => throw new JsThrow(realm.NewTypeError("Cannot convert a BigInt value to a number")),
+            _ => JsValue.ToNumber(value),
+        };
+    }
+
+    /// <summary>§7.1.5 ToIntegerOrInfinity: ToNumber, then NaN and ±0 give +0,
+    /// ±∞ stay, and other values truncate toward zero.</summary>
+    public static double ToIntegerOrInfinity(JsRealm realm, JsValue value)
+        => IntegerOrInfinity(ToNumber(realm, value));
+
+    /// <summary>§7.1.5 steps 2 to 6 on a Number already converted.</summary>
+    public static double IntegerOrInfinity(double n)
+    {
+        if (double.IsNaN(n) || n == 0)
+        {
+            return 0;
+        }
+
+        return double.IsInfinity(n) ? n : Math.Truncate(n);
+    }
+
+    /// <summary>§7.1.22 ToIndex: undefined gives 0; otherwise
+    /// ToIntegerOrInfinity, and a RangeError outside 0 to 2^53 − 1.</summary>
+    public static long ToIndex(JsRealm realm, JsValue value)
+    {
+        if (value.IsUndefined)
+        {
+            return 0;
+        }
+
+        var integer = ToIntegerOrInfinity(realm, value);
+        if (integer < 0 || integer > MaxSafeInteger)
+        {
+            throw new JsThrow(realm.NewRangeError("Invalid index"));
+        }
+
+        return (long)integer;
+    }
+
+    /// <summary>§7.1.20 ToLength: ToIntegerOrInfinity clamped to 0 to
+    /// 2^53 − 1.</summary>
+    public static long ToLength(JsRealm realm, JsValue value)
+    {
+        var len = ToIntegerOrInfinity(realm, value);
+        if (len <= 0)
+        {
+            return 0;
+        }
+
+        return len >= MaxSafeInteger ? (long)MaxSafeInteger : (long)len;
+    }
+
+    /// <summary>§7.1.6 ToInt32.</summary>
+    public static int ToInt32(JsRealm realm, JsValue value) => unchecked((int)Uint32(ToNumber(realm, value)));
+
+    /// <summary>§7.1.7 ToUint32.</summary>
+    public static uint ToUint32(JsRealm realm, JsValue value) => Uint32(ToNumber(realm, value));
+
+    private static uint Uint32(double n)
+    {
+        if (!double.IsFinite(n) || n == 0)
+        {
+            return 0;
+        }
+
+        var i = Math.Truncate(n);
+        return (uint)(i - (Math.Floor(i / 4294967296.0) * 4294967296.0));
+    }
+
+    /// <summary>§7.1.17 ToString with the realm's active VM and realm errors:
+    /// objects run ToPrimitive (hint string), Symbols throw a TypeError.</summary>
+    public static string ToStringJs(JsRealm realm, JsValue value)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        if (value.IsString)
+        {
+            return value.AsString;
+        }
+
+        if (value.IsObject)
+        {
+            value = ToPrimitive(realm.ActiveVm, value, "string");
+        }
+
+        if (value.IsSymbol)
+        {
+            throw new JsThrow(realm.NewTypeError("Cannot convert a Symbol value to a string"));
+        }
+
+        return JsValue.ToStringValue(value);
+    }
+
+    private const double MaxSafeInteger = 9007199254740991d;
+
+    /// <summary>§7.1.4.1.1 StringToNumber. Trims only ECMAScript white space
+    /// and line terminators, accepts the StringNumericLiteral grammar exactly
+    /// (case-sensitive <c>Infinity</c>, no numeric separators, no sign on
+    /// <c>0x</c>/<c>0o</c>/<c>0b</c>), and rounds to the nearest double.</summary>
+    public static double StringToNumber(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var s = TrimJsWhiteSpace(text.AsSpan());
+        if (s.IsEmpty)
+        {
+            return 0;
+        }
+
+        if (s.Length > 2 && s[0] == '0')
+        {
+            var radix = s[1] switch
+            {
+                'x' or 'X' => 16,
+                'o' or 'O' => 8,
+                'b' or 'B' => 2,
+                _ => 0,
+            };
+            if (radix != 0)
+            {
+                var acc = System.Numerics.BigInteger.Zero;
+                foreach (var ch in s[2..])
+                {
+                    var digit = char.IsAsciiDigit(ch) ? ch - '0'
+                        : char.IsAsciiLetterLower(ch) ? ch - 'a' + 10
+                        : char.IsAsciiLetterUpper(ch) ? ch - 'A' + 10
+                        : 99;
+                    if (digit >= radix)
+                    {
+                        return double.NaN;
+                    }
+
+                    acc = (acc * radix) + digit;
+                }
+
+                return BigIntegerToDouble(acc);
+            }
+        }
+
+        var body = s;
+        var negative = false;
+        if (body[0] is '+' or '-')
+        {
+            negative = body[0] == '-';
+            body = body[1..];
+        }
+
+        if (body.SequenceEqual("Infinity"))
+        {
+            return negative ? double.NegativeInfinity : double.PositiveInfinity;
+        }
+
+        // StrUnsignedDecimalLiteral: digits [. digits] [exp] | . digits [exp].
+        var i = 0;
+        var intDigits = 0;
+        while (i < body.Length && char.IsAsciiDigit(body[i]))
+        {
+            i++;
+            intDigits++;
+        }
+
+        var fracDigits = 0;
+        if (i < body.Length && body[i] == '.')
+        {
+            i++;
+            while (i < body.Length && char.IsAsciiDigit(body[i]))
+            {
+                i++;
+                fracDigits++;
+            }
+        }
+
+        if (intDigits + fracDigits == 0)
+        {
+            return double.NaN;
+        }
+
+        if (i < body.Length && body[i] is 'e' or 'E')
+        {
+            i++;
+            if (i < body.Length && body[i] is '+' or '-')
+            {
+                i++;
+            }
+
+            var expDigits = 0;
+            while (i < body.Length && char.IsAsciiDigit(body[i]))
+            {
+                i++;
+                expDigits++;
+            }
+
+            if (expDigits == 0)
+            {
+                return double.NaN;
+            }
+        }
+
+        if (i != body.Length)
+        {
+            return double.NaN;
+        }
+
+        return double.Parse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>ECMAScript WhiteSpace and LineTerminator (§12.2, §12.3): unlike
+    /// <see cref="char.IsWhiteSpace(char)"/>, U+0085 and U+001C to U+001F are
+    /// not white space.</summary>
+    public static bool IsJsWhiteSpace(char c) => c switch
+    {
+        '\t' or '\v' or '\f' or ' ' or '\u00A0' or '\uFEFF' => true,
+        '\n' or '\r' or '\u2028' or '\u2029' => true,
+        _ => c > 0x7F && System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.SpaceSeparator,
+    };
+
+    internal static ReadOnlySpan<char> TrimJsWhiteSpace(ReadOnlySpan<char> s)
+    {
+        var start = 0;
+        while (start < s.Length && IsJsWhiteSpace(s[start]))
+        {
+            start++;
+        }
+
+        var end = s.Length;
+        while (end > start && IsJsWhiteSpace(s[end - 1]))
+        {
+            end--;
+        }
+
+        return s[start..end];
+    }
+
+    /// <summary>Rounds a BigInteger to the nearest double, ties to even, as
+    /// §21.1.1.1 Number(bigint) and StringToNumber need.</summary>
+    public static double BigIntegerToDouble(System.Numerics.BigInteger value)
+    {
+        var negative = value.Sign < 0;
+        var mag = System.Numerics.BigInteger.Abs(value);
+        var bits = (int)mag.GetBitLength();
+        if (bits <= 53)
+        {
+            return negative ? -(double)mag : (double)mag;
+        }
+
+        if (bits > 1024)
+        {
+            return negative ? double.NegativeInfinity : double.PositiveInfinity;
+        }
+
+        // Keep 54 bits (53 + one rounding bit) and fold the rest into a sticky bit.
+        var shift = bits - 54;
+        var top = (ulong)(mag >> shift);
+        var sticky = !(mag & ((System.Numerics.BigInteger.One << shift) - 1)).IsZero;
+        var mantissa = top >> 1;
+        if ((top & 1) == 1 && (sticky || (mantissa & 1) == 1))
+        {
+            mantissa++;
+        }
+
+        var result = Math.ScaleB(mantissa, shift + 1);
+        return negative ? -result : result;
+    }
+
     /// <summary>§7.1.19 ToPropertyKey — Symbols are already property keys;
     /// every other primitive is stringified.</summary>
     public static JsPropertyKey ToPropertyKey(JsValue value)
