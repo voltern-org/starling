@@ -201,6 +201,30 @@ public class JsArgumentsObjectTests
         => Eval("function f() { var arguments; return typeof arguments + ':' + arguments.length; } f(1, 2)")
             .AsString.Should().Be("object:2");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    [SpecFact]
+    public void Body_var_arguments_is_apart_from_the_one_parameter_closures_see()
+        => Eval(@"
+            function f(h = () => arguments) {
+                var arguments;
+                var same = h() === arguments;
+                arguments = 0;
+                return same + ':' + (h() === 0) + ':' + typeof h();
+            }
+            f()").AsString.Should().Be("true:false:object");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    [SpecFact]
+    public void Body_var_starts_with_the_parameter_value_and_then_is_apart_from_it()
+        => Eval(@"
+            function f(a, h = () => a) { var a; var r = a + ',' + h(); a = 2; return r + ',' + a + ',' + h(); }
+            [f(1),
+             (function (a, h = () => a) { var a = 2; return h(); })(1),
+             ((a, h = () => a) => { var a = 2; return h(); })(1),
+             ({ m(a, h = () => a) { var a = 2; return h(); } }).m(1),
+             new (class { constructor(a, h = () => a) { var a = 2; this.r = h(); } })(1).r].join('|')")
+            .AsString.Should().Be("1,1,2,1|1|1|1|1");
+
     // The arguments binding exists for a function whose only use of it is
     // inside a direct eval, in sloppy and strict code and through an arrow.
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]

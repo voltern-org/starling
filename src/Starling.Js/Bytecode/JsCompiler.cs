@@ -1669,6 +1669,7 @@ public sealed partial class JsCompiler
         // wp:M3-81 — a function declaration is never an arrow, so its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
         BindFunctionParameters(fd.Params, markInitializer: true, selfName: null);
+        SeparateBodyVarsFromParameters(fd.Params, fd.Body.Body);
         // Captured `var` bindings must exist as locals before we compile any
         // nested function body that might resolve them as upvalues. Pre-allocate
         // slots for every captured var in this function's body, and emit
@@ -6295,6 +6296,7 @@ public sealed partial class JsCompiler
         sub.BindFunctionParameters(fe.Params, markInitializer: !isArrow,
             selfName: selfName is not null && !IsSelfNameRedeclared(selfName, fe.Params, fe.Body.Body)
                 ? selfName : null);
+        sub.SeparateBodyVarsFromParameters(fe.Params, fe.Body.Body);
         // Pre-allocate captured vars as cell slots
         // BEFORE hoisting, so a hoisted inner function that writes an outer var
         // resolves it to the parent's cell slot rather than LoadGlobal/Store-
@@ -6914,6 +6916,51 @@ public sealed partial class JsCompiler
         if (bracket)
         {
             _b.Emit(Opcode.ExitInitializer);
+        }
+    }
+
+    /// <summary>§10.2.11 step 28 — a function whose parameter list is not
+    /// simple keeps its body vars in their own environment. A body var that
+    /// repeats a parameter name, or <c>arguments</c>, gets its own slot that
+    /// starts with the parameter's value, so closures in parameter defaults
+    /// keep seeing the parameter binding. Run right after
+    /// <see cref="BindFunctionParameters"/>, before var hoisting reuses slots.</summary>
+    private void SeparateBodyVarsFromParameters(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
+    {
+        if (_paramsAreSimple)
+        {
+            return;
+        }
+
+        var paramNames = new List<string>();
+        foreach (var p in parameters)
+        {
+            CollectBoundNames(p is SpreadElement sp ? sp.Argument : p, paramNames);
+        }
+
+        if (_argumentsObjectBound)
+        {
+            paramNames.Add("arguments");
+        }
+
+        var bodyNames = CaptureAnalysis.CollectFunctionScopeNames(Array.Empty<Expression>(), body);
+        foreach (var name in paramNames)
+        {
+            if (!bodyNames.Contains(name) || !_scopes[^1].TryGetValue(name, out var paramSlot))
+            {
+                continue;
+            }
+
+            var slot = _b.ReserveLocal();
+            if (IsNameCaptured(name))
+            {
+                _b.MarkCaptured(slot);
+                _b.EmitSlot(Opcode.InitCellLocal, slot);
+            }
+
+            EmitLoadLocalSlot(paramSlot);
+            EmitStoreLocalSlot(slot);
+            _scopes[^1][name] = slot;
         }
     }
 
