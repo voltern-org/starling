@@ -119,7 +119,7 @@ public static class GeneratorIntrinsics
 
                 return IteratorIntrinsics.MakeResult(realm, gen.Frame.ReturnValue, done: true);
             }
-            return IteratorIntrinsics.MakeResult(realm, gen.Frame.YieldedValue, done: false);
+            return gen.Frame.YieldResult(realm);
         }
         finally
         {
@@ -161,7 +161,7 @@ public static class GeneratorIntrinsics
                 gen.Done = true;
                 return IteratorIntrinsics.MakeResult(realm, gen.Frame.ReturnValue, done: true);
             }
-            return IteratorIntrinsics.MakeResult(realm, gen.Frame.YieldedValue, done: false);
+            return gen.Frame.YieldResult(realm);
         }
         finally
         {
@@ -199,7 +199,7 @@ public static class GeneratorIntrinsics
 
                 return IteratorIntrinsics.MakeResult(realm, gen.Frame.ReturnValue, done: true);
             }
-            return IteratorIntrinsics.MakeResult(realm, gen.Frame.YieldedValue, done: false);
+            return gen.Frame.YieldResult(realm);
         }
         finally
         {

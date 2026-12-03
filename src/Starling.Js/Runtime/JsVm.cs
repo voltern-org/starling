@@ -5034,9 +5034,9 @@ public sealed partial class JsVm
         }
 
         var done = JsValue.ToBoolean(AbstractOperations.Get(this, innerResult.AsObject, "done"));
-        var value = AbstractOperations.Get(this, innerResult.AsObject, "value");
         if (done)
         {
+            var value = AbstractOperations.Get(this, innerResult.AsObject, "value");
             if (yd.PendingOuterReturn)
             {
                 yd.PendingOuterReturn = false;
@@ -5045,7 +5045,16 @@ public sealed partial class JsVm
             return YieldDelegateStep.Done(value);
         }
 
-        return SuspendYieldDelegateYield(frame, yd, value);
+        // §27.5.3.2 — a sync generator yields the inner result object itself
+        // (GeneratorYield(innerResult)); an async generator yields its value.
+        if (!yd.IsAsync)
+        {
+            yd.Phase = YieldDelegatePhase.AfterOuterYield;
+            _ = SuspendCurrent(frame, ContinuationResumeAction.YieldDelegate, innerResult, SuspendedFrame.DelegatedResultKind);
+            return YieldDelegateStep.Parked();
+        }
+
+        return SuspendYieldDelegateYield(frame, yd, AbstractOperations.Get(this, innerResult.AsObject, "value"));
     }
 
     private YieldDelegateStep RunYieldDelegateContinuation(CallFrame frame, YieldDelegateContinuation yd)
@@ -5132,7 +5141,10 @@ public sealed partial class JsVm
                     }
                     else
                     {
-                        AbstractOperations.IteratorClose(this, yd.Record, isThrowing: true);
+                        // §27.5.3.2 step 7.b.iii.4 — the close runs with a normal
+                        // completion, so an error from `return` wins over the
+                        // TypeError below.
+                        AbstractOperations.IteratorClose(this, yd.Record);
                     }
                     throw new JsThrow(_runtime.Realm.NewTypeError(
                         "Inner iterator does not have a 'throw' method"));

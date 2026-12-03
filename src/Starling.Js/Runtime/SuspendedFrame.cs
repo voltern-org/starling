@@ -14,6 +14,11 @@ public sealed class SuspendedFrame
     public bool ResumeWithThrow { get; private set; }
     public bool ResumeWithReturn { get; private set; }
     public JsValue YieldedValue { get; private set; } = JsValue.Undefined;
+
+    /// <summary>The <see cref="SuspendKind"/> of a sync generator's <c>yield*</c>
+    /// step: <see cref="YieldedValue"/> is the inner iterator's result object,
+    /// which the generator returns unchanged.</summary>
+    internal const int DelegatedResultKind = 2;
     public int SuspendKind { get; private set; }
     public bool Completed { get; private set; }
     public JsValue ReturnValue { get; private set; } = JsValue.Undefined;
@@ -24,6 +29,13 @@ public sealed class SuspendedFrame
     internal ContinuationFrameState? State { get; private set; }
     internal ContinuationResumeAction ResumeAction { get; private set; }
     internal YieldDelegateContinuation? YieldDelegate { get; set; }
+
+    /// <summary>The result object a sync generator's <c>next</c>, <c>throw</c>
+    /// or <c>return</c> gives for this suspension.</summary>
+    internal JsValue YieldResult(JsRealm realm)
+        => SuspendKind == DelegatedResultKind
+            ? YieldedValue
+            : Starling.Js.Intrinsics.IteratorIntrinsics.MakeResult(realm, YieldedValue, done: false);
 
     public SuspendedFrame(JsVm vm)
     {
