@@ -92,8 +92,9 @@ Source: Unicode CLDR 49, <https://github.com/unicode-org/cldr-json> release
 
 License: Unicode License v3 (`Unicode-3.0`), reproduced below. The file holds
 week data, preferred hour cycles and calendars by region, default numbering
-systems, English currency and calendar display names, and the duration unit
-patterns, unit list patterns and number symbols of `de`, `es`, `sr` and `zh`.
+systems, English currency and calendar display names, the duration unit
+patterns, unit list patterns and number symbols of `de`, `es`, `sr` and `zh`,
+the metazones of each time zone, and English long metazone names.
 
 ```text
 UNICODE LICENSE V3

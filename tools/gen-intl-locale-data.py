@@ -6,7 +6,9 @@
 # cldr-core supplemental weekData, timeData and calendarPreferenceData and coverageLevels.json,
 # cldr-numbers-full numbers.json of each locale with effective modern coverage and currencies.json
 # of en, cldr-localenames-full localeDisplayNames.json of en, and cldr-units-full units.json and
-# cldr-misc-full listPatterns.json of each locale in unit_locales.
+# cldr-misc-full listPatterns.json of each locale in unit_locales, cldr-core supplemental
+# metaZones.json, cldr-bcp47 timezone.json and cldr-dates-full timeZoneNames.json of en.
+import datetime
 import json
 import textwrap
 import urllib.request
@@ -21,7 +23,8 @@ def fetch(path):
         return json.load(response)
 
 
-for package in ('cldr-core', 'cldr-numbers-full', 'cldr-localenames-full', 'cldr-units-full', 'cldr-misc-full'):
+for package in ('cldr-core', 'cldr-numbers-full', 'cldr-localenames-full', 'cldr-units-full', 'cldr-misc-full',
+                'cldr-bcp47', 'cldr-dates-full'):
     assert fetch(package + '/package.json')['version'] == RELEASE, package
 
 
@@ -36,6 +39,9 @@ def load(name, locale=None):
         'numbers': f'cldr-numbers-full/main/{locale}/numbers.json',
         'units': f'cldr-units-full/main/{locale}/units.json',
         'lists': f'cldr-misc-full/main/{locale}/listPatterns.json',
+        'metaZones.json': 'cldr-core/supplemental/metaZones.json',
+        'timezone.json': 'cldr-bcp47/bcp47/timezone.json',
+        'timeZoneNames.json': 'cldr-dates-full/main/en/timeZoneNames.json',
     }
     return fetch(paths[name])
 
@@ -144,9 +150,64 @@ for locale in unit_locales:
             assert forms[2] and all('|' not in f for f in forms), (locale, unit, width)
             duration_unit_data.append('|'.join([locale, unit, width] + forms))
 
+# Metazone periods per zone, keyed by the CLDR zone and every IANA alias of it.
+zone_aliases = {}
+for value in load('timezone.json')['keyword']['u']['tz'].values():
+    if isinstance(value, dict) and '_alias' in value:
+        names = value['_alias'].split() + ([value['_iana']] if '_iana' in value else [])
+        zone_aliases[names[0]] = set(names)
+
+
+def epoch_second(stamp):
+    pattern = '%Y-%m-%d %H:%M:%S' if stamp.count(':') == 2 else '%Y-%m-%d %H:%M'
+    return int(datetime.datetime.strptime(stamp, pattern).replace(tzinfo=datetime.timezone.utc).timestamp())
+
+
+def offset_minutes(offset):
+    sign = -1 if offset[0] == '-' else 1
+    hours, _, minutes = offset[1:].partition(':')
+    return str(sign * (int(hours) * 60 + int(minutes or 0)))
+
+
+def period(uses):
+    fields = [uses['_mzone'],
+              str(epoch_second(uses['_from'])) if '_from' in uses else '',
+              str(epoch_second(uses['_to'])) if '_to' in uses else '',
+              offset_minutes(uses['_stdOffset']) if '_stdOffset' in uses else '',
+              offset_minutes(uses['_dstOffset']) if '_dstOffset' in uses else '']
+    return '/'.join(fields).rstrip('/')
+
+
+zone_periods = {}
+
+
+def collect_zones(node, prefix):
+    for key, value in node.items():
+        if isinstance(value, list):
+            zone_periods[prefix + key] = value
+        else:
+            collect_zones(value, prefix + key + '/')
+
+
+collect_zones(load('metaZones.json')['supplemental']['metaZones']['metazoneInfo']['timezone'], '')
+zone_metazone_data = []
+for zone in sorted(zone_periods):
+    uses = [entry['usesMetazone'] for entry in zone_periods[zone]]
+    assert all(set(u) <= {'_mzone', '_from', '_to', '_stdOffset', '_dstOffset'} for u in uses), zone
+    periods = ','.join(period(u) for u in uses)
+    for name in sorted(zone_aliases.get(zone, set()) | {zone}):
+        zone_metazone_data.append(name + '=' + periods)
+
+metazone_name_data = []
+for metazone, names in sorted(load('timeZoneNames.json')['main']['en']['dates']['timeZoneNames']['metazone'].items()):
+    if 'long' in names:
+        long = names['long']
+        metazone_name_data.append(
+            metazone + '=' + '|'.join(long.get(kind, '') for kind in ('generic', 'standard', 'daylight')))
+
 for entry in currency_data + calendar_name_data:
     assert '|' not in entry, entry
-for entry in number_symbol_data + unit_list_data + duration_unit_data:
+for entry in number_symbol_data + unit_list_data + duration_unit_data + metazone_name_data:
     assert ';' not in entry, entry
 
 
@@ -176,12 +237,18 @@ parts = [
           'locale|width|pair separator|middle separator|end separator of the unit list patterns, separated by ;.'),
     const('CldrDurationUnitPatterns', duration_unit_data, ';',
           'locale|unit|width|one|few|other duration unit patterns, empty when CLDR uses other, separated by ;.'),
+    const('CldrZoneMetazones', zone_metazone_data, ' ',
+          'zone=metazone/from/to/standard offset/daylight offset,... for each CLDR zone and its IANA aliases; '
+          'from and to are epoch seconds, offsets are minutes, and empty fields are unbounded or absent.'),
+    const('CldrEnMetazoneLongNames', metazone_name_data, ';',
+          'English long metazone names, metazone=generic|standard|daylight, empty when CLDR has none, separated by ;.'),
 ]
 
 print(f'''// <auto-generated>
 // Unicode CLDR {version} (unicode-org/cldr-json): supplemental weekData, timeData and
 // calendarPreferenceData, default numbering systems, English display names, and the
-// duration units, unit list patterns and number symbols of the locales in unit_locales.
+// duration units, unit list patterns and number symbols of the locales in unit_locales,
+// metazones and English long metazone names.
 // Generated by `python3 tools/gen-intl-locale-data.py` from cldr-json {RELEASE}.
 // </auto-generated>
 

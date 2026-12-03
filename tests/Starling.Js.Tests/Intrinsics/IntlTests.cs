@@ -24,6 +24,35 @@ public class IntlTests
         Eval("Object.prototype.toString.call(Intl);").AsString.Should().Be("[object Intl]");
     }
 
+    // CLDR 49 en metazone names; America/Indiana/Knox used America_Eastern from 1991-10-27 to 2006-04-02.
+    [Spec("ecma402", "https://tc39.es/ecma402/#sec-formatdatetimepattern", "11.5.6 FormatDateTimePattern")]
+    [SpecFact]
+    public void DateTimeFormat_writes_long_time_zone_names()
+    {
+        const string Zone = "function z(tz, width, t) { return new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: width })"
+            + ".formatToParts(t).find(function (p) { return p.type === 'timeZoneName'; }).value; }";
+        Eval(Zone + "[z('Europe/Vienna', 'long', Date.UTC(2024, 0, 15)), z('Europe/Vienna', 'long', Date.UTC(2024, 6, 15)),"
+            + " z('Europe/Vienna', 'longGeneric', Date.UTC(2024, 6, 15)), z('Europe/Vienna', 'short', Date.UTC(2024, 0, 15))].join();")
+            .AsString.Should().Be("Central European Standard Time,Central European Summer Time,Central European Time,GMT+1");
+        Eval(Zone + "z('Asia/Calcutta', 'long', 0);").AsString.Should().Be("India Standard Time");
+        Eval(Zone + "[z('America/Indiana/Knox', 'long', Date.UTC(1995, 0, 15)), z('America/Indiana/Knox', 'long', Date.UTC(2010, 0, 15))].join();")
+            .AsString.Should().Be("Eastern Standard Time,Central Standard Time");
+        // Casablanca has no metazone from 2018-10-28 02:00Z to 2026-09-20 01:00Z; Monrovia has none before 1972-01-07 00:44:30Z.
+        Eval(Zone + "[z('Africa/Casablanca', 'longGeneric', Date.UTC(2018, 9, 28, 1, 59, 59)), z('Africa/Casablanca', 'longGeneric', Date.UTC(2018, 9, 28, 2)),"
+            + " z('Africa/Casablanca', 'longGeneric', Date.UTC(2026, 8, 20, 0, 59, 59)), z('Africa/Casablanca', 'longGeneric', Date.UTC(2026, 8, 20, 1))].join();")
+            .AsString.Should().Be("Western European Time,GMT+01:00,GMT+01:00,Western European Time");
+        Eval(Zone + "[z('Africa/Monrovia', 'long', Date.UTC(1972, 0, 7, 0, 44, 29)), z('Africa/Monrovia', 'long', Date.UTC(1972, 0, 7, 0, 44, 30))].join();")
+            .AsString.Should().Be("GMT-00:44,Greenwich Mean Time");
+        // CLDR _stdOffset and _dstOffset decide standard or daylight, not the IANA DST flag.
+        Eval(Zone + "[z('America/Punta_Arenas', 'long', Date.UTC(2024, 6, 15)), z('Europe/Dublin', 'long', Date.UTC(2024, 0, 15)),"
+            + " z('Europe/Dublin', 'long', Date.UTC(2024, 6, 15))].join();")
+            .AsString.Should().Be("Chile Summer Time,Greenwich Mean Time,Irish Standard Time");
+        Eval(Zone + "[z('PST8PDT', 'long', Date.UTC(2024, 0, 15)), z('America/Los_Angeles', 'long', Date.UTC(2024, 0, 15))].join();")
+            .AsString.Should().Be("Pacific Standard Time,Pacific Standard Time");
+        Eval("new Temporal.ZonedDateTime(0n, 'Europe/Vienna').toLocaleString('en-US', { timeZoneName: 'long' });")
+            .AsString.Should().Be("1/1/1970, 1:00:00 AM Central European Standard Time");
+    }
+
     // Expected strings follow the CLDR 49 de availableFormats yMd "d.M.y", Md "d.M." and
     // yMMdd "dd.MM.y". The patched Symbol.split must not reach the locale code.
     [Spec("ecma402", "https://tc39.es/ecma402/#sec-formatdatetimepattern", "11.5.6 FormatDateTimePattern")]

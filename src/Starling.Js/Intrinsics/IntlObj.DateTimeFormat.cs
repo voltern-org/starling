@@ -931,11 +931,17 @@ public static partial class IntlObj
         return "in the evening";
     }
 
-    private static string DtfTimeZoneDisplay(DateTimeFormatState st, int offsetMinutes, string width)
+    private static string DtfTimeZoneDisplay(DateTimeFormatState st, double ms, int offsetMinutes, string width)
     {
         if (st.FixedOffsetMinutes == 0 && st.NamedZone is null && st.TimeZoneId[0] is not ('+' or '-'))
         {
             return width is "long" or "longGeneric" ? "Coordinated Universal Time" : "UTC";
+        }
+
+        if (st.NamedZone is not null && st.DataLocale == "en" && width is "long" or "longGeneric"
+            && EnMetazoneLongName(st.TimeZoneId, st.NamedZone, ms, offsetMinutes, width == "longGeneric") is { } name)
+        {
+            return name;
         }
 
         // CLDR gmtZeroFormat.
@@ -1021,7 +1027,7 @@ public static partial class IntlObj
                 parts.Add(new DtPart("literal", " "));
             }
 
-            parts.Add(new DtPart("timeZoneName", DtfTimeZoneDisplay(st, offset, c.TimeZoneName)));
+            parts.Add(new DtPart("timeZoneName", DtfTimeZoneDisplay(st, ms, offset, c.TimeZoneName)));
         }
 
         return parts;
