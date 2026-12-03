@@ -192,15 +192,116 @@ internal static class TemporalDuration
         return any ? result : throw TemporalBuiltins.TypeError(realm, "a duration-like object needs at least one duration field");
     }
 
-    /// <summary>Reads <c>relativeTo</c> at the step where spec
-    /// GetTemporalRelativeToOption reads it, and throws a TypeError when it is
-    /// not undefined.</summary>
-    private static void RejectRelativeTo(JsRealm realm, JsObject? options)
+    private readonly record struct PlainRelativeTo(IsoDate Date, string Calendar);
+
+    /// <summary>Spec GetTemporalRelativeToOption. Null when <c>relativeTo</c>
+    /// is undefined. A relativeTo with a time zone throws a TypeError until
+    /// ZonedDateTime arithmetic exists.</summary>
+    private static PlainRelativeTo? GetRelativeTo(JsRealm realm, JsObject? options)
     {
-        if (options is not null && !AbstractOperations.Get(realm.ActiveVm, options, "relativeTo").IsUndefined)
+        var value = options is null ? JsValue.Undefined : AbstractOperations.Get(realm.ActiveVm, options, "relativeTo");
+        if (value.IsUndefined)
         {
-            throw TemporalBuiltins.NotImplemented(realm, "the relativeTo option");
+            return null;
         }
+
+        if (value.IsObject)
+        {
+            switch (value.AsObject)
+            {
+                case ZonedDateTimeObject:
+                    throw ZonedRelativeToNotImplemented(realm);
+                case PlainDateObject date:
+                    return new PlainRelativeTo(date.Date, date.Calendar);
+                case PlainDateTimeObject dateTime:
+                    return new PlainRelativeTo(dateTime.DateTime.Date, dateTime.Calendar);
+            }
+
+            var bag = value.AsObject;
+            var bagCalendar = TemporalCalendar.GetTemporalCalendarIdentifierWithIsoDefault(realm, bag);
+            var fields = TemporalOptions.PrepareCalendarFields(realm, bagCalendar, bag, TemporalFieldNames.Date,
+                TemporalFieldNames.Time | TemporalFieldNames.Offset | TemporalFieldNames.TimeZone, TemporalFieldNames.None, partial: false);
+            var bagDate = TemporalCalendar.CalendarDateFromFields(realm, bagCalendar, fields, Overflow.Constrain);
+            return fields.TimeZone is null ? new PlainRelativeTo(bagDate, bagCalendar) : throw ZonedRelativeToNotImplemented(realm);
+        }
+
+        if (!value.IsString)
+        {
+            throw TemporalBuiltins.TypeError(realm, "relativeTo must be a Temporal object, a property bag or a string");
+        }
+
+        if (!TemporalParse.TryParseIsoDateTime(value.AsString, IsoStringFormats.ZonedDateTime | IsoStringFormats.DateTime, out var parsed))
+        {
+            throw TemporalBuiltins.RangeError(realm, $"'{value.AsString}' is not a valid relativeTo string");
+        }
+
+        if (parsed.TimeZoneAnnotation is not null)
+        {
+            throw ZonedRelativeToNotImplemented(realm);
+        }
+
+        if (!TemporalCalendar.TryCanonicalizeCalendar(parsed.Calendar ?? TemporalCalendar.Iso8601, out var calendar))
+        {
+            throw TemporalBuiltins.RangeError(realm, $"{parsed.Calendar} is not a supported calendar");
+        }
+
+        var isoDate = new IsoDate(parsed.Year!.Value, parsed.Month, parsed.Day);
+        return TemporalMath.IsoDateWithinLimits(isoDate)
+            ? new PlainRelativeTo(isoDate, calendar)
+            : throw TemporalBuiltins.RangeError(realm, "relativeTo is outside the supported range");
+    }
+
+    private static JsThrow ZonedRelativeToNotImplemented(JsRealm realm)
+        => TemporalBuiltins.NotImplemented(realm, "relativeTo with a time zone");
+
+    /// <summary>Spec DateDurationDays.</summary>
+    private static double DateDurationDays(JsRealm realm, DateDuration date, PlainRelativeTo relativeTo)
+    {
+        var yearsMonthsWeeks = date with { Days = 0 };
+        if (TemporalMath.DateDurationSign(yearsMonthsWeeks) == 0)
+        {
+            return date.Days;
+        }
+
+        var later = TemporalCalendar.CalendarDateAdd(realm, relativeTo.Calendar, relativeTo.Date, yearsMonthsWeeks, Overflow.Constrain);
+        var start = relativeTo.Date;
+        return date.Days + (TemporalMath.IsoDateToEpochDays(later.Year, later.Month, later.Day)
+            - TemporalMath.IsoDateToEpochDays(start.Year, start.Month, start.Day));
+    }
+
+    /// <summary>The ISO date-time and the end ISO date-time of
+    /// <paramref name="duration"/> from midnight of <paramref name="relativeTo"/>,
+    /// as Temporal.Duration.prototype.round and total compute them.</summary>
+    private static (IsoDateTime Start, IsoDateTime End) RelativeSpan(JsRealm realm, in DurationRecord duration, PlainRelativeTo relativeTo)
+    {
+        var internalDuration = TemporalMath.ToInternalDurationWith24HourDays(duration);
+        var (days, time) = TemporalMath.AddTimeDurationToTime(IsoTime.Midnight, internalDuration.TimeNs);
+        var dateDuration = internalDuration.Date with { Days = internalDuration.Date.Days + days };
+        var targetDate = TemporalCalendar.CalendarDateAdd(realm, relativeTo.Calendar, relativeTo.Date, dateDuration, Overflow.Constrain);
+        return (new IsoDateTime(relativeTo.Date, IsoTime.Midnight), new IsoDateTime(targetDate, time));
+    }
+
+    /// <summary>Spec DifferencePlainDateTimeWithTotal.</summary>
+    private static double DifferencePlainDateTimeWithTotal(JsRealm realm, IsoDateTime one, IsoDateTime two, string calendar, TemporalUnit unit)
+    {
+        if (TemporalMath.CompareIsoDateTime(one, two) == 0)
+        {
+            return 0;
+        }
+
+        if (!TemporalMath.IsoDateTimeWithinLimits(one) || !TemporalMath.IsoDateTimeWithinLimits(two))
+        {
+            throw TemporalBuiltins.RangeError(realm, "date-time is outside the supported range");
+        }
+
+        var diff = TemporalDifference.DifferenceIsoDateTime(one, two, calendar, unit);
+        if (unit == TemporalUnit.Nanosecond)
+        {
+            return TemporalMath.ToDouble(diff.TimeNs);
+        }
+
+        return TemporalDifference.TotalRelativeDuration(realm, diff, TemporalMath.GetUtcEpochNanoseconds(one),
+            TemporalMath.GetUtcEpochNanoseconds(two), one, null, calendar, unit);
     }
 
     private static int Compare(JsRealm realm, JsValue[] args)
@@ -208,19 +309,35 @@ internal static class TemporalDuration
         var one = ToTemporalDuration(realm, TemporalBuiltins.Arg(args, 0));
         var two = ToTemporalDuration(realm, TemporalBuiltins.Arg(args, 1));
         var options = TemporalOptions.GetOptionsObject(realm, TemporalBuiltins.Arg(args, 2));
-        RejectRelativeTo(realm, options);
+        var relativeTo = GetRelativeTo(realm, options);
         if (one == two)
         {
             return 0;
         }
 
-        if (one.Years != 0 || one.Months != 0 || one.Weeks != 0 || two.Years != 0 || two.Months != 0 || two.Weeks != 0)
+        var duration1 = TemporalMath.ToInternalDuration(one);
+        var duration2 = TemporalMath.ToInternalDuration(two);
+        double days1 = one.Days;
+        double days2 = two.Days;
+        if (TemporalMath.IsCalendarUnit(TemporalMath.DefaultTemporalLargestUnit(one))
+            || TemporalMath.IsCalendarUnit(TemporalMath.DefaultTemporalLargestUnit(two)))
         {
-            throw TemporalBuiltins.RangeError(realm, "comparing durations with years, months or weeks requires relativeTo");
+            if (relativeTo is not { } plain)
+            {
+                throw TemporalBuiltins.RangeError(realm, "comparing durations with years, months or weeks requires relativeTo");
+            }
+
+            days1 = DateDurationDays(realm, duration1.Date, plain);
+            days2 = DateDurationDays(realm, duration2.Date, plain);
         }
 
-        var a = TemporalMath.ToInternalDurationWith24HourDays(one).TimeNs;
-        var b = TemporalMath.ToInternalDurationWith24HourDays(two).TimeNs;
+        var a = duration1.TimeNs + (new BigInteger(days1) * TemporalMath.NsPerDay);
+        var b = duration2.TimeNs + (new BigInteger(days2) * TemporalMath.NsPerDay);
+        if (BigInteger.Abs(a) >= TemporalMath.MaxTimeDuration || BigInteger.Abs(b) >= TemporalMath.MaxTimeDuration)
+        {
+            throw TemporalBuiltins.RangeError(realm, "the duration is too long to compare");
+        }
+
         return a.CompareTo(b) switch
         {
             < 0 => -1,
@@ -265,12 +382,12 @@ internal static class TemporalDuration
             ? result
             : throw TemporalBuiltins.RangeError(realm, "the rounded duration is out of range");
 
-    /// <summary>Spec Temporal.Duration.prototype.round without relativeTo.</summary>
+    /// <summary>Spec Temporal.Duration.prototype.round.</summary>
     private static DurationRecord Round(JsRealm realm, in DurationRecord duration, JsValue roundTo)
     {
         var options = TemporalOptions.GetRoundToOptions(realm, roundTo);
         var largest = TemporalOptions.GetTemporalUnitValuedOption(realm, options, "largestUnit", required: false);
-        RejectRelativeTo(realm, options);
+        var relativeTo = GetRelativeTo(realm, options);
         var increment = TemporalOptions.GetRoundingIncrementOption(realm, options);
         var mode = TemporalOptions.GetRoundingModeOption(realm, options, RoundingMode.HalfExpand);
         var smallest = TemporalOptions.GetTemporalUnitValuedOption(realm, options, "smallestUnit", required: false);
@@ -297,6 +414,14 @@ internal static class TemporalDuration
         if (increment > 1 && largestUnit != smallestUnit && TemporalMath.IsDateUnit(smallestUnit))
         {
             throw TemporalBuiltins.RangeError(realm, "roundingIncrement must be 1 when rounding to a date unit with a larger largestUnit");
+        }
+
+        if (relativeTo is { } plain)
+        {
+            var (start, end) = RelativeSpan(realm, duration, plain);
+            var difference = TemporalDifference.DifferencePlainDateTimeWithRounding(realm, start, end, plain.Calendar, largestUnit,
+                increment, smallestUnit, mode);
+            return FromInternal(realm, difference, largestUnit);
         }
 
         if (TemporalMath.IsCalendarUnit(existingLargestUnit) || TemporalMath.IsCalendarUnit(largestUnit)
@@ -326,7 +451,7 @@ internal static class TemporalDuration
         return FromInternal(realm, rounded, largestUnit);
     }
 
-    /// <summary>Spec Temporal.Duration.prototype.total without relativeTo.</summary>
+    /// <summary>Spec Temporal.Duration.prototype.total.</summary>
     private static double Total(JsRealm realm, in DurationRecord duration, JsValue totalOf)
     {
         if (totalOf.IsUndefined)
@@ -345,9 +470,15 @@ internal static class TemporalDuration
             options = TemporalOptions.GetOptionsObject(realm, totalOf);
         }
 
-        RejectRelativeTo(realm, options);
+        var relativeTo = GetRelativeTo(realm, options);
         var unit = TemporalOptions.GetTemporalUnitValuedOption(realm, options, "unit", required: true);
         TemporalOptions.ValidateTemporalUnitValue(realm, unit, TemporalUnitGroup.DateTime, []);
+        if (relativeTo is { } plain)
+        {
+            var (start, end) = RelativeSpan(realm, duration, plain);
+            return DifferencePlainDateTimeWithTotal(realm, start, end, plain.Calendar, unit!.Value);
+        }
+
         var largestUnit = TemporalMath.DefaultTemporalLargestUnit(duration);
         if (TemporalMath.IsCalendarUnit(largestUnit) || TemporalMath.IsCalendarUnit(unit!.Value))
         {

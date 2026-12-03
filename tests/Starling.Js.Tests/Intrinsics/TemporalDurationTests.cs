@@ -152,6 +152,27 @@ public class TemporalDurationTests
         Run($"errName(() => {expr})").Should().Be(expected);
     }
 
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal-gettemporalrelativetooption", "13.19 GetTemporalRelativeToOption")]
+    [SpecFact]
+    [DataRow("D.compare({ months: 1 }, { days: 30 }, { relativeTo: '2021-02-01' })", "-1")]
+    [DataRow("D.compare({ months: 1 }, { days: 30 }, { relativeTo: '2021-01-01' })", "1")]
+    [DataRow("D.from({ days: 45 }).round({ largestUnit: 'month', relativeTo: '2020-01-01' }).toString()", "P1M14D")]
+    [DataRow("D.from({ hours: 25 }).round({ largestUnit: 'day', relativeTo: { year: 2020, month: 1, day: 1 } }).toString()", "P1DT1H")]
+    [DataRow("D.from({ months: 1 }).total({ unit: 'day', relativeTo: '2020-02-01' })", "29")]
+    [DataRow("D.from({ days: 29 }).total({ unit: 'month', relativeTo: '2020-01-31' })", "1")]
+    [DataRow("D.from({ months: 1 }).total({ unit: 'day', relativeTo: 5 })", "TypeError")]
+    [DataRow("D.from({ months: 1 }).total({ unit: 'day', relativeTo: 'garbage' })", "RangeError")]
+    [DataRow("D.from({ days: 45 }).round({ smallestUnit: 'month', relativeTo: '2020-01-01' }).toString()", "P1M")]
+    [DataRow("D.from({ hours: 25 }).round({ largestUnit: 'day', smallestUnit: 'hour', roundingIncrement: 2, relativeTo: '2020-01-01' }).toString()", "P1DT2H")]
+    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: { year: 2020, month: 1, day: 1, timeZone: 'UTC' } })", "TypeError")]
+    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: '2020-01-01[UTC]' })", "TypeError")]
+    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: '2020-01-01T00:00Z' })", "RangeError")]
+    [DataRow("D.compare({ days: 1 }, { days: 2 }, { relativeTo: { year: 2020, month: 1, day: 1, get calendar() { throw new EvalError(); } } })", "EvalError")]
+    public void RelativeTo_a_plain_date_resolves_calendar_units(string expr, string expected)
+    {
+        Run($"errName(() => {expr})").Should().Be(expected);
+    }
+
     [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.add", "4.3.9 Temporal.PlainTime.prototype.add")]
     [SpecFact]
     [DataRow("new Temporal.PlainTime(23, 30).add({ hours: 1 }).toString()", "00:30:00")]

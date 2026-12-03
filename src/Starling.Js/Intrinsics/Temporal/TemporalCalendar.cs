@@ -73,7 +73,7 @@ internal static class TemporalCalendar
             return slot;
         }
 
-        var calendarLike = item.Get("calendar");
+        var calendarLike = AbstractOperations.Get(realm.ActiveVm, item, "calendar");
         return calendarLike.IsUndefined ? Iso8601 : ToTemporalCalendarIdentifier(realm, calendarLike);
     }
 
