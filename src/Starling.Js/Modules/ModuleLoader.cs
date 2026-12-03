@@ -1443,9 +1443,9 @@ public interface IModuleHost
     /// null on failure.</summary>
     string? FetchSource(string resolvedUrl);
 
-    /// <summary>Fetch the raw bytes of an already-resolved module URL, for a
-    /// <c>bytes</c> module. Return null on failure. The default encodes
-    /// <see cref="FetchSource"/> as UTF-8, which is exact only for text; a
-    /// host that can serve binary data overrides it.</summary>
-    byte[]? FetchBytes(string resolvedUrl) => FetchSource(resolvedUrl) is { } source ? System.Text.Encoding.UTF8.GetBytes(source) : null;
+    /// <summary>Fetch the raw, undecoded bytes of an already-resolved module
+    /// URL, for a <c>bytes</c> module. Return null on failure. A host that
+    /// serves only decoded text keeps the default, so a <c>bytes</c> import
+    /// fails rather than receiving re-encoded bytes.</summary>
+    byte[]? FetchBytes(string resolvedUrl) => null;
 }

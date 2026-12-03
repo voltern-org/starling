@@ -121,6 +121,13 @@ public class LazyGlobalTests
         EvalStmtStr("'Proxy' in globalThis", "delete globalThis.Proxy;").Should().Be("false");
     }
 
+    [TestMethod]
+    public void a_cluster_sibling_installing_later_keeps_a_deleted_or_overwritten_name()
+    {
+        EvalStr("delete globalThis.Uint8Array; Uint16Array = 3; [typeof ArrayBuffer, typeof Uint8Array, 'Uint8Array' in globalThis, Uint16Array].join()")
+            .Should().Be("function,undefined,false,3");
+    }
+
     // ----- Invariant 4: overwrite before access -----
 
     [TestMethod]

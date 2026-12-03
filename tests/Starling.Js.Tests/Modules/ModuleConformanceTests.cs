@@ -27,9 +27,22 @@ public class ModuleConformanceTests
             modules.TryGetValue(resolvedUrl, out var src) ? src : null;
     }
 
+    /// <summary>A host that also serves raw bytes, for <c>bytes</c> modules.</summary>
+    private sealed class BytesHost(Dictionary<string, string> modules, Dictionary<string, byte[]> bytes) : IModuleHost
+    {
+        public string? Resolve(string specifier, string? referrer) =>
+            modules.ContainsKey(specifier) || bytes.ContainsKey(specifier) ? specifier : null;
+
+        public string? FetchSource(string resolvedUrl) =>
+            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+
+        public byte[]? FetchBytes(string resolvedUrl) =>
+            bytes.TryGetValue(resolvedUrl, out var data) ? data : null;
+    }
+
     /// <summary>Evaluate the entry module and return the single value passed to
     /// the last <c>report(...)</c> call.</summary>
-    private static JsValue RunGraph(Dictionary<string, string> modules, string entry)
+    private static JsValue RunGraph(IModuleHost host, string entry)
     {
         JsValue captured = JsValue.Undefined;
         var runtime = new JsRuntime();
@@ -38,13 +51,13 @@ public class ModuleConformanceTests
             captured = args.Length > 0 ? args[0] : JsValue.Undefined;
             return JsValue.Undefined;
         });
-        var loader = new ModuleLoader(runtime, new MapHost(modules));
+        var loader = new ModuleLoader(runtime, host);
         runtime.WithActiveVm(() => loader.LoadAndEvaluate(entry));
         return captured;
     }
 
     private static JsValue RunSingle(string source) =>
-        RunGraph(new Dictionary<string, string> { ["main"] = source }, "main");
+        RunGraph(new MapHost(new Dictionary<string, string> { ["main"] = source }), "main");
 
     /// <summary>Parse + compile a module the way the loader does — under the
     /// Module goal (<see cref="JsParser.ParseModule"/>) then
@@ -78,7 +91,7 @@ public class ModuleConformanceTests
                 class C extends Base {}
                 report(new C().tag());",
         };
-        RunGraph(modules, "main").AsString.Should().Be("base");
+        RunGraph(new MapHost(modules), "main").AsString.Should().Be("base");
     }
 
     [TestMethod]
@@ -176,7 +189,7 @@ public class ModuleConformanceTests
                 catch (e) { threw = e.name; }
                 report(threw);",
         };
-        RunGraph(modules, "main").AsString.Should().Be("TypeError");
+        RunGraph(new MapHost(modules), "main").AsString.Should().Be("TypeError");
     }
 
     [TestMethod]
@@ -210,7 +223,7 @@ public class ModuleConformanceTests
                 export let late = 'ready';
                 report(threw);",
         };
-        RunGraph(modules, "main").AsString.Should().Be("ReferenceError");
+        RunGraph(new MapHost(modules), "main").AsString.Should().Be("ReferenceError");
     }
 
     [TestMethod]
@@ -242,7 +255,7 @@ public class ModuleConformanceTests
                 bump();
                 report(n);",
         };
-        RunGraph(modules, "main").AsNumber.Should().Be(3);
+        RunGraph(new MapHost(modules), "main").AsNumber.Should().Be(3);
     }
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-parse-json-module", "16.2.1.8.3 ParseJSONModule")]
@@ -254,7 +267,7 @@ public class ModuleConformanceTests
             ["data"] = "{ \"a\": [1, 2] }",
             ["main"] = "import d from 'data' with { type: 'json' }; report(d.a[1]);",
         };
-        RunGraph(modules, "main").AsNumber.Should().Be(2);
+        RunGraph(new MapHost(modules), "main").AsNumber.Should().Be(2);
     }
 
     [Spec("proposal-import-text", "https://tc39.es/proposal-import-text/", "CreateTextModule")]
@@ -274,7 +287,85 @@ public class ModuleConformanceTests
                     Object.getPrototypeOf(bytes) === Uint8Array.prototype, dyn.default === bytes].join('|'));
                 """,
         };
-        RunGraph(modules, "main").AsString.Should().Be("js|export default 'js';|true|20|101|true|true|true");
+        var host = new BytesHost(modules, new() { ["data"] = "export default 'js';"u8.ToArray() });
+        RunGraph(host, "main").AsString.Should().Be("js|export default 'js';|true|20|101|true|true|true");
+    }
+
+    [Spec("proposal-import-bytes", "https://tc39.es/proposal-import-bytes/", "CreateBytesModule")]
+    [SpecFact]
+    public void A_bytes_import_keeps_a_byte_order_mark_and_bytes_that_are_not_UTF_8()
+    {
+        var host = new BytesHost(
+            new() { ["main"] = "import b from 'bin' with { type: 'bytes' }; report(Array.from(b).join());" },
+            new() { ["bin"] = [0xEF, 0xBB, 0xBF, 0x41, 0xFF, 0x00, 0xC3] });
+        RunGraph(host, "main").AsString.Should().Be("239,187,191,65,255,0,195");
+    }
+
+    [Spec("proposal-import-bytes", "https://tc39.es/proposal-import-bytes/", "CreateBytesModule")]
+    [SpecFact]
+    public void A_bytes_import_from_a_host_that_serves_only_text_is_a_TypeError()
+    {
+        var modules = new Dictionary<string, string>
+        {
+            ["data"] = "\uFEFFtext",
+            ["main"] = "import b from 'data' with { type: 'bytes' }; report(b.length);",
+        };
+        var act = () => RunGraph(new MapHost(modules), "main");
+        act.Should().Throw<JsThrow>()
+            .Which.Value.AsObject.Get("name").AsString.Should().Be("TypeError");
+    }
+
+    [Spec("proposal-import-bytes", "https://tc39.es/proposal-import-bytes/", "CreateBytesModule")]
+    [SpecFact]
+    public void A_bytes_import_uses_the_intrinsic_Uint8Array_after_the_buffer_globals_are_deleted()
+    {
+        var host = new BytesHost(
+            new()
+            {
+                ["main"] = """
+                    delete globalThis.Uint8Array; delete globalThis.ArrayBuffer; delete globalThis.DataView;
+                    const { default: b } = await import('bin', { with: { type: 'bytes' } });
+                    report([b.constructor.name, b.length, b[1], b.buffer.immutable, typeof Uint8Array, typeof ArrayBuffer].join());
+                    """,
+            },
+            new() { ["bin"] = [7, 8] });
+        RunGraph(host, "main").AsString.Should().Be("Uint8Array,2,8,true,undefined,undefined");
+    }
+
+    [Spec("proposal-import-bytes", "https://tc39.es/proposal-import-bytes/", "CreateBytesModule")]
+    [SpecFact]
+    public void A_bytes_import_works_when_Uint8Array_was_replaced_by_a_non_configurable_value()
+    {
+        var host = new BytesHost(
+            new()
+            {
+                ["main"] = """
+                    delete globalThis.Uint8Array;
+                    Object.defineProperty(globalThis, 'Uint8Array', { value: 0, configurable: false });
+                    const { default: b } = await import('bin', { with: { type: 'bytes' } });
+                    report([b.constructor.name, b.length, b.buffer.immutable, globalThis.Uint8Array].join());
+                    """,
+            },
+            new() { ["bin"] = [7, 8] });
+        RunGraph(host, "main").AsString.Should().Be("Uint8Array,2,true,0");
+    }
+
+    [Spec("proposal-import-bytes", "https://tc39.es/proposal-import-bytes/", "CreateBytesModule")]
+    [SpecFact]
+    public void A_bytes_import_works_after_the_buffer_globals_are_deleted_and_the_global_is_non_extensible()
+    {
+        var host = new BytesHost(
+            new()
+            {
+                ["main"] = """
+                    delete globalThis.Uint8Array; delete globalThis.ArrayBuffer; delete globalThis.DataView;
+                    Object.preventExtensions(globalThis);
+                    const { default: b } = await import('bin', { with: { type: 'bytes' } });
+                    report([b.constructor.name, b[0], 'Uint8Array' in globalThis, 'ArrayBuffer' in globalThis].join());
+                    """,
+            },
+            new() { ["bin"] = [7, 8] });
+        RunGraph(host, "main").AsString.Should().Be("Uint8Array,7,false,false");
     }
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-HostLoadImportedModule", "16.2.1.10 HostLoadImportedModule")]
@@ -286,7 +377,7 @@ public class ModuleConformanceTests
             ["data"] = "export default 1;",
             ["main"] = "import d from 'data' with { kind: 'json' }; report(d);",
         };
-        var act = () => RunGraph(modules, "main");
+        var act = () => RunGraph(new MapHost(modules), "main");
         act.Should().Throw<JsThrow>()
             .Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
     }
@@ -300,7 +391,7 @@ public class ModuleConformanceTests
             ["lib"] = "export default 1;",
             ["main"] = "import source s from 'lib'; report(s);",
         };
-        var act = () => RunGraph(modules, "main");
+        var act = () => RunGraph(new MapHost(modules), "main");
         act.Should().Throw<JsThrow>()
             .Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
     }
@@ -335,14 +426,14 @@ public class ModuleConformanceTests
     [SpecFact]
     public void A_deferred_namespace_evaluates_on_the_first_string_key()
     {
-        RunGraph(DeferGraph(@"
+        RunGraph(new MapHost(DeferGraph(@"
                 import 'setup';
                 import defer * as ns from 'dep';
                 ns[Symbol.iterator]; ns.then; Object.isExtensible(ns);
                 const before = log.join();
                 const tag = ns[Symbol.toStringTag];
                 const x = ns.x;
-                report([before, tag, x, log.join()].join('|'));"), "main")
+                report([before, tag, x, log.join()].join('|'));")), "main")
             .AsString.Should().Be("|Deferred Module|1|dep");
     }
 
@@ -350,7 +441,7 @@ public class ModuleConformanceTests
     [SpecFact]
     public void A_deferred_module_error_is_thrown_at_each_access()
     {
-        RunGraph(new Dictionary<string, string>
+        RunGraph(new MapHost(new Dictionary<string, string>
         {
             ["dep"] = "export const x = 1; throw new RangeError('boom');",
             ["main"] = @"
@@ -358,30 +449,30 @@ public class ModuleConformanceTests
                 const errors = [];
                 for (let i = 0; i < 2; i++) { try { ns.x; } catch (e) { errors.push(e); } }
                 report(errors.length + ' ' + errors[0].name + ' ' + (errors[0] === errors[1]));",
-        }, "main").AsString.Should().Be("2 RangeError true");
+        }), "main").AsString.Should().Be("2 RangeError true");
     }
 
     [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.4.1.2 ReadyForSyncExecution")]
     [SpecFact]
     public void A_deferred_namespace_of_an_evaluating_module_throws_a_type_error()
     {
-        RunGraph(new Dictionary<string, string>
+        RunGraph(new MapHost(new Dictionary<string, string>
         {
             ["dep"] = "import defer * as self from 'dep'; let name; try { self.x; } catch (e) { name = e.name; } export const x = name;",
             ["main"] = "import { x } from 'dep'; report(x);",
-        }, "main").AsString.Should().Be("TypeError");
+        }), "main").AsString.Should().Be("TypeError");
     }
 
     [Spec("proposal-defer-import-eval", DeferSpec, "13.3.10.4.1 ContinueDynamicImport")]
     [SpecFact]
     public void Import_defer_fulfils_with_an_unevaluated_namespace_that_is_not_a_thenable()
     {
-        RunGraph(DeferGraph(@"
+        RunGraph(new MapHost(DeferGraph(@"
                 import 'setup';
                 import.defer('dep').then(ns => {
                     const before = log.join();
                     report([before, typeof ns.then, ns.x, log.join()].join('|'));
-                });"), "main")
+                });")), "main")
             .AsString.Should().Be("|undefined|1|dep");
     }
 
@@ -389,7 +480,7 @@ public class ModuleConformanceTests
     [SpecFact]
     public void A_deferred_import_evaluates_its_top_level_await_dependencies_first()
     {
-        RunGraph(new Dictionary<string, string>
+        RunGraph(new MapHost(new Dictionary<string, string>
         {
             ["setup"] = "globalThis.log = [];",
             ["tla"] = "import 'setup'; await 0; log.push('tla');",
@@ -400,14 +491,14 @@ public class ModuleConformanceTests
                 const before = log.join();
                 ns.x;
                 report(before + '|' + log.join());",
-        }, "main").AsString.Should().Be("tla|tla,dep");
+        }), "main").AsString.Should().Be("tla|tla,dep");
     }
 
     [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.13 GetModuleNamespace")]
     [SpecFact]
     public void A_reexported_deferred_namespace_stays_deferred_and_shared()
     {
-        RunGraph(DeferGraph(@"
+        RunGraph(new MapHost(DeferGraph(@"
                 import 'setup';
                 import defer * as direct from 'dep';
                 import { ns } from 'mid';
@@ -415,17 +506,17 @@ public class ModuleConformanceTests
                 report([ns === direct, dynamic === direct, log.join()].join('|'));").Concat(new Dictionary<string, string>
         {
             ["mid"] = "import defer * as ns from 'dep'; export { ns };",
-        }).ToDictionary(), "main").AsString.Should().Be("true|true|");
+        }).ToDictionary()), "main").AsString.Should().Be("true|true|");
     }
 
     [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.13 GetModuleNamespace")]
     [SpecFact]
     public void A_deferred_namespace_does_not_list_a_then_export()
     {
-        RunGraph(DeferGraph(@"
+        RunGraph(new MapHost(DeferGraph(@"
                 import defer * as ns from 'dep';
                 import * as eager from 'dep';
-                report(Object.getOwnPropertyNames(ns).join() + '|' + Object.getOwnPropertyNames(eager).join());"), "main")
+                report(Object.getOwnPropertyNames(ns).join() + '|' + Object.getOwnPropertyNames(eager).join());")), "main")
             .AsString.Should().Be("x|then,x");
     }
 
@@ -433,7 +524,7 @@ public class ModuleConformanceTests
     [SpecFact]
     public void A_deferred_read_rethrows_a_dependency_rejection_that_already_settled()
     {
-        RunGraph(new Dictionary<string, string>
+        RunGraph(new MapHost(new Dictionary<string, string>
         {
             ["bad"] = "await 0; throw { tag: 42 };",
             ["wrap"] = "import 'bad'; export let x = 1;",
@@ -444,25 +535,25 @@ public class ModuleConformanceTests
                 const errors = [];
                 for (let i = 0; i < 2; i++) { try { ns.x; } catch (e) { errors.push(e); } }
                 report([errors.length, errors[0] === first, errors[1] === first].join());",
-        }, "main").AsString.Should().Be("2,true,true");
+        }), "main").AsString.Should().Be("2,true,true");
     }
 
     [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.4.1.2 ReadyForSyncExecution")]
     [SpecFact]
     public void A_deferred_namespace_of_a_cycle_member_throws_while_the_cycle_evaluates()
     {
-        RunGraph(new Dictionary<string, string>
+        RunGraph(new MapHost(new Dictionary<string, string>
         {
             ["b"] = "import 'main'; export const x = 1;",
             ["main"] = "import 'b'; import defer * as ns from 'b'; let r; try { r = String(ns.x); } catch (e) { r = e.name; } report(r);",
-        }, "main").AsString.Should().Be("TypeError");
+        }), "main").AsString.Should().Be("TypeError");
     }
 
     [Spec("proposal-defer-import-eval", DeferSpec, "13.3.10.4.1 ContinueDynamicImport")]
     [SpecFact]
     public void Import_defer_starts_every_top_level_await_branch_when_one_fails()
     {
-        RunGraph(new Dictionary<string, string>
+        RunGraph(new MapHost(new Dictionary<string, string>
         {
             ["setup"] = "globalThis.log = [];",
             ["s"] = "throw new RangeError('s');",
@@ -474,14 +565,14 @@ public class ModuleConformanceTests
                 let r;
                 try { await import.defer('w'); r = 'fulfilled'; } catch (e) { r = e.name; }
                 report(r + '|' + log.join());",
-        }, "main").AsString.Should().Be("RangeError|t2");
+        }), "main").AsString.Should().Be("RangeError|t2");
     }
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-moduleevaluation", "16.2.1.6.1.3 Evaluate")]
     [SpecFact]
     public void A_cycle_member_rejects_when_its_cycle_failed_on_a_cached_error()
     {
-        RunGraph(new Dictionary<string, string>
+        RunGraph(new MapHost(new Dictionary<string, string>
         {
             ["bad"] = "await 0; throw { tag: 42 };",
             ["a"] = "import 'b'; import 'bad'; export const a = 1;",
@@ -492,6 +583,6 @@ public class ModuleConformanceTests
                     try { await import(m); errors.push(null); } catch (e) { errors.push(e); }
                 }
                 report(errors.map(e => e !== null && e === errors[0]).join());",
-        }, "main").AsString.Should().Be("true,true,true");
+        }), "main").AsString.Should().Be("true,true,true");
     }
 }

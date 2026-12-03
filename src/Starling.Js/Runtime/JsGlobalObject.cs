@@ -41,6 +41,19 @@ public sealed class JsGlobalObject : JsObject
     /// instance.</summary>
     private readonly Dictionary<string, Action> _lazy = new(StringComparer.Ordinal);
 
+    /// <summary>The installer each reserved name was registered with. Unlike
+    /// <see cref="_lazy"/>, entries stay after a delete or overwrite, so engine
+    /// code can still reach an intrinsic whose global the script removed.</summary>
+    private readonly Dictionary<string, Action> _installers = new(StringComparer.Ordinal);
+
+    private readonly HashSet<Action> _installed = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Deferred names the script deleted, set or redefined before
+    /// their installer ran. The installer's own writes to them are skipped.</summary>
+    private readonly HashSet<string> _scriptOwned = new(StringComparer.Ordinal);
+
+    private bool _installing;
+
     public JsGlobalObject(JsObject? prototype) : base(prototype)
     {
         // The global object's property reads route through the lazy overrides
@@ -68,53 +81,74 @@ public sealed class JsGlobalObject : JsObject
         DefineOwnProperty(name,
             PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: false, configurable: true));
         _lazy[name] = installer;
+        _installers[name] = installer;
+    }
+
+    /// <summary>Runs the installer reserved for <paramref name="name"/> if it
+    /// has not run, whatever the script did to the global since. Engine code
+    /// calls this when it needs the intrinsic itself, not the global binding.</summary>
+    internal void EnsureInstalled(string name)
+    {
+        if (_installers.TryGetValue(name, out var installer))
+        {
+            Install(installer);
+        }
     }
 
     /// <summary>Run the materialize thunk for <paramref name="name"/> if it is
-    /// still deferred. Removes the name from the registry FIRST so the thunk's
-    /// own DefineOwnProperty (which routes back through this object) does not
-    /// re-enter, then runs the installer. The installer replaces the placeholder
-    /// with the real intrinsic and populates its prototype. Idempotent.</summary>
+    /// still deferred.</summary>
     private void Materialize(string name)
     {
-        if (!_lazy.TryGetValue(name, out var installer))
+        if (_lazy.TryGetValue(name, out var installer))
+        {
+            Install(installer);
+        }
+    }
+
+    /// <summary>Runs <paramref name="installer"/> once. Its names leave the
+    /// deferred registry first, so the installer's own defines do not re-enter.
+    /// The installer defines every name of its cluster; a write to a name the
+    /// script deleted or replaced is skipped, so the global keeps the script's
+    /// state. Installers must therefore not read back the globals they define.</summary>
+    private void Install(Action installer)
+    {
+        if (!_installed.Add(installer))
         {
             return;
         }
-        // Clear this name AND any cluster siblings sharing the same thunk before
-        // running, so the shared installer runs once and re-entry is impossible.
-        RemoveLazyAndSiblings(name, installer);
-        installer();
-    }
 
-    /// <summary>Drop <paramref name="name"/> and every other registry entry that
-    /// points at the same <paramref name="installer"/> delegate (its cluster
-    /// siblings).</summary>
-    private void RemoveLazyAndSiblings(string name, Action installer)
-    {
-        _lazy.Remove(name);
-        List<string>? siblings = null;
-        foreach (var pair in _lazy)
+        foreach (var (name, owner) in _installers)
         {
-            if (ReferenceEquals(pair.Value, installer))
+            if (ReferenceEquals(owner, installer))
             {
-                (siblings ??= new List<string>()).Add(pair.Key);
+                _lazy.Remove(name);
             }
         }
 
-        if (siblings is not null)
+        var previous = _installing;
+        _installing = true;
+        try
         {
-            foreach (var s in siblings)
-            {
-                _lazy.Remove(s);
-            }
+            installer();
+        }
+        finally
+        {
+            _installing = previous;
         }
     }
 
     /// <summary>Drop a single deferred name (no sibling sweep) — used when the
     /// user overwrites/redefines/deletes it before first access, which must
     /// suppress only that name's intrinsic, not its cluster.</summary>
-    private void DropLazy(string name) => _lazy.Remove(name);
+    private void DropLazy(string name)
+    {
+        if (_lazy.Remove(name))
+        {
+            _scriptOwned.Add(name);
+        }
+    }
+
+    private bool SkipsInstallerWrite(string name) => _installing && _scriptOwned.Contains(name);
 
     // ----- Read paths: materialize on demand -----
 
@@ -147,6 +181,11 @@ public sealed class JsGlobalObject : JsObject
     {
         // A direct write to a still-deferred name overwrites the placeholder and
         // suppresses the intrinsic (the user got there first).
+        if (SkipsInstallerWrite(name))
+        {
+            return;
+        }
+
         DropLazy(name);
         base.Set(name, value);
     }
@@ -157,6 +196,11 @@ public sealed class JsGlobalObject : JsObject
         // point the name is not yet in _lazy, so removing is a no-op. A later
         // user redefinition removes the deferred entry and applies the new
         // descriptor over the placeholder.
+        if (SkipsInstallerWrite(name))
+        {
+            return true;
+        }
+
         DropLazy(name);
         return base.DefineOwnProperty(name, desc);
     }
