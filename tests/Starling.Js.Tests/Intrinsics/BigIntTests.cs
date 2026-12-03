@@ -195,10 +195,17 @@ public class BigIntTests
         ((Action)(() => Eval("BigInt.asIntN(-1, 0n)"))).Should().Throw<JsThrow>();
 
     [TestMethod]
-    public void Fixed_width_helpers_reject_unsupported_bit_counts()
+    public void Fixed_width_helpers_accept_bit_counts_above_int_range()
     {
-        ((Action)(() => Eval("BigInt.asIntN(2147483648, 1n)"))).Should().Throw<JsThrow>();
-        ((Action)(() => Eval("BigInt.asUintN(2147483648, 1n)"))).Should().Throw<JsThrow>();
+        Eval("[BigInt.asUintN(2 ** 53 - 1, 1n), BigInt.asIntN(2 ** 53 - 1, -1n), BigInt.asIntN(2147483648, 5n), BigInt.asUintN(2 ** 32, 0n)].join()")
+            .AsString.Should().Be("1,-1,5,0");
+    }
+
+    [TestMethod]
+    public void AsUintN_of_a_negative_value_with_a_huge_bit_count_is_a_RangeError()
+    {
+        Eval("try { BigInt.asUintN(2 ** 53 - 1, -1n); 'no throw'; } catch (e) { e.constructor.name; }")
+            .AsString.Should().Be("RangeError");
     }
 
     [TestMethod]

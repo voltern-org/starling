@@ -1411,7 +1411,7 @@ public ref struct JsLexer
                         return ReportEscapeError(JsLexError.InvalidUnicodeEscape, start, "code point out of range", "�");
                     }
 
-                    return char.ConvertFromUtf32(code);
+                    return code is >= 0xD800 and <= 0xDFFF ? ((char)code).ToString() : char.ConvertFromUtf32(code);
                 }
                 return ScanHexEscape(start, 4);
             default:

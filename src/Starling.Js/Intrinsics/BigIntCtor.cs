@@ -45,17 +45,28 @@ public static class BigIntCtor
         // Statics — BigInt.asIntN / asUintN per §21.2.2.
         IntrinsicHelpers.DefineMethod(realm, ctor, "asIntN", 2, (_, args) =>
         {
-            var bitIndex = ToBitCountIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var bits = AbstractOperations.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var value = BigIntOps.ToBigInt(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
-            var bits = ToSupportedBitCount(realm, bitIndex);
-            return JsValue.BigInt(BigIntOps.AsIntN(realm, bits, value));
+
+            // A value that already fits needs no 2^bits modulus, which for a
+            // large bit count would not fit in memory.
+            if (bits > 0 && value.GetBitLength() < bits)
+            {
+                return JsValue.BigInt(value);
+            }
+
+            return JsValue.BigInt(BigIntOps.AsIntN(realm, ToSupportedBitCount(realm, bits), value));
         });
         IntrinsicHelpers.DefineMethod(realm, ctor, "asUintN", 2, (_, args) =>
         {
-            var bitIndex = ToBitCountIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+            var bits = AbstractOperations.ToIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
             var value = BigIntOps.ToBigInt(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
-            var bits = ToSupportedBitCount(realm, bitIndex);
-            return JsValue.BigInt(BigIntOps.AsUintN(realm, bits, value));
+            if (value.Sign >= 0 && value.GetBitLength() <= bits)
+            {
+                return JsValue.BigInt(value);
+            }
+
+            return JsValue.BigInt(BigIntOps.AsUintN(realm, ToSupportedBitCount(realm, bits), value));
         });
 
         proto.DefineOwnProperty(SymbolCtor.ToStringTag,
@@ -106,33 +117,11 @@ public static class BigIntCtor
         throw new JsThrow(realm.NewTypeError("BigInt.prototype method called on non-BigInt receiver"));
     }
 
-    private static long ToBitCountIndex(JsRealm realm, JsValue value)
-    {
-        const double MaxSafeInteger = 9007199254740991d;
-        if (value.IsUndefined)
-        {
-            return 0;
-        }
-
-        var n = JsValue.ToNumber(value);
-        if (double.IsNaN(n) || n == 0)
-        {
-            return 0;
-        }
-
-        if (double.IsInfinity(n) || n < 0 || n != Math.Truncate(n) || n > MaxSafeInteger)
-        {
-            throw new JsThrow(realm.NewRangeError("Bit count must be a non-negative integer"));
-        }
-
-        return (long)n;
-    }
-
     private static int ToSupportedBitCount(JsRealm realm, long bits)
     {
         if (bits > int.MaxValue)
         {
-            throw new JsThrow(realm.NewRangeError("Bit count is too large"));
+            throw new JsThrow(realm.NewRangeError("Maximum BigInt size exceeded"));
         }
 
         return (int)bits;

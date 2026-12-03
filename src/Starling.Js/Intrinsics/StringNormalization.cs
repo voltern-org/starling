@@ -46,7 +46,16 @@ internal static class StringNormalization
         var sb = new StringBuilder(cps.Count + 8);
         foreach (var cp in cps)
         {
-            sb.Append(char.ConvertFromUtf32(cp));
+            // A lone surrogate has no decomposition and passes through as its
+            // own code unit.
+            if (cp is >= 0xD800 and <= 0xDFFF)
+            {
+                sb.Append((char)cp);
+            }
+            else
+            {
+                sb.Append(char.ConvertFromUtf32(cp));
+            }
         }
 
         return sb.ToString();
