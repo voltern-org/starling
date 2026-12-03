@@ -281,6 +281,29 @@ public class DateTests
 
     [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
     [SpecFact]
+    public void Date_parse_round_trips_toString_and_toUTCString_for_years_0_to_99()
+    {
+        Run("""
+            const out = [];
+            for (const y of [0, 1, 49, 50, 99]) {
+              const d = new Date(0);
+              d.setUTCFullYear(y, 0, 1);
+              out.push(Date.parse(d.toString()) === d.valueOf(), Date.parse(d.toUTCString()) === d.valueOf());
+            }
+            out.join()
+            """).AsString.Should().Be(string.Join(',', Enumerable.Repeat("true", 10)));
+
+        // One or two written digits keep the legacy two-digit year mapping.
+        ParseResults(
+            ("1/1/49", 2493072000000),
+            ("1/1/50", -631152000000),
+            ("Jan 1 99", 915148800000),
+            ("1/1/0049", -60620832000000),
+            ("Jan 1 099", -59042995200000)).Should().BeEmpty();
+    }
+
+    [Spec("ecma262", DateParseUrl, "21.4.3.2 Date.parse")]
+    [SpecFact]
     public void Date_parse_rejects_an_offset_too_large_to_represent()
     {
         // V8 wraps this offset in 32-bit arithmetic and returns a date; Starling returns NaN.

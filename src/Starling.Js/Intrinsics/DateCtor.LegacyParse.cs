@@ -132,7 +132,7 @@ public static partial class DateCtor
                 }
                 else
                 {
-                    if (!day.Add(n))
+                    if (!day.Add(n, token.Length))
                     {
                         return double.NaN;
                     }
@@ -236,11 +236,11 @@ public static partial class DateCtor
                 return signToken;
             }
 
-            day.Add(sign * year);
+            day.Add(sign * year, 6);
         }
         else if (scanner.Peek().IsFixedLengthNumber(4))
         {
-            day.Add(scanner.Next().Value);
+            day.Add(scanner.Next().Value, 4);
         }
         else
         {
@@ -254,7 +254,7 @@ public static partial class DateCtor
                 return scanner.Next();
             }
 
-            day.Add(scanner.Next().Value);
+            day.Add(scanner.Next().Value, 2);
             if (scanner.SkipSymbol('-'))
             {
                 if (!scanner.Peek().IsFixedLengthNumber(2) || !IsDateDay(scanner.Peek().Value))
@@ -262,7 +262,7 @@ public static partial class DateCtor
                     return scanner.Next();
                 }
 
-                day.Add(scanner.Next().Value);
+                day.Add(scanner.Next().Value, 2);
             }
         }
 
@@ -562,6 +562,7 @@ public static partial class DateCtor
     private sealed class DayComposer
     {
         private readonly int[] _comp = new int[3];
+        private readonly int[] _width = new int[3];
         private int _count;
 
         public int NamedMonth { get; set; } = NoValue;
@@ -570,13 +571,15 @@ public static partial class DateCtor
 
         public bool IsEmpty => _count == 0;
 
-        public bool Add(int n)
+        // width is the number of digits written, leading zeros included.
+        public bool Add(int n, int width)
         {
             if (_count >= _comp.Length)
             {
                 return false;
             }
 
+            _width[_count] = width;
             _comp[_count++] = n;
             return true;
         }
@@ -595,17 +598,20 @@ public static partial class DateCtor
             for (var i = _count; i < _comp.Length; i++)
             {
                 _comp[i] = 1;
+                _width[i] = 0;
             }
+
+            int yearIndex;
 
             if (NamedMonth == NoValue)
             {
                 if (IsIsoDate || !IsDateDay(_comp[0]))
                 {
-                    (year, month, day) = (_comp[0], _comp[1], _comp[2]);
+                    (year, month, day, yearIndex) = (_comp[0], _comp[1], _comp[2], 0);
                 }
                 else
                 {
-                    (month, day, year) = (_comp[0], _comp[1], _comp[2]);
+                    (month, day, year, yearIndex) = (_comp[0], _comp[1], _comp[2], 2);
                 }
             }
             else
@@ -613,15 +619,18 @@ public static partial class DateCtor
                 month = NamedMonth;
                 if (!IsDateDay(_comp[0]))
                 {
-                    (year, day) = (_comp[0], _comp[1]);
+                    (year, day, yearIndex) = (_comp[0], _comp[1], 0);
                 }
                 else
                 {
-                    (day, year) = (_comp[0], _comp[1]);
+                    (day, year, yearIndex) = (_comp[0], _comp[1], 1);
                 }
             }
 
-            if (!IsIsoDate)
+            // A year written with three or more digits is literal, so a year from 0 to 99 that
+            // toString or toUTCString prints as "0049" parses back to itself (§21.4.3.2).
+            // V8 maps it to 2049 instead.
+            if (!IsIsoDate && _width[yearIndex] <= 2)
             {
                 if (Between(year, 0, 49))
                 {
