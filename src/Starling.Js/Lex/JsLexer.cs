@@ -1799,7 +1799,40 @@ public ref struct JsLexer
             or UnicodeCategory.TitlecaseLetter
             or UnicodeCategory.ModifierLetter
             or UnicodeCategory.OtherLetter
-            or UnicodeCategory.LetterNumber;
+            or UnicodeCategory.LetterNumber
+            || (cat == UnicodeCategory.OtherNotAssigned && InRanges(Unicode17IdStart, c));
+    }
+
+    // §12.6 — ID_Start and ID_Continue code points new in Unicode 17. The .NET
+    // character tables stop at Unicode 16, so they report these as unassigned.
+    // Inclusive [first, last] pairs.
+    private static ReadOnlySpan<int> Unicode17IdStart =>
+    [
+        0x88F, 0x88F, 0xC5C, 0xC5C, 0xCDC, 0xCDC, 0xA7CE, 0xA7CF, 0xA7D2, 0xA7D2, 0xA7D4, 0xA7D4,
+        0xA7F1, 0xA7F1, 0x10940, 0x10959, 0x10EC5, 0x10EC7, 0x11DB0, 0x11DDB, 0x16EA0, 0x16EB8,
+        0x16EBB, 0x16ED3, 0x16FF2, 0x16FF6, 0x187F8, 0x187FF, 0x18D09, 0x18D1E, 0x18D80, 0x18DF2,
+        0x1E6C0, 0x1E6DE, 0x1E6E0, 0x1E6E2, 0x1E6E4, 0x1E6E5, 0x1E6E7, 0x1E6ED, 0x1E6F0, 0x1E6F4,
+        0x1E6FE, 0x1E6FF, 0x2B73A, 0x2B73F, 0x2CEA2, 0x2CEAD, 0x323B0, 0x33479,
+    ];
+
+    // Unicode 17 ID_Continue code points that are not ID_Start.
+    private static ReadOnlySpan<int> Unicode17IdContinue =>
+    [
+        0x1ACF, 0x1ADD, 0x1AE0, 0x1AEB, 0x10EFA, 0x10EFB, 0x11B60, 0x11B67, 0x11DE0, 0x11DE9,
+        0x1E6E3, 0x1E6E3, 0x1E6E6, 0x1E6E6, 0x1E6EE, 0x1E6EF, 0x1E6F5, 0x1E6F5,
+    ];
+
+    private static bool InRanges(ReadOnlySpan<int> ranges, int cp)
+    {
+        for (var k = 0; k < ranges.Length; k += 2)
+        {
+            if (cp >= ranges[k] && cp <= ranges[k + 1])
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsIdPart(char c)
@@ -1828,7 +1861,8 @@ public ref struct JsLexer
         return cat is UnicodeCategory.NonSpacingMark
             or UnicodeCategory.SpacingCombiningMark
             or UnicodeCategory.DecimalDigitNumber
-            or UnicodeCategory.ConnectorPunctuation;
+            or UnicodeCategory.ConnectorPunctuation
+            || (cat == UnicodeCategory.OtherNotAssigned && InRanges(Unicode17IdContinue, c));
     }
 
     /// <summary>ECMAScript \u00A712.6 IdentifierStartChar includes the Unicode
@@ -1882,7 +1916,8 @@ public ref struct JsLexer
         var cat = CharUnicodeInfo.GetUnicodeCategory(char.ConvertFromUtf32(cp), 0);
         return cat is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
             or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter
-            or UnicodeCategory.OtherLetter or UnicodeCategory.LetterNumber;
+            or UnicodeCategory.OtherLetter or UnicodeCategory.LetterNumber
+            || (cat == UnicodeCategory.OtherNotAssigned && InRanges(Unicode17IdStart, cp));
     }
 
     /// <summary>Code-point-aware IdentifierPart test.</summary>
@@ -1896,7 +1931,8 @@ public ref struct JsLexer
         var cat = CharUnicodeInfo.GetUnicodeCategory(char.ConvertFromUtf32(cp), 0);
         return IsIdStartCp(cp) || cat is UnicodeCategory.NonSpacingMark
             or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.DecimalDigitNumber
-            or UnicodeCategory.ConnectorPunctuation;
+            or UnicodeCategory.ConnectorPunctuation
+            || (cat == UnicodeCategory.OtherNotAssigned && InRanges(Unicode17IdContinue, cp));
     }
 
     /// <summary>When the two source units at <paramref name="pos"/> form a
