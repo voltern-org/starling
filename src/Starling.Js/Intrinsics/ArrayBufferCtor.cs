@@ -89,7 +89,7 @@ public static class ArrayBufferCtor
         });
 
     private static JsArrayBuffer ThisBuffer(JsRealm realm, JsValue thisV, string what)
-        => thisV.IsObject && thisV.AsObject is JsArrayBuffer b
+        => thisV.IsObject && thisV.AsObject is JsArrayBuffer { IsShared: false } b
             ? b
             : throw new JsThrow(realm.NewTypeError("ArrayBuffer." + what + " called on incompatible receiver"));
 
@@ -212,7 +212,7 @@ public static class ArrayBufferCtor
         var newLen = Math.Max(final - first, 0);
         var ctor = SpeciesConstructor(realm, buffer, JsValue.Object(arrayBufferCtor));
         var created = AbstractOperations.Construct(realm.ActiveVm, ctor, new[] { JsValue.Number(newLen) });
-        if (!created.IsObject || created.AsObject is not JsArrayBuffer result)
+        if (!created.IsObject || created.AsObject is not JsArrayBuffer { IsShared: false } result)
         {
             throw new JsThrow(realm.NewTypeError("ArrayBuffer species constructor did not return an ArrayBuffer"));
         }

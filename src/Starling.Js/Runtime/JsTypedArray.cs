@@ -44,11 +44,11 @@ public sealed class JsTypedArray : JsObject
     public bool IsLengthTracking { get; }
 
     /// <summary>§10.4.5.2 [[PreventExtensions]] — only a FIXED-length view
-    /// (auto-length false AND non-resizable buffer) can become non-extensible;
+    /// (auto-length false AND a fixed-length or shared buffer) can become non-extensible;
     /// Object.freeze/seal on a resizable-buffer view is a TypeError.</summary>
     public override bool PreventExtensions()
     {
-        if (IsLengthTracking || Buffer.MaxByteLength >= 0)
+        if (IsLengthTracking || (Buffer.MaxByteLength >= 0 && !Buffer.IsShared))
         {
             return false;
         }
