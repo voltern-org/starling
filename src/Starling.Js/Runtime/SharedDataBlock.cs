@@ -3,16 +3,19 @@ namespace Starling.Js.Runtime;
 
 /// <summary>The Shared Data Block of a SharedArrayBuffer. Buffer
 /// objects in several agents, each on its own thread, can view one block.
-/// Growth lengthens the block in place, so every view sees it.</summary>
+/// A growable block holds its maximum length from the start, so growth only
+/// publishes a longer length and a write from another agent cannot land in
+/// an array that growth replaced.</summary>
 internal sealed class SharedDataBlock : IJsArrayBufferStorage
 {
-    private byte[] _bytes;
+    private readonly byte[] _bytes;
 
     private int _length;
 
+    /// <summary>Throws <see cref="OutOfMemoryException"/> when the bytes cannot be allocated.</summary>
     public SharedDataBlock(int byteLength, int maxByteLength)
     {
-        _bytes = new byte[byteLength];
+        _bytes = new byte[Math.Max(byteLength, maxByteLength)];
         _length = byteLength;
         MaxByteLength = maxByteLength;
     }
@@ -26,27 +29,10 @@ internal sealed class SharedDataBlock : IJsArrayBufferStorage
 
     public int ByteLength => Volatile.Read(ref _length);
 
-    public Span<byte> GetSpan()
-    {
-        // Grow publishes the new array before the new length, so reading the
-        // length first keeps the span inside the array.
-        var length = ByteLength;
-        return Volatile.Read(ref _bytes).AsSpan(0, length);
-    }
+    public Span<byte> GetSpan() => _bytes.AsSpan(0, ByteLength);
 
-    /// <summary>Caller holds the lock on this block and has checked the range.
-    /// Throws <see cref="OutOfMemoryException"/> when the bytes cannot be allocated.</summary>
-    public void Grow(int newByteLength)
-    {
-        if (newByteLength > _bytes.Length)
-        {
-            var next = new byte[newByteLength];
-            _bytes.AsSpan(0, _length).CopyTo(next);
-            Volatile.Write(ref _bytes, next);
-        }
-
-        Volatile.Write(ref _length, newByteLength);
-    }
+    /// <summary>Caller holds the lock on this block and has checked the range.</summary>
+    public void Grow(int newByteLength) => Volatile.Write(ref _length, newByteLength);
 }
 
 /// <summary>A waiter record: a blocked agent, or the promise of a

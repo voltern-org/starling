@@ -140,14 +140,7 @@ public static class SharedArrayBufferCtor
                 throw new JsThrow(realm.NewRangeError("SharedArrayBuffer.prototype.grow cannot shrink"));
             }
 
-            try
-            {
-                block.Grow((int)newByteLength);
-            }
-            catch (OutOfMemoryException)
-            {
-                throw new JsThrow(realm.NewRangeError("SharedArrayBuffer.prototype.grow allocation failed"));
-            }
+            block.Grow((int)newByteLength);
         }
 
         return JsValue.Undefined;

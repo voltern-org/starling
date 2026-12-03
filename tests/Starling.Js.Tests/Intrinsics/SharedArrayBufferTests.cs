@@ -76,6 +76,41 @@ public class SharedArrayBufferTests
             .AsString.Should().Be("4,9,7,true");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-sharedarraybuffer.prototype.grow", "SharedArrayBuffer.prototype.grow")]
+    public void Writes_from_another_agent_while_the_buffer_grows_are_kept()
+    {
+        var growing = new JsRuntime();
+        var growingVm = new JsVm(growing);
+        var buffer = (JsArrayBuffer)Run(growingVm, "var sab = new SharedArrayBuffer(8, { maxByteLength: 65536 }); sab;").AsObject;
+        Exception? failure = null;
+        double written = 0;
+        var writer = new Thread(() =>
+        {
+            try
+            {
+                var agent = new JsRuntime();
+                agent.SetGlobal("sab", JsValue.Object(SharedArrayBufferCtor.CreateSharing(agent.Realm, buffer)));
+                written = Run(new JsVm(agent),
+                    "var i32 = new Int32Array(sab, 0, 2), n = 0; while (Atomics.load(i32, 1) === 0) { Atomics.add(i32, 0, 1); n++; } n;").AsNumber;
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+        })
+        { IsBackground = true };
+        writer.Start();
+
+        Run(growingVm,
+            "var i32 = new Int32Array(sab, 0, 2); while (Atomics.load(i32, 0) === 0) {}" +
+            "for (var len = 16; len <= 65536; len += 16) { sab.grow(len); } Atomics.store(i32, 1, 1);");
+        writer.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+
+        failure.Should().BeNull();
+        Run(growingVm, "i32[0]").AsNumber.Should().Be(written);
+    }
+
     private static JsValue Eval(string src) => Run(new JsVm(new JsRuntime()), src);
 
     private static JsValue Run(JsVm vm, string src) => vm.Run(JsCompiler.CompileForEval(new JsParser(src).ParseProgram()));

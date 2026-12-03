@@ -44,6 +44,7 @@ public sealed class JsArrayBuffer : JsObject
     /// <summary>The block of a SharedArrayBuffer (§25.2); null for an ArrayBuffer.</summary>
     internal SharedDataBlock? SharedBlock { get; private init; }
 
+    /// <summary>True for a SharedArrayBuffer (§25.2).</summary>
     public bool IsShared => SharedBlock is not null;
 
     /// <summary>Creates a SharedArrayBuffer object that views <paramref name="block"/>.</summary>
