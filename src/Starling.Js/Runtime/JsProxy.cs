@@ -917,7 +917,9 @@ public sealed class JsProxy : JsObject
     // ==========================================================
     //                §10.5.14 [[Construct]]
     // ==========================================================
-    internal JsValue ProxyConstruct(JsValue[] args, JsObject newTarget)
+    // A trapless proxy constructs its target with the caller's VM, so errors
+    // raised after the target's body returns belong to the caller's realm.
+    internal JsValue ProxyConstruct(JsVm? callerVm, JsValue[] args, JsObject newTarget)
     {
         var (target, handler) = RequireLive("construct");
         if (!TargetIsConstructor)
@@ -928,7 +930,7 @@ public sealed class JsProxy : JsObject
         var trap = GetTrap(handler, "construct");
         if (trap.IsUndefined)
         {
-            return AbstractOperations.Construct(_realm.ActiveVm, JsValue.Object(target), args, newTarget);
+            return AbstractOperations.Construct(callerVm, JsValue.Object(target), args, newTarget);
         }
         var argsArr = new JsArray(CurrentRealm);
         foreach (var a in args)

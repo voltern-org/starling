@@ -134,6 +134,32 @@ public class CrossRealmExecutionTests
         threw.Should().BeTrue("a wrong-receiver private brand check must throw");
     }
 
+    /// <summary>A derived constructor's bad return value and its missing
+    /// <c>super()</c> are checked after the callee context is popped, so the
+    /// errors belong to the caller's realm, not the class's.</summary>
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ecmascript-function-objects-construct-argumentslist-newtarget", "[[Construct]]")]
+    public void Derived_constructor_return_errors_come_from_the_caller_realm()
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("other", JsValue.Object(foreign.Realm.GlobalObject));
+
+        var script = Starling.Js.Bytecode.JsCompiler.CompileForEval(new Starling.Js.Parse.JsParser("""
+            function errorOf(C) { try { new C(); } catch (e) { return e; } }
+            var badReturn = errorOf(other.eval('0, class extends Object { constructor() { return null; } }'));
+            var noSuper = errorOf(other.eval('0, class extends Object { constructor() {} }'));
+            var thrown = errorOf(other.eval('0, class { constructor() { throw new TypeError(); } }'));
+            var viaForeign = other.eval('(cb) => cb()');
+            var proxyReturn = viaForeign(() => errorOf(new other.Proxy(class extends Object { constructor() { return null; } }, {})));
+            var proxyNoSuper = viaForeign(() => errorOf(new other.Proxy(class extends Object { constructor() {} }, {})));
+            [badReturn instanceof TypeError, noSuper instanceof ReferenceError, thrown instanceof other.TypeError,
+             proxyReturn instanceof TypeError, proxyNoSuper instanceof ReferenceError].join();
+            """).ParseProgram());
+
+        new JsVm(host).Run(script).AsString.Should().Be("true,true,true,true,true");
+    }
+
     /// <summary>Unrelated runtimes of one embedder must not share registered
     /// symbols; a runtime created in the same agent must.</summary>
     [TestMethod]

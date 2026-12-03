@@ -269,7 +269,7 @@ public sealed partial class JsVm
         // read `this._` / `this.Backbone`, so top-level `this` MUST be global.
         RunBarrier(chunk, args: [], thisValue: JsValue.Object(_runtime.Realm.GlobalObject),
             upvalues: Array.Empty<JsValue>(), drainMicrotasks: true,
-            currentFunction: null, newTarget: null);
+            currentFunction: null, newTarget: null, constructCallerRealm: null);
 
     /// <summary>Re-entrant evaluation entry for the <c>eval</c> builtin and the
     /// <c>Function</c> constructor (§19.2.1 / §20.2.1). Runs a freshly compiled
@@ -280,7 +280,7 @@ public sealed partial class JsVm
         RunBarrier(chunk, args: Array.Empty<JsValue>(),
             thisValue: JsValue.Object(_runtime.Realm.GlobalObject),
             upvalues: Array.Empty<JsValue>(), drainMicrotasks: false,
-            currentFunction: null, newTarget: null);
+            currentFunction: null, newTarget: null, constructCallerRealm: null);
 
     /// <summary>wp:M3-72 — run direct-eval'd code with <paramref name="evalScope"/>
     /// (the calling frame's live variable environment) installed so the eval
@@ -294,7 +294,7 @@ public sealed partial class JsVm
         RunBarrier(chunk, args: Array.Empty<JsValue>(),
             thisValue: callerThis,
             upvalues: Array.Empty<JsValue>(), drainMicrotasks: false,
-            currentFunction: caller, newTarget: callerNewTarget,
+            currentFunction: caller, newTarget: callerNewTarget, constructCallerRealm: null,
             suspension: null, evalScope: evalScope,
             // wp:M3-73 — thread the caller frame's eval-introduced var store so
             // the eval body's DeclareEvalVar/StoreEvalVar write into it and its
@@ -501,7 +501,7 @@ public sealed partial class JsVm
         }
 
         return RunBarrier(fn.Body, args, thisValue, fn.Upvalues, drainMicrotasks: false,
-               currentFunction: fn, newTarget: null,
+               currentFunction: fn, newTarget: null, constructCallerRealm: null,
                // wp:M3-73 — inherit the eval-introduced var store this closure
                // captured at creation so its free identifiers resolve through the
                // vars a direct eval injected into the enclosing var-environment.
@@ -521,7 +521,7 @@ public sealed partial class JsVm
             return ConstructFunctionForeignRealm(owner, fn, args, newTarget);
         }
 
-        return ConstructFunctionLocal(fn, args, newTarget);
+        return ConstructFunctionLocal(fn, args, newTarget, constructCallerRealm: null);
     }
 
     /// <summary>wp:M3-83 — §9.3.2 cross-realm construct. Mirror
@@ -534,10 +534,19 @@ public sealed partial class JsVm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private JsValue ConstructFunctionForeignRealm(JsRuntime owner, JsFunction fn, JsValue[] args, JsObject newTarget)
         => owner.WithActiveVm(foreignVm =>
-            ReferenceEquals(foreignVm, this) ? ConstructFunctionLocal(fn, args, newTarget)
-                                             : foreignVm.ConstructFunction(fn, args, newTarget));
+        {
+            if (ReferenceEquals(foreignVm, this))
+            {
+                return ConstructFunctionLocal(fn, args, newTarget, constructCallerRealm: null);
+            }
 
-    private JsValue ConstructFunctionLocal(JsFunction fn, JsValue[] args, JsObject newTarget)
+            return foreignVm.ConstructFunctionLocal(fn, args, newTarget, constructCallerRealm: _runtime.Realm);
+        });
+
+    // constructCallerRealm is the realm of a cross-realm caller, or null when
+    // the caller runs in this VM's realm.
+    private JsValue ConstructFunctionLocal(JsFunction fn, JsValue[] args, JsObject newTarget,
+        JsRealm? constructCallerRealm)
     {
         // wp:M3-84 Stage B — the [[Construct]] return-value coercion (and the
         // derived-class DerivedThis rules) now run at frame pop (see
@@ -547,6 +556,7 @@ public sealed partial class JsVm
         var thisVal = ComputeConstructThis(fn, newTarget);
         return RunBarrier(fn.Body, args, thisVal, fn.Upvalues,
             drainMicrotasks: false, currentFunction: fn, newTarget: newTarget,
+            constructCallerRealm: constructCallerRealm,
             frameVarStore: fn.CapturedEvalVarStore, // wp:M3-73
             disposition: FrameDisposition.Construct);
     }
@@ -701,7 +711,7 @@ public sealed partial class JsVm
     /// </summary>
     private JsValue RunBarrier(Chunk chunk, JsValue[] args, JsValue thisValue,
         IReadOnlyList<JsValue> upvalues, bool drainMicrotasks,
-        JsFunction? currentFunction, JsObject? newTarget,
+        JsFunction? currentFunction, JsObject? newTarget, JsRealm? constructCallerRealm,
         SuspendedFrame? suspension = null, EvalScope? evalScope = null,
         EvalVarStore? frameVarStore = null,
         FrameDisposition disposition = FrameDisposition.Call)
@@ -735,7 +745,7 @@ public sealed partial class JsVm
         try
         {
             var frame = CreateFrame(chunk, args, thisValue, upvalues, currentFunction,
-                newTarget, suspension, evalScope, frameVarStore);
+                newTarget, constructCallerRealm, suspension, evalScope, frameVarStore);
             frame.Caller = prevCurrent;
             frame.IsBarrier = true;
             frame.Disposition = disposition;
@@ -781,7 +791,8 @@ public sealed partial class JsVm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private CallFrame CreateFrame(Chunk chunk, JsValue[] args, JsValue thisValue,
         IReadOnlyList<JsValue> upvalues, JsFunction? currentFunction, JsObject? newTarget,
-        SuspendedFrame? suspension, EvalScope? evalScope, EvalVarStore? frameVarStore)
+        JsRealm? constructCallerRealm, SuspendedFrame? suspension, EvalScope? evalScope,
+        EvalVarStore? frameVarStore)
     {
         var restored = suspension?.State;
         if (restored is not null)
@@ -841,6 +852,7 @@ public sealed partial class JsVm
             ClassPrivateEnvironments = restored?.ClassPrivateEnvironments,
             CurrentFunction = currentFunction,
             NewTarget = newTarget ?? (chunk.IsArrow ? currentFunction?.LexicalNewTarget : null),
+            ConstructCallerRealm = constructCallerRealm,
             EvalScope = evalScope,
             FrameVarStore = frameVarStore,
             Suspension = suspension,
@@ -5153,7 +5165,7 @@ public sealed partial class JsVm
         }
 
         var callee_frame = CreateFrame(fn.Body, args, thisValue, fn.Upvalues, fn,
-            newTarget: null, suspension: null, evalScope: null,
+            newTarget: null, constructCallerRealm: null, suspension: null, evalScope: null,
             frameVarStore: fn.CapturedEvalVarStore); // wp:M3-73
         caller.Ip = ip;
         caller.Sp = sp;
@@ -5191,7 +5203,7 @@ public sealed partial class JsVm
         newTarget ??= fn;
         var thisVal = ComputeConstructThis(fn, newTarget);
         var callee_frame = CreateFrame(fn.Body, args, thisVal, fn.Upvalues, fn,
-            newTarget, suspension: null, evalScope: null,
+            newTarget, constructCallerRealm: null, suspension: null, evalScope: null,
             frameVarStore: fn.CapturedEvalVarStore); // wp:M3-73
         caller.Ip = ip;
         caller.Sp = sp;
@@ -5249,14 +5261,17 @@ public sealed partial class JsVm
         {
             // §10.2.2 step 13.b — a derived constructor may only return an
             // Object or undefined; any other completion value is a TypeError
-            // BEFORE the this-initialized check resolves the result.
+            // BEFORE the this-initialized check resolves the result. Both
+            // checks run after the callee context is popped, so their errors
+            // belong to the caller's realm.
+            var realm = frame.ConstructCallerRealm ?? _runtime.Realm;
             if (!rv.IsUndefined)
             {
-                throw new JsThrow(_runtime.Realm.NewTypeError(
+                throw new JsThrow(realm.NewTypeError(
                     "Derived constructors may only return object or undefined"));
             }
 
-            return frame.DerivedThis ?? throw new JsThrow(_runtime.Realm.NewReferenceError(
+            return frame.DerivedThis ?? throw new JsThrow(realm.NewReferenceError(
                 "Must call super constructor in derived class before returning from derived constructor"));
         }
 
@@ -6896,7 +6911,7 @@ public sealed partial class JsVm
         {
             var rv = RunBarrier(fnCopy.Body, argsCopy, thisCopy, fnCopy.Upvalues,
                 drainMicrotasks: false, currentFunction: fnCopy, newTarget: null,
-                suspension: frame);
+                constructCallerRealm: null, suspension: frame);
             if (!frame.Suspended)
             {
                 frame.SetReturnValue(rv);
@@ -6962,7 +6977,7 @@ public sealed partial class JsVm
         {
             var rv = RunBarrier(fnCopy.Body, argsCopy, thisCopy, fnCopy.Upvalues,
                 drainMicrotasks: false, currentFunction: fnCopy, newTarget: null,
-                suspension: frame);
+                constructCallerRealm: null, suspension: frame);
             if (!frame.Suspended)
             {
                 frame.SetReturnValue(rv);
@@ -7095,7 +7110,7 @@ public sealed partial class JsVm
         {
             var rv = RunBarrier(fnCopy.Body, argsCopy, thisCopy, fnCopy.Upvalues,
                 drainMicrotasks: false, currentFunction: fnCopy, newTarget: null,
-                suspension: frame);
+                constructCallerRealm: null, suspension: frame);
             if (!frame.Suspended)
             {
                 frame.SetReturnValue(rv);
@@ -7579,6 +7594,10 @@ internal sealed class CallFrame
     /// coercion when the body returns a non-object. Was the VM-wide
     /// <c>_currentDerivedThis</c> side channel before Stage B.</summary>
     public JsValue? DerivedThis;
+
+    /// <summary>Barrier frame of a construct called from another realm: that
+    /// realm, which owns the errors of the construct return checks.</summary>
+    public JsRealm? ConstructCallerRealm;
 }
 
 /// <summary>wp:M3-84 Stage B — how a <see cref="CallFrame"/> was entered.

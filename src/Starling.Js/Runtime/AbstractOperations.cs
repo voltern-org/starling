@@ -919,7 +919,7 @@ public static class AbstractOperations
             JsBoundFunction bf => Construct(vm, JsValue.Object(bf.Target),
                 ConcatBoundArgs(bf.BoundArgs, args),
                 ReferenceEquals(newTarget, bf) ? bf.Target : newTarget),
-            JsProxy proxy => proxy.ProxyConstruct(args, newTarget),
+            JsProxy proxy => proxy.ProxyConstruct(vm, args, newTarget),
             _ => throw NotAConstructor(vm, ctor.AsObject.ToString() ?? "object"),
         };
     }
