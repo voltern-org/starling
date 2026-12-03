@@ -3578,8 +3578,12 @@ public sealed partial class JsVm
                     // slot was pre-initialized to a Cell (because a nested arrow
                     // captures `arguments`), write through the cell so the
                     // closure observes the same object; otherwise store directly.
+                    // The compiler emits this opcode only for the unmapped form
+                    // (strict code or a non-simple parameter list), and §10.4.4.6
+                    // CreateUnmappedArgumentsObject always installs the poison
+                    // `callee` accessor.
                     var slot = ReadU16(code, ref ip);
-                    var argObj = JsValue.Object(_runtime.Realm.CreateArgumentsObject(frame.Args, frame.FrameStrict));
+                    var argObj = JsValue.Object(_runtime.Realm.CreateArgumentsObject(frame.Args));
                     if (locals[slot].IsObject && locals[slot].AsObject is Cell cell)
                     {
                         cell.Value = argObj;

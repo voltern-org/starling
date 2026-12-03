@@ -488,17 +488,9 @@ public sealed partial class JsRealm
     /// enumerable indexed data properties; a non-enumerable <c>length</c> data
     /// property; and <c>@@iterator</c> aliased to
     /// <c>Array.prototype[@@iterator]</c> so spreading / <c>for…of</c> /
-    /// destructuring over <c>arguments</c> works. Starling builds the unmapped
-    /// form (no parameter aliasing) — sufficient for sloppy-mode legacy code
-    /// that reads <c>arguments.length</c> / <c>arguments[i]</c> and does
-    /// <c>Array.prototype.slice.call(arguments)</c>.</summary>
+    /// destructuring over <c>arguments</c> works; and a <c>callee</c> accessor
+    /// whose get and set are %ThrowTypeError%.</summary>
     public JsObject CreateArgumentsObject(IReadOnlyList<JsValue> args)
-        => CreateArgumentsObject(args, strict: false);
-
-    /// <summary>§10.4.4.6 — as above, but when <paramref name="strict"/> install
-    /// the §10.4.4.6 step-7 <c>callee</c> poison-pill accessor (a non-enumerable,
-    /// non-configurable accessor whose get/set is %ThrowTypeError%).</summary>
-    public JsObject CreateArgumentsObject(IReadOnlyList<JsValue> args, bool strict)
     {
         var obj = new JsObject(ObjectPrototype) { IsArgumentsExotic = true };
         for (var i = 0; i < args.Count; i++)
@@ -518,15 +510,11 @@ public sealed partial class JsRealm
             obj.DefineOwnProperty(Intrinsics.SymbolCtor.Iterator,
                 PropertyDescriptor.BuiltinMethod(iterDesc.Value));
         }
-        // §10.4.4.6 step 7 — strict-mode arguments objects expose a
-        // non-configurable `callee` accessor that throws on get or set.
-        if (strict)
-        {
-            var poison = JsValue.Object(ThrowTypeErrorIntrinsic);
-            obj.DefineOwnProperty("callee",
-                PropertyDescriptor.Accessor(poison.AsObject, poison.AsObject,
-                    enumerable: false, configurable: false));
-        }
+        // §10.4.4.6 step 7 — a non-configurable `callee` accessor that
+        // throws on get or set.
+        var poison = ThrowTypeErrorIntrinsic;
+        obj.DefineOwnProperty("callee",
+            PropertyDescriptor.Accessor(poison, poison, enumerable: false, configurable: false));
         return obj;
     }
 

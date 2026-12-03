@@ -206,6 +206,15 @@ public class CallsAndSuperRegressionTests
               .then(function (r) { out.push(r.value + ' ' + r.done); });
             """).AsString.Should().Be("caught ctor,2 false,undefined true");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createunmappedargumentsobject", "10.4.4.6 CreateUnmappedArgumentsObject")]
+    [SpecFact]
+    public void Sloppy_non_simple_arguments_callee_uses_the_realm_thrower()
+        => Eval("""
+            function f(a = 0) { return Object.getOwnPropertyDescriptor(arguments, 'callee').get; }
+            function g() { 'use strict'; return Object.getOwnPropertyDescriptor(arguments, 'callee').get; }
+            typeof f() + ',' + (f() === g());
+            """).AsString.Should().Be("function,true");
+
     private const string BrokenPromise = """
         var out = [];
         function broken() {
