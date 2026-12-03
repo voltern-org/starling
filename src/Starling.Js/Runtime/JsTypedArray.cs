@@ -358,6 +358,11 @@ public sealed class JsTypedArray : JsObject
 
     private static string IndexToString(int i) => i.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>§10.4.5.15 TypedArrayGetElement — undefined when the index is
+    /// no longer valid because the buffer was detached or shrank.</summary>
+    internal JsValue ElementOrUndefined(double index)
+        => IsValidIndex(index) ? GetElement((int)index) : JsValue.Undefined;
+
     public JsValue GetElement(int index)
     {
         var offset = CheckedOffset(index);

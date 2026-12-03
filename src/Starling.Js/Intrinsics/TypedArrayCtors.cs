@@ -77,6 +77,7 @@ public static class TypedArrayCtors
             return JsValue.Object(Construct(realm, instProto, kind, args));
         }, isConstructor: true);
         ctor.SetPrototypeOf(abstractCtor);
+        realm.TypedArrayConstructors[(int)kind] = ctor;
         ArrayBufferCtor.DefineData(ctor, "prototype", JsValue.Object(proto), false, false, false);
         ArrayBufferCtor.DefineData(ctor, "name", JsValue.String(name), false, false, true);
         ArrayBufferCtor.DefineData(ctor, "length", JsValue.Number(3), false, false, true);
@@ -298,7 +299,7 @@ public static class TypedArrayCtors
     }
 
     /// <summary>§23.2.4.2 TypedArrayCreate + §23.2.4.3 ValidateTypedArray.</summary>
-    private static JsTypedArray TypedArrayCreate(JsRealm realm, JsValue ctor, JsValue[] args, int? mustHaveLength)
+    private static JsTypedArray TypedArrayCreate(JsRealm realm, JsValue ctor, JsValue[] args, int? mustHaveLength, bool forWrite)
     {
         var result = AbstractOperations.Construct(realm.ActiveVm, ctor, args);
         if (!result.IsObject || result.AsObject is not JsTypedArray ta)
@@ -313,7 +314,7 @@ public static class TypedArrayCtors
 
         // Immutable-ArrayBuffer proposal: a view created to be written into
         // must not be backed by an immutable buffer.
-        if (ta.Buffer.IsImmutable)
+        if (forWrite && ta.Buffer.IsImmutable)
         {
             throw new JsThrow(realm.NewTypeError("TypedArray is backed by an immutable ArrayBuffer"));
         }
@@ -360,7 +361,7 @@ public static class TypedArrayCtors
         if (source.IsString || !usingIterator.IsUndefined)
         {
             var values = IteratorToList(realm, source, usingIterator);
-            var target = TypedArrayCreate(realm, thisV, new[] { JsValue.Number(values.Count) }, values.Count);
+            var target = TypedArrayCreate(realm, thisV, new[] { JsValue.Number(values.Count) }, values.Count, forWrite: true);
             for (var i = 0; i < values.Count; i++)
             {
                 var v = values[i];
@@ -382,7 +383,7 @@ public static class TypedArrayCtors
 
         var arrayLike = AbstractOperations.ToObject(realm, source);
         var len = LengthOfArrayLike(realm, arrayLike);
-        var result = TypedArrayCreate(realm, thisV, new[] { JsValue.Number(len) }, len);
+        var result = TypedArrayCreate(realm, thisV, new[] { JsValue.Number(len) }, len, forWrite: true);
         for (var i = 0; i < len; i++)
         {
             var v = AbstractOperations.Get(vm, arrayLike, ArrayBufferCtor.IndexKey(i));
@@ -404,7 +405,7 @@ public static class TypedArrayCtors
             throw new JsThrow(realm.NewTypeError("TypedArray.of requires a constructor receiver"));
         }
 
-        var target = TypedArrayCreate(realm, thisV, new[] { JsValue.Number(args.Length) }, args.Length);
+        var target = TypedArrayCreate(realm, thisV, new[] { JsValue.Number(args.Length) }, args.Length, forWrite: true);
         for (var i = 0; i < args.Length; i++)
         {
             SetCreated(realm, target, i, args[i]);
@@ -443,7 +444,16 @@ public static class TypedArrayCtors
         ArrayBufferCtor.DefineMethod(realm, proto, "toLocaleString", (thisV, args) => TypedToLocaleString(realm, thisV, args), 0);
         ArrayBufferCtor.DefineMethod(realm, proto, "toReversed", (thisV, args) => ToReversed(realm, thisV), 0);
         ArrayBufferCtor.DefineMethod(realm, proto, "toSorted", (thisV, args) => ToSorted(realm, thisV, args), 1);
-        ArrayBufferCtor.DefineMethod(realm, proto, "toString", (thisV, args) => Join(realm, thisV, args), 0);
+        // §23.2.3.33: the same function object as Array.prototype.toString.
+        var arrayToString = realm.ArrayPrototype.Get("toString");
+        if (arrayToString.IsObject)
+        {
+            ArrayBufferCtor.DefineData(proto, "toString", arrayToString, true, false, true);
+        }
+        else
+        {
+            ArrayBufferCtor.DefineMethod(realm, proto, "toString", (thisV, args) => Join(realm, thisV, args), 0);
+        }
         var valuesFn = IntrinsicHelpers.DefineMethod(realm, proto, "values", 0,
             (thisV, args) => Values(realm, thisV));
         ArrayBufferCtor.DefineMethod(realm, proto, "with", (thisV, args) => With(realm, thisV, args), 2);
@@ -489,54 +499,15 @@ public static class TypedArrayCtors
         proto.DefineOwnProperty(name, PropertyDescriptor.Accessor(fn, setter: null, enumerable: false, configurable: true));
     }
 
-    /// <summary>§23.2.4.1 TypedArraySpeciesCreate — reads the receiver's
-    /// `constructor` and its @@species (both observable), constructs through
-    /// it, and validates the result; falls back to the receiver's default
-    /// constructor when unset.</summary>
-    private static JsTypedArray SpeciesAllocate(JsRealm realm, JsTypedArray ta, int len)
+    /// <summary>§23.2.4.1 TypedArraySpeciesCreate. A view that the caller
+    /// writes into (<paramref name="forWrite"/>) must not be backed by an
+    /// immutable buffer.</summary>
+    private static JsTypedArray SpeciesCreate(JsRealm realm, JsTypedArray exemplar, JsValue[] args, bool forWrite)
     {
-        var vm = realm.ActiveVm;
-        var ctorV = AbstractOperations.Get(vm, ta, "constructor");
-        JsValue species = JsValue.Undefined;
-        if (!ctorV.IsUndefined)
-        {
-            if (!ctorV.IsObject)
-            {
-                throw new JsThrow(realm.NewTypeError("TypedArray constructor property is not an object"));
-            }
-
-            species = AbstractOperations.Get(vm, ctorV.AsObject, JsPropertyKey.Symbol(SymbolCtor.Species));
-        }
-
-        if (species.IsUndefined || species.IsNull)
-        {
-            return Allocate(realm, TypePrototype(realm, ta), ta.Kind, len);
-        }
-
-        if (!AbstractOperations.IsConstructor(species))
-        {
-            throw new JsThrow(realm.NewTypeError("@@species is not a constructor"));
-        }
-
-        var created = AbstractOperations.Construct(vm, species, new[] { JsValue.Number(len) });
-        if (!created.IsObject || created.AsObject is not JsTypedArray result)
-        {
-            throw new JsThrow(realm.NewTypeError("@@species did not construct a TypedArray"));
-        }
-
-        if (result.IsOutOfBounds)
-        {
-            throw new JsThrow(realm.NewTypeError("@@species constructed a detached or out-of-bounds TypedArray"));
-        }
-
-        if (result.Length < len)
-        {
-            throw new JsThrow(realm.NewTypeError("@@species constructed a TypedArray that is too small"));
-        }
-
-        var wantBig = ta.Kind is JsTypedArrayKind.BigInt64 or JsTypedArrayKind.BigUint64;
-        var gotBig = result.Kind is JsTypedArrayKind.BigInt64 or JsTypedArrayKind.BigUint64;
-        if (wantBig != gotBig)
+        var defaultCtor = JsValue.Object(IntrinsicCtor(realm, exemplar.Kind));
+        var ctor = ArrayBufferCtor.SpeciesConstructor(realm, exemplar, defaultCtor);
+        var result = TypedArrayCreate(realm, ctor, args, args.Length == 1 && args[0].IsNumber ? (int)args[0].AsNumber : null, forWrite);
+        if (result.IsBigIntKind != exemplar.IsBigIntKind)
         {
             throw new JsThrow(realm.NewTypeError("@@species constructed a TypedArray with a different content type"));
         }
@@ -544,6 +515,14 @@ public static class TypedArrayCtors
         return result;
     }
 
+    /// <summary>§23.2.4.3 TypedArrayCreateSameType — ignores @@species.</summary>
+    private static JsTypedArray CreateSameType(JsRealm realm, JsTypedArray exemplar, int length)
+        => Allocate(realm, IntrinsicCtor(realm, exemplar.Kind).Get("prototype").AsObject, exemplar.Kind, length);
+
+    private static JsObject IntrinsicCtor(JsRealm realm, JsTypedArrayKind kind)
+        => realm.TypedArrayConstructors[(int)kind] ?? throw new InvalidOperationException("typed-array constructors are not installed");
+
+    /// <summary>§23.2.4.4 ValidateTypedArray with read access.</summary>
     private static JsTypedArray ThisTA(JsRealm realm, JsValue thisV)
     {
         if (!thisV.IsObject || thisV.AsObject is not JsTypedArray ta)
@@ -551,21 +530,46 @@ public static class TypedArrayCtors
             throw new JsThrow(realm.NewTypeError("TypedArray method called on incompatible receiver"));
         }
 
-        // §23.2.4.4 ValidateTypedArray — a detached buffer OR a fixed-length
-        // view left out of bounds by a resizable-buffer shrink is a TypeError
-        // at method entry.
+        ValidateBounds(realm, ta);
+        return ta;
+    }
+
+    /// <summary>ValidateTypedArray with write access: the buffer must not be immutable.</summary>
+    private static JsTypedArray ThisMutableTA(JsRealm realm, JsValue thisV)
+    {
+        var ta = ThisTA(realm, thisV);
+        if (ta.Buffer.IsImmutable)
+        {
+            throw new JsThrow(realm.NewTypeError("Cannot write into a TypedArray backed by an immutable ArrayBuffer"));
+        }
+
+        return ta;
+    }
+
+    /// <summary>A detached buffer, or a fixed-length view left out of bounds by
+    /// a shrink, is a TypeError.</summary>
+    private static void ValidateBounds(JsRealm realm, JsTypedArray ta)
+    {
         if (ta.IsOutOfBounds)
         {
             throw new JsThrow(realm.NewTypeError(ta.Buffer.IsDetached
                 ? "Cannot perform operation on a detached ArrayBuffer"
                 : "TypedArray is out of bounds on its resizable ArrayBuffer"));
         }
-
-        return ta;
     }
 
-    private static JsObject TypePrototype(JsRealm realm, JsTypedArray ta)
-        => ta.Prototype ?? realm.TypedArrayPrototype;
+    private static JsValue Arg(JsValue[] args, int i) => args.Length > i ? args[i] : JsValue.Undefined;
+
+    /// <summary>Clamps a relative index (already ToIntegerOrInfinity) to [0, len].</summary>
+    private static int Clamp(double relative, int len)
+    {
+        if (relative < 0)
+        {
+            return (int)Math.Max(len + relative, 0);
+        }
+
+        return (int)Math.Min(relative, len);
+    }
 
     private static int RelativeIndex(JsRealm realm, JsValue v, int len, bool defaultEnd = false)
     {
@@ -574,61 +578,51 @@ public static class TypedArrayCtors
             return defaultEnd ? len : 0;
         }
 
-        var n = ArrayBufferCtor.ToIntegerOrInfinity(realm, v);
-        if (n < 0)
+        return Clamp(ArrayBufferCtor.ToIntegerOrInfinity(realm, v), len);
+    }
+
+    /// <summary>ToNumber or ToBigInt by the content type of <paramref name="ta"/>.</summary>
+    private static JsValue ToElementValue(JsRealm realm, JsTypedArray ta, JsValue value)
+    {
+        if (ta.IsBigIntKind)
         {
-            return (int)Math.Max(len + n, 0);
+            return JsValue.BigInt(AbstractOperations.ToBigInt(realm, value));
         }
 
-        return (int)Math.Min(n, len);
+        value = AbstractOperations.ToNumeric(realm, value);
+        if (value.IsBigInt)
+        {
+            throw new JsThrow(realm.NewTypeError("Cannot convert a BigInt value to a number"));
+        }
+
+        return value;
     }
 
     private static JsValue At(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var k = (int)ArrayBufferCtor.ToIntegerOrInfinity(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        if (k < 0)
-        {
-            k += ta.Length;
-        }
-
-        return k < 0 || k >= ta.Length ? JsValue.Undefined : ta.GetElement(k);
+        var len = ta.Length;
+        var relative = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 0));
+        var k = relative >= 0 ? relative : len + relative;
+        return k < 0 || k >= len ? JsValue.Undefined : ta.ElementOrUndefined(k);
     }
 
     private static JsValue Fill(JsRealm realm, JsValue thisV, JsValue[] args)
     {
-        var ta = ThisTA(realm, thisV);
         // Immutable ArrayBuffer proposal — mutability is checked before any
         // argument is read.
-        if (ta.Buffer.IsImmutable)
-        {
-            throw new JsThrow(realm.NewTypeError("Cannot fill a TypedArray over an immutable ArrayBuffer"));
-        }
+        var ta = ThisMutableTA(realm, thisV);
 
         // §23.2.3.9 step 3 — the relative indices use the length at entry, even
         // when a coercion below resizes the buffer.
         var len = ta.Length;
-        var value = args.Length > 0 ? args[0] : JsValue.Undefined;
-        // Steps 4-5 — coerce the value once, before start and end are read, so
-        // a valueOf side effect runs once and in argument order.
-        if (ta.IsBigIntKind)
-        {
-            value = JsValue.BigInt(AbstractOperations.ToBigInt(realm, value));
-        }
-        else
-        {
-            value = AbstractOperations.ToNumeric(realm, value);
-            if (value.IsBigInt)
-            {
-                throw new JsThrow(realm.NewTypeError("Cannot convert a BigInt value to a number"));
-            }
-        }
-
-        var start = RelativeIndex(realm, args.Length > 1 ? args[1] : JsValue.Undefined, len);
-        var end = RelativeIndex(realm, args.Length > 2 ? args[2] : JsValue.Undefined, len, defaultEnd: true);
+        // Steps 4-5 — coerce the value once, before start and end are read.
+        var value = ToElementValue(realm, ta, Arg(args, 0));
+        var start = RelativeIndex(realm, Arg(args, 1), len);
+        var end = RelativeIndex(realm, Arg(args, 2), len, defaultEnd: true);
         // Steps 12-14 — the coercions may have detached or shrunk the buffer:
         // re-validate, then clamp the end to the current length.
-        ThisTA(realm, thisV);
+        ValidateBounds(realm, ta);
         end = Math.Min(end, ta.Length);
         for (var i = start; i < end; i++)
         {
@@ -638,212 +632,382 @@ public static class TypedArrayCtors
         return thisV;
     }
 
+    /// <summary>§23.2.3.6 %TypedArray%.prototype.copyWithin.</summary>
     private static JsValue CopyWithin(JsRealm realm, JsValue thisV, JsValue[] args)
     {
-        var ta = ThisTA(realm, thisV);
-        var to = RelativeIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined, ta.Length);
-        var from = RelativeIndex(realm, args.Length > 1 ? args[1] : JsValue.Undefined, ta.Length);
-        var end = RelativeIndex(realm, args.Length > 2 ? args[2] : JsValue.Undefined, ta.Length, defaultEnd: true);
-        var count = Math.Min(end - from, ta.Length - to);
+        var ta = ThisMutableTA(realm, thisV);
+        var len = ta.Length;
+        var to = RelativeIndex(realm, Arg(args, 0), len);
+        var from = RelativeIndex(realm, Arg(args, 1), len);
+        var final = RelativeIndex(realm, Arg(args, 2), len, defaultEnd: true);
+        var count = Math.Min(final - from, len - to);
         if (count <= 0)
         {
             return thisV;
         }
 
-        var tmp = new JsValue[count];
-        for (var i = 0; i < count; i++)
+        // The coercions may have shrunk the buffer: copy only what still fits.
+        ValidateBounds(realm, ta);
+        len = ta.Length;
+        count = Math.Min(count, Math.Min(len - from, len - to));
+        if (count > 0)
         {
-            tmp[i] = ta.GetElement(from + i);
-        }
-
-        for (var i = 0; i < count; i++)
-        {
-            ta.SetElement(to + i, tmp[i], realm);
+            var size = ta.BytesPerElement;
+            ta.Buffer.GetSpan(ta.ByteOffset + from * size, count * size)
+                .CopyTo(ta.Buffer.GetSpan(ta.ByteOffset + to * size, count * size));
         }
 
         return thisV;
     }
 
+    /// <summary>§23.2.3.26 %TypedArray%.prototype.set.</summary>
     private static JsValue Set(JsRealm realm, JsValue thisV, JsValue[] args)
     {
-        var ta = ThisTA(realm, thisV);
-        if (args.Length == 0 || !args[0].IsObject)
+        if (!thisV.IsObject || thisV.AsObject is not JsTypedArray target)
         {
-            throw new JsThrow(realm.NewTypeError("TypedArray.prototype.set source must be array-like"));
+            throw new JsThrow(realm.NewTypeError("TypedArray.prototype.set called on incompatible receiver"));
         }
 
-        var offset = args.Length > 1 ? ArrayBufferCtor.ToIndex(realm, args[1]) : 0;
-        var values = ToList(realm, args[0].AsObject);
-        if (values.Count > ta.Length - offset)
+        if (target.Buffer.IsImmutable)
         {
-            throw new JsThrow(realm.NewRangeError("TypedArray.prototype.set out of range"));
+            throw new JsThrow(realm.NewTypeError("Cannot write into a TypedArray backed by an immutable ArrayBuffer"));
         }
 
-        for (var i = 0; i < values.Count; i++)
+        var source = Arg(args, 0);
+        var targetOffset = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 1));
+        if (targetOffset < 0)
         {
-            ta.SetElement(offset + i, values[i], realm);
+            throw new JsThrow(realm.NewRangeError("TypedArray.prototype.set offset must not be negative"));
+        }
+
+        if (source.IsObject && source.AsObject is JsTypedArray src)
+        {
+            SetFromTypedArray(realm, target, targetOffset, src);
+        }
+        else
+        {
+            SetFromArrayLike(realm, target, targetOffset, source);
         }
 
         return JsValue.Undefined;
     }
 
-    private static List<JsValue> ToList(JsRealm realm, JsObject src)
+    /// <summary>§23.2.3.26.1 SetTypedArrayFromTypedArray.</summary>
+    private static void SetFromTypedArray(JsRealm realm, JsTypedArray target, double targetOffset, JsTypedArray source)
     {
-        if (src is JsTypedArray sta)
+        ValidateBounds(realm, target);
+        var targetLength = target.Length;
+        ValidateBounds(realm, source);
+        var srcLength = source.Length;
+        if (double.IsPositiveInfinity(targetOffset) || srcLength + targetOffset > targetLength)
         {
-            var values = new List<JsValue>(sta.Length);
-            for (var i = 0; i < sta.Length; i++)
-            {
-                values.Add(sta.GetElement(i));
-            }
-
-            return values;
-        }
-        var len = ArrayBufferCtor.ToIndex(realm, src.Get("length"));
-        var list = new List<JsValue>(len);
-        for (var i = 0; i < len; i++)
-        {
-            list.Add(src.Get(ArrayBufferCtor.IndexKey(i)));
+            throw new JsThrow(realm.NewRangeError("TypedArray.prototype.set out of range"));
         }
 
-        return list;
+        if (target.IsBigIntKind != source.IsBigIntKind)
+        {
+            throw new JsThrow(realm.NewTypeError("TypedArray.prototype.set content type mismatch"));
+        }
+
+        var offset = (int)targetOffset;
+        if (target.Kind == source.Kind)
+        {
+            // Same element type: copy the bytes, which keeps NaN payloads. Span
+            // copies handle overlapping ranges in one buffer.
+            var size = source.BytesPerElement;
+            source.Buffer.GetSpan(source.ByteOffset, srcLength * size)
+                .CopyTo(target.Buffer.GetSpan(target.ByteOffset + offset * size, srcLength * size));
+            return;
+        }
+
+        // Read every source value first, as the spec clones the source bytes
+        // when both views share one buffer.
+        var values = new JsValue[srcLength];
+        for (var i = 0; i < srcLength; i++)
+        {
+            values[i] = source.GetElement(i);
+        }
+
+        for (var i = 0; i < srcLength; i++)
+        {
+            target.SetElement(offset + i, values[i], realm);
+        }
     }
 
+    /// <summary>§23.2.3.26.2 SetTypedArrayFromArrayLike.</summary>
+    private static void SetFromArrayLike(JsRealm realm, JsTypedArray target, double targetOffset, JsValue source)
+    {
+        ValidateBounds(realm, target);
+        var targetLength = target.Length;
+        var src = AbstractOperations.ToObject(realm, source);
+        var srcLength = LengthOfArrayLike(realm, src);
+        if (double.IsPositiveInfinity(targetOffset) || srcLength + targetOffset > targetLength)
+        {
+            throw new JsThrow(realm.NewRangeError("TypedArray.prototype.set out of range"));
+        }
+
+        var offset = (int)targetOffset;
+        var vm = realm.ActiveVm;
+        for (var k = 0; k < srcLength; k++)
+        {
+            var value = AbstractOperations.Get(vm, src, ArrayBufferCtor.IndexKey(k));
+            target.SetIntegerIndexed(offset + k, value, realm);
+        }
+    }
+
+    /// <summary>§23.2.3.27 %TypedArray%.prototype.slice.</summary>
     private static JsValue Slice(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var start = RelativeIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined, ta.Length);
-        var end = RelativeIndex(realm, args.Length > 1 ? args[1] : JsValue.Undefined, ta.Length, defaultEnd: true);
-        var len = Math.Max(end - start, 0);
-        var result = SpeciesAllocate(realm, ta, len);
-        for (var i = 0; i < len; i++)
+        var srcLength = ta.Length;
+        var start = RelativeIndex(realm, Arg(args, 0), srcLength);
+        var end = RelativeIndex(realm, Arg(args, 1), srcLength, defaultEnd: true);
+        var count = Math.Max(end - start, 0);
+        var result = SpeciesCreate(realm, ta, new[] { JsValue.Number(count) }, forWrite: true);
+        if (count > 0)
         {
-            result.SetElement(i, ta.GetElement(start + i), realm);
+            ValidateBounds(realm, ta);
+            end = Math.Min(end, ta.Length);
+            count = Math.Max(end - start, 0);
+            if (ta.Kind == result.Kind)
+            {
+                // Byte by byte, in order, as the spec requires when the result
+                // shares the source buffer.
+                var size = ta.BytesPerElement;
+                var srcBytes = ta.Buffer.GetSpan();
+                var dstBytes = result.Buffer.GetSpan();
+                var srcIndex = start * size + ta.ByteOffset;
+                var dstIndex = result.ByteOffset;
+                var endIndex = dstIndex + count * size;
+                while (dstIndex < endIndex)
+                {
+                    dstBytes[dstIndex++] = srcBytes[srcIndex++];
+                }
+            }
+            else
+            {
+                for (var n = 0; start < end; start++, n++)
+                {
+                    result.SetElement(n, ta.ElementOrUndefined(start), realm);
+                }
+            }
         }
 
         return JsValue.Object(result);
     }
 
+    /// <summary>§23.2.3.30 %TypedArray%.prototype.subarray.</summary>
     private static JsValue Subarray(JsRealm realm, JsValue thisV, JsValue[] args)
     {
-        var ta = ThisTA(realm, thisV);
-        var start = RelativeIndex(realm, args.Length > 0 ? args[0] : JsValue.Undefined, ta.Length);
-        var end = RelativeIndex(realm, args.Length > 1 ? args[1] : JsValue.Undefined, ta.Length, defaultEnd: true);
-        var len = Math.Max(end - start, 0);
-        return JsValue.Object(new JsTypedArray(TypePrototype(realm, ta), ta.Kind, ta.Buffer, ta.ByteOffset + start * ta.BytesPerElement, len));
+        if (!thisV.IsObject || thisV.AsObject is not JsTypedArray ta)
+        {
+            throw new JsThrow(realm.NewTypeError("TypedArray.prototype.subarray called on incompatible receiver"));
+        }
+
+        var srcLength = ta.IsOutOfBounds ? 0 : ta.Length;
+        var start = RelativeIndex(realm, Arg(args, 0), srcLength);
+        var beginByteOffset = ta.ByteOffset + start * ta.BytesPerElement;
+        var endArg = Arg(args, 1);
+        JsValue[] ctorArgs;
+        if (ta.IsLengthTracking && endArg.IsUndefined)
+        {
+            ctorArgs = new[] { JsValue.Object(ta.Buffer), JsValue.Number(beginByteOffset) };
+        }
+        else
+        {
+            var end = RelativeIndex(realm, endArg, srcLength, defaultEnd: true);
+            var newLength = Math.Max(end - start, 0);
+            ctorArgs = new[] { JsValue.Object(ta.Buffer), JsValue.Number(beginByteOffset), JsValue.Number(newLength) };
+        }
+
+        return JsValue.Object(SpeciesCreate(realm, ta, ctorArgs, forWrite: false));
     }
 
     private static JsValue Reverse(JsRealm realm, JsValue thisV)
     {
-        var ta = ThisTA(realm, thisV);
-        for (var i = 0; i < ta.Length / 2; i++)
+        var ta = ThisMutableTA(realm, thisV);
+        var len = ta.Length;
+        for (int lower = 0, upper = len - 1; lower < upper; lower++, upper--)
         {
-            var j = ta.Length - 1 - i;
-            var a = ta.GetElement(i);
-            ta.SetElement(i, ta.GetElement(j), realm);
-            ta.SetElement(j, a, realm);
+            var a = ta.GetElement(lower);
+            ta.SetElement(lower, ta.GetElement(upper), realm);
+            ta.SetElement(upper, a, realm);
         }
+
         return thisV;
     }
 
     private static JsValue ToReversed(JsRealm realm, JsValue thisV)
     {
         var ta = ThisTA(realm, thisV);
-        var result = Allocate(realm, TypePrototype(realm, ta), ta.Kind, ta.Length);
-        // Length snapshots at method entry (§23.2.3) — a detach or
-        // resize inside the callback yields undefined elements, it does
-        // not truncate the visit count.
         var len = ta.Length;
-        for (var i = 0; i < len; i++)
+        var result = CreateSameType(realm, ta, len);
+        for (var k = 0; k < len; k++)
         {
-            result.SetElement(i, ta.GetElement(ta.Length - 1 - i), realm);
+            result.SetElement(k, ta.ElementOrUndefined(len - 1 - k), realm);
         }
 
         return JsValue.Object(result);
     }
 
-    private static JsValue ToSorted(JsRealm realm, JsValue thisV, JsValue[] args)
+    private static JsValue RequireComparator(JsRealm realm, JsValue[] args)
     {
-        var copy = Slice(realm, thisV, Array.Empty<JsValue>()).AsObject;
-        return Sort(realm, JsValue.Object(copy), args);
-    }
-
-    private static JsValue Sort(JsRealm realm, JsValue thisV, JsValue[] args)
-    {
-        // §23.2.3.29 — a non-callable, non-undefined comparator is a TypeError
-        // before any element is read.
-        var compare = args.Length > 0 ? args[0] : JsValue.Undefined;
+        // §23.2.3.29 step 1 — checked before the receiver.
+        var compare = Arg(args, 0);
         if (!compare.IsUndefined && !AbstractOperations.IsCallable(compare))
         {
             throw new JsThrow(realm.NewTypeError("The comparison function must be either a function or undefined"));
         }
 
-        var ta = ThisTA(realm, thisV);
-        var values = ToList(realm, ta);
-        try
+        return compare;
+    }
+
+    private static JsValue Sort(JsRealm realm, JsValue thisV, JsValue[] args)
+    {
+        var compare = RequireComparator(realm, args);
+        var ta = ThisMutableTA(realm, thisV);
+        var sorted = SortedElements(realm, ta, ta.Length, compare);
+        for (var j = 0; j < sorted.Length; j++)
         {
-            values.Sort((a, b) =>
-            {
-                if (AbstractOperations.IsCallable(compare))
-                {
-                    var r = ArrayBufferCtor.Number(AbstractOperations.Call(realm.ActiveVm, compare, JsValue.Undefined, new[] { a, b }));
-                    return double.IsNaN(r) ? 0 : Math.Sign(r);
-                }
-
-                // Default sort: BigInt elements compare as BigIntegers, numbers
-                // per §23.2.4.7 (NaN sorts last; -0 before +0).
-                if (a.IsBigInt || b.IsBigInt)
-                {
-                    return a.AsBigInt.CompareTo(b.AsBigInt);
-                }
-
-                var x = JsValue.ToNumber(a);
-                var y = JsValue.ToNumber(b);
-                if (double.IsNaN(x))
-                {
-                    return double.IsNaN(y) ? 0 : 1;
-                }
-
-                if (double.IsNaN(y))
-                {
-                    return -1;
-                }
-
-                if (x == 0 && y == 0)
-                {
-                    return (double.IsNegative(x) ? 0 : 1) - (double.IsNegative(y) ? 0 : 1);
-                }
-
-                return x.CompareTo(y);
-            });
-        }
-        catch (InvalidOperationException ex) when (ex.InnerException is JsThrow inner)
-        {
-            // List.Sort wraps comparator exceptions; surface the JS throw.
-            throw inner;
-        }
-
-        for (var i = 0; i < values.Count; i++)
-        {
-            ta.SetElement(i, values[i], realm);
+            ta.SetElement(j, sorted[j], realm);
         }
 
         return thisV;
     }
 
+    private static JsValue ToSorted(JsRealm realm, JsValue thisV, JsValue[] args)
+    {
+        var compare = RequireComparator(realm, args);
+        var ta = ThisTA(realm, thisV);
+        var len = ta.Length;
+        var result = CreateSameType(realm, ta, len);
+        var sorted = SortedElements(realm, ta, len, compare);
+        for (var j = 0; j < sorted.Length; j++)
+        {
+            result.SetElement(j, sorted[j], realm);
+        }
+
+        return JsValue.Object(result);
+    }
+
+    /// <summary>§23.1.3.30.1 SortIndexedProperties with §23.2.4.7
+    /// CompareTypedArrayElements, as a stable merge sort.</summary>
+    private static JsValue[] SortedElements(JsRealm realm, JsTypedArray ta, int len, JsValue compare)
+    {
+        var items = new JsValue[len];
+        if (compare.IsUndefined && !ta.IsBigIntKind)
+        {
+            // No user code runs, and equal numbers cannot be told apart, so an
+            // unstable sort under the same total order gives the same result.
+            var numbers = new double[len];
+            for (var k = 0; k < len; k++)
+            {
+                numbers[k] = ta.GetElement(k).AsNumber;
+            }
+
+            Array.Sort(numbers, CompareNumbers);
+            for (var k = 0; k < len; k++)
+            {
+                items[k] = JsValue.Number(numbers[k]);
+            }
+
+            return items;
+        }
+
+        for (var k = 0; k < len; k++)
+        {
+            items[k] = ta.ElementOrUndefined(k);
+        }
+
+        var scratch = new JsValue[len];
+        MergeSort(items, scratch, 0, len, (x, y) => CompareElements(realm, x, y, compare));
+        return items;
+    }
+
+    private static void MergeSort(JsValue[] items, JsValue[] scratch, int lo, int hi, Func<JsValue, JsValue, double> compare)
+    {
+        if (hi - lo < 2)
+        {
+            return;
+        }
+
+        var mid = lo + ((hi - lo) / 2);
+        MergeSort(items, scratch, lo, mid, compare);
+        MergeSort(items, scratch, mid, hi, compare);
+        int i = lo, j = mid, k = lo;
+        while (i < mid && j < hi)
+        {
+            scratch[k++] = compare(items[j], items[i]) < 0 ? items[j++] : items[i++];
+        }
+
+        while (i < mid)
+        {
+            scratch[k++] = items[i++];
+        }
+
+        while (j < hi)
+        {
+            scratch[k++] = items[j++];
+        }
+
+        Array.Copy(scratch, lo, items, lo, hi - lo);
+    }
+
+    /// <summary>§23.2.4.7 CompareTypedArrayElements.</summary>
+    private static double CompareElements(JsRealm realm, JsValue x, JsValue y, JsValue compare)
+    {
+        if (!compare.IsUndefined)
+        {
+            var v = ArrayBufferCtor.Number(realm, AbstractOperations.Call(realm.ActiveVm, compare, JsValue.Undefined, new[] { x, y }));
+            return double.IsNaN(v) ? 0 : v;
+        }
+
+        // An element read after a detach is undefined; it sorts last.
+        if (x.IsUndefined || y.IsUndefined)
+        {
+            return x.IsUndefined ? (y.IsUndefined ? 0 : 1) : -1;
+        }
+
+        if (x.IsBigInt && y.IsBigInt)
+        {
+            return x.AsBigInt.CompareTo(y.AsBigInt);
+        }
+
+        return CompareNumbers(x.AsNumber, y.AsNumber);
+    }
+
+    /// <summary>NaN sorts last and -0 before +0.</summary>
+    private static int CompareNumbers(double a, double b)
+    {
+        if (double.IsNaN(a))
+        {
+            return double.IsNaN(b) ? 0 : 1;
+        }
+
+        if (double.IsNaN(b))
+        {
+            return -1;
+        }
+
+        if (a == 0 && b == 0)
+        {
+            return (double.IsNegative(a) ? 0 : 1) - (double.IsNegative(b) ? 0 : 1);
+        }
+
+        return a.CompareTo(b);
+    }
+
     private static JsValue Map(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var cb = RequireCallback(realm, args);
-        var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-        var result = SpeciesAllocate(realm, ta, ta.Length);
-        // Length snapshots at method entry (§23.2.3) — a detach or
-        // resize inside the callback yields undefined elements, it does
-        // not truncate the visit count.
         var len = ta.Length;
-        for (var i = 0; i < len; i++)
+        var cb = RequireCallback(realm, args);
+        var thisArg = Arg(args, 1);
+        var result = SpeciesCreate(realm, ta, new[] { JsValue.Number(len) }, forWrite: true);
+        for (var k = 0; k < len; k++)
         {
-            result.SetElement(i, AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.GetElement(i), JsValue.Number(i), thisV }), realm);
+            var mapped = AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.ElementOrUndefined(k), JsValue.Number(k), thisV });
+            result.SetElement(k, mapped, realm);
         }
 
         return JsValue.Object(result);
@@ -852,25 +1016,23 @@ public static class TypedArrayCtors
     private static JsValue Filter(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var cb = RequireCallback(realm, args);
-        var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-        var kept = new List<JsValue>();
-        // Length snapshots at method entry (§23.2.3) — a detach or
-        // resize inside the callback yields undefined elements, it does
-        // not truncate the visit count.
         var len = ta.Length;
-        for (var i = 0; i < len; i++)
+        var cb = RequireCallback(realm, args);
+        var thisArg = Arg(args, 1);
+        var kept = new List<JsValue>();
+        for (var k = 0; k < len; k++)
         {
-            var v = ta.GetElement(i);
-            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { v, JsValue.Number(i), thisV })))
+            var v = ta.ElementOrUndefined(k);
+            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { v, JsValue.Number(k), thisV })))
             {
                 kept.Add(v);
             }
         }
-        var result = SpeciesAllocate(realm, ta, kept.Count);
-        for (var i = 0; i < kept.Count; i++)
+
+        var result = SpeciesCreate(realm, ta, new[] { JsValue.Number(kept.Count) }, forWrite: true);
+        for (var n = 0; n < kept.Count; n++)
         {
-            result.SetElement(i, kept[i], realm);
+            result.SetElement(n, kept[n], realm);
         }
 
         return JsValue.Object(result);
@@ -879,15 +1041,12 @@ public static class TypedArrayCtors
     private static JsValue ForEach(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var cb = RequireCallback(realm, args);
-        var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-        // Length snapshots at method entry (§23.2.3) — a detach or
-        // resize inside the callback yields undefined elements, it does
-        // not truncate the visit count.
         var len = ta.Length;
-        for (var i = 0; i < len; i++)
+        var cb = RequireCallback(realm, args);
+        var thisArg = Arg(args, 1);
+        for (var k = 0; k < len; k++)
         {
-            AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.GetElement(i), JsValue.Number(i), thisV });
+            AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.ElementOrUndefined(k), JsValue.Number(k), thisV });
         }
 
         return JsValue.Undefined;
@@ -896,15 +1055,12 @@ public static class TypedArrayCtors
     private static JsValue Every(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var cb = RequireCallback(realm, args);
-        var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-        // Length snapshots at method entry (§23.2.3) — a detach or
-        // resize inside the callback yields undefined elements, it does
-        // not truncate the visit count.
         var len = ta.Length;
-        for (var i = 0; i < len; i++)
+        var cb = RequireCallback(realm, args);
+        var thisArg = Arg(args, 1);
+        for (var k = 0; k < len; k++)
         {
-            if (!JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.GetElement(i), JsValue.Number(i), thisV })))
+            if (!JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.ElementOrUndefined(k), JsValue.Number(k), thisV })))
             {
                 return JsValue.False;
             }
@@ -916,15 +1072,12 @@ public static class TypedArrayCtors
     private static JsValue Some(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var cb = RequireCallback(realm, args);
-        var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-        // Length snapshots at method entry (§23.2.3) — a detach or
-        // resize inside the callback yields undefined elements, it does
-        // not truncate the visit count.
         var len = ta.Length;
-        for (var i = 0; i < len; i++)
+        var cb = RequireCallback(realm, args);
+        var thisArg = Arg(args, 1);
+        for (var k = 0; k < len; k++)
         {
-            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.GetElement(i), JsValue.Number(i), thisV })))
+            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { ta.ElementOrUndefined(k), JsValue.Number(k), thisV })))
             {
                 return JsValue.True;
             }
@@ -936,52 +1089,73 @@ public static class TypedArrayCtors
     private static JsValue Find(JsRealm realm, JsValue thisV, JsValue[] args, bool last, bool indexOnly)
     {
         var ta = ThisTA(realm, thisV);
+        var len = ta.Length;
         var cb = RequireCallback(realm, args);
-        var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-        for (var step = 0; step < ta.Length; step++)
+        var thisArg = Arg(args, 1);
+        for (var step = 0; step < len; step++)
         {
-            var i = last ? ta.Length - 1 - step : step;
-            var v = ta.GetElement(i);
-            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { v, JsValue.Number(i), thisV })))
+            var k = last ? len - 1 - step : step;
+            var v = ta.ElementOrUndefined(k);
+            if (JsValue.ToBoolean(AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { v, JsValue.Number(k), thisV })))
             {
-                return indexOnly ? JsValue.Number(i) : v;
+                return indexOnly ? JsValue.Number(k) : v;
             }
         }
+
         return indexOnly ? JsValue.Number(-1) : JsValue.Undefined;
     }
 
     private static JsValue Reduce(JsRealm realm, JsValue thisV, JsValue[] args, bool right)
     {
         var ta = ThisTA(realm, thisV);
+        var len = ta.Length;
         var cb = RequireCallback(realm, args);
-        if (ta.Length == 0 && args.Length < 2)
+        if (len == 0 && args.Length < 2)
         {
             throw new JsThrow(realm.NewTypeError("Reduce of empty TypedArray with no initial value"));
         }
 
-        var i = right ? ta.Length - 1 : 0;
-        var acc = args.Length > 1 ? args[1] : ta.GetElement(i);
-        if (args.Length <= 1)
+        var step = right ? -1 : 1;
+        var k = right ? len - 1 : 0;
+        JsValue acc;
+        if (args.Length > 1)
         {
-            i += right ? -1 : 1;
+            acc = args[1];
+        }
+        else
+        {
+            acc = ta.ElementOrUndefined(k);
+            k += step;
         }
 
-        for (; right ? i >= 0 : i < ta.Length; i += right ? -1 : 1)
+        for (; right ? k >= 0 : k < len; k += step)
         {
-            acc = AbstractOperations.Call(realm.ActiveVm, cb, JsValue.Undefined, new[] { acc, ta.GetElement(i), JsValue.Number(i), thisV });
+            acc = AbstractOperations.Call(realm.ActiveVm, cb, JsValue.Undefined, new[] { acc, ta.ElementOrUndefined(k), JsValue.Number(k), thisV });
         }
 
         return acc;
     }
 
+    /// <summary>§23.2.3.16 %TypedArray%.prototype.includes.</summary>
     private static JsValue Includes(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var search = args.Length > 0 ? args[0] : JsValue.Undefined;
-        var start = RelativeIndex(realm, args.Length > 1 ? args[1] : JsValue.Undefined, ta.Length);
-        for (var i = start; i < ta.Length; i++)
+        var len = ta.Length;
+        if (len == 0)
         {
-            if (AbstractOperations.SameValueZero(ta.GetElement(i), search))
+            return JsValue.False;
+        }
+
+        var search = Arg(args, 0);
+        var n = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 1));
+        if (double.IsPositiveInfinity(n))
+        {
+            return JsValue.False;
+        }
+
+        for (var k = (int)(n >= 0 ? n : Math.Max(len + n, 0)); k < len; k++)
+        {
+            if (AbstractOperations.SameValueZero(ta.ElementOrUndefined(k), search))
             {
                 return JsValue.True;
             }
@@ -990,103 +1164,131 @@ public static class TypedArrayCtors
         return JsValue.False;
     }
 
+    /// <summary>§23.2.3.17 indexOf and §23.2.3.20 lastIndexOf.</summary>
     private static JsValue IndexOf(JsRealm realm, JsValue thisV, JsValue[] args, bool last)
     {
         var ta = ThisTA(realm, thisV);
-        var search = args.Length > 0 ? args[0] : JsValue.Undefined;
-        var start = args.Length > 1 ? RelativeIndex(realm, args[1], ta.Length, defaultEnd: last) : (last ? ta.Length - 1 : 0);
+        var len = ta.Length;
+        if (len == 0)
+        {
+            return JsValue.Number(-1);
+        }
+
+        var search = Arg(args, 0);
         if (last)
         {
-            for (var i = Math.Min(start, ta.Length - 1); i >= 0; i--)
+            var n = args.Length > 1 ? ArrayBufferCtor.ToIntegerOrInfinity(realm, args[1]) : len - 1;
+            if (double.IsNegativeInfinity(n))
             {
-                if (JsValue.StrictEquals(ta.GetElement(i), search))
+                return JsValue.Number(-1);
+            }
+
+            for (var k = n >= 0 ? Math.Min(n, len - 1) : len + n; k >= 0; k--)
+            {
+                if (ta.IsValidIndex(k) && JsValue.StrictEquals(ta.GetElement((int)k), search))
                 {
-                    return JsValue.Number(i);
+                    return JsValue.Number(k);
                 }
             }
+
+            return JsValue.Number(-1);
         }
-        else
+
+        var from = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 1));
+        if (double.IsPositiveInfinity(from))
         {
-            for (var i = start; i < ta.Length; i++)
+            return JsValue.Number(-1);
+        }
+
+        for (var k = (int)(from >= 0 ? from : Math.Max(len + from, 0)); k < len; k++)
+        {
+            if (ta.IsValidIndex(k) && JsValue.StrictEquals(ta.GetElement(k), search))
             {
-                if (JsValue.StrictEquals(ta.GetElement(i), search))
-                {
-                    return JsValue.Number(i);
-                }
+                return JsValue.Number(k);
             }
         }
+
         return JsValue.Number(-1);
     }
 
+    /// <summary>§23.2.3.32 %TypedArray%.prototype.toLocaleString (ECMA-402 §19.5.1).</summary>
     private static JsValue TypedToLocaleString(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
         var vm = realm.ActiveVm;
-        var forwarded = new JsValue[2];
-        forwarded[0] = args.Length > 0 ? args[0] : JsValue.Undefined;
-        forwarded[1] = args.Length > 1 ? args[1] : JsValue.Undefined;
+        var forwarded = new[] { Arg(args, 0), Arg(args, 1) };
         var sb = new System.Text.StringBuilder(16);
         var len = ta.Length;
-        for (var i = 0; i < len; i++)
+        for (var k = 0; k < len; k++)
         {
-            if (i > 0)
+            if (k > 0)
             {
-                sb.Append(", ");
+                sb.Append(',');
             }
 
-            var element = ta.Get(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (element.IsUndefined || element.IsNull)
+            var element = ta.ElementOrUndefined(k);
+            if (element.IsNullish)
             {
                 continue;
             }
 
             var fn = AbstractOperations.Get(vm, AbstractOperations.ToObject(realm, element), "toLocaleString");
-            if (!fn.IsObject || !AbstractOperations.IsCallable(fn))
+            if (!AbstractOperations.IsCallable(fn))
             {
                 throw new JsThrow(realm.NewTypeError("element toLocaleString is not callable"));
             }
 
-            var text = AbstractOperations.Call(vm, fn, element, forwarded);
-            sb.Append(AbstractOperations.ToStringJs(vm, text));
+            sb.Append(AbstractOperations.ToStringJs(vm, AbstractOperations.Call(vm, fn, element, forwarded)));
         }
 
         return JsValue.String(sb.ToString());
     }
 
+    /// <summary>§23.2.3.18 %TypedArray%.prototype.join.</summary>
     private static JsValue Join(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var sep = args.Length > 0 && !args[0].IsUndefined ? JsValue.ToStringValue(args[0]) : ",";
-        var parts = new string[ta.Length];
-        // Length snapshots at method entry (§23.2.3) — a detach or
-        // resize inside the callback yields undefined elements, it does
-        // not truncate the visit count.
         var len = ta.Length;
-        for (var i = 0; i < len; i++)
+        var separator = Arg(args, 0);
+        var sep = separator.IsUndefined ? "," : AbstractOperations.ToStringJs(realm.ActiveVm, separator);
+        var sb = new System.Text.StringBuilder();
+        for (var k = 0; k < len; k++)
         {
-            parts[i] = JsValue.ToStringValue(ta.GetElement(i));
+            if (k > 0)
+            {
+                sb.Append(sep);
+            }
+
+            var element = ta.ElementOrUndefined(k);
+            if (!element.IsUndefined)
+            {
+                sb.Append(JsValue.ToStringValue(element));
+            }
         }
 
-        return JsValue.String(string.Join(sep, parts));
+        return JsValue.String(sb.ToString());
     }
 
+    /// <summary>§23.2.3.36 %TypedArray%.prototype.with.</summary>
     private static JsValue With(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var ta = ThisTA(realm, thisV);
-        var index = (int)ArrayBufferCtor.ToIntegerOrInfinity(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        if (index < 0)
-        {
-            index += ta.Length;
-        }
-
-        if (index < 0 || index >= ta.Length)
+        var len = ta.Length;
+        var relative = ArrayBufferCtor.ToIntegerOrInfinity(realm, Arg(args, 0));
+        var actual = relative >= 0 ? relative : len + relative;
+        var value = ToElementValue(realm, ta, Arg(args, 1));
+        if (!ta.IsValidIndex(actual))
         {
             throw new JsThrow(realm.NewRangeError("TypedArray.prototype.with index out of range"));
         }
 
-        var copy = Slice(realm, thisV, Array.Empty<JsValue>()).AsObject as JsTypedArray ?? throw new InvalidOperationException();
-        copy.SetElement(index, args.Length > 1 ? args[1] : JsValue.Undefined, realm);
-        return JsValue.Object(copy);
+        var result = CreateSameType(realm, ta, len);
+        for (var k = 0; k < len; k++)
+        {
+            result.SetElement(k, k == actual ? value : ta.ElementOrUndefined(k), realm);
+        }
+
+        return JsValue.Object(result);
     }
 
     // §23.2.3.{19,36,7} keys / values / entries return a real Array Iterator

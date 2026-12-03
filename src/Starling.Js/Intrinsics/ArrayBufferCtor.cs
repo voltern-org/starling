@@ -383,7 +383,8 @@ public static class ArrayBufferCtor
             return n;
         }
 
-        return Math.Truncate(n);
+        // Adding +0 turns -0 into +0: the spec result is a mathematical value.
+        return Math.Truncate(n) + 0.0;
     }
 
     internal static double Number(JsValue value)
