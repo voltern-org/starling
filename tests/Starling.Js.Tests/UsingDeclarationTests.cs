@@ -271,6 +271,117 @@ public class UsingDeclarationTests
         public string? FetchSource(string resolvedUrl) => modules.GetValueOrDefault(resolvedUrl);
     }
 
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-disposeresources", "DisposeResources")]
+    [SpecFact]
+    public void Resources_are_disposed_in_reverse_order_of_their_bindings()
+        => Eval(Prelude + """
+            {
+                using a = res('a'), b = res('b');
+                using c = res('c');
+                log.push('body');
+            }
+            log.join();
+            """).AsString.Should().Be("body,dispose c,dispose b,dispose a");
+
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-disposeresources", "DisposeResources")]
+    [SpecFact]
+    public void Dispose_errors_chain_as_SuppressedError_over_the_body_error()
+        => Eval("""
+            let out;
+            try {
+                using a = { [Symbol.dispose]() { throw 'a'; } };
+                using b = { [Symbol.dispose]() { throw 'b'; } };
+                throw 'body';
+            } catch (e) {
+                out = [e instanceof SuppressedError, e.error, e.suppressed instanceof SuppressedError,
+                    e.suppressed.error, e.suppressed.suppressed].join();
+            }
+            out;
+            """).AsString.Should().Be("true,a,true,b,body");
+
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-disposeresources", "DisposeResources")]
+    [SpecFact]
+    public void A_single_dispose_error_is_thrown_as_is()
+        => Eval("""
+            let out;
+            try { using a = { [Symbol.dispose]() { throw new RangeError('x'); } }; }
+            catch (e) { out = e.constructor.name + ' ' + e.message; }
+            out;
+            """).AsString.Should().Be("RangeError x");
+
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-adddisposableresource", "AddDisposableResource")]
+    [SpecFact]
+    public void Null_and_undefined_are_skipped_and_other_values_need_a_dispose_method()
+        => Eval(Prelude + """
+            { using a = null, b = undefined, c = res('c'); }
+            const errors = [];
+            for (const v of [1, {}, { [Symbol.dispose]: 1 }]) {
+                try { using x = v; } catch (e) { errors.push(e.constructor.name); }
+            }
+            log.join() + '|' + errors.join();
+            """).AsString.Should().Be("dispose c|TypeError,TypeError,TypeError");
+
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-for-in-and-for-of-statements", "14.7.5 The for-in, for-of, and for-await-of Statements")]
+    [SpecFact]
+    public void A_for_head_disposes_once_after_the_loop_and_a_for_of_head_each_iteration()
+        => Eval(Prelude + """
+            var n = 0;
+            for (using r = res('head'); n < 2; n++) { log.push('i' + n); }
+            for (using r of [res('x'), res('y')]) { log.push('of'); }
+            log.join();
+            """).AsString.Should().Be("i0,i1,dispose head,of,dispose x,of,dispose y");
+
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-for-in-and-for-of-statements", "14.7.5 The for-in, for-of, and for-await-of Statements")]
+    [SpecFact]
+    public void A_for_of_using_binding_is_constant()
+        => Eval("""
+            let out;
+            try { for (using x of [null]) { x = null; } } catch (e) { out = e.constructor.name; }
+            out;
+            """).AsString.Should().Be("TypeError");
+
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-adddisposableresource", "AddDisposableResource")]
+    [SpecFact]
+    public void Await_using_prefers_async_dispose_and_falls_back_to_dispose()
+        => EvalAsync("""
+            var log = [];
+            async function f() {
+                {
+                    await using a = { [Symbol.dispose]() { log.push('sync a'); } };
+                    await using b = { async [Symbol.asyncDispose]() { log.push('async b'); }, [Symbol.dispose]() { log.push('not b'); } };
+                }
+                try {
+                    await using c = { [Symbol.dispose]() { throw 'c'; } };
+                } catch (e) { log.push('caught ' + e); }
+                for await (await using d of [{ [Symbol.dispose]() { log.push('sync d'); } }]) { log.push('of'); }
+            }
+            f();
+            """, "log.join()").Should().Be("async b,sync a,caught c,of,sync d");
+
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-let-and-const-declarations-static-semantics-early-errors", "14.3.1.1 Static Semantics: Early Errors")]
+    [SpecFact]
+    public void Using_declarations_reject_patterns_and_single_statement_positions()
+    {
+        ParseThrows("{ using { a } = null; }");
+        ParseThrows("if (true) using x = null;");
+        ParseThrows("label: using x = null;");
+        ParseThrows("for (using x in {}) {}");
+        ParseThrows("{ using x = null; var x; }");
+        ParseThrows("{ using x = null; let x; }");
+        ParseThrows("async function f() { switch (0) { default: await using x = null; } }");
+        ParseThrows("{ using let = null; }");
+    }
+
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-let-and-const-declarations-static-semantics-early-errors", "14.3.1.1 Static Semantics: Early Errors")]
+    [SpecFact]
+    public void Using_stays_an_identifier_where_no_declaration_can_start()
+        => Eval("""
+            var using = [10, 20], x = 1, of = [[7]], out = [];
+            { using[x] = 30; out.push(using.join('-')); }
+            for (using of of [0]) { out.push(using); }
+            out.join();
+            """).AsString.Should().Be("10-30,7");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
