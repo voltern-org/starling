@@ -293,7 +293,7 @@ public static class ArrayBufferCtor
             throw new JsThrow(realm.NewRangeError("ArrayBuffer shrank below the slice end"));
         }
 
-        var result = new JsArrayBuffer(realm.ArrayBufferPrototype, newLen);
+        var result = AllocateBuffer(realm, realm.ArrayBufferPrototype, newLen, -1);
         if (newLen > 0)
         {
             buffer.GetSpan(first, newLen).CopyTo(result.GetSpan());

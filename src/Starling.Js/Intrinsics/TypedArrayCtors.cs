@@ -28,7 +28,7 @@ public static class TypedArrayCtors
     }
 
     /// <summary>§23.2.1 the %TypedArray% abstract constructor — never directly
-    /// constructible; carries <c>from</c>/<c>of</c>/@@species that the eleven
+    /// constructible; carries <c>from</c>/<c>of</c>/@@species that the twelve
     /// concrete constructors inherit.</summary>
     private static JsNativeFunction InstallAbstractCtor(JsRealm realm, JsObject shared)
     {
@@ -441,15 +441,7 @@ public static class TypedArrayCtors
         ArrayBufferCtor.DefineMethod(realm, proto, "toReversed", (thisV, args) => ToReversed(realm, thisV), 0);
         ArrayBufferCtor.DefineMethod(realm, proto, "toSorted", (thisV, args) => ToSorted(realm, thisV, args), 1);
         // §23.2.3.33: the same function object as Array.prototype.toString.
-        var arrayToString = realm.ArrayPrototype.Get("toString");
-        if (arrayToString.IsObject)
-        {
-            ArrayBufferCtor.DefineData(proto, "toString", arrayToString, true, false, true);
-        }
-        else
-        {
-            ArrayBufferCtor.DefineMethod(realm, proto, "toString", (thisV, args) => Join(realm, thisV, args), 0);
-        }
+        ArrayBufferCtor.DefineData(proto, "toString", realm.ArrayPrototype.Get("toString"), true, false, true);
         var valuesFn = IntrinsicHelpers.DefineMethod(realm, proto, "values", 0,
             (thisV, args) => Values(realm, thisV));
         ArrayBufferCtor.DefineMethod(realm, proto, "with", (thisV, args) => With(realm, thisV, args), 2);
@@ -955,12 +947,6 @@ public static class TypedArrayCtors
         {
             var v = ArrayBufferCtor.Number(realm, AbstractOperations.Call(realm.ActiveVm, compare, JsValue.Undefined, new[] { x, y }));
             return double.IsNaN(v) ? 0 : v;
-        }
-
-        // An element read after a detach is undefined; it sorts last.
-        if (x.IsUndefined || y.IsUndefined)
-        {
-            return x.IsUndefined ? (y.IsUndefined ? 0 : 1) : -1;
         }
 
         if (x.IsBigInt && y.IsBigInt)
