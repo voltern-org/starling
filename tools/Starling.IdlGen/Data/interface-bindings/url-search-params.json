@@ -1,0 +1,8 @@
+{
+  "name": "UrlSearchParams",
+  "interfaces": [{ "name": "URLSearchParams", "implementation": "Starling.Url.UrlSearchParams" }],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["URLSearchParams.constructor"],
+  "notImplemented": []
+}

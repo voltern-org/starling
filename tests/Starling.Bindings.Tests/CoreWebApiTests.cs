@@ -6,6 +6,7 @@ namespace Starling.Bindings.Tests;
 public sealed class CoreWebApiTests
 {
     [TestMethod]
+    [Spec.Spec("url", "https://url.spec.whatwg.org/#interface-urlsearchparams")]
     public void Url_and_search_params_follow_browser_shape()
     {
         var env = FetchTests.NewEnv("https://example.test/base/index.html");
@@ -15,14 +16,16 @@ public sealed class CoreWebApiTests
             u.searchParams.set('b', '3');
             globalThis.href = u.href;
             globalThis.param = u.searchParams.get('a');
-            u.href = 'https://example.test/next?fresh=1';
-            globalThis.changedParam = u.searchParams.get('fresh') + ':' + u.searchParams.has('a');
+            var params = u.searchParams;
+            u.href = 'https://example.test/next?fresh=1&fresh=2';
+            params.delete('fresh', '1');
+            globalThis.changedParam = params.size + ':' + params.get('fresh') + ':' + u.search;
             globalThis.serialized = new URLSearchParams({ q: 'star ling', n: 1 }).toString();
         ");
 
         env.Runtime.GetGlobal("href").AsString.Should().Be("https://example.test/api?b=3&a=hello+world");
         env.Runtime.GetGlobal("param").AsString.Should().Be("hello world");
-        env.Runtime.GetGlobal("changedParam").AsString.Should().Be("1:false");
+        env.Runtime.GetGlobal("changedParam").AsString.Should().Be("1:2:?fresh=2");
         env.Runtime.GetGlobal("serialized").AsString.Should().Be("q=star+ling&n=1");
     }
 

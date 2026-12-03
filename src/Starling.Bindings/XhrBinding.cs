@@ -156,9 +156,17 @@ public static class XhrBinding
                 throw new JsThrow(realm.NewError(realm.ErrorPrototype, "setRequestHeader: state must be OPENED"));
             }
 
-            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-            var value = args.Length > 1 ? JsValue.ToStringValue(args[1]) : "";
-            x.RequestHeaders.Append(name, value);
+            IdlMarshal.RequireArguments(realm, args, 2, "XMLHttpRequest", "setRequestHeader");
+            var name = IdlMarshal.ToByteString(realm, args[0]);
+            var value = IdlMarshal.ToByteString(realm, args[1]);
+            try
+            {
+                x.RequestHeaders.Append(name, value);
+            }
+            catch (InvalidHeaderException ex)
+            {
+                throw DomExceptionBinding.Throw(realm, "SyntaxError", ex.Message);
+            }
             return JsValue.Undefined;
         }, length: 2);
 
@@ -206,16 +214,8 @@ public static class XhrBinding
         EventTargetBinding.DefineMethod(realm, proto, "getResponseHeader", (thisV, args) =>
         {
             var x = XhrObject.Require(realm, thisV);
-            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]).ToLowerInvariant() : "";
-            foreach (var (k, v) in x.ResponseHeaders)
-            {
-                if (k.ToLowerInvariant() == name)
-                {
-                    return JsValue.String(v);
-                }
-            }
-
-            return JsValue.Null;
+            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+            return IdlMarshal.WrapString(x.ResponseHeaders.GetFirst(name));
         }, length: 1);
 
         EventTargetBinding.DefineMethod(realm, proto, "overrideMimeType", (_, _) => JsValue.Undefined, length: 1);
@@ -234,13 +234,7 @@ public static class XhrBinding
             FireEvent(realm, x, "loadend");
             return;
         }
-        var hdrs = new HttpHeaders();
-        foreach (var (k, v) in x.RequestHeaders.Entries())
-        {
-            try { hdrs.Add(k, v); } catch (Exception ex) { XhrBindingLog.InvalidHeaderSkipped(Log, ex, k); }
-        }
-
-        var wire = new HttpRequest(x.Method, parsed.Value, hdrs, body);
+        var wire = new HttpRequest(x.Method, parsed.Value, x.RequestHeaders.Clone(), body);
 
         x.Cts = new CancellationTokenSource();
         FireEvent(realm, x, "loadstart");
@@ -291,11 +285,7 @@ public static class XhrBinding
                     x.Status = resp.StatusCode;
                     x.StatusText = resp.ReasonPhrase ?? "";
                     x.ResponseUrl = x.RequestUrl;
-                    x.ResponseHeaders.Clear();
-                    foreach (var kv in resp.Headers)
-                    {
-                        x.ResponseHeaders.Add((kv.Key, kv.Value));
-                    }
+                    x.ResponseHeaders = resp.Headers;
 
                     x.ResponseBytes = resp.Body.ToArray();
                     x.ResponseText = Encoding.UTF8.GetString(x.ResponseBytes);
@@ -410,14 +400,14 @@ internal sealed class XhrObject : JsObject
     public InMemoryEventTarget HostTarget { get; } = new();
     public string Method { get; set; } = "GET";
     public string RequestUrl { get; set; } = "";
-    public HeadersStore RequestHeaders { get; set; } = new();
+    public HttpHeaders RequestHeaders { get; private set; } = new();
     public int ReadyState { get; set; }
     public int Status { get; set; }
     public string StatusText { get; set; } = "";
     public string ResponseText { get; set; } = "";
     public byte[] ResponseBytes { get; set; } = Array.Empty<byte>();
     public string ResponseUrl { get; set; } = "";
-    public List<(string Name, string Value)> ResponseHeaders { get; } = new();
+    public HttpHeaders ResponseHeaders { get; set; } = new();
     public string ResponseType { get; set; } = "";
     public bool Aborted { get; set; }
     public CancellationTokenSource? Cts { get; set; }
@@ -426,9 +416,9 @@ internal sealed class XhrObject : JsObject
 
     public void Reset()
     {
-        RequestHeaders = new HeadersStore();
+        RequestHeaders = new();
         Status = 0; StatusText = ""; ResponseText = ""; ResponseBytes = Array.Empty<byte>();
-        ResponseHeaders.Clear(); ResponseUrl = ""; Aborted = false;
+        ResponseHeaders = new(); ResponseUrl = ""; Aborted = false;
     }
 
     public static XhrObject Require(JsRealm realm, JsValue thisV)
@@ -446,9 +436,6 @@ internal static partial class XhrBindingLog
 {
     [LoggerMessage(Level = LogLevel.Debug, Message = "XHR abort: CancellationTokenSource.Cancel() failed (best-effort)")]
     public static partial void AbortCancelFailed(ILogger logger, Exception ex);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "skipping XHR request header '{Name}' with invalid characters")]
-    public static partial void InvalidHeaderSkipped(ILogger logger, Exception ex, string name);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "XHR JSON response parse failed; returning null")]
     public static partial void JsonParseFailed(ILogger logger, Exception ex);

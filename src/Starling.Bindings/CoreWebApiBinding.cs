@@ -16,87 +16,13 @@ public static class CoreWebApiBinding
             return;
         }
 
-        InstallUrlSearchParams(realm);
+        UrlSearchParamsBindings.Install(realm);
         InstallUrl(realm);
         InstallBlobAndFile(realm);
         InstallFormData(realm);
         InstallTextEncoding(realm);
         InstallBase64(realm);
         InstallStructuredClone(realm);
-    }
-
-    private static void InstallUrlSearchParams(JsRealm realm)
-    {
-        var proto = new JsObject(realm.ObjectPrototype);
-
-        EventTargetBinding.DefineMethod(realm, proto, "append", (thisV, args) =>
-        {
-            var p = UrlSearchParamsObject.Require(realm, thisV);
-            p.Append(ArgString(args, 0), ArgString(args, 1));
-            return JsValue.Undefined;
-        }, 2);
-        EventTargetBinding.DefineMethod(realm, proto, "delete", (thisV, args) =>
-        {
-            var p = UrlSearchParamsObject.Require(realm, thisV);
-            p.DeleteEntry(ArgString(args, 0));
-            return JsValue.Undefined;
-        }, 1);
-        EventTargetBinding.DefineMethod(realm, proto, "get", (thisV, args) =>
-        {
-            var v = UrlSearchParamsObject.Require(realm, thisV).GetEntry(ArgString(args, 0));
-            return v is null ? JsValue.Null : JsValue.String(v);
-        }, 1);
-        EventTargetBinding.DefineMethod(realm, proto, "getAll", (thisV, args) =>
-        {
-            var arr = new JsArray(realm);
-            foreach (var v in UrlSearchParamsObject.Require(realm, thisV).GetAll(ArgString(args, 0)))
-            {
-                arr.Push(JsValue.String(v));
-            }
-
-            return JsValue.Object(arr);
-        }, 1);
-        EventTargetBinding.DefineMethod(realm, proto, "has", (thisV, args) =>
-            JsValue.Boolean(UrlSearchParamsObject.Require(realm, thisV).HasEntry(ArgString(args, 0))), 1);
-        EventTargetBinding.DefineMethod(realm, proto, "set", (thisV, args) =>
-        {
-            var p = UrlSearchParamsObject.Require(realm, thisV);
-            p.Set(ArgString(args, 0), ArgString(args, 1));
-            return JsValue.Undefined;
-        }, 2);
-        EventTargetBinding.DefineMethod(realm, proto, "sort", (thisV, _) =>
-        {
-            UrlSearchParamsObject.Require(realm, thisV).Sort();
-            return JsValue.Undefined;
-        }, 0);
-        EventTargetBinding.DefineMethod(realm, proto, "toString", (thisV, _) =>
-            JsValue.String(UrlSearchParamsObject.Require(realm, thisV).Serialize()), 0);
-        EventTargetBinding.DefineMethod(realm, proto, "forEach", (thisV, args) =>
-        {
-            if (args.Length == 0 || !AbstractOperations.IsCallable(args[0]))
-            {
-                throw new JsThrow(realm.NewTypeError("URLSearchParams.forEach requires a callable"));
-            }
-
-            var p = UrlSearchParamsObject.Require(realm, thisV);
-            var cb = args[0];
-            var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-            foreach (var (name, value) in p.Entries)
-            {
-                AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] { JsValue.String(value), JsValue.String(name), thisV });
-            }
-
-            return JsValue.Undefined;
-        }, 1);
-        InstallPairIterators(realm, proto, thisV => UrlSearchParamsObject.Require(realm, thisV).Entries);
-
-        var ctor = new JsNativeFunction(realm, "URLSearchParams", 0, (_, args) =>
-        {
-            var p = new UrlSearchParamsObject(proto);
-            p.Populate(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-            return JsValue.Object(p);
-        }, isConstructor: true);
-        DefineCtor(realm, ctor, proto, "URLSearchParams");
     }
 
     private static void InstallUrl(JsRealm realm)
@@ -161,7 +87,7 @@ public static class CoreWebApiBinding
                 return JsValue.Undefined;
             });
         EventTargetBinding.DefineAccessor(realm, proto, "searchParams",
-            (thisV, _) => JsValue.Object(UrlObject.Require(realm, thisV).SearchParams));
+            (thisV, _) => IdlInterfaces.Wrap(realm, UrlObject.Require(realm, thisV).SearchParams));
         EventTargetBinding.DefineMethod(realm, proto, "toString",
             (thisV, _) => JsValue.String(UrlObject.Require(realm, thisV).Href), 0);
         EventTargetBinding.DefineMethod(realm, proto, "toJSON",
@@ -503,36 +429,6 @@ public static class CoreWebApiBinding
         return JsValue.Object(clone);
     }
 
-    private static void InstallPairIterators(JsRealm realm, JsObject proto, Func<JsValue, IReadOnlyList<(string Name, string Value)>> entriesFor)
-    {
-        EventTargetBinding.DefineMethod(realm, proto, "entries", (thisV, _) => PairIterator(realm, entriesFor(thisV), PairIteratorKind.KeyValue), 0);
-        EventTargetBinding.DefineMethod(realm, proto, "keys", (thisV, _) => PairIterator(realm, entriesFor(thisV), PairIteratorKind.Key), 0);
-        EventTargetBinding.DefineMethod(realm, proto, "values", (thisV, _) => PairIterator(realm, entriesFor(thisV), PairIteratorKind.Value), 0);
-        var entriesFn = proto.GetOwnPropertyDescriptor("entries")!.Value.Value.AsObject;
-        proto.DefineOwnProperty(SymbolCtor.Iterator, PropertyDescriptor.BuiltinMethod(JsValue.Object(entriesFn)));
-    }
-
-    private static JsValue PairIterator(JsRealm realm, IReadOnlyList<(string Name, string Value)> entries, PairIteratorKind kind)
-    {
-        var arr = new JsArray(realm);
-        foreach (var (name, value) in entries)
-        {
-            if (kind == PairIteratorKind.Key)
-            {
-                arr.Push(JsValue.String(name));
-            }
-            else if (kind == PairIteratorKind.Value)
-            {
-                arr.Push(JsValue.String(value));
-            }
-            else
-            {
-                arr.Push(JsValue.Object(new JsArray(realm, new[] { JsValue.String(name), JsValue.String(value) })));
-            }
-        }
-        return IteratorIntrinsics.CreateArrayIterator(realm, JsValue.Object(arr), ArrayIteratorKind.Value);
-    }
-
     private static void InstallFormDataIterators(JsRealm realm, JsObject proto)
     {
         EventTargetBinding.DefineMethod(realm, proto, "entries", (thisV, _) => FormDataIterator(realm, FormDataObject.Require(realm, thisV).Entries, PairIteratorKind.KeyValue), 0);
@@ -670,7 +566,7 @@ public static class CoreWebApiBinding
     internal static FormDataObject ParseUrlEncodedFormData(JsRealm realm, JsObject proto, string body)
     {
         var form = new FormDataObject(proto);
-        foreach (var (name, value) in UrlSearchParamsObject.ParsePairs(body))
+        foreach (var (name, value) in Url.UrlSearchParams.ParseForm(body))
         {
             form.AppendString(name, value);
         }
@@ -749,219 +645,20 @@ public static class CoreWebApiBinding
     private enum PairIteratorKind { KeyValue, Key, Value }
 }
 
-internal sealed class UrlSearchParamsObject : JsObject
-{
-    private readonly Action<string>? _onChange;
-    private readonly List<(string Name, string Value)> _entries = new();
-
-    public UrlSearchParamsObject(JsObject? proto, Action<string>? onChange = null) : base(proto)
-    {
-        _onChange = onChange;
-    }
-
-    public IReadOnlyList<(string Name, string Value)> Entries => _entries;
-
-    public void Populate(JsRealm realm, JsValue init)
-    {
-        if (init.IsUndefined || init.IsNull)
-        {
-            return;
-        }
-
-        if (init.IsString)
-        {
-            foreach (var pair in ParsePairs(init.AsString.TrimStart('?')))
-            {
-                _entries.Add(pair);
-            }
-
-            Notify();
-            return;
-        }
-        if (!init.IsObject)
-        {
-            return;
-        }
-
-        if (init.AsObject is UrlSearchParamsObject other)
-        {
-            _entries.AddRange(other._entries);
-            Notify();
-            return;
-        }
-        var obj = init.AsObject;
-        if (obj is JsArray arr)
-        {
-            for (var i = 0; i < arr.Length; i++)
-            {
-                var pair = arr[i];
-                if (!pair.IsObject)
-                {
-                    continue;
-                }
-
-                Append(JsValue.ToStringValue(pair.AsObject.Get("0")), JsValue.ToStringValue(pair.AsObject.Get("1")));
-            }
-            return;
-        }
-        foreach (var key in obj.EnumerableKeys())
-        {
-            Append(key, JsValue.ToStringValue(obj.Get(key)));
-        }
-    }
-
-    public void Append(string name, string value)
-    {
-        _entries.Add((name, value));
-        Notify();
-    }
-
-    public void DeleteEntry(string name)
-    {
-        _entries.RemoveAll(e => e.Name == name);
-        Notify();
-    }
-
-    public string? GetEntry(string name)
-    {
-        foreach (var entry in _entries)
-        {
-            if (entry.Name == name)
-            {
-                return entry.Value;
-            }
-        }
-
-        return null;
-    }
-
-    public IEnumerable<string> GetAll(string name)
-    {
-        foreach (var entry in _entries)
-        {
-            if (entry.Name == name)
-            {
-                yield return entry.Value;
-            }
-        }
-    }
-
-    public bool HasEntry(string name)
-    {
-        foreach (var entry in _entries)
-        {
-            if (entry.Name == name)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public void Set(string name, string value)
-    {
-        var inserted = false;
-        for (var i = 0; i < _entries.Count;)
-        {
-            if (_entries[i].Name != name) { i++; continue; }
-            if (!inserted)
-            {
-                _entries[i] = (name, value);
-                inserted = true;
-                i++;
-            }
-            else
-            {
-                _entries.RemoveAt(i);
-            }
-        }
-        if (!inserted)
-        {
-            _entries.Add((name, value));
-        }
-
-        Notify();
-    }
-
-    public void Sort()
-    {
-        _entries.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
-        Notify();
-    }
-
-    public void AppendSilently(string name, string value) => _entries.Add((name, value));
-
-    public void DeleteAllSilently() => _entries.Clear();
-
-    public string Serialize()
-    {
-        var sb = new StringBuilder();
-        foreach (var (name, value) in _entries)
-        {
-            if (sb.Length > 0)
-            {
-                sb.Append('&');
-            }
-
-            sb.Append(Encode(name)).Append('=').Append(Encode(value));
-        }
-        return sb.ToString();
-    }
-
-    public static IReadOnlyList<(string Name, string Value)> ParsePairs(string query)
-    {
-        var entries = new List<(string Name, string Value)>();
-        if (query.Length == 0)
-        {
-            return entries;
-        }
-
-        foreach (var part in query.Split('&'))
-        {
-            var eq = part.IndexOf('=');
-            var name = eq < 0 ? part : part[..eq];
-            var value = eq < 0 ? "" : part[(eq + 1)..];
-            entries.Add((Decode(name), Decode(value)));
-        }
-        return entries;
-    }
-
-    public static UrlSearchParamsObject Require(JsRealm realm, JsValue value)
-    {
-        if (value.IsObject && value.AsObject is UrlSearchParamsObject p)
-        {
-            return p;
-        }
-
-        throw new JsThrow(realm.NewTypeError("'this' is not a URLSearchParams"));
-    }
-
-    private void Notify() => _onChange?.Invoke(Serialize());
-
-    private static string Encode(string value)
-        => Uri.EscapeDataString(value).Replace("%20", "+", StringComparison.Ordinal);
-
-    private static string Decode(string value)
-        => Uri.UnescapeDataString(value.Replace("+", " ", StringComparison.Ordinal));
-}
-
 internal sealed class UrlObject : JsObject
 {
     private readonly JsRealm _realm;
-    private readonly JsObject? _searchParamsProto;
     private Uri _uri;
 
     public UrlObject(JsObject? proto, JsRealm realm, string input, string? baseUrl) : base(proto)
     {
         _realm = realm;
-        _searchParamsProto = realm.GlobalObject.Get("URLSearchParams").AsObject.Get("prototype").AsObject;
         _uri = Parse(input, baseUrl, realm);
-        SearchParams = new UrlSearchParamsObject(_searchParamsProto, q => SetSearch(q.Length == 0 ? "" : "?" + q));
-        SyncSearchParamsFromUri();
+        SearchParams = new Url.UrlSearchParams(_uri.Query);
+        SearchParams.Changed += query => Mutate(b => b.Query = query);
     }
 
-    public UrlSearchParamsObject SearchParams { get; }
+    public Url.UrlSearchParams SearchParams { get; }
     public string Href => _uri.AbsoluteUri;
     public string Origin => _uri.IsDefaultPort ? $"{_uri.Scheme}://{_uri.Host}" : $"{_uri.Scheme}://{_uri.Host}:{_uri.Port}";
     public string Protocol => _uri.Scheme + ":";
@@ -1007,7 +704,7 @@ internal sealed class UrlObject : JsObject
     public void SetPathname(string value) => Mutate(b => b.Path = value.Length == 0 || value[0] == '/' ? value : "/" + value);
     public void SetSearch(string value)
     {
-        Mutate(b => b.Query = value.TrimStart('?'));
+        Mutate(b => b.Query = value);
         SyncSearchParamsFromUri();
     }
     public void SetHash(string value) => Mutate(b => b.Fragment = value.TrimStart('#'));
@@ -1045,14 +742,7 @@ internal sealed class UrlObject : JsObject
         _uri = builder.Uri;
     }
 
-    private void SyncSearchParamsFromUri()
-    {
-        SearchParams.DeleteAllSilently();
-        foreach (var pair in UrlSearchParamsObject.ParsePairs(_uri.Query.TrimStart('?')))
-        {
-            SearchParams.AppendSilently(pair.Name, pair.Value);
-        }
-    }
+    private void SyncSearchParamsFromUri() => SearchParams.ReplaceQuery(_uri.Query.Length == 0 ? "" : _uri.Query[1..]);
 }
 
 internal class BlobObject : JsObject

@@ -332,6 +332,7 @@ public sealed class FetchTests
     }
 
     [TestMethod]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#concept-header-list-sort-and-combine")]
     public void Headers_constructor_round_trips()
     {
         var env = NewEnv("http://localhost/");
@@ -341,10 +342,14 @@ public sealed class FetchTests
             globalThis.ct = h.get('content-type');
             globalThis.xf = h.get('x-foo');
             globalThis.hasFoo = h.has('X-Foo');
+            var entries = h.entries();
+            h.append('a', 'first');
+            globalThis.pairs = JSON.stringify([...entries]);
         ");
         env.Runtime.GetGlobal("ct").AsString.Should().Be("text/html");
         env.Runtime.GetGlobal("xf").AsString.Should().Be("a, b");
         env.Runtime.GetGlobal("hasFoo").AsBool.Should().BeTrue();
+        env.Runtime.GetGlobal("pairs").AsString.Should().Be("""[["a","first"],["content-type","text/html"],["x-foo","a, b"]]""");
     }
 
     // -------------------------------------------------------------------

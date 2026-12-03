@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 134 of 492
-# members: 1471 of 4214
+# members: 1472 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -1399,6 +1399,7 @@ URLSearchParams.prototype.get
 URLSearchParams.prototype.getAll
 URLSearchParams.prototype.has
 URLSearchParams.prototype.set
+URLSearchParams.prototype.size
 URLSearchParams.prototype.sort
 WheelEvent
 WheelEvent.DOM_DELTA_LINE

@@ -97,7 +97,7 @@ Put the behavior of a member in the engine module that owns it:
 | Kind | Meaning | Configuration |
 | --- | --- | --- |
 | `Typed` | The generated code calls the C# member | None |
-| `EscapeHatch` | A hand-written `partial` method of the group class, such as `src/Starling.Bindings/SelectionBindings.cs`, binds the operation. Use it only when the member needs the realm or script values | `escapeHatches` |
+| `EscapeHatch` | A hand-written `partial` method of the group class binds an operation or constructor. Use it only when the member needs the realm or script values | `escapeHatches` |
 | `NotImplemented` | Starling does not expose the member | `notImplemented` |
 
 `emit` fails when it has no conversion for a member that neither list names,
@@ -120,11 +120,21 @@ The other keys of a group:
 - `namespaces`: the namespaces of the implementation types and of their
   extension members.
 
+`Headers` and `URLSearchParams` use one constructor escape hatch each to
+read the initializer's iterator or record properties. Their other members are
+typed. A string-pair iterable binds the implementation's `Entries` property.
+The iterator and `forEach` observe changes between steps. `HttpHeaders` keeps
+raw wire fields separate and supplies a sorted, combined view for script.
+`UrlSearchParams` updates its associated `URL` without replacing the wrapper.
+Only sessions with fetch installed expose `Headers`.
+
 The generator converts these types: `boolean`, `unsigned short`,
 `unsigned long`, `short` (as a result), `DOMString`, an interface with an
-implementation type, and a dictionary whose members are all required. It has no
+implementation type, and a dictionary whose members are all required. It also
+converts `ByteString` and `USVString` arguments, nullable results of these
+types, and sequences of these strings as results. It has no
 binding for a writable or static attribute, an overloaded, static or special
-operation, a variadic argument, or an iterable.
+operation, a variadic argument, or other kinds of iterables.
 
 ## Whole-surface baseline
 

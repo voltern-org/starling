@@ -1,0 +1,8 @@
+{
+  "name": "Headers",
+  "interfaces": [{ "name": "Headers", "implementation": "Starling.Net.Http.HttpHeaders" }],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["Headers.constructor"],
+  "notImplemented": []
+}

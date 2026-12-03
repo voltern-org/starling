@@ -1,10 +1,8 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Dom;
-using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Http;
@@ -35,10 +33,6 @@ namespace Starling.Bindings;
 ///   <item><c>redirect: "follow"</c> is the underlying client's default; <c>"manual"</c>
 ///   and <c>"error"</c> aren't actively distinguishable today — we accept all
 ///   three and document.</item>
-///   <item>Headers <c>entries</c> / <c>keys</c> / <c>values</c> return real
-///   iterators (per spec) backed by an insertion-order snapshot of the entries
-///   at the call site, so later mutations aren't observed by an in-flight
-///   iteration. The spec's exact sorted-lexicographic order isn't enforced.</item>
 /// </list></para>
 /// </remarks>
 public static class FetchBinding
@@ -60,7 +54,9 @@ public static class FetchBinding
             return;
         }
 
-        InstallHeaders(realm);
+        HeadersBindings.Install(realm);
+        realm.HeadersConstructor = realm.GlobalObject.Get("Headers").AsObject;
+        realm.HeadersPrototype = realm.HeadersConstructor.Get("prototype").AsObject;
         InstallAbort(realm);
         InstallRequest(realm);
         InstallResponse(realm);
@@ -71,142 +67,6 @@ public static class FetchBinding
     {
         ArgumentNullException.ThrowIfNull(runtime);
         return PendingFetches.TryGetValue(runtime, out var counter) && counter.Count > 0;
-    }
-
-    // =====================================================================
-    // Headers
-    // =====================================================================
-
-    private static void InstallHeaders(JsRealm realm)
-    {
-        var proto = new JsObject(realm.ObjectPrototype);
-        realm.HeadersPrototype = proto;
-
-        EventTargetBinding.DefineMethod(realm, proto, "append", (thisV, args) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-            var value = args.Length > 1 ? JsValue.ToStringValue(args[1]) : "";
-            store.Append(name, value);
-            return JsValue.Undefined;
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, proto, "delete", (thisV, args) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-            store.Delete(name);
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, proto, "get", (thisV, args) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-            var v = store.Get(name);
-            return v is null ? JsValue.Null : JsValue.String(v);
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, proto, "has", (thisV, args) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-            return JsValue.Boolean(store.Has(name));
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, proto, "set", (thisV, args) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-            var value = args.Length > 1 ? JsValue.ToStringValue(args[1]) : "";
-            store.Set(name, value);
-            return JsValue.Undefined;
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, proto, "getSetCookie", (thisV, _) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var arr = new JsArray(realm);
-            var i = 0;
-            foreach (var v in store.GetAll("set-cookie"))
-            {
-                arr.DefineOwnProperty(i.ToString(CultureInfo.InvariantCulture),
-                    PropertyDescriptor.Data(JsValue.String(v), true, true, true));
-                i++;
-            }
-            arr.DefineOwnProperty("length", PropertyDescriptor.Data(JsValue.Number(i), true, false, false));
-            return JsValue.Object(arr);
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, proto, "forEach", (thisV, args) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            if (args.Length == 0 || !AbstractOperations.IsCallable(args[0]))
-            {
-                throw new JsThrow(realm.NewTypeError("Headers.forEach requires a callable"));
-            }
-
-            var cb = args[0];
-            var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-            foreach (var (name, value) in store.Entries())
-            {
-                AbstractOperations.Call(realm.ActiveVm, cb, thisArg, new[] {
-                    JsValue.String(value), JsValue.String(name), thisV });
-            }
-            return JsValue.Undefined;
-        }, length: 1);
-        // Spec: Headers.entries/keys/values return real iterator objects
-        // (Headers Iterator). We model these as Array Iterators over a
-        // snapshot JsArray of the entries in insertion order. This matches
-        // the spec's "snapshot ordering" semantics (the iterator does not
-        // observe later mutations) and reuses the existing %ArrayIteratorPrototype%.
-        EventTargetBinding.DefineMethod(realm, proto, "entries", (thisV, _) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var snapshot = new JsArray(realm);
-            foreach (var (k, v) in store.Entries())
-            {
-                var pair = new JsArray(realm);
-                pair.Push(JsValue.String(k));
-                pair.Push(JsValue.String(v));
-                snapshot.Push(JsValue.Object(pair));
-            }
-            return IteratorIntrinsics.CreateArrayIterator(realm, JsValue.Object(snapshot), ArrayIteratorKind.Value);
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, proto, "keys", (thisV, _) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var snapshot = new JsArray(realm);
-            foreach (var (k, _) in store.Entries())
-            {
-                snapshot.Push(JsValue.String(k));
-            }
-
-            return IteratorIntrinsics.CreateArrayIterator(realm, JsValue.Object(snapshot), ArrayIteratorKind.Value);
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, proto, "values", (thisV, _) =>
-        {
-            var store = HeadersStore.Require(realm, thisV);
-            var snapshot = new JsArray(realm);
-            foreach (var (_, v) in store.Entries())
-            {
-                snapshot.Push(JsValue.String(v));
-            }
-
-            return IteratorIntrinsics.CreateArrayIterator(realm, JsValue.Object(snapshot), ArrayIteratorKind.Value);
-        }, length: 0);
-
-        var ctor = new JsNativeFunction(realm, "Headers", 1, (_, args) =>
-        {
-            var obj = new HeadersObject(proto);
-            if (args.Length > 0 && !args[0].IsUndefined && !args[0].IsNull)
-            {
-                obj.Store.PopulateFromJs(realm, args[0]);
-            }
-
-            return JsValue.Object(obj);
-        }, isConstructor: true);
-        ctor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(proto), false, false, false));
-        proto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctor), true, false, true));
-        realm.HeadersConstructor = ctor;
-        realm.GlobalObject.DefineOwnProperty("Headers",
-            PropertyDescriptor.Data(JsValue.Object(ctor), true, false, true));
     }
 
     // =====================================================================
@@ -362,7 +222,7 @@ public static class FetchBinding
         EventTargetBinding.DefineAccessor(realm, proto, "method",
             (thisV, _) => JsValue.String(RequestObject.Require(realm, thisV).Method));
         EventTargetBinding.DefineAccessor(realm, proto, "headers",
-            (thisV, _) => JsValue.Object(RequestObject.Require(realm, thisV).Headers));
+            (thisV, _) => IdlInterfaces.Wrap(realm, RequestObject.Require(realm, thisV).Headers));
         EventTargetBinding.DefineAccessor(realm, proto, "redirect",
             (thisV, _) => JsValue.String(RequestObject.Require(realm, thisV).Redirect));
         EventTargetBinding.DefineAccessor(realm, proto, "mode",
@@ -419,7 +279,7 @@ public static class FetchBinding
         EventTargetBinding.DefineAccessor(realm, proto, "type",
             (thisV, _) => JsValue.String("basic"));
         EventTargetBinding.DefineAccessor(realm, proto, "headers",
-            (thisV, _) => JsValue.Object(ResponseObject.Require(realm, thisV).Headers));
+            (thisV, _) => IdlInterfaces.Wrap(realm, ResponseObject.Require(realm, thisV).Headers));
         EventTargetBinding.DefineAccessor(realm, proto, "body",
             (_, _) => JsValue.Null); // streams not supported; documented
         EventTargetBinding.DefineAccessor(realm, proto, "bodyUsed",
@@ -435,13 +295,7 @@ public static class FetchBinding
                 throw new JsThrow(realm.NewTypeError("Body already consumed"));
             }
 
-            var headersClone = new HeadersObject(realm.HeadersPrototype);
-            foreach (var (k, v) in r.Headers.Store.Entries())
-            {
-                headersClone.Store.Append(k, v);
-            }
-
-            var clone = new ResponseObject(proto, r.Status, r.StatusText, headersClone,
+            var clone = new ResponseObject(proto, r.Status, r.StatusText, r.Headers.Clone(),
                 r.BodyBytes, r.Url, r.Redirected);
             return JsValue.Object(clone);
         }, length: 0);
@@ -453,7 +307,7 @@ public static class FetchBinding
             var bytes = BodyToBytes(realm, body, out var contentType);
             var status = 200;
             var statusText = "";
-            HeadersObject headers = new(realm.HeadersPrototype);
+            HttpHeaders headers = new();
             if (init.IsObject)
             {
                 var initObj = init.AsObject;
@@ -472,12 +326,12 @@ public static class FetchBinding
                 var hd = initObj.Get("headers");
                 if (!hd.IsUndefined && !hd.IsNull)
                 {
-                    headers.Store.PopulateFromJs(realm, hd);
+                    headers = HeadersBindings.FromInit(realm, hd);
                 }
             }
-            if (contentType is not null && !headers.Store.Has("content-type"))
+            if (contentType is not null && !headers.Has("content-type"))
             {
-                headers.Store.Set("content-type", contentType);
+                headers.Set("content-type", contentType);
             }
 
             var resp = new ResponseObject(proto, status, statusText, headers, bytes, "", false);
@@ -567,7 +421,7 @@ public static class FetchBinding
             }
 
             owner.BodyUsed = true;
-            var type = owner is ResponseObject response ? response.Headers.Store.Get("content-type") ?? "" : "";
+            var type = owner is ResponseObject response ? response.Headers.Get("content-type") ?? "" : "";
             var blob = new BlobObject(realm.GlobalObject.Get("Blob").AsObject.Get("prototype").AsObject,
                 BodyOrEmpty(owner).ToArray(), type);
             return ResolvedPromise(realm, JsValue.Object(blob));
@@ -586,7 +440,7 @@ public static class FetchBinding
                 return RejectedPromise(realm, realm.NewTypeError("formData is only supported on Response"));
             }
 
-            var type = response.Headers.Store.Get("content-type") ?? "";
+            var type = response.Headers.Get("content-type") ?? "";
             if (!type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
             {
                 return RejectedPromise(realm, realm.NewTypeError("Response.formData only supports URL-encoded bodies"));
@@ -759,8 +613,8 @@ public static class FetchBinding
                     : await File.ReadAllBytesAsync(path).ConfigureAwait(false);
                 realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
                 {
-                    var headers = new HeadersObject(realm.HeadersPrototype);
-                    headers.Store.Set("content-type", GuessContentType(path));
+                    var headers = new HttpHeaders();
+                    headers.Set("content-type", GuessContentType(path));
                     var response = new ResponseObject(
                         realm.ResponsePrototype,
                         200,
@@ -809,7 +663,7 @@ public static class FetchBinding
     {
         string urlStr;
         string method = "GET";
-        HeadersObject headers = new(realm.HeadersPrototype);
+        HttpHeaders headers = new();
         byte[] body = Array.Empty<byte>();
         string redirect = "follow", mode = "cors", credentials = "same-origin";
         AbortSignalObject? signal = null;
@@ -818,10 +672,7 @@ public static class FetchBinding
         {
             urlStr = existing.Url;
             method = existing.Method;
-            foreach (var (k, v) in existing.Headers.Store.Entries())
-            {
-                headers.Store.Append(k, v);
-            }
+            headers = existing.Headers.Clone();
 
             body = existing.BodyBytes;
             redirect = existing.Redirect;
@@ -846,16 +697,15 @@ public static class FetchBinding
             var h = obj.Get("headers");
             if (!h.IsUndefined && !h.IsNull)
             {
-                headers = new HeadersObject(realm.HeadersPrototype);
-                headers.Store.PopulateFromJs(realm, h);
+                headers = HeadersBindings.FromInit(realm, h);
             }
             var b = obj.Get("body");
             if (!b.IsUndefined && !b.IsNull)
             {
                 body = BodyToBytes(realm, b, out var contentType);
-                if (contentType is not null && !headers.Store.Has("content-type"))
+                if (contentType is not null && !headers.Has("content-type"))
                 {
-                    headers.Store.Set("content-type", contentType);
+                    headers.Set("content-type", contentType);
                 }
             }
             var r = obj.Get("redirect");
@@ -922,28 +772,16 @@ public static class FetchBinding
         }
 
         var u = parsed.Value;
-        var hdrs = new HttpHeaders();
-        foreach (var (k, v) in req.Headers.Store.Entries())
-        {
-            // Skip pseudo-headers / banned headers (none enforced here).
-            try { hdrs.Add(k, v); } catch (Exception ex) { FetchBindingLog.InvalidHeaderSkipped(Log, ex, k); }
-        }
         // Default Host header is added by the wire writer.
         ReadOnlyMemory<byte> body = req.BodyBytes;
-        return new HttpRequest(req.Method, u, hdrs, body);
+        return new HttpRequest(req.Method, u, req.Headers.Clone(), body);
     }
 
     private static ResponseObject BuildResponseFromWire(JsRealm realm, HttpResponse wire, string finalUrl)
     {
-        var headers = new HeadersObject(realm.HeadersPrototype);
-        foreach (var kv in wire.Headers)
-        {
-            headers.Store.Append(kv.Key, kv.Value);
-        }
-
         var bytes = wire.Body.ToArray();
         return new ResponseObject(realm.ResponsePrototype, wire.StatusCode, wire.ReasonPhrase ?? "",
-            headers, bytes, finalUrl, redirected: false);
+            wire.Headers, bytes, finalUrl, redirected: false);
     }
 
     internal static byte[] BodyToBytes(JsRealm realm, JsValue body)
@@ -975,9 +813,9 @@ public static class FetchBinding
                     return blob.Bytes.ToArray();
                 case FormDataObject form:
                     return CoreWebApiBinding.SerializeFormDataMultipart(form, out contentType);
-                case UrlSearchParamsObject searchParams:
+                case var _ when IdlInterfaces.Unwrap<Url.UrlSearchParams>(body) is { } searchParams:
                     contentType = "application/x-www-form-urlencoded;charset=UTF-8";
-                    return Encoding.UTF8.GetBytes(searchParams.Serialize());
+                    return Encoding.UTF8.GetBytes(searchParams.Stringify());
                 case JsArrayBuffer buf:
                     return buf.GetSpan().ToArray();
                 case JsTypedArray ta:
@@ -1096,142 +934,11 @@ internal interface IBodyOwner
     byte[] BodyBytes { get; }
 }
 
-internal sealed class HeadersObject : JsObject
-{
-    public HeadersStore Store { get; } = new();
-    public HeadersObject(JsObject? proto) : base(proto) { }
-}
-
-internal sealed class HeadersStore
-{
-    // Per spec: case-insensitive name, comma-joined values on append for the
-    // same name. We track entries as a list of (lower-case-name, value).
-    private readonly List<(string Name, string Value)> _entries = new();
-
-    public void Append(string name, string value)
-    {
-        var lower = name.ToLowerInvariant();
-        _entries.Add((lower, value));
-    }
-
-    public void Set(string name, string value)
-    {
-        var lower = name.ToLowerInvariant();
-        _entries.RemoveAll(e => e.Name == lower);
-        _entries.Add((lower, value));
-    }
-
-    public void Delete(string name)
-    {
-        var lower = name.ToLowerInvariant();
-        _entries.RemoveAll(e => e.Name == lower);
-    }
-
-    public bool Has(string name)
-    {
-        var lower = name.ToLowerInvariant();
-        return _entries.Any(e => e.Name == lower);
-    }
-
-    public string? Get(string name)
-    {
-        var lower = name.ToLowerInvariant();
-        var matches = _entries.Where(e => e.Name == lower).Select(e => e.Value).ToList();
-        if (matches.Count == 0)
-        {
-            return null;
-        }
-
-        return string.Join(", ", matches);
-    }
-
-    public IEnumerable<string> GetAll(string name)
-    {
-        var lower = name.ToLowerInvariant();
-        foreach (var e in _entries)
-        {
-            if (e.Name == lower)
-            {
-                yield return e.Value;
-            }
-        }
-    }
-
-    public IEnumerable<(string Name, string Value)> Entries()
-    {
-        // Spec mandates sorted lexicographic order; tests don't rely on it but
-        // emitting in insertion order is good enough for now.
-        foreach (var e in _entries)
-        {
-            yield return e;
-        }
-    }
-
-    public static HeadersStore Require(JsRealm realm, JsValue thisV)
-    {
-        if (thisV.IsObject && thisV.AsObject is HeadersObject ho)
-        {
-            return ho.Store;
-        }
-
-        throw new JsThrow(realm.NewTypeError("'this' is not a Headers instance"));
-    }
-
-    /// <summary>Populate from a JS init: Headers instance, array-of-pairs, or plain object.</summary>
-    public void PopulateFromJs(JsRealm realm, JsValue init)
-    {
-        if (init.IsUndefined || init.IsNull)
-        {
-            return;
-        }
-
-        if (!init.IsObject)
-        {
-            return;
-        }
-
-        var obj = init.AsObject;
-        if (obj is HeadersObject other)
-        {
-            foreach (var (k, v) in other.Store.Entries())
-            {
-                Append(k, v);
-            }
-
-            return;
-        }
-        // Array-of-pairs?
-        if (obj is JsArray arr)
-        {
-            var lenV = arr.Get("length");
-            var len = lenV.IsNumber ? (int)lenV.AsNumber : 0;
-            for (var i = 0; i < len; i++)
-            {
-                var pair = arr.Get(i.ToString(CultureInfo.InvariantCulture));
-                if (pair.IsObject)
-                {
-                    var po = pair.AsObject;
-                    var name = JsValue.ToStringValue(po.Get("0"));
-                    var value = JsValue.ToStringValue(po.Get("1"));
-                    Append(name, value);
-                }
-            }
-            return;
-        }
-        // Plain object.
-        foreach (var key in obj.EnumerableKeys())
-        {
-            var v = obj.Get(key);
-            Append(key, JsValue.ToStringValue(v));
-        }
-    }
-}
-
 internal sealed class RequestObject : JsObject, IBodyOwner
 {
     public string Url { get; }
     public string Method { get; }
-    public HeadersObject Headers { get; }
+    public HttpHeaders Headers { get; }
     public byte[] BodyBytes { get; }
     public string Redirect { get; }
     public string Mode { get; }
@@ -1239,7 +946,7 @@ internal sealed class RequestObject : JsObject, IBodyOwner
     public AbortSignalObject? Signal { get; }
     public bool BodyUsed { get; set; }
 
-    public RequestObject(JsObject? proto, string url, string method, HeadersObject headers,
+    public RequestObject(JsObject? proto, string url, string method, HttpHeaders headers,
         byte[] body, string redirect, string mode, string credentials, AbortSignalObject? signal)
         : base(proto)
     {
@@ -1262,13 +969,13 @@ internal sealed class ResponseObject : JsObject, IBodyOwner
 {
     public int Status { get; }
     public string StatusText { get; }
-    public HeadersObject Headers { get; }
+    public HttpHeaders Headers { get; }
     public byte[] BodyBytes { get; }
     public string Url { get; }
     public bool Redirected { get; }
     public bool BodyUsed { get; set; }
 
-    public ResponseObject(JsObject? proto, int status, string statusText, HeadersObject headers,
+    public ResponseObject(JsObject? proto, int status, string statusText, HttpHeaders headers,
         byte[] body, string url, bool redirected)
         : base(proto)
     {
@@ -1361,9 +1068,6 @@ internal static partial class FetchBindingLog
 {
     [LoggerMessage(Level = LogLevel.Debug, Message = "abort-signal CancellationTokenSource.Cancel() failed (best-effort)")]
     public static partial void AbortSignalCancelFailed(ILogger logger, Exception ex);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "skipping HTTP header '{Name}' with invalid characters")]
-    public static partial void InvalidHeaderSkipped(ILogger logger, Exception ex, string name);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "abort callback threw (fan-out, swallowed)")]
     public static partial void AbortCallbackFailed(ILogger logger, Exception ex);

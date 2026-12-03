@@ -11,9 +11,7 @@ namespace Starling.Bindings.Tests;
 /// <c>querySelectorAll</c>, <c>getElementsByTagName</c>,
 /// <c>getElementsByClassName</c>) are now real <c>JsArray</c> instances, so
 /// <c>Array.isArray</c> + the full <c>Array.prototype</c> surface works on them.
-/// Headers <c>entries()</c> / <c>keys()</c> / <c>values()</c> now return real
-/// iterators (Array Iterator over an insertion-order snapshot) so the iterator
-/// protocol (for-of, spread, destructuring) works.
+/// Headers iterators support for-of, spread and destructuring.
 /// </summary>
 [TestClass]
 public sealed class DomArrayLikeTests

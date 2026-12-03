@@ -101,6 +101,24 @@ internal static class IdlMarshal
     /// <summary>Web IDL §3.2.10 DOMString.</summary>
     public static string ToDomString(JsRealm realm, JsValue value) => AbstractOperations.ToStringJs(realm, value);
 
+    public static string ToByteString(JsRealm realm, JsValue value)
+    {
+        var text = ToDomString(realm, value);
+        if (text.AsSpan().ContainsAnyExceptInRange('\0', '\u00ff'))
+        {
+            throw new JsThrow(realm.NewTypeError("ByteString contains a code unit above 255."));
+        }
+
+        return text;
+    }
+
+    public static string ToUsvString(JsRealm realm, JsValue value)
+    {
+        var text = ToDomString(realm, value);
+        return text.AsSpan().ContainsAnyInRange('\ud800', '\udfff')
+            ? System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(text)) : text;
+    }
+
     /// <summary>Web IDL §3.2.4.7 <c>unsigned long</c>. The result holds the 32
     /// bits in an <see cref="int"/>, so a value above 2^31 − 1 is negative.</summary>
     public static int ToUnsignedLong(JsRealm realm, JsValue value) => unchecked((int)AbstractOperations.ToUint32(realm, value));

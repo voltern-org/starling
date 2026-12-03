@@ -59,7 +59,7 @@ public sealed class FetchNullBodyTests
     private static void InstallNullBodyResponse(JsRuntime runtime)
     {
         var realm = runtime.Realm;
-        var headers = new HeadersObject(realm.HeadersPrototype);
+        var headers = new Net.Http.HttpHeaders();
         var resp = new ResponseObject(realm.ResponsePrototype, 200, "OK", headers, null!, "", false);
         runtime.SetGlobal("resp", JsValue.Object(resp));
     }

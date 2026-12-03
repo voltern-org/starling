@@ -137,5 +137,9 @@ internal static class IdlInterfaces
             {
                 throw DomExceptionBinding.Throw(realm, ex.DomName, ex.Message);
             }
+            catch (Net.Http.InvalidHeaderException ex)
+            {
+                throw new JsThrow(realm.NewTypeError(ex.Message));
+            }
         };
 }

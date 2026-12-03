@@ -126,6 +126,10 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
                 case IdlOperation { Name: { } name } operation:
                     EmitOperation(body, bound.Name, bound.Implementation, iface, name, operation);
                     break;
+                case IdlIterable { Async: false, KeyType.Name: "ByteString" or "USVString", ValueType.Name: "ByteString" or "USVString" }:
+                    Record(bound.Name, "iterable", BindingKind.Typed);
+                    body.Add($"        IdlStringPairs.InstallIterable<{bound.Implementation}>(realm, prototype, \"{bound.Name}\", self => self.Entries);");
+                    break;
                 case IdlStringifier:
                     Record(bound.Name, "toString", BindingKind.Typed);
                     body.Add($"        IdlInterfaces.Operation(realm, prototype, \"toString\", 0, (thisValue, args) =>");
@@ -148,6 +152,13 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         else if (constructors.Count > 1)
         {
             throw new InvalidOperationException($"{bound.Name}: the generator has no binding for overloaded constructors.");
+        }
+        else if (Listed(group.EscapeHatches, $"{bound.Name}.constructor"))
+        {
+            Record(bound.Name, "constructor", BindingKind.EscapeHatch);
+            int length = Required(constructors[0].Arguments);
+            _escapeHatchDeclarations.Add($"private static partial {bound.Implementation} Construct{bound.Name}(JsRealm realm, JsValue[] args);");
+            Line($"        {assign}IdlInterfaces.DefineConstructible<{bound.Implementation}>(realm, \"{bound.Name}\", {parent}, {length}, args => Construct{bound.Name}(realm, args));");
         }
         else
         {
@@ -382,6 +393,8 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
             "unsigned short" => $"IdlMarshal.ToUnsignedShort(realm, {value})",
             "unsigned long" => $"IdlMarshal.ToUnsignedLong(realm, {value})",
             "DOMString" => $"IdlMarshal.ToDomString(realm, {value})",
+            "ByteString" => $"IdlMarshal.ToByteString(realm, {value})",
+            "USVString" => $"IdlMarshal.ToUsvString(realm, {value})",
             _ => null,
         };
     }
@@ -391,6 +404,16 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
     private string? Wrap(IdlType type, string expression)
     {
         type = model.ResolveTypedef(type);
+        if (type is { Name: "sequence", Nullable: false, TypeArgs: [{ Name: "ByteString" or "USVString", Nullable: false }] })
+        {
+            return $"IdlMarshal.WrapStringArray(realm, {expression})";
+        }
+
+        if (type is { Name: "ByteString" or "USVString", Nullable: true })
+        {
+            return $"IdlMarshal.WrapString({expression})";
+        }
+
         if (type.IsUnion || type.TypeArgs.Count > 0)
         {
             return null;
