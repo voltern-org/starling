@@ -288,4 +288,16 @@ public class RegexEarlyErrorTests
     [TestMethod]
     public void Lookbehind_is_not_treated_as_named_group()
         => Act("(?<=ab)c").Should().NotThrow();
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#prod-CodePoint", "22.2.1 Patterns: CodePoint")]
+    [SpecFact]
+    public void Unicode_braced_escape_rejects_white_space_inside_the_braces()
+    {
+        foreach (var p in new[] { "\\u{   FFFF}", "\\u{FFFF   }", "[\\u{ 41}]", "[\\u{41 }]" })
+        {
+            Act(p, "u").Should().Throw<RegexSyntaxException>(p);
+        }
+
+        Act("\\u{0041}", "u").Should().NotThrow();
+    }
 }

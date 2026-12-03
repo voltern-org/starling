@@ -1806,7 +1806,7 @@ public sealed class RegexParser
         }
 
         var hex = _src.Substring(_i, digits);
-        if (!int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var v))
+        if (!int.TryParse(hex, System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var v))
         {
             throw new RegexSyntaxException("Invalid hex escape");
         }
@@ -1861,7 +1861,7 @@ public sealed class RegexParser
 
             var hex = _src[start.._i];
             if (hex.Length == 0
-                || !int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var v))
+                || !int.TryParse(hex, System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var v))
             {
                 throw new RegexSyntaxException("Invalid \\u{ escape");
             }

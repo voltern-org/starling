@@ -285,4 +285,14 @@ public class RegexPikeVmTests
         Run("(?i:(a))\\1", "", "aA").Should().BeNull();
         Run("(a)(?-i:\\1)", "i", "aA").Should().BeNull();
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-backreference-matcher", "22.2.2.7.2 BackreferenceMatcher")]
+    [SpecFact]
+    public void Unicode_backreference_does_not_match_half_of_a_surrogate_pair()
+    {
+        Run("foo(.+)bar\\1", "u", "foo\uD834bar\uD834\uDC00").Should().BeNull();
+        Run("foo(.+)bar\\1", "u", "foo\uD834bar\uD834A")!.Group(0).Should().Be("foo\uD834bar\uD834");
+        Run("(?<=\\1(.+))bar", "u", "\uD834\uDC00\uDC00bar").Should().BeNull();
+        Run("foo(.+)bar\\1", "", "foo\uD834bar\uD834\uDC00")!.Group(0).Should().Be("foo\uD834bar\uD834");
+    }
 }

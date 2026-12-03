@@ -797,6 +797,18 @@ public sealed class RegexPikeVm
                                 goto Fail;
                             }
 
+                            // Under u/v the input is code points, so the compared
+                            // text must not end or start inside a surrogate pair.
+                            if (len > 0 && (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0)
+                            {
+                                var end = cmpStart + len;
+                                if ((end < input.Length && char.IsHighSurrogate(input[end - 1]) && char.IsLowSurrogate(input[end]))
+                                    || (cmpStart > 0 && char.IsLowSurrogate(input[cmpStart]) && char.IsHighSurrogate(input[cmpStart - 1])))
+                                {
+                                    goto Fail;
+                                }
+                            }
+
                             pos += len * dir;
                             pc++;
                             continue;
