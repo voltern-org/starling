@@ -144,6 +144,18 @@ public class JsFunctionHoistingTests
             .AsString.Should().Be("function:false");
     }
 
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-web-compat-functiondeclarationinstantiation", "B.3.2.1 Changes to FunctionDeclarationInstantiation")]
+    public void Block_function_is_copied_to_the_var_when_its_declaration_runs()
+    {
+        Eval("(function () { var r = []; { r.push(typeof f); function f() {} r.push(typeof f); } return r.join() + ':' + typeof f; })()")
+            .AsString.Should().Be("function,function:function");
+        Eval("(function () { var r = [typeof f]; { r.push(typeof f); f = 1; function f() {} } return r.join() + ':' + f; })()")
+            .AsString.Should().Be("undefined,function:1");
+        Eval("var r = [typeof g]; { r.push(String(Object.getOwnPropertyDescriptor(globalThis, 'g').value)); function g() {} } r.push(typeof g); r.join()")
+            .AsString.Should().Be("undefined,undefined,function");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

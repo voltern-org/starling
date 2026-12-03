@@ -241,6 +241,10 @@ public sealed partial class JsCompiler
     /// style.</summary>
     private Dictionary<string, int>? _annexBFnVarSlots;
 
+    /// <summary>The block binding slot of each sloppy block-level function
+    /// declaration that may get an Annex B var copy when it evaluates.</summary>
+    private Dictionary<FunctionDeclaration, int>? _blockFunctionSlots;
+
     /// <summary>wp:M3-80 — the local slot of each positional formal parameter, in
     /// declaration order, recorded by <see cref="BindFunctionParameters"/> and
     /// consumed by <see cref="MaybeBindArguments"/> to build the §10.4.4.6 mapped
@@ -1378,39 +1382,48 @@ public sealed partial class JsCompiler
             }
             else
             {
-                // Annex B §B.3.3 — sloppy-mode web-compat write-through for a
-                // BLOCK-level function declaration: besides the block's own
-                // lexical binding, copy the function into the enclosing var
-                // scope when the declaration evaluates. Global scripts bind a
-                // (lenient) global var; an injected direct eval writes the
-                // caller's var environment; a function body writes the
-                // synthesized Annex B var slot.
                 if (!_b.IsStrict && _scopes.Count > 1 && !_annexBBlocked.Contains(fd))
                 {
-                    var fnName = fd.Name.Name;
-                    if (IsScriptTop && !_directEvalLocalVars
-                        && (_annexBCandidates is null || _annexBCandidates.Contains(fnName)))
-                    {
-                        _b.Emit(Opcode.Dup);
-                        if (_evalInjectVars)
-                        {
-                            _b.EmitU16(Opcode.DeclareEvalVar, _b.AddConstant(fnName));
-                            EmitEvalInjectedStore(fnName);
-                        }
-                        else
-                        {
-                            _b.EmitU16(Opcode.AnnexBGlobalFnBind, _b.AddConstant(fnName));
-                        }
-                    }
-                    else if (_annexBFnVarSlots is { } annexB && annexB.TryGetValue(fnName, out var varSlot))
-                    {
-                        _b.Emit(Opcode.Dup);
-                        EmitStoreLocalSlot(varSlot);
-                    }
+                    (_blockFunctionSlots ??= new(ReferenceEqualityComparer.Instance))[fd] = slot!.Value;
                 }
 
                 EmitStoreLocalSlot(slot!.Value);
             }
+        }
+    }
+
+    /// <summary>Annex B §B.3.2 — sloppy-mode web-compat write-through for a
+    /// BLOCK-level function declaration: when the declaration statement
+    /// evaluates, copy the block binding's current value into the enclosing var
+    /// scope. Global scripts bind a (lenient) global var; an injected direct
+    /// eval writes the caller's var environment; a function body writes the
+    /// synthesized Annex B var slot.</summary>
+    private void EmitAnnexBFunctionCopy(FunctionDeclaration fd)
+    {
+        if (_blockFunctionSlots is null || !_blockFunctionSlots.TryGetValue(fd, out var slot))
+        {
+            return;
+        }
+
+        var fnName = fd.Name.Name;
+        if (IsScriptTop && !_directEvalLocalVars
+            && (_annexBCandidates is null || _annexBCandidates.Contains(fnName)))
+        {
+            EmitLoadLocalSlot(slot);
+            if (_evalInjectVars)
+            {
+                _b.EmitU16(Opcode.DeclareEvalVar, _b.AddConstant(fnName));
+                EmitEvalInjectedStore(fnName);
+            }
+            else
+            {
+                _b.EmitU16(Opcode.AnnexBGlobalFnBind, _b.AddConstant(fnName));
+            }
+        }
+        else if (_annexBFnVarSlots is { } annexB && annexB.TryGetValue(fnName, out var varSlot))
+        {
+            EmitLoadLocalSlot(slot);
+            EmitStoreLocalSlot(varSlot);
         }
     }
 
@@ -2399,9 +2412,10 @@ public sealed partial class JsCompiler
             case DebuggerStatement:
                 _b.Emit(Opcode.Nop); // M3-05+ may emit a real debugger trap
                 return;
-            case FunctionDeclaration:
-                // Hoisted at scope entry by HoistFunctionDeclarations;
-                // textual position emits nothing.
+            case FunctionDeclaration fd:
+                // Hoisted at scope entry by HoistFunctionDeclarations; the
+                // textual position only performs the Annex B var copy.
+                EmitAnnexBFunctionCopy(fd);
                 return;
             case ClassDeclaration cd:
                 EmitClassDeclaration(cd);
