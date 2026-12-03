@@ -134,6 +134,92 @@ public class CrossRealmExecutionTests
         threw.Should().BeTrue("a wrong-receiver private brand check must throw");
     }
 
+    /// <summary>When new.target's <c>prototype</c> is not an object, the
+    /// instance gets the intrinsic prototype of new.target's realm, not of the
+    /// constructor's realm.</summary>
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getprototypefromconstructor", "GetPrototypeFromConstructor")]
+    public void Constructors_take_the_fallback_prototype_from_the_new_target_realm()
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("other", JsValue.Object(foreign.Realm.GlobalObject));
+
+        RunIn(host, """
+            var C = new other.Function();
+            C.prototype = null;
+            [Object.getPrototypeOf(Reflect.construct(ArrayBuffer, [8], C)) === other.ArrayBuffer.prototype,
+             Object.getPrototypeOf(Reflect.construct(RegExp, ['a'], C)) === other.RegExp.prototype].join();
+            """).AsString.Should().Be("true,true");
+    }
+
+    /// <summary>A script in one realm can resume an async generator that
+    /// another realm created; the generator's own realm drives it.</summary>
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncgenerator-prototype-next", "AsyncGenerator.prototype.next")]
+    public void A_foreign_async_generator_runs_when_called_from_the_host()
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("other", JsValue.Object(foreign.Realm.GlobalObject));
+
+        RunIn(host, """
+            var gen = other.eval('var calls = 0; (async function* () { calls += 1; })')();
+            gen.next();
+            other.calls;
+            """).AsNumber.Should().Be(1);
+    }
+
+    /// <summary>The fallback prototype from a realm whose buffer globals were
+    /// never read, or were replaced, is still the complete intrinsic.</summary>
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getprototypefromconstructor", "GetPrototypeFromConstructor")]
+    public void A_fallback_buffer_prototype_is_complete_in_an_untouched_realm()
+    {
+        var host = new JsRuntime();
+        var untouched = new JsRuntime();
+        var replaced = new JsRuntime();
+        host.SetGlobal("untouched", JsValue.Object(untouched.Realm.GlobalObject));
+        host.SetGlobal("replaced", JsValue.Object(replaced.Realm.GlobalObject));
+
+        RunIn(host, """
+            function shape(realm) {
+              var C = new realm.Function();
+              C.prototype = null;
+              var proto = Object.getPrototypeOf(Reflect.construct(ArrayBuffer, [8], C));
+              return [typeof proto.slice, typeof Object.getOwnPropertyDescriptor(proto, 'resizable').get].join('/');
+            }
+            replaced.ArrayBuffer = 1;
+            [shape(untouched), shape(replaced), replaced.ArrayBuffer].join();
+            """).AsString.Should().Be("function/function,function/function,1");
+    }
+
+    /// <summary>Settling a foreign async generator's promise runs in the
+    /// generator's realm: an error thrown while resolving it is that realm's.</summary>
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncgeneratorcompletestep", "AsyncGeneratorCompleteStep")]
+    public void A_foreign_async_generator_settles_its_promise_in_its_own_realm()
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("other", JsValue.Object(foreign.Realm.GlobalObject));
+
+        var promise = RunIn(host, """
+            var gen = other.eval('(async function* () {})')();
+            gen.next();
+            var revocable = other.Proxy.revocable(function () {}, {});
+            revocable.revoke();
+            Object.defineProperty(other.Object.prototype, 'then', { get: revocable.proxy, configurable: true });
+            gen.next();
+            """).AsObject.Should().BeOfType<JsPromise>().Subject;
+
+        promise.State.Should().Be(PromiseState.Rejected);
+        promise.Result.AsObject.Prototype.Should().BeSameAs(foreign.Realm.TypeErrorPrototype);
+    }
+
+    private static JsValue RunIn(JsRuntime runtime, string source) =>
+        new JsVm(runtime).Run(Starling.Js.Bytecode.JsCompiler.CompileForEval(new Starling.Js.Parse.JsParser(source).ParseProgram()));
+
     /// <summary>A derived constructor's bad return value and its missing
     /// <c>super()</c> are checked after the callee context is popped, so the
     /// errors belong to the caller's realm, not the class's.</summary>

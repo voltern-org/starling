@@ -272,7 +272,7 @@ public static class RegExpCtor
 
         // §22.2.4.1 step 7 RegExpAlloc reads new.target.prototype before
         // RegExpInitialize coerces the pattern and flags.
-        var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, realm.RegExpPrototype);
+        var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, realm.RegExpPrototype, static r => r.RegExpPrototype);
 
         // RegExpInitialize: ToString(pattern) before ToString(flags); both
         // observable coercions run before any SyntaxError.
