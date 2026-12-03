@@ -152,12 +152,7 @@ public static class AbstractOperations
             return prim;
         }
 
-        if (prim.IsSymbol)
-        {
-            throw new JsThrow(realm.NewTypeError("Cannot convert a Symbol value to a number"));
-        }
-
-        return JsValue.Number(JsValue.ToNumber(prim));
+        return JsValue.Number(ToNumber(realm, prim));
     }
 
     /// <summary>§7.1.4 ToNumber with the realm's active VM, so an object runs
@@ -200,7 +195,8 @@ public static class AbstractOperations
             return 0;
         }
 
-        return double.IsInfinity(n) ? n : Math.Truncate(n);
+        // Adding +0 turns a -0 truncation into +0: the result is a mathematical integer.
+        return double.IsInfinity(n) ? n : Math.Truncate(n) + 0.0;
     }
 
     /// <summary>§7.1.22 ToIndex: undefined gives 0; otherwise
@@ -221,19 +217,6 @@ public static class AbstractOperations
         return (long)integer;
     }
 
-    /// <summary>§7.1.20 ToLength: ToIntegerOrInfinity clamped to 0 to
-    /// 2^53 − 1.</summary>
-    public static long ToLength(JsRealm realm, JsValue value)
-    {
-        var len = ToIntegerOrInfinity(realm, value);
-        if (len <= 0)
-        {
-            return 0;
-        }
-
-        return len >= MaxSafeInteger ? (long)MaxSafeInteger : (long)len;
-    }
-
     /// <summary>§7.1.6 ToInt32.</summary>
     public static int ToInt32(JsRealm realm, JsValue value) => unchecked((int)Uint32(ToNumber(realm, value)));
 
@@ -249,29 +232,6 @@ public static class AbstractOperations
 
         var i = Math.Truncate(n);
         return (uint)(i - (Math.Floor(i / 4294967296.0) * 4294967296.0));
-    }
-
-    /// <summary>§7.1.17 ToString with the realm's active VM and realm errors:
-    /// objects run ToPrimitive (hint string), Symbols throw a TypeError.</summary>
-    public static string ToStringJs(JsRealm realm, JsValue value)
-    {
-        ArgumentNullException.ThrowIfNull(realm);
-        if (value.IsString)
-        {
-            return value.AsString;
-        }
-
-        if (value.IsObject)
-        {
-            value = ToPrimitive(realm.ActiveVm, value, "string");
-        }
-
-        if (value.IsSymbol)
-        {
-            throw new JsThrow(realm.NewTypeError("Cannot convert a Symbol value to a string"));
-        }
-
-        return JsValue.ToStringValue(value);
     }
 
     private const double MaxSafeInteger = 9007199254740991d;
