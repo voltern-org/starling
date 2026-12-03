@@ -276,18 +276,68 @@ public class CrossRealmExecutionTests
         host.GetGlobal("result").AsString.Should().Be("TypeError");
     }
 
-    /// <summary>The host's abort token stops a loop inside a ShadowRealm.</summary>
+    /// <summary>A wrapped child function called after the host cancels its
+    /// abort token stops the child's code with the host's cancellation.</summary>
     [TestMethod]
-    public void Shadow_realm_uses_the_host_abort_token()
+    public void Shadow_realm_child_code_stops_on_the_host_abort_token()
     {
         var host = new JsRuntime();
         using var cts = new CancellationTokenSource();
         host.AbortToken = cts.Token;
-        var vm = new JsVm(host);
-        vm.Run(JsCompiler.Compile(new JsParser("var r = new ShadowRealm();").ParseProgram()));
-        var shadow = (JsShadowRealm)host.GetGlobal("r").AsObject;
+        new JsVm(host).Run(JsCompiler.Compile(new JsParser(
+            "var f = new ShadowRealm().evaluate('() => 1');").ParseProgram()));
+        var wrapped = host.GetGlobal("f");
+        cts.Cancel();
 
-        shadow.Runtime.AbortToken.Should().Be(cts.Token);
+        Action call = () => host.WithActiveVm(vm => AbstractOperations.Call(vm, wrapped, JsValue.Undefined, []));
+        call.Should().Throw<OperationCanceledException>();
+    }
+
+    /// <summary>The importValue fulfillment handler runs in the caller realm:
+    /// an error from resolving the caller's promise is a caller-realm error.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "3.1.2 ShadowRealmImportValue")]
+    [SpecFact]
+    public void Shadow_realm_import_value_resolution_error_is_a_caller_error()
+    {
+        var host = RunShadowRealmModule(@"
+            var r = new ShadowRealm();
+            var { proxy, revoke } = Proxy.revocable(function () {}, {});
+            revoke();
+            Object.defineProperty(Function.prototype, 'then', { get: proxy, configurable: true });
+            r.importValue('fn', 'f').then(
+                () => { globalThis.result = 'fulfilled'; },
+                e => { globalThis.result = (e.constructor === TypeError) + ',' + (e.constructor.constructor('return globalThis')() === globalThis); });
+        ");
+        JsValue.ToStringValue(host.GetGlobal("result")).Should().Be("true,true");
+    }
+
+    /// <summary>An existence probe that throws settles the importValue promise
+    /// with a caller-realm TypeError instead of leaving it pending.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "3.1.2 ShadowRealmImportValue")]
+    [SpecFact]
+    public void Shadow_realm_import_value_throwing_export_probe_rejects()
+    {
+        var host = RunShadowRealmModule(@"
+            var r = new ShadowRealm();
+            globalThis.result = 'pending';
+            r.importValue('thenable', 'x').then(
+                () => { globalThis.result = 'fulfilled'; },
+                e => { globalThis.result = e.constructor === TypeError; });
+        ");
+        JsValue.ToStringValue(host.GetGlobal("result")).Should().Be("true");
+    }
+
+    private static JsRuntime RunShadowRealmModule(string main)
+    {
+        var host = new JsRuntime();
+        var loader = new ModuleLoader(host, new MapHost(new Dictionary<string, string>
+        {
+            ["fn"] = "export function f() {}",
+            ["thenable"] = "export function then(resolve) { resolve(new Proxy({}, { has() { throw 0; } })); }",
+            ["main"] = main,
+        }));
+        host.WithActiveVm(() => loader.LoadAndEvaluate("main"));
+        return host;
     }
 
     private static JsRuntime RunShadowRealmScript(string source)

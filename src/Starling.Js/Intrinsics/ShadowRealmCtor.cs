@@ -139,27 +139,36 @@ public static class ShadowRealmCtor
             return result;
         }
 
-        var onFulfilled = new JsNativeFunction(callerRealm, "", 1, (_, args) =>
+        // The handler is a function of the caller realm, so it runs with the
+        // caller realm as the running execution context, and every abrupt
+        // completion, including the existence probe, rejects the result.
+        var onFulfilled = new JsNativeFunction(callerRealm, "", 1, (_, args) => InRealm(callerRealm, vm =>
         {
             var ns = args.Length > 0 && args[0].IsObject ? args[0].AsObject : null;
-            if (ns is null || !ns.Has(exportName))
-            {
-                PromiseCtor.Reject(callerRealm, result, callerRealm.NewTypeError($"ShadowRealm.prototype.importValue: module has no export '{exportName}'"));
-                return JsValue.Undefined;
-            }
-
+            JsValue? thrown = null;
             try
             {
-                var value = AbstractOperations.Get(evalRealm.ActiveVm, ns, exportName);
+                if (ns is null || !ns.Has(exportName))
+                {
+                    PromiseCtor.Reject(callerRealm, result, callerRealm.NewTypeError($"ShadowRealm.prototype.importValue: module has no export '{exportName}'"));
+                    return JsValue.Undefined;
+                }
+
+                var value = AbstractOperations.Get(vm, ns, exportName);
                 PromiseCtor.Resolve(callerRealm, result, GetWrappedValue(callerRealm, evalRealm, callerRealm, value));
             }
             catch (JsThrow ex)
             {
-                PromiseCtor.Reject(callerRealm, result, callerRealm.NewTypeError("ShadowRealm.prototype.importValue: cannot read the export: " + Describe(ex.Value)));
+                thrown = ex.Value;
+            }
+
+            if (thrown is { } reason)
+            {
+                PromiseCtor.Reject(callerRealm, result, callerRealm.NewTypeError("ShadowRealm.prototype.importValue: cannot read the export: " + Describe(reason)));
             }
 
             return JsValue.Undefined;
-        }, isConstructor: false);
+        }), isConstructor: false);
         var onRejected = new JsNativeFunction(callerRealm, "", 1, (_, args) =>
         {
             var reason = args.Length > 0 ? args[0] : JsValue.Undefined;
