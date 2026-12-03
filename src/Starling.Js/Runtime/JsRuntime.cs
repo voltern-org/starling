@@ -136,6 +136,7 @@ public sealed partial class JsRuntime
                 DataViewCtor.Install(Realm);
                 TypedArrayCtors.Install(Realm);
             };
+            Realm.EnsureBufferIntrinsics = () => g.EnsureInstalled(installBuffers);
             g.ReserveLazyGlobal("ArrayBuffer", installBuffers);
             g.ReserveLazyGlobal("DataView", installBuffers);
             g.ReserveLazyGlobal("Int8Array", installBuffers);

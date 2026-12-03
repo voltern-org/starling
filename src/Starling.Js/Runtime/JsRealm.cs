@@ -373,6 +373,12 @@ public sealed partial class JsRealm
     /// "active execution context" TypeError, matching prior behavior.</summary>
     public JsRuntime? OwnerRuntime { get; internal set; }
 
+    /// <summary>Installs the ArrayBuffer, DataView and typed array intrinsics
+    /// if they are still deferred, without reading or restoring their mutable
+    /// globals. Call it before using <see cref="ArrayBufferPrototype"/> of a
+    /// realm whose script may never have touched those globals.</summary>
+    internal Action EnsureBufferIntrinsics { get; set; } = static () => { };
+
     /// <summary>wp:M3-68 — §6.2.5.5: reading a bare free identifier that resolves
     /// to no binding throws a ReferenceError. Default <c>true</c> (spec-correct;
     /// what Test262 expects). An embedder can set this <c>false</c> so unresolved

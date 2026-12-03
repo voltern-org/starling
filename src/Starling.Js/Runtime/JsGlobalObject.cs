@@ -84,8 +84,54 @@ public sealed class JsGlobalObject : JsObject
         // Clear this name AND any cluster siblings sharing the same thunk before
         // running, so the shared installer runs once and re-entry is impossible.
         RemoveLazyAndSiblings(name, installer);
-        installer();
+        RunInstaller(installer);
     }
+
+    /// <summary>Runs <paramref name="installer"/> unless it already ran, even
+    /// when script replaced or deleted every global name reserved for it.
+    /// Engine code that needs an intrinsic, such as a prototype selected from
+    /// another realm, calls this instead of reading the mutable global.</summary>
+    internal void EnsureInstalled(Action installer)
+    {
+        if (_ranInstallers.Contains(installer))
+        {
+            return;
+        }
+
+        foreach (var pair in _lazy)
+        {
+            if (ReferenceEquals(pair.Value, installer))
+            {
+                RemoveLazyAndSiblings(pair.Key, installer);
+                break;
+            }
+        }
+
+        RunInstaller(installer);
+    }
+
+    private void RunInstaller(Action installer)
+    {
+        _ranInstallers.Add(installer);
+        var wasInstalling = _installing;
+        _installing = true;
+        try
+        {
+            installer();
+        }
+        finally
+        {
+            _installing = wasInstalling;
+        }
+    }
+
+    private readonly HashSet<Action> _ranInstallers = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Deferred names that script wrote, redefined or deleted first.
+    /// A later installer run leaves them as script set them.</summary>
+    private readonly HashSet<string> _scriptOwned = new(StringComparer.Ordinal);
+
+    private bool _installing;
 
     /// <summary>Drop <paramref name="name"/> and every other registry entry that
     /// points at the same <paramref name="installer"/> delegate (its cluster
@@ -114,7 +160,13 @@ public sealed class JsGlobalObject : JsObject
     /// <summary>Drop a single deferred name (no sibling sweep) — used when the
     /// user overwrites/redefines/deletes it before first access, which must
     /// suppress only that name's intrinsic, not its cluster.</summary>
-    private void DropLazy(string name) => _lazy.Remove(name);
+    private void DropLazy(string name)
+    {
+        if (_lazy.Remove(name))
+        {
+            _scriptOwned.Add(name);
+        }
+    }
 
     // ----- Read paths: materialize on demand -----
 
@@ -157,6 +209,11 @@ public sealed class JsGlobalObject : JsObject
         // point the name is not yet in _lazy, so removing is a no-op. A later
         // user redefinition removes the deferred entry and applies the new
         // descriptor over the placeholder.
+        if (_installing && _scriptOwned.Contains(name))
+        {
+            return true;
+        }
+
         DropLazy(name);
         return base.DefineOwnProperty(name, desc);
     }
