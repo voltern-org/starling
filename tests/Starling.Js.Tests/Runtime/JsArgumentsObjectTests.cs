@@ -201,6 +201,19 @@ public class JsArgumentsObjectTests
         => Eval("function f() { var arguments; return typeof arguments + ':' + arguments.length; } f(1, 2)")
             .AsString.Should().Be("object:2");
 
+    // The arguments binding exists for a function whose only use of it is
+    // inside a direct eval, in sloppy and strict code and through an arrow.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    [SpecFact]
+    public void Direct_eval_reads_the_arguments_object()
+        => Eval("""
+            function f() { return eval('arguments').length; }
+            function s(a) { 'use strict'; eval('a = 9'); return eval('arguments[0]'); }
+            function m(a) { eval('a = 9'); return eval('arguments[0]'); }
+            function g() { return (() => eval('arguments[1]'))(); }
+            [f(1, 2, 3), s(1), m(1), g('a', 'b')].join();
+            """).AsString.Should().Be("3,1,9,b");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

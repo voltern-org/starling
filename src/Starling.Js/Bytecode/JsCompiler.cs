@@ -6510,7 +6510,10 @@ public sealed partial class JsCompiler
             return;
         }
 
-        if (!CaptureAnalysis.ReferencesFreeName("arguments", parameters, body))
+        // §10.2.11 steps 15-18 — the binding exists whenever the code may name
+        // it: directly, or through a direct eval.
+        if (!CaptureAnalysis.ReferencesFreeName("arguments", parameters, body)
+            && !CaptureAnalysis.ReferencesFreeName("eval", parameters, body))
         {
             return;
         }
