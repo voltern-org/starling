@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>
@@ -195,6 +196,8 @@ public class BigIntTests
         ((Action)(() => Eval("BigInt.asIntN(-1, 0n)"))).Should().Throw<JsThrow>();
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-bigint.asintn", "21.2.2.1 BigInt.asIntN")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-bigint.asuintn", "21.2.2.2 BigInt.asUintN")]
     public void Fixed_width_helpers_accept_bit_counts_above_int_range()
     {
         Eval("[BigInt.asUintN(2 ** 53 - 1, 1n), BigInt.asIntN(2 ** 53 - 1, -1n), BigInt.asIntN(2147483648, 5n), BigInt.asUintN(2 ** 32, 0n)].join()")

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Intrinsics;
 
 /// <summary>
@@ -224,6 +225,7 @@ public class StringTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-string.prototype.localecompare", "String.prototype.localeCompare")]
     public void LocaleCompare_accepts_lone_surrogates()
     {
         Eval("['\\uD800'.localeCompare('a') > 0, 'a'.localeCompare('\\uDC00') < 0, '\\uD800'.localeCompare('\\uD800')].join()")
@@ -231,6 +233,7 @@ public class StringTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-string.prototype.normalize", "String.prototype.normalize")]
     public void Normalize_keeps_lone_surrogates()
     {
         Eval("var s = 'e\\u0301\\uD800x\\uDC00'; [s.normalize('NFC') === '\\u00E9\\uD800x\\uDC00', s.normalize('NFD') === s, '\\uDC00'.normalize('NFKC').length].join()")
@@ -238,6 +241,7 @@ public class StringTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-static-semantics-sv", "Static Semantics: SV")]
     public void Braced_escape_of_a_lone_surrogate_is_one_code_unit()
     {
         Eval("var s = '\\u{d83e}\\u{dd21}'; [s === '\\u{1f921}', '\\u{1f921}'.at(0) === '\\u{d83e}', '\\u{dc00}'.length].join()")

@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -133,6 +134,7 @@ public class CrossRealmExecutionTests
     /// <summary>Unrelated runtimes of one embedder must not share registered
     /// symbols; a runtime created in the same agent must.</summary>
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-symbol.for", "Symbol.for")]
     public void Symbol_for_registry_is_shared_only_within_an_agent()
     {
         var host = new JsRuntime();

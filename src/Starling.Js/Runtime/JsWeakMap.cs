@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Starling.Js.Runtime;
 
 /// <summary>
@@ -41,7 +43,7 @@ public sealed class JsWeakMap : JsObject
             case JsSymbol symbol:
                 return ref symbol.WeakMapEntries;
             default:
-                throw new System.Diagnostics.UnreachableException();
+                throw new UnreachableException();
         }
     }
 }
