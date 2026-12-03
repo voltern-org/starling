@@ -171,6 +171,9 @@ public enum Opcode : byte
     /// <summary>§7.1.3 ToNumeric — pop a value, push its Number or BigInt.
     /// Postfix update expressions use it for their result.</summary>
     ToNumeric,
+    /// <summary>§7.1.17 ToString — pop a value, push its String. An object
+    /// converts through ToPrimitive with the string hint.</summary>
+    ToStringValue,
     /// <summary>§13.4.4.1 / §13.4.5.1 — pop a value, apply ToNumeric, push
     /// Number::add(n, 1) or BigInt::add(n, 1n) (<c>Dec</c> subtracts).</summary>
     Inc, Dec,

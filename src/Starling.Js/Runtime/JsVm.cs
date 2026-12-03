@@ -1326,6 +1326,14 @@ public sealed partial class JsVm
 
                     case Opcode.Not: Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(!JsValue.ToBoolean(Pop(stack, ref sp)))); break;
 
+                    case Opcode.ToStringValue:
+                        {
+                            var v = Pop(stack, ref sp);
+                            Push(frame, ref stack, ref sp, ref maxSp,
+                                v.Kind == JsValueKind.String ? v : JsValue.String(AbstractOperations.ToStringJs(this, v)));
+                            break;
+                        }
+
                     // ----- Property access -----
                     case Opcode.LoadProperty:
                         {

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -35,6 +36,28 @@ public class JsModernSyntaxTests
     public void Template_with_arithmetic_substitution()
     {
         Eval("`sum: ${1 + 2 * 3}`;").AsString.Should().Be("sum: 7");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-template-literals-runtime-semantics-evaluation", "13.2.8.6 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Template_substitution_converts_objects_with_the_string_hint()
+    {
+        // `${o}` is ToString(o), so toString wins over valueOf, and each
+        // substitution converts before the next one is evaluated.
+        Eval("""
+            var log = [];
+            function mk(n) { return { toString() { log.push('s' + n); return 'S' + n; }, valueOf() { log.push('v' + n); return 'V'; } }; }
+            `${mk(1)}-${(log.push('e2'), mk(2))}` + '|' + log.join(',');
+            """).AsString.Should().Be("S1-S2|s1,e2,s2");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-template-literals-runtime-semantics-evaluation", "13.2.8.6 Runtime Semantics: Evaluation")]
+    [SpecFact]
+    public void Template_substitution_of_a_symbol_throws_type_error()
+    {
+        Eval("""
+            try { `${Symbol('s')}`; 'no throw'; } catch (e) { e.constructor.name; }
+            """).AsString.Should().Be("TypeError");
     }
 
     [TestMethod]

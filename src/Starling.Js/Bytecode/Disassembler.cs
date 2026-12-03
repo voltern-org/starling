@@ -274,6 +274,8 @@ public static class Disassembler
                         sb.Append(op).Append(' ').Append(isAsync);
                         break;
                     }
+                // No-operand opcodes
+                case Opcode.ToStringValue:
                 default:
                     sb.Append(op);
                     break;

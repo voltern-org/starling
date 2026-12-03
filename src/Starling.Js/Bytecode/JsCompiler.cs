@@ -3954,9 +3954,9 @@ public sealed partial class JsCompiler
 
     /// <summary>
     /// Desugar template literal to left-fold string concat:
-    /// `q0${e0}q1${e1}q2` → q0 + e0 + q1 + e1 + q2 (with explicit ToString
-    /// coercion of substitution values implicit in JS '+'). Empty quasi
-    /// segments are skipped.
+    /// `q0${e0}q1${e1}q2` → q0 + ToString(e0) + q1 + ToString(e1) + q2. Each
+    /// substitution is converted with ToString before the concatenation.
+    /// Empty quasi segments are skipped.
     /// </summary>
     private void EmitTemplateLiteral(TemplateLiteral tpl)
     {
@@ -3968,6 +3968,9 @@ public sealed partial class JsCompiler
         for (var i = 0; i < tpl.Expressions.Count; i++)
         {
             EmitExpression(tpl.Expressions[i]);
+            // §13.2.8.6 — ToString(value), not the default-hint conversion
+            // that `+` would apply to an object.
+            _b.Emit(Opcode.ToStringValue);
             _b.Emit(Opcode.Add);
             if ((tpl.Quasis[i + 1] ?? "").Length > 0)
             {
