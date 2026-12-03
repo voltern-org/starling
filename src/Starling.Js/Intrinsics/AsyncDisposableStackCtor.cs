@@ -87,7 +87,7 @@ internal static class AsyncDisposableStackCtor
         }
 
         stack.Disposed = true;
-        return stack.Capability.DisposeAsync(realm, error: null);
+        return stack.Capability.DisposeAsync(realm);
     }
 
     /// <summary>%AsyncIteratorPrototype%[@@asyncDispose]: awaits <c>this.return(undefined)</c>
@@ -97,7 +97,6 @@ internal static class AsyncDisposableStackCtor
         var fn = new JsNativeFunction(realm, "[Symbol.asyncDispose]", 0, (thisV, _) =>
         {
             var promise = new JsPromise(realm.PromisePrototype);
-            JsValue result;
             try
             {
                 var vm = realm.ActiveVm;
@@ -108,17 +107,16 @@ internal static class AsyncDisposableStackCtor
                     return JsValue.Object(promise);
                 }
 
-                result = AbstractOperations.Call(vm, DisposableStackCtor.RequireCallable(realm, ret), thisV, [JsValue.Undefined]);
+                var result = AbstractOperations.Call(vm, DisposableStackCtor.RequireCallable(realm, ret), thisV, [JsValue.Undefined]);
+                NativeAwait.Await(realm, result,
+                    _ => PromiseCtor.Resolve(realm, promise, JsValue.Undefined),
+                    e => PromiseCtor.Reject(realm, promise, e));
             }
             catch (JsThrow ex)
             {
                 PromiseCtor.Reject(realm, promise, ex.Value);
-                return JsValue.Object(promise);
             }
 
-            NativeAwait.Await(realm, result,
-                _ => PromiseCtor.Resolve(realm, promise, JsValue.Undefined),
-                e => PromiseCtor.Reject(realm, promise, e));
             return JsValue.Object(promise);
         }, isConstructor: false);
         realm.AsyncIteratorPrototype.DefineOwnProperty(SymbolCtor.AsyncDispose,

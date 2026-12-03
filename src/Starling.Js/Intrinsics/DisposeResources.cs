@@ -104,25 +104,35 @@ internal sealed class DisposeCapability
         return new AsyncDisposal(realm, stack, error);
     }
 
-    /// <summary>DisposeResources with Await, driven by <see cref="NativeAwait"/>.
-    /// The promise fulfils with undefined or rejects with the final error.</summary>
-    internal JsPromise DisposeAsync(JsRealm realm, JsValue? error)
+    /// <summary>DisposeResources with Await and a normal completion, driven by
+    /// <see cref="NativeAwait"/>. The promise fulfils with undefined or rejects
+    /// with the final error.</summary>
+    internal JsPromise DisposeAsync(JsRealm realm)
     {
         var promise = new JsPromise(realm.PromisePrototype);
-        Drive(realm, BeginAsync(realm, error), promise);
+        Drive(realm, BeginAsync(realm, error: null), promise);
         return promise;
     }
 
     private static void Drive(JsRealm realm, AsyncDisposal disposal, JsPromise promise)
     {
-        if (disposal.Next() is { } awaited)
+        // A loop, not recursion: an abrupt Await throws on this stack, and any
+        // number of resources may do so in a row.
+        while (disposal.Next() is { } awaited)
         {
-            NativeAwait.Await(realm, awaited, _ => Drive(realm, disposal, promise), reason =>
+            try
             {
-                disposal.Reject(reason);
-                Drive(realm, disposal, promise);
-            });
-            return;
+                NativeAwait.Await(realm, awaited, _ => Drive(realm, disposal, promise), reason =>
+                {
+                    disposal.Reject(reason);
+                    Drive(realm, disposal, promise);
+                });
+                return;
+            }
+            catch (JsThrow ex)
+            {
+                disposal.Reject(ex.Value);
+            }
         }
 
         if (disposal.Error is { } final)

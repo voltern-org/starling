@@ -12,22 +12,13 @@ namespace Starling.Js.Intrinsics;
 internal static class NativeAwait
 {
     /// <summary>Runs <paramref name="onFulfilled"/> or <paramref name="onRejected"/>
-    /// in a later job. An abrupt PromiseResolve (a throwing <c>constructor</c>
-    /// getter) calls <paramref name="onRejected"/> at once, as the spec's
-    /// <c>? Await</c> returns that throw completion synchronously. The
-    /// continuations must not throw.</summary>
+    /// in a later job. Throws <see cref="JsThrow"/> when PromiseResolve is
+    /// abrupt (a throwing <c>constructor</c> getter): that is the spec's
+    /// <c>? Await</c> throw completion, and the caller handles it on its own
+    /// stack. The continuations must not throw.</summary>
     internal static void Await(JsRealm realm, JsValue value, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
     {
-        JsPromise promise;
-        try
-        {
-            promise = (JsPromise)PromiseCtor.PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
-        }
-        catch (JsThrow ex)
-        {
-            onRejected(ex.Value);
-            return;
-        }
+        var promise = (JsPromise)PromiseCtor.PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
 
         var fulfilled = new JsNativeFunction(realm, "", 1, (_, args) =>
         {

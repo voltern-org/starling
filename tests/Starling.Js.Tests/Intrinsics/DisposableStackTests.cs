@@ -164,6 +164,18 @@ public class DisposableStackTests
         r.Should().Be("true,TypeError,TypeError,true,false,ReferenceError,TypeError,a,true");
     }
 
+    [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-disposeresources", "DisposeResources ( disposeCapability, completion )")]
+    [SpecFact]
+    public void DisposeAsync_suppresses_many_abrupt_awaits_without_overflowing_the_stack()
+    {
+        var r = EvalAsync(
+            "var p = Promise.resolve(); Object.defineProperty(p, 'constructor', { get() { throw 0; } });" +
+            "var s = new AsyncDisposableStack(); for (var i = 0; i < 1000; i++) { s.adopt(p, Object); }" +
+            "s.disposeAsync().then(() => { done = 'fulfilled'; }, e => {" +
+            "  var depth = 0; while (e instanceof SuppressedError) { depth++; e = e.suppressed; } done = depth + ',' + e; });");
+        r.Should().Be("999,0");
+    }
+
     /// <summary>Runs <paramref name="src"/>, drains the job queue and returns the global <c>done</c>.</summary>
     private static string EvalAsync(string src)
     {
