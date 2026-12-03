@@ -84,6 +84,7 @@ public static class IteratorIntrinsics
 
         IntrinsicHelpers.DefineMethod(realm, ctor, "from", 1,
             (thisV, args) => IteratorFrom(realm, args.Length > 0 ? args[0] : JsValue.Undefined));
+        IntrinsicHelpers.DefineMethod(realm, ctor, "concat", 0, (thisV, args) => IteratorConcat(realm, args));
         IntrinsicHelpers.DefineMethod(realm, ctor, "zip", 1, (thisV, args) =>
             IteratorZipStatic(realm,
                 args.Length > 0 ? args[0] : JsValue.Undefined,
@@ -833,6 +834,103 @@ public static class IteratorIntrinsics
                     return value;
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    //             Iterator.concat (iterator-sequencing)
+    // ------------------------------------------------------------------
+
+    /// <summary>Iterator.concat(...items): reads each item's @@iterator once,
+    /// up front, then opens the inner iterators lazily, one after another.
+    /// Each step yields a fresh result object, and return() forwards to the
+    /// inner iterator that is open.</summary>
+    private static JsValue IteratorConcat(JsRealm realm, JsValue[] args)
+    {
+        // The closure outlives this call; the VM may reuse the argument array.
+        var items = (JsValue[])args.Clone();
+        var vm = realm.ActiveVm;
+        var methods = new JsValue[items.Length];
+        for (var i = 0; i < items.Length; i++)
+        {
+            if (!items[i].IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("Iterator.concat: argument is not an object"));
+            }
+
+            var method = AbstractOperations.GetMethod(vm, items[i], SymbolCtor.Iterator);
+            if (method.IsUndefined)
+            {
+                throw new JsThrow(realm.NewTypeError("Iterator.concat: argument is not iterable"));
+            }
+
+            methods[i] = method;
+        }
+
+        var next = 0;
+        IteratorRecord? inner = null;
+        var helper = new JsIteratorHelper(realm, Array.Empty<IteratorRecord>());
+        helper.CloseFn = _ =>
+        {
+            if (inner is { } open)
+            {
+                inner = null;
+                AbstractOperations.IteratorClose(realm.ActiveVm, open);
+            }
+        };
+        helper.StepFn = _ =>
+        {
+            while (true)
+            {
+                if (inner is null)
+                {
+                    if (next >= methods.Length)
+                    {
+                        return (true, JsValue.Undefined);
+                    }
+
+                    var index = next++;
+                    var iter = AbstractOperations.Call(realm.ActiveVm, methods[index], items[index], Array.Empty<JsValue>());
+                    if (!iter.IsObject)
+                    {
+                        throw new JsThrow(realm.NewTypeError("Iterator.concat: iterator is not an object"));
+                    }
+
+                    inner = GetIteratorDirect(realm, iter.AsObject);
+                }
+
+                var record = inner.Value;
+                JsValue? result;
+                try
+                {
+                    result = AbstractOperations.IteratorStep(realm, realm.ActiveVm, ref record);
+                }
+                catch
+                {
+                    inner = null;
+                    throw;
+                }
+
+                if (result is null)
+                {
+                    inner = null;
+                    continue;
+                }
+
+                JsValue value;
+                try
+                {
+                    value = AbstractOperations.IteratorValue(realm.ActiveVm, result.Value);
+                }
+                catch
+                {
+                    inner = null;
+                    throw;
+                }
+
+                return (false, value);
+            }
+        };
+        return JsValue.Object(helper);
     }
 
     // ------------------------------------------------------------------
