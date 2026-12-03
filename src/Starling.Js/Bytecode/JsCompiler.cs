@@ -3589,8 +3589,8 @@ public sealed partial class JsCompiler
         _b.Emit(Opcode.EnumerateKeys);      // [ToObject(src), keys]
         var keysSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, keysSlot);
-        // The coerced source is still on the stack; stash it for the
-        // per-key existence check (ForInKeyExists).
+        // The object each key was found on is still on the stack; stash it
+        // for the per-key check (ForInKeyExists).
         var srcSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, srcSlot);
 

@@ -3167,22 +3167,27 @@ public sealed partial class JsVm
                 }
             case Opcode.ForInKeyExists:
                 {
-                    // §14.7.5.9 EnumerateObjectProperties — a key deleted before
-                    // it is visited is skipped. The lookup uses [[GetOwnProperty]]
-                    // along [[GetPrototypeOf]], so a Proxy's `has` trap never runs.
-                    var source = Pop(stack, ref sp).AsObject;
+                    // §14.7.5.9 EnumerateObjectProperties — a key is visited only while
+                    // the object it was found on still has it as an enumerable own
+                    // property. A property added nearer the source later does not hide it.
+                    // [[GetOwnProperty]] runs here, so a Proxy's `has` trap never does.
+                    var owners = (ForInOwners)Pop(stack, ref sp).AsObject;
                     var key = Pop(stack, ref sp).AsString;
-                    var exists = false;
-                    for (var o = source; o is not null; o = o.GetPrototypeOf())
+                    // A host object can list a key it has no descriptor for; then the
+                    // first descriptor above the owner decides.
+                    var visit = false;
+                    if (owners.Of.TryGetValue(key, out var owner))
                     {
-                        if (o.GetOwnPropertyDescriptor(key) is not null)
+                        for (var o = owner; o is not null; o = o.GetPrototypeOf())
                         {
-                            exists = true;
-                            break;
+                            if (o.GetOwnPropertyDescriptor(key) is { } found)
+                            {
+                                visit = found.Enumerable;
+                                break;
+                            }
                         }
                     }
-
-                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(exists));
+                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Boolean(visit));
                     break;
                 }
             case Opcode.ThrowReferenceError:
@@ -3465,13 +3470,11 @@ public sealed partial class JsVm
                     // (spec: return an empty iterator).
                     var src = Pop(stack, ref sp);
                     var snapshot = new JsArray(_runtime.Realm);
+                    var owners = new ForInOwners();
                     if (!src.IsNullish)
                     {
                         var obj = AbstractOperations.ToObject(_runtime.Realm, src);
-                        // The loop's per-key check runs against the coerced
-                        // object, so a primitive source has keys to look up.
-                        src = JsValue.Object(obj);
-                        var emitted = new HashSet<string>(StringComparer.Ordinal);
+                        var emitted = owners.Of;
                         var shadowed = new HashSet<string>(StringComparer.Ordinal);
                         // §10.1.11.1 OrdinaryOwnPropertyKeys ordering: integer
                         // ("array index") keys first, in ascending numeric order,
@@ -3485,6 +3488,39 @@ public sealed partial class JsVm
                         var current = obj;
                         while (current is not null)
                         {
+                            if (current is JsProxy proxy)
+                            {
+                                // A Proxy level reads [[OwnPropertyKeys]] once and each
+                                // key's [[GetOwnProperty]] once for the snapshot.
+                                foreach (var pk in proxy.OwnPropertyKeys.ToList())
+                                {
+                                    if (!pk.IsString || shadowed.Contains(pk.AsString)
+                                        || proxy.GetOwnPropertyDescriptor(pk.AsString) is not { } pd)
+                                    {
+                                        continue;
+                                    }
+
+                                    var k = pk.AsString;
+                                    shadowed.Add(k);
+                                    if (!pd.Enumerable || !emitted.TryAdd(k, proxy))
+                                    {
+                                        continue;
+                                    }
+
+                                    if (JsArray.IsArrayIndex(k, out var pidx))
+                                    {
+                                        intKeys[pidx] = k;
+                                    }
+                                    else
+                                    {
+                                        strKeys.Add(k);
+                                    }
+                                }
+
+                                current = current.GetPrototypeOf();
+                                continue;
+                            }
+
                             foreach (var k in current.EnumerableKeys())
                             {
                                 if (shadowed.Contains(k))
@@ -3492,7 +3528,7 @@ public sealed partial class JsVm
                                     continue;
                                 }
 
-                                if (!emitted.Add(k))
+                                if (!emitted.TryAdd(k, current))
                                 {
                                     continue;
                                 }
@@ -3515,7 +3551,7 @@ public sealed partial class JsVm
                                 shadowed.Add(k);
                             }
 
-                            current = current.Prototype;
+                            current = current.GetPrototypeOf();
                         }
                         foreach (var pair in intKeys)
                         {
@@ -3527,7 +3563,7 @@ public sealed partial class JsVm
                             snapshot.Push(JsValue.String(k));
                         }
                     }
-                    Push(frame, ref stack, ref sp, ref maxSp, src);
+                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(owners));
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(snapshot));
                     break;
                 }
@@ -6514,6 +6550,13 @@ public sealed partial class JsVm
 
     private static void InstallMethodOrAccessor(JsObject owner, string key, Starling.Js.Bytecode.ClassMethodKind kind, JsFunction fn)
         => InstallMethodOrAccessor(owner, JsPropertyKey.String(key), kind, fn);
+
+    /// <summary>The object each for-in snapshot key was found on. It sits in the
+    /// loop's hidden source slot and never reaches script.</summary>
+    private sealed class ForInOwners : JsObject
+    {
+        public Dictionary<string, JsObject> Of { get; } = new(StringComparer.Ordinal);
+    }
 
     /// <summary>Stores a private method or accessor in the holder's private
     /// elements; a getter and setter pair shares one element.</summary>

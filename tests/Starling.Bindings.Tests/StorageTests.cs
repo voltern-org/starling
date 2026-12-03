@@ -126,6 +126,21 @@ public sealed class StorageTests
         """).AsString.Should().Be("one,two");
     }
 
+    [TestMethod]
+    public void For_in_still_visits_an_interface_member_named_like_a_stored_key()
+    {
+        var runtime = BuildEnv("https://a.example.com/");
+        Eval(runtime, """
+            localStorage.setItem('length', 'x');
+            localStorage.setItem('k', 'v');
+            var seen = [];
+            for (var key in localStorage) {
+                if (key === 'length' || key === 'k') seen.push(key);
+            }
+            result = seen.join(',');
+        """).AsString.Should().Be("length,k");
+    }
+
     private JsRuntime BuildEnv(string url)
     {
         var doc = new Document();

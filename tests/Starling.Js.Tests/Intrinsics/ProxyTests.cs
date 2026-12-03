@@ -428,6 +428,66 @@ public class ProxyTests
         ").AsString.Should().Be("TypeError|isExtensible");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-enumerate-object-properties", "14.7.5.9 EnumerateObjectProperties")]
+    [SpecFact]
+    public void For_in_reaches_keys_inherited_through_a_get_prototype_of_trap()
+    {
+        Eval(@"
+            var p = new Proxy({ own: 1 }, { getPrototypeOf() { return { inherited: 1 }; } });
+            var r = [];
+            for (var k in p) r.push(k);
+            r.join();
+        ").AsString.Should().Be("own,inherited");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-enumerate-object-properties", "14.7.5.9 EnumerateObjectProperties")]
+    [SpecFact]
+    public void For_in_over_a_proxy_reads_own_keys_once_and_each_descriptor()
+    {
+        Eval(@"
+            var log = [];
+            var p = new Proxy({ a: 1, b: 2 }, {
+                ownKeys(t) { log.push('ownKeys'); return Reflect.ownKeys(t); },
+                getOwnPropertyDescriptor(t, k) { log.push('gopd:' + k); return Reflect.getOwnPropertyDescriptor(t, k); },
+                getPrototypeOf(t) { log.push('getPrototypeOf'); return null; }
+            });
+            var r = [];
+            for (var k in p) r.push(k);
+            r.join() + '|' + log.join();
+        ").AsString.Should().StartWith("a,b|ownKeys,gopd:a,gopd:b,getPrototypeOf");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-enumerate-object-properties", "14.7.5.9 EnumerateObjectProperties")]
+    [SpecFact]
+    public void For_in_skips_a_key_made_non_enumerable_before_its_visit()
+    {
+        Eval(@"
+            var o = { a: 1, b: 2, c: 3 };
+            var r = [];
+            for (var k in o) {
+                r.push(k);
+                if (k === 'a') Object.defineProperty(o, 'b', { enumerable: false });
+            }
+            r.join();
+        ").AsString.Should().Be("a,c");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-enumerate-object-properties", "14.7.5.9 EnumerateObjectProperties")]
+    [SpecFact]
+    public void For_in_visits_an_inherited_key_after_a_nearer_non_enumerable_one_is_added()
+    {
+        Eval(@"
+            var o = Object.create({ b: 1 });
+            o.a = 1;
+            var seen = [];
+            for (var k in o) {
+                seen.push(k);
+                if (k === 'a') Object.defineProperty(o, 'b', { enumerable: false });
+            }
+            seen.join();
+        ").AsString.Should().Be("a,b");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinaryget", "10.1.8.1 OrdinaryGet")]
     [SpecFact]
     public void Get_through_a_proxy_on_the_prototype_chain_calls_its_get_trap()
