@@ -103,6 +103,12 @@ public class Test262Tests
         var workers = WorkerCount();
         var requireZeroFailures = ParseBool(Environment.GetEnvironmentVariable("STARLING_TEST262_ZERO")) ?? requireZeroFailuresDefault;
 
+        var unknownUnskip = Test262Runner.UnskippedFeatures.Where(tag => !Test262Runner.OutOfScopeFeatures.Contains(tag)).Order(StringComparer.Ordinal).ToArray();
+        if (unknownUnskip.Length > 0)
+        {
+            Assert.Fail($"STARLING_TEST262_UNSKIP names tags that are not skipped: {string.Join(",", unknownUnskip)}");
+        }
+
         var files = Test262Corpus.EnumerateTests(Path.Combine(root, "test"), dirs, filter, max).ToArray();
 
         var resultsDir = Path.Combine(root, "results");
@@ -158,7 +164,7 @@ public class Test262Tests
 
         var report = new StringBuilder();
         report.AppendLine($"Test262 conformance [{label}] — {DateTime.UtcNow:u}");
-        report.AppendLine($"dirs=[{string.Join(",", dirs)}] filter={filter ?? "(none)"} max={(max == 0 ? "∞" : max.ToString())} workers={(workers == 0 ? "serial" : workers.ToString())}");
+        report.AppendLine($"dirs=[{string.Join(",", dirs)}] filter={filter ?? "(none)"} max={(max == 0 ? "∞" : max.ToString())} workers={(workers == 0 ? "serial" : workers.ToString())} unskip=[{string.Join(",", Test262Runner.UnskippedFeatures.Order(StringComparer.Ordinal))}]");
         report.AppendLine($"files={files.Length} scenarios_run={ran} pass={pass} fail={fail} timeout={timeoutN} skip={skip}");
         report.AppendLine($"PASS RATE: {rate:F2}%  ({pass}/{ran})  in {sw.Elapsed.TotalSeconds:F1}s");
         report.AppendLine($"ZERO FAILURES: {(fail == 0 && timeoutN == 0 ? "yes" : "no")}  fail={fail} timeout={timeoutN}");

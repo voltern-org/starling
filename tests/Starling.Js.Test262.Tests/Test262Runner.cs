@@ -61,9 +61,6 @@ public sealed class Test262Runner
     /// are unambiguously beyond ES2024.</summary>
     internal static readonly HashSet<string> OutOfScopeFeatures = new(StringComparer.Ordinal)
     {
-        // One tag per line, so a change to one tag does not conflict with
-        // a change to its neighbour.
-
         // Stage-3 proposals (not in any published edition):
         "decorators",
         "explicit-resource-management",
@@ -104,9 +101,7 @@ public sealed class Test262Runner
     };
 
     /// <summary>Tags from <see cref="OutOfScopeFeatures"/> to run anyway, read
-    /// from <c>STARLING_TEST262_UNSKIP</c> (comma-separated). Lets a lane measure
-    /// a skipped feature without editing the skip set; the skip set and the
-    /// floors change together in one change.</summary>
+    /// from <c>STARLING_TEST262_UNSKIP</c> (comma-separated).</summary>
     internal static readonly HashSet<string> UnskippedFeatures = new(
         (Environment.GetEnvironmentVariable("STARLING_TEST262_UNSKIP") ?? "")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),

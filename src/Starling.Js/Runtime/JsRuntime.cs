@@ -52,10 +52,9 @@ public sealed partial class JsRuntime
         }
     }
 
-    /// <summary>The shared lazy-install thunk of the ArrayBuffer, DataView and
-    /// typed array globals. A lane that adds a global to that cluster (for
-    /// example <c>Float16Array</c>) reserves it with this same delegate, so the
-    /// first touch of any name in the cluster installs all of them.</summary>
+    /// <summary>The lazy-install thunk shared by the ArrayBuffer, DataView and
+    /// typed array globals. Another global in that group must reserve with this
+    /// same delegate, so the first touch of any name installs all of them.</summary>
     private Action InstallBufferCluster { get; set; } = null!;
 
     partial void InstallLaneA1();
@@ -148,9 +147,8 @@ public sealed partial class JsRuntime
         BigIntCtor.Install(Realm);  // B4-3 — depends on Function.prototype only.
         ((JsGlobalObject)Realm.GlobalObject).ReserveLazyGlobal("Proxy", () => ProxyCtor.Install(Realm));   // B4-4 — depends on Function.prototype only (lazy).
         ((JsGlobalObject)Realm.GlobalObject).ReserveLazyGlobal("Reflect", () => ReflectObj.Install(Realm)); // B4-4 — depends on Symbol (for @@toStringTag) (lazy).
-        // One install hook per lane. A lane implements its own hook in
-        // JsRuntime.<Lane>.cs, so a new global needs no edit to this list.
-        // Hooks run after every built-in above is installed or reserved.
+        // Partial install hooks run after every built-in above is installed or
+        // reserved; an unimplemented hook compiles to nothing.
         InstallLaneA1();
         InstallLaneA2();
         InstallLaneB1();
