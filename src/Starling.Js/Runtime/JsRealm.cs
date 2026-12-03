@@ -332,11 +332,22 @@ public sealed partial class JsRealm
     /// <c>callee</c> getter/setter on a strict-mode <c>arguments</c> object.
     /// Created lazily once per realm.</summary>
     private JsNativeFunction? _throwTypeError;
-    public JsNativeFunction ThrowTypeErrorIntrinsic =>
-        _throwTypeError ??= new JsNativeFunction(this, "", length: 0,
+    public JsNativeFunction ThrowTypeErrorIntrinsic => _throwTypeError ??= CreateThrowTypeError();
+
+    private JsNativeFunction CreateThrowTypeError()
+    {
+        var fn = new JsNativeFunction(this, "", length: 0,
             (_, _) => throw new JsThrow(NewTypeError(
                 "'callee' may not be accessed on a strict mode arguments object")),
             isConstructor: false);
+
+        // §10.2.4.1: length and name are non-configurable and the function is
+        // not extensible.
+        fn.DefineOwnProperty("length", PropertyDescriptor.Data(JsValue.Number(0), writable: false, enumerable: false, configurable: false));
+        fn.DefineOwnProperty("name", PropertyDescriptor.Data(JsValue.String(""), writable: false, enumerable: false, configurable: false));
+        fn.PreventExtensions();
+        return fn;
+    }
 
     /// <summary>The VM currently executing against this realm, if any. Set
     /// by <see cref="JsVm"/> on entry to <c>Run</c>. Native intrinsics that

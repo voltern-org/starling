@@ -16,27 +16,24 @@ public static class BigIntCtor
         ArgumentNullException.ThrowIfNull(realm);
         var proto = realm.BigIntPrototype;
 
-        JsNativeFunction? ctor = null;
-        ctor = new JsNativeFunction(realm, "BigInt", length: 1, (thisV, args) =>
+        var ctor = new JsNativeFunction(realm, "BigInt", length: 1, (newTarget, args) =>
         {
-            // §21.2.1.1: NewTarget !== undefined → throw TypeError.
-            // We detect "called via new" by thisV being a plain object whose
-            // [[Prototype]] is BigInt.prototype OR by the `new` opcode path
-            // (which routes through native constructors with thisV = newTarget
-            // object). isConstructor=false would suppress this routing; we
-            // keep it false but still guard explicitly so the message is
-            // spec-accurate.
-            _ = ctor; // closure capture
-            // Without `new`, run §21.2.1.1.1 ThisBigIntValue / ToBigInt.
+            // §21.2.1.1: BigInt has [[Construct]] so that `class X extends
+            // BigInt` is valid, but step 1 throws when NewTarget is defined.
+            if (IntrinsicHelpers.IsConstructInvocation(newTarget))
+            {
+                throw new JsThrow(realm.NewTypeError("BigInt is not a constructor"));
+            }
+
             var input = args.Length == 0 ? JsValue.Undefined : args[0];
-            var prim = AbstractOperations.ToPrimitive(input, "number");
+            var prim = AbstractOperations.ToPrimitive(realm.ActiveVm, input, "number");
             if (prim.IsNumber)
             {
                 return JsValue.BigInt(BigIntOps.NumberToBigInt(realm, prim.AsNumber));
             }
 
             return JsValue.BigInt(BigIntOps.ToBigInt(realm, prim));
-        }, isConstructor: false);
+        }, isConstructor: true);
 
         // BigInt.prototype.constructor → BigInt.
         DefineData(ctor, "prototype", JsValue.Object(proto), writable: false, enumerable: false, configurable: false);
@@ -73,14 +70,14 @@ public static class BigIntCtor
             PropertyDescriptor.Data(JsValue.String("BigInt"), writable: false, enumerable: false, configurable: true));
 
         // Prototype methods — toString(radix), valueOf, toLocaleString.
-        IntrinsicHelpers.DefineMethod(realm, proto, "toString", 1, (thisV, args) =>
+        IntrinsicHelpers.DefineMethod(realm, proto, "toString", 0, (thisV, args) =>
         {
             var v = ThisBigIntValue(realm, thisV);
             var radix = 10;
             if (args.Length > 0 && !args[0].IsUndefined)
             {
-                var r = JsValue.ToNumber(args[0]);
-                if (double.IsNaN(r) || r < 2 || r > 36 || r != Math.Truncate(r))
+                var r = AbstractOperations.ToIntegerOrInfinity(realm, args[0]);
+                if (r < 2 || r > 36)
                 {
                     throw new JsThrow(realm.NewRangeError("toString() radix must be an integer between 2 and 36"));
                 }

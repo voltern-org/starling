@@ -77,13 +77,13 @@ internal static class BigIntOps
     public static BigInteger ToBigInt(JsRealm realm, JsValue value)
     {
         ArgumentNullException.ThrowIfNull(realm);
-        value = AbstractOperations.ToPrimitive(value, "number");
+        value = AbstractOperations.ToPrimitive(realm.ActiveVm, value, "number");
         return value.Kind switch
         {
             JsValueKind.BigInt => value.AsBigInt,
             JsValueKind.Boolean => value.AsBool ? BigInteger.One : BigInteger.Zero,
             JsValueKind.String => ParseStringToBigInt(realm, value.AsString),
-            JsValueKind.Number => NumberToBigInt(realm, value.AsNumber),
+            JsValueKind.Number => throw new JsThrow(realm.NewTypeError("Cannot convert a Number value to a BigInt")),
             JsValueKind.Undefined => throw new JsThrow(realm.NewTypeError("Cannot convert undefined to a BigInt")),
             JsValueKind.Null => throw new JsThrow(realm.NewTypeError("Cannot convert null to a BigInt")),
             JsValueKind.Symbol => throw new JsThrow(realm.NewTypeError("Cannot convert a Symbol value to a BigInt")),

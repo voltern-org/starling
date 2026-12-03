@@ -54,7 +54,7 @@ public static class SymbolCtor
                 throw new JsThrow(realm.NewTypeError("Symbol is not a constructor"));
             }
 
-            var desc = args.Length == 0 || args[0].IsUndefined ? null : JsValue.ToStringValue(args[0]);
+            var desc = args.Length == 0 || args[0].IsUndefined ? null : AbstractOperations.ToStringJs(realm.ActiveVm, args[0]);
             return JsValue.Symbol(new JsSymbol(desc));
         }, isConstructor: true);
         ctor.SetPrototypeOf(realm.FunctionPrototype);
@@ -79,7 +79,11 @@ public static class SymbolCtor
         DefineData(descriptionGetter, "name", JsValue.String("get description"), false, false, true);
         DefineData(descriptionGetter, "length", JsValue.Number(0), false, false, true);
         proto.DefineOwnProperty("description", PropertyDescriptor.Accessor(descriptionGetter, null, enumerable: false, configurable: true));
-        DefineSymbolMethod(realm, proto, ToPrimitive, "[Symbol.toPrimitive]", (thisV, _) => JsValue.Symbol(ThisSymbol(realm, thisV)), 1);
+        // §20.4.3.5: unlike other built-in methods, this one is not writable.
+        var toPrimitiveFn = new JsNativeFunction(realm, "[Symbol.toPrimitive]", 1,
+            (thisV, _) => JsValue.Symbol(ThisSymbol(realm, thisV)), isConstructor: false);
+        proto.DefineOwnProperty(ToPrimitive,
+            PropertyDescriptor.Data(JsValue.Object(toPrimitiveFn), writable: false, enumerable: false, configurable: true));
         // §20.4.3.6 Symbol.prototype[@@toStringTag] = "Symbol" (non-writable, non-enumerable, configurable).
         proto.DefineOwnProperty(ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Symbol"), writable: false, enumerable: false, configurable: true));
@@ -90,7 +94,7 @@ public static class SymbolCtor
 
     private static JsValue SymbolFor(JsRealm realm, JsValue[] args)
     {
-        var key = JsValue.ToStringValue(args.Length > 0 ? args[0] : JsValue.Undefined);
+        var key = AbstractOperations.ToStringJs(realm.ActiveVm, args.Length > 0 ? args[0] : JsValue.Undefined);
         if (!realm.SymbolRegistry.TryGetValue(key, out var symbol))
         {
             symbol = new JsSymbol(key);
@@ -139,12 +143,6 @@ public static class SymbolCtor
     {
         var fn = new JsNativeFunction(realm, name, length, body, isConstructor: false);
         target.DefineOwnProperty(name, PropertyDescriptor.BuiltinMethod(JsValue.Object(fn)));
-    }
-
-    private static void DefineSymbolMethod(JsRealm realm, JsObject target, JsSymbol key, string name, Func<JsValue, JsValue[], JsValue> body, int length)
-    {
-        var fn = new JsNativeFunction(realm, name, length, body, isConstructor: false);
-        target.DefineOwnProperty(key, PropertyDescriptor.BuiltinMethod(JsValue.Object(fn)));
     }
 
     private static void DefineData(JsObject target, string name, JsValue value, bool writable, bool enumerable, bool configurable)
