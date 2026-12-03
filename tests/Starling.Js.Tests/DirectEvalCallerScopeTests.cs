@@ -424,4 +424,30 @@ public class DirectEvalCallerScopeTests
             try { eval("eval('new.target')"); r.push('no error'); } catch (e) { r.push(e.name); }
             r.join();
             """).AsString.Should().Be("SyntaxError,SyntaxError");
+
+    // §19.2.1.4 — an eval var injected into the caller does not change how a
+    // same-named block lexical inside the eval code is captured.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Block_let_in_eval_code_keeps_its_cell_beside_an_injected_var()
+        => Eval("""
+            [
+              (function(){ return eval("var x; { let x = 1; let get = () => x; x = 2; get(); }"); })(),
+              (function(){ return eval("var x; { let x = 1; let get = () => ++x; get(); get(); }"); })(),
+            ].join();
+            """).AsString.Should().Be("2,3");
+
+    // §9.1.1.1.5 step 1 — a sloppy write through a Reference whose eval var
+    // was deleted after it resolved recreates the binding in the same
+    // environment; the outer binding is not written.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s", "9.1.1.1.5")]
+    [SpecFact]
+    public void Write_after_deleting_the_resolved_eval_var_recreates_it()
+        => Eval("""
+            [
+              (function(){ var x = 1; return (function(){ eval('var x = 2'); x = (delete x, 3); return x; })() + ':' + x; })(),
+              (function(){ var x = 1; return (function(){ eval('var x = 0'); x ||= (delete x, 3); return x; })() + ':' + x; })(),
+              (function(){ var x = 1; return (function(){ eval('var x = 2'); x += (delete x, 3); return x; })() + ':' + x; })(),
+            ].join();
+            """).AsString.Should().Be("3:1,3:1,5:1");
 }

@@ -3979,6 +3979,26 @@ public sealed partial class JsVm
                         : frame.Upvalues[upIdx];
                     break;
                 }
+            case Opcode.StoreEvalVarOrCell:
+                {
+                    var cell = (Cell)locals[ReadU16(code, ref ip)].AsObject;
+                    var isChecked = ReadU16(code, ref ip) != 0;
+                    var value = Pop(stack, ref sp);
+                    if (frame.FrameVarStore is { } vars && vars.TryRestoreDeleted(cell, value))
+                    {
+                        break;
+                    }
+
+                    if (isChecked && cell.Value.IsObject
+                        && ReferenceEquals(cell.Value.AsObject, _runtime.Realm.TdzSentinel))
+                    {
+                        throw new JsThrow(_runtime.Realm.NewReferenceError(
+                            "Cannot access a lexical binding before initialization"));
+                    }
+
+                    cell.Value = value;
+                    break;
+                }
             case Opcode.DeleteEvalVarAbove:
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;

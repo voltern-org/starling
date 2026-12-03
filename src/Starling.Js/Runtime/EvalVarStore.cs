@@ -69,8 +69,37 @@ internal sealed class EvalVarStore
     {
         for (var s = this; s is not null && s.FunctionDepth > functionDepth; s = s.Parent)
         {
-            if (s._byName.Remove(name))
+            if (s.Delete(name))
             {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private Dictionary<Cell, string>? _deleted;
+
+    /// <summary>§9.1.1.1.5 step 1 — a sloppy write through a Reference resolved
+    /// before <paramref name="cell"/>'s binding was deleted recreates the
+    /// binding in the store that held it. Returns false when no store in the
+    /// chain deleted <paramref name="cell"/>.</summary>
+    public bool TryRestoreDeleted(Cell cell, JsValue value)
+    {
+        for (var s = this; s is not null; s = s.Parent)
+        {
+            if (s._deleted is { } deleted && deleted.Remove(cell, out var name))
+            {
+                if (s._byName.TryGetValue(name, out var current))
+                {
+                    current.Value = value;
+                }
+                else
+                {
+                    cell.Value = value;
+                    s._byName[name] = cell;
+                }
+
                 return true;
             }
         }
@@ -129,7 +158,16 @@ internal sealed class EvalVarStore
 
     /// <summary>Remove the binding (eval-introduced bindings are
     /// configurable). Returns true if one was present.</summary>
-    public bool Delete(string name) => _byName.Remove(name);
+    public bool Delete(string name)
+    {
+        if (!_byName.Remove(name, out var cell))
+        {
+            return false;
+        }
+
+        (_deleted ??= new Dictionary<Cell, string>(ReferenceEqualityComparer.Instance))[cell] = name;
+        return true;
+    }
 
     private Dictionary<Cell, JsValue>? _varsOverSelfName;
 

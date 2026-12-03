@@ -276,6 +276,14 @@ public static class Disassembler
                         sb.Append("  ; ").Append(FormatConstant(chunk.Constants[nameIdx]));
                         break;
                     }
+                case Opcode.StoreEvalVarOrCell:
+                    {
+                        var slot = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
+                        var isChecked = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 2, 2));
+                        i += 4;
+                        sb.Append(op).Append(' ').Append(slot).Append(" checked=").Append(isChecked);
+                        break;
+                    }
                 case Opcode.DeleteEvalVarAbove:
                     {
                         var nameIdx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));

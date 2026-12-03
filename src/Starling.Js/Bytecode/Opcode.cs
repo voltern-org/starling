@@ -280,6 +280,12 @@ public enum Opcode : byte
     /// upvalue declared at <c>depth</c> and push true, or push false when no
     /// eval var shadows it (§13.5.1.2).</summary>
     DeleteEvalVarAbove, // [u16 nameIdx][u16 depth]
+    /// <summary>[u16 slot][u16 checked] — pop a value and write it through the
+    /// cell that <see cref="ResolveEvalVarOrUpvalue"/> stored in the slot. When
+    /// the cell's eval var was deleted after the Reference resolved, recreate
+    /// the binding with the value (§9.1.1.1.5 step 1). With <c>checked</c>, a
+    /// cell in its TDZ throws ReferenceError.</summary>
+    StoreEvalVarOrCell, // [u16 slot][u16 checked]
     /// <summary>wp:M3-73 — [u16 nameIdx] — §19.2.1.3 EvalDeclarationInstantiation
     /// (non-global branch). Idempotent var/function pre-declaration into the
     /// caller frame's eval-introduced var store: create a binding (value

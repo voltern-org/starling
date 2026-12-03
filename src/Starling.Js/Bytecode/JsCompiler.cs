@@ -706,16 +706,6 @@ public sealed partial class JsCompiler
         }
 
         c._capturedNames = CaptureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
-        // Injected vars live in the caller's var store, which closures created
-        // here reach by name; a cell would hide the store binding from them.
-        if (injectVars)
-        {
-            foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(program))
-            {
-                c._capturedNames.Remove(vn);
-            }
-        }
-
         c.EmitProgram(program, keepLastExpression: true);
         return c._b.Build(name);
     }
@@ -2018,6 +2008,13 @@ public sealed partial class JsCompiler
         switch (pattern)
         {
             case Identifier id:
+                // An injected eval var lives in the caller's var store, which
+                // closures created here reach by name; a cell would hide it.
+                if (!lexical && _evalInjectVars && _scopes.Count == 1)
+                {
+                    return;
+                }
+
                 if (IsNameCaptured(id.Name) && !_scopes[^1].ContainsKey(id.Name))
                 {
                     var slot = _b.ReserveLocal();
@@ -4384,6 +4381,12 @@ public sealed partial class JsCompiler
         return c?._b.FunctionDepth ?? _b.FunctionDepth;
     }
 
+    private void EmitEvalVarOrCellStore(int cellSlot, bool isChecked)
+    {
+        _b.EmitSlot(Opcode.StoreEvalVarOrCell, cellSlot);
+        _b.EmitU16Raw(isChecked ? 1 : 0);
+    }
+
     private void EmitEvalVarOrUpvalueAssignment(string name, int upIdx, AssignmentExpression a)
     {
         var cellSlot = EmitResolveEvalVarOrUpvalue(name, upIdx, _b.ReserveLocal());
@@ -4400,7 +4403,7 @@ public sealed partial class JsCompiler
         }
 
         _b.Emit(Opcode.Dup);
-        _b.EmitSlot(lexical && a.Op == JsTokenKind.Eq ? Opcode.StoreCellLocalChecked : Opcode.StoreCellLocal, cellSlot);
+        EmitEvalVarOrCellStore(cellSlot, lexical && a.Op == JsTokenKind.Eq);
     }
 
     private void EmitIdLoad(Identifier id, bool checkedGlobal = true)
@@ -4517,8 +4520,7 @@ public sealed partial class JsCompiler
             if (_evalVarsMayShadow)
             {
                 var cellSlot = EmitResolveEvalVarOrUpvalue(name, upIdx, ScratchEvalVarSlot());
-                _b.EmitSlot(needsTdzCheck && IsLexicalUpvalue(upIdx)
-                    ? Opcode.StoreCellLocalChecked : Opcode.StoreCellLocal, cellSlot);
+                EmitEvalVarOrCellStore(cellSlot, needsTdzCheck && IsLexicalUpvalue(upIdx));
                 return;
             }
             _b.EmitUpvalue(needsTdzCheck && IsLexicalUpvalue(upIdx)
@@ -5382,7 +5384,7 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.Pop);
                 EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
                 _b.Emit(Opcode.Dup);
-                _b.EmitSlot(Opcode.StoreCellLocal, cellSlot);  // [rhs]
+                EmitEvalVarOrCellStore(cellSlot, isChecked: false);  // [rhs]
                 _b.PatchJump(je);
                 return;
             }
@@ -7282,8 +7284,7 @@ public sealed partial class JsCompiler
             if (_evalVarsMayShadow)
             {
                 var cellSlot = EmitResolveEvalVarOrUpvalue(name, upIdx, ScratchEvalVarSlot());
-                _b.EmitSlot(IsLexicalUpvalue(upIdx) && !_inLexicalDeclInit
-                    ? Opcode.StoreCellLocalChecked : Opcode.StoreCellLocal, cellSlot);
+                EmitEvalVarOrCellStore(cellSlot, IsLexicalUpvalue(upIdx) && !_inLexicalDeclInit);
                 return;
             }
             _b.EmitUpvalue(
