@@ -313,14 +313,11 @@ internal static class TemporalTimeZone
             return null;
         }
 
-        var dayBefore = localNs - BigNsPerDay;
-        var dayAfter = localNs + BigNsPerDay;
-        if (!TemporalMath.IsValidEpochNanoseconds(dayBefore) || !TemporalMath.IsValidEpochNanoseconds(dayAfter))
+        if (GapOffsetChange(timeZone, localNs) is not long gap)
         {
             return null;
         }
 
-        var gap = GetOffsetNanosecondsFor(timeZone, dayAfter) - GetOffsetNanosecondsFor(timeZone, dayBefore);
         if (disambiguation == Disambiguation.Earlier)
         {
             var earlier = PossibleEpochNanoseconds(timeZone, localNs - gap);
@@ -329,6 +326,28 @@ internal static class TemporalTimeZone
 
         var later = PossibleEpochNanoseconds(timeZone, localNs + gap);
         return later is null || later.Count == 0 ? null : later[^1];
+    }
+
+    // The offset change of the transition that skips the wall-clock time
+    // localNs: the offsets of the nearest valid wall-clock times before and
+    // after it. An offset is less than a day, so that transition is within a
+    // day of localNs. Null when it is beyond the instant limits.
+    private static long? GapOffsetChange(TimeZoneId timeZone, BigInteger localNs)
+    {
+        var from = localNs - BigNsPerDay - BigInteger.One;
+        while (GetNextTransition(timeZone, from) is { } transition && transition <= localNs + BigNsPerDay)
+        {
+            var offsetBefore = GetOffsetNanosecondsFor(timeZone, transition - BigInteger.One);
+            var offsetAfter = GetOffsetNanosecondsFor(timeZone, transition);
+            if (transition - BigInteger.One + offsetBefore < localNs && transition + offsetAfter > localNs)
+            {
+                return offsetAfter - offsetBefore;
+            }
+
+            from = transition;
+        }
+
+        return null;
     }
 
     // ===================================================================

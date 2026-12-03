@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
 using AwesomeAssertions;
+using Starling.Js.Intrinsics;
 using Starling.Js.Intrinsics.Temporal;
 using Starling.Js.Runtime;
 using Starling.Spec;
@@ -277,5 +278,22 @@ public class TemporalTimeZoneTests
         // 275760-03-09T07:00Z, the last change before the limit 275760-09-13.
         TemporalTimeZone.GetPreviousTransition(Zone("America/New_York"), TemporalMath.MaxEpochNs).Should().Be(Seconds(8_639_983_782_000));
         TemporalTimeZone.GetNextTransition(Zone("America/New_York"), TemporalMath.MinEpochNs).Should().Be(Seconds(-2_717_650_800));
+    }
+
+    [TestMethod]
+    [Spec("temporal", "https://tc39.es/proposal-temporal/#sec-getavailablenamedtimezoneidentifier", "11.1.1 GetAvailableNamedTimeZoneIdentifier")]
+    public void Every_primary_identifier_has_rules_and_a_consistent_first_transition()
+    {
+        foreach (var identifier in IntlTimeZoneData.PrimaryIdentifiers)
+        {
+            var zone = Zone(identifier);
+            zone.Identifier.Should().Be(identifier);
+            TemporalTimeZone.GetPreviousTransition(zone, TemporalMath.MaxEpochNs);
+            if (TemporalTimeZone.GetNextTransition(zone, TemporalMath.MinEpochNs) is { } first)
+            {
+                TemporalTimeZone.GetOffsetNanosecondsFor(zone, first - 1).Should()
+                    .NotBe(TemporalTimeZone.GetOffsetNanosecondsFor(zone, first), identifier);
+            }
+        }
     }
 }
