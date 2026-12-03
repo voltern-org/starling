@@ -250,6 +250,12 @@ public static class WindowBinding
 
         // 15) Small WebAssembly JS API spike backed by Wasmtime.NET.
         WebAssemblyBinding.Install(runtime);
+
+        // 16) Members that Web IDL describes in full: constants, event handler
+        //     attributes and reflected attributes. This runs last, because it
+        //     adds members only to the interfaces that exist and never replaces
+        //     a member that an installer above defined.
+        Generated.DeclarativeMembersGenerated.Install(realm);
     }
 
     /// <summary>Resolve the runtime that backs the given realm. Returns null

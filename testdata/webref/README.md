@@ -18,7 +18,8 @@ Conformance tests record coverage through Spec attributes and assertions.
 | Path | Source path in webref | Contents |
 |---|---|---|
 | `css/*.json` | `ed/css/*.json` | One file per CSSWG spec — properties, at-rules, value types, selectors, prose, anchor URLs. **123 files**. |
-| `idl/*.idl`  | `ed/idl/*.idl`, the files in the list under "Refreshing" | Web IDL for the CSS specs and the core web platform specs, unmodified. `dom.idl` and `html.idl` hold the interfaces that the bindings generator targets. **73 files**. |
+| `idl/*.idl`  | `ed/idl/*.idl`, the files in the list under "Refreshing" | Web IDL for the CSS specs and the core web platform specs, unmodified. `dom.idl` and `html.idl` hold the interfaces that the bindings generator targets. **75 files**. |
+| `elements/html.json` | `ed/elements/html.json` | The HTML elements with the interface of each, unmodified. The bindings generator reads it for the tag-to-interface table. |
 | `core-dom-surface.json` | Written by `tools/Starling.IdlGen` | The members of the 11 core DOM interfaces, with their descriptors. |
 | `window-surface-baseline.txt` | Written by `tests/Starling.BindingSurface.Tests` | The interfaces, namespaces and members in `idl/` that Starling exposes on `Window`. The test fails when the list changes. |
 
@@ -28,7 +29,7 @@ Conformance tests record coverage through Spec attributes and assertions.
 # from a temp dir
 git clone --depth 1 --filter=blob:none --sparse https://github.com/w3c/webref.git
 cd webref
-git sparse-checkout set ed/css ed/idl
+git sparse-checkout set ed/css ed/idl ed/elements
 git rev-parse HEAD              # pin this commit in the README below
 
 # copy into the repo
@@ -38,9 +39,10 @@ for spec in html fetch xhr url uievents encoding FileAPI hr-time selection-api \
     resize-observer intersection-observer performance-timeline pointerevents webidl \
     streams storage console requestidlecallback touch-events clipboard-apis fullscreen \
     navigation-timing user-timing webcrypto SVG trusted-types web-locks notifications \
-    IndexedDB websockets mediaqueries-5 wai-aria; do
+    IndexedDB websockets mediaqueries-5 wai-aria mathml-core; do
   cp ed/idl/$spec.idl $REPO/testdata/webref/idl/
 done
+cp ed/elements/html.json $REPO/testdata/webref/elements/
 ```
 
 Check a webref checkout with the parser before you copy from it:

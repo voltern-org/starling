@@ -145,6 +145,17 @@ public static class Program
 
         string manifestPath = WriteSurfaceManifest(model, repoRoot, overridesPath);
 
+        string declarative = EmitDeclarativeMembers(idlDir, repoRoot, out var members);
+        string declarativePath = Path.Combine(genDir, "DeclarativeMembers.g.cs");
+        File.WriteAllText(declarativePath, declarative);
+        Console.WriteLine($"Wrote {declarativePath}");
+        foreach (var group in members.GroupBy(m => m.Kind).OrderBy(g => g.Key))
+        {
+            Console.WriteLine($"  {group.Key,-13} {group.Count(),5}");
+        }
+
+        Console.WriteLine($"  {"all members",-13} {members.Count,5}");
+
         Console.WriteLine($"Wrote {outPath}");
         Console.WriteLine($"  accessors={stats.Accessors} setters={stats.Setters} methods={stats.Methods} constants={stats.Constants} skipped={stats.SkippedMembers}");
         Console.WriteLine($"Wrote {manifestPath}");
@@ -167,6 +178,19 @@ public static class Program
         string manifestPath = Path.Combine(repoRoot, "testdata", "webref", "core-dom-surface.json");
         File.WriteAllText(manifestPath, manifest);
         return manifestPath;
+    }
+
+    // The declarative members of the Window surface: see DeclarativeMembersEmitter.
+    public static string EmitDeclarativeMembers(string idlDir, string repoRoot, out List<DeclarativeMember> members)
+    {
+        var docs = Directory.EnumerateFiles(idlDir, "*.idl")
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .Select(p => IdlParser.Parse(File.ReadAllText(p)))
+            .ToList();
+        var tags = DeclarativeMembersEmitter.LoadTags(
+            Path.Combine(repoRoot, "testdata", "webref", "elements", "html.json"),
+            Path.Combine(repoRoot, "tools", "Starling.IdlGen", "Data", "html-obsolete-elements.json"));
+        return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), Surface.WindowSurface.Build(docs)).Emit(tags, out members);
     }
 
     private static WebIdlModel LoadModel(string idlDir) =>

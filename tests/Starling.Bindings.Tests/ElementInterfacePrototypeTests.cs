@@ -107,6 +107,57 @@ public sealed class ElementInterfacePrototypeTests
     }
 
     [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#elements-in-the-dom", "3.2.2")]
+    public void Obsolete_tags_use_the_interfaces_the_HTML_Standard_names()
+    {
+        Eval("""
+            function proto(tag) { return Object.getPrototypeOf(document.createElement(tag)); }
+            result = [
+                proto('marquee') === HTMLMarqueeElement.prototype,
+                proto('font') === HTMLFontElement.prototype,
+                proto('frameset') === HTMLFrameSetElement.prototype,
+                proto('frame') === HTMLFrameElement.prototype,
+                proto('dir') === HTMLDirectoryElement.prototype,
+                proto('listing') === HTMLPreElement.prototype,
+                proto('xmp') === HTMLPreElement.prototype,
+                proto('acronym') === HTMLElement.prototype,
+                proto('center') === HTMLElement.prototype,
+                proto('tt') === HTMLElement.prototype,
+                proto('applet') === HTMLUnknownElement.prototype,
+                proto('blink') === HTMLUnknownElement.prototype,
+                proto('keygen') === HTMLUnknownElement.prototype
+            ].join();
+        """).AsString.Should().Be(string.Join(",", Enumerable.Repeat("true", 13)));
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/grouping-content.html#the-search-element", "4.4.15")]
+    public void Search_and_selectedcontent_have_their_interfaces()
+    {
+        Eval("""
+            result =
+                Object.getPrototypeOf(document.createElement('search')) === HTMLElement.prototype &&
+                Object.getPrototypeOf(document.createElement('selectedcontent')) === HTMLSelectedContentElement.prototype;
+        """).AsBool.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public void Every_HTML_element_interface_inherits_from_HTMLElement()
+    {
+        Eval("""
+            var names = Object.getOwnPropertyNames(globalThis).filter(function (n) {
+                return /^HTML.*Element$/.test(n) && n !== 'HTMLElement';
+            });
+            var bad = names.filter(function (n) {
+                var parent = Object.getPrototypeOf(globalThis[n]);
+                return !(globalThis[n].prototype instanceof HTMLElement)
+                    || Object.getPrototypeOf(globalThis[n].prototype) !== parent.prototype;
+            });
+            result = (names.length >= 71) + ":" + bad.join();
+        """).AsString.Should().Be("true:");
+    }
+
+    [TestMethod]
     public void Element_prototype_member_reachable_from_div()
     {
         Eval("""

@@ -90,6 +90,11 @@ public static class NodeBindings
         ReapplyScriptSrcAwareSetAttribute(realm);
     }
 
+    /// <summary>The effects of a write to a reflected attribute other than the
+    /// attribute change, such as "prepare a script" for <c>script.src</c>.</summary>
+    internal static void AfterReflectedAttributeSet(JsRealm realm, Element e, string attr) =>
+        MaybeTriggerScriptSrc(realm, e, attr);
+
     /// <summary>The generated <c>setAttribute</c> does the mechanical attribute
     /// write (with the spec arity/exception marshalling). Real browsers also run
     /// HTML §4.12.1 "prepare a script" when <c>src</c> is set on a parser-inserted
@@ -409,14 +414,6 @@ public static class NodeBindings
         var elProto = new JsObject(realm.NodePrototype);
         realm.ElementPrototype = elProto;
 
-        // HTML §8.1.8 — IDL `on*` event-handler attributes. One accessor pair
-        // per GlobalEventHandlers member; the slot machinery lives in
-        // EventTargetBinding.
-        foreach (var type in EventTargetBinding.ElementEventHandlerTypes)
-        {
-            EventTargetBinding.DefineEventHandlerAccessor(realm, elProto, type);
-        }
-
         // WPT-07: HTMLIFrameElement.contentDocument / contentWindow live on
         // ElementPrototype (same shape as HTMLInputElement.value, below) so
         // every wrapper goes through one accessor that branches on
@@ -608,25 +605,6 @@ public static class NodeBindings
         // "prepare a script" hook it can't know about is re-layered on top after
         // the generated installs run — see ReapplyScriptSrcAwareSetAttribute.
 
-        // `script.src` IDL property — get/set the resolved-ish src attribute.
-        // The setter mirrors setAttribute('src', …) and runs "prepare a script"
-        // so `el.src = url` loads the same way `setAttribute` does. Defined on
-        // Element.prototype but only meaningful for <script>; for non-script
-        // elements it's a plain attribute round-trip.
-        EventTargetBinding.DefineAccessor(realm, elProto, "src",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e
-                ? JsValue.String(e.GetAttribute("src") ?? "")
-                : JsValue.String(""),
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapElement(thisV) is { } e)
-                {
-                    var value = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-                    e.SetAttribute("src", value);
-                    MaybeTriggerScriptSrc(realm, e, "src");
-                }
-                return JsValue.Undefined;
-            });
         // `script.async` IDL property. Reflects the boolean `async` content
         // attribute so `el.async = true` is observable by the engine's script
         // classification (HTML §4.12.1). A script-inserted external script
@@ -892,44 +870,6 @@ public static class NodeBindings
             return JsValue.Object(dsObj);
         });
 
-        // Per-interface reflected DOMTokenList attributes (HTML): relList (a,
-        // area, link — and SVGAElement), iframe.sandbox, link.sizes,
-        // output.htmlFor (reflects "for"). Gated by local name so unrelated
-        // elements report undefined; the wrapper is cached for stable identity.
-        void DefineTokenListAttr(string jsName, string attr, string ck, Func<Element, bool> applies)
-        {
-            EventTargetBinding.DefineAccessor(realm, elProto, jsName, (thisV, _) =>
-            {
-                if (DomWrappers.UnwrapElement(thisV) is not { } e || !applies(e)
-                    || thisV.AsObject is not { } w)
-                {
-                    return JsValue.Undefined;
-                }
-
-                var hit = w.Get(ck);
-                if (!hit.IsUndefined)
-                {
-                    return hit;
-                }
-
-                var o = JsValue.Object(BuildDomTokenList(realm, e, e.TokenListFor(attr), attr));
-                w.Set(ck, o);
-                return o;
-            });
-        }
-        const string svgNs = "http://www.w3.org/2000/svg";
-        // relList: HTML a/area/link, plus SVGAElement (svg <a>). Other namespaces
-        // (MathML, custom, null) report undefined per the IDL.
-        DefineTokenListAttr("relList", "rel", "__relList__", e =>
-            (e.Namespace == Element.HtmlNamespace && e.LocalName is "a" or "area" or "link")
-            || (e.Namespace == svgNs && e.LocalName == "a"));
-        DefineTokenListAttr("sandbox", "sandbox", "__sandbox__",
-            e => e.Namespace == Element.HtmlNamespace && e.LocalName == "iframe");
-        DefineTokenListAttr("sizes", "sizes", "__sizes__",
-            e => e.Namespace == Element.HtmlNamespace && e.LocalName == "link");
-        DefineTokenListAttr("htmlFor", "for", "__htmlForList__",
-            e => e.Namespace == Element.HtmlNamespace && e.LocalName == "output");
-
         // ---- style ----------------------------------------------------------
         // Returns a per-element inline-style CSSStyleDeclaration-shaped object.
         // The element stores inline styles as a flat string in the `style`
@@ -1081,131 +1021,64 @@ public static class NodeBindings
         realm.HtmlElementPrototype = htmlElProto;
         realm.HtmlElementConstructor = htmlElCtor;
 
-        // Build the real per-interface prototype chain and the tag→prototype map
-        // consulted by DomWrappers.WrapNode. Each interface prototype's parent is
-        // HTMLElement.prototype unless the table names a more specific one (the
-        // media hierarchy: HTMLAudio/VideoElement → HTMLMediaElement).
+        // The HTML element interfaces, their parents and their tag names come from
+        // Web IDL and the webref element list: Generated/DeclarativeMembers.g.cs.
+        // DomWrappers.WrapNode reads the tag→prototype map.
         var protosByInterface = new Dictionary<string, JsObject>(StringComparer.Ordinal)
         {
             ["HTMLElement"] = htmlElProto,
         };
-        var tagMap = new Dictionary<string, JsObject>(HtmlElementInterfaces.Length * 2, StringComparer.OrdinalIgnoreCase);
-        foreach (var (interfaceName, parent, tags) in HtmlElementInterfaces)
+        foreach (var (interfaceName, parent) in Generated.DeclarativeMembersGenerated.HtmlInterfaces)
         {
-            var parentProto = parent is null ? htmlElProto : protosByInterface[parent];
-            var proto = InstallElementInterface(realm, parentProto, interfaceName);
-            protosByInterface[interfaceName] = proto;
-            foreach (var tag in tags)
-            {
-                tagMap[tag] = proto;
-            }
+            // The interface object inherits from the interface object of the parent.
+            var parentPrototype = protosByInterface[parent];
+            protosByInterface[interfaceName] = InstallElementInterface(realm, parentPrototype, interfaceName,
+                parentPrototype.Get("constructor").AsObject);
         }
 
-        // Valid HTML tags with no dedicated interface use HTMLElement directly
-        // (HTML §4). Unknown tags fall through to HTMLUnknownElement in WrapNode.
-        foreach (var tag in HtmlBaseInterfaceTags)
+        var tagMap = new Dictionary<string, JsObject>(Generated.DeclarativeMembersGenerated.HtmlTags.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var (tag, interfaceName) in Generated.DeclarativeMembersGenerated.HtmlTags)
         {
-            tagMap[tag] = htmlElProto;
+            tagMap[tag] = protosByInterface[interfaceName];
         }
 
-        realm.HtmlUnknownElementPrototype =
-            InstallElementInterface(realm, htmlElProto, "HTMLUnknownElement");
+        // An HTML element with a tag that is not in the map is an HTMLUnknownElement.
+        realm.HtmlUnknownElementPrototype = protosByInterface["HTMLUnknownElement"];
 
         // SVG 2 SVGElement and MathML Core MathMLElement: the base
         // interfaces of non-HTML elements. Frameworks test `el instanceof
         // SVGElement` (Vue picks its SVG renderer that way), so both must exist
         // even before their per-tag interfaces are modeled.
+        var svgProto = InstallElementInterface(realm, elProto, "SVGElement", elCtor);
+
+        // SVG 2 SVGAElement.relList. Starling has no SVGAElement interface yet, so
+        // the member is on SVGElement.prototype and applies to the "a" element only.
+        // The relList of the HTML interfaces is in Generated/DeclarativeMembers.g.cs.
+        EventTargetBinding.DefineAccessor(realm, svgProto, "relList", (thisV, _) =>
+        {
+            if (DomWrappers.UnwrapElement(thisV) is not { LocalName: "a" } e || thisV.AsObject is not { } w)
+            {
+                return JsValue.Undefined;
+            }
+
+            var hit = w.Get("__relList__");
+            if (!hit.IsUndefined)
+            {
+                return hit;
+            }
+
+            var list = JsValue.Object(BuildDomTokenList(realm, e, e.TokenListFor("rel"), "rel"));
+            w.Set("__relList__", list);
+            return list;
+        });
+
         ElementPrototypesByNamespace.AddOrUpdate(realm, new Dictionary<string, JsObject>(StringComparer.Ordinal)
         {
-            ["http://www.w3.org/2000/svg"] = InstallElementInterface(realm, elProto, "SVGElement", elCtor),
+            ["http://www.w3.org/2000/svg"] = svgProto,
             ["http://www.w3.org/1998/Math/MathML"] = InstallElementInterface(realm, elProto, "MathMLElement", elCtor),
         }.ToFrozenDictionary(StringComparer.Ordinal));
         realm.HtmlInterfacePrototypesByTag = tagMap.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
-
-    // WHATWG HTML §4 element-interface table: interface name, optional parent
-    // interface (null ⇒ HTMLElement), and the tag names that use it. Add a row
-    // to model a new element interface. Entries whose parent is named must
-    // appear after that parent so its prototype exists when linked.
-    private static readonly (string Interface, string? Parent, string[] Tags)[] HtmlElementInterfaces =
-    {
-        ("HTMLButtonElement", null, new[] { "button" }),
-        ("HTMLInputElement", null, new[] { "input" }),
-        ("HTMLOptionElement", null, new[] { "option" }),
-        ("HTMLSelectElement", null, new[] { "select" }),
-        ("HTMLTextAreaElement", null, new[] { "textarea" }),
-        ("HTMLAnchorElement", null, new[] { "a" }),
-        ("HTMLAreaElement", null, new[] { "area" }),
-        ("HTMLBaseElement", null, new[] { "base" }),
-        ("HTMLQuoteElement", null, new[] { "blockquote", "q" }),
-        ("HTMLBodyElement", null, new[] { "body" }),
-        ("HTMLBRElement", null, new[] { "br" }),
-        ("HTMLCanvasElement", null, new[] { "canvas" }),
-        ("HTMLTableCaptionElement", null, new[] { "caption" }),
-        ("HTMLTableColElement", null, new[] { "col", "colgroup" }),
-        ("HTMLDataElement", null, new[] { "data" }),
-        ("HTMLDataListElement", null, new[] { "datalist" }),
-        ("HTMLModElement", null, new[] { "del", "ins" }),
-        ("HTMLDetailsElement", null, new[] { "details" }),
-        ("HTMLDialogElement", null, new[] { "dialog" }),
-        ("HTMLDivElement", null, new[] { "div" }),
-        ("HTMLDListElement", null, new[] { "dl" }),
-        ("HTMLEmbedElement", null, new[] { "embed" }),
-        ("HTMLFieldSetElement", null, new[] { "fieldset" }),
-        ("HTMLFormElement", null, new[] { "form" }),
-        ("HTMLHeadingElement", null, new[] { "h1", "h2", "h3", "h4", "h5", "h6" }),
-        ("HTMLHeadElement", null, new[] { "head" }),
-        ("HTMLHRElement", null, new[] { "hr" }),
-        ("HTMLHtmlElement", null, new[] { "html" }),
-        ("HTMLIFrameElement", null, new[] { "iframe" }),
-        ("HTMLImageElement", null, new[] { "img" }),
-        ("HTMLLabelElement", null, new[] { "label" }),
-        ("HTMLLegendElement", null, new[] { "legend" }),
-        ("HTMLLIElement", null, new[] { "li" }),
-        ("HTMLLinkElement", null, new[] { "link" }),
-        ("HTMLMapElement", null, new[] { "map" }),
-        ("HTMLMenuElement", null, new[] { "menu" }),
-        ("HTMLMetaElement", null, new[] { "meta" }),
-        ("HTMLMeterElement", null, new[] { "meter" }),
-        ("HTMLObjectElement", null, new[] { "object" }),
-        ("HTMLOListElement", null, new[] { "ol" }),
-        ("HTMLOptGroupElement", null, new[] { "optgroup" }),
-        ("HTMLOutputElement", null, new[] { "output" }),
-        ("HTMLParagraphElement", null, new[] { "p" }),
-        ("HTMLParamElement", null, new[] { "param" }),
-        ("HTMLPictureElement", null, new[] { "picture" }),
-        ("HTMLPreElement", null, new[] { "pre" }),
-        ("HTMLProgressElement", null, new[] { "progress" }),
-        ("HTMLScriptElement", null, new[] { "script" }),
-        ("HTMLSlotElement", null, new[] { "slot" }),
-        ("HTMLSourceElement", null, new[] { "source" }),
-        ("HTMLSpanElement", null, new[] { "span" }),
-        ("HTMLStyleElement", null, new[] { "style" }),
-        ("HTMLTableElement", null, new[] { "table" }),
-        ("HTMLTableSectionElement", null, new[] { "tbody", "thead", "tfoot" }),
-        ("HTMLTableCellElement", null, new[] { "td", "th" }),
-        ("HTMLTemplateElement", null, new[] { "template" }),
-        ("HTMLTableRowElement", null, new[] { "tr" }),
-        ("HTMLTimeElement", null, new[] { "time" }),
-        ("HTMLTitleElement", null, new[] { "title" }),
-        ("HTMLTrackElement", null, new[] { "track" }),
-        ("HTMLUListElement", null, new[] { "ul" }),
-        ("HTMLMediaElement", null, System.Array.Empty<string>()),
-        ("HTMLAudioElement", "HTMLMediaElement", new[] { "audio" }),
-        ("HTMLVideoElement", "HTMLMediaElement", new[] { "video" }),
-    };
-
-    // HTML §4 element names whose interface is HTMLElement itself (no dedicated
-    // interface). Kept apart from HtmlElementInterfaces because they share one
-    // prototype rather than minting their own.
-    private static readonly string[] HtmlBaseInterfaceTags =
-    {
-        "abbr", "address", "article", "aside", "b", "bdi", "bdo", "cite", "code",
-        "dd", "dfn", "dt", "em", "figcaption", "figure", "footer", "header",
-        "hgroup", "i", "kbd", "main", "mark", "nav", "noscript", "rp", "rt",
-        "ruby", "s", "samp", "section", "small", "strong", "sub", "summary",
-        "sup", "u", "var", "wbr",
-    };
 
     private static JsObject InstallElementInterface(
         JsRealm realm,
@@ -1680,7 +1553,7 @@ public static class NodeBindings
 
     // ---- helpers ---------------------------------------------------------
 
-    private static string DocumentBaseUri(JsRealm realm, Document doc)
+    internal static string DocumentBaseUri(JsRealm realm, Document doc)
     {
         var documentUrl = WindowBinding.UrlFor(realm, doc);
         foreach (var el in doc.GetElementsByTagName("base"))
@@ -1935,24 +1808,12 @@ public static class NodeBindings
 
     private static void InstallFormControlAccessors(JsRealm realm, JsObject proto)
     {
-        EventTargetBinding.DefineAccessor(realm, proto, "name",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.String(e.GetAttribute("name") ?? "") : JsValue.String(""),
-            (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { e.SetAttribute("name", args.Length > 0 ? JsValue.ToStringValue(args[0]) : ""); } return JsValue.Undefined; });
         EventTargetBinding.DefineAccessor(realm, proto, "type",
             (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.String(HtmlFormControls.InputType(e)) : JsValue.String(""),
             (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { e.SetAttribute("type", args.Length > 0 ? JsValue.ToStringValue(args[0]) : ""); } return JsValue.Undefined; });
-        EventTargetBinding.DefineAccessor(realm, proto, "required",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.Boolean(e.HasAttribute("required")) : JsValue.False,
-            (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { SetBoolAttr(e, "required", args.Length > 0 && JsValue.ToBoolean(args[0])); } return JsValue.Undefined; });
         EventTargetBinding.DefineAccessor(realm, proto, "disabled",
             (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.Boolean(e.HasAttribute("disabled")) : JsValue.False,
             (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { SetBoolAttr(e, "disabled", args.Length > 0 && JsValue.ToBoolean(args[0])); } return JsValue.Undefined; });
-        EventTargetBinding.DefineAccessor(realm, proto, "readOnly",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.Boolean(e.HasAttribute("readonly")) : JsValue.False,
-            (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { SetBoolAttr(e, "readonly", args.Length > 0 && JsValue.ToBoolean(args[0])); } return JsValue.Undefined; });
-        EventTargetBinding.DefineAccessor(realm, proto, "multiple",
-            (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.Boolean(e.HasAttribute("multiple")) : JsValue.False,
-            (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { SetBoolAttr(e, "multiple", args.Length > 0 && JsValue.ToBoolean(args[0])); } return JsValue.Undefined; });
         EventTargetBinding.DefineAccessor(realm, proto, "checked",
             (thisV, _) => DomWrappers.UnwrapElement(thisV) is { } e ? JsValue.Boolean(HtmlFormControls.Checked(e)) : JsValue.False,
             (thisV, args) => { if (DomWrappers.UnwrapElement(thisV) is { } e) { HtmlFormControls.SetChecked(e, args.Length > 0 && JsValue.ToBoolean(args[0])); } return JsValue.Undefined; });
@@ -3098,7 +2959,7 @@ public static class NodeBindings
     internal static DomTokenListObject BuildDomTokenList(JsRealm realm, Element element)
         => BuildDomTokenList(realm, element, element.ClassList, "class");
 
-    private static DomTokenListObject BuildDomTokenList(JsRealm realm, Element element, DomTokenList cl, string attrName)
+    internal static DomTokenListObject BuildDomTokenList(JsRealm realm, Element element, DomTokenList cl, string attrName)
     {
         var obj = new DomTokenListObject(realm.ObjectPrototype, cl);
 

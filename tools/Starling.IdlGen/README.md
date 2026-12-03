@@ -18,8 +18,9 @@ dotnet run --project tools/Starling.IdlGen -- emit
 - `coverage` reports generated members and gaps. `--notes` lists gap members.
   It exits non-zero if the configured per-interface minimums are not met.
 - `emit` writes the binding installers to
-  `src/Starling.Bindings/Generated/CoreDomBindings.g.cs`. It also writes the
-  surface manifest to `testdata/webref/core-dom-surface.json`.
+  `src/Starling.Bindings/Generated/CoreDomBindings.g.cs` and the declarative
+  members to `src/Starling.Bindings/Generated/DeclarativeMembers.g.cs`. It also
+  writes the surface manifest to `testdata/webref/core-dom-surface.json`.
 - `manifest` writes only the surface manifest. It records member names,
   argument counts, nullability, and property descriptors for binding tests.
 
@@ -32,6 +33,32 @@ dotnet test tests/Starling.IdlGen.Tests
 dotnet test tests/Starling.Bindings.Tests
 dotnet test tests/Starling.BindingSurface.Tests
 ```
+
+## Declarative members
+
+`Emit/DeclarativeMembersEmitter.cs` emits the members that Web IDL describes in
+full, for every interface that the input exposes on `Window`:
+
+- constants,
+- event handler attributes,
+- attributes that reflect a content attribute (`[Reflect]` and its variants),
+- the HTML element interfaces, with their parents and their tag names.
+
+These members need no code of their own. Do not write one by hand. `emit` prints
+how many members of the surface are in each group.
+
+- The tag names come from `testdata/webref/elements/html.json`. The tags that
+  the HTML Standard lists as obsolete are not in that file. Their rows are in
+  `Data/html-obsolete-elements.json`, from "Requirements for implementations"
+  in the Obsolete features section of the standard.
+- `src/Starling.Bindings/DeclarativeMembers.cs` defines the members at run time.
+  It skips an interface that Starling does not expose, and it does not replace
+  a member that a hand-written installer defined.
+- The value rules of reflected attributes are in
+  `src/Starling.Dom/ReflectedAttributes.cs`.
+- Not generated: an attribute with `[ReflectSetter]`, an enumerated attribute,
+  a handler on `body` or `frameset` that forwards to `Window`, and the four
+  legacy touch handlers, which a user agent without touch input does not expose.
 
 ## Whole-surface baseline
 

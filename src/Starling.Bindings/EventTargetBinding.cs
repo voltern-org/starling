@@ -870,10 +870,12 @@ public static class EventTargetBinding
         var legacyMessage = "Uncaught " + message;
         try
         {
-            var onerror = realm.GlobalObject.Get("onerror");
+            // window.onerror is an event handler attribute: an accessor, so the
+            // read must run its getter.
+            var vm = realm.ActiveVm ?? new JsVm(GetRuntimeForRealm(realm));
+            var onerror = AbstractOperations.Get(vm, realm.GlobalObject, "onerror");
             if (AbstractOperations.IsCallable(onerror))
             {
-                var vm = realm.ActiveVm ?? new JsVm(GetRuntimeForRealm(realm));
                 AbstractOperations.Call(vm, onerror, JsValue.Object(realm.GlobalObject), new[]
                 {
                     JsValue.String(legacyMessage),
@@ -1130,30 +1132,6 @@ public static class EventTargetBinding
                 return JsValue.Undefined;
             });
     }
-
-    /// <summary>The GlobalEventHandlers + common element-level event types that
-    /// get <c>on*</c> accessors on the Element prototype. Order is cosmetic.</summary>
-    internal static readonly string[] ElementEventHandlerTypes =
-    {
-        "abort", "animationend", "animationiteration", "animationstart",
-        "auxclick", "beforeinput", "blur", "cancel", "canplay",
-        "canplaythrough", "change", "click", "close", "contextmenu",
-        "copy", "cut", "dblclick", "drag", "dragend", "dragenter",
-        "dragleave", "dragover", "dragstart", "drop", "durationchange",
-        "emptied", "ended", "error", "focus", "focusin", "focusout",
-        "input", "invalid", "keydown", "keypress", "keyup", "load",
-        "loadeddata", "loadedmetadata", "loadstart", "mousedown",
-        "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
-        "mouseup", "paste", "pause", "play", "playing", "pointercancel",
-        "pointerdown", "pointerenter", "pointerleave", "pointermove",
-        "pointerout", "pointerover", "pointerup", "progress", "ratechange",
-        "reset", "resize", "scroll", "scrollend", "seeked", "seeking",
-        "select", "selectionchange", "selectstart", "stalled", "submit",
-        "suspend", "timeupdate", "toggle", "touchcancel", "touchend",
-        "touchmove", "touchstart", "transitioncancel", "transitionend",
-        "transitionrun", "transitionstart", "volumechange", "waiting",
-        "wheel",
-    };
 }
 
 /// <summary>JS wrapper for a host <see cref="Event"/>. Identity is the spec
