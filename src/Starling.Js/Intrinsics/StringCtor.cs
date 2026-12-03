@@ -13,7 +13,9 @@ namespace Starling.Js.Intrinsics;
 /// </summary>
 public static class StringCtor
 {
-    private const int MaxRepeatLength = 1_000_000;
+    // The longest string repeat and padding build, in code units (V8 allows
+    // about 2^29). Longer results throw a RangeError instead of exhausting memory.
+    private const int MaxRepeatLength = 1 << 28;
 
     public static void Install(JsRealm realm)
     {
@@ -669,8 +671,12 @@ public static class StringCtor
             return JsValue.String(s);
         }
 
-        var needed = (int)Math.Min(maxLength - s.Length, MaxRepeatLength);
-        var filler = RepeatToLength(fill, needed);
+        if (maxLength - s.Length > MaxRepeatLength)
+        {
+            throw new JsThrow(realm.NewRangeError("Invalid string length"));
+        }
+
+        var filler = RepeatToLength(fill, (int)(maxLength - s.Length));
         return JsValue.String(atStart ? filler + s : s + filler);
     }
 

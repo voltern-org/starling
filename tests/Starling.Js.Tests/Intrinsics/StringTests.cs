@@ -248,6 +248,17 @@ public class StringTests
             .AsString.Should().Be("true,true,1");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-string.prototype.repeat", "String.prototype.repeat")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-stringpad", "StringPad")]
+    public void Repeat_and_pad_build_strings_of_many_millions_of_code_units()
+    {
+        Eval("var s = '0'.repeat(2 ** 24) + '1234'; [s.length, s.charAt(2 ** 24 - 1), s.slice(-4), 'a'.padEnd(2 ** 21, 'xy').length].join()")
+            .AsString.Should().Be("16777220,0,1234,2097152");
+        Eval("try { 'a'.padStart(2 ** 53 - 1, 'b'); 'no throw'; } catch (e) { e.constructor.name; }")
+            .AsString.Should().Be("RangeError");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
