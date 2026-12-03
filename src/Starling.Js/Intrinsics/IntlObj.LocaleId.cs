@@ -931,6 +931,7 @@ public static partial class IntlObj
             return JsValue.Boolean(kn is not null && kn.Length == 0);
         });
         Getter("numberingSystem", loc => StringOrUndefined(loc.Id.UKeywordValue("nu")));
+        InstallLocaleInfo(realm, proto);
         proto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Intl.Locale"), writable: false, enumerable: false, configurable: true));
         return ctor;
@@ -1039,6 +1040,7 @@ public static partial class IntlObj
             throw new JsThrow(realm.NewRangeError($"Invalid collation: \"{collation}\""));
         }
 
+        var firstDayOfWeek = GetFirstDayOfWeekOption(realm, options);
         var hourCycle = GetOptionEnum(realm, options, "hourCycle", ["h11", "h12", "h23", "h24"], null);
         var caseFirst = GetOptionEnum(realm, options, "caseFirst", ["upper", "lower", "false"], null);
         var numeric = GetBooleanOption(realm, options, "numeric");
@@ -1056,6 +1058,11 @@ public static partial class IntlObj
         if (collation is not null)
         {
             id.SetUKeyword("co", collation.ToLowerInvariant());
+        }
+
+        if (firstDayOfWeek is not null)
+        {
+            id.SetUKeyword("fw", firstDayOfWeek);
         }
 
         if (hourCycle is not null)
