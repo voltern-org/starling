@@ -226,7 +226,7 @@ public sealed class CryptoBindingTests
         var doc = new Document();
         doc.AppendChild(doc.CreateElement("html"));
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(DocumentUrl: "https://example.com/"));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://example.com/"));
         return runtime;
     }
 

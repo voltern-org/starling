@@ -167,7 +167,7 @@ public sealed class DomImplementationBindingTests
         html.AppendChild(head);
         html.AppendChild(body);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions());
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
         return (runtime, doc);
     }
 

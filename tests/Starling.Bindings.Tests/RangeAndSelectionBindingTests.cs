@@ -169,7 +169,7 @@ public sealed class RangeAndSelectionBindingTests
         doc.AppendChild(html);
         html.AppendChild(body);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions());
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
         var program = new JsParser(source).ParseProgram();
         var chunk = JsCompiler.Compile(program);
         new JsVm(runtime).Run(chunk);

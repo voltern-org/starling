@@ -7,7 +7,7 @@ public sealed class NavigationHistoryTests
     [TestMethod]
     public void Navigate_back_forward_and_reload_follow_browser_history_rules()
     {
-        var history = new NavigationHistory();
+        var history = new Js.Hosting.SessionHistory();
 
         history.Navigate("https://example.test/one");
         history.Navigate("https://example.test/two");
@@ -23,7 +23,7 @@ public sealed class NavigationHistoryTests
     [TestMethod]
     public void New_navigation_after_back_discards_forward_entries()
     {
-        var history = new NavigationHistory();
+        var history = new Js.Hosting.SessionHistory();
 
         history.Navigate("https://example.test/one");
         history.Navigate("https://example.test/two");

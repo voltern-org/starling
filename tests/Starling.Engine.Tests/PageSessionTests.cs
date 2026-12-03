@@ -8,6 +8,68 @@ namespace Starling.Engine.Tests;
 public sealed class PageSessionTests
 {
     [TestMethod]
+    [DataRow("localStorage", false, "null")]
+    [DataRow("sessionStorage", true, "written")]
+    [DataRow("sessionStorage", false, "null")]
+    [DataRow("localStorage", true, "written")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webstorage.html#webstorage", "12")]
+    public async Task Host_storage_respects_page_session_lifetime(string store, bool sameSession, string expected)
+    {
+        using var files = new Pages();
+        files.Write("write.html", $"<script>{store}.setItem('key', 'written')</script>");
+        files.Write("read.html", $"<title></title><script>document.querySelector('title').textContent = String({store}.getItem('key'))</script>");
+        using var server = await SnapshotHttpServer.StartAsync(files.Directory);
+        var origin = $"http://127.0.0.1:{server.Port}";
+        await using var first = new PageSession();
+        await using var second = new PageSession();
+        (await first.NavigateAsync(origin + "/write.html")).IsOk.Should().BeTrue();
+        var read = await (sameSession ? first : second).NavigateAsync(origin + "/read.html");
+        read.Value.Title.Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-length", "7.2.3")]
+    public async Task Host_history_length_includes_previous_documents_and_script_entries()
+    {
+        using var files = new Pages();
+        var one = files.Write("one.html", """
+            <title></title><script>
+            if (!history.state) { history.pushState(null, '', '#one'); history.pushState({tag:'saved'}, '', '#two'); }
+            document.querySelector('title').textContent = history.state.tag;
+            </script>
+            """);
+        var two = files.Write("two.html", "<title></title><script>history.go(-2); document.querySelector('title').textContent = String(history.length)</script>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(one)).IsOk.Should().BeTrue();
+        var loaded = (await session.NavigateAsync(two)).Value;
+        loaded.Title.Should().Be("4");
+        loaded.Url.Should().Be(two);
+        var restored = (await session.BackAsync()).Value;
+        restored.Url.Should().Be(one + "#two");
+        restored.Title.Should().Be("saved");
+        restored.History.Should().HaveCount(4);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#shared-history-push/replace-state-steps", "7.2.3")]
+    public async Task Host_history_traverses_script_entries()
+    {
+        using var files = new Pages();
+        var one = files.Write("one.html", """
+            <p>initial</p><script>
+            history.pushState({n:2}, '', '#two'); history.replaceState({n:3}, '', '#three');
+            window.addEventListener('popstate', function(e){document.querySelector('p').textContent = e.state ? String(e.state.n) : 'back';});
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(one)).Value.History.Should().Equal(one, one + "#three");
+        (await session.BackAsync()).Value.Url.Should().Be(one);
+        (await session.QueryAsync("p")).Single().Text.Should().Be("back");
+        (await session.ForwardAsync()).Value.Url.Should().Be(one + "#three");
+        (await session.QueryAsync("p")).Single().Text.Should().Be("3");
+    }
+
+    [TestMethod]
     public async Task History_commits_only_successful_loads_and_new_navigation_truncates_forward_entries()
     {
         using var files = new Pages();

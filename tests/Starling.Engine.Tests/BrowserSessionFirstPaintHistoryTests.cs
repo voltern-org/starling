@@ -5,7 +5,7 @@ namespace Starling.Engine.Tests;
 
 /// <summary>
 /// Pins the contract that <see cref="LaidOutPage.Url"/> and
-/// <see cref="NavigationHistory.Current"/> both name the new page by the
+/// <see cref="Js.Hosting.SessionHistory.Current"/> both name the new page by the
 /// time first-paint fires. <see cref="BrowserSession.NavigateInteractiveAsync"/>
 /// commits to history at first-paint (the navigation-commit point), so the
 /// shell can read either source when refreshing the URL bar without

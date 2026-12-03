@@ -71,6 +71,7 @@ public sealed class WindowSurfaceTests
         var options = new ScriptSessionOptions(doc, UrlParser.Parse("https://example.test/").Value,
             (_, _) => Task.FromResult<string?>(null), http, null, NullLoggerFactory.Instance)
         {
+            WindowState = WindowState.Create("https://example.test/"),
             ViewportWidth = 1280,
             ViewportHeight = 720,
         };

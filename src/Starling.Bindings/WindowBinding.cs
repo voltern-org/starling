@@ -54,14 +54,15 @@ public static class WindowBinding
     /// <summary>Install the full Window / EventTarget / Node / Element /
     /// Document surface on <paramref name="runtime"/>'s realm and bind it to
     /// <paramref name="document"/>. Idempotent per realm.</summary>
-    public static void Install(JsRuntime runtime, Document document, WindowInstallOptions options = default)
+    public static Func<int, bool> Install(JsRuntime runtime, Document document, Js.Hosting.WindowState state, WindowInstallOptions options = default)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(document);
         var realm = runtime.Realm;
         RealmToRuntime.AddOrUpdate(realm, runtime);
         RealmToDocument.AddOrUpdate(realm, document);
-        DocMeta.AddOrUpdate(document, new DocumentMeta(options.DocumentUrl ?? "about:blank", options));
+        var initialUrl = state.History.Reload();
+        DocMeta.AddOrUpdate(document, new DocumentMeta(initialUrl, state.History));
         if (options.LayoutHost is { } layoutHost)
         {
             RealmToLayoutHost.AddOrUpdate(realm, layoutHost);
@@ -198,9 +199,8 @@ public static class WindowBinding
         // 6) B5-5: history, storage, cookies, performance. HistoryBinding
         //    installs first so WindowBinding.UrlFor consults its current entry
         //    when other bindings read the document URL during their own setup.
-        var initialUrl = options.DocumentUrl ?? "about:blank";
-        HistoryBinding.Install(runtime, document, initialUrl);
-        StorageBinding.Install(runtime, document, initialUrl);
+        var traverse = HistoryBinding.Install(runtime, state.History);
+        StorageBinding.Install(runtime, state.LocalStorage.ForDocument(state.StorageUrl), state.SessionStorage.ForDocument(state.StorageUrl));
         CookieBinding.Install(runtime, document, options.CookieJar);
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
@@ -237,7 +237,7 @@ public static class WindowBinding
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
         //    can fetch their src through the same HTTP client + resolve
         //    relative URLs against the document URL.
-        IFrameBinding.RegisterParent(realm, initialUrl, options.HttpClient);
+        IFrameBinding.RegisterParent(realm, initialUrl, state, options.HttpClient);
 
         // 13) CSS-V1 JS-OM: window.CSS namespace (Typed OM numeric factories,
         //     CSS.escape, CSS.registerProperty) + CSSStyleValue.parse.
@@ -255,6 +255,7 @@ public static class WindowBinding
         //     adds members only to the interfaces that exist and never replaces
         //     a member that an installer above defined.
         Generated.DeclarativeMembersGenerated.Install(realm);
+        return traverse;
     }
 
     /// <summary>Resolve the runtime that backs the given realm. Returns null
@@ -507,9 +508,9 @@ public static class WindowBinding
         if (DocumentHasBrowsingContext(realm, doc))
         {
             if (RealmToDocument.TryGetValue(realm, out var main) && ReferenceEquals(main, doc)
-                && HistoryBinding.HistoryForRealm(realm) is { } hist)
+                && DocMeta.TryGetValue(doc, out var meta))
             {
-                return hist.CurrentUrl;
+                return meta.History.Reload();
             }
 
             if (DocMeta.TryGetValue(doc, out var m))
@@ -537,8 +538,12 @@ public static class WindowBinding
 
     private static bool NavigateLocation(JsRealm realm, Document doc, string target, bool replace)
     {
+        if (!DocMeta.TryGetValue(doc, out var meta))
+        {
+            return false;
+        }
         var oldUrl = UrlFor(realm, doc);
-        var newUrl = HistoryBinding.ResolveUrl(oldUrl, JsValue.String(target));
+        var newUrl = meta.History.ResolveUrl(target);
         if (!IsSameDocumentUrl(oldUrl, newUrl))
         {
             return false;
@@ -551,12 +556,11 @@ public static class WindowBinding
             return true;
         }
 
-        if (HistoryBinding.HistoryForRealm(realm) is not { } hist)
+        if (!meta.History.TryUpdateState(newUrl, new Js.Hosting.SerializedValue.Null(), replace))
         {
             return false;
         }
 
-        hist.Mutate(JsValue.Null, newUrl, replace);
         if (!string.Equals(oldHash, newHash, StringComparison.Ordinal))
         {
             FireWindowEvent(realm, "hashchange", cancelable: false);
@@ -730,12 +734,11 @@ public static class WindowBinding
         hostTarget.DispatchEvent(new Event(type, new EventInit(Bubbles: false, Cancelable: cancelable)));
     }
 
-    private sealed record DocumentMeta(string Url, WindowInstallOptions Options);
+    private sealed record DocumentMeta(string Url, Js.Hosting.SessionHistory History);
 }
 
 /// <summary>Optional knobs for <see cref="WindowBinding.Install"/>.</summary>
 public readonly record struct WindowInstallOptions(
-    string? DocumentUrl = null,
     string? UserAgent = null,
     double InnerWidth = 0,
     double InnerHeight = 0,

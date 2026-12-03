@@ -271,7 +271,7 @@ public sealed class IntersectionObserverTests
         doc.AppendChild(html);
         html.AppendChild(body);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"), new WindowInstallOptions(
             InnerWidth: viewportWidth, InnerHeight: viewportHeight, LayoutHost: layoutHost));
         return (runtime, doc);
     }
@@ -298,7 +298,7 @@ public sealed class IntersectionObserverTests
             [b] = new LayoutRect(0, 2000, 200, 50),
         });
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc,
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"),
             new WindowInstallOptions(InnerWidth: 1000, InnerHeight: 800, LayoutHost: host));
         return (runtime, doc, a, b);
     }

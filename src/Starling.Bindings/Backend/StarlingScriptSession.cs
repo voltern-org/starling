@@ -44,6 +44,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly StarlingDynamicScriptRunner _dynamicRunner;
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _moduleLoader;
+    private readonly Func<int, bool> _traverseHistory;
     private bool _disposed;
 
     // Live-phase (post-load) clock tracking. The shell drives PumpFrame with a
@@ -83,8 +84,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // engine never sees an engine-specific type.
         _runtime.Realm.ConsoleSink = (level, message) => _consoleSink(MapLevel(level), message);
 
-        WindowBinding.Install(_runtime, _document, new WindowInstallOptions(
-            DocumentUrl: _baseUrl.ToString(),
+        _traverseHistory = WindowBinding.Install(_runtime, _document, options.WindowState, new WindowInstallOptions(
             InnerWidth: options.ViewportWidth,
             InnerHeight: options.ViewportHeight,
             HttpClient: options.Http,
@@ -271,6 +271,13 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     public void FireUnload()
         => _runtime.WithActiveVm(() => WindowBinding.FireUnload(_runtime));
+
+    public bool TryTraverseHistory(int delta)
+    {
+        var traversed = false;
+        _runtime.WithActiveVm(() => traversed = _traverseHistory(delta));
+        return traversed;
+    }
 
     public void DrainMicrotasks() => _runtime.WithActiveVm(() => { });
 

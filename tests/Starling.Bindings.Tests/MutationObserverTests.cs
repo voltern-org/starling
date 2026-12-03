@@ -229,7 +229,7 @@ public sealed class MutationObserverTests
         doc.AppendChild(html);
         html.AppendChild(body);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc);
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
         return (runtime, doc);
     }
 

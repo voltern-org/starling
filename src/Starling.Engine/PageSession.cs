@@ -27,7 +27,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly StarlingEngine _engine;
     private readonly Painter _painter;
     private readonly StarlingHttpClient _http;
-    private readonly NavigationHistory _history = new();
+    private Js.Hosting.SessionHistory _history = new();
     private readonly Stopwatch _clock = new();
     private RenderOptions _options;
     private LaidOutPage? _page;
@@ -51,7 +51,7 @@ public sealed partial class PageSession : IAsyncDisposable
     }
 
     public Task<Result<PageState, RenderError>> NavigateAsync(string url, CancellationToken ct = default)
-        => RunAsync(() => LoadAsync(url, 0, reload: false, ct), ct);
+        => RunAsync(() => NavigateToAsync(url, ct), ct);
 
     public Task<Result<PageState, RenderError>> BackAsync(CancellationToken ct = default)
         => RunAsync(() => TraverseAsync(-1, ct), ct);
@@ -60,7 +60,7 @@ public sealed partial class PageSession : IAsyncDisposable
         => RunAsync(() => TraverseAsync(1, ct), ct);
 
     public Task<Result<PageState, RenderError>> ReloadAsync(CancellationToken ct = default)
-        => RunAsync(() => LoadAsync(RequirePage().Url, 0, reload: true, ct), ct);
+        => RunAsync(() => LoadAsync(_history.Fork(), ct), ct);
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
@@ -125,17 +125,30 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private Task<Result<PageState, RenderError>> TraverseAsync(int delta, CancellationToken ct)
     {
-        var index = _history.Index + delta;
-        if (index < 0 || index >= _history.Count)
+        if (delta < 0 ? !_history.CanGoBack : !_history.CanGoForward)
         {
             return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError("No history entry in that direction.")));
         }
-        return LoadAsync(_history.Entries[index], delta, reload: false, ct);
+        if (RequirePage().Scripting?.TryTraverseHistory(delta) ?? _history.TryTraverseSameDocument(delta))
+        {
+            Relayout();
+            return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
+        }
+        var pending = _history.Fork();
+        _ = delta < 0 ? pending.Back() : pending.Forward();
+        return LoadAsync(pending, ct);
     }
 
-    private async Task<Result<PageState, RenderError>> LoadAsync(string url, int historyDelta, bool reload, CancellationToken ct)
+    private Task<Result<PageState, RenderError>> NavigateToAsync(string url, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        var pending = _history.Fork();
+        pending.Navigate(url);
+        return LoadAsync(pending, ct);
+    }
+
+    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, CancellationToken ct)
+    {
+        var url = pending.Reload();
         LaidOutPage? firstPaint = null;
         LaidOutPage? loaded = null;
         using var navigation = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -143,7 +156,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
-            var result = await _engine.LayoutPageAsync(url, _options, navigation.Token, _http,
+            var result = await _engine.LayoutPageAsync(url, _options with { HistoryForDocument = _ => pending }, navigation.Token, _http,
                 page => firstPaint = page).ConfigureAwait(false);
             if (result.IsErr)
             {
@@ -154,18 +167,7 @@ public sealed partial class PageSession : IAsyncDisposable
             var old = _page;
             _page = loaded;
             loaded = null;
-            if (historyDelta < 0)
-            {
-                _history.Back();
-            }
-            else if (historyDelta > 0)
-            {
-                _history.Forward();
-            }
-            else if (!reload)
-            {
-                _history.Navigate(_page.Url);
-            }
+            _history = pending;
             _clock.Restart();
             _frameTimeMs = 0;
             _pointerTarget = null;
@@ -194,7 +196,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private PageState State()
     {
         var scroll = _page?.ScrollState.Root;
-        return new PageState(_page?.Url, _page?.Document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent,
+        return new PageState(_history.Current, _page?.Document.DescendantElements().FirstOrDefault(e => e.LocalName == "title")?.TextContent,
             _options.Viewport, scroll?.OffsetX ?? 0, scroll?.OffsetY ?? 0,
             _history.Entries.ToArray(), _history.Index, _history.CanGoBack, _history.CanGoForward);
     }

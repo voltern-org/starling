@@ -40,6 +40,23 @@ public sealed class StarlingEngine
     private readonly ILogger _log;
     private readonly Painter _painter;
     private readonly Func<StarlingHttpClient> _httpFactory;
+    private readonly WebStorage _localStorage = new();
+    private readonly WebStorage _sessionStorage = new();
+
+    private WindowState OpenDocument(RenderOptions options, string documentUrl)
+    {
+        var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
+        if (history.Current is null)
+        {
+            history.Navigate(documentUrl);
+        }
+        else if (history.Current != documentUrl)
+        {
+            // Do not expose the previous response's state after a redirect.
+            history.Redirect(documentUrl);
+        }
+        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history);
+    }
 
     // Per-box-tree marker: declarative @keyframes animations are primed
     // (registered from each element's static animation-* cascade) exactly once
@@ -180,6 +197,7 @@ public sealed class StarlingEngine
         // parse. Idempotent, so the progressive-paint path below can repeat it.
         HtmlBackendSelector.EnsureInstalled();
 
+        var windowState = OpenDocument(options, u.ToString());
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
@@ -328,7 +346,7 @@ public sealed class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, jsLayoutHost, viewport, ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, jsLayoutHost, viewport, windowState, ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -602,6 +620,7 @@ public sealed class StarlingEngine
             // Scripting flag ENABLED — the engine executes page JS, so <noscript>
             // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
             HtmlBackendSelector.EnsureInstalled();
+            var windowState = OpenDocument(options, u.ToString());
             var doc = Html.HtmlParser.Parse(html, scriptingEnabled: true);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
@@ -771,7 +790,7 @@ public sealed class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, progressiveHost, viewport, ct);
+                        var session = BeginScripts(doc, u, scripts, progressiveHost, viewport, windowState, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -883,7 +902,7 @@ public sealed class StarlingEngine
                     // single returned page (snapshot semantics / no callback). ----
                     if (hasScripts)
                     {
-                        await RunScriptsAsync(doc, u, scripts, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, windowState, ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -1254,7 +1273,7 @@ public sealed class StarlingEngine
     /// </remarks>
     private async Task RunScriptsAsync(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher,
-        ILayoutHost? layoutHost, LayoutSize viewport, CancellationToken ct)
+        ILayoutHost? layoutHost, LayoutSize viewport, WindowState windowState, CancellationToken ct)
     {
         // One span over the whole execution phase — compile + run, the
         // DOMContentLoaded/load events, and the microtask/timer/dynamic-script
@@ -1270,7 +1289,7 @@ public sealed class StarlingEngine
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
         Activity.Current?.SetTag("script.module_count", scriptFetcher.ModuleScripts.Count);
 
-        var session = BeginScripts(document, baseUrl, scriptFetcher, layoutHost, viewport, ct);
+        var session = BeginScripts(document, baseUrl, scriptFetcher, layoutHost, viewport, windowState, ct);
         try
         {
             RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
@@ -1310,7 +1329,7 @@ public sealed class StarlingEngine
     /// </summary>
     private ScriptSession BeginScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher,
-        ILayoutHost? layoutHost, LayoutSize viewport, CancellationToken ct)
+        ILayoutHost? layoutHost, LayoutSize viewport, WindowState windowState, CancellationToken ct)
     {
         var http = _httpFactory();
 
@@ -1328,6 +1347,7 @@ public sealed class StarlingEngine
             LayoutHost: layoutHost,
             LoggerFactory: _loggerFactory)
         {
+            WindowState = windowState,
             // Register element.animate() animations straight into the document's
             // persistent AnimationEngine (held by its timeline), so they outlive
             // the per-layout StyleEngine without a per-frame re-import.
@@ -2230,6 +2250,8 @@ public readonly record struct ViewportSize(int Width, int Height);
 /// <param name="FontSize">The document's default font size in CSS px.</param>
 public sealed record RenderOptions(ViewportSize Viewport, float FontSize = 32f)
 {
+    internal Func<string, SessionHistory>? HistoryForDocument { get; init; }
+
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 
     /// <summary>

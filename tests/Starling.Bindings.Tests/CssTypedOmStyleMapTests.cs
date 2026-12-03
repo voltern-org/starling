@@ -28,7 +28,7 @@ public sealed class CssTypedOmStyleMapTests
         html.AppendChild(body);
         body.AppendChild(div);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions());
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
         return (runtime, div);
     }
 

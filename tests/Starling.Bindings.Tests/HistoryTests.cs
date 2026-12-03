@@ -9,6 +9,25 @@ namespace Starling.Bindings.Tests;
 public sealed class HistoryTests
 {
     [TestMethod]
+    [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-state", "7.2.3")]
+    public void Pushed_state_is_a_snapshot_with_stable_identity_until_traversal()
+    {
+        var (runtime, _) = BuildEnv("https://example.com/");
+        Eval(runtime, """
+            var buf = new ArrayBuffer(12);
+            var input = { a: 1, map: new Map(), set: new Set(), date: new Date(123), big: 12345678901234567890n,
+                view: new Uint16Array(buf, 2, 3), bytes: new DataView(buf, 4, 2) };
+            input.self = input; input.map.set(input, input.set); input.set.add(input);
+            history.pushState(input, ''); input.a = 2;
+            var saved = history.state;
+            result = saved !== input && saved.a === 1 && saved.self === saved && history.state === saved
+                && saved.map.get(saved) === saved.set && saved.set.has(saved) && saved.date.getTime() === 123
+                && saved.big === input.big && saved.view instanceof Uint16Array && saved.view.byteOffset === 2
+                && saved.bytes.buffer === saved.view.buffer && saved.bytes.buffer !== buf;
+            """).AsBool.Should().BeTrue();
+    }
+
+    [TestMethod]
     public void History_starts_with_one_entry_and_null_state()
     {
         var (runtime, _) = BuildEnv("https://example.com/start");
@@ -167,9 +186,11 @@ public sealed class HistoryTests
             var frame = document.createElement('iframe');
             document.body.appendChild(frame);
             var child = frame.contentWindow;
+            sessionStorage.setItem('frame-key', 'shared');
             result = child.parent === window
                 && child.top === window
                 && child.frameElement === frame
+                && child.sessionStorage.getItem('frame-key') === 'shared'
                 && window.frameElement === null;
         """).AsBool.Should().BeTrue();
     }
@@ -178,7 +199,7 @@ public sealed class HistoryTests
     {
         var doc = BuildDocument();
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(DocumentUrl: url));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create(url));
         return (runtime, doc);
     }
 

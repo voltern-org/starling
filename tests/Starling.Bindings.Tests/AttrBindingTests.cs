@@ -505,7 +505,7 @@ public sealed class AttrBindingTests
     {
         var doc = BuildDocument();
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(DocumentUrl: url));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create(url ?? "about:blank"));
         return (runtime, doc);
     }
 

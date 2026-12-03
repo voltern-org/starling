@@ -54,8 +54,7 @@ public sealed class GithubRuntimeTests
         runtime.ConsoleSink = (level, message) => { if (level == "error") { consoleErrors.Add(message); } };
 
         using var http = new StarlingHttpClient();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(
-            DocumentUrl: "https://github.com/", HttpClient: http));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://github.com/"), new WindowInstallOptions(HttpClient: http));
 
         var parseCompileFailures = new List<string>();
         var runtimeThrows = new List<string>();

@@ -31,7 +31,7 @@ public sealed class WebAnimationsBindingTests
         html.AppendChild(body);
         body.AppendChild(div);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions());
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
         return (runtime, div);
     }
 
@@ -153,7 +153,7 @@ public sealed class WebAnimationsBindingTests
         body.AppendChild(div);
         var runtime = new JsRuntime();
         var host = new ClockAnimationHost();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(AnimationHost: host));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"), new WindowInstallOptions(AnimationHost: host));
         return (runtime, host);
     }
 

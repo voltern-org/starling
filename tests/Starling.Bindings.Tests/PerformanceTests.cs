@@ -97,7 +97,7 @@ public sealed class PerformanceTests
         var doc = new Document();
         doc.AppendChild(doc.CreateElement("html"));
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(DocumentUrl: "https://example.com/"));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://example.com/"));
         return runtime;
     }
 
@@ -111,7 +111,7 @@ public sealed class PerformanceTests
         // is no-op when 'performance' already exists, so we install Performance
         // before Window to win the race for the property.
         PerformanceBinding.Install(runtime, wallClock);
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(DocumentUrl: "https://example.com/"));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://example.com/"));
         return runtime;
     }
 

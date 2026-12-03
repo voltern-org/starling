@@ -36,7 +36,7 @@ public sealed class IdlSurfaceManifestTests
     {
         var doc = HtmlParser.Parse("<!doctype html><html><head><title>Hi</title></head><body><div id='main'></div></body></html>");
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions());
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
         return runtime;
     }
 

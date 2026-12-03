@@ -161,9 +161,7 @@ public sealed class GoogleSearchTests
         };
 
         using var http = new StarlingHttpClient();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(
-            DocumentUrl: server.BaseUrl + "/search?q=hello",
-            HttpClient: http));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create(server.BaseUrl + "/search?q=hello"), new WindowInstallOptions(HttpClient: http));
 
         // Mirror the JS that a "real" search-results bootstrap would run:
         // fetch a JSON array of result strings, build a <div> per result,

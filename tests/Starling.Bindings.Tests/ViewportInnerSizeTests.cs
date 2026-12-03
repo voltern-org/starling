@@ -65,6 +65,7 @@ public sealed class ViewportInnerSizeTests
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
+            WindowState = WindowState.Create(url.ToString()),
             ViewportWidth = viewportWidth,
             ViewportHeight = viewportHeight,
         };

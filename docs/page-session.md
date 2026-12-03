@@ -48,7 +48,10 @@ There is no background frame loop. Call `AdvanceAsync()` from the host loop to u
 ## Ownership and failures
 
 - Calls serialize within a session. No UI dispatcher is needed. Separate sessions can run at the same time.
-- Navigation commits the page and history only after loading settles. Failed or cancelled loads keep the previous page. History loads documents again rather than caching live realms.
+- Navigation commits the page and history only after loading settles. Failed or cancelled loads keep the previous page. `history.pushState` and `replaceState` update `PageState.Url` and `PageState.History`. Host back and forward dispatch `popstate` in the live page for same-document entries. They load the document again when crossing documents.
+- Scripts see the whole top-level history length. Script traversal to another document and `history.go(0)` do nothing. Frames have separate histories; their entries do not contribute to the top-level history length.
+- Both `localStorage` and `sessionStorage` survive same-origin document loads in a `PageSession`. A separate `PageSession` gets separate stores. Frames use the host's stores for their own origin. Neither store persists to disk or dispatches `storage` events.
+- Storage belongs to the engine instance; sharing a `CookieJar` between `BrowserSession` instances does not share storage. Direct `StarlingEngine` renders share local storage but start a new session store and history per render.
 - Navigation errors return `Result<PageState, RenderError>`. Cancellation throws `OperationCanceledException`. Bad arguments, missing targets and calls that require a page before one is loaded throw exceptions.
 - Cancellation stops waiting for a session and cancels network loading. Synchronous script, layout and paint work cannot be interrupted mid-call.
 - A navigation token no longer controls the live page once navigation returns.

@@ -50,6 +50,8 @@ public sealed record ScriptSessionOptions(
     ILayoutHost? LayoutHost,
     ILoggerFactory LoggerFactory)
 {
+    public required WindowState WindowState { get; init; }
+
     /// <summary>Layout viewport size in CSS px. Backends expose this through
     /// <c>window.innerWidth</c>/<c>innerHeight</c> and <c>window.screen</c>.
     /// Defaults to 0 — a "no viewport hint" signal — when the host doesn't
@@ -110,6 +112,9 @@ public interface IScriptSession : IDisposable
 
     /// <summary>Fire <c>unload</c> on the window.</summary>
     void FireUnload();
+
+    /// <summary>Traverse and dispatch popstate, or return false if the target is outside this document.</summary>
+    bool TryTraverseHistory(int delta);
 
     /// <summary>Drain the engine's microtask/promise-job queue to quiescence
     /// against the active VM.</summary>

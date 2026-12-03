@@ -144,10 +144,10 @@ public sealed partial class PageSession
             {
                 if (anchor.LocalName == "a" && anchor.GetAttribute("href") is { } href)
                 {
-                    var url = LinkResolver.Resolve(href, RequirePage().Url);
+                    var url = LinkResolver.Resolve(href, _history.Reload());
                     if (url is not null)
                     {
-                        return await LoadAsync(url, 0, reload: false, ct).ConfigureAwait(false);
+                        return await NavigateToAsync(url, ct).ConfigureAwait(false);
                     }
                     break;
                 }

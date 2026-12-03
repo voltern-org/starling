@@ -83,9 +83,7 @@ public sealed class CookieTests
         html.AppendChild(body);
         var runtime = new JsRuntime();
         var resolvedJar = jar ?? new CookieJar();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(
-            DocumentUrl: url,
-            CookieJar: resolvedJar));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create(url), new WindowInstallOptions(CookieJar: resolvedJar));
         return (runtime, doc, resolvedJar);
     }
 
@@ -94,7 +92,7 @@ public sealed class CookieTests
         var doc = new Document();
         doc.AppendChild(doc.CreateElement("html"));
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(DocumentUrl: url));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create(url));
         return runtime;
     }
 

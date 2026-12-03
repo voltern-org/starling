@@ -62,6 +62,8 @@ public sealed class PageScripting : IDisposable
 
     internal BoxLayoutHost? LayoutHost { get; }
 
+    internal bool TryTraverseHistory(int delta) => _session.TryTraverseHistory(delta);
+
     /// <summary>The document whose realm this drives — equals the owning page's.</summary>
     public Document Document => _document;
 

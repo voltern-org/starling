@@ -436,71 +436,8 @@ public static class CoreWebApiBinding
     {
         EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "structuredClone", (_, args) =>
         {
-            var seen = new Dictionary<JsObject, JsObject>(ReferenceEqualityComparer.Instance);
-            return CloneValue(realm, args.Length > 0 ? args[0] : JsValue.Undefined, seen);
+            return StructuredClone.Deserialize(realm, StructuredClone.Serialize(realm, args.Length > 0 ? args[0] : JsValue.Undefined));
         }, 1);
-    }
-
-    private static JsValue CloneValue(JsRealm realm, JsValue value, Dictionary<JsObject, JsObject> seen)
-    {
-        if (!value.IsObject)
-        {
-            if (value.IsSymbol)
-            {
-                throw DomExceptionBinding.Throw(realm, "DataCloneError", "Symbol values cannot be cloned");
-            }
-
-            return value;
-        }
-
-        var obj = value.AsObject;
-        if (seen.TryGetValue(obj, out var existing))
-        {
-            return JsValue.Object(existing);
-        }
-
-        if (obj is JsArrayBuffer buffer)
-        {
-            return JsValue.Object(NewArrayBuffer(realm, buffer.GetSpan().ToArray()));
-        }
-
-        if (obj is JsTypedArray ta)
-        {
-            return JsValue.Object(NewUint8Array(realm, ta.Buffer.GetSpan(ta.ByteOffset, ta.ByteLength).ToArray()));
-        }
-
-        if (obj is BlobObject blob)
-        {
-            return JsValue.Object(blob.CloneForRealm(realm));
-        }
-
-        if (AbstractOperations.IsCallable(value))
-        {
-            throw DomExceptionBinding.Throw(realm, "DataCloneError", "Function objects cannot be cloned");
-        }
-
-        JsObject clone;
-        if (obj is JsArray arr)
-        {
-            var c = new JsArray(realm);
-            seen[obj] = c;
-            for (var i = 0; i < arr.Length; i++)
-            {
-                c.Push(CloneValue(realm, arr[i], seen));
-            }
-
-            clone = c;
-        }
-        else
-        {
-            clone = new JsObject(realm.ObjectPrototype);
-            seen[obj] = clone;
-            foreach (var key in obj.EnumerableKeys())
-            {
-                clone.DefineOwnProperty(key, PropertyDescriptor.Data(CloneValue(realm, obj.Get(key), seen), true, true, true));
-            }
-        }
-        return JsValue.Object(clone);
     }
 
     private static void InstallPairIterators(JsRealm realm, JsObject proto, Func<JsValue, IReadOnlyList<(string Name, string Value)>> entriesFor)
@@ -1066,9 +1003,6 @@ internal class BlobObject : JsObject
     public byte[] Bytes { get; }
     public string Type { get; }
 
-    public virtual BlobObject CloneForRealm(JsRealm realm)
-        => new(realm.GlobalObject.Get("Blob").AsObject.Get("prototype").AsObject, Bytes.ToArray(), Type);
-
     public static BlobObject Require(JsRealm realm, JsValue value)
     {
         if (value.IsObject && value.AsObject is BlobObject b)
@@ -1090,9 +1024,6 @@ internal sealed class FileObject : BlobObject
 
     public string Name { get; }
     public long LastModified { get; }
-
-    public override BlobObject CloneForRealm(JsRealm realm)
-        => new FileObject(realm.GlobalObject.Get("File").AsObject.Get("prototype").AsObject, Bytes.ToArray(), Type, Name, LastModified);
 
     public static FileObject RequireFile(JsRealm realm, JsValue value)
     {

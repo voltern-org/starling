@@ -38,7 +38,7 @@ public sealed class ScrollEventBindingTests
         var engine = new LayoutEngine(new StyleEngine()) { ScrollState = store };
         engine.LayoutDocument(doc, new Size(800, 600));
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc);
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
         return (runtime, doc, store);
     }
 

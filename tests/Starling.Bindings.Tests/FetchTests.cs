@@ -357,8 +357,7 @@ public sealed class FetchTests
         doc.AppendChild(doc.CreateElement("html"));
         var runtime = new JsRuntime();
         var client = new StarlingHttpClient();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(
-            DocumentUrl: url, HttpClient: client));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create(url), new WindowInstallOptions(HttpClient: client));
         return (runtime, doc, client);
     }
 

@@ -6,10 +6,9 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings.Tests;
 
 [TestClass]
-[DoNotParallelize]
 public sealed class StorageTests
 {
-    public StorageTests() => StorageBinding.ResetForTests();
+    private readonly Js.Hosting.WebStorage _localStorage = new();
 
     [TestMethod]
     public void SetItem_then_getItem_round_trips()
@@ -127,7 +126,7 @@ public sealed class StorageTests
         """).AsString.Should().Be("one,two");
     }
 
-    private static JsRuntime BuildEnv(string url)
+    private JsRuntime BuildEnv(string url)
     {
         var doc = new Document();
         var html = doc.CreateElement("html");
@@ -135,7 +134,9 @@ public sealed class StorageTests
         doc.AppendChild(html);
         html.AppendChild(body);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(DocumentUrl: url));
+        var history = new Js.Hosting.SessionHistory();
+        history.Navigate(url);
+        WindowBinding.Install(runtime, doc, new Js.Hosting.WindowState(_localStorage, new(), history));
         return runtime;
     }
 
