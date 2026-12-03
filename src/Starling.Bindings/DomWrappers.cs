@@ -28,10 +28,9 @@ public static class DomWrappers
 
     /// <summary>Return the JS wrapper for <paramref name="target"/> on the
     /// supplied realm. Allocates a new wrapper the first time a node is
-    /// observed; returns the cached wrapper on subsequent calls. Non-Node
-    /// EventTargets (e.g. Window's <see cref="InMemoryEventTarget"/>) fall back
-    /// to a transient plain JS object — currently unused outside synthetic
-    /// scenarios.</summary>
+    /// observed; returns the cached wrapper on subsequent calls. The target of
+    /// the Window maps to the global object. Other non-Node EventTargets fall
+    /// back to a transient plain JS object.</summary>
     public static JsObject Wrap(JsRealm realm, EventTarget target)
     {
         ArgumentNullException.ThrowIfNull(realm);
@@ -40,6 +39,12 @@ public static class DomWrappers
         {
             return WrapNode(realm, node);
         }
+        // The target of the Window is the global object.
+        if (ReferenceEquals(EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject)), target))
+        {
+            return realm.GlobalObject;
+        }
+
         // Fallback: return a fresh wrapper bound to the host. Not cached.
         var proto = realm.EventTargetPrototype ?? realm.ObjectPrototype;
         var fresh = new JsObject(proto);

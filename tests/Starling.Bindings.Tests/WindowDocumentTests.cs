@@ -59,6 +59,21 @@ public sealed class WindowDocumentTests
     }
 
     [TestMethod]
+    public void Window_listener_gets_the_window_as_this_and_as_the_event_targets()
+    {
+        // DOM §2.7 inner invoke: the callback this value is the current target.
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var seen = [];
+            window.addEventListener('ping', function (e) {
+                seen.push(this === window, e.currentTarget === window, e.target === window);
+            });
+            window.dispatchEvent(new Event('ping'));
+            result = seen.join();
+        """).AsString.Should().Be("true,true,true");
+    }
+
+    [TestMethod]
     public void Element_id_attribute_round_trips()
     {
         var (runtime, _) = BuildEnv();
