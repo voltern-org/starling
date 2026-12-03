@@ -83,9 +83,11 @@ public static class WeakSetCtor
                 break;
             }
 
+            // §7.4.8 IteratorStepValue: a throwing `value` getter ends the
+            // iteration without closing the iterator.
+            var value = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
             try
             {
-                var value = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
                 AbstractOperations.Call(realm.ActiveVm, adder, JsValue.Object(s), new[] { value });
             }
             catch

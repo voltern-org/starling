@@ -133,10 +133,11 @@ public static class SetCtor
                 break;
             }
 
-            JsValue value;
+            // §7.4.8 IteratorStepValue: a throwing `value` getter ends the
+            // iteration without closing the iterator.
+            var value = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
             try
             {
-                value = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
                 AbstractOperations.Call(realm.ActiveVm, adder, JsValue.Object(set), new[] { value });
             }
             catch

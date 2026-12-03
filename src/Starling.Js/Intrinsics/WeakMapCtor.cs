@@ -130,16 +130,9 @@ public static class WeakMapCtor
                 break;
             }
 
-            JsValue entry;
-            try
-            {
-                entry = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
-            }
-            catch
-            {
-                AbstractOperations.IteratorClose(realm.ActiveVm, record, isThrowing: true);
-                throw;
-            }
+            // §7.4.8 IteratorStepValue: a throwing `value` getter ends the
+            // iteration without closing the iterator.
+            var entry = AbstractOperations.IteratorValue(realm.ActiveVm, next.Value);
             if (!entry.IsObject)
             {
                 AbstractOperations.IteratorClose(realm.ActiveVm, record, isThrowing: true);
