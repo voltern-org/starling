@@ -4601,7 +4601,16 @@ public sealed partial class JsVm
                         frame.ClassPrivateEnvironments!.RemoveAt(frame.ClassPrivateEnvironments.Count - 1);
                     }
 
-                    var classCtor = BuildClassRuntime(template, baseClassValue,
+                    var className = template.Name;
+                    if (template.NameKeySlot >= 0)
+                    {
+                        var nameKey = locals[template.NameKeySlot];
+                        className = FunctionNameFromPropertyKey(nameKey.IsSymbol
+                            ? JsPropertyKey.Symbol(nameKey.AsSymbol)
+                            : JsPropertyKey.String(JsValue.ToStringValue(nameKey)));
+                    }
+
+                    var classCtor = BuildClassRuntime(template, className, baseClassValue,
                         ctorUps, methodUpvalues, fieldUpvalues, staticBlockUpvalues,
                         methodComputedKeys, fieldComputedKeys, frame.EvalScope, frame.FrameVarStore,
                         outerPrivateMap, selfNameCell, ReadDecoratorValues(template.Decorators, locals));
@@ -6542,6 +6551,7 @@ public sealed partial class JsVm
 
     private JsValue BuildClassRuntime(
         Starling.Js.Bytecode.ClassTemplate template,
+        string className,
         JsValue baseClassValue,
         JsValue[] ctorUpvalues,
         JsValue[][] methodUpvalues,
@@ -6659,10 +6669,10 @@ public sealed partial class JsVm
         protoObj.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(ctorInstance), writable: true, enumerable: false, configurable: true));
         // Name override — class name takes precedence over template name.
-        if (!string.IsNullOrEmpty(template.Name))
+        if (!string.IsNullOrEmpty(className))
         {
             ctorInstance.DefineOwnProperty("name",
-                PropertyDescriptor.Data(JsValue.String(template.Name), writable: false, enumerable: false, configurable: true));
+                PropertyDescriptor.Data(JsValue.String(className), writable: false, enumerable: false, configurable: true));
         }
 
         // Static inheritance: constructor's [[Prototype]] = parent ctor (or
@@ -6826,10 +6836,9 @@ public sealed partial class JsVm
         if (decorators is not null)
         {
             ApplyElementDecorators(template, decorators, methodFunctions, methodComputedKeys, fieldComputedKeys);
-            var className = JsValue.String(template.Name);
             for (var d = decorators.Class.Length - 1; d >= 0; d--)
             {
-                CallDecorator(decorators.Class[d], JsValue.Object(ctorInstance), "class", className, isStatic: null, isPrivate: null);
+                CallDecorator(decorators.Class[d], JsValue.Object(ctorInstance), "class", JsValue.String(className), isStatic: null, isPrivate: null);
             }
         }
 

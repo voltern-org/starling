@@ -772,6 +772,9 @@ public class JsClassTests
     [Spec("tc39-decorators", "https://github.com/tc39/proposal-decorators", "Decorators")]
     [SpecFact]
     [DataRow("@d('a') @d('b') class C {}", "b:class:C,a:class:C")]
+    [DataRow("var o = { ['x']: @d('a') class {} }; var C = (@d('b') class {}); var s = { [Symbol('s')]: @d('c') class {} }", "a:class:x,b:class:C,c:class:[s]")]
+    [DataRow("class K { static ['f'] = @d('a') class {}; static g = (@d('b') class {}) }", "a:class:f,b:class:g")]
+    [DataRow("var o = { ['x']: @(v => { log.push(v.name) }) class {} }; var C = (@(v => { log.push(v.name) }) class {}); log.push(o.x.name, C.name)", "x,C,x,C")]
     [DataRow("class C { @d('m') m() {} @d('s') static #p() {} @d('f') f = 1; @d('x') accessor x; @d('g') get [k]() {} }",
         "s:method:#p:true:true:function,m:method:m:false:false:function,x:accessor:x:false:false:object,g:getter:key:false:false:function,f:field:f:false:false:undefined")]
     [DataRow("@d('c') class C { @d('m') m() {} }", "m:method:m:false:false:function,c:class:C")]

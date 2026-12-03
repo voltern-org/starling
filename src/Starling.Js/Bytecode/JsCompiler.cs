@@ -1647,9 +1647,9 @@ public sealed partial class JsCompiler
             return;
         }
 
-        if (rhs is ClassExpression { Name: null, IsParenthesized: false } anonClass)
+        if (rhs is ClassExpression { Name: null } anonClass)
         {
-            EmitClassValue(null, anonClass.BaseClass, anonClass.Body, anonClass.Decorators, inferredName: name);
+            EmitClassValue(null, anonClass.BaseClass, anonClass.Body, anonClass.Decorators, nameKeySlot: -1, inferredName: name);
             return;
         }
 
@@ -1658,6 +1658,24 @@ public sealed partial class JsCompiler
         {
             _b.EmitU16(Opcode.SetFunctionName, _b.AddConstant(name));
         }
+    }
+
+    /// <summary>§named-evaluation with a computed property key on top of the
+    /// stack: emits <paramref name="rhs"/> above the key. An anonymous class is
+    /// named from the key while it is built, so its decorators and static
+    /// elements see the name; the caller still stamps other functions.</summary>
+    private void EmitNamedEvaluationByKey(Expression rhs)
+    {
+        if (rhs is ClassExpression { Name: null } anonClass)
+        {
+            _b.Emit(Opcode.Dup);
+            var keySlot = _b.ReserveLocal();
+            EmitStoreLocalSlot(keySlot);
+            EmitClassValue(null, anonClass.BaseClass, anonClass.Body, anonClass.Decorators, nameKeySlot: keySlot);
+            return;
+        }
+
+        EmitExpression(rhs);
     }
 
     /// <summary>Compile a function body. Parameters get the first N local
@@ -6523,7 +6541,7 @@ public sealed partial class JsCompiler
             {
                 EmitComputedKey(prop.Key);           // [obj, key]
                 _b.Emit(Opcode.ToPropertyKey);       // [obj, key]
-                EmitExpression(prop.Value);          // [obj, key, value]
+                EmitNamedEvaluationByKey(prop.Value); // [obj, key, value]
                 if (IsAnonymousFunctionDefinition(prop.Value))
                 {
                     _b.Emit(Opcode.SetFunctionNameComputed); // [obj, key, value]

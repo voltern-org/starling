@@ -1053,7 +1053,7 @@ public sealed partial class JsCompiler
     /// upvalue cell (the classic path writes to the global object).</summary>
     private void EmitModuleClassDeclaration(string name, ClassDeclaration cd)
     {
-        EmitClassValue(cd.Name, cd.BaseClass, cd.Body, cd.Decorators);
+        EmitClassValue(cd.Name, cd.BaseClass, cd.Body, cd.Decorators, nameKeySlot: -1);
         StoreModuleBinding(name);
     }
 }

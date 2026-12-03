@@ -27,7 +27,7 @@ public sealed partial class JsCompiler
             // Function/block class declarations are lexical. Keep their binding
             // local so a nested IIFE class cannot resolve to a same-named outer
             // function declaration.
-            EmitClassValue(cd.Name, cd.BaseClass, cd.Body, cd.Decorators, bindNameToGlobal: false);
+            EmitClassValue(cd.Name, cd.BaseClass, cd.Body, cd.Decorators, nameKeySlot: -1, bindNameToGlobal: false);
             _b.Emit(Opcode.Dup);
             EmitStoreLocalSlot(localSlot);
             _b.Emit(Opcode.Pop);
@@ -40,7 +40,7 @@ public sealed partial class JsCompiler
         // binding before static elements run so a `static { … C … }` block or
         // `static p = C.q` field sees the class; the InitGlobalLex below
         // re-initializes with the same value (idempotent).
-        EmitClassValue(cd.Name, cd.BaseClass, cd.Body, cd.Decorators, bindNameToGlobal: true);
+        EmitClassValue(cd.Name, cd.BaseClass, cd.Body, cd.Decorators, nameKeySlot: -1, bindNameToGlobal: true);
         var classNameIdx = _b.AddConstant(cd.Name.Name);
         if (IsGlobalLexicalScope)
         {
@@ -74,7 +74,7 @@ public sealed partial class JsCompiler
 
     private void EmitClassExpression(ClassExpression ce)
     {
-        EmitClassValue(ce.Name, ce.BaseClass, ce.Body, ce.Decorators);
+        EmitClassValue(ce.Name, ce.BaseClass, ce.Body, ce.Decorators, nameKeySlot: -1);
     }
 
     /// <summary>§13.3.7.1 — the two halves of a <c>super[expr]</c> reference
@@ -91,7 +91,7 @@ public sealed partial class JsCompiler
     }
 
     private void EmitClassValue(Identifier? name, Expression? baseExpr, ClassBody body,
-        IReadOnlyList<Expression> decorators, bool bindNameToGlobal = false, string? inferredName = null)
+        IReadOnlyList<Expression> decorators, int nameKeySlot, bool bindNameToGlobal = false, string? inferredName = null)
     {
         // Class decorators are evaluated before the class scope exists.
         var classDecoratorSlots = EmitDecoratorValues(decorators);
@@ -259,6 +259,7 @@ public sealed partial class JsCompiler
                 selfNameSlot)
             {
                 PreMintsPrivateNames = preMintsPrivateNames,
+                NameKeySlot = nameKeySlot,
                 Decorators = classDecoratorSlots.Length == 0 && decoratedElements.Count == 0
                     ? null
                     : new ClassDecorators(classDecoratorSlots, decoratedElements),
@@ -789,7 +790,7 @@ public sealed partial class JsCompiler
             sub._b.Emit(Opcode.LoadCallerArgs);
             sub.EmitExpression(new NumericLiteral(0, field.Start, field.Start));
             sub._b.Emit(Opcode.LoadComputed);       // [key]
-            sub.EmitExpression(field.Initializer);  // [key, fn]
+            sub.EmitNamedEvaluationByKey(field.Initializer); // [key, fn]
             sub._b.Emit(Opcode.SetFunctionNameComputed);
             sub._b.Emit(Opcode.Swap);
             sub._b.Emit(Opcode.Pop);                // [fn]

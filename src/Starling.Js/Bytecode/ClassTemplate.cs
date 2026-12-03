@@ -72,6 +72,11 @@ public sealed class ClassTemplate
     /// brands; <c>BuildClass</c> then uses that environment.</summary>
     public required bool PreMintsPrivateNames { get; init; }
 
+    /// <summary>For an anonymous class named by a computed property key, the
+    /// local slot holding that key; -1 otherwise. <c>BuildClass</c> names the
+    /// class from it before decorators and static elements run.</summary>
+    public required int NameKeySlot { get; init; }
+
     /// <summary>The local slots holding evaluated decorator values, or null
     /// when neither the class nor any element is decorated.</summary>
     public required ClassDecorators? Decorators { get; init; }
