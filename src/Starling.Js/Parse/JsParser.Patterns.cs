@@ -269,6 +269,10 @@ public ref partial struct JsParser
             // SyntaxErrors (only the bare literal forms reinterpret).
             ArrayExpression { IsParenthesized: true } or ObjectExpression { IsParenthesized: true }
                 => throw new JsParseException("parenthesized pattern is not a valid assignment target", expr.Start),
+            // §13.15.5.1 — an element or property value with an initializer
+            // may not be parenthesized: `[(a = 5)] = []` is an early error.
+            AssignmentExpression { IsParenthesized: true }
+                => throw new JsParseException("parenthesized assignment is not a valid destructuring target", expr.Start),
             ArrayExpression array => ReinterpretArrayPattern(array),
             ObjectExpression obj => ReinterpretObjectPattern(obj),
             AssignmentExpression { Op: JsTokenKind.Eq } assignment => new AssignmentPattern(
@@ -358,7 +362,7 @@ public ref partial struct JsParser
                 elements.Add(new ArrayPatternRestElement(ReinterpretAssignmentTarget(spread.Argument), spread.Start, spread.End));
                 continue;
             }
-            if (element is AssignmentExpression { Op: JsTokenKind.Eq } assignment)
+            if (element is AssignmentExpression { Op: JsTokenKind.Eq, IsParenthesized: false } assignment)
             {
                 var target = ReinterpretAssignmentTarget(assignment.Target);
                 elements.Add(new ArrayPatternBindingElement(target, assignment.Value, assignment.Start, assignment.End));
@@ -394,7 +398,7 @@ public ref partial struct JsParser
 
             var value = prop.Value;
             Expression? fallback = null;
-            if (value is AssignmentExpression { Op: JsTokenKind.Eq } assignment)
+            if (value is AssignmentExpression { Op: JsTokenKind.Eq, IsParenthesized: false } assignment)
             {
                 value = assignment.Target;
                 fallback = assignment.Value;

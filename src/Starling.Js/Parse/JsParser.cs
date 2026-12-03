@@ -553,12 +553,10 @@ public ref partial struct JsParser
                     Async: async, start, block.End, Strict: strict,
                     SourceText: SourceSlice(start, block.End));
             }
-            // The concise body is AssignmentExpression[+In]; a for-header [NoIn]
-            // restriction never reaches an arrow body, so allow `in` again here.
-            // A concise body has no directive prologue, so strictness is just
-            // the inherited surrounding strictness.
-            var savedNoIn = _disallowInDepth;
-            _disallowInDepth = 0;
+            // §15.3 — the concise body is ExpressionBody[?In], so a for-header
+            // [~In] restriction carries into it: `for (x => 0 in 1;;)` is an
+            // error. A concise body has no directive prologue, so strictness is
+            // just the inherited surrounding strictness.
             // A concise body is not formal parameters; clear the restriction so
             // an enclosing param context (an arrow nested in another's default)
             // does not leak in.
@@ -566,7 +564,7 @@ public ref partial struct JsParser
             _inFormalParameters = false;
             Expression expr;
             try { expr = ParseAssignment(); }
-            finally { _disallowInDepth = savedNoIn; _inFormalParameters = savedInParams; }
+            finally { _inFormalParameters = savedInParams; }
             ValidateParameters(@params, _strict, forceDuplicateCheck: true);
             return new ArrowFunctionExpression(@params, expr, IsExpression: true,
                 Async: async, start, expr.End, Strict: _strict,
@@ -1110,6 +1108,13 @@ public ref partial struct JsParser
             end = _current.Start;
             Expect(JsTokenKind.RParen, "expected ')' in new arguments");
         }
+        // §13.3 — an OptionalChain follows a MemberExpression or CallExpression,
+        // never a NewExpression without arguments: `new o?.C()` is an error.
+        else if (Check(JsTokenKind.QuestionDot))
+        {
+            throw new JsParseException("an optional chain may not follow 'new' without arguments", _current.Start);
+        }
+
         return new NewExpression(callee, args, start, end);
     }
 
@@ -1468,19 +1473,29 @@ public ref partial struct JsParser
                 return new Identifier(t.Lexeme, t.Start, t.End);
             case JsTokenKind.LParen:
                 Advance();
-                var inner = ParseAssignment();
-                // Allow comma to form sequence inside parens.
-                if (Match(JsTokenKind.Comma))
+                // §13.2 — a ParenthesizedExpression is Expression[+In], so a
+                // for-header [~In] restriction does not reach inside.
+                var groupNoIn = _disallowInDepth;
+                _disallowInDepth = 0;
+                Expression inner;
+                try
                 {
-                    var parts = new List<Expression> { inner };
-                    do { parts.Add(ParseAssignment()); }
-                    while (Match(JsTokenKind.Comma));
-                    Expect(JsTokenKind.RParen, "expected ')' to close grouping");
-                    var seq = new SequenceExpression(parts, parts[0].Start, parts[^1].End);
-                    _parenthesized.Add(seq);
-                    seq.IsParenthesized = true;
-                    return seq;
+                    inner = ParseAssignment();
+                    // Allow comma to form sequence inside parens.
+                    if (Match(JsTokenKind.Comma))
+                    {
+                        var parts = new List<Expression> { inner };
+                        do { parts.Add(ParseAssignment()); }
+                        while (Match(JsTokenKind.Comma));
+                        Expect(JsTokenKind.RParen, "expected ')' to close grouping");
+                        var seq = new SequenceExpression(parts, parts[0].Start, parts[^1].End);
+                        _parenthesized.Add(seq);
+                        seq.IsParenthesized = true;
+                        return seq;
+                    }
                 }
+                finally { _disallowInDepth = groupNoIn; }
+
                 Expect(JsTokenKind.RParen, "expected ')' to close grouping");
                 // §13.6 — record that this expression was parenthesized so a
                 // grouped unary base of `**` (e.g. `(-1) ** 2`) is accepted while

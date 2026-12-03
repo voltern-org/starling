@@ -421,6 +421,50 @@ public class JsParserEarlyErrorTests
     }
 
     [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-destructuring-assignment-static-semantics-early-errors", "13.15.5.1 Static Semantics: Early Errors")]
+    public void Parenthesized_assignment_is_not_a_destructuring_element()
+    {
+        Bad("var a; [(a = 5)] = [1];");
+        Bad("var a, b; ({ a: (b = 7) } = {});");
+        Bad("var o = {}; [(o.x = 1)] = [];");
+        Ok("var a; [(a) = 5] = [1];");
+        Ok("var a, b; ({ a: (a) = 5, b } = {});");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-variable-statement", "14.3.2 Variable Statement")]
+    public void Binding_pattern_declaration_needs_an_initializer()
+    {
+        Bad("var [a];");
+        Bad("var {a};");
+        Bad("let [a];");
+        Bad("var x = 1, [y];");
+        Ok("var [a] = [];");
+        Ok("let {a} = {}, b;");
+        Ok("for (var [a] of []) ;");
+        Ok("for (let {a} in {}) ;");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-arrow-function-definitions", "15.3 Arrow Function Definitions")]
+    public void Arrow_concise_body_in_a_for_head_keeps_the_in_restriction()
+    {
+        Bad("for (x => 0 in 1;;) break;");
+        Ok("for (x => (0 in 1);;) break;");
+        Ok("for (var f = x => { return 0 in {}; };;) break;");
+    }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-left-hand-side-expressions", "13.3 Left-Hand-Side Expressions")]
+    public void Optional_chain_after_new_without_arguments_is_an_error()
+    {
+        Bad("new o?.C();");
+        Bad("new o?.['C']();");
+        Bad("new C?.();");
+        Ok("new C()?.x;");
+    }
+
+    [SpecFact]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-labelled-statements-static-semantics-early-errors", "14.13.1 Static Semantics: Early Errors")]
     public void Label_identifier_rules()
     {

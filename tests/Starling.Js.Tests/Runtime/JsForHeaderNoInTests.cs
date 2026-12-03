@@ -23,9 +23,15 @@ public class JsForHeaderNoInTests
 
     [SpecFact]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-for-statement", "14.7.4 The for Statement")]
-    public void In_operator_allowed_inside_arrow_concise_body_in_for_initializer()
-        => Eval("var r=false; for(var f=()=>'x' in {x:1}; !r; r=true){ r = f(); } r")
-            .AsBool.Should().BeTrue();
+    public void In_operator_in_an_arrow_concise_body_in_a_for_initializer_needs_parentheses()
+    {
+        // §15.3 — ConciseBody[?In] keeps the header's [~In]; a block body or a
+        // parenthesized expression lifts it.
+        Eval("var r=false; for(var f=()=>('x' in {x:1}); !r; r=true){ r = f(); } r").AsBool.Should().BeTrue();
+        Eval("var r=false; for(var f=()=>{ return 'x' in {x:1}; }; !r; r=true){ r = f(); } r").AsBool.Should().BeTrue();
+        var bare = () => new JsParser("for(var f=()=>'x' in {x:1}; ;) break;").ParseProgram();
+        bare.Should().Throw<JsParseException>();
+    }
 
     [SpecFact]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-for-statement", "14.7.4 The for Statement")]

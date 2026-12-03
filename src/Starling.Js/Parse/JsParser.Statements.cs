@@ -490,15 +490,7 @@ public ref partial struct JsParser
                     }
                 }
 
-                // §14.3.1, §14.3.2 — outside a for-in/of head, a const binding
-                // and a binding pattern each need an initializer.
-                foreach (var d in ((VariableDeclaration)init).Declarations)
-                {
-                    if (d.Init is null && (kind == "const" || d.Id is not Identifier))
-                    {
-                        throw new JsParseException("missing initializer in for-loop declaration", d.Start);
-                    }
-                }
+                RequireInitializers((VariableDeclaration)init, kind);
             }
             else
             {
@@ -940,22 +932,22 @@ public ref partial struct JsParser
         var start = _current.Start;
         Advance(); // var / let / const
         var decl = ParseVarBody(kind, start);
-        // §14.3.1 — a `const` declaration outside a for-in/for-of head must
-        // initialize every binding. (The for-head form is parsed via
-        // ParseVarHeadless and never reaches here.)
-        if (kind == "const")
-        {
-            foreach (var d in decl.Declarations)
-            {
-                if (d.Init is null)
-                {
-                    throw new JsParseException(
-                        "missing initializer in const declaration", d.Start);
-                }
-            }
-        }
+        RequireInitializers(decl, kind);
         ConsumeSemicolonOrAsi();
         return decl;
+    }
+
+    /// <summary>§14.3.1, §14.3.2 — outside a for-in/for-of head, a `const`
+    /// binding and a binding pattern each need an initializer.</summary>
+    private static void RequireInitializers(VariableDeclaration decl, string kind)
+    {
+        foreach (var d in decl.Declarations)
+        {
+            if (d.Init is null && (kind == "const" || d.Id is not Identifier))
+            {
+                throw new JsParseException($"missing initializer in {kind} declaration", d.Start);
+            }
+        }
     }
 
     /// <summary>Same as <see cref="ParseVar"/> but assumes the keyword has
