@@ -4061,7 +4061,7 @@ public sealed partial class JsVm
                     }
                     else
                     {
-                        sobj.Set(name, value);
+                        sobj.SetPrivateElement(name, PropertyDescriptor.Data(value, writable: true, enumerable: false, configurable: false));
                     }
                     Push(frame, ref stack, ref sp, ref maxSp, value);
                     break;
@@ -4077,22 +4077,21 @@ public sealed partial class JsVm
                         throw new JsThrow(_runtime.Realm.NewTypeError("Cannot define private field on non-object"));
                     }
 
-                    if (receiver.AsObject.HasPrivateBrand(ResolvePrivateBrand(frame, name)))
-                    {
-                        throw new JsThrow(_runtime.Realm.NewTypeError(
-                            "Cannot initialize the same private member twice on the same object"));
-                    }
-
-                    // §7.3.28 PrivateFieldAdd step 3 — a non-extensible target
-                    // rejects new private elements (stabilized objects stay
-                    // stable): TypeError before any state changes.
+                    // §7.3.27 PrivateFieldAdd: IsExtensible(O) (the only step a Proxy
+                    // can observe) comes before the duplicate check.
                     if (!receiver.AsObject.Extensible)
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(
                             "Cannot define a private field on a non-extensible object"));
                     }
 
-                    receiver.AsObject.DefineOwnProperty(name,
+                    if (receiver.AsObject.HasPrivateBrand(ResolvePrivateBrand(frame, name)))
+                    {
+                        throw new JsThrow(_runtime.Realm.NewTypeError(
+                            "Cannot initialize the same private member twice on the same object"));
+                    }
+
+                    receiver.AsObject.SetPrivateElement(name,
                         PropertyDescriptor.Data(value, writable: true, enumerable: false, configurable: false));
                     // §7.3.28 PrivateFieldAdd installs the private element onto
                     // the receiver's [[PrivateElements]] — i.e. the brand. The
@@ -4144,6 +4143,13 @@ public sealed partial class JsVm
                     if (fieldFn?.InstancePrivateBrands is { } brands && frame.ThisV.IsObject)
                     {
                         var brandObj = frame.ThisV.AsObject;
+                        // One IsExtensible(obj) for all private methods, before any is added.
+                        if (!brandObj.Extensible)
+                        {
+                            throw new JsThrow(_runtime.Realm.NewTypeError(
+                                "Cannot add a private method to a non-extensible object"));
+                        }
+
                         foreach (var b in brands)
                         {
                             // §7.3.31 PrivateMethodOrAccessorAdd steps 2-4.
@@ -4151,12 +4157,6 @@ public sealed partial class JsVm
                             {
                                 throw new JsThrow(_runtime.Realm.NewTypeError(
                                     "Cannot initialize the same private member twice on the same object"));
-                            }
-
-                            if (!brandObj.Extensible)
-                            {
-                                throw new JsThrow(_runtime.Realm.NewTypeError(
-                                    "Cannot add a private method to a non-extensible object"));
                             }
 
                             brandObj.AddPrivateBrand(b, fieldFn!.HomeObject);
@@ -6084,7 +6084,15 @@ public sealed partial class JsVm
                         writable: false, enumerable: false, configurable: true));
                 }
 
-                InstallMethodOrAccessor(owner, keyForInstall, m.Kind, fnInstance);
+                if (m.MangledPrivateKey is not null)
+                {
+                    InstallPrivateMethodOrAccessor(owner, keyForInstall, m.Kind, fnInstance);
+                }
+                else
+                {
+                    InstallMethodOrAccessor(owner, keyForInstall, m.Kind, fnInstance);
+                }
+
                 if (m.MangledPrivateKey is { } mangledMethod)
                 {
                     var brandName = evalPrivateMap is not null && evalPrivateMap.TryGetValue(mangledMethod, out var uniq)
@@ -6281,7 +6289,7 @@ public sealed partial class JsVm
                 var key = f.MangledPrivateKey ?? f.StaticKey!;
                 if (f.MangledPrivateKey is not null)
                 {
-                    ctorInstance.DefineOwnProperty(key,
+                    ctorInstance.SetPrivateElement(key,
                         PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: false, configurable: false));
                     // §15.7.10 — only the constructor object carries the brand
                     // for a static private field.
@@ -6381,14 +6389,31 @@ public sealed partial class JsVm
     {
         if (obj.PrivateMethodHolder(brand) is { } holder)
         {
-            return (holder.GetOwnPropertyDescriptor(name), false);
+            return (holder.GetPrivateElement(name), false);
         }
 
-        return (obj.GetOwnPropertyDescriptor(name), true);
+        return (obj.GetPrivateElement(name), true);
     }
 
     private static void InstallMethodOrAccessor(JsObject owner, string key, Starling.Js.Bytecode.ClassMethodKind kind, JsFunction fn)
         => InstallMethodOrAccessor(owner, JsPropertyKey.String(key), kind, fn);
+
+    /// <summary>Stores a private method or accessor in the holder's private
+    /// elements; a getter and setter pair shares one element.</summary>
+    private static void InstallPrivateMethodOrAccessor(JsObject holder, string key, Starling.Js.Bytecode.ClassMethodKind kind, JsFunction fn)
+    {
+        var existing = holder.GetPrivateElement(key);
+        holder.SetPrivateElement(key, kind switch
+        {
+            Starling.Js.Bytecode.ClassMethodKind.Method
+                => PropertyDescriptor.Data(JsValue.Object(fn), writable: false, enumerable: false, configurable: false),
+            Starling.Js.Bytecode.ClassMethodKind.Get
+                => PropertyDescriptor.Accessor(fn, existing is { IsAccessor: true } e ? e.Setter : null, enumerable: false, configurable: false),
+            Starling.Js.Bytecode.ClassMethodKind.Set
+                => PropertyDescriptor.Accessor(existing is { IsAccessor: true } e ? e.Getter : null, fn, enumerable: false, configurable: false),
+            _ => throw new System.Diagnostics.UnreachableException(),
+        });
+    }
 
     /// <summary>wp:M3-04f — install a method/accessor under a runtime property
     /// key (String <em>or</em> Symbol), used for computed class members such

@@ -372,6 +372,62 @@ public class ProxyTests
         ").AsBool.Should().BeFalse();
     }
 
+    private const string TrapLog = @"
+        var log = [];
+        var handler = {};
+        ['defineProperty', 'getOwnPropertyDescriptor', 'get', 'set', 'has', 'ownKeys', 'isExtensible', 'preventExtensions']
+            .forEach(function (k) { handler[k] = function () { log.push(k); return Reflect[k].apply(null, arguments); }; });
+        class Base { constructor(o) { return o; } }
+        class C extends Base {
+            #x = 1;
+            #m() { return 'm'; }
+            get #a() { return this.#x; }
+            static get(o) { return o.#x; }
+            static set(o, v) { o.#x = v; }
+            static call(o) { return o.#m() + o.#a; }
+        }
+        var t = {};
+        var p = new Proxy(t, handler);
+    ";
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-privatefieldadd", "7.3.27 PrivateFieldAdd")]
+    [SpecFact]
+    public void Private_elements_on_a_proxy_receiver_stay_out_of_the_target()
+    {
+        Eval(TrapLog + @"
+            new C(p);
+            var added = log.join();
+            log.length = 0;
+            C.set(p, 5);
+            [Reflect.ownKeys(t).length, added, C.get(p), C.call(p), log.join()].join('|');
+        ").AsString.Should().Be("0|isExtensible,isExtensible|5|m5|");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-privateelementfind", "7.3.26 PrivateElementFind")]
+    [SpecFact]
+    public void Private_elements_are_not_own_property_keys()
+    {
+        Eval(TrapLog + @"
+            class D { #y = 1; static #z = 2; #n() {} }
+            var o = new C({});
+            [Reflect.ownKeys(o).length, Object.getOwnPropertyNames(new D()).length,
+             Object.getOwnPropertyNames(C.prototype).join(), Object.getOwnPropertyNames(D).join()].join('|');
+        ").AsString.Should().Be("0|0|constructor|length,name,prototype");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-privatefieldadd", "7.3.27 PrivateFieldAdd")]
+    [SpecFact]
+    public void Private_field_add_checks_extensibility_through_the_proxy_trap()
+    {
+        Eval(TrapLog + @"
+            Object.preventExtensions(p);
+            log.length = 0;
+            var r;
+            try { new C(p); r = 'added'; } catch (e) { r = e.constructor.name; }
+            r + '|' + log.join();
+        ").AsString.Should().Be("TypeError|isExtensible");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinaryget", "10.1.8.1 OrdinaryGet")]
     [SpecFact]
     public void Get_through_a_proxy_on_the_prototype_chain_calls_its_get_trap()
