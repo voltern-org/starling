@@ -67,6 +67,11 @@ public sealed class ClassTemplate
     /// name is bound to a global instead).</summary>
     public int SelfNameSlot { get; }
 
+    /// <summary>True when an <see cref="Opcode.EnterClassPrivateEnvironment"/>
+    /// before the computed keys already minted this evaluation's private
+    /// brands; <c>BuildClass</c> then uses that environment.</summary>
+    public required bool PreMintsPrivateNames { get; init; }
+
     public ClassTemplate(
         string name,
         JsFunction constructorTemplate,

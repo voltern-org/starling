@@ -265,6 +265,40 @@ public class CallsAndSuperRegressionTests
 
         """;
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-makesuperpropertyreference", "13.3.7.3 MakeSuperPropertyReference")]
+    [SpecFact]
+    public void Super_reference_receiver_is_the_this_value_even_when_undefined()
+        => Eval("""
+            class C { get p() { return this; } set q(v) { C.seen = this; } }
+            class D extends C {
+                s() { return super.p; }
+                e() { return super['p']; }
+                w() { super.q = 1; return C.seen; }
+                d() { super.z = 1; }
+            }
+            var r = [new D().s.call(undefined), new D().e.call(undefined), new D().w.call(undefined),
+                new D().s.call(null), new D().s.call(3)].map(String);
+            try { new D().d.call(undefined); r.push('none'); } catch (e) { r.push(e.constructor.name); }
+            r.push(Object.hasOwn(C.prototype, 'z'));
+            r.join();
+            """).AsString.Should().Be("undefined,undefined,undefined,null,3,TypeError,false");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-generator.prototype.return", "27.5.3.4 Generator.prototype.return")]
+    [SpecFact]
+    public void Return_at_yield_in_class_key_runs_finally_as_sloppy_code()
+        => EvalDrained("""
+            var out = [];
+            function* inner() { yield 0; }
+            function* g() { try { class C { [yield 0]() {} } } finally { Object.preventExtensions({}).x = 1; } }
+            function* d() { try { class C { [yield* inner()]() {} } } finally { Object.preventExtensions({}).x = 1; } }
+            for (var gen of [g, d]) {
+                var it = gen(); it.next();
+                try { out.push(it.return(9).value); } catch (e) { out.push(e.constructor.name); }
+            }
+            var ag = (async function* () { try { class C { [yield 0]() {} } } finally { Object.preventExtensions({}).x = 1; } })();
+            ag.next().then(() => ag.return(9)).then(v => out.push(v.value), e => out.push(e.constructor.name));
+            """).AsString.Should().Be("9,9,9");
+
     private static JsValue EvalDrained(string src)
     {
         var runtime = new JsRuntime();

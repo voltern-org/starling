@@ -748,5 +748,24 @@ public enum Opcode : byte
     /// key expression runs. No operand. Stack: [...] → [..., base].</summary>
     LoadSuperBase,
 
+    /// <summary>§15.7 — open a class definition: every part of a class is
+    /// strict mode code, including its heritage and computed keys. Makes
+    /// the frame strict until the matching <see cref="ExitClassDefinition"/>.
+    /// Emitted only in sloppy code. No operand; no stack effect.</summary>
+    EnterClassDefinition,
+
+    /// <summary>Close the region opened by <see cref="EnterClassDefinition"/>.
+    /// The frame is strict again only when an enclosing class definition is
+    /// still open or the chunk itself is strict. No stack effect.</summary>
+    ExitClassDefinition,
+
+    /// <summary>[u16 namesIdx] — §15.7.14 step 6: create the class's
+    /// PrivateEnvironment before its computed keys run, so a closure created
+    /// in a key resolves the class's private names. The constant is a
+    /// <c>string[]</c> of mangled names; each gets a fresh brand for this
+    /// evaluation. The following <see cref="BuildClass"/> of a template with
+    /// <c>PreMintsPrivateNames</c> consumes the environment. No stack effect.</summary>
+    EnterClassPrivateEnvironment,
+
     Halt,           // end-of-program sentinel
 }

@@ -86,6 +86,37 @@ public class ClassFieldTests
         ").AsString.Should().Be("x,#y,z,1,w,[s],v");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-instantiatearrowfunctionexpression", "15.3.4 InstantiateArrowFunctionExpression")]
+    [SpecFact]
+    public void Function_that_captures_nothing_resolves_private_names_of_its_class()
+        => Eval(@"
+            class A {
+                #x = 1;
+                m() { return (o => o.#x)(this); }
+                n() { return (function (o) { return o.#x; })(this); }
+                k() { return (o => #x in o)(this); }
+            }
+            [new A().m(), new A().n(), new A().k()].join();
+        ").AsString.Should().Be("1,1,true");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#prod-FieldDefinition", "15.7 FieldDefinition")]
+    [SpecFact]
+    public void Field_initializer_in_async_function_reads_await_as_identifier()
+        => Eval(@"
+            var await = 1, C, D;
+            async function f() { C = class { x = await; s = await + 1; m = await * 3; p = await++; q = await--; }; }
+            async function* g() { D = class { y = () => await; }; }
+            f(); g().next();
+            var c = new C();
+            var r = [c.x, c.s, c.m, c.p, c.q, await, new D().y()];
+            for (var src of ['async () => class { x = await 1 }', 'async () => class { [await] = 1 }',
+                             'function* h() { class K { x = yield; } }'])
+            {
+                try { eval(src); r.push('none'); } catch (e) { r.push(e.constructor.name); }
+            }
+            r.join();
+        ").AsString.Should().Be("1,2,3,1,2,1,1,SyntaxError,SyntaxError,SyntaxError");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

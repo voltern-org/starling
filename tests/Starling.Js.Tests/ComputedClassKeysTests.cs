@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -261,6 +262,54 @@ public class ComputedClassKeysTests
             new Foo().fromObj();
         ").AsString.Should().Be("ok");
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Closure_in_computed_key_sees_the_class_private_names()
+        => Eval(@"
+            var f = [];
+            function make(v) {
+                return class A {
+                    static #x = v;
+                    static [(f.push(o => #x in o), 'm')]() {}
+                    static [(class {}, f.push(o => o.#x), 'k')] = 1;
+                };
+            }
+            var A1 = make(1), A2 = make(2);
+            var r = [f[1](A1), f[3](A2), f[0](A1), f[0](A2)];
+            try { f[1](A2); r.push('none'); } catch (e) { r.push(e.constructor.name); }
+            function* g() { return class B { static #y = 7; static [yield 0]() {} static [(f.push(o => o.#y), yield 1)] = 2; }; }
+            var it = g(); it.next(); it.next('a'); var B = it.next('b').value;
+            r.push(f[4](B));
+            r.join();
+        ").AsString.Should().Be("1,2,true,false,TypeError,7");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation", "15.7.14 ClassDefinitionEvaluation")]
+    [SpecFact]
+    public void Class_evaluated_in_heritage_prototype_getter_keeps_private_names_apart()
+        => Eval(@"
+            var hook;
+            var base = new Proxy(function () {}, { get(t, k) { return hook ? hook(t, k) : t[k]; } });
+            function make() {
+                return class extends base {
+                    static #x;
+                    static [((hook ||= (t, k) => { class X { static #y; } return t[k]; }), 'm')]() {}
+                    static has(o) { return #x in o; }
+                };
+            }
+            var A = make(), B = make();
+            [A.has(B), A.has(A), B.has(A), B.has(B)].join();
+        ").AsString.Should().Be("false,true,false,true");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-class-definitions", "15.7 Class Definitions")]
+    [SpecFact]
+    public void Computed_key_and_heritage_run_in_strict_mode()
+        => Eval(@"
+            function t(f) { try { f(); return 'none'; } catch (e) { return e.constructor.name; } }
+            [t(() => { class b { [Object.preventExtensions({}).p = 4]() {} } }),
+             t(() => { class b { static [Object.preventExtensions({}).p = 5] = 1; } }),
+             t(() => { class b extends (Object.preventExtensions({}).p = 4, Object) {} })].join();
+        ").AsString.Should().Be("TypeError,TypeError,TypeError");
 
     // ----------------------------------------------------- Helpers
 

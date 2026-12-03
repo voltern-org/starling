@@ -94,6 +94,11 @@ public sealed partial class JsCompiler
         IReadOnlyList<Expression> decorators, bool bindNameToGlobal = false, string? inferredName = null)
     {
         RejectDecorators(decorators, body);
+        var sloppy = !_b.IsStrict;
+        if (sloppy)
+        {
+            _b.Emit(Opcode.EnterClassDefinition);
+        }
 
         // §15.7.14 ClassDefinitionEvaluation steps 3-4 — a named class (declaration
         // or expression) gets its own immutable inner binding in a class scope.
@@ -131,6 +136,13 @@ public sealed partial class JsCompiler
             // Collect every declared private name first so forward references
             // inside earlier method bodies resolve.
             CollectPrivateNames(body, classId, privScope);
+            var preMintsPrivateNames = privScope.Count > 0
+                && (body.Methods.Any(m => m.Computed) || body.Fields.Any(f => f.Computed));
+            if (preMintsPrivateNames)
+            {
+                _b.EmitU16(Opcode.EnterClassPrivateEnvironment,
+                    _b.AddConstant(privScope.Values.Distinct(StringComparer.Ordinal).ToArray()));
+            }
 
             // Compile the constructor template (synthesizing one if absent).
             var ctorTemplate = CompileConstructorTemplate(name, baseExpr is not null, body, classId, out var ctorUpvalues);
@@ -222,8 +234,15 @@ public sealed partial class JsCompiler
                 staticBlockEntries,
                 classId,
                 bindNameToGlobal,
-                selfNameSlot);
+                selfNameSlot)
+            {
+                PreMintsPrivateNames = preMintsPrivateNames,
+            };
             _b.EmitU16(Opcode.BuildClass, _b.AddConstant(template));
+            if (sloppy)
+            {
+                _b.Emit(Opcode.ExitClassDefinition);
+            }
 
             // Initialize the inner class-name binding to the freshly-built
             // class. BuildClass leaves the class on the stack (the expression's

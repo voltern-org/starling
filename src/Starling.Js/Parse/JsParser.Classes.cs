@@ -405,11 +405,19 @@ public ref partial struct JsParser
                 var savedFieldModuleAwait = _moduleTopAwait;
                 var savedFieldSuper = _superPropertyDepth;
                 var savedFieldNewTarget = _newTargetDepth;
+                var (savedFieldAsync, savedFieldGen, savedFieldStatic, savedFieldInit) = (_inAsync, _inGenerator, _inStaticBlock, _inFieldInitializer);
                 _moduleTopAwait = false;
+                (_inAsync, _inGenerator, _inStaticBlock, _inFieldInitializer) = (false, false, false, true);
                 _superPropertyDepth = savedFieldSuper + 1;
                 _newTargetDepth = savedFieldNewTarget + 1;
                 try { init = ParseAssignmentAllowingIn(); }
-                finally { _moduleTopAwait = savedFieldModuleAwait; _superPropertyDepth = savedFieldSuper; _newTargetDepth = savedFieldNewTarget; }
+                finally
+                {
+                    _moduleTopAwait = savedFieldModuleAwait;
+                    (_inAsync, _inGenerator, _inStaticBlock, _inFieldInitializer) = (savedFieldAsync, savedFieldGen, savedFieldStatic, savedFieldInit);
+                    _superPropertyDepth = savedFieldSuper;
+                    _newTargetDepth = savedFieldNewTarget;
+                }
             }
             var fieldEnd = _current.End;
             ConsumeSemicolonOrAsi();
@@ -676,7 +684,9 @@ public ref partial struct JsParser
             var savedModuleAwait = _moduleTopAwait;
             var savedSuper = _superPropertyDepth;
             var savedNewTarget = _newTargetDepth;
+            var (savedAsync, savedGen, savedStatic, savedInit) = (_inAsync, _inGenerator, _inStaticBlock, _inFieldInitializer);
             _moduleTopAwait = false;
+            (_inAsync, _inGenerator, _inStaticBlock, _inFieldInitializer) = (false, false, false, true);
             _superPropertyDepth = savedSuper + 1;
             _newTargetDepth = savedNewTarget + 1;
             try
@@ -686,6 +696,7 @@ public ref partial struct JsParser
             finally
             {
                 _moduleTopAwait = savedModuleAwait;
+                (_inAsync, _inGenerator, _inStaticBlock, _inFieldInitializer) = (savedAsync, savedGen, savedStatic, savedInit);
                 _superPropertyDepth = savedSuper;
                 _newTargetDepth = savedNewTarget;
             }

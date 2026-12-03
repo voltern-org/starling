@@ -836,7 +836,9 @@ public sealed partial class JsVm
             // ES strict mode — whether this frame's code runs as strict mode
             // code. Drives strict StoreGlobal (assignment to undeclared global
             // throws) and strict Set/delete failures.
-            FrameStrict = chunk.IsStrict,
+            FrameStrict = chunk.IsStrict || restored?.ClassDefinitionDepth > 0,
+            ClassDefinitionDepth = restored?.ClassDefinitionDepth ?? 0,
+            ClassPrivateEnvironments = restored?.ClassPrivateEnvironments,
             CurrentFunction = currentFunction,
             NewTarget = newTarget ?? (chunk.IsArrow ? currentFunction?.LexicalNewTarget : null),
             EvalScope = evalScope,
@@ -1779,6 +1781,7 @@ public sealed partial class JsVm
                             // `prototype`/`name`/`length` own properties. The template
                             // in the constant pool stays untouched.
                             var fn = JsFunction.CreateInstance(_runtime.Realm, template, Array.Empty<JsValue>());
+                            fn.PrivateNameMap = CurrentPrivateNameMap(frame);
                             // §14.11 / §10.2.1 — capture the active with-objects so the
                             // function body resolves free identifiers against them.
                             if (template.Body.CapturesWith && frame.WithStack is { Count: > 0 })
@@ -1841,7 +1844,7 @@ public sealed partial class JsVm
                             var closure = JsFunction.CreateInstance(_runtime.Realm, template, captured);
                             // §6.2.12 — closures inherit the enclosing class
                             // evaluation's private-name identity lexically.
-                            closure.PrivateNameMap = frame.CurrentFunction?.PrivateNameMap;
+                            closure.PrivateNameMap = CurrentPrivateNameMap(frame);
                             // §14.11 / §10.2.1 — capture the active with-objects (see
                             // LoadFunction) so the closure body resolves free identifiers
                             // against the enclosing object Environment Records.
@@ -2489,6 +2492,7 @@ public sealed partial class JsVm
                     }
                     if (handled)
                     {
+                        LeaveClassDefinitions(frame);
                         break;
                     }
                     // Unhandled in this frame — release it. A barrier frame
@@ -2519,6 +2523,8 @@ public sealed partial class JsVm
                     ReleaseFrame(frame, stack, maxSp);
                     return rs.Value;
                 }
+
+                LeaveClassDefinitions(frame);
             }
             if (rethrow is not null)
             {
@@ -2527,6 +2533,16 @@ public sealed partial class JsVm
         }
     }
 
+
+    /// <summary>An abrupt completion caught by a try statement in this frame
+    /// abandons every class definition still evaluating in it: a try
+    /// statement always encloses a whole class definition.</summary>
+    private static void LeaveClassDefinitions(CallFrame frame)
+    {
+        frame.ClassDefinitionDepth = 0;
+        frame.ClassPrivateEnvironments?.Clear();
+        frame.FrameStrict = frame.Chunk.IsStrict;
+    }
 
     /// <summary>§15.3.4 — an arrow inherits new.target and, inside a derived
     /// constructor, the constructor frame that its <c>super()</c> binds.</summary>
@@ -4126,7 +4142,8 @@ public sealed partial class JsVm
                     // base be object-coercible — so `extends null` throws.
                     var superProto = frame.CurrentFunction.HomeObject.Prototype
                         ?? throw new JsThrow(_runtime.Realm.NewTypeError("Cannot read properties of undefined (reading super base)"));
-                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, superProto, name, receiver));
+                    // GetWithReceiver: an undefined `this` stays the receiver.
+                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.GetWithReceiver(this, superProto, JsPropertyKey.String(name), receiver));
                     break;
                 }
             case Opcode.StoreSuperProperty:
@@ -4149,7 +4166,7 @@ public sealed partial class JsVm
                     // TypeError (class bodies are always strict).
                     var superBase = frame.CurrentFunction.HomeObject.Prototype
                         ?? throw new JsThrow(_runtime.Realm.NewTypeError("Cannot set properties of undefined (setting super base)"));
-                    var storeOk = AbstractOperations.Set(this, superBase, name, value, receiver);
+                    var storeOk = AbstractOperations.SetWithReceiver(this, superBase, JsPropertyKey.String(name), value, receiver);
                     if (!storeOk && frame.FrameStrict)
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(
@@ -4186,7 +4203,7 @@ public sealed partial class JsVm
 
                     var superProto = baseValue.AsObject;
                     var propertyKey = AbstractOperations.ToPropertyKey(this, key);
-                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, superProto, propertyKey, SuperReceiver(frame)));
+                    Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.GetWithReceiver(this, superProto, propertyKey, SuperReceiver(frame)));
                     break;
                 }
             case Opcode.StoreSuperComputed:
@@ -4205,7 +4222,7 @@ public sealed partial class JsVm
 
                     var superBase = baseValue.AsObject;
                     var propertyKey = AbstractOperations.ToPropertyKey(this, key);
-                    var storeOk = AbstractOperations.Set(this, superBase, propertyKey, value, SuperReceiver(frame));
+                    var storeOk = AbstractOperations.SetWithReceiver(this, superBase, propertyKey, value, SuperReceiver(frame));
                     if (!storeOk && frame.FrameStrict)
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(
@@ -4418,6 +4435,30 @@ public sealed partial class JsVm
                     }
                     break;
                 }
+            case Opcode.EnterClassDefinition:
+                frame.ClassDefinitionDepth++;
+                frame.FrameStrict = true;
+                break;
+            case Opcode.ExitClassDefinition:
+                frame.ClassDefinitionDepth--;
+                frame.FrameStrict = frame.ClassDefinitionDepth > 0 || frame.Chunk.IsStrict;
+                break;
+            case Opcode.EnterClassPrivateEnvironment:
+                {
+                    var names = (string[])constants[ReadU16(code, ref ip)]!;
+                    var outer = CurrentPrivateNameMap(frame);
+                    var env = outer is null
+                        ? new Dictionary<string, string>(StringComparer.Ordinal)
+                        : new Dictionary<string, string>(outer, StringComparer.Ordinal);
+                    foreach (var mangled in names)
+                    {
+                        env[mangled] = mangled + "~" + System.Threading.Interlocked.Increment(ref s_privateEvalCounter)
+                            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    }
+
+                    (frame.ClassPrivateEnvironments ??= []).Add(env);
+                    break;
+                }
             case Opcode.BuildClass:
                 {
                     var idx = ReadU16(code, ref ip);
@@ -4503,10 +4544,15 @@ public sealed partial class JsVm
                         selfNameCell = (Cell)locals[template.SelfNameSlot].AsObject;
                     }
 
-                    _currentFramePrivateMap = frame.CurrentFunction?.PrivateNameMap;
+                    var outerPrivateMap = CurrentPrivateNameMap(frame);
+                    if (template.PreMintsPrivateNames)
+                    {
+                        frame.ClassPrivateEnvironments!.RemoveAt(frame.ClassPrivateEnvironments.Count - 1);
+                    }
+
                     var classCtor = BuildClassRuntime(template, baseClassValue,
                         ctorUps, methodUpvalues, fieldUpvalues, staticBlockUpvalues,
-                        methodComputedKeys, fieldComputedKeys, selfNameCell);
+                        methodComputedKeys, fieldComputedKeys, outerPrivateMap, selfNameCell);
                     Push(frame, ref stack, ref sp, ref maxSp, classCtor);
                     break;
                 }
@@ -5319,6 +5365,8 @@ public sealed partial class JsVm
         Sp = frame.Sp,
         MaxSp = frame.MaxSp,
         InitDepth = frame.InitDepth,
+        ClassDefinitionDepth = frame.ClassDefinitionDepth,
+        ClassPrivateEnvironments = frame.ClassPrivateEnvironments,
     };
 
     private static JsValue SuspendCurrent(CallFrame frame, ContinuationResumeAction action, JsValue yielded, int kind)
@@ -6182,16 +6230,18 @@ public sealed partial class JsVm
     /// the function chain); identity when outside class code.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static string ResolvePrivateBrand(CallFrame frame, string name)
-        => frame.CurrentFunction?.PrivateNameMap is { } map && map.TryGetValue(name, out var uniq)
+        => CurrentPrivateNameMap(frame) is { } map && map.TryGetValue(name, out var uniq)
             ? uniq
             : name;
 
-    private static long s_privateEvalCounter;
+    /// <summary>The running PrivateEnvironment: the innermost class whose
+    /// definition is still evaluating in this frame, else the function's.</summary>
+    private static Dictionary<string, string>? CurrentPrivateNameMap(CallFrame frame)
+        => frame.ClassPrivateEnvironments is { Count: > 0 } envs
+            ? envs[^1]
+            : frame.CurrentFunction?.PrivateNameMap;
 
-    /// <summary>Scratch: the invoking frame's PrivateNameMap for
-    /// <see cref="BuildClassRuntime"/> (set at the BuildClass opcode arm; the
-    /// runtime method has no frame parameter).</summary>
-    private Dictionary<string, string>? _currentFramePrivateMap;
+    private static long s_privateEvalCounter;
 
     private JsValue BuildClassRuntime(
         Starling.Js.Bytecode.ClassTemplate template,
@@ -6202,6 +6252,7 @@ public sealed partial class JsVm
         JsValue[][] staticBlockUpvalues,
         JsValue[] methodComputedKeys,
         JsValue[] fieldComputedKeys,
+        Dictionary<string, string>? inheritedPrivate,
         Cell? selfNameCell = null)
     {
         var realm = _runtime.Realm;
@@ -6254,7 +6305,6 @@ public sealed partial class JsVm
         // §6.2.12 — each class evaluation creates fresh private names.
         // Brand checks and element storage share the per-evaluation key,
         // resolved from the compile-time name through PrivateNameMap.
-        var inheritedPrivate = _currentFramePrivateMap;
         Dictionary<string, string>? evalPrivateMap = null;
         foreach (var m0 in template.Methods)
         {
@@ -7493,6 +7543,13 @@ internal sealed class CallFrame
     public int Sp;
     public int MaxSp;
     public int InitDepth;
+    /// <summary>Class definitions still evaluating in this frame; while
+    /// positive the frame runs as strict mode code (§15.7).</summary>
+    public int ClassDefinitionDepth;
+    /// <summary>PrivateEnvironments of the classes in
+    /// <see cref="ClassDefinitionDepth"/> that minted them before their
+    /// computed keys, innermost last. Null until first used.</summary>
+    public List<Dictionary<string, string>>? ClassPrivateEnvironments;
 
     // ---- wp:M3-84 Stage B — frame-chain bookkeeping -------------------------
 

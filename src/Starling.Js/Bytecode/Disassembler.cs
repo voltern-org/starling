@@ -62,6 +62,7 @@ public static class Disassembler
                 case Opcode.PrivateIn:
                 case Opcode.TemplateObject:
                 case Opcode.BuildClass:
+                case Opcode.EnterClassPrivateEnvironment:
                 case Opcode.LoadEvalScope:
                 case Opcode.StoreEvalScope:
                 case Opcode.InitEvalScope:

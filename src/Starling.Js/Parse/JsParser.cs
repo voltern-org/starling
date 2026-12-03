@@ -110,6 +110,11 @@ public ref partial struct JsParser
     /// nested function scopes parsed inside the block.</summary>
     private bool _inStaticBlock;
 
+    /// <summary>§15.7 — true inside a field Initializer, which is
+    /// [~Await]: <c>await</c> there is only an identifier, never the lenient
+    /// script-mode AwaitExpression.</summary>
+    private bool _inFieldInitializer;
+
     /// <summary>True for the whole parse when the goal symbol is Module
     /// (<see cref="ParseModule"/>). Persistent (never saved/restored) so a nested
     /// non-async function inside a module still knows it is module code — where
@@ -966,7 +971,8 @@ public ref partial struct JsParser
                         or JsTokenKind.LtLt or JsTokenKind.GtGt or JsTokenKind.GtGtGt
                         or JsTokenKind.Amp or JsTokenKind.Pipe or JsTokenKind.Caret
                         or JsTokenKind.AmpAmp or JsTokenKind.PipePipe or JsTokenKind.QuestionQuestion
-                        || (!AwaitIsKeyword && IsAssignmentOp(next)))
+                        || (!AwaitIsKeyword && IsAssignmentOp(next))
+                        || (_inFieldInitializer && !AwaitIsKeyword))
                     {
                         // `await` used as identifier (legacy). Fall through.
                         return ParseUpdate();

@@ -183,6 +183,8 @@ internal sealed class ContinuationFrameState
     public int Sp { get; init; }
     public int MaxSp { get; init; }
     public int InitDepth { get; init; }
+    public required int ClassDefinitionDepth { get; init; }
+    public required List<Dictionary<string, string>>? ClassPrivateEnvironments { get; init; }
 }
 
 internal sealed class YieldDelegateContinuation
