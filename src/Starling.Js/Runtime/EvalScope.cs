@@ -80,12 +80,13 @@ internal sealed class EvalScope
     /// the eval-scope-aware opcode instead of going to the global object).</summary>
     public IReadOnlyCollection<string> Names => _byName.Keys;
 
+    public IReadOnlyCollection<Entry> Entries => _byName.Values;
+
     /// <summary>§19.2.1.4 — names bound in the calling function's own frame,
     /// between the eval and that function's variable environment. A binding of
-    /// any other name belongs to an enclosing function.</summary>
+    /// any other name belongs to an enclosing function, so an eval <c>var</c>
+    /// of that name creates a new binding that shadows it.</summary>
     public IReadOnlySet<string> CallerVarNames { get; }
-
-    public IReadOnlyCollection<Entry> Entries => _byName.Values;
 
     public bool TryGet(string name, out Entry entry) => _byName.TryGetValue(name, out entry!);
 }

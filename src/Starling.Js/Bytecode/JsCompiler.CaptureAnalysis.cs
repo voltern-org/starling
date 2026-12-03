@@ -96,21 +96,22 @@ internal static class CaptureAnalysis
         return names;
     }
 
-    /// <summary>wp:M3-20 — does this (non-arrow) function body reference the
-    /// identifier <c>arguments</c> in its own <c>arguments</c>-scope? True when
-    /// the name appears free in the body or in a parameter default, including
-    /// inside nested <em>arrow</em> functions (which inherit <c>arguments</c>
-    /// lexically) — but NOT inside nested ordinary functions / class methods,
-    /// which establish their own <c>arguments</c>. The compiler uses this to
-    /// decide whether to materialize the arguments object (§10.4.4) for the
-    /// function, avoiding the per-call allocation when it is never read.</summary>
-    public static bool ReferencesArguments(
+    /// <summary>Does this function body reference <paramref name="name"/> free
+    /// in its own function scope? True when the name appears in the body or a
+    /// parameter default, including inside nested <em>arrow</em> functions,
+    /// which share the scope's <c>arguments</c> and variable environment
+    /// lookups — but NOT inside nested ordinary functions or class members.
+    /// For <c>arguments</c>, the compiler uses this to decide whether to
+    /// materialize the arguments object (§10.4.4). For <c>eval</c>, a true
+    /// result means the body may run a direct eval.</summary>
+    public static bool ReferencesFreeName(
+        string name,
         IReadOnlyList<Expression> parameters,
         IReadOnlyList<Statement> body)
     {
         foreach (var p in parameters)
         {
-            if (ArgRefExpr(p))
+            if (RefExpr(name, p))
             {
                 return true;
             }
@@ -118,7 +119,7 @@ internal static class CaptureAnalysis
 
         foreach (var s in body)
         {
-            if (ArgRefStmt(s))
+            if (RefStmt(name, s))
             {
                 return true;
             }
@@ -131,7 +132,7 @@ internal static class CaptureAnalysis
     /// references the identifier <c>arguments</c> free in its own scope
     /// (recursing through arrow functions but not ordinary function / class
     /// boundaries). Used to enforce the class-field-initializer early error.</summary>
-    public static bool ContainsArguments(Expression? e) => ArgRefExpr(e);
+    public static bool ContainsArguments(Expression? e) => RefExpr("arguments", e);
 
     /// <summary>wp:M3-81 — §sec-performeval-rules-in-initializer: ContainsArguments
     /// of a StatementList (an eval ScriptBody). Returns true when the list contains
@@ -139,7 +140,7 @@ internal static class CaptureAnalysis
     /// <c>arguments</c> — recursing through arrow functions (which inherit
     /// <c>arguments</c> lexically) but NOT through ordinary function / class-method
     /// boundaries (which establish their own <c>arguments</c>). Unlike
-    /// <see cref="ReferencesArguments"/>, this also matches DECLARATIONS that bind
+    /// <see cref="ReferencesFreeName"/>, this also matches DECLARATIONS that bind
     /// the name (e.g. <c>var arguments</c>, <c>let arguments</c>,
     /// <c>function arguments() {}</c>, <c>class arguments {}</c>, catch
     /// <c>arguments</c>, destructuring <c>{ arguments }</c>) per the spec
@@ -524,7 +525,7 @@ internal static class CaptureAnalysis
     /// nearest enclosing ordinary function. When such a reference exists, the
     /// enclosing function must materialize its <c>this</c> into a captured Cell
     /// (under the synthetic name <c>&lt;this&gt;</c>) so the arrow closure can
-    /// read it as an upvalue. Mirrors <see cref="ReferencesArguments"/> but for
+    /// read it as an upvalue. Mirrors <see cref="ReferencesFreeName"/> but for
     /// the <c>this</c> binding. Implemented as: does the body contain any arrow
     /// whose body (descending through further arrows, not ordinary functions)
     /// references <c>this</c>? A bare <c>this</c> in the ordinary body does not
@@ -553,7 +554,7 @@ internal static class CaptureAnalysis
     }
 
     // Phase 1: locate a nested arrow (without counting the ordinary body's own
-    // `this`). Reuses ArgRef*'s traversal shape but the leaf trigger is an arrow
+    // `this`). Reuses RefExpr's traversal shape but the leaf trigger is an arrow
     // whose body references `this`. Ordinary function bodies establish their own
     // `this`, so we do NOT descend into them.
     private static bool FindArrowThisStmt(Statement? s)
@@ -719,7 +720,7 @@ internal static class CaptureAnalysis
     }
 
     // Phase 2: once inside an arrow, any `this` (descending through further
-    // arrows, not ordinary functions) triggers. Reuses ArgRef*'s traversal but
+    // arrows, not ordinary functions) triggers. Reuses RefExpr's traversal but
     // with `this` (not the `arguments` identifier) as the leaf.
     private static bool ThisRefStmt(Statement? s)
     {
@@ -886,7 +887,7 @@ internal static class CaptureAnalysis
         }
     }
 
-    private static bool ArgRefStmt(Statement? s)
+    private static bool RefStmt(string name, Statement? s)
     {
         Parse.NestingGuard.Ensure(s);
         if (s is null)
@@ -896,94 +897,94 @@ internal static class CaptureAnalysis
 
         switch (s)
         {
-            case BlockStatement b: return b.Body.Any(ArgRefStmt);
-            case ExpressionStatement es: return ArgRefExpr(es.Expression);
-            case ReturnStatement r: return ArgRefExpr(r.Argument);
-            case ThrowStatement t: return ArgRefExpr(t.Argument);
+            case BlockStatement b: return b.Body.Any(x => RefStmt(name, x));
+            case ExpressionStatement es: return RefExpr(name, es.Expression);
+            case ReturnStatement r: return RefExpr(name, r.Argument);
+            case ThrowStatement t: return RefExpr(name, t.Argument);
             case IfStatement i:
-                return ArgRefExpr(i.Test) || ArgRefStmt(i.Consequent) || ArgRefStmt(i.Alternate);
-            case WhileStatement w: return ArgRefExpr(w.Test) || ArgRefStmt(w.Body);
-            case DoWhileStatement dw: return ArgRefStmt(dw.Body) || ArgRefExpr(dw.Test);
+                return RefExpr(name, i.Test) || RefStmt(name, i.Consequent) || RefStmt(name, i.Alternate);
+            case WhileStatement w: return RefExpr(name, w.Test) || RefStmt(name, w.Body);
+            case DoWhileStatement dw: return RefStmt(name, dw.Body) || RefExpr(name, dw.Test);
             case ForStatement f:
-                if (f.Init is Statement fis && ArgRefStmt(fis))
+                if (f.Init is Statement fis && RefStmt(name, fis))
                 {
                     return true;
                 }
 
-                if (f.Init is Expression fie && ArgRefExpr(fie))
+                if (f.Init is Expression fie && RefExpr(name, fie))
                 {
                     return true;
                 }
 
-                return ArgRefExpr(f.Test) || ArgRefExpr(f.Update) || ArgRefStmt(f.Body);
+                return RefExpr(name, f.Test) || RefExpr(name, f.Update) || RefStmt(name, f.Body);
             case ForInStatement fi:
-                if (fi.Left is Statement fil && ArgRefStmt(fil))
+                if (fi.Left is Statement fil && RefStmt(name, fil))
                 {
                     return true;
                 }
 
-                if (fi.Left is Expression file && ArgRefExpr(file))
+                if (fi.Left is Expression file && RefExpr(name, file))
                 {
                     return true;
                 }
 
-                return ArgRefExpr(fi.Right) || ArgRefStmt(fi.Body);
+                return RefExpr(name, fi.Right) || RefStmt(name, fi.Body);
             case ForOfStatement fo:
-                if (fo.Left is Statement fol && ArgRefStmt(fol))
+                if (fo.Left is Statement fol && RefStmt(name, fol))
                 {
                     return true;
                 }
 
-                if (fo.Left is Expression foe && ArgRefExpr(foe))
+                if (fo.Left is Expression foe && RefExpr(name, foe))
                 {
                     return true;
                 }
 
-                return ArgRefExpr(fo.Right) || ArgRefStmt(fo.Body);
+                return RefExpr(name, fo.Right) || RefStmt(name, fo.Body);
             case SwitchStatement sw:
-                if (ArgRefExpr(sw.Discriminant))
+                if (RefExpr(name, sw.Discriminant))
                 {
                     return true;
                 }
 
                 foreach (var c in sw.Cases)
                 {
-                    if (ArgRefExpr(c.Test))
+                    if (RefExpr(name, c.Test))
                     {
                         return true;
                     }
 
-                    if (c.Consequent.Any(ArgRefStmt))
+                    if (c.Consequent.Any(x => RefStmt(name, x)))
                     {
                         return true;
                     }
                 }
                 return false;
             case TryStatement tr:
-                if (ArgRefStmt(tr.Block))
+                if (RefStmt(name, tr.Block))
                 {
                     return true;
                 }
 
-                if (tr.Handler is not null && tr.Handler.Body.Body.Any(ArgRefStmt))
+                if (tr.Handler is not null && tr.Handler.Body.Body.Any(x => RefStmt(name, x)))
                 {
                     return true;
                 }
 
-                return tr.Finalizer is not null && ArgRefStmt(tr.Finalizer);
-            case LabeledStatement ls: return ArgRefStmt(ls.Body);
-            case WithStatement ws: return ArgRefExpr(ws.Object) || ArgRefStmt(ws.Body);
+                return tr.Finalizer is not null && RefStmt(name, tr.Finalizer);
+            case LabeledStatement ls: return RefStmt(name, ls.Body);
+            case WithStatement ws: return RefExpr(name, ws.Object) || RefStmt(name, ws.Body);
             case VariableDeclaration vd:
-                return vd.Declarations.Any(d => ArgRefExpr(d.Init));
+                return vd.Declarations.Any(d => RefExpr(name, d.Init));
             // A nested ordinary function / class declaration establishes its
             // own `arguments` — do not descend.
             case FunctionDeclaration: return false;
-            case ClassDeclaration cd: return ArgRefExpr(cd.BaseClass);
+            case ClassDeclaration cd: return RefExpr(name, cd.BaseClass);
             default: return false;
         }
     }
 
-    private static bool ArgRefExpr(Expression? e)
+    private static bool RefExpr(string name, Expression? e)
     {
         Parse.NestingGuard.Ensure(e);
         if (e is null)
@@ -993,71 +994,71 @@ internal static class CaptureAnalysis
 
         switch (e)
         {
-            case Identifier id: return id.Name == "arguments";
-            case BinaryExpression bin: return ArgRefExpr(bin.Left) || ArgRefExpr(bin.Right);
-            case LogicalExpression log: return ArgRefExpr(log.Left) || ArgRefExpr(log.Right);
-            case UnaryExpression u: return ArgRefExpr(u.Argument);
-            case UpdateExpression up: return ArgRefExpr(up.Argument);
-            case AssignmentExpression a: return ArgRefExpr(a.Target) || ArgRefExpr(a.Value);
-            case AssignmentPattern ap: return ArgRefExpr(ap.Target) || ArgRefExpr(ap.Default);
-            case RestElement rest: return ArgRefExpr(rest.Argument);
+            case Identifier id: return id.Name == name;
+            case BinaryExpression bin: return RefExpr(name, bin.Left) || RefExpr(name, bin.Right);
+            case LogicalExpression log: return RefExpr(name, log.Left) || RefExpr(name, log.Right);
+            case UnaryExpression u: return RefExpr(name, u.Argument);
+            case UpdateExpression up: return RefExpr(name, up.Argument);
+            case AssignmentExpression a: return RefExpr(name, a.Target) || RefExpr(name, a.Value);
+            case AssignmentPattern ap: return RefExpr(name, ap.Target) || RefExpr(name, ap.Default);
+            case RestElement rest: return RefExpr(name, rest.Argument);
             case ConditionalExpression c:
-                return ArgRefExpr(c.Test) || ArgRefExpr(c.Consequent) || ArgRefExpr(c.Alternate);
+                return RefExpr(name, c.Test) || RefExpr(name, c.Consequent) || RefExpr(name, c.Alternate);
             case MemberExpression m:
-                return ArgRefExpr(m.Object) || (m.Computed && ArgRefExpr(m.Property));
+                return RefExpr(name, m.Object) || (m.Computed && RefExpr(name, m.Property));
             case CallExpression call:
-                return ArgRefExpr(call.Callee) || call.Arguments.Any(ArgRefExpr);
+                return RefExpr(name, call.Callee) || call.Arguments.Any(x => RefExpr(name, x));
             case NewExpression ne:
-                return ArgRefExpr(ne.Callee) || ne.Arguments.Any(ArgRefExpr);
-            case ArrayExpression aex: return aex.Elements.Any(ArgRefExpr);
+                return RefExpr(name, ne.Callee) || ne.Arguments.Any(x => RefExpr(name, x));
+            case ArrayExpression aex: return aex.Elements.Any(x => RefExpr(name, x));
             case ObjectExpression oe:
                 foreach (var prop in oe.Properties)
                 {
-                    if (prop.Computed && ArgRefExpr(prop.Key))
+                    if (prop.Computed && RefExpr(name, prop.Key))
                     {
                         return true;
                     }
 
-                    if (ArgRefExpr(prop.Value))
+                    if (RefExpr(name, prop.Value))
                     {
                         return true;
                     }
                 }
                 return false;
-            case SequenceExpression seq: return seq.Expressions.Any(ArgRefExpr);
-            case TemplateLiteral tpl: return tpl.Expressions.Any(ArgRefExpr);
-            case TaggedTemplateExpression tte: return ArgRefExpr(tte.Tag) || ArgRefExpr(tte.Quasi);
-            case SpreadElement sp: return ArgRefExpr(sp.Argument);
+            case SequenceExpression seq: return seq.Expressions.Any(x => RefExpr(name, x));
+            case TemplateLiteral tpl: return tpl.Expressions.Any(x => RefExpr(name, x));
+            case TaggedTemplateExpression tte: return RefExpr(name, tte.Tag) || RefExpr(name, tte.Quasi);
+            case SpreadElement sp: return RefExpr(name, sp.Argument);
             // Arrows inherit the enclosing `arguments` — descend into them.
             case ArrowFunctionExpression arrow:
-                if (arrow.Params.Any(ArgRefExpr))
+                if (arrow.Params.Any(x => RefExpr(name, x)))
                 {
                     return true;
                 }
 
                 return arrow.Body switch
                 {
-                    BlockStatement block => block.Body.Any(ArgRefStmt),
-                    Expression expr => ArgRefExpr(expr),
+                    BlockStatement block => block.Body.Any(x => RefStmt(name, x)),
+                    Expression expr => RefExpr(name, expr),
                     _ => false,
                 };
             // Ordinary nested function expressions have their own `arguments`.
             case FunctionExpression: return false;
-            case ClassExpression cls: return ArgRefExpr(cls.BaseClass);
+            case ClassExpression cls: return RefExpr(name, cls.BaseClass);
             case ArrayPattern arrp:
                 foreach (var el in arrp.Elements)
                 {
                     switch (el)
                     {
                         case ArrayPatternBindingElement binding:
-                            if (ArgRefExpr(binding.Target) || ArgRefExpr(binding.Default))
+                            if (RefExpr(name, binding.Target) || RefExpr(name, binding.Default))
                             {
                                 return true;
                             }
 
                             break;
                         case ArrayPatternRestElement r:
-                            if (ArgRefExpr(r.Target))
+                            if (RefExpr(name, r.Target))
                             {
                                 return true;
                             }
@@ -1069,21 +1070,21 @@ internal static class CaptureAnalysis
             case ObjectPattern op:
                 foreach (var prop in op.Properties)
                 {
-                    if (prop.Computed && ArgRefExpr(prop.Key))
+                    if (prop.Computed && RefExpr(name, prop.Key))
                     {
                         return true;
                     }
 
-                    if (ArgRefExpr(prop.Target) || ArgRefExpr(prop.Default))
+                    if (RefExpr(name, prop.Target) || RefExpr(name, prop.Default))
                     {
                         return true;
                     }
                 }
-                return op.Rest is not null && ArgRefExpr(op.Rest.Argument);
-            case SuperPropertyExpression sp2: return sp2.Computed && ArgRefExpr(sp2.Property);
-            case SuperCallExpression scx: return scx.Arguments.Any(ArgRefExpr);
-            case YieldExpression yld: return ArgRefExpr(yld.Argument);
-            case AwaitExpression aw: return ArgRefExpr(aw.Argument);
+                return op.Rest is not null && RefExpr(name, op.Rest.Argument);
+            case SuperPropertyExpression sp2: return sp2.Computed && RefExpr(name, sp2.Property);
+            case SuperCallExpression scx: return scx.Arguments.Any(x => RefExpr(name, x));
+            case YieldExpression yld: return RefExpr(name, yld.Argument);
+            case AwaitExpression aw: return RefExpr(name, aw.Argument);
             default: return false;
         }
     }

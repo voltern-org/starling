@@ -264,6 +264,17 @@ public static class Disassembler
                           .Append(" miss→").Append((i + miss).ToString("D4"));
                         break;
                     }
+                case Opcode.ResolveEvalVarOrUpvalue:
+                    {
+                        var nameIdx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
+                        var upIdx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 2, 2));
+                        var slot = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 4, 2));
+                        i += 6;
+                        sb.Append(op).Append(' ').Append(nameIdx).Append(" up=").Append(upIdx)
+                          .Append(" slot=").Append(slot);
+                        sb.Append("  ; ").Append(FormatConstant(chunk.Constants[nameIdx]));
+                        break;
+                    }
                 case Opcode.WithResolve:
                     {
                         var nameIdx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));

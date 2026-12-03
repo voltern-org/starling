@@ -325,7 +325,7 @@ public sealed partial class JsVm
     /// var-environment (no injection — its top-level var/function bind globally),
     /// and a script-top (non-function) caller keeps the existing global-injection
     /// path.</para></summary>
-    private JsValue PerformDirectEval(JsValue[] args, EvalScope callerScope, bool inFunctionCode,
+    private JsValue PerformDirectEval(JsValue[] args, Bytecode.EvalScopeDescriptor descriptor, EvalScope callerScope,
         JsFunction? caller, JsValue callerThis, JsObject? callerNewTarget, bool callerStrict,
         bool inInitializer, ref EvalVarStore? callerVarStore)
     {
@@ -340,7 +340,7 @@ public sealed partial class JsVm
         // constructor (HomeObject + [[Construct]]) ⇒ inConstructor (derived-ctor
         // gating for SuperCall). new.target is available iff the call site is
         // in non-arrow function code; an arrow only inherits it from one.
-        var inFunction = caller is not null && inFunctionCode;
+        var inFunction = caller is not null && descriptor.InFunctionCode;
         var inMethod = caller?.HomeObject is not null;
         var inDerivedCtor = caller is { ConstructorKind: ClassConstructorKind.Derived };
 
@@ -374,11 +374,12 @@ public sealed partial class JsVm
             // strict direct eval gets its own fresh variable environment, so no
             // collision is possible. The caller-scope entries carry the caller's
             // lexical names flagged IsLexical.
+            var callerVarNames = callerScope.CallerVarNames;
             if (!evalIsStrict)
             {
                 foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(program))
                 {
-                    if (callerScope.TryGet(vn, out var entry) && entry.IsLexical)
+                    if (callerVarNames.Contains(vn) && callerScope.TryGet(vn, out var entry) && entry.IsLexical)
                     {
                         throw new JsThrow(_runtime.Realm.NewSyntaxError(
                             "Identifier '" + vn + "' has already been declared"));
@@ -394,9 +395,10 @@ public sealed partial class JsVm
             injectVars = !evalIsStrict && caller is not null;
 
             var callerNames = new HashSet<string>(callerScope.Names, StringComparer.Ordinal);
+
             // §19.2.1.1 — thread the caller's PrivateEnvironment so eval'd code
             // resolves private names (`this.#m`) against the enclosing class.
-            chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, injectVars,
+            chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, callerVarNames, injectVars,
                 caller?.Body.PrivateNameScope);
         }
         catch (Parse.JsParseException ex)
@@ -2720,6 +2722,14 @@ public sealed partial class JsVm
                     var idx = ReadU16(code, ref ip);
                     var name = (string)constants[idx]!;
                     _lastLoadName = name;
+                    // §19.2.1.4 — an eval var of the same name, in the eval
+                    // caller's own variable environment, shadows an outer binding.
+                    if (frame.FrameVarStore is { } ownVars && ownVars.Has(name) && ownVars.TryGet(name, out var evalVar))
+                    {
+                        Push(frame, ref stack, ref sp, ref maxSp, evalVar.Value);
+                        break;
+                    }
+
                     if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var entry))
                     {
                         var v = entry.Read();
@@ -2756,6 +2766,12 @@ public sealed partial class JsVm
                     var idx = ReadU16(code, ref ip);
                     var name = (string)constants[idx]!;
                     var value = Pop(stack, ref sp);
+                    if (frame.FrameVarStore is { } ownVars && ownVars.Has(name))
+                    {
+                        ownVars.Set(name, value);
+                        break;
+                    }
+
                     if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var entry))
                     {
                         var immutableSelfName = entry.IsFnSelfName
@@ -2906,12 +2922,12 @@ public sealed partial class JsVm
                 {
                     var idx = ReadU16(code, ref ip);
                     var name = (string)constants[idx]!;
-                    // A caller binding already exists. Only the caller's own
+                    // A binding in the caller's own frame already exists; only a
                     // self-name gains a new var binding, initialized to undefined.
-                    if (frame.EvalScope is { } evalScope && evalScope.TryGet(name, out var callerEntry))
+                    if (frame.EvalScope is { } evalScope && evalScope.CallerVarNames.Contains(name)
+                        && evalScope.TryGet(name, out var callerEntry))
                     {
-                        if (callerEntry.IsFnSelfName && evalScope.CallerVarNames.Contains(name)
-                            && callerEntry.Cell is { } selfName && frame.FrameVarStore is { } varStore
+                        if (callerEntry.IsFnSelfName && callerEntry.Cell is { } selfName && frame.FrameVarStore is { } varStore
                             && !varStore.HasVarOverSelfName(selfName))
                         {
                             varStore.MarkVarOverSelfName(selfName);
@@ -3120,7 +3136,7 @@ public sealed partial class JsVm
                         // into the caller frame's eval-introduced var store. Pass
                         // it by ref so PerformDirectEval can create it lazily and
                         // the rest of THIS frame then resolves those names too.
-                        Push(frame, ref stack, ref sp, ref maxSp, PerformDirectEval(callArgs, callerScope, descriptor.InFunctionCode, frame.CurrentFunction, frame.ThisV,
+                        Push(frame, ref stack, ref sp, ref maxSp, PerformDirectEval(callArgs, descriptor, callerScope, frame.CurrentFunction, frame.ThisV,
                             frame.NewTarget, frame.FrameStrict, inInitializer: frame.InitDepth > 0,
                             ref frame.FrameVarStore));
                         break;
@@ -3846,9 +3862,10 @@ public sealed partial class JsVm
                     var obj = FindWithBinding(frame.WithStack, name);
                     if (obj is not null)
                     {
-                        ThrowIfStrictWithBindingGone(frame, obj, name);
                         _lastLoadName = name;
-                        Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, obj, name, JsValue.Object(obj)));
+                        Push(frame, ref stack, ref sp, ref maxSp, WithBindingStillExists(frame, obj, name)
+                            ? AbstractOperations.Get(this, obj, name, JsValue.Object(obj))
+                            : JsValue.Undefined);
                         ip += miss;
                     }
                     // miss: fall through to the static fallback the compiler emitted.
@@ -3861,12 +3878,13 @@ public sealed partial class JsVm
                     var obj = FindWithBinding(frame.WithStack, name);
                     if (obj is not null)
                     {
-                        ThrowIfStrictWithBindingGone(frame, obj, name);
                         // §9.1.1.2 WithBaseObject: the call's `this` is the
                         // binding object — push [withObj, fn] for CallMethod.
                         _lastLoadName = name;
                         Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(obj));
-                        Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, obj, name, JsValue.Object(obj)));
+                        Push(frame, ref stack, ref sp, ref maxSp, WithBindingStillExists(frame, obj, name)
+                            ? AbstractOperations.Get(this, obj, name, JsValue.Object(obj))
+                            : JsValue.Undefined);
                         ip += miss;
                     }
                     break;
@@ -3879,6 +3897,9 @@ public sealed partial class JsVm
                     if (obj is not null)
                     {
                         var value = Pop(stack, ref sp);
+                        // §9.1.1.2.5 — sloppy code sets the property even when
+                        // the binding is gone.
+                        WithBindingStillExists(frame, obj, name);
                         var ok = AbstractOperations.Set(this, obj, name, value, JsValue.Object(obj));
                         if (!ok && frame.FrameStrict)
                         {
@@ -3922,10 +3943,11 @@ public sealed partial class JsVm
                     var obj = FindWithBinding(frame.WithStack, name);
                     if (obj is not null)
                     {
-                        ThrowIfStrictWithBindingGone(frame, obj, name);
                         locals[baseSlot] = JsValue.Object(obj);
                         _lastLoadName = name;
-                        Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, obj, name, JsValue.Object(obj)));
+                        Push(frame, ref stack, ref sp, ref maxSp, WithBindingStillExists(frame, obj, name)
+                            ? AbstractOperations.Get(this, obj, name, JsValue.Object(obj))
+                            : JsValue.Undefined);
                         ip += miss;
                     }
                     else
@@ -3934,6 +3956,16 @@ public sealed partial class JsVm
                         // statically-compiled fallback load.
                         locals[baseSlot] = JsValue.Undefined;
                     }
+                    break;
+                }
+            case Opcode.ResolveEvalVarOrUpvalue:
+                {
+                    var name = (string)constants[ReadU16(code, ref ip)]!;
+                    var upIdx = ReadU16(code, ref ip);
+                    var slot = ReadU16(code, ref ip);
+                    locals[slot] = frame.FrameVarStore is { } store && store.TryGet(name, out var evalVar)
+                        ? JsValue.Object(evalVar)
+                        : frame.Upvalues[upIdx];
                     break;
                 }
             case Opcode.WithResolve:
@@ -3960,11 +3992,7 @@ public sealed partial class JsVm
                         // between the read and this write (a getter side
                         // effect); a strict write to the vanished binding is a
                         // ReferenceError and must not re-create the property.
-                        if (frame.FrameStrict && !AbstractOperations.HasProperty(baseObj, name))
-                        {
-                            throw new JsThrow(_runtime.Realm.NewReferenceError(
-                                name + " is not defined"));
-                        }
+                        WithBindingStillExists(frame, baseObj, name);
 
                         var ok = AbstractOperations.Set(this, baseObj, name, value, captured);
                         if (!ok && frame.FrameStrict)
@@ -5174,12 +5202,22 @@ public sealed partial class JsVm
     /// <summary>§9.1.1.2.6 GetBindingValue steps 2–3 — in strict code, a binding
     /// that vanished after HasBinding (for example, deleted by an
     /// <c>@@unscopables</c> getter) is a ReferenceError.</summary>
-    private void ThrowIfStrictWithBindingGone(CallFrame frame, JsObject obj, string name)
+    /// <summary>§9.1.1.2.5 / §9.1.1.2.6 — an object Environment Record checks
+    /// HasProperty again before it reads or writes a binding. Returns false
+    /// when the binding is gone in sloppy code; throws in strict code.</summary>
+    private bool WithBindingStillExists(CallFrame frame, JsObject obj, string name)
     {
-        if (frame.FrameStrict && !AbstractOperations.HasProperty(obj, name))
+        if (AbstractOperations.HasProperty(obj, name))
+        {
+            return true;
+        }
+
+        if (frame.FrameStrict)
         {
             throw new JsThrow(_runtime.Realm.NewReferenceError(name + " is not defined"));
         }
+
+        return false;
     }
 
     /// <summary>Find the innermost with-object that provides a binding for

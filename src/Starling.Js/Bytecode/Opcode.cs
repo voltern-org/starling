@@ -265,6 +265,11 @@ public enum Opcode : byte
     /// a sloppy direct eval in the owning function declared a <c>var</c> over
     /// it (§19.2.1.4), so a write to the name writes that mutable var.</summary>
     HasVarOverSelfName,
+    /// <summary>[u16 nameIdx][u16 upIdx][u16 slot] — store in the local slot the
+    /// cell that the name resolves to: a var that a direct eval added to this
+    /// frame's variable environment, else the upvalue's cell (§19.2.1.4).
+    /// LoadCellLocal / StoreCellLocal on the slot then read or write it.</summary>
+    ResolveEvalVarOrUpvalue, // [u16 nameIdx][u16 upIdx][u16 slot]
     /// <summary>wp:M3-73 — [u16 nameIdx] — §19.2.1.3 EvalDeclarationInstantiation
     /// (non-global branch). Idempotent var/function pre-declaration into the
     /// caller frame's eval-introduced var store: create a binding (value

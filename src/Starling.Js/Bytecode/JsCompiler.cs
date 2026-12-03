@@ -191,6 +191,21 @@ public sealed partial class JsCompiler
     /// identifiers can also reach the caller's environment.</summary>
     private IReadOnlySet<string>? _callerScopeNames;
 
+    /// <summary>The names of the direct-eval caller's own variable
+    /// environment. An eval <c>var</c> of any other caller name creates a new
+    /// binding in the caller's eval var store instead of writing the outer
+    /// binding (§19.2.1.4).</summary>
+    private IReadOnlySet<string>? _callerVarNames;
+
+    /// <summary>A sloppy direct eval in this function or an enclosing one may
+    /// add a var that shadows an outer binding (§19.2.1.4), so an upvalue
+    /// access first looks for that var at run time.</summary>
+    private bool _evalVarsMayShadow;
+
+    /// <summary>Scratch slot for an upvalue reference resolved and used at
+    /// once; -1 until first needed.</summary>
+    private int _evalVarScratchSlot = -1;
+
     /// <summary>wp:M3-73 — true when compiling a NON-strict direct eval whose
     /// caller is a function: the eval body's OWN top-level var/function
     /// declarations are injected into the caller frame's eval-introduced var
@@ -667,12 +682,13 @@ public sealed partial class JsCompiler
     /// The eval body's reads/writes of those new names resolve through that store
     /// at runtime (the global-fallback opcodes consult it first).</para></summary>
     public static Chunk CompileForDirectEval(Program program, string? name,
-        IReadOnlySet<string> callerScopeNames, bool injectVars = false,
+        IReadOnlySet<string> callerScopeNames, IReadOnlySet<string> callerVarNames, bool injectVars = false,
         IReadOnlyDictionary<string, string>? privateNameScope = null)
     {
         var c = new JsCompiler
         {
             _callerScopeNames = callerScopeNames,
+            _callerVarNames = callerVarNames,
             _evalInjectVars = injectVars,
             _directEvalLocalLexicals = true,
             _directEvalLocalVars = program.Strict
@@ -744,6 +760,8 @@ public sealed partial class JsCompiler
     {
         _capturedNames = CaptureAnalysis.Compute(parameters, body);
         _nestedEvalSeesAll = _capturedNames.Contains("eval");
+        _evalVarsMayShadow = (_parent is not null && _parent._evalVarsMayShadow)
+            || (!_b.IsStrict && CaptureAnalysis.ReferencesFreeName("eval", parameters, body));
         // §10.2.1.1 — a nested arrow that reads `this` captures this function's
         // `this` binding. Seed the synthetic name so the prologue boxes it.
         if (CaptureAnalysis.ReferencesThisInNestedArrow(parameters, body))
@@ -775,9 +793,9 @@ public sealed partial class JsCompiler
         // already an existing caller binding into the caller frame's
         // eval-introduced var store, so a `var x` is visible (as undefined) to
         // reads that precede its textual position and a re-`var` of an existing
-        // store binding is a no-op. For a name that is an existing caller
-        // binding the VM declares nothing, except over a function-expression
-        // self-name, which a var shadows.
+        // store binding is a no-op. For a name bound in the caller's own frame
+        // the VM declares nothing, except over a function-expression self-name,
+        // which a var shadows.
         if (_evalInjectVars)
         {
             foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(p))
@@ -1410,7 +1428,7 @@ public sealed partial class JsCompiler
     /// Only valid while <see cref="_evalInjectVars"/> is set.</summary>
     private void EmitEvalInjectedStore(string name)
     {
-        if (_callerScopeNames is { } cs && cs.Contains(name))
+        if (_callerVarNames is { } cv && cv.Contains(name))
         {
             _b.EmitU16(Opcode.InitEvalScope, _b.AddConstant(name));
         }
@@ -2865,38 +2883,50 @@ public sealed partial class JsCompiler
             {
                 if (d.Id is Identifier id)
                 {
-                    EmitNamedEvaluation(d.Init, id.Name);
                     // §14.11 — `var x = e` inside a `with` evaluates the
                     // initializer assignment in the running context, so the write
                     // consults the object Environment Record first (it may have an
                     // own `x` property), falling back to the hoisted var binding.
                     // A var hoisted to THIS function's scope is only shadowable by
                     // a `with` pushed in this function (ShouldRouteWith handles
-                    // the captured-vs-local distinction).
+                    // the captured-vs-local distinction). §14.3.2.1 — the
+                    // Reference resolves before the initializer runs.
+                    var withBaseSlot = -1;
                     if (ShouldRouteWith(id.Name))
                     {
-                        EmitWithGuarded(Opcode.WithStoreOrMiss, id.Name, () =>
+                        withBaseSlot = _b.ReserveLocal();
+                        _b.EmitU16(Opcode.WithResolve, _b.AddConstant(id.Name));
+                        _b.EmitU16Raw(withBaseSlot);
+                    }
+
+                    EmitNamedEvaluation(d.Init, id.Name);
+                    if (withBaseSlot >= 0)
+                    {
+                        _b.EmitU16(Opcode.WithCompoundStore, _b.AddConstant(id.Name));
+                        _b.EmitU16Raw(withBaseSlot);
+                        var storeMissPos = _b.Position;
+                        _b.EmitI32Raw(0);
+                        // wp:M3-73 — inject a top-level `var` initializer into
+                        // the caller's var-environment (let/const keep their
+                        // own script-top/global lexical binding).
+                        if (_evalInjectVars && functionScoped)
                         {
-                            // wp:M3-73 — inject a top-level `var` initializer into
-                            // the caller's var-environment (let/const keep their
-                            // own script-top/global lexical binding).
-                            if (_evalInjectVars && functionScoped)
-                            {
-                                EmitEvalInjectedStore(id.Name);
-                            }
-                            else if (IsScriptTop && !_directEvalLocalVars)
-                            {
-                                _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(id.Name));
-                            }
-                            else if (TryResolveLocal(id.Name, out var s))
-                            {
-                                EmitStoreLocalSlot(s);
-                            }
-                            else
-                            {
-                                _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(id.Name));
-                            }
-                        });
+                            EmitEvalInjectedStore(id.Name);
+                        }
+                        else if (IsScriptTop && !_directEvalLocalVars)
+                        {
+                            _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(id.Name));
+                        }
+                        else if (TryResolveLocal(id.Name, out var s))
+                        {
+                            EmitStoreLocalSlot(s);
+                        }
+                        else
+                        {
+                            _b.EmitU16(Opcode.StoreGlobal, _b.AddConstant(id.Name));
+                        }
+
+                        _b.PatchI32(storeMissPos, _b.Position - (storeMissPos + 4));
                     }
                     // wp:M3-73 — a non-strict direct eval whose caller is a
                     // function injects its top-level `var` initializer into the
@@ -4307,6 +4337,46 @@ public sealed partial class JsCompiler
         _b.PatchI32(storeMissPos, _b.Position - (storeMissPos + 4));
     }
 
+    private int ScratchEvalVarSlot()
+    {
+        if (_evalVarScratchSlot < 0)
+        {
+            _evalVarScratchSlot = _b.ReserveLocal();
+        }
+
+        return _evalVarScratchSlot;
+    }
+
+    /// <summary>Store in <paramref name="slot"/> the cell that <paramref name="name"/>
+    /// resolves to now: a var that a direct eval added to the running
+    /// function's variable environment, else the upvalue's cell.</summary>
+    private int EmitResolveEvalVarOrUpvalue(string name, int upIdx, int slot)
+    {
+        _b.EmitU16(Opcode.ResolveEvalVarOrUpvalue, _b.AddConstant(name));
+        _b.EmitU16Raw(upIdx);
+        _b.EmitU16Raw(slot);
+        return slot;
+    }
+
+    private void EmitEvalVarOrUpvalueAssignment(string name, int upIdx, AssignmentExpression a)
+    {
+        var cellSlot = EmitResolveEvalVarOrUpvalue(name, upIdx, _b.ReserveLocal());
+        var lexical = IsLexicalUpvalue(upIdx);
+        if (a.Op != JsTokenKind.Eq)
+        {
+            _b.EmitSlot(lexical ? Opcode.LoadCellLocalChecked : Opcode.LoadCellLocal, cellSlot);
+            EmitExpression(a.Value);
+            _b.Emit(CompoundOpToBinaryOpcode(a.Op));
+        }
+        else
+        {
+            EmitNamedEvaluation(a.Value, name);
+        }
+
+        _b.Emit(Opcode.Dup);
+        _b.EmitSlot(lexical && a.Op == JsTokenKind.Eq ? Opcode.StoreCellLocalChecked : Opcode.StoreCellLocal, cellSlot);
+    }
+
     private void EmitIdLoad(Identifier id, bool checkedGlobal = true)
     {
         if (IdLoadMayThrow(id.Name, checkedGlobal))
@@ -4451,6 +4521,13 @@ public sealed partial class JsCompiler
                 _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(name));
                 return;
             }
+            if (_evalVarsMayShadow)
+            {
+                var cellSlot = EmitResolveEvalVarOrUpvalue(name, upIdx, ScratchEvalVarSlot());
+                _b.EmitSlot(needsTdzCheck && IsLexicalUpvalue(upIdx)
+                    ? Opcode.StoreCellLocalChecked : Opcode.StoreCellLocal, cellSlot);
+                return;
+            }
             _b.EmitUpvalue(needsTdzCheck && IsLexicalUpvalue(upIdx)
                 ? Opcode.StoreUpvalueChecked : Opcode.StoreUpvalue, upIdx);
         }
@@ -4484,6 +4561,13 @@ public sealed partial class JsCompiler
         }
         if (TryResolveUpvalue(name, out var upIdx))
         {
+            if (_evalVarsMayShadow)
+            {
+                var cellSlot = EmitResolveEvalVarOrUpvalue(name, upIdx, ScratchEvalVarSlot());
+                _b.EmitSlot(IsLexicalUpvalue(upIdx) ? Opcode.LoadCellLocalChecked : Opcode.LoadCellLocal, cellSlot);
+                return;
+            }
+
             // Every upvalue is a Cell, so
             // LoadUpvalue dereferences it transparently. TDZ — a captured
             // lexical binding from an enclosing scope checks the sentinel.
@@ -4990,6 +5074,14 @@ public sealed partial class JsCompiler
                     EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
                     _b.Emit(Opcode.Dup);
                 }, read: false);
+                return;
+            }
+            // §13.15.2 step 1.a — the Reference resolves before the RHS runs,
+            // so an eval var the RHS adds does not move the write.
+            if (_evalVarsMayShadow && !IsFnSelfName(id.Name) && !TryResolveLocal(id.Name, out _)
+                && TryResolveUpvalue(id.Name, out var refUpIdx) && !IsImmutableUpvalue(refUpIdx))
+            {
+                EmitEvalVarOrUpvalueAssignment(id.Name, refUpIdx, a);
                 return;
             }
             if (a.Op != JsTokenKind.Eq)
@@ -6318,7 +6410,7 @@ public sealed partial class JsCompiler
             return;
         }
 
-        if (!CaptureAnalysis.ReferencesArguments(parameters, body))
+        if (!CaptureAnalysis.ReferencesFreeName("arguments", parameters, body))
         {
             return;
         }
@@ -6515,7 +6607,7 @@ public sealed partial class JsCompiler
         // false — no own binding) and when a formal explicitly binds the name.
         // The later MaybeBindArguments call sees the scope entry and no-ops.
         if (markInitializer && !ParamsBindArguments(parameters)
-            && CaptureAnalysis.ReferencesArguments(parameters, Array.Empty<Statement>()))
+            && CaptureAnalysis.ReferencesFreeName("arguments", parameters, Array.Empty<Statement>()))
         {
             MaybeBindArguments(parameters, Array.Empty<Statement>());
         }
@@ -7082,6 +7174,13 @@ public sealed partial class JsCompiler
             if (IsImmutableUpvalue(upIdx) && !_inLexicalDeclInit)
             {
                 _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(name));
+                return;
+            }
+            if (_evalVarsMayShadow)
+            {
+                var cellSlot = EmitResolveEvalVarOrUpvalue(name, upIdx, ScratchEvalVarSlot());
+                _b.EmitSlot(IsLexicalUpvalue(upIdx) && !_inLexicalDeclInit
+                    ? Opcode.StoreCellLocalChecked : Opcode.StoreCellLocal, cellSlot);
                 return;
             }
             _b.EmitUpvalue(

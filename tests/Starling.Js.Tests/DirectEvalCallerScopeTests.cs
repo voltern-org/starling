@@ -316,4 +316,35 @@ public class DirectEvalCallerScopeTests
     [SpecFact]
     public void Direct_eval_of_new_target_in_top_level_arrow_is_a_SyntaxError()
         => EvalThrows("var f = () => eval('new.target'); f();", "SyntaxError");
+
+    // The eval var lands in the inner function's variable environment and
+    // shadows the outer binding there; the outer binding keeps its value.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_in_inner_function_shadows_outer_binding()
+        => Eval("""
+            function outer(){
+              var x = 0;
+              let y = 0;
+              function inner(){
+                eval('var x = 1; var y = 2;');
+                return [x, y, (() => x)(), eval('y')].join();
+              }
+              return inner() + ':' + x + y;
+            }
+            outer();
+            """).AsString.Should().Be("1,2,1,2:00");
+
+    // §19.2.1.4 — the same holds for an outer function-expression name: the
+    // inner function's eval var shadows it, and the outer name keeps the function.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_in_inner_function_shadows_outer_function_expression_name()
+        => Eval("""
+            (function e(){
+              var r = (function(){ eval('var e = 1'); return e; })();
+              var s = (() => { eval('var e = 2'); return e; })();
+              return [r, s, typeof e].join();
+            })();
+            """).AsString.Should().Be("1,2,function");
 }

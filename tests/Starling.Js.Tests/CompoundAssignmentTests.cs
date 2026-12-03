@@ -102,6 +102,53 @@ public class CompoundAssignmentTests
             """).AsString.Should().Be("5,6,0,0");
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-variable-statement-runtime-semantics-evaluation", "14.3.2.1 Runtime Semantics: Evaluation")]
+    public void With_var_initializer_resolves_reference_before_initializer()
+        // The initializer deletes the with binding; the write still lands on
+        // the with object, not on the hoisted var.
+        => Eval("""
+            var obj = { t: 1 };
+            with (obj) { var t = delete obj.t; }
+            obj.t + ',' + t;
+            """).AsString.Should().Be("true,undefined");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-object-environment-records-getbindingvalue-n-s", "9.1.1.2.6 GetBindingValue")]
+    public void With_binding_read_and_write_check_has_property_again()
+        => Eval("""
+            var log = [];
+            var p = new Proxy({ p: 0 }, {
+              has(t, k) { log.push('has:' + String(k)); return Reflect.has(t, k); },
+              get(t, k, r) { log.push('get:' + String(k)); return Reflect.get(t, k, r); },
+              set(t, k, v, r) { log.push('set:' + String(k)); return Reflect.set(t, k, v, r); },
+            });
+            with (p) { p; }
+            log.push('|');
+            with (p) { p = 1; }
+            log.join();
+            """).AsString.Should().Be(
+            "has:p,get:Symbol(Symbol.unscopables),has:p,get:p,|,has:p,get:Symbol(Symbol.unscopables),has:p,set:p");
+
+    // An eval var that the RHS adds shadows the outer binding afterwards, but
+    // the write uses the Reference resolved before the RHS ran.
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-assignment-operators-runtime-semantics-evaluation", "13.15.2 Runtime Semantics: Evaluation")]
+    public void Assignment_resolves_reference_before_rhs_eval_var()
+        => Eval("""
+            function plain() {
+              var x = 0;
+              var inner = (function () { x = (eval('var x;'), 1); return x; })();
+              return inner + ':' + x;
+            }
+            function compound() {
+              var x = 3;
+              var inner = (function () { x *= (eval('var x = 2;'), 4); return x; })();
+              return inner + ':' + x;
+            }
+            plain() + ',' + compound();
+            """).AsString.Should().Be("undefined:1,2:12");
+
+    [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-with-statement-runtime-semantics-evaluation", "14.11.2 Runtime Semantics: Evaluation")]
     public void With_object_does_not_shadow_lexicals_declared_in_its_body()
         // The body's own block scope is inside the object Environment Record.
