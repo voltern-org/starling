@@ -140,6 +140,12 @@ public sealed class Test262Runner
             try { return File.Exists(resolvedUrl) ? File.ReadAllText(resolvedUrl) : null; }
             catch { return null; }
         }
+
+        public byte[]? FetchBytes(string resolvedUrl)
+        {
+            try { return File.Exists(resolvedUrl) ? File.ReadAllBytes(resolvedUrl) : null; }
+            catch { return null; }
+        }
     }
 
     public IReadOnlyList<ScenarioResult> RunFile(string path)
