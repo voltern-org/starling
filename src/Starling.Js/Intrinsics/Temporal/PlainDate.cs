@@ -178,7 +178,7 @@ internal static class TemporalPlainDate
 
     private static PlainDateTimeObject CreateDateTime(JsRealm realm, IsoDateTime dateTime, string calendar)
         => TemporalMath.IsoDateTimeWithinLimits(dateTime)
-            ? TemporalPlainDateTime.Create(realm, dateTime, calendar)
+            ? TemporalPlainDateTime.Create(realm, dateTime, calendar, TemporalIntrinsics.For(realm).PlainDateTimePrototype)
             : throw TemporalBuiltins.RangeError(realm, "date-time is outside the representable range");
 
     /// <summary>Spec ToTemporalDate. <paramref name="options"/> is the raw

@@ -281,29 +281,6 @@ internal static class TemporalDuration
         return (new IsoDateTime(relativeTo.Date, IsoTime.Midnight), new IsoDateTime(targetDate, time));
     }
 
-    /// <summary>Spec DifferencePlainDateTimeWithTotal.</summary>
-    private static double DifferencePlainDateTimeWithTotal(JsRealm realm, IsoDateTime one, IsoDateTime two, string calendar, TemporalUnit unit)
-    {
-        if (TemporalMath.CompareIsoDateTime(one, two) == 0)
-        {
-            return 0;
-        }
-
-        if (!TemporalMath.IsoDateTimeWithinLimits(one) || !TemporalMath.IsoDateTimeWithinLimits(two))
-        {
-            throw TemporalBuiltins.RangeError(realm, "date-time is outside the supported range");
-        }
-
-        var diff = TemporalDifference.DifferenceIsoDateTime(one, two, calendar, unit);
-        if (unit == TemporalUnit.Nanosecond)
-        {
-            return TemporalMath.ToDouble(diff.TimeNs);
-        }
-
-        return TemporalDifference.TotalRelativeDuration(realm, diff, TemporalMath.GetUtcEpochNanoseconds(one),
-            TemporalMath.GetUtcEpochNanoseconds(two), one, null, calendar, unit);
-    }
-
     private static int Compare(JsRealm realm, JsValue[] args)
     {
         var one = ToTemporalDuration(realm, TemporalBuiltins.Arg(args, 0));
@@ -476,7 +453,7 @@ internal static class TemporalDuration
         if (relativeTo is { } plain)
         {
             var (start, end) = RelativeSpan(realm, duration, plain);
-            return DifferencePlainDateTimeWithTotal(realm, start, end, plain.Calendar, unit!.Value);
+            return TemporalDifference.DifferencePlainDateTimeWithTotal(realm, start, end, plain.Calendar, unit!.Value);
         }
 
         var largestUnit = TemporalMath.DefaultTemporalLargestUnit(duration);
