@@ -2475,6 +2475,8 @@ public sealed partial class JsCompiler
             // `const`/`let` at the top of the catch resolves to a slot instead
             // of throwing "missing declared lexical".
             HoistLexicalDeclarations(handler.Body.Body);
+            // §14.15.3: the catch block's completion replaces the try block's.
+            EmitCompletionReset();
             foreach (var inner in handler.Body.Body)
             {
                 EmitStatement(inner);
@@ -2495,13 +2497,14 @@ public sealed partial class JsCompiler
             // the register before the finalizer body and restore it after, so the
             // finalizer's own ExpressionStatements don't clobber the try value. An
             // ABRUPT finalizer (e.g. `finally { break; }`) jumps out before the
-            // restore, leaving the register at its finalizer-entry value, which is
-            // what UpdateEmpty(abrupt-with-empty-value, V) preserves.
+            // restore, so the register holds the finalizer's own value, or
+            // undefined from the reset (§14.15.3 UpdateEmpty(F, undefined)).
             if (_completionSlot is int cvSlot)
             {
                 var saved = _b.ReserveLocal();
                 _b.EmitSlot(Opcode.LoadLocal, cvSlot);
                 _b.EmitSlot(Opcode.StoreLocal, saved);
+                EmitCompletionReset();
                 EmitStatement(ts.Finalizer!);
                 _b.EmitSlot(Opcode.LoadLocal, saved);
                 _b.EmitSlot(Opcode.StoreLocal, cvSlot);

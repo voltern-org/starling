@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -189,6 +190,27 @@ public class JsTryCatchTests
             caught;
         ").AsNumber.Should().Be(2);
     }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-try-statement-runtime-semantics-evaluation", "14.15.3 Runtime Semantics: Evaluation")]
+    public void Catch_block_completion_replaces_the_try_block_value()
+        => Eval("""
+            [
+                String(eval("try { 'try'; throw 1; } catch (e) { }")),
+                String(eval("try { 'try'; throw 1; } catch (e) { 'catch'; } finally { 'finally'; }")),
+            ].join();
+            """).AsString.Should().Be("undefined,catch");
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-try-statement-runtime-semantics-evaluation", "14.15.3 Runtime Semantics: Evaluation")]
+    public void Abrupt_finally_completion_replaces_the_try_block_value()
+        => Eval("""
+            [
+                String(eval("while (true) { try { 'try'; } finally { break; } }")),
+                String(eval("while (true) { try { 'try'; } finally { 'finally'; break; } }")),
+                String(eval("1; try { 'try'; } finally { 'finally'; }")),
+            ].join();
+            """).AsString.Should().Be("undefined,finally,try");
 
     private static JsValue Eval(string src)
     {
