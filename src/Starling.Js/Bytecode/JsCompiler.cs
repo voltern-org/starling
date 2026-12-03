@@ -2288,6 +2288,14 @@ public sealed partial class JsCompiler
                 else
                 {
                     EmitExpression(r.Argument);
+                    // §14.10.1 ReturnStatement evaluation — an async generator
+                    // awaits the operand of `return expr` (not a bare `return`).
+                    if (_currentIsAsyncGenerator)
+                    {
+                        _b.Emit(Opcode.Suspend);
+                        _b.EmitU8Raw(1); // kind = 1 (await)
+                    }
+
                     _b.Emit(Opcode.Return);
                 }
                 return;

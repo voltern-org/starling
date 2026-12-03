@@ -1,4 +1,5 @@
 using Starling.Js.Bytecode;
+using Starling.Js.Intrinsics;
 
 namespace Starling.Js.Runtime;
 
@@ -35,7 +36,7 @@ public sealed class SuspendedFrame
     internal JsValue YieldResult(JsRealm realm)
         => SuspendKind == DelegatedResultKind
             ? YieldedValue
-            : Starling.Js.Intrinsics.IteratorIntrinsics.MakeResult(realm, YieldedValue, done: false);
+            : IteratorIntrinsics.MakeResult(realm, YieldedValue, done: false);
 
     public SuspendedFrame(JsVm vm)
     {
@@ -146,6 +147,8 @@ internal enum ContinuationResumeAction
     IgnoreResume,
     PushResume,
     AsyncGeneratorYieldAwait,
+    AsyncGeneratorYieldResume,
+    AsyncGeneratorReturnAwait,
     YieldDelegate,
 }
 
@@ -201,6 +204,8 @@ internal enum YieldDelegatePhase
     CallInner,
     AwaitInnerResult,
     AfterOuterYield,
+    AwaitOuterReturn,
+    AwaitReturnValue,
 }
 
 internal readonly record struct YieldDelegateStep(bool Suspended, bool Completed, JsValue Value)

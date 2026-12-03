@@ -18,8 +18,6 @@ internal static class NativeAwait
     /// stack. The continuations must not throw.</summary>
     internal static void Await(JsRealm realm, JsValue value, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
     {
-        var promise = (JsPromise)PromiseCtor.PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
-
         var fulfilled = new JsNativeFunction(realm, "", 1, (_, args) =>
         {
             onFulfilled(args.Length > 0 ? args[0] : JsValue.Undefined);
@@ -30,7 +28,6 @@ internal static class NativeAwait
             onRejected(args.Length > 0 ? args[0] : JsValue.Undefined);
             return JsValue.Undefined;
         }, isConstructor: false);
-        PromiseCtor.PerformPromiseThen(realm, promise, JsValue.Object(fulfilled), JsValue.Object(rejected),
-            PromiseCtor.NewPromiseCapability(realm));
+        _ = PromiseCtor.ResolveAndThen(realm, value, JsValue.Object(fulfilled), JsValue.Object(rejected));
     }
 }

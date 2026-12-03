@@ -878,6 +878,18 @@ public static class PromiseCtor
         return resolve;
     }
 
+    /// <summary>PromiseResolve(%Promise%, <paramref name="value"/>), then
+    /// PerformPromiseThen into a new %Promise% capability, which it returns.
+    /// Reads a native promise's <c>constructor</c> once and never calls a
+    /// user <c>then</c> on it, as Await (§27.7.5.3) requires.</summary>
+    internal static JsPromise ResolveAndThen(JsRealm realm, JsValue value, JsValue onFulfilled, JsValue onRejected)
+    {
+        var promise = (JsPromise)PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
+        var capability = NewPromiseCapability(realm);
+        PerformPromiseThen(realm, promise, onFulfilled, onRejected, capability);
+        return (JsPromise)capability.Promise;
+    }
+
     /// <summary>§27.2.1.5 NewPromiseCapability, specialized for the
     /// built-in Promise constructor.</summary>
     internal static PromiseCapability NewPromiseCapability(JsRealm realm)

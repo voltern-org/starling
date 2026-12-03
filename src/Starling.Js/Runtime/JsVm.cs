@@ -5175,7 +5175,41 @@ public sealed partial class JsVm
                 continue;
             }
 
-            if (yd.Phase == YieldDelegatePhase.AfterOuterYield)
+            if (yd.Phase is YieldDelegatePhase.AwaitOuterReturn or YieldDelegatePhase.AwaitReturnValue)
+            {
+                if (frame.Suspension is not { } returnSusp)
+                {
+                    throw new InvalidOperationException("Yield delegate await without suspended frame");
+                }
+
+                var resume = returnSusp.ConsumeResume();
+                returnSusp.ClearResumeAction();
+                var returning = yd.Phase == YieldDelegatePhase.AwaitReturnValue;
+                yd.Phase = YieldDelegatePhase.CallInner;
+                if (returning)
+                {
+                    if (resume.Kind == ResumeCompletionKind.Throw)
+                    {
+                        throw new JsThrow(resume.Value);
+                    }
+
+                    throw new JsReturnSentinel(resume.Value);
+                }
+
+                // §27.6.3.8 AsyncGeneratorYield — the awaited return value goes
+                // to the inner iterator's return; a rejection goes to its throw.
+                yd.Received = resume.Value;
+                if (resume.Kind == ResumeCompletionKind.Throw)
+                {
+                    yd.ReceivedKind = 1;
+                }
+                else
+                {
+                    yd.ReceivedKind = 2;
+                    yd.PendingOuterReturn = true;
+                }
+            }
+            else if (yd.Phase == YieldDelegatePhase.AfterOuterYield)
             {
                 if (frame.Suspension is not { } yieldSusp)
                 {
@@ -5193,6 +5227,15 @@ public sealed partial class JsVm
                         yd.ReceivedKind = 1;
                         break;
                     case ResumeCompletionKind.Return:
+                        if (yd.IsAsync)
+                        {
+                            // §27.6.3.8 AsyncGeneratorYield — await a return
+                            // resumption's value before using it.
+                            yd.Phase = YieldDelegatePhase.AwaitOuterReturn;
+                            _ = SuspendCurrent(frame, ContinuationResumeAction.YieldDelegate, resume.Value, kind: 1);
+                            return YieldDelegateStep.Parked();
+                        }
+
                         yd.Received = resume.Value;
                         yd.ReceivedKind = 2;
                         yd.PendingOuterReturn = true;
@@ -5242,6 +5285,15 @@ public sealed partial class JsVm
                 var retM = AbstractOperations.GetMethod(this, yd.InnerIterator, "return");
                 if (retM.IsUndefined || retM.IsNull)
                 {
+                    if (yd.IsAsync)
+                    {
+                        // yield* with no inner `return`: an async generator
+                        // awaits the value before it returns.
+                        yd.Phase = YieldDelegatePhase.AwaitReturnValue;
+                        _ = SuspendCurrent(frame, ContinuationResumeAction.YieldDelegate, yd.Received, kind: 1);
+                        return YieldDelegateStep.Parked();
+                    }
+
                     throw new JsReturnSentinel(yd.Received);
                 }
 
@@ -5303,8 +5355,37 @@ public sealed partial class JsVm
                         throw new JsReturnSentinel(resume.Value);
                     }
 
-                    result = SuspendCurrent(frame, ContinuationResumeAction.PushResume, resume.Value, kind: 0);
+                    result = SuspendCurrent(frame, ContinuationResumeAction.AsyncGeneratorYieldResume, resume.Value, kind: 0);
                     return true;
+                }
+            case ContinuationResumeAction.AsyncGeneratorYieldResume:
+                {
+                    var resume = suspension.ConsumeResume();
+                    suspension.ClearContinuation();
+                    switch (resume.Kind)
+                    {
+                        case ResumeCompletionKind.Throw:
+                            throw new JsThrow(resume.Value);
+                        case ResumeCompletionKind.Return:
+                            // §27.6.3.8 AsyncGeneratorYield — a return resumption
+                            // awaits its value before the generator returns.
+                            result = SuspendCurrent(frame, ContinuationResumeAction.AsyncGeneratorReturnAwait, resume.Value, kind: 1);
+                            return true;
+                        default:
+                            PushFrame(frame, resume.Value);
+                            return false;
+                    }
+                }
+            case ContinuationResumeAction.AsyncGeneratorReturnAwait:
+                {
+                    var resume = suspension.ConsumeResume();
+                    suspension.ClearContinuation();
+                    if (resume.Kind == ResumeCompletionKind.Throw)
+                    {
+                        throw new JsThrow(resume.Value);
+                    }
+
+                    throw new JsReturnSentinel(resume.Value);
                 }
             case ContinuationResumeAction.YieldDelegate:
                 if (suspension.YieldDelegate is null)
@@ -6568,55 +6649,31 @@ public sealed partial class JsVm
 
     private void ScheduleAwait(JsAsyncFunctionState state)
     {
-        var realm = _runtime.Realm;
-        var awaited = state.Frame.YieldedValue;
-        // Wrap value in a Promise (Promise.resolve semantics).
-        JsPromise inner;
-        if (awaited.IsObject && awaited.AsObject is JsPromise existing)
+        try
         {
-            inner = existing;
+            NativeAwait.Await(_runtime.Realm, state.Frame.YieldedValue,
+                v => ResumeAsync(state, v, withThrow: false),
+                r => ResumeAsync(state, r, withThrow: true));
+        }
+        catch (JsThrow e)
+        {
+            // §27.7.5.3 Await step 2: an abrupt PromiseResolve is a throw
+            // completion at the `await` itself, inside the function.
+            ResumeAsync(state, e.Value, withThrow: true);
+        }
+    }
+
+    private void ResumeAsync(JsAsyncFunctionState state, JsValue value, bool withThrow)
+    {
+        state.Frame.Resume(value, withThrow);
+        if (state.Frame.Completed)
+        {
+            SettleAsync(state);
         }
         else
         {
-            inner = new JsPromise(realm.PromisePrototype);
-            Starling.Js.Intrinsics.PromiseCtor.Resolve(realm, inner, awaited);
+            ScheduleAwait(state);
         }
-
-        var onFulfill = new JsNativeFunction("", (thisV, args) =>
-        {
-            var v = args.Length > 0 ? args[0] : JsValue.Undefined;
-            state.Frame.Resume(v, withThrow: false);
-            if (state.Frame.Completed)
-            {
-                SettleAsync(state);
-            }
-            else
-            {
-                ScheduleAwait(state);
-            }
-
-            return JsValue.Undefined;
-        }, isConstructor: false);
-        var onReject = new JsNativeFunction("", (thisV, args) =>
-        {
-            var r = args.Length > 0 ? args[0] : JsValue.Undefined;
-            state.Frame.Resume(r, withThrow: true);
-            if (state.Frame.Completed)
-            {
-                SettleAsync(state);
-            }
-            else
-            {
-                ScheduleAwait(state);
-            }
-
-            return JsValue.Undefined;
-        }, isConstructor: false);
-
-        // Call inner.then(onFulfill, onReject).
-        var then = AbstractOperations.Get(this, inner, "then");
-        AbstractOperations.Call(this, then, JsValue.Object(inner),
-            new[] { JsValue.Object(onFulfill), JsValue.Object(onReject) });
     }
 
     private void SettleAsync(JsAsyncFunctionState state)
@@ -6735,21 +6792,23 @@ public sealed partial class JsVm
         var done = JsValue.ToBoolean(AbstractOperations.Get(this, syncResult.AsObject, "done"));
         var value = AbstractOperations.Get(this, syncResult.AsObject, "value");
 
-        // Promise.resolve(value).then(v => MakeResult(v, done)).
-        var inner = new JsPromise(realm.PromisePrototype);
-        PromiseCtor.Resolve(realm, inner, value);
         var onFulfill = new JsNativeFunction("", (thisV, args) =>
         {
             var v = args.Length > 0 ? args[0] : JsValue.Undefined;
             return IteratorIntrinsics.MakeResult(realm, v, done);
         }, isConstructor: false);
-        var then = AbstractOperations.Get(this, inner, "then");
-        var chained = AbstractOperations.Call(this, then, JsValue.Object(inner),
-            new[] { JsValue.Object(onFulfill) });
-        // `then` returns a Promise; hand it back for the loop to await.
-        return chained.IsObject && chained.AsObject is JsPromise p
-            ? p
-            : throw new JsThrow(realm.NewTypeError("Promise.prototype.then did not return a promise"));
+        try
+        {
+            return PromiseCtor.ResolveAndThen(realm, value, JsValue.Object(onFulfill), JsValue.Undefined);
+        }
+        catch (JsThrow e)
+        {
+            // AsyncFromSyncIteratorContinuation — an abrupt
+            // PromiseResolve rejects the result promise.
+            var rejected = new JsPromise(realm.PromisePrototype);
+            PromiseCtor.Reject(realm, rejected, e.Value);
+            return rejected;
+        }
     }
 
     // ---- wp:M3-04g — async-generator request queue + driver ----------------
@@ -6901,37 +6960,24 @@ public sealed partial class JsVm
     /// driver).</summary>
     private void AsyncGeneratorScheduleAwait(JsAsyncGenerator gen)
     {
-        var realm = _runtime.Realm;
-        var awaited = gen.Frame.YieldedValue;
-        JsPromise inner;
-        if (awaited.IsObject && awaited.AsObject is JsPromise existing)
+        try
         {
-            inner = existing;
+            NativeAwait.Await(_runtime.Realm, gen.Frame.YieldedValue,
+                v => AsyncGeneratorResume(gen, v, withThrow: false),
+                r => AsyncGeneratorResume(gen, r, withThrow: true));
         }
-        else
+        catch (JsThrow e)
         {
-            inner = new JsPromise(realm.PromisePrototype);
-            PromiseCtor.Resolve(realm, inner, awaited);
+            // §27.7.5.3 Await step 2: an abrupt PromiseResolve throws inside
+            // the generator body, at the `await`, `yield` or `return`.
+            AsyncGeneratorResume(gen, e.Value, withThrow: true);
         }
+    }
 
-        var onFulfill = new JsNativeFunction("", (thisV, args) =>
-        {
-            var v = args.Length > 0 ? args[0] : JsValue.Undefined;
-            gen.Frame.Resume(v, withThrow: false);
-            AsyncGeneratorAfterResume(gen);
-            return JsValue.Undefined;
-        }, isConstructor: false);
-        var onReject = new JsNativeFunction("", (thisV, args) =>
-        {
-            var r = args.Length > 0 ? args[0] : JsValue.Undefined;
-            gen.Frame.Resume(r, withThrow: true);
-            AsyncGeneratorAfterResume(gen);
-            return JsValue.Undefined;
-        }, isConstructor: false);
-
-        var then = AbstractOperations.Get(this, inner, "then");
-        AbstractOperations.Call(this, then, JsValue.Object(inner),
-            new[] { JsValue.Object(onFulfill), JsValue.Object(onReject) });
+    private void AsyncGeneratorResume(JsAsyncGenerator gen, JsValue value, bool withThrow)
+    {
+        gen.Frame.Resume(value, withThrow);
+        AsyncGeneratorAfterResume(gen);
     }
 }
 

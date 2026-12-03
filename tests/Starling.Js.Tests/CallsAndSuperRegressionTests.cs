@@ -9,7 +9,7 @@ namespace Starling.Js.Tests;
 
 /// <summary>
 /// Regressions in for-in, <c>super</c> references inside arrows,
-/// <c>delete super</c> and the <c>arguments</c> binding, checked by running
+/// <c>delete super</c>, the <c>arguments</c> binding and await ticks, checked by running
 /// scripts.
 /// </summary>
 [TestClass]
@@ -155,6 +155,75 @@ public class CallsAndSuperRegressionTests
             f('first');
             seen;
             """).AsString.Should().Be("first");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#await", "27.7.5.3 Await")]
+    [SpecFact]
+    public void Await_of_native_promise_does_not_call_its_then()
+        => EvalDrained("""
+            var out = [];
+            var p = Promise.resolve(1);
+            p.then = function () { out.push('patched then'); return Promise.prototype.then.apply(this, arguments); };
+            (async function () { out.push('got ' + await p); })();
+            """).AsString.Should().Be("got 1");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncgeneratoryield", "27.6.3.8 AsyncGeneratorYield")]
+    [SpecFact]
+    public void Async_generator_settles_queued_next_calls_on_spec_ticks()
+        => EvalDrained("""
+            var out = [];
+            async function* g() { yield 1; return 2; }
+            var it = g();
+            it.next().then(function () { out.push('next1'); });
+            it.next().then(function () { out.push('next2'); });
+            Promise.resolve().then(function () { out.push('a'); }).then(function () { out.push('b'); }).then(function () { out.push('c'); });
+            """).AsString.Should().Be("a,next1,b,next2,c");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#await", "27.7.5.3 Await")]
+    [SpecFact]
+    public void First_await_of_promise_with_throwing_constructor_throws_inside_the_function()
+        => EvalDrained(BrokenPromise + """
+            async function f() { try { await broken(); } catch (e) { out.push('caught ' + e.message); } return 'done'; }
+            try { f().then(function (v) { out.push(v); }); } catch (e) { out.push('sync ' + e.message); }
+            """).AsString.Should().Be("caught ctor,done");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#await", "27.7.5.3 Await")]
+    [SpecFact]
+    public void Later_await_of_promise_with_throwing_constructor_settles_the_function()
+        => EvalDrained(BrokenPromise + """
+            async function f() { await 0; await broken(); }
+            f().then(function () { out.push('fulfilled'); }, function (e) { out.push('rejected ' + e.message); });
+            """).AsString.Should().Be("rejected ctor");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncgeneratoryield", "27.6.3.8 AsyncGeneratorYield")]
+    [SpecFact]
+    public void Async_generator_return_with_throwing_constructor_throws_at_the_yield()
+        => EvalDrained(BrokenPromise + """
+            async function* g() { try { yield 1; } catch (e) { out.push('caught ' + e.message); yield 2; } }
+            var it = g();
+            it.next()
+              .then(function () { return it.return(broken()); })
+              .then(function (r) { out.push(r.value + ' ' + r.done); return it.next(); })
+              .then(function (r) { out.push(r.value + ' ' + r.done); });
+            """).AsString.Should().Be("caught ctor,2 false,undefined true");
+
+    private const string BrokenPromise = """
+        var out = [];
+        function broken() {
+          var p = Promise.resolve('v');
+          Object.defineProperty(p, 'constructor', { get() { throw new Error('ctor'); } });
+          return p;
+        }
+
+        """;
+
+    private static JsValue EvalDrained(string src)
+    {
+        var runtime = new JsRuntime();
+        var vm = new JsVm(runtime);
+        vm.Run(JsCompiler.CompileForEval(new JsParser(src).ParseProgram()));
+        runtime.DrainMicrotasks();
+        return vm.Run(JsCompiler.CompileForEval(new JsParser("out.join(',')").ParseProgram()));
+    }
 
     private static JsValue Eval(string src)
     {
