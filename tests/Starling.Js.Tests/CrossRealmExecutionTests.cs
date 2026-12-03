@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using Starling.Js.Bytecode;
+using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Spec;
 
@@ -147,5 +149,24 @@ public class CrossRealmExecutionTests
         var fromHost = Registered(host);
         AbstractOperations.SameValue(fromHost, Registered(sibling)).Should().BeTrue();
         AbstractOperations.SameValue(fromHost, Registered(unrelated)).Should().BeFalse();
+    }
+
+    /// <summary>A ShadowRealm shares the agent's job queue: a reaction queued
+    /// inside the inner realm runs at the caller's next microtask checkpoint.</summary>
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-jobs", "9.5 Jobs and Host Operations to Enqueue Jobs")]
+    [SpecFact]
+    public void Shadow_realm_jobs_run_in_the_callers_job_queue()
+    {
+        var host = new JsRuntime();
+        var vm = new JsVm(host);
+        vm.Run(JsCompiler.Compile(new JsParser(@"
+            var r = new ShadowRealm();
+            r.evaluate('globalThis.x = 0; Promise.resolve().then(() => { globalThis.x = 1; }); 0');
+            var before = r.evaluate('x');
+        ").ParseProgram()));
+        vm.Run(JsCompiler.Compile(new JsParser("var after = r.evaluate('x');").ParseProgram()));
+
+        host.GetGlobal("before").AsNumber.Should().Be(0);
+        host.GetGlobal("after").AsNumber.Should().Be(1);
     }
 }

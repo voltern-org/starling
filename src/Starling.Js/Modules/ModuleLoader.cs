@@ -41,6 +41,8 @@ public sealed class ModuleLoader
     private readonly IModuleHost _host;
     private readonly Dictionary<ModuleKey, ModuleRecord> _registry = new();
 
+    internal IModuleHost Host => _host;
+
     public ModuleLoader(JsRuntime runtime, IModuleHost host)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
