@@ -529,7 +529,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         foreach (var member in members)
         {
             string read = member.Required ? $"IdlMarshal.RequiredMember(realm, dictionary, \"{name}\", \"{member.Name}\")"
-                : $"(dictionary?.Get(\"{member.Name}\") ?? JsValue.Undefined)";
+                : $"IdlMarshal.DictionaryMember(realm, dictionary, \"{member.Name}\")";
             Line($"        var {member.Name} = {Convert(member.Type, read)};");
         }
 

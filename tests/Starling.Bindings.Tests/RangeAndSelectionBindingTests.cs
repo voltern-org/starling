@@ -52,8 +52,12 @@ public sealed class RangeAndSelectionBindingTests
             try {
                 new StaticRange({ startContainer: document.body, startOffset: 0, endContainer: document.body });
             } catch (e) { names.push(e.name); }
+            var sentinel = {};
+            try {
+                new StaticRange({ get endContainer() { throw sentinel; } });
+            } catch (e) { names.push(e === sentinel); }
             result = names.join();
-        """).AsString.Should().Be("InvalidNodeTypeError,TypeError");
+        """).AsString.Should().Be("InvalidNodeTypeError,TypeError,true");
     }
 
     [TestMethod]

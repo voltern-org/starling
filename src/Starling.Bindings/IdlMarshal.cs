@@ -123,10 +123,13 @@ internal static class IdlMarshal
             : throw new JsThrow(realm.NewTypeError($"The value is not of type '{typeName}'."));
     }
 
+    public static JsValue DictionaryMember(JsRealm realm, JsObject? dictionary, string member) =>
+        dictionary is null ? JsValue.Undefined : AbstractOperations.Get(realm.ActiveVm, dictionary, member);
+
     /// <summary>Web IDL §3.2.17: reads a required dictionary member.</summary>
     public static JsValue RequiredMember(JsRealm realm, JsObject? dictionary, string typeName, string member)
     {
-        var value = dictionary?.Get(member) ?? JsValue.Undefined;
+        var value = DictionaryMember(realm, dictionary, member);
         return value.IsUndefined
             ? throw new JsThrow(realm.NewTypeError($"Failed to read the '{member}' property from '{typeName}': Required member is undefined."))
             : value;

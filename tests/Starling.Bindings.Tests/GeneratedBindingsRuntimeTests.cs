@@ -3,6 +3,7 @@ using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
 
@@ -24,18 +25,22 @@ public sealed class GeneratedBindingsRuntimeTests
     }
 
     [TestMethod]
-    public void Generated_node_wrapping_accessor_preserves_identity()
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-dictionary", "3.2.17")]
+    public void Node_traversal_preserves_identity_and_reads_root_options()
     {
         var (runtime, _) = BuildEnvWithGenerated();
 
-        // firstChild is a generated node-wrapping accessor; it must return the
-        // same JS wrapper as the child looked up directly.
         Eval(runtime, """
             var parent = document.createElement('div');
             var child = document.createElement('span');
             parent.appendChild(child);
-            result = parent.firstChild === child;
-        """).AsBool.Should().BeTrue();
+            var reads = 0;
+            var root = child.getRootNode({ get composed() { reads++; return true; } });
+            var sentinel = {}, caught;
+            try { child.getRootNode({ get composed() { throw sentinel; } }); }
+            catch (e) { caught = e; }
+            result = [parent.firstChild === child, root === parent, reads, caught === sentinel].join();
+        """).AsString.Should().Be("true,true,1,true");
     }
 
     [TestMethod]

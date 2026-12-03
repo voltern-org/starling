@@ -665,7 +665,7 @@ internal static partial class DomTreeBindings
     private static GetRootNodeOptions ToGetRootNodeOptions(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "GetRootNodeOptions");
-        var composed = JsValue.ToBoolean((dictionary?.Get("composed") ?? JsValue.Undefined));
+        var composed = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "composed"));
         return new GetRootNodeOptions(Composed: composed);
     }
 
