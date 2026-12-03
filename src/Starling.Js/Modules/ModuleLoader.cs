@@ -335,6 +335,30 @@ public sealed class ModuleLoader
 
     private void Link(ModuleRecord record)
     {
+        var stack = new List<ModuleRecord>();
+        try
+        {
+            InnerModuleLinking(record, stack);
+        }
+        catch (JsThrow)
+        {
+            // A failed Link returns every module it left in Linking to Unlinked
+            // (§16.2.1.5.1 Link step 4), so a later import links again and
+            // throws the same error instead of evaluating a half-linked body.
+            foreach (var m in stack)
+            {
+                if (m.Status == ModuleStatus.Linking)
+                {
+                    m.Status = ModuleStatus.Unlinked;
+                }
+            }
+
+            throw;
+        }
+    }
+
+    private void InnerModuleLinking(ModuleRecord record, List<ModuleRecord> stack)
+    {
         if (record.Status is ModuleStatus.Linked or ModuleStatus.Evaluating or ModuleStatus.Evaluated)
         {
             return;
@@ -346,6 +370,7 @@ public sealed class ModuleLoader
         }
 
         record.Status = ModuleStatus.Linking;
+        stack.Add(record);
 
         // Allocate one live-binding cell per local declaration so importers can
         // alias them even while a cycle is mid-link.
@@ -361,7 +386,7 @@ public sealed class ModuleLoader
                     $"Module '{dep.Specifier}' has no source phase representation"));
             }
 
-            Link(Resolve(dep, record.Url));
+            InnerModuleLinking(Resolve(dep, record.Url), stack);
         }
 
         // Build the upvalue table for the body in BindingOrder slot order.

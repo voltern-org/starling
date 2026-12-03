@@ -284,4 +284,20 @@ public class ModuleConformanceTests
         act.Should().Throw<JsThrow>()
             .Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-moduledeclarationlinking", "16.2.1.5.1 Link")]
+    [SpecFact]
+    public void A_second_load_after_a_link_error_throws_the_same_error()
+    {
+        var runtime = new JsRuntime();
+        var loader = new ModuleLoader(runtime, new MapHost(new Dictionary<string, string>
+        {
+            ["lib"] = "export const a = 1;",
+            ["mid"] = "import { a } from 'lib'; export const b = a;",
+            ["main"] = "import { b } from 'mid'; import { missing } from 'lib';",
+        }));
+        var load = () => runtime.WithActiveVm(() => loader.LoadAndEvaluate("main"));
+        load.Should().Throw<JsThrow>().Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
+        load.Should().Throw<JsThrow>().Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
+    }
 }
