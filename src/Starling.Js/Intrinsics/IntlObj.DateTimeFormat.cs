@@ -67,7 +67,7 @@ public static partial class IntlObj
         proto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
         IntrinsicHelpers.DefineMethod(realm, ctor, "supportedLocalesOf", 1,
-            (_, args) => SupportedLocalesOf(realm, args));
+            (_, args) => SupportedLocalesOf(realm, args, IsAvailableLocale));
         proto.DefineOwnProperty("format", PropertyDescriptor.Accessor(
             new JsNativeFunction(realm, "get format", 0, (thisV, _) =>
             {

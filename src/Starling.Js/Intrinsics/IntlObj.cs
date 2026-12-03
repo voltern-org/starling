@@ -38,6 +38,7 @@ public static partial class IntlObj
         InstallRelativeTimeFormat(realm, intl);
         InstallSegmenter(realm, intl);
         InstallDisplayNames(realm, intl);
+        InstallDurationFormat(realm, intl);
         DefineData(intl, "Locale", JsValue.Object(localeCtor));
         IntrinsicHelpers.DefineMethod(realm, intl, "getCanonicalLocales", 1,
             (_, args) => MakeLocaleArray(realm, ReadRequestedLocales(realm, args.Length > 0 ? args[0] : JsValue.Undefined)));
@@ -63,7 +64,7 @@ public static partial class IntlObj
         proto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
         IntrinsicHelpers.DefineMethod(realm, ctor, "supportedLocalesOf", 1,
-            (_, args) => SupportedLocalesOf(realm, args));
+            (_, args) => SupportedLocalesOf(realm, args, IsAvailableLocale));
         proto.DefineOwnProperty("compare", PropertyDescriptor.Accessor(
             new JsNativeFunction(realm, "get compare", 0, (thisV, _) =>
             {
@@ -219,7 +220,9 @@ public static partial class IntlObj
         return new IntlCollatorState(localeName, lang, usage, sensitivity, ignorePunctuation, collation, numeric, caseFirst);
     }
 
-    private static JsValue SupportedLocalesOf(JsRealm realm, JsValue[] args)
+    private static bool IsAvailableLocale(string tag) => TryCreateLocale(tag, out _);
+
+    private static JsValue SupportedLocalesOf(JsRealm realm, JsValue[] args, Func<string, bool> isAvailableLocale)
     {
         var requested = ReadRequestedLocales(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
         var optionsValue = args.Length > 1 ? args[1] : JsValue.Undefined;
@@ -232,7 +235,7 @@ public static partial class IntlObj
         var supported = new List<string>(requested.Count);
         foreach (var tag in requested)
         {
-            if (TryCreateLocale(tag, out _))
+            if (isAvailableLocale(tag))
             {
                 supported.Add(tag);
             }

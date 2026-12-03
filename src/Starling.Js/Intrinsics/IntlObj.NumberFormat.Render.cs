@@ -245,7 +245,11 @@ public static partial class IntlObj
 
     private static bool AccountingUsesParens(string g) => g is not ("de" or "pt");
 
-    private readonly record struct UnitNames(string Short, string Narrow, string LongOne, string LongOther, bool ShortAttach = false);
+    private readonly record struct UnitNames(string Short, string Narrow, string LongOne, string LongOther, bool ShortAttach = false)
+    {
+        /// <summary>Short form for the "other" plural category; null when it equals <see cref="Short"/>.</summary>
+        public string? ShortOther { get; init; }
+    }
 
     private static readonly Dictionary<string, UnitNames> EnUnits = new(StringComparer.Ordinal)
     {
@@ -254,7 +258,7 @@ public static partial class IntlObj
         ["byte"] = new("byte", "B", "byte", "bytes"),
         ["celsius"] = new("°C", "°C", "degree Celsius", "degrees Celsius"),
         ["centimeter"] = new("cm", "cm", "centimeter", "centimeters"),
-        ["day"] = new("day", "d", "day", "days"),
+        ["day"] = new("day", "d", "day", "days") { ShortOther = "days" },
         ["degree"] = new("deg", "°", "degree", "degrees"),
         ["fahrenheit"] = new("°F", "°F", "degree Fahrenheit", "degrees Fahrenheit"),
         ["fluid-ounce"] = new("fl oz", "fl oz", "fluid ounce", "fluid ounces"),
@@ -281,7 +285,7 @@ public static partial class IntlObj
         ["millimeter"] = new("mm", "mm", "millimeter", "millimeters"),
         ["millisecond"] = new("ms", "ms", "millisecond", "milliseconds"),
         ["minute"] = new("min", "min", "minute", "minutes"),
-        ["month"] = new("mth", "mo", "month", "months"),
+        ["month"] = new("mth", "mo", "month", "months") { ShortOther = "mths" },
         ["nanosecond"] = new("ns", "ns", "nanosecond", "nanoseconds"),
         ["ounce"] = new("oz", "oz", "ounce", "ounces"),
         ["percent"] = new("%", "%", "percent", "percent", ShortAttach: true),
@@ -291,9 +295,9 @@ public static partial class IntlObj
         ["stone"] = new("st", "st", "stone", "stones"),
         ["terabit"] = new("Tb", "Tb", "terabit", "terabits"),
         ["terabyte"] = new("TB", "TB", "terabyte", "terabytes"),
-        ["week"] = new("wk", "w", "week", "weeks"),
+        ["week"] = new("wk", "w", "week", "weeks") { ShortOther = "wks" },
         ["yard"] = new("yd", "yd", "yard", "yards"),
-        ["year"] = new("yr", "y", "year", "years"),
+        ["year"] = new("yr", "y", "year", "years") { ShortOther = "yrs" },
     };
 
     private static UnitNames UnitNamesFor(string unit)
@@ -409,7 +413,7 @@ public static partial class IntlObj
                     attach = false;
                     break;
                 default:
-                    text = names.Short;
+                    text = pluralOne ? names.Short : names.ShortOther ?? names.Short;
                     attach = names.ShortAttach;
                     break;
             }

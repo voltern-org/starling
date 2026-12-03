@@ -89,7 +89,7 @@ public static partial class IntlObj
             var instProto = IntlPrototypeFor(realm, newTarget, "ListFormat", proto);
             return JsValue.Object(new IntlListFormatObject(instProto, StripExtensions(locale.Name), type, style));
         }, isConstructor: true);
-        WireIntlCtor(realm, intl, ctor, proto, "ListFormat", "Intl.ListFormat");
+        WireIntlCtor(realm, intl, ctor, proto, "ListFormat", "Intl.ListFormat", IsAvailableLocale);
 
         IntrinsicHelpers.DefineMethod(realm, proto, "format", 1, (thisV, args) =>
         {
@@ -315,7 +315,7 @@ public static partial class IntlObj
             var instProto = IntlPrototypeFor(realm, newTarget, "PluralRules", proto);
             return JsValue.Object(new IntlPluralRulesObject(instProto, state));
         }, isConstructor: true);
-        WireIntlCtor(realm, intl, ctor, proto, "PluralRules", "Intl.PluralRules");
+        WireIntlCtor(realm, intl, ctor, proto, "PluralRules", "Intl.PluralRules", IsAvailableLocale);
 
         IntrinsicHelpers.DefineMethod(realm, proto, "select", 1, (thisV, args) =>
         {
@@ -606,7 +606,7 @@ public static partial class IntlObj
             var instProto = IntlPrototypeFor(realm, newTarget, "RelativeTimeFormat", proto);
             return JsValue.Object(new IntlRelativeTimeFormatObject(instProto, localeName, culture, nu, style, numeric));
         }, isConstructor: true);
-        WireIntlCtor(realm, intl, ctor, proto, "RelativeTimeFormat", "Intl.RelativeTimeFormat");
+        WireIntlCtor(realm, intl, ctor, proto, "RelativeTimeFormat", "Intl.RelativeTimeFormat", IsAvailableLocale);
 
         IntrinsicHelpers.DefineMethod(realm, proto, "format", 2, (thisV, args) =>
         {
@@ -789,13 +789,14 @@ public static partial class IntlObj
         return sb.ToString();
     }
 
-    private static void WireIntlCtor(JsRealm realm, JsObject intl, JsNativeFunction ctor, JsObject proto, string name, string tag)
+    private static void WireIntlCtor(
+        JsRealm realm, JsObject intl, JsNativeFunction ctor, JsObject proto, string name, string tag, Func<string, bool> isAvailableLocale)
     {
         ctor.SetPrototypeOf(realm.FunctionPrototype);
         ctor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
         IntrinsicHelpers.DefineMethod(realm, ctor, "supportedLocalesOf", 1,
-            (_, args) => SupportedLocalesOf(realm, args));
+            (_, args) => SupportedLocalesOf(realm, args, isAvailableLocale));
         DefineData(proto, "constructor", JsValue.Object(ctor));
         proto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String(tag), writable: false, enumerable: false, configurable: true));

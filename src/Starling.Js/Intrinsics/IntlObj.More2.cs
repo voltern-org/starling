@@ -39,7 +39,7 @@ public static partial class IntlObj
             var instProto = IntlPrototypeFor(realm, newTarget, "Segmenter", proto);
             return JsValue.Object(new IntlSegmenterObject(instProto, StripExtensions(locale.Name), granularity));
         }, isConstructor: true);
-        WireIntlCtor(realm, intl, ctor, proto, "Segmenter", "Intl.Segmenter");
+        WireIntlCtor(realm, intl, ctor, proto, "Segmenter", "Intl.Segmenter", IsAvailableLocale);
 
         var segmentsProto = MakeSegmentsPrototype(realm);
         IntrinsicHelpers.DefineMethod(realm, proto, "segment", 1, (thisV, args) =>
@@ -350,7 +350,7 @@ public static partial class IntlObj
                 instProto, StripExtensions(locale.Name), type, style, fallback,
                 type == "language" ? languageDisplay : null));
         }, isConstructor: true);
-        WireIntlCtor(realm, intl, ctor, proto, "DisplayNames", "Intl.DisplayNames");
+        WireIntlCtor(realm, intl, ctor, proto, "DisplayNames", "Intl.DisplayNames", IsAvailableLocale);
 
         IntrinsicHelpers.DefineMethod(realm, proto, "of", 1, (thisV, args) =>
         {

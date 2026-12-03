@@ -115,7 +115,7 @@ public static partial class IntlObj
         proto.DefineOwnProperty("constructor",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
         IntrinsicHelpers.DefineMethod(realm, ctor, "supportedLocalesOf", 1,
-            (_, args) => SupportedLocalesOf(realm, args));
+            (_, args) => SupportedLocalesOf(realm, args, IsAvailableLocale));
         proto.DefineOwnProperty("format", PropertyDescriptor.Accessor(
             new JsNativeFunction(realm, "get format", 0, (thisV, _) =>
             {
@@ -544,6 +544,15 @@ public static partial class IntlObj
             break;
         }
 
+        var (name, nu) = ResolveNumberingSystem(baseName, extNu, nuOption);
+        return (name, culture, nu);
+    }
+
+    /// <summary>Chooses the numbering system from the option and the -u-nu
+    /// extension, and returns the resolved locale name, which keeps -u-nu-
+    /// only when the extension value is the one in use.</summary>
+    private static (string Name, string Nu) ResolveNumberingSystem(string baseName, string? extNu, string? nuOption)
+    {
         var extSupported = extNu is not null && NumberingSystemDigits.ContainsKey(extNu);
         string nu;
         bool reflectExt;
@@ -564,7 +573,7 @@ public static partial class IntlObj
         }
 
         var name = reflectExt ? baseName + "-u-nu-" + nu : baseName;
-        return (name, culture, nu);
+        return (name, nu);
     }
 
     private static string StripExtensions(string tag)
