@@ -299,6 +299,24 @@ public class CallsAndSuperRegressionTests
             ag.next().then(() => ag.return(9)).then(v => out.push(v.value), e => out.push(e.constructor.name));
             """).AsString.Should().Be("9,9,9");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 SuperCall evaluation")]
+    [SpecFact]
+    public void Super_call_reads_the_super_constructor_before_its_arguments()
+        => Eval("""
+            function Base() { this.base = true; }
+            class Swizzled extends Base {
+                constructor() { super(Object.setPrototypeOf(Swizzled, null)); }
+            }
+            function Marker() {}
+            class Throwing extends Base {
+                constructor() { super((() => { throw new Marker(); })()); }
+            }
+            Object.setPrototypeOf(Throwing, Math.sin);
+            var caught;
+            try { new Throwing(); } catch (e) { caught = e; }
+            new Swizzled().base + '|' + (caught instanceof Marker);
+            """).AsString.Should().Be("true|true");
+
     private static JsValue EvalDrained(string src)
     {
         var runtime = new JsRuntime();

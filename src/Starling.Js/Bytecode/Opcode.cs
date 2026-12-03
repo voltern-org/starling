@@ -399,10 +399,10 @@ public enum Opcode : byte
     /// <c>super(...)</c> has been called). The compiler emits this for any
     /// <c>this</c> access inside a class body.</summary>
     LoadThisChecked,
-    /// <summary>Pop an args-array. Invoke the parent constructor (via
-    /// [[HomeObject]].[[Prototype]].constructor) with the current
-    /// [[NewTarget]] and push the constructed object — the caller is
-    /// expected to immediately <see cref="BindThis"/>.</summary>
+    /// <summary>Pop an args-array and the value of
+    /// <see cref="LoadSuperConstructor"/> under it. Construct that parent
+    /// constructor with the current [[NewTarget]] and push the constructed
+    /// object — the caller is expected to immediately <see cref="BindThis"/>.</summary>
     CallSuperCtor,
     /// <summary>[u16 nameIdx] — push the property looked up on
     /// <c>[[HomeObject]].[[Prototype]]</c> with the current frame's
@@ -776,6 +776,11 @@ public enum Opcode : byte
     /// evaluation. The following <see cref="BuildClass"/> of a template with
     /// <c>PreMintsPrivateNames</c> consumes the environment. No stack effect.</summary>
     EnterClassPrivateEnvironment,
+    /// <summary>Push GetSuperConstructor() (§13.3.7.1): the [[Prototype]] of
+    /// the active derived constructor, or null. Emitted before the arguments
+    /// of <c>super(...)</c>; <see cref="CallSuperCtor"/> pops it under the
+    /// args array and checks IsConstructor after the arguments ran.</summary>
+    LoadSuperConstructor,
 
     Halt,           // end-of-program sentinel
 }

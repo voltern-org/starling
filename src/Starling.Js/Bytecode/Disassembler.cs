@@ -317,6 +317,7 @@ public static class Disassembler
                     }
                 // No-operand opcodes
                 case Opcode.ToStringValue:
+                case Opcode.LoadSuperConstructor:
                 case Opcode.TailCallApply:
                 case Opcode.TailCallApplyMethod:
                 default:

@@ -374,6 +374,7 @@ public sealed partial class JsCompiler
         {
             // super(...arguments) — push args array, CallSuperCtor, BindThis,
             // RunFieldInits. Mirrors EmitSuperCall's emission sequence.
+            sub._b.Emit(Opcode.LoadSuperConstructor);
             sub._b.Emit(Opcode.LoadCallerArgs);
             sub._b.Emit(Opcode.CallSuperCtor);
             sub._b.Emit(Opcode.Dup);
@@ -701,7 +702,9 @@ public sealed partial class JsCompiler
 
     private void EmitSuperCall(SuperCallExpression sc)
     {
-        // Marshal arguments as a single array and dispatch via CallSuperCtor.
+        // §13.3.7.1 — GetSuperConstructor runs before the arguments are
+        // evaluated; the IsConstructor check runs after them, in CallSuperCtor.
+        _b.Emit(Opcode.LoadSuperConstructor);
         EmitArgsAsArray(sc.Arguments);
         _b.Emit(Opcode.CallSuperCtor);
         // Stack: [constructed]. Bind as this.

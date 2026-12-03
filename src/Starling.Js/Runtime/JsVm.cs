@@ -4123,15 +4123,8 @@ public sealed partial class JsVm
                     // for the static store fallback.
                     break;
                 }
-            case Opcode.CallSuperCtor:
+            case Opcode.LoadSuperConstructor:
                 {
-                    var argsArr = Pop(stack, ref sp);
-                    var ctorArgs = ExtractApplyArgs(argsArr);
-                    // The "super" is the [[Prototype]] of the home object's
-                    // [[Prototype]]? Actually for a derived constructor,
-                    // home object is the constructor's prototype object.
-                    // The super-ctor is the [[Prototype]] of the *constructor*
-                    // itself — and currentFunction IS the constructor here.
                     // §13.3.7.1 — in an arrow, GetSuperConstructor and
                     // new.target come from the enclosing derived constructor.
                     var ctorFrame = frame.CurrentFunction?.LexicalCtorFrame ?? frame;
@@ -4141,13 +4134,23 @@ public sealed partial class JsVm
                             "'super(...)' may only be used inside a derived class constructor"));
                     }
 
-                    var superCtor = ctorFrame.CurrentFunction.Prototype; // [[Prototype]] of the function
-                    if (superCtor is null || !AbstractOperations.IsConstructor(JsValue.Object(superCtor)))
+                    var parent = ctorFrame.CurrentFunction.Prototype;
+                    Push(frame, ref stack, ref sp, ref maxSp, parent is null ? JsValue.Null : JsValue.Object(parent));
+                    break;
+                }
+            case Opcode.CallSuperCtor:
+                {
+                    var argsArr = Pop(stack, ref sp);
+                    var superCtorV = Pop(stack, ref sp);
+                    var ctorArgs = ExtractApplyArgs(argsArr);
+                    var ctorFrame = frame.CurrentFunction?.LexicalCtorFrame ?? frame;
+                    if (!AbstractOperations.IsConstructor(superCtorV))
                     {
                         throw new JsThrow(_runtime.Realm.NewTypeError(
                             "Super constructor is not a constructor"));
                     }
 
+                    var superCtor = superCtorV.AsObject;
                     var nt = ctorFrame.NewTarget ?? ctorFrame.CurrentFunction;
                     // wp:M3-84 Stage B — a plain same-realm parent constructor is
                     // trampolined like New. The dispatch loop detects the frame
