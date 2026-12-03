@@ -1355,7 +1355,7 @@ public sealed partial class JsCompiler
     {
         if (_callerScopeNames is { } cs && cs.Contains(name))
         {
-            _b.EmitU16(Opcode.StoreEvalScope, _b.AddConstant(name));
+            _b.EmitU16(Opcode.InitEvalScope, _b.AddConstant(name));
         }
         else
         {
@@ -1550,7 +1550,7 @@ public sealed partial class JsCompiler
         // callee sees args in slots 0..N-1.
         // wp:M3-81 — a function declaration is never an arrow, so its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
-        BindFunctionParameters(fd.Params, markInitializer: true);
+        BindFunctionParameters(fd.Params, markInitializer: true, selfName: null);
         // Captured `var` bindings must exist as locals before we compile any
         // nested function body that might resolve them as upvalues. Pre-allocate
         // slots for every captured var in this function's body, and emit
@@ -3111,74 +3111,64 @@ public sealed partial class JsCompiler
     /// init to be lexically scoped to the loop, never a global. Each
     /// binding's slot is unconditionally marked captured (cell-backed) so
     /// the refresh opcode can swap it per iteration without checking.
-    /// Destructuring patterns in the init currently fall back to the regular
-    /// path (no per-iteration semantics for the destructured names — rare
-    /// in practice, tracked as a follow-up).</summary>
+    /// Destructured names get the same per-iteration cells.</summary>
     private List<int> EmitForLetInit(VariableDeclaration vd)
     {
-        var slots = new List<int>(vd.Declarations.Count);
+        // §14.7.4.2 step 1-3 — every bound name of the declaration exists, in
+        // TDZ, before any initializer runs, so `for (let b = b;;)` throws.
+        var slots = ReserveForOfLetSlots(vd);
+        var prev = _inLexicalDeclInit;
+        _inLexicalDeclInit = true;
         foreach (var d in vd.Declarations)
         {
-            if (d.Id is not Identifier id)
+            if (d.Init is null)
             {
-                // Destructuring init: route through the regular pattern path
-                // and skip per-iteration semantics for now.
-                DeclarePatternBindings(d.Id);
-                if (d.Init is not null)
+                if (d.Id is Identifier id)
                 {
-                    var srcSlot = _b.ReserveLocal();
-                    EmitExpression(d.Init);
-                    _b.EmitSlot(Opcode.StoreLocal, srcSlot);
-                    EmitPatternFromLocal(d.Id, srcSlot, isDeclaration: true);
+                    _b.Emit(Opcode.LoadUndefined);
+                    StoreBindingIdentifierStatic(id.Name);
                 }
+
                 continue;
             }
 
-            // Allocate a Cell-backed slot in the for-loop's scope. Even at
-            // script-top the binding is loop-local (not a global), per spec.
-            var slot = _b.ReserveLocal();
-            _scopes[^1][id.Name] = slot;
-            // The head binding IS lexical — without the marks, `i++` on a
-            // `for (const i…)` head skipped the const TypeError entirely.
-            MarkLexical(id.Name);
-            if (vd.Kind == "const")
-            {
-                MarkConst(id.Name);
-            }
-
-            _b.MarkCaptured(slot);
-            _b.EmitSlot(Opcode.InitCellLocal, slot);
-            slots.Add(slot);
-
-            if (d.Init is not null)
-            {
-                EmitExpression(d.Init);
-                _b.EmitSlot(Opcode.StoreCellLocal, slot);
-            }
+            _inLexicalDeclInit = prev;
+            EmitExpression(d.Init);
+            _inLexicalDeclInit = true;
+            EmitPatternFromStack(d.Id, isDeclaration: true);
         }
+
+        _inLexicalDeclInit = prev;
         return slots;
     }
 
-    /// <summary>Per-iteration let/const binding for for-in / for-of: allocate
-    /// a Cell-backed slot for each identifier, declare it in the loop's
-    /// scope (overriding any preallocation from <see cref="DeclarePatternBindings"/>),
-    /// and return the slot list. Identifier-only LHS — destructuring on the
-    /// for-of LHS is bound by <see cref="EmitForOfBinding"/> directly into
-    /// these slots via the regular pattern path.</summary>
+    /// <summary>Per-iteration let/const binding for a loop head: allocate a
+    /// Cell-backed lexical slot for each bound name, including destructured
+    /// names, declare it in the loop's scope and return the slot list. The
+    /// bindings start uninitialized (TDZ) until the head initializes them.</summary>
     private List<int> ReserveForOfLetSlots(VariableDeclaration vd)
     {
         var slots = new List<int>(vd.Declarations.Count);
+        var names = new List<string>();
         foreach (var d in vd.Declarations)
         {
-            if (d.Id is not Identifier id)
+            CollectBoundNames(d.Id, names);
+        }
+
+        foreach (var name in names)
+        {
+            // Always a loop-local cell, even at script top: the binding must
+            // not reach the global object (§14.7.4.2, §14.7.5.5).
+            var slot = _b.ReserveLocal();
+            _scopes[^1][name] = slot;
+            MarkLexical(name);
+            if (vd.Kind == "const")
             {
-                continue;
+                MarkConst(name);
             }
 
-            var slot = _b.ReserveLocal();
-            _scopes[^1][id.Name] = slot;
             _b.MarkCaptured(slot);
-            _b.EmitSlot(Opcode.InitCellLocal, slot);
+            _b.EmitSlot(Opcode.InitCellLocalTdz, slot);
             slots.Add(slot);
         }
         return slots;
@@ -3247,16 +3237,6 @@ public sealed partial class JsCompiler
             if (vd0.Kind == "let" || vd0.Kind == "const")
             {
                 perIterSlots = ReserveForOfLetSlots(vd0);
-                // Destructuring patterns and any non-identifier LHS still
-                // need the regular declare path; ReserveForOfLetSlots skips
-                // those, so call DeclarePatternBindings as a fallback.
-                foreach (var d in vd0.Declarations)
-                {
-                    if (d.Id is not Identifier)
-                    {
-                        DeclarePatternBindings(d.Id);
-                    }
-                }
             }
             else
             {
@@ -3527,13 +3507,6 @@ public sealed partial class JsCompiler
             if (vd0.Kind == "let" || vd0.Kind == "const")
             {
                 perIterSlots = ReserveForOfLetSlots(vd0);
-                foreach (var d in vd0.Declarations)
-                {
-                    if (d.Id is not Identifier)
-                    {
-                        DeclarePatternBindings(d.Id);
-                    }
-                }
             }
             else
             {
@@ -3747,6 +3720,9 @@ public sealed partial class JsCompiler
                 }
 
                 var d = vd.Declarations[0];
+                // A let/const head binding is initialized here, not assigned.
+                var prev = _inLexicalDeclInit;
+                _inLexicalDeclInit = vd.Kind != "var";
                 if (d.Id is Identifier id)
                 {
                     StoreBindingIdentifier(id.Name);
@@ -3755,6 +3731,8 @@ public sealed partial class JsCompiler
                 {
                     EmitPatternFromStack(d.Id, isDeclaration: true);
                 }
+
+                _inLexicalDeclInit = prev;
                 return;
             case Identifier id2:
                 StoreBindingIdentifier(id2.Name);
@@ -5708,7 +5686,10 @@ public sealed partial class JsCompiler
                 bindings.Add(new EvalScopeDescriptor.Binding(
                     kv.Key,
                     captured ? EvalScopeDescriptor.Kind.LocalCell : EvalScopeDescriptor.Kind.LocalSlot,
-                    slot, lexical, IsConstLocal(kv.Key)));
+                    slot, lexical, IsConstLocal(kv.Key))
+                {
+                    IsFnSelfName = i == 0 && _fnSelfNames.Contains(kv.Key),
+                });
             }
         }
         // Names already captured from enclosing scopes (upvalues) — these live as
@@ -5722,7 +5703,10 @@ public sealed partial class JsCompiler
 
             bindings.Add(new EvalScopeDescriptor.Binding(
                 kv.Key, EvalScopeDescriptor.Kind.Upvalue, kv.Value,
-                IsLexicalUpvalue(kv.Value), IsImmutableUpvalue(kv.Value)));
+                IsLexicalUpvalue(kv.Value), IsImmutableUpvalue(kv.Value))
+            {
+                IsFnSelfName = _parent is not null && _parent.IsFnSelfNameResolved(kv.Key),
+            });
         }
         return new EvalScopeDescriptor(bindings);
     }
@@ -5776,10 +5760,15 @@ public sealed partial class JsCompiler
         // body resolves free identifiers with the with-objects consulted first.
         sub.ConfigureWithCapture(_withDepth);
         sub.RunCaptureAnalysisForFunction(fe.Params, fe.Body.Body);
+        // §15.2.5 — only a named function *expression* has a self-name binding;
+        // a method definition (§15.4.4 DefineMethod) and an arrow have none.
+        var selfName = !isArrow && !fe.IsMethod ? fe.Name?.Name : null;
         // wp:M3-81 — only a NON-arrow function's parameter default region is an
         // initializer context for the eval ContainsArguments rule; an arrow's own
         // parameter list is not (arrows have no own `arguments` binding).
-        sub.BindFunctionParameters(fe.Params, markInitializer: !isArrow);
+        sub.BindFunctionParameters(fe.Params, markInitializer: !isArrow,
+            selfName: selfName is not null && !IsSelfNameRedeclared(selfName, fe.Params, fe.Body.Body)
+                ? selfName : null);
         // Pre-allocate captured vars as cell slots
         // BEFORE hoisting, so a hoisted inner function that writes an outer var
         // resolves it to the parent's cell slot rather than LoadGlobal/Store-
@@ -5807,13 +5796,14 @@ public sealed partial class JsCompiler
         }
         // wp:M3-21 — §15.2.5. A NON-arrow named function *expression* binds its
         // own name inside the body to the function instance (for recursion /
-        // self-reference). Run AFTER params + var/function bindings so a param
-        // or body var/function of the same name shadows it (§10.2.11). Function
-        // *declarations* bind in the enclosing scope (HoistFunctionDeclarations)
-        // and must not double-bind here.
-        if (!isArrow && fe.Name is not null)
+        // self-reference). When no param, var, function or lexical declaration
+        // of the body reuses the name, BindFunctionParameters already bound it,
+        // before any default or hoisted function body was compiled. Otherwise
+        // run AFTER params + var/function bindings, so the body's binding
+        // shadows it (§10.2.11) and this call does nothing.
+        if (selfName is not null)
         {
-            sub.MaybeBindSelfName(fe.Name.Name);
+            sub.MaybeBindSelfName(selfName);
         }
         // §10.2.1.1 — arrows have no own `this` binding; only an ordinary
         // function expression boxes `this` for a nested arrow that reads it.
@@ -6142,10 +6132,8 @@ public sealed partial class JsCompiler
     /// named function <em>expression</em>'s own name inside its body to the
     /// executing function instance, so the body can refer to itself for
     /// recursion / self-reference (e.g. <c>var f = function g(){ return g; }</c>).
-    /// Must run AFTER <see cref="BindFunctionParameters"/>, the captured-var
-    /// pre-allocation, and function-declaration hoisting so any param or body
-    /// <c>var</c>/function of the same name already owns the scope — in which
-    /// case we do nothing (the user's binding shadows the self-name, §10.2.11).
+    /// Does nothing when the scope already binds the name: a param or body
+    /// <c>var</c>/function of the same name shadows the self-name (§10.2.11).
     /// When a nested closure (incl. arrow) captures the name, the slot is boxed
     /// into a Cell first so the closure shares the binding. The VM's
     /// <see cref="Opcode.BindCallee"/> writes <c>currentFunction</c> into the
@@ -6172,7 +6160,30 @@ public sealed partial class JsCompiler
         _b.EmitSlot(Opcode.BindCallee, slot);
     }
 
-    private void BindFunctionParameters(IReadOnlyList<Expression> parameters, bool markInitializer = false)
+    /// <summary>Does the function body bind <paramref name="name"/> itself, so
+    /// that its binding shadows the function-expression self-name? Over-
+    /// approximates: Annex B block functions count even when strict code or a
+    /// lexical declaration stops their promotion.</summary>
+    private static bool IsSelfNameRedeclared(string name, IReadOnlyList<Expression> parameters,
+        IReadOnlyList<Statement> body)
+    {
+        if (name == "arguments" || CaptureAnalysis.CollectFunctionScopeNames(parameters, body).Contains(name))
+        {
+            return true;
+        }
+
+        var blockFns = new List<string>();
+        var lexPath = new List<HashSet<string>>();
+        foreach (var s in body)
+        {
+            CollectAnnexBFnNames(s, blockFns, topLevel: true, lexPath);
+        }
+
+        return blockFns.Contains(name);
+    }
+
+    private void BindFunctionParameters(IReadOnlyList<Expression> parameters, bool markInitializer,
+        string? selfName)
     {
         // wp:M3-81 — §sec-performeval-rules-in-initializer: a direct eval inside a
         // (non-arrow) function's parameter default initializer is subject to the
@@ -6224,6 +6235,15 @@ public sealed partial class JsCompiler
             && CaptureAnalysis.ReferencesArguments(parameters, Array.Empty<Statement>()))
         {
             MaybeBindArguments(parameters, Array.Empty<Statement>());
+        }
+
+        // §15.2.5 — the self-name of a named function expression lives in an
+        // environment around the parameters, so closures in parameter defaults
+        // and hoisted nested functions see it. Bind it after the positional
+        // slots and before any default runs.
+        if (selfName is not null)
+        {
+            MaybeBindSelfName(selfName);
         }
 
         // §10.2.11 parameter TDZ — when any default exists, every

@@ -287,7 +287,7 @@ public sealed partial class JsCompiler
         sub.RunCaptureAnalysisForFunction(parameters, bodyBlock.Body);
         // wp:M3-81 — a class constructor is a non-arrow function; its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
-        sub.BindFunctionParameters(parameters, markInitializer: true);
+        sub.BindFunctionParameters(parameters, markInitializer: true, selfName: null);
 
         if (synthesizedDerived)
         {
@@ -370,7 +370,7 @@ public sealed partial class JsCompiler
         sub.RunCaptureAnalysisForFunction(md.Params, md.Body.Body);
         // wp:M3-81 — a class method/accessor is a non-arrow function; its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
-        sub.BindFunctionParameters(md.Params, markInitializer: true);
+        sub.BindFunctionParameters(md.Params, markInitializer: true, selfName: null);
         sub.PreallocateCapturedVarBindings(md.Body.Body);
         sub.HoistVarDeclarations(md.Body.Body);
         sub.HoistLexicalDeclarations(md.Body.Body); // TDZ

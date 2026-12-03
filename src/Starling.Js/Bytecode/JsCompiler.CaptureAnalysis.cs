@@ -59,6 +59,43 @@ internal static class CaptureAnalysis
         return captured;
     }
 
+    /// <summary>§10.2.11 — the names that the parameters, the <c>var</c>
+    /// declarations and the top-level function, class, <c>let</c> and
+    /// <c>const</c> declarations of one function bind in its own scope.</summary>
+    public static HashSet<string> CollectFunctionScopeNames(
+        IReadOnlyList<Expression> parameters,
+        IReadOnlyList<Statement> body)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in parameters)
+        {
+            AddBindingNames(p, names);
+        }
+
+        foreach (var s in body)
+        {
+            CollectVarHoistedBindings(s, names);
+            switch (s)
+            {
+                case FunctionDeclaration fd:
+                    names.Add(fd.Name.Name);
+                    break;
+                case ClassDeclaration cd:
+                    names.Add(cd.Name.Name);
+                    break;
+                case VariableDeclaration vd:
+                    foreach (var d in vd.Declarations)
+                    {
+                        AddBindingNames(d.Id, names);
+                    }
+
+                    break;
+            }
+        }
+
+        return names;
+    }
+
     /// <summary>wp:M3-20 — does this (non-arrow) function body reference the
     /// identifier <c>arguments</c> in its own <c>arguments</c>-scope? True when
     /// the name appears free in the body or in a parameter default, including

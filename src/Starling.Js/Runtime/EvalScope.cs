@@ -41,6 +41,9 @@ internal sealed class EvalScope
         public bool IsLexical { get; init; }
         /// <summary>True when this is an immutable caller binding.</summary>
         public bool IsConst { get; init; }
+        /// <summary>A function-expression self-name (§15.2.5): a strict write
+        /// throws and a sloppy write does nothing.</summary>
+        public required bool IsFnSelfName { get; init; }
 
         public JsValue Read()
             => Cell is { } c ? c.Value : Locals![Slot];

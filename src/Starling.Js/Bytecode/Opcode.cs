@@ -243,6 +243,11 @@ public enum Opcode : byte
     /// the caller binding's live storage; otherwise falls back to a global
     /// store.</summary>
     StoreEvalScope, // [u16 nameIdx]
+    /// <summary>[u16 nameIdx] — pop the value and write it through the caller
+    /// binding for an eval <c>var</c> or function declaration (§19.2.1.4). A
+    /// function-expression self-name takes the write: the declaration binds
+    /// the name mutably in the function's variable environment.</summary>
+    InitEvalScope,  // [u16 nameIdx]
     /// <summary>wp:M3-73 — [u16 nameIdx] — §19.2.1.3 EvalDeclarationInstantiation
     /// (non-global branch). Idempotent var/function pre-declaration into the
     /// caller frame's eval-introduced var store: create a binding (value

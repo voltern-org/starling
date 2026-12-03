@@ -132,6 +132,101 @@ public class JsNamedFunctionExpressionTests
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
     [SpecFact]
+    public void Nested_function_declaration_sees_the_self_name()
+        => Eval(@"
+            (function e(t, r){
+              function a(o){ if (!r[o]) { return typeof e + ':' + (e === self); } return 'x'; }
+              var self = e;
+              return a(0);
+            })({}, []);
+        ").AsString.Should().Be("function:true");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
+    [SpecFact]
+    public void Every_nested_function_kind_sees_the_self_name()
+        => Eval(@"
+            var f = function e(){
+              function decl(){ return e; }
+              var expr = function(){ return e; };
+              var arrow = () => e;
+              var obj = { m(){ return e; } };
+              function deep(){ return function(){ return () => e; }; }
+              return [decl(), expr(), arrow(), obj.m(), deep()()()].every(function(x){ return x === f; });
+            };
+            f();
+        ").AsBool.Should().BeTrue();
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
+    [SpecFact]
+    public void Parameter_default_closure_sees_the_self_name()
+        => Eval(@"
+            var probe;
+            var f = function g(a = (probe = function(){ return g; })){};
+            f();
+            probe() === f;
+        ").AsBool.Should().BeTrue();
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
+    [SpecFact]
+    public void Sloppy_eval_assignment_to_the_self_name_is_ignored()
+        => Eval(@"
+            var f = function g(){ eval('g = 1'); return g === f; };
+            f();
+        ").AsBool.Should().BeTrue();
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
+    [SpecFact]
+    public void Strict_eval_assignment_to_the_self_name_throws_TypeError()
+        => Eval(@"
+            var f = function g(){ 'use strict'; try { eval('g = 1'); return 'no error'; } catch (e) { return e.name; } };
+            f();
+        ").AsString.Should().Be("TypeError");
+
+    // §19.2.1.4 — a sloppy eval declaration binds the name mutably in the
+    // function's variable environment, which shadows the self-name.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.4")]
+    [SpecFact]
+    public void Eval_var_declaration_shadows_the_self_name()
+        => Eval(@"
+            (function e(){ eval('var e = 1'); return e; })() + ',' +
+            typeof (function e(){ eval('function e(){}'); return e; })();
+        ").AsString.Should().Be("1,function");
+
+    // §15.4.4 DefineMethod — a method definition has no own name binding, so
+    // the name inside the method resolves to the outer binding.
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-definemethod", "15.4.4")]
+    [SpecFact]
+    public void Object_literal_method_does_not_bind_its_own_name()
+        => Eval(@"
+            function clone(a){ return 'outer:' + a; }
+            var o = { clone(a){ return clone(a); } };
+            o.clone(1);
+        ").AsString.Should().Be("outer:1");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-definemethod", "15.4.4")]
+    [SpecFact]
+    public void Object_literal_generator_method_does_not_bind_its_own_name()
+        => Eval(@"
+            function make(){
+              function run(){ return 'outer'; }
+              return { run(){ return run(); }, *run2(){ yield typeof run2; } };
+            }
+            var o = make();
+            o.run() + ',' + o.run2().next().value;
+        ").AsString.Should().Be("outer,undefined");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-methoddefinitionevaluation", "15.4.5")]
+    [SpecFact]
+    public void Object_literal_accessors_do_not_bind_their_own_names()
+        => Eval(@"
+            var g = 'outer-g', s = 'outer-s', seen;
+            var o = { get g(){ return g; }, set s(v){ seen = s; } };
+            o.s = 1;
+            o.g + ',' + seen;
+        ").AsString.Should().Be("outer-g,outer-s");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5")]
+    [SpecFact]
     public void Arrow_function_has_no_own_name_binding()
         // Arrows never have an own name — a free `g` resolves to undefined.
         => Eval("var f = () => typeof g; f();").AsString.Should().Be("undefined");

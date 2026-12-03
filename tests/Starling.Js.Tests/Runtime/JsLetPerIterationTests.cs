@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -167,6 +168,45 @@ public class JsLetPerIterationTests
             fns[0]() + ',' + fns[1]() + ',' + fns[2]()
         ").AsString.Should().Be("10,20,30");
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-forloopevaluation", "14.7.4.2")]
+    [SpecFact]
+    public void For_let_initializer_reads_its_own_binding_in_TDZ()
+        => Eval(@"
+            var r;
+            try { for (let b = b; false;) {} r = 'no error'; } catch (e) { r = e.name; }
+            r;
+        ").AsString.Should().Be("ReferenceError");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-forloopevaluation", "14.7.4.2")]
+    [SpecFact]
+    public void For_let_destructured_names_get_per_iteration_bindings()
+        => Eval(@"
+            var fs = [];
+            for (let [i] = [0]; i < 3; i++) fs.push(() => i);
+            fs.map(f => f()).join();
+        ").AsString.Should().Be("0,1,2");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-forinofloopevaluation", "14.7.5.5")]
+    [SpecFact]
+    public void Destructured_loop_head_names_do_not_leak_from_script_top()
+        => Eval(@"
+            for (let [d, c] of [[1, 2]]) {}
+            for (const { y } of [{ y: 1 }]) {}
+            for (let { length: n } in { ab: 1 }) {}
+            for (let [q] = [1]; false;) {}
+            [typeof c, typeof y, typeof n, typeof q].join();
+        ").AsString.Should().Be("undefined,undefined,undefined,undefined");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset", "14.7.5.7")]
+    [SpecFact]
+    public void Const_loop_variable_rejects_update()
+        => Eval(@"
+            var r = [];
+            try { for (const x of [1]) { x++; } } catch (e) { r.push(e.name); }
+            try { for (const k in { a: 1 }) { k = 'b'; } } catch (e) { r.push(e.name); }
+            r.join();
+        ").AsString.Should().Be("TypeError,TypeError");
 
     private static JsValue Eval(string src)
     {

@@ -603,6 +603,7 @@ public sealed partial class JsVm
                         Slot = b.Index,
                         IsLexical = b.IsLexical,
                         IsConst = b.IsConst,
+                        IsFnSelfName = b.IsFnSelfName,
                     });
                     break;
                 case Bytecode.EvalScopeDescriptor.Kind.LocalCell:
@@ -613,11 +614,11 @@ public sealed partial class JsVm
                         var slotVal = locals[b.Index];
                         if (slotVal.IsObject && slotVal.AsObject is Cell cell)
                         {
-                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = cell, IsLexical = b.IsLexical, IsConst = b.IsConst });
+                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = cell, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName });
                         }
                         else
                         {
-                            entries.Add(new EvalScope.Entry { Name = b.Name, Locals = locals, Slot = b.Index, IsLexical = b.IsLexical, IsConst = b.IsConst });
+                            entries.Add(new EvalScope.Entry { Name = b.Name, Locals = locals, Slot = b.Index, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName });
                         }
 
                         break;
@@ -627,7 +628,7 @@ public sealed partial class JsVm
                         if (b.Index < upvalues.Count && upvalues[b.Index].IsObject
                             && upvalues[b.Index].AsObject is Cell upCell)
                         {
-                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = upCell, IsLexical = b.IsLexical, IsConst = b.IsConst });
+                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = upCell, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName });
                         }
 
                         break;
@@ -2607,13 +2608,18 @@ public sealed partial class JsVm
                     var value = Pop(stack, ref sp);
                     if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var entry))
                     {
-                        if (entry.IsConst)
+                        if (entry.IsConst || (entry.IsFnSelfName && frame.FrameStrict))
                         {
                             throw new JsThrow(_runtime.Realm.NewTypeError(
                                 "Assignment to constant variable '" + name + "'"));
                         }
 
-                        entry.Write(value);
+                        // §15.2.5 — a sloppy write to a function-expression
+                        // self-name is ignored.
+                        if (!entry.IsFnSelfName)
+                        {
+                            entry.Write(value);
+                        }
                         break;
                     }
                     var globalObj = _runtime.Realm.GlobalObject;
@@ -2629,6 +2635,20 @@ public sealed partial class JsVm
                             "Cannot assign to read-only property '" + name + "'"));
                     }
 
+                    break;
+                }
+            case Opcode.InitEvalScope:
+                {
+                    var name = (string)constants[ReadU16(code, ref ip)]!;
+                    var value = Pop(stack, ref sp);
+                    if (frame.EvalScope is not null && frame.EvalScope.TryGet(name, out var entry))
+                    {
+                        entry.Write(value);
+                        break;
+                    }
+
+                    AbstractOperations.Set(this, _runtime.Realm.GlobalObject, name, value,
+                        JsValue.Object(_runtime.Realm.GlobalObject));
                     break;
                 }
             // gap:script-top-var-not-global — idempotent CreateGlobalVarBinding

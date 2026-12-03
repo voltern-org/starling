@@ -21,7 +21,12 @@ public sealed class EvalScopeDescriptor
         Upvalue,
     }
 
-    public readonly record struct Binding(string Name, Kind Kind, int Index, bool IsLexical, bool IsConst);
+    public readonly record struct Binding(string Name, Kind Kind, int Index, bool IsLexical, bool IsConst)
+    {
+        /// <summary>A function-expression self-name: a strict write throws
+        /// TypeError and a sloppy write does nothing.</summary>
+        public required bool IsFnSelfName { get; init; }
+    }
 
     public IReadOnlyList<Binding> Bindings { get; }
 
