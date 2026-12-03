@@ -327,6 +327,25 @@ public class CrossRealmExecutionTests
         JsValue.ToStringValue(host.GetGlobal("result")).Should().Be("true");
     }
 
+    /// <summary>The TypeError copy of a thrown exotic object, such as a module
+    /// namespace, reads nothing from it: only an ordinary object's own data
+    /// <c>message</c> is copied, so no exotic internal method runs.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "2.1 OrdinaryWrappedFunctionCall")]
+    [SpecFact]
+    public void Shadow_realm_thrown_exotic_object_is_not_inspected()
+    {
+        var host = RunShadowRealmModule(@"
+            var r = new ShadowRealm();
+            r.importValue('nsthrower', 'f').then(f => {
+                try { f(); globalThis.result = 'none'; }
+                catch (e) { globalThis.result = (e.constructor === TypeError) + ',' + e.message.includes('from-namespace'); }
+            });
+            try { r.evaluate(""throw new Error('from-error')""); } catch (e) { globalThis.error = e.message.includes('from-error'); }
+        ");
+        JsValue.ToStringValue(host.GetGlobal("result")).Should().Be("true,false");
+        host.GetGlobal("error").AsBool.Should().BeTrue();
+    }
+
     private static JsRuntime RunShadowRealmModule(string main)
     {
         var host = new JsRuntime();
@@ -334,6 +353,8 @@ public class CrossRealmExecutionTests
         {
             ["fn"] = "export function f() {}",
             ["thenable"] = "export function then(resolve) { resolve(new Proxy({}, { has() { throw 0; } })); }",
+            ["msg"] = "export const message = 'from-namespace';",
+            ["nsthrower"] = "import * as ns from 'msg'; export function f() { throw ns; }",
             ["main"] = main,
         }));
         host.WithActiveVm(() => loader.LoadAndEvaluate("main"));

@@ -302,24 +302,11 @@ public static class ShadowRealmCtor
 
     /// <summary>The message for the TypeError copy of a value thrown across the
     /// boundary. It reads only an own data property of an ordinary object, so
-    /// it runs no script: no getter, no Proxy trap.</summary>
+    /// no exotic internal method runs: no getter, no Proxy trap, no module
+    /// namespace or other exotic lookup.</summary>
     private static string Describe(JsValue thrown)
-    {
-        const string fallback = "a non-error value";
-        if (!thrown.IsObject || thrown.AsObject is JsProxy)
-        {
-            return fallback;
-        }
-
-        try
-        {
-            return thrown.AsObject.GetOwnPropertyDescriptor("message") is { IsData: true } desc && desc.Value.IsString
-                ? desc.Value.AsString
-                : fallback;
-        }
-        catch (JsThrow)
-        {
-            return fallback;
-        }
-    }
+        => thrown.IsObject && thrown.AsObject.GetType() == typeof(JsObject)
+            && thrown.AsObject.GetOwnPropertyDescriptor("message") is { IsData: true } desc && desc.Value.IsString
+            ? desc.Value.AsString
+            : "a non-error value";
 }
