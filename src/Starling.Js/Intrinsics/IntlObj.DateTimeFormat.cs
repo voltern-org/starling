@@ -294,6 +294,8 @@ public static partial class IntlObj
             }
         }
 
+        month = DtfCalendarMonthWidth(calendar, month);
+
         var hcDefault = DtfDefaultHourCycle(dataLocale);
         string hc;
         if (hour12 == true)
@@ -341,12 +343,33 @@ public static partial class IntlObj
             weekday, era, year, month, day, dayPeriod, hour, minute, second,
             fsd ?? 0, tzName, dateStyle, timeStyle)
         {
-            Format = dateStyle is null && timeStyle is null
+            Format = DtfCalendarMonthWidth(calendar, dateStyle is null && timeStyle is null
                 ? new DtfComponents(weekday, era, year, month, day, dayPeriod, hour, minute, second, fsd ?? 0, tzName)
-                : DtfHourWidth(DtfStyleComponents(dateStyle, timeStyle), twoDigitHour),
-            TemporalFormats = DtfTemporalFormatsFor(explicitComponents, dateStyle, timeStyle, toLocaleStringTimeZone is not null, twoDigitHour),
+                : DtfHourWidth(DtfStyleComponents(dateStyle, timeStyle), twoDigitHour)),
+            TemporalFormats = DtfCalendarMonthWidth(calendar, DtfTemporalFormatsFor(explicitComponents, dateStyle, timeStyle, toLocaleStringTimeZone is not null, twoDigitHour)),
         };
     }
+
+    /// <summary>The month width the calendar's patterns give. CLDR 49 en hebrew
+    /// maps numeric month skeletons to MMM (yMd is "d MMM y", CLDR-15510).</summary>
+    private static string? DtfCalendarMonthWidth(string calendar, string? month) =>
+        calendar == "hebrew" && month is "numeric" or "2-digit" ? "short" : month;
+
+    private static DtfComponents DtfCalendarMonthWidth(string calendar, DtfComponents c) =>
+        c with { Month = DtfCalendarMonthWidth(calendar, c.Month) };
+
+    private static DtfComponents? DtfCalendarMonthWidthOrNull(string calendar, DtfComponents? c) =>
+        c is { } value ? DtfCalendarMonthWidth(calendar, value) : null;
+
+    private static DtfTemporalFormats DtfCalendarMonthWidth(string calendar, DtfTemporalFormats f) => new()
+    {
+        PlainDate = DtfCalendarMonthWidthOrNull(calendar, f.PlainDate),
+        PlainYearMonth = DtfCalendarMonthWidthOrNull(calendar, f.PlainYearMonth),
+        PlainMonthDay = DtfCalendarMonthWidthOrNull(calendar, f.PlainMonthDay),
+        PlainTime = DtfCalendarMonthWidthOrNull(calendar, f.PlainTime),
+        PlainDateTime = DtfCalendarMonthWidth(calendar, f.PlainDateTime),
+        Instant = DtfCalendarMonthWidth(calendar, f.Instant),
+    };
 
     private static (string Name, string DataLocale, string Calendar, string Nu, string? ExtHc) ResolveDtfLocale(
         List<string> requested, string? caOpt, string? nuOpt, string? hcOpt, bool hour12Set)
@@ -640,9 +663,6 @@ public static partial class IntlObj
         long? RelatedYear,
         string? YearName);
 
-    private static readonly ChineseLunisolarCalendar DtfChineseCalendar = new();
-    private static readonly KoreanLunisolarCalendar DtfKoreanCalendar = new();
-
     private static DtfCalendarDate DtfProjectCalendar(string calendar, DtfFields f)
     {
         switch (calendar)
@@ -671,7 +691,7 @@ public static partial class IntlObj
             case "islamic-umalqura":
             case "islamic-tbla":
                 {
-                    var ymd = DtfConvert(calendar == "islamic-tbla" ? "islamic-tbla" : "islamic-civil", f);
+                    var ymd = DtfConvert(calendar is "islamic-tbla" or "islamic-umalqura" ? calendar : "islamic-civil", f);
                     return ymd.Year >= 1
                         ? new DtfCalendarDate("AH", "AH", "AH", ymd.Year, ymd.Month, false, ymd.Day, null, null)
                         : new DtfCalendarDate("BH", "BH", "BH", 1 - ymd.Year, ymd.Month, false, ymd.Day, null, null);
@@ -698,7 +718,11 @@ public static partial class IntlObj
                 }
 
             case "hebrew":
-                return new DtfCalendarDate("Anno Mundi", "AM", "AM", f.Year + 3760, f.Month, false, f.Day, null, null);
+                {
+                    var ymd = DtfConvert(calendar, f);
+                    var code = Temporal.CalendarSystem.ForId(calendar).MonthCodeOf(ymd.Year, ymd.Month);
+                    return new DtfCalendarDate("Anno Mundi", "AM", "AM", ymd.Year, code.Number, code.IsLeap, ymd.Day, null, null);
+                }
 
             case "indian":
                 {
@@ -751,48 +775,13 @@ public static partial class IntlObj
 
     private static (long RelatedYear, int Month, bool Leap, int Day, string YearName) DtfLunarFields(string calendar, DtfFields f)
     {
-        long relatedYear = f.Month <= 2 ? f.Year - 1 : f.Year;
-        var month = f.Month;
-        var leap = false;
-        var day = f.Day;
-        if (f.Year >= 1 && f.Year <= 9999)
-        {
-            var dt = new DateTime((int)f.Year, f.Month, f.Day);
-            Calendar primary = calendar == "dangi" ? DtfKoreanCalendar : DtfChineseCalendar;
-            Calendar secondary = calendar == "dangi" ? DtfChineseCalendar : DtfKoreanCalendar;
-            Calendar? cal = null;
-            if (dt >= primary.MinSupportedDateTime && dt <= primary.MaxSupportedDateTime)
-            {
-                cal = primary;
-            }
-            else if (dt >= secondary.MinSupportedDateTime && dt <= secondary.MaxSupportedDateTime)
-            {
-                cal = secondary;
-            }
-
-            if (cal is not null)
-            {
-                var y = cal.GetYear(dt);
-                var m = cal.GetMonth(dt);
-                day = cal.GetDayOfMonth(dt);
-                var leapMonth = cal.GetLeapMonth(y);
-                if (leapMonth > 0)
-                {
-                    if (m == leapMonth)
-                    {
-                        leap = true;
-                        m--;
-                    }
-                    else if (m > leapMonth)
-                    {
-                        m--;
-                    }
-                }
-
-                relatedYear = y;
-                month = m;
-            }
-        }
+        // The Temporal chinese and dangi year is the related ISO year.
+        var ymd = DtfConvert(calendar, f);
+        var code = Temporal.CalendarSystem.ForId(calendar).MonthCodeOf(ymd.Year, ymd.Month);
+        long relatedYear = ymd.Year;
+        var month = code.Number;
+        var leap = code.IsLeap;
+        var day = ymd.Day;
 
         const string stems = "甲乙丙丁戊己庚辛壬癸";
         const string branches = "子丑寅卯辰巳午未申酉戌亥";
@@ -814,6 +803,10 @@ public static partial class IntlObj
     private static readonly string[] DtfMonthsShort =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     private static readonly string[] DtfMonthsNarrow = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+    // CLDR 49 en hebrew format-wide and abbreviated names, indexed by CLDR key - 1.
+    private static readonly string[] DtfHebrewMonths =
+        ["Tishri", "Heshvan", "Kislev", "Tevet", "Shevat", "Adar I", "Adar", "Nisan", "Iyar", "Sivan", "Tamuz", "Av", "Elul"];
+
     // CLDR 49 en islamic months, format context.
     private static readonly string[] DtfIslamicMonthsLong =
     [
@@ -1071,6 +1064,15 @@ public static partial class IntlObj
                 var baseName = DtfLunarMonths[Math.Clamp(cd.Month - 1, 0, 11)];
                 monthName = cd.LeapMonth ? "Leap " + baseName : baseName;
             }
+            else if (st.Calendar == "hebrew")
+            {
+                // CLDR keys: 1-5 Tishri to Shevat, 6 Adar I, 7 Adar (Adar II in a leap year), 8-13 Nisan to Elul.
+                var key = cd.LeapMonth ? 6 : cd.Month >= 6 ? cd.Month + 1 : cd.Month;
+                monthName = c.Month == "narrow"
+                    ? key.ToString(CultureInfo.InvariantCulture)
+                    : key == 7 && Temporal.CalendarSystem.ForId("hebrew").InLeapYear((int)cd.Year) ? "Adar II"
+                    : DtfHebrewMonths[key - 1];
+            }
             else
             {
                 var islamic = st.Calendar.StartsWith("islamic", StringComparison.Ordinal);
@@ -1118,7 +1120,8 @@ public static partial class IntlObj
         var fields = new List<DtPart>(3);
         if (c.Month is not null)
         {
-            fields.Add(new DtPart("month", DtfNum(st, cd.Month, c.Month)));
+            // CLDR monthPatterns numeric leap: "{0}bis".
+            fields.Add(new DtPart("month", DtfNum(st, cd.Month, c.Month) + (cd.LeapMonth ? "bis" : "")));
         }
 
         if (c.Day is not null)

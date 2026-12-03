@@ -67,6 +67,46 @@ public class IntlTemporalFormatTests
             .AsString.Should().Be("Ramadan 1");
     }
 
+    // Published dates: 1 Muharram 1446 AH (Umm al-Qura) is 2024-07-07; 2023-03-22 starts
+    // the leap second month of the Chinese year 2023; Hebrew 5784 Adar I starts 2024-02-10
+    // and Adar II starts 2024-03-11.
+    [Spec("ecma402", "https://tc39.es/ecma402/#sec-formatdatetimepattern", "11.5.6 FormatDateTimePattern")]
+    [SpecFact]
+    public void Lunar_and_lunisolar_calendars_match_Temporal()
+    {
+        const string Parts = "dtf.formatToParts(Date.UTC({0})).filter(p => p.type !== 'literal').map(p => p.type + '=' + p.value).join(' ')";
+        string Fmt(string calendar, string date) =>
+            $"const dtf = new Intl.DateTimeFormat('en', {{ calendar: '{calendar}', timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' }}); "
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, Parts, date);
+
+        Eval(Fmt("islamic-umalqura", "2024, 6, 7")).AsString.Should().Be("month=1 day=1 year=1446");
+        Eval(Fmt("chinese", "2023, 2, 22")).AsString.Should().Be("month=2bis day=1 relatedYear=2023");
+        Eval(Fmt("hebrew", "2024, 1, 10")).AsString.Should().Be("month=Adar I day=1 year=5784");
+        Eval(Fmt("hebrew", "2024, 2, 11")).AsString.Should().Be("month=Adar II day=1 year=5784");
+    }
+
+    // CLDR 49 en hebrew: availableFormats yMd is "d MMM y", so a numeric month is
+    // abbreviated and resolves as "short"; narrow names are the month keys
+    // (6 is Adar I, 7 is Adar and Adar II).
+    [Spec("ecma402", "https://tc39.es/ecma402/#sec-createdatetimeformat", "11.1.2 CreateDateTimeFormat")]
+    [SpecFact]
+    public void Hebrew_months_use_the_CLDR_width_and_resolve_it()
+    {
+        const string Month = ".formatToParts({0}).find(p => p.type === 'month').value";
+        string Get(string options, string value) =>
+            $"const dtf = new Intl.DateTimeFormat('en', {{ calendar: 'hebrew', timeZone: 'UTC'{options} }}); dtf.resolvedOptions().month + ' ' + dtf"
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, Month, value);
+
+        Eval(Get(", month: 'numeric', day: 'numeric'", "Date.UTC(2024, 1, 10)")).AsString.Should().Be("short Adar I");
+        Eval(Get(", month: '2-digit'", "Date.UTC(2024, 2, 11)")).AsString.Should().Be("short Adar II");
+        Eval(Get("", "Date.UTC(2023, 1, 10)")).AsString.Should().Be("short Shevat");
+        Eval(Get("", "Temporal.PlainDate.from('2024-02-10[u-ca=hebrew]')")).AsString.Should().Be("short Adar I");
+        Eval(Get(", month: 'narrow'", "Date.UTC(2024, 1, 10)")).AsString.Should().Be("narrow 6");
+        Eval(Get(", month: 'narrow'", "Date.UTC(2024, 2, 11)")).AsString.Should().Be("narrow 7");
+        Eval(Get(", month: 'narrow'", "Date.UTC(2025, 2, 11)")).AsString.Should().Be("narrow 7");
+        Eval(Get(", month: 'narrow'", "Date.UTC(2024, 3, 9)")).AsString.Should().Be("narrow 8");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
