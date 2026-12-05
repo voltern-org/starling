@@ -1,0 +1,36 @@
+name: win-check
+on:
+  push:
+    branches: [tmp/win-pack-check]
+permissions:
+  contents: read
+jobs:
+  win:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: 0.0.0-check
+      STANDALONE: starling-check-win-x64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet pack src/Starling.Headless -c Release -o artifacts/packages -p:Version=$VERSION
+      - run: printf '<!doctype html><h1>Starling</h1><p>pack check</p>' > "$RUNNER_TEMP/page.html"
+      - run: |
+          dotnet tool install Starling --version $VERSION --tool-path "$RUNNER_TEMP/starling-tool" --add-source artifacts/packages
+          tool="$RUNNER_TEMP/starling-tool/starling"
+          if [ "$RUNNER_OS" = "Windows" ]; then tool="$tool.cmd"; fi
+          "$tool" render "$RUNNER_TEMP/page.html" -o "$RUNNER_TEMP/tool.png"
+          test -s "$RUNNER_TEMP/tool.png"
+      - run: dotnet publish src/Starling.Headless -c Release -r win-x64 -o "artifacts/standalone/$STANDALONE" -p:Version=$VERSION
+      - run: |
+          "artifacts/standalone/$STANDALONE/starling" render "$RUNNER_TEMP/page.html" -o "$RUNNER_TEMP/standalone.png"
+          test -s "$RUNNER_TEMP/standalone.png"
+      - shell: pwsh
+        run: Compress-Archive -Path "artifacts/standalone/$env:STANDALONE" -DestinationPath "artifacts/$env:STANDALONE.zip"
