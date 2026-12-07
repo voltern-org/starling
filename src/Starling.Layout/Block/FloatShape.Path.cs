@@ -6,7 +6,7 @@ namespace Starling.Layout.Block;
 
 internal sealed partial class FloatShape
 {
-    private static FloatShape? Path(Rect clip, double margin, Rect reference, CssPathShape shape)
+    private static FloatShape? Path(Projection projection, double margin, Rect reference, CssPathShape shape)
     {
         var edges = new List<Boundary>();
         var top = double.PositiveInfinity;
@@ -60,7 +60,7 @@ internal sealed partial class FloatShape
 
         var boundary = edges.ToArray();
         var bounds = boundary.Length == 0 ? default : new Rect(0, top, 0, bottom - top);
-        return new FloatShape(clip, margin, bounds, boundary, boundary);
+        return new FloatShape(projection.Clip, margin, bounds, boundary, boundary);
 
         void Close()
         {
@@ -72,8 +72,8 @@ internal sealed partial class FloatShape
 
         void LineTo(Vector2 end)
         {
-            double x1 = reference.X + current.X, y1 = reference.Y + current.Y;
-            double x2 = reference.X + end.X, y2 = reference.Y + end.Y;
+            var (x1, y1) = projection.Point(reference.X + current.X, reference.Y + current.Y);
+            var (x2, y2) = projection.Point(reference.X + end.X, reference.Y + end.Y);
             edges.Add(y1 <= y2 ? new Segment(x1, y1, x2, y2) : new Segment(x2, y2, x1, y1));
             top = Math.Min(top, Math.Min(y1, y2));
             bottom = Math.Max(bottom, Math.Max(y1, y2));

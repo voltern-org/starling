@@ -205,7 +205,7 @@ internal sealed class FloatContext
     /// below <paramref name="top"/>, as far to its side as it goes within the
     /// containing block's edges, and returns its margin box.
     /// </summary>
-    public Rect Place(bool left, double top, double width, double height, double containerLeft, double containerRight, Box.Box child)
+    public Rect Place(bool left, double top, double width, double height, double containerLeft, double containerRight, Box.Box child, FloatShapeAxes axes)
     {
         top = Math.Max(top, _lastTop);
         var y = FitY(top, width, height, containerLeft, containerRight);
@@ -213,7 +213,7 @@ internal sealed class FloatContext
         // no lower than this one, so none narrows the band further down.
         var (l, r) = EdgesAt(y, 0, containerLeft, containerRight);
         var rect = new Rect(left ? l : r - width, y, width, height);
-        var shape = FloatShape.Create(child, rect, containerRight - containerLeft);
+        var shape = FloatShape.Create(child, rect, containerRight - containerLeft, axes);
         if (shape is not null)
         {
             _shapeCount++;
@@ -281,4 +281,4 @@ internal sealed class FloatContext
 /// <paramref name="X"/> and <paramref name="Y"/> are the box's content-box
 /// origin in the root's content coordinates.
 /// </summary>
-internal readonly record struct FloatSpace(FloatContext Context, double X, double Y);
+internal readonly record struct FloatSpace(FloatContext Context, double X, double Y, FloatShapeAxes Axes = default);

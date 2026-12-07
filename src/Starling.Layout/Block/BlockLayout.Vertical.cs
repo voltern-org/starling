@@ -14,9 +14,11 @@ internal sealed partial class BlockLayout
     {
         if (box.Kind == BoxKind.AnonymousBlock)
         {
-            _inline.Layout(box, 0, measure: true, verticalLines: true, availableBlockSize);
+            var mode = (box.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "vertical-lr";
+            var axes = VerticalFloatAxes(mode);
+            _inline.Layout(box, 0, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(), 0, 0, axes));
             var minimum = IntrinsicSizes.ContentExtent(box);
-            _inline.Layout(box, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, availableBlockSize);
+            _inline.Layout(box, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(), 0, 0, axes));
             return (minimum, IntrinsicSizes.ContentExtent(box));
         }
 
@@ -65,18 +67,24 @@ internal sealed partial class BlockLayout
         var mode = (box.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "vertical-lr";
         if (box.Kind == BoxKind.AnonymousBlock)
         {
-            var natural = _inline.Layout(box, inlineSize, measure, verticalLines: true, blockSize ?? availableBlockSize);
-            var fromBottom = (box.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ (mode == "sideways-lr");
-            ProjectVerticalLine(box, blockSize ?? natural, inlineSize, mode is "vertical-rl" or "sideways-rl", fromBottom);
-            return natural;
+            var floats = new FloatSpace(new FloatContext(), 0, 0, VerticalFloatAxes(mode));
+            var natural = _inline.Layout(box, inlineSize, measure, verticalLines: true, blockSize ?? availableBlockSize, floats);
+            var fromBottom = (box.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ floats.Axes.InlineReversed;
+            var extent = Math.Max(natural, floats.Context.MaxFloatBottom());
+            ProjectVerticalLine(box, blockSize ?? extent, inlineSize, floats.Axes, fromBottom);
+            return extent;
         }
 
         return LayoutVerticalBlocks(box, blockSize, inlineSize, availableBlockSize, mode, measure);
     }
 
-    private double LayoutVerticalBlocks(Box.Box parent, double? blockSize, double inlineSize, double availableBlockSize, string mode, bool measure)
+    private static FloatShapeAxes VerticalFloatAxes(string mode)
+        => new(Vertical: true, BlockReversed: mode is "vertical-rl" or "sideways-rl", InlineReversed: mode == "sideways-lr");
+
+    private double LayoutVerticalBlocks(Box.Box parent, double? blockSize, double inlineSize, double availableBlockSize, string mode, bool measure, FloatSpace? outer = null)
     {
-        var blockReversed = mode is "vertical-rl" or "sideways-rl";
+        var axes = VerticalFloatAxes(mode);
+        var blockReversed = axes.BlockReversed;
         var inlineReversed = (parent.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ (mode == "sideways-lr");
         var columns = ColumnLayout.Resolve(parent.Style, inlineSize, _viewport);
         var children = parent.Children;
@@ -189,6 +197,7 @@ internal sealed partial class BlockLayout
         double MeasureSet(int first, int end, double inlineSize)
         {
             var widthBasis = blockSize ?? availableBlockSize;
+            var floats = outer ?? new FloatSpace(new FloatContext(), 0, 0, axes);
             var collapseWithChildren = columns is null && IsBlockFlowWithoutFormattingContext(parent)
                 && parent.Parent?.Style?.Get(PropertyId.WritingMode) is CssKeyword parentMode && parentMode.Name == mode;
             var atStart = true;
@@ -207,12 +216,35 @@ internal sealed partial class BlockLayout
                 }
 
                 ResolveBoxModel(child, inlineSize);
+                if (IsFloat(child.Style))
+                {
+                    LayoutVerticalFloatBox(child, inlineSize, widthBasis, measure);
+                    PlaceFloat(child, floats, inlineSize, cursor + after.Collapsed);
+                    var logical = child.Frame;
+                    child.Frame = logical with
+                    {
+                        X = logical.Y,
+                        Y = axes.InlineReversed ? inlineSize - logical.X - logical.Height : logical.X,
+                    };
+                    continue;
+                }
+
                 var margin = child.Margin;
+                var clearSide = GetClearSide(child.Style);
+                var collapseAtStart = atStart && collapseWithChildren && clearSide is null
+                    && (blockReversed ? parent.Border.Right + parent.Padding.Right : parent.Border.Left + parent.Padding.Left) == 0;
+                var before = MarginStrut.Of(blockReversed ? margin.Right : margin.Left);
+                var start = collapseAtStart ? cursor : cursor + after.Append(before).Collapsed;
+                if (clearSide is { } clear)
+                {
+                    start = Math.Max(start, floats.Context.ClearY(clear) - floats.Y);
+                }
+
                 double borderWidth, borderHeight;
                 if (child.Kind == BoxKind.AnonymousBlock)
                 {
-                    borderWidth = _inline.Layout(child, inlineSize, measure, verticalLines: true, widthBasis);
-                    ProjectVerticalLine(child, borderWidth, inlineSize, blockReversed, inlineReversed);
+                    borderWidth = _inline.Layout(child, inlineSize, measure, verticalLines: true, widthBasis, floats with { Y = floats.Y + start });
+                    ProjectVerticalLine(child, borderWidth, inlineSize, axes, inlineReversed);
                     borderHeight = inlineSize;
                 }
                 else if (child is ImageBox image)
@@ -231,11 +263,26 @@ internal sealed partial class BlockLayout
                     if (childMode is { Name: not "horizontal-tb" } && !IsGridContainer(child.Style) && !IsFlexContainer(child.Style) && !Table.TableLayout.IsTable(child))
                     {
                         var fixedWidth = ContentBoxSize(child, specified, horizontal: true) ?? TransferredWidth(child, contentHeight);
-                        var natural = LayoutVerticalBlocks(child, fixedWidth, contentHeight, widthBasis, childMode.Name, measure);
+                        FloatSpace? shared = null;
+                        if (childMode.Name == mode && IsBlockFlowWithoutFormattingContext(child))
+                        {
+                            var childContentInlineStart = inlineReversed
+                                ? inlineSize - margin.Bottom - child.Border.Bottom - child.Padding.Bottom - contentHeight
+                                : margin.Top + child.Border.Top + child.Padding.Top;
+                            var blockStart = blockReversed
+                                ? child.Border.Right + child.Padding.Right
+                                : child.Border.Left + child.Padding.Left;
+                            var logicalInlineOffset = axes.InlineReversed ? inlineSize - childContentInlineStart - contentHeight : childContentInlineStart;
+                            shared = floats with { X = floats.X + logicalInlineOffset, Y = floats.Y + start + blockStart };
+                        }
+
+                        var floatCount = floats.Context.Count;
+                        var natural = LayoutVerticalBlocks(child, fixedWidth, contentHeight, widthBasis, childMode.Name, measure, shared);
                         contentWidth = ClampWidth(child, fixedWidth ?? natural, widthBasis, widthBasis);
                         if (contentWidth != (fixedWidth ?? natural))
                         {
-                            LayoutVerticalBlocks(child, contentWidth, contentHeight, widthBasis, childMode.Name, measure);
+                            floats.Context.Rollback(floatCount);
+                            LayoutVerticalBlocks(child, contentWidth, contentHeight, widthBasis, childMode.Name, measure, shared);
                         }
 
                         borderHeight = contentHeight + child.Border.Vertical + child.Padding.Vertical;
@@ -250,9 +297,8 @@ internal sealed partial class BlockLayout
                     borderWidth = contentWidth + child.Padding.Horizontal + child.Border.Horizontal;
                 }
 
-                var before = MarginStrut.Of(blockReversed ? child.Margin.Right : child.Margin.Left);
-                if (atStart && collapseWithChildren &&
-                    (blockReversed ? parent.Border.Right + parent.Padding.Right : parent.Border.Left + parent.Padding.Left) == 0)
+                before = MarginStrut.Of(blockReversed ? child.Margin.Right : child.Margin.Left);
+                if (collapseAtStart)
                 {
                     var own = parent.Margin;
                     var collapsed = before.Append(MarginStrut.Of(blockReversed ? own.Right : own.Left)).Collapsed;
@@ -260,7 +306,7 @@ internal sealed partial class BlockLayout
                 }
                 else
                 {
-                    cursor += after.Append(before).Collapsed;
+                    cursor = Math.Max(start, cursor + after.Append(before).Collapsed);
                 }
 
                 atStart = false;
@@ -271,7 +317,65 @@ internal sealed partial class BlockLayout
                 child.LaidConstraint = null;
             }
 
-            return Math.Max(0, cursor + after.Collapsed);
+            var extent = Math.Max(0, cursor + after.Collapsed);
+            return outer is null ? Math.Max(extent, floats.Context.MaxFloatBottom()) : extent;
+        }
+    }
+
+    internal void LayoutVerticalFloatBox(Box.Box child, double inlineSize, double blockSize, bool measure, bool inlineContents = false)
+    {
+        if (child is ImageBox || child.Style?.Get(PropertyId.WritingMode) is not CssKeyword { Name: not "horizontal-tb" } mode
+            || IsGridContainer(child.Style) || IsFlexContainer(child.Style) || Table.TableLayout.IsTable(child))
+        {
+            LayoutFloatBox(child, blockSize, inlineSize);
+            return;
+        }
+
+        ResolveBoxModel(child, inlineSize);
+        var height = ClampedHeight(child, inlineSize);
+        if (height is null)
+        {
+            var available = Math.Max(0, inlineSize - child.Margin.Vertical - child.Border.Vertical - child.Padding.Vertical);
+            var (min, max) = inlineContents ? InlineIntrinsicSizes() : VerticalIntrinsicInlineSizes(child, blockSize);
+            height = ClampHeight(child, Math.Max(min, Math.Min(available, max)), inlineSize);
+        }
+
+        var specified = ResolveLength(child.Style, PropertyId.Width, blockSize, _viewport, allowAuto: true);
+        var width = ContentBoxSize(child, specified, horizontal: true) ?? TransferredWidth(child, height.Value);
+        var natural = LayoutContentsAtWidth(width);
+        var usedWidth = ClampWidth(child, width ?? natural, blockSize, blockSize);
+        if (usedWidth != (width ?? natural))
+        {
+            LayoutContentsAtWidth(usedWidth);
+        }
+
+        child.Frame = new Rect(0, 0, usedWidth + child.Padding.Horizontal + child.Border.Horizontal,
+            height.Value + child.Padding.Vertical + child.Border.Vertical);
+        NoteRelaid(child);
+
+        (double Min, double Max) InlineIntrinsicSizes()
+        {
+            var axes = VerticalFloatAxes(mode.Name);
+            _inline.Layout(child, 0, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(), 0, 0, axes));
+            var minimum = IntrinsicSizes.ContentExtent(child);
+            _inline.Layout(child, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(), 0, 0, axes));
+            return (minimum, IntrinsicSizes.ContentExtent(child));
+        }
+
+        double LayoutContentsAtWidth(double? contentWidth)
+        {
+            if (!inlineContents)
+            {
+                return LayoutVerticalBlocks(child, contentWidth, height.Value, blockSize, mode.Name, measure);
+            }
+
+            var axes = VerticalFloatAxes(mode.Name);
+            var floats = new FloatSpace(new FloatContext(), 0, 0, axes);
+            var natural = _inline.Layout(child, height.Value, measure, verticalLines: true, contentWidth ?? blockSize, floats);
+            var fromBottom = (child.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ axes.InlineReversed;
+            var extent = Math.Max(natural, floats.Context.MaxFloatBottom());
+            ProjectVerticalLine(child, contentWidth ?? extent, height.Value, axes, fromBottom);
+            return extent;
         }
     }
 
@@ -318,8 +422,9 @@ internal sealed partial class BlockLayout
         BlockFragmentation.ProjectChildren(box, parts);
     }
 
-    private static void ProjectVerticalLine(Box.Box box, double blockSize, double inlineSize, bool fromRight, bool fromBottom)
+    private static void ProjectVerticalLine(Box.Box box, double blockSize, double inlineSize, FloatShapeAxes axes, bool fromBottom)
     {
+        var fromRight = axes.BlockReversed;
         foreach (var child in box.Children)
         {
             if (child is TextBox text)
@@ -330,7 +435,7 @@ internal sealed partial class BlockLayout
                     text.Fragments[i] = f with
                     {
                         X = fromRight ? blockSize - f.Y - f.Height : f.Y,
-                        Y = f.X,
+                        Y = ProjectInline(f.X, f.Width),
                         Width = f.Height,
                         Height = f.Width,
                         Sideways = true,
@@ -342,20 +447,23 @@ internal sealed partial class BlockLayout
                 child.SetStaticPosition(fromRight ? blockSize - child.StaticY : child.StaticY,
                     fromBottom ? inlineSize - child.StaticX : child.StaticX, fromRight, fromBottom);
             }
-            else if (child is ImageBox image)
+            else if (IsFloat(child.Style))
             {
-                var f = image.Frame;
-                image.Frame = new Rect(fromRight ? blockSize - f.Bottom : f.Y, f.X, f.Height, f.Width);
+                var frame = child.Frame;
+                child.Frame = frame with { X = fromRight ? blockSize - frame.Y - frame.Width : frame.Y, Y = ProjectInline(frame.X, frame.Height) };
             }
             else if (child is InlineBox { Frame.Width: 0, Frame.Height: 0 })
             {
-                ProjectVerticalLine(child, blockSize, inlineSize, fromRight, fromBottom);
+                ProjectVerticalLine(child, blockSize, inlineSize, axes, fromBottom);
             }
             else
             {
                 var frame = child.Frame;
-                child.Frame = frame with { X = fromRight ? blockSize - frame.Y - frame.Width : frame.Y, Y = frame.X };
+                child.Frame = new Rect(fromRight ? blockSize - frame.Bottom : frame.Y,
+                    ProjectInline(frame.X, frame.Width), frame.Height, frame.Width);
             }
         }
+
+        double ProjectInline(double start, double width) => axes.InlineReversed ? inlineSize - start - width : start;
     }
 }

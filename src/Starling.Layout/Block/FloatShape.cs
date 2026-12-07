@@ -4,6 +4,9 @@ using Starling.Css.Values;
 
 namespace Starling.Layout.Block;
 
+/// <summary>Maps physical float geometry to the axes of its containing flow.</summary>
+internal readonly record struct FloatShapeAxes(bool Vertical, bool BlockReversed, bool InlineReversed);
+
 /// <summary>The shape used to wrap lines, in the float context's coordinates.</summary>
 internal sealed partial class FloatShape
 {
@@ -44,15 +47,15 @@ internal sealed partial class FloatShape
         return left ? Math.Min(max, _clip.Right) : Math.Max(min, _clip.X);
     }
 
-    public static FloatShape? Create(Box.Box box, Rect marginBox, double containingWidth)
+    public static FloatShape? Create(Box.Box box, Rect marginBox, double containingInlineSize, FloatShapeAxes axes)
     {
         if (box.Style?.Get(PropertyId.ShapeOutside) is not CssShapeOutside value)
         {
             return null;
         }
 
-        var margin = Math.Max(0, BlockLayout.ResolveLength(box.Style, PropertyId.ShapeMargin, containingWidth) ?? 0);
-        var borderBox = box.Frame with { X = marginBox.X + box.Margin.Left, Y = marginBox.Y + box.Margin.Top };
+        var margin = Math.Max(0, BlockLayout.ResolveLength(box.Style, PropertyId.ShapeMargin, containingInlineSize) ?? 0);
+        var borderBox = box.Frame with { X = box.Margin.Left, Y = box.Margin.Top };
         var insets = value.GeometryBox switch
         {
             CssGeometryBox.BorderBox => Edges.Zero,
@@ -64,20 +67,21 @@ internal sealed partial class FloatShape
         };
         var reference = Inset(borderBox, insets);
 
+        var projection = new Projection(marginBox, axes);
         return value.Shape switch
         {
-            null => Rounded(marginBox, margin, reference, BoxRadii(box, borderBox, insets)),
-            CssCircleShape circle => Circle(marginBox, margin, reference, circle),
-            CssEllipseShape ellipse => Ellipse(marginBox, margin, reference, ellipse),
-            CssInsetShape inset => InsetShape(marginBox, margin, reference, inset),
-            CssPathShape path => Path(marginBox, margin, reference, path),
-            CssCommandShape commands => Path(marginBox, margin, reference, commands.ResolvePath(reference.Width, reference.Height, Resolve)),
-            CssPolygonShape polygon => Polygon(marginBox, margin, reference, polygon),
+            null => Rounded(projection, margin, reference, BoxRadii(box, borderBox, insets)),
+            CssCircleShape circle => Circle(projection, margin, reference, circle),
+            CssEllipseShape ellipse => Ellipse(projection, margin, reference, ellipse),
+            CssInsetShape inset => InsetShape(projection, margin, reference, inset),
+            CssPathShape path => Path(projection, margin, reference, path),
+            CssCommandShape commands => Path(projection, margin, reference, commands.ResolvePath(reference.Width, reference.Height, Resolve)),
+            CssPolygonShape polygon => Polygon(projection, margin, reference, polygon),
             _ => null,
         };
     }
 
-    private static FloatShape Circle(Rect clip, double margin, Rect reference, CssCircleShape shape)
+    private static FloatShape Circle(Projection projection, double margin, Rect reference, CssCircleShape shape)
     {
         var x = Resolve(shape.Position.X, reference.Width);
         var y = Resolve(shape.Position.Y, reference.Height);
@@ -85,17 +89,20 @@ internal sealed partial class FloatShape
             ? Resolve(length, double.Hypot(reference.Width, reference.Height) / Math.Sqrt(2))
             : SideDistance(Math.Abs(x), Math.Abs(reference.Width - x), Math.Abs(y), Math.Abs(reference.Height - y),
                 shape.RadiusKeyword == "farthest-side");
-        return Oval(clip, 0, reference.X + x, reference.Y + y,
+        var (inline, block) = projection.Point(reference.X + x, reference.Y + y);
+        return Oval(projection.Clip, 0, inline, block,
             Math.Max(0, radius) + margin, Math.Max(0, radius) + margin);
     }
 
-    private static FloatShape Ellipse(Rect clip, double margin, Rect reference, CssEllipseShape shape)
+    private static FloatShape Ellipse(Projection projection, double margin, Rect reference, CssEllipseShape shape)
     {
         var x = Resolve(shape.Position.X, reference.Width);
         var y = Resolve(shape.Position.Y, reference.Height);
         var rx = Radius(shape.RadiusX, shape.RadiusXKeyword, x, reference.Width);
         var ry = Radius(shape.RadiusY, shape.RadiusYKeyword, y, reference.Height);
-        return Oval(clip, margin, reference.X + x, reference.Y + y, rx, ry);
+        var (inline, block) = projection.Point(reference.X + x, reference.Y + y);
+        var radii = projection.Size(new Size(rx, ry));
+        return Oval(projection.Clip, margin, inline, block, radii.Width, radii.Height);
     }
 
     private static FloatShape Oval(Rect clip, double margin, double x, double y, double rx, double ry)
@@ -111,7 +118,7 @@ internal sealed partial class FloatShape
             : keyword == "farthest-side" ? Math.Max(Math.Abs(position), Math.Abs(size - position))
             : Math.Min(Math.Abs(position), Math.Abs(size - position));
 
-    private static FloatShape InsetShape(Rect clip, double margin, Rect reference, CssInsetShape shape)
+    private static FloatShape InsetShape(Projection projection, double margin, Rect reference, CssInsetShape shape)
     {
         var top = Resolve(shape.Top, reference.Height);
         var right = Resolve(shape.Right, reference.Width);
@@ -130,7 +137,7 @@ internal sealed partial class FloatShape
             }
         }
 
-        return Rounded(clip, margin, bounds, radii);
+        return Rounded(projection, margin, bounds, radii);
 
         static void Reduce(ref double first, ref double second, double size)
         {
@@ -144,34 +151,41 @@ internal sealed partial class FloatShape
         }
     }
 
-    private static FloatShape Polygon(Rect clip, double margin, Rect reference, CssPolygonShape shape)
+    private static FloatShape Polygon(Projection projection, double margin, Rect reference, CssPolygonShape shape)
     {
         var vertices = shape.Vertices;
         var edges = new Boundary[vertices.Count];
         var last = vertices[^1];
-        var x1 = reference.X + Resolve(last.X, reference.Width);
-        var y1 = reference.Y + Resolve(last.Y, reference.Height);
+        var (x1, y1) = Vertex(last);
         var top = y1;
         var bottom = y1;
         for (var i = 0; i < vertices.Count; i++)
         {
-            var x2 = reference.X + Resolve(vertices[i].X, reference.Width);
-            var y2 = reference.Y + Resolve(vertices[i].Y, reference.Height);
+            var (x2, y2) = Vertex(vertices[i]);
             edges[i] = y1 <= y2 ? new Segment(x1, y1, x2, y2) : new Segment(x2, y2, x1, y1);
             top = Math.Min(top, y2);
             bottom = Math.Max(bottom, y2);
             (x1, y1) = (x2, y2);
         }
 
-        return new FloatShape(clip, margin, new Rect(0, top, 0, bottom - top), edges, edges);
+        return new FloatShape(projection.Clip, margin, new Rect(0, top, 0, bottom - top), edges, edges);
+
+        (double X, double Y) Vertex(CssPolygonVertex vertex) => projection.Point(
+            reference.X + Resolve(vertex.X, reference.Width), reference.Y + Resolve(vertex.Y, reference.Height));
     }
 
-    private static FloatShape Rounded(Rect clip, double margin, Rect bounds, Size[] radii)
+    private static FloatShape Rounded(Projection projection, double margin, Rect bounds, Size[] radii)
     {
         FitRadii(radii, bounds);
-        return new FloatShape(clip, margin, bounds,
-            Side(-1, bounds.X, radii[0], radii[3]),
-            Side(1, bounds.Right, radii[1], radii[2]));
+        var (startX, startY) = projection.Point(bounds.X, bounds.Y);
+        var (endX, endY) = projection.Point(bounds.Right, bounds.Bottom);
+        bounds = new Rect(Math.Min(startX, endX), Math.Min(startY, endY),
+            Math.Abs(endX - startX), Math.Abs(endY - startY));
+
+        var corners = projection.Corners(radii);
+        return new FloatShape(projection.Clip, margin, bounds,
+            Side(-1, bounds.X, corners.TopLeft, corners.BottomLeft),
+            Side(1, bounds.Right, corners.TopRight, corners.BottomRight));
 
         Boundary[] Side(int sign, double x, Size top, Size bottom)
         {
@@ -271,6 +285,43 @@ internal sealed partial class FloatShape
         CssCalc calc => BlockLayout.ResolveCalcPx(calc, basis, viewport: null) ?? 0,
         _ => 0,
     };
+
+    // Shape syntax and box edges are physical. The line query uses logical
+    // coordinates with its origin at the start of the float's margin box.
+    private readonly record struct Projection(Rect Clip, FloatShapeAxes Axes)
+    {
+        public (double X, double Y) Point(double x, double y)
+        {
+            var inline = Axes.Vertical ? y : x;
+            var block = Axes.Vertical ? x : y;
+            return (Clip.X + (Axes.InlineReversed ? Clip.Width - inline : inline),
+                Clip.Y + (Axes.BlockReversed ? Clip.Height - block : block));
+        }
+
+        public Size Size(Size physical) => Axes.Vertical ? new Size(physical.Height, physical.Width) : physical;
+
+        public (Size TopLeft, Size TopRight, Size BottomRight, Size BottomLeft) Corners(Size[] physical)
+        {
+            var topLeft = physical[0];
+            var topRight = physical[1];
+            var bottomRight = physical[2];
+            var bottomLeft = physical[3];
+            if (Axes.Vertical)
+            {
+                (topRight, bottomLeft) = (bottomLeft, topRight);
+            }
+            if (Axes.InlineReversed)
+            {
+                (topLeft, topRight, bottomLeft, bottomRight) = (topRight, topLeft, bottomRight, bottomLeft);
+            }
+            if (Axes.BlockReversed)
+            {
+                (topLeft, topRight, bottomLeft, bottomRight) = (bottomLeft, bottomRight, topLeft, topRight);
+            }
+
+            return (Size(topLeft), Size(topRight), Size(bottomRight), Size(bottomLeft));
+        }
+    }
 
     private static double Extreme(Boundary[] curves, double top, double bottom, double margin, int sign)
     {

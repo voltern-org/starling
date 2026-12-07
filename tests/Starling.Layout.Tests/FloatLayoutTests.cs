@@ -413,6 +413,58 @@ public sealed class FloatLayoutTests
         tallBox.Frame.Y.Should().BeApproximately(shortBox.Frame.Y, 0.01);
     }
 
+    [TestMethod]
+    [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#relation-to-box-model", section: "2")]
+    [DataRow("vertical-lr", "left", true, DisplayName = "Vertical LR left circle")]
+    [DataRow("vertical-lr", "right", true, DisplayName = "Vertical LR right circle")]
+    [DataRow("vertical-rl", "left", true, DisplayName = "Vertical RL left circle")]
+    [DataRow("vertical-rl", "right", true, DisplayName = "Vertical RL right circle")]
+    [DataRow("sideways-lr", "left", true, DisplayName = "Sideways LR left circle")]
+    [DataRow("sideways-lr", "right", true, DisplayName = "Sideways LR right circle")]
+    [DataRow("vertical-lr", "left", false, DisplayName = "Vertical LR left rectangle")]
+    [DataRow("vertical-rl", "right", false, DisplayName = "Vertical RL right rectangle")]
+    public void Vertical_lines_wrap_around_float_edges(string writingMode, string side, bool shaped)
+    {
+        var reversed = writingMode == "vertical-rl";
+        var top = (side == "left") ^ (writingMode == "sideways-lr");
+        var shape = shaped ? $"circle(10px at {(reversed ? 50 : 10)}px 30px)" : "none";
+        var root = Layout($$"""
+            <body style="margin:0">
+                <div id="block" style="writing-mode:{{writingMode}};width:150px;height:200px;font:16px/20px sans-serif;text-align:{{side}}">
+                    <div id="floated" style="float:{{side}};width:60px;height:60px;shape-outside:{{shape}}"></div>X
+                </div>
+            </body>
+            """, new Size(400, 600));
+
+        var floated = FindById(root, "floated")!;
+        var position = floated.Frame with { X = floated.Frame.X + floated.Parent!.Frame.X, Y = floated.Frame.Y + floated.Parent!.Frame.Y };
+        position.Should().Be(new Rect(reversed ? 90 : 0, top ? 0 : 140, 60, 60));
+        var fragment = Words(FindById(root, "block")!).Single(f => f.Text == "X");
+        var inlineEdge = top ? fragment.Y : fragment.Y + fragment.Height;
+        inlineEdge.Should().BeApproximately(top ? (shaped ? 40 : 60) : (shaped ? 160 : 140), 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#relation-to-box-model", section: "2")]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#float-position", section: "9.5.1")]
+    public void Vertical_float_deferral_and_clearance_follow_the_block_axis()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+                <div style="writing-mode:vertical-lr;width:150px;height:200px;line-height:0">
+                    <span style="display:inline-block;width:20px;height:200px"></span>
+                    <div id="floated" style="float:left;width:60px;height:60px;shape-outside:circle(10px at 10px 30px)"></div>
+                    <span id="wrapped" style="display:inline-block;width:30px;height:150px"></span>
+                    <div id="cleared" style="clear:left;width:10px"></div>
+                </div>
+            </body>
+            """, new Size(400, 600));
+
+        FindById(root, "floated")!.Frame.Should().Be(new Rect(20, 0, 60, 60));
+        FindById(root, "wrapped")!.Frame.Should().Be(new Rect(20, 40, 30, 150));
+        FindById(root, "cleared")!.Frame.X.Should().BeApproximately(80, 0.01);
+    }
+
     private static Box.Box? FindById(Box.Box root, string id)
     {
         if (root.Element?.GetAttribute("id") == id)

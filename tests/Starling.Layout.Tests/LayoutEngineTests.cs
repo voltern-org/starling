@@ -60,17 +60,22 @@ public sealed class LayoutEngineTests
 
     [TestMethod]
     [Spec("css-writing-modes-3", "https://www.w3.org/TR/css-writing-modes-3/#block-flow")]
-    [DataRow("vertical-rl", 30, 10)]
-    [DataRow("vertical-lr", 0, 20)]
-    public void Vertical_block_children_progress_across_the_block_axis(string mode, int firstX, int secondX)
+    [Spec("css-writing-modes-3", "https://www.w3.org/TR/css-writing-modes-3/#orthogonal-flows")]
+    [DataRow("vertical-rl", "50px", 50, 30, 10)]
+    [DataRow("vertical-lr", "50px", 50, 0, 20)]
+    [DataRow("vertical-rl", "auto", 40, 20, 0)]
+    [DataRow("sideways-lr", "auto", 40, 0, 20)]
+    public void Vertical_block_children_progress_across_the_block_axis(string mode, string width, int expectedWidth, int firstX, int secondX)
     {
         var root = Layout($"""
-            <body><section style="width:50px;height:100px;writing-mode:{mode}">
+            <body><section style="width:{width};height:100px;writing-mode:{mode}">
               <div style="width:20px"></div><div style="width:20px"></div>
             </section></body>
             """, new Size(800, 600));
 
-        var blocks = FindBox(root, "section")!.Children.Where(child => child.Element?.LocalName == "div").ToArray();
+        var section = FindBox(root, "section")!;
+        section.Frame.Width.Should().Be(expectedWidth);
+        var blocks = section.Children.Where(child => child.Element?.LocalName == "div").ToArray();
         blocks[0].Frame.Should().Be(new Rect(firstX, 0, 20, 100));
         blocks[1].Frame.Should().Be(new Rect(secondX, 0, 20, 100));
     }

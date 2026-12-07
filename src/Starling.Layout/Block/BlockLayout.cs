@@ -248,7 +248,7 @@ internal sealed partial class BlockLayout
         if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode)
         {
             if (containerHeight is { } inlineSize && parent.Children.TrueForAll(
-                child => child is BlockBox or AnonymousBlockBox or ImageBox && !IsFloat(child.Style)))
+                child => child is BlockBox or AnonymousBlockBox or ImageBox))
             {
                 LayoutVerticalBlocks(parent, containerWidth, inlineSize, containerWidth, mode.Name, measure);
                 return inlineSize;
@@ -607,20 +607,26 @@ internal sealed partial class BlockLayout
         // A max-content probe has no right edge to float against, and a float
         // placed at the probe width would be measured as content that wide.
         var left = GetFloatSide(child.Style) == "left" || IntrinsicSizes.IsProbe(containerWidth);
+        var axes = floats.Axes;
+        var margin = child.Margin;
         var placement = floats.Context.Place(
             left,
             floats.Y + top,
-            child.Frame.Width + child.Margin.Horizontal,
-            child.Frame.Height + child.Margin.Vertical,
+            FloatInlineFootprint(child, axes.Vertical),
+            axes.Vertical ? child.Frame.Width + margin.Horizontal : child.Frame.Height + margin.Vertical,
             floats.X,
             floats.X + containerWidth,
-            child);
+            child,
+            axes);
         child.Frame = child.Frame with
         {
-            X = placement.X - floats.X + child.Margin.Left,
-            Y = placement.Y - floats.Y + child.Margin.Top,
+            X = placement.X - floats.X + (axes.Vertical ? axes.InlineReversed ? margin.Bottom : margin.Top : margin.Left),
+            Y = placement.Y - floats.Y + (axes.Vertical ? axes.BlockReversed ? margin.Right : margin.Left : margin.Top),
         };
     }
+
+    internal static double FloatInlineFootprint(Box.Box child, bool vertical)
+        => vertical ? child.Frame.Height + child.Margin.Vertical : child.Frame.Width + child.Margin.Horizontal;
 
     /// <summary>
     /// True for <c>position: absolute</c> / <c>fixed</c> boxes, which are
@@ -842,8 +848,19 @@ internal sealed partial class BlockLayout
         // transfer into an auto width (css-sizing-4 §5), so the width
         // resolution below needs it.
         var explicitHeight = ClampedHeight(child, containerHeight);
-        var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight));
+        var preferredWidth = TransferredWidth(child, explicitHeight);
+        if (preferredWidth is null && explicitHeight is { } inlineSize
+            && child.Parent?.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" }
+            && child.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
+            && child.Style.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" }
+            && !IsGridContainer(child.Style) && !IsFlexContainer(child.Style) && !Table.TableLayout.IsTable(child))
+        {
+            // In horizontal block flow the orthogonal child's auto width is its
+            // content-based block size. Resolve margins in the parent's axes below.
+            preferredWidth = LayoutVerticalItem(child, inlineSize, null, containerWidth, measure: true);
+        }
 
+        var width = ContentWidth(child, containerWidth, preferredWidth);
         ResolveHorizontalMargins(child, containerWidth, width);
         var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure, reuseHeight, floats);
         flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop);

@@ -187,17 +187,15 @@ public sealed class LogicalMappingTests
         style.GetLength(PropertyId.MarginBottom).Should().Be(CssLength.Zero);
     }
 
-    /// <summary>
-    /// §4 vertical-rl: inline-start should map to top.
-    /// Pending: engine ignores writing-mode.
-    /// </summary>
     [Spec("css-logical-1", "https://www.w3.org/TR/css-logical-1/#margin-properties", section: "4")]
     [SpecFact]
-    public void Margin_inline_start_maps_to_top_in_vertical_rl()
+    [DataRow("vertical-rl", "ltr", PropertyId.MarginTop)]
+    [DataRow("sideways-lr", "ltr", PropertyId.MarginBottom)]
+    [DataRow("sideways-lr", "rtl", PropertyId.MarginTop)]
+    public void Margin_inline_start_follows_the_inline_axis(string mode, string direction, PropertyId expected)
     {
-        var style = Compute("writing-mode: vertical-rl; direction: ltr; margin-inline-start: 10px;");
-        style.GetLength(PropertyId.MarginTop).Should().Be(Px10);
-        style.GetLength(PropertyId.MarginLeft).Should().Be(CssLength.Zero);
+        var style = Compute($"writing-mode:{mode}; direction:{direction}; margin-inline-start:10px;");
+        style.GetLength(expected).Should().Be(Px10);
     }
 
     /// <summary>

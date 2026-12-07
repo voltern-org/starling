@@ -3673,7 +3673,7 @@ public sealed class StyleEngine
         var vertical = writingMode.StartsWith("vertical", StringComparison.OrdinalIgnoreCase)
             || writingMode.StartsWith("sideways", StringComparison.OrdinalIgnoreCase);
         var rl = writingMode is "vertical-rl" or "sideways-rl";
-        var ltr = !direction.Equals("rtl", StringComparison.OrdinalIgnoreCase);
+        var ltr = !direction.Equals("rtl", StringComparison.OrdinalIgnoreCase) ^ (writingMode == "sideways-lr");
         var slot = (vertical ? 4 : 0) | (rl ? 2 : 0) | (ltr ? 1 : 0);
         return s_logicalToPhysical[slot] ??= BuildLogicalToPhysical(vertical, rl, ltr);
     }
