@@ -387,7 +387,9 @@ List markers follow CSS Lists 3 §3 and use Chrome's geometry. Any `display: lis
 
 A box with `content-visibility: hidden` paints its background and border. Its descendants retain geometry for script queries and are excluded from painting and hit testing. Size containment applies where the box supports it.
 
-Collapsible whitespace at the end of a text node keeps the preceding words’ glyph positions and widths intact. Preserved tabs advance to tab stops measured from the block’s content edge. Unicode space separators keep their glyph widths and can hang beyond a line’s alignment edge. Table layout ignores indentation between rows and cells even when a cell preserves spaces.
+Collapsible whitespace at the end of a text node keeps the preceding words’ glyph positions and widths intact. Whitespace collapses across empty inlines and positioned descendants. Preserved tabs advance to tab stops measured from the block’s content edge. With `pre-wrap`, spaces at the end of a block contribute to its max-content width and can hang when they overflow the last line. A terminal preserved newline ends the line. Unicode space separators keep their glyph widths and can hang beyond a line’s alignment edge. Table layout ignores indentation between rows and cells even when a cell preserves spaces.
+
+`text-wrap: balance` adjusts soft breaks within each paragraph to distribute text across its lines. The available width on each line accounts for floats. A forced break starts a new paragraph for balancing.
 
 In horizontal, vertical and sideways writing modes, `shape-outside` wraps inline content around a float’s reference box, circle, ellipse, inset rectangle, polygon or path. Circle and ellipse centers accept keyword pairs in either order, such as `at center right`. The default reference box is the margin box. `shape-margin` expands the shape up to the margin box edges. Float placement and clearance use the full margin box. Paths can contain straight segments and Bézier curves. `shape()` supports absolute moves, lines, curves and closed contours. Image shapes and paths with elliptical arc commands use rectangular float wrapping.
 
