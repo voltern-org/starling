@@ -132,6 +132,16 @@ public abstract class Box
     /// </summary>
     internal double StaticX;
     internal double StaticY;
+    internal bool StaticFromRight { get; private set; }
+    internal bool StaticFromBottom { get; private set; }
+
+    internal void SetStaticPosition(double x, double y, bool fromRight = false, bool fromBottom = false)
+    {
+        StaticX = x;
+        StaticY = y;
+        StaticFromRight = fromRight;
+        StaticFromBottom = fromBottom;
+    }
 
     // ---- Margin collapsing (CSS 2.2 §8.3.1), written by block layout ---------
 

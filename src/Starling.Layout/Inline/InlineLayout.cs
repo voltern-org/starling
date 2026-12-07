@@ -179,8 +179,7 @@ internal sealed partial class InlineLayout
                     // CSS 2.1 §10.3.7 / §10.6.4: the static position is where
                     // the box would sit in this line. Plain inline ancestors
                     // share this formatting context's coordinates.
-                    oof.Box.StaticX = cursorX;
-                    oof.Box.StaticY = cursorY;
+                    oof.Box.SetStaticPosition(cursorX, cursorY);
                     staticBoxes.Add(oof.Box);
                 }
                 else if (!oof.Begin && --outOfFlowDepth == 0)

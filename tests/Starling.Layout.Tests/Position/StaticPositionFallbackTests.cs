@@ -64,6 +64,20 @@ public sealed class StaticPositionFallbackTests
     }
 
     [SpecFact]
+    public void An_absolute_block_uses_the_right_static_edge_of_its_RTL_parent()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div dir="rtl" style="width:200px;position:relative">
+              <div id="abs" dir="ltr" style="position:absolute;width:30px;height:20px;margin:0 7px 0 3px"></div>
+            </div></body>
+            """, new Size(400, 250));
+
+        var box = FindBox(root, candidate => candidate.Element?.GetAttribute("id") == "abs")!;
+        box.Frame.X.Should().Be(163);
+        box.Frame.Width.Should().Be(30);
+    }
+
+    [SpecFact]
     public void Fixed_box_with_no_insets_paints_inside_its_flow_parent()
     {
         // The x.com sidebar shape: a fixed card with no insets inside the

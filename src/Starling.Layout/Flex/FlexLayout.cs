@@ -117,8 +117,7 @@ internal sealed class FlexLayout
             // positioned flex child is as if it were the sole flex item —
             // approximated as the container's content-box origin
             // (flex-start / flex-start; align/justify offsets are skipped).
-            c.StaticX = 0;
-            c.StaticY = 0;
+            c.SetStaticPosition(0, 0);
         }
         if (children.Count == 0)
         {

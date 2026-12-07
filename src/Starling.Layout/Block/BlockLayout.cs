@@ -273,8 +273,8 @@ internal sealed partial class BlockLayout
             // with the would-be previous sibling is approximated away.
             if (IsOutOfFlow(child.Style))
             {
-                child.StaticX = 0;
-                child.StaticY = flow.PendingY;
+                var rtl = parent.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+                child.SetStaticPosition(rtl ? containerWidth : 0, flow.PendingY, fromRight: rtl);
                 continue;
             }
 

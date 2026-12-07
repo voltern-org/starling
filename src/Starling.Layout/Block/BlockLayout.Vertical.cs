@@ -18,8 +18,8 @@ internal sealed partial class BlockLayout
             _abort.ThrowIfCancellationRequested();
             if (IsOutOfFlow(child.Style))
             {
-                child.StaticX = blockReversed ? width - cursor : cursor;
-                child.StaticY = inlineReversed ? inlineSize : 0;
+                child.SetStaticPosition(blockReversed ? width - cursor : cursor, inlineReversed ? inlineSize : 0,
+                    fromRight: blockReversed, fromBottom: inlineReversed);
                 continue;
             }
 

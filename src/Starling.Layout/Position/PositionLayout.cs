@@ -419,7 +419,7 @@ internal sealed class PositionLayout
             endMargin: box.Margin.Right,
             startMarginAuto: marginLeftAuto,
             endMarginAuto: marginRightAuto,
-            staticStart: staticDocX);
+            staticEdge: staticDocX, fromEnd: box.StaticFromRight);
 
         // CSS 2.1 §10.4: a width that the insets alone set is clamped too.
         var insetContentWidth = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
@@ -436,7 +436,7 @@ internal sealed class PositionLayout
                 endMargin: box.Margin.Right,
                 startMarginAuto: marginLeftAuto,
                 endMarginAuto: marginRightAuto,
-                staticStart: staticDocX);
+                staticEdge: staticDocX, fromEnd: box.StaticFromRight);
         }
 
         // css-sizing-3: min-content, max-content and fit-content heights are the content height, so two insets
@@ -463,7 +463,7 @@ internal sealed class PositionLayout
                 endMargin: box.Margin.Bottom,
                 startMarginAuto: false,
                 endMarginAuto: false,
-                staticStart: staticDocY).UsedSize;
+                staticEdge: staticDocY, fromEnd: box.StaticFromBottom).UsedSize;
         }
 
         // Lay the contents out at the used width in the formatting context the
@@ -508,7 +508,7 @@ internal sealed class PositionLayout
             endMargin: box.Margin.Bottom,
             startMarginAuto: IsAutoMargin(box, PropertyId.MarginTop),
             endMarginAuto: IsAutoMargin(box, PropertyId.MarginBottom),
-            staticStart: staticDocY);
+            staticEdge: staticDocY, fromEnd: box.StaticFromBottom);
         _ = right;
         box.Margin = new Edges(marginTop, marginRight, marginBottom, marginLeft);
 
@@ -606,9 +606,9 @@ internal sealed class PositionLayout
             return null;
         }
 
-        var start = left ?? (right is null ? staticDocX - cbDocRect.X : 0);
-        var available = cbDocRect.Width - start - (right ?? 0)
-            - box.Margin.Horizontal - box.Padding.Horizontal - box.Border.Horizontal;
+        var available = left.HasValue || right.HasValue ? cbDocRect.Width - (left ?? 0) - (right ?? 0)
+            : box.StaticFromRight ? staticDocX - cbDocRect.X : cbDocRect.Right - staticDocX;
+        available -= box.Margin.Horizontal + box.Padding.Horizontal + box.Border.Horizontal;
         // A text input's size attribute sets its intrinsic width (HTML §15.5.15).
         return System.Math.Max(
             _block.FitContentWidth(box, System.Math.Max(0, available), cbDocRect.Width),
@@ -618,7 +618,7 @@ internal sealed class PositionLayout
     /// <summary>
     /// Resolve one axis of a positioned box (CSS 2.1 §10.3.7 horizontal, §10.6.4 vertical, with the auto margins of
     /// css-position-3 §4.1). Returns the document-space start and end of the margin box, the border-box size and the
-    /// used margins. <paramref name="staticStart"/> is the hypothetical static position, used when both insets are
+    /// used margins. <paramref name="staticEdge"/> is the hypothetical static position, used when both insets are
     /// auto. An auto margin enters as 0 and takes the free space only when both insets and the size are set.
     /// </summary>
     private static (double Start, double End, double UsedSize, double StartMargin, double EndMargin) ResolveAxis(
@@ -631,7 +631,7 @@ internal sealed class PositionLayout
         double endMargin,
         bool startMarginAuto,
         bool endMarginAuto,
-        double staticStart)
+        double staticEdge, bool fromEnd)
     {
         var s = startInset.Resolve(cbExtent);
         var e = endInset.Resolve(cbExtent);
@@ -644,8 +644,8 @@ internal sealed class PositionLayout
             // Both auto → the hypothetical static position recorded by the
             // flow pass (CSS 2.1 §10.3.7 rule 1 / §10.6.4 rule 1): the box
             // stays where in-flow layout would have put it.
-            startCoord = staticStart;
             usedSize = explicitSize ?? 0;
+            startCoord = fromEnd ? staticEdge - endMargin - usedSize - startMargin : staticEdge;
         }
         else if (s is { } sv && e is null)
         {
