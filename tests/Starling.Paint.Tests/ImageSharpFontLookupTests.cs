@@ -560,7 +560,7 @@ public sealed class ImageSharpFontLookupTests
     /// that instance. Glyph IDs are from the bundled Geist: i (292) is dotlessi
     /// (293) and uni0307 (914); Eogonek (51) is E (36) and uni0328 (932).
     /// </summary>
-    [PendingFact("SixLabors.Fonts 3.2.1 assembles composites from the default outlines of their components; fixed upstream in SixLabors/Fonts#576, not yet released")]
+    [SpecFact]
     [Spec("opentype-gvar", "https://learn.microsoft.com/en-us/typography/opentype/spec/gvar", "#point-numbers-and-processing-for-composite-glyphs")]
     [DataRow(100f, 292, 293, 914)]
     [DataRow(900f, 292, 293, 914)]
@@ -592,7 +592,6 @@ public sealed class ImageSharpFontLookupTests
         return Math.Abs(area / 2);
     }
 
-    // Stems only: glyphs built from components do not follow the axis in SixLabors.Fonts 3.2.1.
     private const string StemText = "lllll";
 
     private static FontSpec GeistAtWeight(float weight) => Spec(["Geist"], weight);

@@ -121,12 +121,8 @@ public sealed class InlineThemePaintTests
             "the root element background is the canvas background");
     }
 
-    [PendingFact(
-        "PositionLayout zeroes Border edges for absolutely positioned boxes " +
-        "(documented simplification next to its padding resolution), so borders " +
-        "on position:absolute/fixed elements never paint. x.com draws bordered " +
-        "pills inside positioned layers (e.g. the bottom login bar).",
-        trackingWp: "wp:site-styling-tier2-theming")]
+    [SpecFact]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/box.html#border-properties", section: "8.5")]
     public void Absolutely_positioned_box_paints_its_border()
     {
         var painter = new Painter();
