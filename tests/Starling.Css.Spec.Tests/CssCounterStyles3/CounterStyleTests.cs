@@ -30,6 +30,35 @@ public sealed class CounterStyleTests
         return new CounterStyleResolver(rules);
     }
 
+    [TestMethod]
+    [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#simple-numeric", section: "6.1")]
+    [DataRow("arabic-indic", "١٠٢٣٤٥٦٧٨٩", "٢١٤٧٤٨٣٦٤٨")]
+    [DataRow("bengali", "১০২৩৪৫৬৭৮৯", "২১৪৭৪৮৩৬৪৮")]
+    [DataRow("cambodian", "១០២៣៤៥៦៧៨៩", "២១៤៧៤៨៣៦៤៨")]
+    [DataRow("devanagari", "१०२३४५६७८९", "२१४७४८३६४८")]
+    [DataRow("gujarati", "૧૦૨૩૪૫૬૭૮૯", "૨૧૪૭૪૮૩૬૪૮")]
+    [DataRow("gurmukhi", "੧੦੨੩੪੫੬੭੮੯", "੨੧੪੭੪੮੩੬੪੮")]
+    [DataRow("kannada", "೧೦೨೩೪೫೬೭೮೯", "೨೧೪೭೪೮೩೬೪೮")]
+    [DataRow("khmer", "១០២៣៤៥៦៧៨៩", "២១៤៧៤៨៣៦៤៨")]
+    [DataRow("lao", "໑໐໒໓໔໕໖໗໘໙", "໒໑໔໗໔໘໓໖໔໘")]
+    [DataRow("malayalam", "൧൦൨൩൪൫൬൭൮൯", "൨൧൪൭൪൮൩൬൪൮")]
+    [DataRow("mongolian", "᠑᠐᠒᠓᠔᠕᠖᠗᠘᠙", "᠒᠑᠔᠗᠔᠘᠓᠖᠔᠘")]
+    [DataRow("myanmar", "၁၀၂၃၄၅၆၇၈၉", "၂၁၄၇၄၈၃၆၄၈")]
+    [DataRow("oriya", "୧୦୨୩୪୫୬୭୮୯", "୨୧୪୭୪୮୩୬୪୮")]
+    [DataRow("persian", "۱۰۲۳۴۵۶۷۸۹", "۲۱۴۷۴۸۳۶۴۸")]
+    [DataRow("tamil", "௧௦௨௩௪௫௬௭௮௯", "௨௧௪௭௪௮௩௬௪௮")]
+    [DataRow("telugu", "౧౦౨౩౪౫౬౭౮౯", "౨౧౪౭౪౮౩౬౪౮")]
+    [DataRow("thai", "๑๐๒๓๔๕๖๗๘๙", "๒๑๔๗๔๘๓๖๔๘")]
+    [DataRow("tibetan", "༡༠༢༣༤༥༦༧༨༩", "༢༡༤༧༤༨༣༦༤༨")]
+    public void Predefined_numeric_styles_render_their_digits(string name, string digits, string minimumMagnitude)
+    {
+        var resolver = CounterStyleResolver.Default;
+
+        resolver.RenderCore(name, 1_023_456_789).Should().Be(digits);
+        resolver.RenderCore(name, 0).Should().Be(digits[1].ToString());
+        resolver.Render(name, int.MinValue).Should().Be("-" + minimumMagnitude + ". ");
+    }
+
     // --- §3 at-rule parsing ---
 
     [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#the-counter-style-rule", section: "3")]

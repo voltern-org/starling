@@ -396,6 +396,32 @@ public sealed class CounterStyleResolver
     private string RenderPredefined(string styleName, int value, int depth)
     {
         var name = styleName.Trim().ToLowerInvariant();
+        var zero = name switch
+        {
+            "arabic-indic" => '\u0660',
+            "bengali" => '\u09E6',
+            "cambodian" or "khmer" => '\u17E0',
+            "devanagari" => '\u0966',
+            "gujarati" => '\u0AE6',
+            "gurmukhi" => '\u0A66',
+            "kannada" => '\u0CE6',
+            "lao" => '\u0ED0',
+            "malayalam" => '\u0D66',
+            "mongolian" => '\u1810',
+            "myanmar" => '\u1040',
+            "oriya" => '\u0B66',
+            "persian" => '\u06F0',
+            "tamil" => '\u0BE6',
+            "telugu" => '\u0C66',
+            "thai" => '\u0E50',
+            "tibetan" => '\u0F20',
+            _ => '\0',
+        };
+        if (zero != '\0')
+        {
+            return LocalizedDecimal(value, zero);
+        }
+
         switch (name)
         {
             case "disc":
@@ -440,6 +466,23 @@ public sealed class CounterStyleResolver
 
     /// <summary>Unicode bullet for <c>square</c> (U+25AA BLACK SMALL SQUARE).</summary>
     public const string Square = "▪";
+
+    // CSS Counter Styles 3 §6.1 uses consecutive decimal digits for these
+    // scripts. Widen before taking the magnitude to support int.MinValue.
+    private static string LocalizedDecimal(int value, char zero)
+    {
+        var magnitude = Math.Abs((long)value);
+        Span<char> digits = stackalloc char[10];
+        var start = digits.Length;
+        do
+        {
+            digits[--start] = (char)(zero + magnitude % 10);
+            magnitude /= 10;
+        }
+        while (magnitude != 0);
+
+        return new string(digits[start..]);
+    }
 
     private static string DecimalLeadingZero(int n)
     {
