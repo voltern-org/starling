@@ -371,4 +371,8 @@ public enum PropertyId
 
     // CSS 2 §17.6: collapsing and separated table borders.
     BorderCollapse,
+
+    // CSS Overscroll Behavior 1: flow-relative axes.
+    OverscrollBehaviorInline,
+    OverscrollBehaviorBlock,
 }

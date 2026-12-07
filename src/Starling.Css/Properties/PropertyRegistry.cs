@@ -455,7 +455,7 @@ public static partial class PropertyRegistry
             PropertyId.ScrollSnapStop => new CssKeyword("normal"),
             PropertyId.ScrollMarginTop or PropertyId.ScrollMarginRight or PropertyId.ScrollMarginBottom or PropertyId.ScrollMarginLeft => CssLength.Zero,
             PropertyId.ScrollPaddingTop or PropertyId.ScrollPaddingRight or PropertyId.ScrollPaddingBottom or PropertyId.ScrollPaddingLeft => new CssKeyword("auto"),
-            PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY => new CssKeyword("auto"),
+            PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY or PropertyId.OverscrollBehaviorInline or PropertyId.OverscrollBehaviorBlock => new CssKeyword("auto"),
             // CSS Scrollbars 1 §3/§4 — both default to `auto`.
             PropertyId.ScrollbarWidth or PropertyId.ScrollbarColor => new CssKeyword("auto"),
             // CSS Overflow 3 §3.2 — scrollbar-gutter initial `auto`.
@@ -1388,9 +1388,6 @@ public static partial class PropertyRegistry
             PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
             // CSS Fonts 4 §2.8: auto | none.
             PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle => value is CssKeyword { Name: "auto" or "none" },
-            // CSS Overscroll Behavior 1 §2: auto | contain | none.
-            PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY
-                => value is CssKeyword { Name: "auto" or "contain" or "none" },
             // CSS Box Model 3 §4: padding longhands must be non-negative.
             PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft
                 or PropertyId.PaddingInlineStart or PropertyId.PaddingInlineEnd

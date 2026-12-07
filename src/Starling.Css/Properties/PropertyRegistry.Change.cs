@@ -110,7 +110,8 @@ public static partial class PropertyRegistry
         or PropertyId.ScrollSnapStop or PropertyId.ScrollMarginTop or PropertyId.ScrollMarginRight
         or PropertyId.ScrollMarginBottom or PropertyId.ScrollMarginLeft or PropertyId.ScrollPaddingTop
         or PropertyId.ScrollPaddingRight or PropertyId.ScrollPaddingBottom or PropertyId.ScrollPaddingLeft
-        or PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY or PropertyId.PointerEvents
+        or PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY or PropertyId.OverscrollBehaviorInline
+        or PropertyId.OverscrollBehaviorBlock or PropertyId.PointerEvents
         or PropertyId.UserSelect or PropertyId.Cursor or PropertyId.TransitionProperty
         or PropertyId.TransitionDuration or PropertyId.TransitionTimingFunction or PropertyId.TransitionDelay
         or PropertyId.TransitionBehavior or PropertyId.AnimationName or PropertyId.AnimationDuration

@@ -268,6 +268,8 @@ internal static class PropertyGrammars
         ["overflow-x"] = "visible | hidden | clip | scroll | auto",
         ["overflow-y"] = "visible | hidden | clip | scroll | auto",
         ["overscroll-behavior"] = "[ contain | none | auto | chain ]{1,2}",
+        ["overscroll-behavior-block"] = "contain | none | auto | chain",
+        ["overscroll-behavior-inline"] = "contain | none | auto | chain",
         ["overscroll-behavior-x"] = "contain | none | auto | chain",
         ["overscroll-behavior-y"] = "contain | none | auto | chain",
         ["padding"] = "<'padding-top'>{1,4}",

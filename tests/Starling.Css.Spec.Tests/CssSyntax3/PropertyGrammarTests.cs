@@ -270,6 +270,8 @@ public sealed class PropertyGrammarTests
         ("overflow-x", "hidden", "invisible"),
         ("overflow-y", "hidden", "invisible"),
         ("overscroll-behavior", "contain none", "contain none auto"),
+        ("overscroll-behavior-block", "chain", "bounce"),
+        ("overscroll-behavior-inline", "contain", "none chain"),
         ("overscroll-behavior-x", "contain", "bounce"),
         ("overscroll-behavior-y", "contain", "bounce"),
         ("padding", "1px 2px", "-1px"),

@@ -17,6 +17,24 @@ public sealed class EngineCssomViewQueryTests
     private static readonly RenderOptions DefaultOptions = new(new ViewportSize(800, 600), 16f);
 
     [SpecFact]
+    [Spec("css-overscroll-1", "https://drafts.csswg.org/css-overscroll/#overscroll-behavior-properties")]
+    public async Task Logical_overscroll_longhands_follow_the_scrollers_writing_mode()
+    {
+        var outcome = await RenderHtmlAsync("""
+            <div id="target" style="writing-mode:vertical-rl;overscroll-behavior-inline:none;overscroll-behavior-block:chain"></div>
+            <p id="out"></p>
+            <script>
+              const target = document.getElementById('target');
+              const style = getComputedStyle(target);
+              document.getElementById('out').textContent = [style.overscrollBehaviorX, style.overscrollBehaviorY,
+                style.overscrollBehaviorBlock, style.overscrollBehaviorInline].join('|');
+            </script>
+            """);
+
+        outcome.DisplayText.Should().Contain("chain|none|chain|none");
+    }
+
+    [SpecFact]
     [Spec("cssom", "https://drafts.csswg.org/cssom/#resolved-values")]
     public async Task Positioned_insets_resolve_against_the_containing_block()
     {

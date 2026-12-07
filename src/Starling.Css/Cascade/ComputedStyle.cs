@@ -502,10 +502,16 @@ public sealed class ComputedStyle
             return string.Empty;
         }
 
+        property = StyleEngine.PhysicalProperty(this, property);
+        return SerializePropertyValue(property, Get(property));
+    }
+
+    private static string SerializePropertyValue(PropertyId property, CssValue value)
+    {
         // Compositing 1 §3.4.3: one comma-separated entry per layer.
-        return property is PropertyId.BackgroundBlendMode && Get(property) is CssValueList modes
+        return property is PropertyId.BackgroundBlendMode && value is CssValueList modes
             ? string.Join(", ", modes.Values.Select(ToCssText))
-            : ToCssText(Get(property));
+            : ToCssText(value);
     }
 
     /// <summary>
@@ -545,6 +551,7 @@ public sealed class ComputedStyle
             return GetPropertyValue(name);
         }
 
+        property = StyleEngine.PhysicalProperty(this, property);
         if (TryGetResolvedBackgroundValue(property) is { } background)
         {
             return background;
@@ -572,7 +579,7 @@ public sealed class ComputedStyle
 
         if (property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
         {
-            return GetPropertyValue(name);
+            return SerializePropertyValue(property, value);
         }
 
         return value switch

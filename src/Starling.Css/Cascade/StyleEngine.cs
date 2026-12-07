@@ -3666,16 +3666,16 @@ public sealed class StyleEngine
     // flow-relative → physical mapping for a given `writing-mode` + `direction`.
     // For horizontal-tb + ltr this reproduces the classic LTR table exactly.
     // One map per orientation, built on first use and read by every element after.
-    private static readonly KeyValuePair<PropertyId, PropertyId>[]?[] s_logicalToPhysical = new KeyValuePair<PropertyId, PropertyId>[8][];
+    private static readonly Dictionary<PropertyId, PropertyId>?[] s_logicalToPhysical = new Dictionary<PropertyId, PropertyId>[8];
 
-    private static KeyValuePair<PropertyId, PropertyId>[] LogicalToPhysical(string writingMode, string direction)
+    private static Dictionary<PropertyId, PropertyId> LogicalToPhysical(string writingMode, string direction)
     {
         var vertical = writingMode.StartsWith("vertical", StringComparison.OrdinalIgnoreCase)
             || writingMode.StartsWith("sideways", StringComparison.OrdinalIgnoreCase);
         var rl = writingMode is "vertical-rl" or "sideways-rl";
         var ltr = !direction.Equals("rtl", StringComparison.OrdinalIgnoreCase);
         var slot = (vertical ? 4 : 0) | (rl ? 2 : 0) | (ltr ? 1 : 0);
-        return s_logicalToPhysical[slot] ??= [.. BuildLogicalToPhysical(vertical, rl, ltr)];
+        return s_logicalToPhysical[slot] ??= BuildLogicalToPhysical(vertical, rl, ltr);
     }
 
     /// <summary>Maps a logical property to its physical side for this style.</summary>
@@ -3683,15 +3683,7 @@ public sealed class StyleEngine
     {
         var mode = (style.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb";
         var direction = (style.Get(PropertyId.Direction) as CssKeyword)?.Name ?? "ltr";
-        foreach (var (logical, physical) in LogicalToPhysical(mode, direction))
-        {
-            if (property == logical)
-            {
-                return physical;
-            }
-        }
-
-        return property;
+        return LogicalToPhysical(mode, direction).GetValueOrDefault(property, property);
     }
 
     private static Dictionary<PropertyId, PropertyId> BuildLogicalToPhysical(bool vertical, bool rl, bool ltr)
@@ -3740,6 +3732,8 @@ public sealed class StyleEngine
             [PropertyId.BorderStartEndRadius] = CornerRadius(blockStart, inlineEnd),
             [PropertyId.BorderEndStartRadius] = CornerRadius(blockEnd, inlineStart),
             [PropertyId.BorderEndEndRadius] = CornerRadius(blockEnd, inlineEnd),
+            [PropertyId.OverscrollBehaviorInline] = vertical ? PropertyId.OverscrollBehaviorY : PropertyId.OverscrollBehaviorX,
+            [PropertyId.OverscrollBehaviorBlock] = vertical ? PropertyId.OverscrollBehaviorX : PropertyId.OverscrollBehaviorY,
             // Sizing: inline-size is width in horizontal modes, height in vertical (block swapped).
             [PropertyId.InlineSize] = vertical ? PropertyId.Height : PropertyId.Width,
             [PropertyId.BlockSize] = vertical ? PropertyId.Width : PropertyId.Height,
@@ -3807,7 +3801,7 @@ public sealed class StyleEngine
 
     private static void MergeLogicalIntoPhysical(
         Dictionary<PropertyId, List<CascadedValue>> allCandidates,
-        KeyValuePair<PropertyId, PropertyId>[] logicalToPhysical)
+        Dictionary<PropertyId, PropertyId> logicalToPhysical)
     {
         foreach (var (logical, physical) in logicalToPhysical)
         {
