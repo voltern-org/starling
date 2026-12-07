@@ -37,7 +37,11 @@ internal sealed class Http10PersistenceStream : Stream
 
     private static ReadOnlySpan<byte> Http10StatusPrefix => "HTTP/1.0 "u8;
 
-    private static ReadOnlySpan<byte> ConnectionCloseLine => "Connection: close\r\n"u8;
+    /// <summary>The connection option that marks the added <c>close</c>, so
+    /// that response headers can leave both out.</summary>
+    internal const string AddedOption = "starling-http10";
+
+    private static readonly byte[] ConnectionCloseLine = Encoding.ASCII.GetBytes("Connection: close, " + AddedOption + "\r\n");
 
     /// <summary>A <see cref="SocketsHttpHandler.PlaintextStreamFilter"/> that wraps HTTP/1.x connections.</summary>
     public static ValueTask<Stream> Filter(SocketsHttpPlaintextStreamFilterContext context, CancellationToken cancellationToken) =>

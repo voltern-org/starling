@@ -146,7 +146,7 @@ public class StarlingHttpClientTests
 
     [TestMethod]
     [Spec("RFC9112", "https://www.rfc-editor.org/rfc/rfc9112#section-9.3", "9.3 Persistence")]
-    public async Task HTTP_1_0_response_without_keep_alive_is_not_reused_for_the_next_request()
+    public async Task Consecutive_GETs_to_an_HTTP_1_0_server_that_closes_each_connection_both_succeed()
     {
         using var server = await Http10Server.StartAsync();
         using var client = new StarlingHttpClient();
@@ -158,6 +158,44 @@ public class StarlingHttpClientTests
         second.IsOk.Should().BeTrue($"got {(second.IsOk ? "Ok" : second.Error.ToString())}");
         Encoding.ASCII.GetString(first.Value.Body.Span).Should().Be("/a");
         Encoding.ASCII.GetString(second.Value.Body.Span).Should().Be("/b");
+        second.Value.Headers.GetAll("Connection").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [Spec("RFC9112", "https://www.rfc-editor.org/rfc/rfc9112#section-9.3", "9.3 Persistence")]
+    public async Task Consecutive_GETs_share_an_HTTP_1_0_keep_alive_connection()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var server = Task.Run(async () =>
+        {
+            using var socket = await listener.AcceptSocketAsync();
+            listener.Stop();
+            var buffer = new byte[8192];
+            int received;
+            while ((received = await socket.ReceiveAsync(buffer)) > 0)
+            {
+                var path = Encoding.ASCII.GetString(buffer, 0, received).Split(' ')[1];
+                await socket.SendAsync(Encoding.ASCII.GetBytes("HTTP/1.0 200 OK\r\nConnection: keep-alive\r\n"));
+                await Task.Delay(20);
+                await socket.SendAsync(Encoding.ASCII.GetBytes($"Content-Length: {path.Length}\r\n\r\n{path}"));
+            }
+        });
+
+        using (var client = new StarlingHttpClient())
+        {
+            var first = await client.GetAsync($"http://127.0.0.1:{port}/a", CancellationToken.None);
+            var second = await client.GetAsync($"http://127.0.0.1:{port}/b", CancellationToken.None);
+
+            first.IsOk.Should().BeTrue($"got {(first.IsOk ? "Ok" : first.Error.ToString())}");
+            second.IsOk.Should().BeTrue($"got {(second.IsOk ? "Ok" : second.Error.ToString())}");
+            Encoding.ASCII.GetString(first.Value.Body.Span).Should().Be("/a");
+            Encoding.ASCII.GetString(second.Value.Body.Span).Should().Be("/b");
+            second.Value.Headers.GetAll("Connection").Should().Equal("keep-alive");
+        }
+
+        await server.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [TestMethod]
