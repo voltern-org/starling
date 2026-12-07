@@ -84,8 +84,26 @@ public sealed class WebAssemblyStackTests
     {
         var env = FetchTests.NewEnv("https://example.test/");
 
-        // A host thread with the platform's default stack, smaller than Wasmtime's limit.
-        var thread = new Thread(() => FetchTests.Eval(env.Runtime, Prelude + $$"""
+        // A host thread with the platform's default stack size.
+        Exception? failed = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Evaluate();
+            }
+            catch (Exception exception)
+            {
+                failed = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+
+        failed.Should().BeNull();
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("RuntimeError,returned true,RuntimeError");
+
+        void Evaluate() => FetchTests.Eval(env.Runtime, Prelude + $$"""
             const recursion = new WebAssembly.Module(new Uint8Array([{{ByteList(RecursionModuleBytes())}}]));
             const deepStart = new WebAssembly.Module(new Uint8Array([{{ByteList(DeepStartModuleBytes())}}]));
             const callingStart = new WebAssembly.Module(new Uint8Array([{{ByteList(StartCallsImportModuleBytes())}}]));
@@ -95,11 +113,7 @@ public sealed class WebAssemblyStackTests
                 failure(() => new WebAssembly.Instance(callingStart, { env: { cb: () => other.recurse(1000) } }) instanceof WebAssembly.Instance),
                 failure(() => new WebAssembly.Instance(callingStart, { env: { cb: () => other.recurse(1e8) } })),
             ].join();
-        """));
-        thread.Start();
-        thread.Join();
-
-        env.Runtime.GetGlobal("answer").AsString.Should().Be("RuntimeError,returned true,RuntimeError");
+        """);
     }
 
     [TestMethod]
