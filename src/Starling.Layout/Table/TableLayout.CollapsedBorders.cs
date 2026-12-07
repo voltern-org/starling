@@ -69,6 +69,11 @@ internal sealed partial class TableLayout
                 foreach (var cell in row.Cells)
                 {
                     var end = cell.Column + cell.Span;
+                    for (var line = cell.Column + 1; line < end; line++)
+                    {
+                        _vertical.Remove((line, rowIndex));
+                    }
+
                     cell.CollapsedEdges = new Edges(MaxWidth(_horizontal, rowIndex, cell.Column, end),
                         Width(_vertical, end, rowIndex), MaxWidth(_horizontal, rowIndex + 1, cell.Column, end),
                         Width(_vertical, cell.Column, rowIndex));
