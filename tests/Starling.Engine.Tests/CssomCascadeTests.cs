@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Css.Cascade;
+using Starling.Css.Parser;
+using Starling.Css.PropertiesValues;
+using Starling.Html;
+using Starling.Layout;
 using Starling.Css.Cssom;
 using Starling.Css.Properties;
 using Starling.Spec;
@@ -16,6 +21,23 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public sealed class CssomCascadeTests
 {
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#size-container")]
+    [SpecFact]
+    public void A_color_read_measures_the_query_container_before_matching()
+    {
+        var document = HtmlParser.Parse("<section id=container><p id=target></p></section>");
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet("""
+            section { width: 70px; container-type: inline-size; }
+            @container (width: 70px) { p { color: green; } }
+            """));
+        var host = new BoxLayoutHost(document,
+            _ => (new LayoutEngine(style).LayoutDocument(document, new Starling.Layout.Size(100, 100)), style),
+            cascadeOnlyBuilder: () => style);
+
+        host.GetComputedProperty(document.GetElementById("target")!, "color").Should().Be("rgb(0, 128, 0)");
+    }
+
     // The two snippets github.com runs: a selector check through a throwaway
     // constructed sheet, and the popover polyfill's adopted sheet.
     private const string GithubPage = """

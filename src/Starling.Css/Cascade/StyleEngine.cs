@@ -566,6 +566,9 @@ public sealed class StyleEngine
     /// real shaping-aware backend should replace this.</summary>
     public IFontMetricsProvider FontMetrics { get; set; } = new HeuristicFontMetricsProvider();
 
+    /// <summary>Whether matching a style rule can require a measured query container.</summary>
+    public bool HasSizeQueries { get; private set; }
+
     /// <summary>Each size query container, used for <c>cq*</c> units and
     /// <c>@container</c> size queries. Returns null for an element that is not a
     /// size container. Container units resolve each axis independently. A size
@@ -641,6 +644,7 @@ public sealed class StyleEngine
         _dependencies = null;
         _structuralRebuildSensitive |= index.UsesHasOrEmpty;
         _hasStyleQueries |= index.HasStyleQueries;
+        HasSizeQueries |= index.HasSizeQueries;
         _referencedAttributes.UnionWith(index.ReferencedAttributes);
         if (index.Keyframes.Count > 0)
         {
@@ -683,6 +687,7 @@ public sealed class StyleEngine
         _dependencies = null;
         _structuralRebuildSensitive = _sheetIndexes.Values.Any(index => index.UsesHasOrEmpty);
         _hasStyleQueries = _sheetIndexes.Values.Any(static index => index.HasStyleQueries);
+        HasSizeQueries = _sheetIndexes.Values.Any(static index => index.HasSizeQueries);
         RebuildKeyframes();
         _counterStyles = null;
         _registeredProperties = null;
@@ -701,6 +706,7 @@ public sealed class StyleEngine
         _dependencies = null;
         _structuralRebuildSensitive = false;
         _hasStyleQueries = false;
+        HasSizeQueries = false;
         foreach (var origin in Enum.GetValues<StyleOrigin>())
         {
             _layerOrders[origin] = new LayerOrder();
@@ -947,6 +953,7 @@ public sealed class StyleEngine
         public List<NameDefinition<PropertiesValues.RegisteredProperty>> RegisteredProperties { get; } = [];
         public bool HasMediaKeyframes { get; set; }
         public bool HasStyleQueries { get; set; }
+        public bool HasSizeQueries { get; set; }
 
         public bool UsesHasOrEmpty { get; set; }
 
@@ -1211,6 +1218,7 @@ public sealed class StyleEngine
                 case AtRule atRule when atRule.Name.Equals("container", StringComparison.OrdinalIgnoreCase):
                     var condition = new RuleCondition(RuleConditionKind.Container, atRule);
                     index.HasStyleQueries |= condition.ContainerQueries.Any(static query => query.QueriesStyle);
+                    index.HasSizeQueries |= condition.ContainerQueries.Any(static query => query.QueriesSize);
                     IndexRules(
                         index,
                         atRule.Rules,

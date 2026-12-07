@@ -359,6 +359,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
         EnsureFresh(trigger);
     }
 
+    private void EnsureComputedStyleFresh(string trigger)
+    {
+        EnsureCascadeFresh(trigger);
+        if (_style?.HasSizeQueries == true)
+        {
+            EnsureFresh(trigger);
+        }
+    }
+
     // A frame that only repaints adopts the same tree again, so the index is built at the first read.
     private bool _indexed;
 
@@ -1476,7 +1485,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var trigger = "getComputedStyle:" + propertyName;
         if (s_cascadeOnlyProperties.Contains(propertyName))
         {
-            EnsureCascadeFresh(trigger);
+            EnsureComputedStyleFresh(trigger);
         }
         else
         {
@@ -1535,7 +1544,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     public IReadOnlyCollection<string> GetComputedCustomPropertyNames(Element element)
     {
-        EnsureCascadeFresh("computedStyleMap");
+        EnsureComputedStyleFresh("computedStyleMap");
         if (_style is null)
         {
             return [];
@@ -1662,8 +1671,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return null;
     }
 
-    // Starling maps no pseudo-element box back to script, so the cascade
-    // answers every pseudo-element read and no read forces layout.
+    // The cascade supplies the pseudo-element style. Size queries may first need layout.
     public string GetComputedPseudoProperty(Element element, string pseudoElement, string propertyName)
     {
         if (string.IsNullOrEmpty(propertyName))
@@ -1671,7 +1679,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return string.Empty;
         }
 
-        EnsureCascadeFresh("getComputedStyle::" + pseudoElement + ":" + propertyName);
+        EnsureComputedStyleFresh("getComputedStyle::" + pseudoElement + ":" + propertyName);
         if (_style is null)
         {
             return string.Empty;
