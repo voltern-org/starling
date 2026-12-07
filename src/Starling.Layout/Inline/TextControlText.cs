@@ -25,7 +25,7 @@ internal sealed partial class InlineLayout
         PropertyId.FontVariationSettings, PropertyId.FontOpticalSizing, PropertyId.FontSynthesisWeight, PropertyId.FontSynthesisStyle,
         PropertyId.LineHeight, PropertyId.LetterSpacing,
         PropertyId.WordSpacing, PropertyId.TabSize, PropertyId.WhiteSpace, PropertyId.WhiteSpaceCollapse, PropertyId.TextWrapMode, PropertyId.TextWrapStyle,
-        PropertyId.OverflowWrap, PropertyId.WordBreak, PropertyId.LineBreak, PropertyId.TextTransform, PropertyId.TextIndent, PropertyId.TextAlign,
+        PropertyId.OverflowWrap, PropertyId.WordBreak, PropertyId.LineBreak, PropertyId.TextTransform, PropertyId.TextIndent, PropertyId.TextAlign, PropertyId.TextAlignLast,
         PropertyId.TextOverflow, PropertyId.LineClamp,
     ];
 

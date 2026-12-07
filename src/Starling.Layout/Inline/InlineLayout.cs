@@ -541,7 +541,9 @@ internal sealed partial class InlineLayout
             segments = new Token[parts.Length][];
             for (var i = 0; i < parts.Length; i++)
             {
-                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec, wrapping)];
+                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec, wrapping,
+                    style?.Get(PropertyId.TextAlign) is CssKeyword { Name: "justify" }
+                    || style?.Get(PropertyId.TextAlignLast) is CssKeyword { Name: "justify" })];
             }
         }
 
@@ -925,7 +927,8 @@ internal sealed partial class InlineLayout
         double tabSize,
         double fontSize,
         FontSpec spec,
-        CharacterWrapping wrapping)
+        CharacterWrapping wrapping,
+        bool justify)
     {
         if (segment.Length == 0)
         {
@@ -1009,6 +1012,16 @@ internal sealed partial class InlineLayout
             var wordStart = i;
             while (i < segment.Length && segment[i] != ' ' && segment[i] != '\t' && !Separates(segment[i], ws))
             {
+                // A no-break space is a justification opportunity, even though
+                // the words beside it still form one unbreakable sequence.
+                if (justify && segment[i] == '\u00a0')
+                {
+                    if (i == wordStart)
+                    {
+                        i++;
+                    }
+                    break;
+                }
                 if (ws.Wrap && wrapping is CharacterWrapping.BreakAll or CharacterWrapping.Anywhere)
                 {
                     var unitStart = i;
@@ -2222,7 +2235,8 @@ internal sealed partial class InlineLayout
             align = (align == "start") == rtl ? "right" : "left";
         }
 
-        if ((align is not ("center" or "right") && !(rtl && placedImages.Count + placedAtomics.Count > 1)) ||
+        var lastAlign = (style?.Get(PropertyId.TextAlignLast) as CssKeyword)?.Name ?? "auto";
+        if ((align is not ("center" or "right" or "justify") && lastAlign is "auto" && !(rtl && placedImages.Count + placedAtomics.Count > 1)) ||
             (fragments.Count == 0 && placedImages.Count == 0 && placedAtomics.Count == 0))
         {
             return;
@@ -2276,7 +2290,22 @@ internal sealed partial class InlineLayout
         {
             // The line box ends at the floats beside it (CSS 2.2 §9.5).
             var lineRight = lineSpans[index].Right;
-            var offset = align switch
+            var lineAlign = align;
+            if (lineSpans[index].ForcedBreak || index == lineSpans.Count - 1)
+            {
+                lineAlign = lastAlign switch
+                {
+                    "auto" => align == "justify" ? (rtl ? "right" : "left") : align,
+                    "start" => rtl ? "right" : "left",
+                    "end" => rtl ? "left" : "right",
+                    _ => lastAlign,
+                };
+            }
+            if (lineAlign == "justify" && lineRight > line.RightEdge)
+            {
+                JustifyWords(line.Texts, line.Images, line.Atomics, lineSpans[index].Left, line.RightEdge, lineRight - line.RightEdge);
+            }
+            var offset = lineAlign switch
             {
                 "center" => Math.Max(0, (lineRight - line.RightEdge) / 2d),
                 "right" => Math.Max(0, lineRight - line.RightEdge),
@@ -2304,6 +2333,63 @@ internal sealed partial class InlineLayout
             {
                 atomic.Frame = atomic.Frame with { X = (reverse ? edges - atomic.Frame.Right + atomic.Margin.Left - atomic.Margin.Right : atomic.Frame.X) + offset };
             }
+        }
+    }
+
+    private static void JustifyWords(List<(TextBox Owner, int Index)> texts, List<ImageBox> images,
+        List<InlineBox> atomics, double left, double end, double extra)
+    {
+        // Distribute free width across inter-word spaces. Positions use the
+        // original coordinates so atomics and decorated inline text move together.
+        foreach (var (owner, index) in texts)
+        {
+            var fragment = owner.Fragments[index];
+            if (fragment.Text == "\t")
+            {
+                // Justifying before a preserved tab would move its tab stop.
+                left = Math.Max(left, fragment.X + fragment.Width);
+            }
+        }
+        var boundaries = new List<double>();
+        foreach (var (owner, index) in texts)
+        {
+            var f = owner.Fragments[index];
+            if (f.X <= left || f.X + f.Width >= end || f.Width <= 0 || f.Text.Length == 0
+                || f.Text.AsSpan().ContainsAnyExcept(' ', '\u00a0'))
+            {
+                continue;
+            }
+            for (var j = 1; j <= f.Text.Length; j++)
+            {
+                boundaries.Add(f.X + f.Width * j / f.Text.Length);
+            }
+        }
+        if (boundaries.Count == 0)
+        {
+            return;
+        }
+
+        boundaries.Sort();
+        double Offset(double x)
+        {
+            var index = boundaries.BinarySearch(x + WrapTolerance);
+            var count = index >= 0 ? index + 1 : ~index;
+            return extra * count / boundaries.Count;
+        }
+
+        foreach (var (owner, index) in texts)
+        {
+            var f = owner.Fragments[index];
+            var startOffset = Offset(f.X);
+            owner.Fragments[index] = f with { X = f.X + startOffset, Width = f.Width + Offset(f.X + f.Width) - startOffset };
+        }
+        foreach (var item in images)
+        {
+            item.Frame = item.Frame with { X = item.Frame.X + Offset(item.Frame.X) };
+        }
+        foreach (var item in atomics)
+        {
+            item.Frame = item.Frame with { X = item.Frame.X + Offset(item.Frame.X) };
         }
     }
 
