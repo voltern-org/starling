@@ -213,38 +213,77 @@ internal sealed class WasmJsTagObject(JsObject prototype, WasmRealmState owner, 
 
 internal sealed class WasmExceptionObject : JsObject
 {
-    private WasmExnRoot? _native;
+    private WasmExceptionNative _native;
 
     /// <summary>An exception that script made. Its Wasmtime exception is made when it first enters wasm.</summary>
     public WasmExceptionObject(JsObject prototype, WasmUserTagObject tag, ImmutableArray<WasmPayloadValue> payload)
-        : base(prototype)
+        : this(prototype, tag, payload, WasmExceptionNative.NotInWasm.Instance)
     {
-        Tag = tag;
-        Payload = payload;
     }
 
     /// <summary>An exception that left wasm.</summary>
     public WasmExceptionObject(
         JsObject prototype, WasmUserTagObject tag, ImmutableArray<WasmPayloadValue> payload, WasmExnRoot native)
-        : this(prototype, tag, payload) => _native = native;
+        : this(prototype, tag, payload, new WasmExceptionNative.InWasm(native))
+    {
+    }
+
+    private WasmExceptionObject(
+        JsObject prototype, WasmUserTagObject tag, ImmutableArray<WasmPayloadValue> payload, WasmExceptionNative native)
+        : base(prototype)
+    {
+        Tag = tag;
+        Payload = payload;
+        _native = native;
+    }
 
     public WasmUserTagObject Tag { get; }
 
     /// <summary>One value per tag parameter, already coerced to that parameter's type.</summary>
     public ImmutableArray<WasmPayloadValue> Payload { get; }
 
-    /// <summary>The Wasmtime exception, or null until a script-made exception first enters wasm.</summary>
-    public WasmExnRoot? Native => _native;
+    public WasmExceptionNative Native => Volatile.Read(ref _native);
 
-    public void AttachNative(WasmExnRoot native)
+    /// <summary>The Wasmtime exception, made by <paramref name="allocate"/> the first time
+    /// a script-made exception enters wasm.</summary>
+    public WasmExnRoot EnterWasm(Func<WasmExnRoot> allocate)
     {
-        if (_native is not null)
+        if (Native is WasmExceptionNative.InWasm existing)
         {
-            throw new InvalidOperationException("The exception already has a Wasmtime exception.");
+            return existing.Root;
         }
 
-        _native = native;
+        var entered = new WasmExceptionNative.InWasm(allocate());
+        var previous = Interlocked.CompareExchange(ref _native, entered, WasmExceptionNative.NotInWasm.Instance);
+        if (previous is WasmExceptionNative.InWasm winner)
+        {
+            entered.Root.Dispose();
+            return winner.Root;
+        }
+
+        return entered.Root;
     }
+}
+
+/// <summary>Whether an Exception object has a Wasmtime exception yet.</summary>
+internal abstract record WasmExceptionNative
+{
+    private WasmExceptionNative()
+    {
+    }
+
+    /// <summary>Script made the exception and it has not entered wasm.</summary>
+    public sealed record NotInWasm : WasmExceptionNative
+    {
+        public static readonly NotInWasm Instance = new();
+
+        private NotInWasm()
+        {
+        }
+    }
+
+    /// <summary>The exception lives in the store and <see cref="Root"/> keeps it there.</summary>
+    public sealed record InWasm(WasmExnRoot Root) : WasmExceptionNative;
 }
 
 /// <summary>A WebAssembly value held in an exception payload.</summary>

@@ -20,13 +20,14 @@ namespace Starling.Bindings;
 /// </summary>
 internal sealed unsafe class WasmRealmState
 {
-    private const int FirstExceptionCachePrune = 64;
+    private const int FirstCachePrune = 64;
 
     private readonly Lazy<WasmStore> _store;
     private readonly List<WasmMemoryObject> _memories = [];
     private readonly List<WeakReference<WasmTagObject>> _tags = [];
     private readonly Dictionary<uint, WeakReference<WasmExceptionObject>> _exceptions = [];
-    private int _nextExceptionCachePrune = FirstExceptionCachePrune;
+    private int _nextExceptionCachePrune = FirstCachePrune;
+    private int _nextTagCachePrune = FirstCachePrune;
     private WasmJsTagObject? _jsTag;
     private WasmFunction? _takeException;
     private WasmExnRoot? _takenException;
@@ -60,7 +61,7 @@ internal sealed unsafe class WasmRealmState
             {
                 ImmutableArray<WasmValueType> parameters = [WasmValueType.ExternRef];
                 _jsTag = new WasmJsTagObject(TagPrototype, this, NewNativeTag(parameters));
-                _tags.Add(new WeakReference<WasmTagObject>(_jsTag));
+                RememberTag(_jsTag);
             }
 
             return _jsTag;
@@ -91,7 +92,7 @@ internal sealed unsafe class WasmRealmState
     public WasmUserTagObject CreateTag(JsObject prototype, ImmutableArray<WasmValueType> parameters)
     {
         var tag = new WasmUserTagObject(prototype, this, NewNativeTag(parameters), parameters);
-        _tags.Add(new WeakReference<WasmTagObject>(tag));
+        RememberTag(tag);
         return tag;
     }
 
@@ -162,7 +163,7 @@ internal sealed unsafe class WasmRealmState
         {
             if (thrown.Value.IsObject && thrown.Value.AsObject is WasmExceptionObject exception && Owns(exception.Tag))
             {
-                var root = (exception.Native ?? AllocateException(context, exception)).Value;
+                var root = exception.EnterWasm(() => AllocateException(context, exception)).Value;
                 return WasmtimeNative.wasmtime_context_set_exception(context, &root);
             }
 
@@ -245,8 +246,19 @@ internal sealed unsafe class WasmRealmState
         }
 
         var created = new WasmUserTagObject(TagPrototype, this, tag, ReadTagParameters(tag));
-        _tags.Add(new WeakReference<WasmTagObject>(created));
+        RememberTag(created);
         return created;
+    }
+
+    private void RememberTag(WasmTagObject tag)
+    {
+        if (_tags.Count >= _nextTagCachePrune)
+        {
+            _tags.RemoveAll(static entry => !entry.TryGetTarget(out _));
+            _nextTagCachePrune = Math.Max(FirstCachePrune, _tags.Count * 2);
+        }
+
+        _tags.Add(new WeakReference<WasmTagObject>(tag));
     }
 
     private ImmutableArray<WasmValueType> ReadTagParameters(WasmtimeTag tag)
@@ -320,10 +332,8 @@ internal sealed unsafe class WasmRealmState
             }
         }
 
-        var root = new WasmExnRoot(created);
-        exception.AttachNative(root);
         Remember(WasmtimeNative.wasmtime_exnref_to_raw(context, &created), exception);
-        return root;
+        return new WasmExnRoot(created);
     }
 
     // take_exception called from plain host code leaves the exception rooted until the
@@ -364,7 +374,7 @@ internal sealed unsafe class WasmRealmState
         }
 
         var raw = WasmtimeNative.wasmtime_exnref_to_raw(context, &exception);
-        if (_exceptions.TryGetValue(raw, out var weak) && weak.TryGetTarget(out var cached))
+        if (CachedException(context, raw) is { } cached)
         {
             root.Dispose();
             return JsValue.Object(cached);
@@ -376,9 +386,30 @@ internal sealed unsafe class WasmRealmState
         return JsValue.Object(created);
     }
 
-    // [WASM-JS-API] the Exception object cache. A cached object owns a root of its
-    // exception, so the address cannot pass to another exception while the object lives.
-    // The address stays put because the Wasmtime package's collector does not move objects.
+    // [WASM-JS-API] the Exception object cache, keyed by GC heap reference. A cached
+    // object owns a root of its exception, so no other exception can take that reference
+    // while the object lives. A moving collector may still change an exception's
+    // reference, so a hit counts only when the cached object's own root still has it.
+    private WasmExceptionObject? CachedException(IntPtr context, uint raw)
+    {
+        if (!_exceptions.TryGetValue(raw, out var weak))
+        {
+            return null;
+        }
+
+        if (weak.TryGetTarget(out var cached) && cached.Native is WasmExceptionNative.InWasm inWasm)
+        {
+            var root = inWasm.Root.Value;
+            if (WasmtimeNative.wasmtime_exnref_to_raw(context, &root) == raw)
+            {
+                return cached;
+            }
+        }
+
+        _exceptions.Remove(raw);
+        return null;
+    }
+
     private void Remember(uint raw, WasmExceptionObject exception)
     {
         if (_exceptions.Count >= _nextExceptionCachePrune)
@@ -391,7 +422,7 @@ internal sealed unsafe class WasmRealmState
                 }
             }
 
-            _nextExceptionCachePrune = Math.Max(FirstExceptionCachePrune, _exceptions.Count * 2);
+            _nextExceptionCachePrune = Math.Max(FirstCachePrune, _exceptions.Count * 2);
         }
 
         _exceptions[raw] = new WeakReference<WasmExceptionObject>(exception);
