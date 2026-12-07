@@ -89,6 +89,21 @@ public sealed class GridPlacementTests
     }
 
     [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-placement-errors", section: "8.3.1")]
+    public void Reversed_grid_lines_span_between_the_resolved_endpoints()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template:20px 30px 40px / 25px 75px">
+              <div id="item" style="grid-column:-1 / 1; grid-row:4 / 2"></div>
+              <div id="equal" style="grid-column:2 / -2; grid-row:1"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "item")!.Frame.Should().Be(new Rect(0, 20, 100, 70));
+        ById(root, "equal")!.Frame.Should().Be(new Rect(25, 0, 75, 20));
+    }
+
+    [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#placement-shorthands", section: "8.4")]
     public void Grid_column_line_with_span_end()
     {

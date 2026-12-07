@@ -418,14 +418,9 @@ internal sealed class GridLayout
 
         if (sk == LineKind.Line && ek == LineKind.Line)
         {
-            var a = L(sn);
-            var b = L(en);
-            if (b <= a)
-            {
-                b = a + 1; // §8.3.1: end before start → span 1 from start
-            }
-
-            return new AxisSpec { Start = a, Span = b - a };
+            var start = L(sn);
+            var end = L(en);
+            return new AxisSpec { Start = Math.Min(start, end), Span = Math.Max(1, Math.Abs(end - start)) };
         }
         if (sk == LineKind.Line && ek == LineKind.Span)
         {
