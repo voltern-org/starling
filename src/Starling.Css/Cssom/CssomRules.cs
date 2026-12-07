@@ -270,13 +270,13 @@ public sealed class CssomContainerRule : CssomConditionRule
 
     public override ushort Type => 0;
 
-    public override string ConditionText => CssomText.Prelude(_source.Prelude);
+    public override string ConditionText => CssomText.Prelude(_source.Prelude, containerQuery: true);
 
     /// <summary>The container name before the query; empty when the rule names none.</summary>
     public string ContainerName => HasName ? CssomText.Prelude(_source.Prelude.Take(1).ToList()) : string.Empty;
 
     /// <summary>The query after the container name.</summary>
-    public string ContainerQuery => HasName ? CssomText.Prelude(_source.Prelude.Skip(1).ToList()) : ConditionText;
+    public string ContainerQuery => HasName ? CssomText.Prelude(_source.Prelude.Skip(1).ToList(), containerQuery: true) : ConditionText;
 
     private bool HasName => _source.Prelude is [CssTokenValue { Token.Type: CssTokenType.Ident } first, ..]
         && !first.Token.Value.Equals("not", StringComparison.OrdinalIgnoreCase);

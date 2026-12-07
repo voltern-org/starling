@@ -12,7 +12,7 @@ internal static class CssomText
     /// <summary>The component values with white space collapsed to single
     /// spaces. At-rule preludes drop their top-level white space, so a space
     /// separates adjacent top-level values, and a comma is followed by one.</summary>
-    public static string Prelude(IReadOnlyList<CssComponentValue> values)
+    public static string Prelude(IReadOnlyList<CssComponentValue> values, bool containerQuery = false)
     {
         var sb = new StringBuilder();
         foreach (var value in values)
@@ -33,7 +33,7 @@ internal static class CssomText
                 sb.Append(' ');
             }
 
-            Append(sb, value);
+            Append(sb, value, containerQuery);
         }
 
         return Collapse(sb.ToString());
@@ -52,7 +52,7 @@ internal static class CssomText
         return Collapse(sb.ToString());
     }
 
-    public static void Append(StringBuilder sb, CssComponentValue value)
+    public static void Append(StringBuilder sb, CssComponentValue value, bool containerQuery = false)
     {
         switch (value)
         {
@@ -67,7 +67,10 @@ internal static class CssomText
                 sb.Append(Token(token));
                 break;
             case CssFunction function:
-                sb.Append(SelectorSerializer.SerializeIdent(function.Name)).Append('(');
+                var name = containerQuery && function.Name.Equals("style", StringComparison.OrdinalIgnoreCase)
+                    ? "style"
+                    : function.Name;
+                sb.Append(SelectorSerializer.SerializeIdent(name)).Append('(');
                 foreach (var inner in function.Values)
                 {
                     Append(sb, inner);
@@ -85,7 +88,7 @@ internal static class CssomText
                 sb.Append(open);
                 foreach (var inner in block.Values)
                 {
-                    Append(sb, inner);
+                    Append(sb, inner, containerQuery && open == '(');
                 }
 
                 sb.Append(close);

@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.Container;
+using Starling.Css.Cssom;
 using Starling.Css.Parser;
 
 namespace Starling.Css.Spec.Tests.CssContain3;
@@ -15,6 +16,18 @@ public sealed class ContainerRuleTests
 {
     private static List<ContainerRule> Parse(string css)
         => ContainerQueryParser.ParseAll(CssParser.ParseStyleSheet(css)).ToList();
+
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#the-csscontainerrule-interface")]
+    [SpecFact]
+    public void The_style_query_function_serializes_lowercase_and_preserves_custom_identifiers()
+    {
+        var sheet = new CssomStyleSheet(CssParser.ParseStyleSheet(
+            "@container Card (STYLE(--Theme: MyFunction(Dark))) and Future(FOO) {}"));
+        var rule = sheet.CssRules.Item(0).Should().BeOfType<CssomContainerRule>().Subject;
+        rule.ContainerName.Should().Be("Card");
+        rule.ContainerQuery.Should().Be("(style(--Theme: MyFunction(Dark))) and Future(FOO)");
+        rule.ConditionText.Should().Be("Card " + rule.ContainerQuery);
+    }
 
     [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-rule", section: "5.1")]
     [SpecFact]
