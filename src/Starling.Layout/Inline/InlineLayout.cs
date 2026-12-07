@@ -558,7 +558,8 @@ internal sealed partial class InlineLayout
             // In collapsing modes (white-space: normal/nowrap/pre-line) a
             // collapsed space that would lead a line contributes nothing
             // visible, so drop it (CSS Text 3 §4.1.1 trimming).
-            if (!ws.PreserveSpaces && (atLineStart || HasCollapsedSpaceBefore(fragments, cursorX, cursorY)))
+            var separator = IsOtherSpaceSeparator(token.Text[0]);
+            if (!separator && !ws.PreserveSpaces && (atLineStart || HasCollapsedSpaceBefore(fragments, cursorX, cursorY)))
             {
                 return;
             }
@@ -592,9 +593,18 @@ internal sealed partial class InlineLayout
                 }
             }
 
-            openWords = !ws.Wrap && openWords is { } spaced
-                ? spaced with { AfterSpace = true }
-                : null;
+            if (separator && ws.Wrap && IsGlueSeparator(token.Text[0]) && wrapping != CharacterWrapping.Anywhere)
+            {
+                openWords = openWords is { } glued
+                    ? glued with { LastWord = token.Text, AfterSpace = false }
+                    : new UnbreakableWords(fragments.Count, pendingStartEdge, token.Text, AfterSpace: false, lineHeight);
+            }
+            else
+            {
+                openWords = !ws.Wrap && openWords is { } spaced
+                    ? spaced with { AfterSpace = true }
+                    : null;
+            }
 
             AddFragment(owner, fragments,
                 new TextFragment(token.Text, cursorX, cursorY, spaceWidth, currentLineHeight, baseline, token.Shaped));
@@ -933,11 +943,23 @@ internal sealed partial class InlineLayout
                 continue;
             }
 
+            // Other Unicode space separators keep their advance even when
+            // ordinary spaces are collapsed. A separate fragment lets a
+            // line hang the separator without losing its paint geometry.
+            if (Separates(c, ws))
+            {
+                var space = segment.Substring(i, 1);
+                var shaped = canSlice ? whole.Slice(i - startOffset, i + 1 - startOffset) : _measurer.Shape(space, fontSize, spec);
+                yield return new Token(space, shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 0, LetterCount: 0);
+                i++;
+                continue;
+            }
+
             // Word: a run of non-space characters up to the next space or
             // soft wrap opportunity. East Asian opportunities are skipped when
             // the text cannot wrap, so nowrap and pre keep one token per word.
             var wordStart = i;
-            while (i < segment.Length && segment[i] != ' ' && segment[i] != '\t')
+            while (i < segment.Length && segment[i] != ' ' && segment[i] != '\t' && !Separates(segment[i], ws))
             {
                 if (ws.Wrap && wrapping is CharacterWrapping.BreakAll or CharacterWrapping.Anywhere)
                 {
@@ -964,6 +986,14 @@ internal sealed partial class InlineLayout
             yield return new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0, LetterCount: CountLetters(word));
         }
     }
+
+    private static bool Separates(char c, WhiteSpaceMode mode)
+        => IsOtherSpaceSeparator(c) && (!mode.BreakSpaces || !IsGlueSeparator(c));
+
+    private static bool IsOtherSpaceSeparator(char c)
+        => c is '\u1680' or (>= '\u2000' and <= '\u200A') or '\u202F' or '\u205F' or '\u3000';
+
+    private static bool IsGlueSeparator(char c) => c is '\u2007' or '\u202F';
 
     /// <summary>Number of typographic letter units a letter-spacing extra is added after.</summary>
     private static int CountLetters(string word) => word.Length;
@@ -2086,7 +2116,7 @@ internal sealed partial class InlineLayout
             line.Texts.Add(item);
             // The next item already includes any space before it in its
             // position. Only advances at the end can affect the visible edge.
-            if (ContributesToAlignment(frag, item.Owner.Style ?? style, lineSpans[key].ForcedBreak))
+            if (ContributesToAlignment(frag, item.Owner.Style ?? style, lineSpans[key]))
             {
                 line.RightEdge = Math.Max(line.RightEdge, frag.X + frag.Width);
             }
@@ -2152,17 +2182,19 @@ internal sealed partial class InlineLayout
         }
     }
 
-    private static bool ContributesToAlignment(TextFragment fragment, ComputedStyle? style, bool forcedBreak)
+    private static bool ContributesToAlignment(TextFragment fragment, ComputedStyle? style, LineSpan line)
     {
-        if (!IsWhitespaceText(fragment.Text))
+        var separator = fragment.Text.Length == 1 && IsOtherSpaceSeparator(fragment.Text[0]);
+        if (!separator && !IsWhitespaceText(fragment.Text))
         {
             return true;
         }
 
-        // CSS Text 3 §4.1.2 removes collapsed end spaces. Preserved soft-wrap
-        // spaces hang, while pre and break-spaces keep their advance.
+        // CSS Text 3 §4.1.2: other separators hang in collapsing modes.
+        // Preserved spaces may hang before a forced break if they overflow.
         var spaces = WhiteSpaceMode.Resolve(style);
-        return spaces.PreserveSpaces && (!spaces.Wrap || spaces.BreakSpaces || forcedBreak);
+        return spaces.BreakSpaces
+            || (spaces.PreserveSpaces && (!spaces.Wrap || (line.ForcedBreak && fragment.X + fragment.Width <= line.Right + WrapTolerance)));
     }
 
     /// <summary>A line box: its top in the container's content space, its
