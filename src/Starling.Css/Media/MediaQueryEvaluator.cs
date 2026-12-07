@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Starling.Css.Media;
 
 // MQ5 §3-§17 evaluator. Pure function over (query, context).
@@ -30,9 +28,9 @@ public static class MediaQueryEvaluator
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(ctx);
         var typeMatch = MatchType(query.MediaType, ctx);
-        var condMatch = query.Condition is null || EvaluateCondition(query.Condition, feature => EvaluateFeature(feature, ctx)) == true;
-        var raw = typeMatch && condMatch;
-        return query.Modifier == MediaQueryModifier.Not ? !raw : raw;
+        bool? condition = query.Condition is null ? true : EvaluateCondition(query.Condition, feature => EvaluateFeature(feature, ctx));
+        var result = typeMatch & condition;
+        return (query.Modifier == MediaQueryModifier.Not ? !result : result) == true;
     }
 
     private static bool MatchType(string? mediaType, MediaContext ctx)
@@ -75,22 +73,22 @@ public static class MediaQueryEvaluator
         return result;
     }
 
-    internal static bool EvaluateFeature(MediaFeature feat, MediaContext ctx)
+    internal static bool? EvaluateFeature(MediaFeature feat, MediaContext ctx)
         => feat switch
         {
             MediaFeatureBoolean b => EvaluateBoolean(b.Name, ctx),
             MediaFeaturePlain p => EvaluatePlain(p.Name, p.Value, ctx),
             MediaFeatureRange r => EvaluateRange(r, ctx),
-            _ => false,
+            _ => null,
         };
 
-    private static bool EvaluateBoolean(string name, MediaContext ctx)
+    private static bool? EvaluateBoolean(string name, MediaContext ctx)
         => name switch
         {
             "width" => ctx.ViewportWidthPx > 0,
             "height" => ctx.ViewportHeightPx > 0,
-            "inline-size" or "block-size" => TryGetNumericContext(name, ctx, out var size) && size > 0,
-            "aspect-ratio" or "orientation" when ctx.VerticalContainer.HasValue => true,
+            "orientation" or "color-gamut" or "display-mode" => true,
+            "aspect-ratio" when ctx.VerticalContainer.HasValue => true,
             "color" => ctx.Color > 0,
             "monochrome" => ctx.Monochrome > 0,
             "hover" => ctx.Hover != Hover.None,
@@ -107,10 +105,10 @@ public static class MediaQueryEvaluator
             "prefers-color-scheme" => true,
             "forced-colors" => ctx.ForcedColors == ForcedColors.Active,
             "inverted-colors" => ctx.InvertedColors == InvertedColors.Inverted,
-            _ => false,
+            _ => TryGetNumericContext(name, ctx, out var numeric) ? numeric != 0 : null,
         };
 
-    private static bool EvaluatePlain(string name, MediaFeatureValue? value, MediaContext ctx)
+    private static bool? EvaluatePlain(string name, MediaFeatureValue? value, MediaContext ctx)
     {
         if (value is null)
         {
@@ -129,36 +127,22 @@ public static class MediaQueryEvaluator
         }
 
         // discrete-keyword features
-        if (TryEvaluateKeyword(name, value, ctx, out var kw))
-        {
-            return kw;
-        }
-
-        return CompareNumeric(name, value, ctx, RangeOp.Equal);
+        return value is MediaFeatureIdent ident
+            ? EvaluateKeyword(name, ident.Name, ctx)
+            : CompareNumeric(name, value, ctx, RangeOp.Equal);
     }
 
-    private static bool EvaluateRange(MediaFeatureRange r, MediaContext ctx)
+    private static bool? EvaluateRange(MediaFeatureRange r, MediaContext ctx)
     {
         // double form: `v1 op1 name op2 v2` — treat as (name op1-rev v1) AND (name op2 v2)
-        var name = r.Name.ToLowerInvariant();
-        if (r.Op1 != RangeOp.None && r.V1 is not null)
+        var first = r.V1 is null ? null : CompareNumeric(r.Name, r.V1, ctx, r.V2 is null ? r.Op1 : ReverseOp(r.Op1));
+        if (r.V2 is null)
         {
-            // A single comparison is normalized to feature-first. In a chain
-            // the first operator still compares the left value to the feature.
-            var op = r.V2 is null ? r.Op1 : ReverseOp(r.Op1);
-            if (!CompareNumeric(name, r.V1, ctx, op))
-            {
-                return false;
-            }
+            return first;
         }
-        if (r.Op2 != RangeOp.None && r.V2 is not null)
-        {
-            if (!CompareNumeric(name, r.V2, ctx, r.Op2))
-            {
-                return false;
-            }
-        }
-        return true;
+
+        var second = CompareNumeric(r.Name, r.V2, ctx, r.Op2);
+        return first.HasValue && second.HasValue ? first.Value && second.Value : null;
     }
 
     internal static RangeOp ReverseOp(RangeOp op) => op switch
@@ -170,141 +154,140 @@ public static class MediaQueryEvaluator
         _ => op,
     };
 
-    private static bool TryEvaluateKeyword(string name, MediaFeatureValue value, MediaContext ctx, out bool result)
+    private static bool? EvaluateKeyword(string name, string k, MediaContext ctx)
     {
-        result = false;
-        if (value is not MediaFeatureIdent ident)
-        {
-            return false;
-        }
-
-        var k = ident.Name;
         switch (name)
         {
             case "orientation":
-                result = (k == "portrait" && ctx.Orientation == Orientation.Portrait)
-                       || (k == "landscape" && ctx.Orientation == Orientation.Landscape);
-                return true;
+                return k switch
+                {
+                    "portrait" => ctx.Orientation == Orientation.Portrait,
+                    "landscape" => ctx.Orientation == Orientation.Landscape,
+                    _ => null,
+                };
             case "prefers-color-scheme":
-                result = (k == "dark" && ctx.ColorScheme == ColorScheme.Dark)
-                       || (k == "light" && ctx.ColorScheme == ColorScheme.Light);
-                return true;
+                return k switch
+                {
+                    "dark" => ctx.ColorScheme == ColorScheme.Dark,
+                    "light" => ctx.ColorScheme == ColorScheme.Light,
+                    _ => null,
+                };
             case "prefers-reduced-motion":
-                result = (k == "reduce" && ctx.ReducedMotion == ReducedMotion.Reduce)
-                       || (k == "no-preference" && ctx.ReducedMotion == ReducedMotion.NoPreference);
-                return true;
+                return k switch
+                {
+                    "reduce" => ctx.ReducedMotion == ReducedMotion.Reduce,
+                    "no-preference" => ctx.ReducedMotion == ReducedMotion.NoPreference,
+                    _ => null,
+                };
             case "prefers-contrast":
-                result = k switch
+                return k switch
                 {
                     "more" => ctx.Contrast == Contrast.More,
                     "less" => ctx.Contrast == Contrast.Less,
                     "custom" => ctx.Contrast == Contrast.Custom,
                     "no-preference" => ctx.Contrast == Contrast.NoPreference,
-                    _ => false,
+                    _ => null,
                 };
-                return true;
             case "prefers-reduced-transparency":
-                result = (k == "reduce" && ctx.ReducedTransparency == ReducedTransparency.Reduce)
-                       || (k == "no-preference" && ctx.ReducedTransparency == ReducedTransparency.NoPreference);
-                return true;
+                return k switch
+                {
+                    "reduce" => ctx.ReducedTransparency == ReducedTransparency.Reduce,
+                    "no-preference" => ctx.ReducedTransparency == ReducedTransparency.NoPreference,
+                    _ => null,
+                };
             case "prefers-reduced-data":
-                result = (k == "reduce" && ctx.ReducedData == ReducedData.Reduce)
-                       || (k == "no-preference" && ctx.ReducedData == ReducedData.NoPreference);
-                return true;
+                return k switch
+                {
+                    "reduce" => ctx.ReducedData == ReducedData.Reduce,
+                    "no-preference" => ctx.ReducedData == ReducedData.NoPreference,
+                    _ => null,
+                };
             case "pointer":
-                result = MatchPointer(ctx.Pointer, k);
-                return true;
+                return MatchPointer(ctx.Pointer, k);
             case "any-pointer":
-                result = MatchPointer(ctx.AnyPointer, k);
-                return true;
+                return MatchPointer(ctx.AnyPointer, k);
             case "hover":
-                result = MatchHover(ctx.Hover, k);
-                return true;
+                return MatchHover(ctx.Hover, k);
             case "any-hover":
-                result = MatchHover(ctx.AnyHover, k);
-                return true;
+                return MatchHover(ctx.AnyHover, k);
             case "scripting":
-                result = k switch
+                return k switch
                 {
                     "none" => ctx.Scripting == Scripting.None,
                     "initial-only" => ctx.Scripting == Scripting.InitialOnly,
                     "enabled" => ctx.Scripting == Scripting.Enabled,
-                    _ => false,
+                    _ => null,
                 };
-                return true;
             case "update":
-                result = k switch
+                return k switch
                 {
                     "none" => ctx.Update == UpdateFrequency.None,
                     "slow" => ctx.Update == UpdateFrequency.Slow,
                     "fast" => ctx.Update == UpdateFrequency.Fast,
-                    _ => false,
+                    _ => null,
                 };
-                return true;
             case "color-gamut":
-                result = k switch
+                return k switch
                 {
                     "srgb" => ctx.ColorGamut is ColorGamut.Srgb or ColorGamut.P3 or ColorGamut.Rec2020,
                     "p3" => ctx.ColorGamut is ColorGamut.P3 or ColorGamut.Rec2020,
                     "rec2020" => ctx.ColorGamut == ColorGamut.Rec2020,
-                    _ => false,
+                    _ => null,
                 };
-                return true;
             case "display-mode":
-                result = k switch
+                return k switch
                 {
                     "browser" => ctx.DisplayMode == DisplayMode.Browser,
                     "standalone" => ctx.DisplayMode == DisplayMode.Standalone,
                     "minimal-ui" => ctx.DisplayMode == DisplayMode.MinimalUi,
                     "fullscreen" => ctx.DisplayMode == DisplayMode.Fullscreen,
                     "picture-in-picture" => ctx.DisplayMode == DisplayMode.PictureInPicture,
-                    _ => false,
+                    _ => null,
                 };
-                return true;
             case "forced-colors":
-                result = (k == "active" && ctx.ForcedColors == ForcedColors.Active)
-                       || (k == "none" && ctx.ForcedColors == ForcedColors.None);
-                return true;
+                return k switch
+                {
+                    "active" => ctx.ForcedColors == ForcedColors.Active,
+                    "none" => ctx.ForcedColors == ForcedColors.None,
+                    _ => null,
+                };
             case "inverted-colors":
-                result = (k == "inverted" && ctx.InvertedColors == InvertedColors.Inverted)
-                       || (k == "none" && ctx.InvertedColors == InvertedColors.None);
-                return true;
+                return k switch
+                {
+                    "inverted" => ctx.InvertedColors == InvertedColors.Inverted,
+                    "none" => ctx.InvertedColors == InvertedColors.None,
+                    _ => null,
+                };
         }
-        return false;
+        return null;
     }
 
-    private static bool MatchPointer(Pointer current, string keyword) => keyword switch
+    private static bool? MatchPointer(Pointer current, string keyword) => keyword switch
     {
         "none" => current == Pointer.None,
         "coarse" => current == Pointer.Coarse,
         "fine" => current == Pointer.Fine,
-        _ => false,
+        _ => null,
     };
 
-    private static bool MatchHover(Hover current, string keyword) => keyword switch
+    private static bool? MatchHover(Hover current, string keyword) => keyword switch
     {
         "none" => current == Hover.None,
         "hover" => current == Hover.Hover,
-        _ => false,
+        _ => null,
     };
 
-    private static bool CompareNumeric(string name, MediaFeatureValue value, MediaContext ctx, RangeOp op)
+    private static bool? CompareNumeric(string name, MediaFeatureValue value, MediaContext ctx, RangeOp op)
     {
         if (!TryGetNumericContext(name, ctx, out var contextValue))
         {
-            // Fall back to keyword match if the value is an ident.
-            if (TryEvaluateKeyword(name, value, ctx, out var kw))
-            {
-                return kw;
-            }
-
-            return false;
+            return null;
         }
 
         var rhs = ResolveValue(name, value);
         if (double.IsNaN(rhs))
         {
-            return false;
+            return null;
         }
 
         return op switch
@@ -379,7 +362,7 @@ public static class MediaQueryEvaluator
             "mm" => d.Value * 96d / 25.4d,
             "q" => d.Value * 96d / 101.6d,
             "em" or "rem" => d.Value * 16d,
-            _ => double.TryParse(d.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : double.NaN,
+            _ => double.NaN,
         };
     }
 }

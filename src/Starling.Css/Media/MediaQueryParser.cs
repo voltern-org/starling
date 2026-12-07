@@ -203,7 +203,14 @@ public sealed class MediaQueryParser
         }
 
         // Otherwise it must be a feature.
-        return new MediaConditionFeature(styleFeatures ? sub.ParseStyleFeature() : sub.ParseFeature());
+        if (styleFeatures)
+        {
+            return new MediaConditionFeature(sub.ParseStyleFeature());
+        }
+
+        var feature = sub.ParseFeature();
+        sub.SkipWs();
+        return new MediaConditionFeature(sub.IsEnd ? feature : new MediaFeatureBoolean("__unknown__"));
     }
 
     private MediaFeature ParseStyleFeature()

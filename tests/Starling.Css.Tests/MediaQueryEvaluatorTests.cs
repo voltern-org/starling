@@ -94,6 +94,24 @@ public sealed class MediaQueryEvaluatorTests
         MediaQueryEvaluator.Evaluate(list, new MediaContext(ColorScheme: ColorScheme.Light)).Should().BeFalse();
     }
 
+    [Spec("mediaqueries-5", "https://www.w3.org/TR/mediaqueries-5/#evaluating")]
+    [TestMethod]
+    [DataRow("not all and (forced-colors: 0)", false)]
+    [DataRow("not (prefers-reduced-motion: sometimes)", false)]
+    [DataRow("not (prefers-contrast: more less)", false)]
+    [DataRow("not (prefers-contrast > more)", false)]
+    [DataRow("not (unknown-feature)", false)]
+    [DataRow("not (min-hover: hover)", false)]
+    [DataRow("not ((width > 0px) and (unknown-feature))", false)]
+    [DataRow("not ((width < 0px) and (unknown-feature))", true)]
+    [DataRow("not print and (unknown-feature)", true)]
+    [DataRow("(unknown-feature) or (width > 0px)", true)]
+    [DataRow("not all and (forced-colors: active)", true)]
+    public void Unknown_features_remain_unknown_through_negation(string query, bool matches)
+    {
+        MediaQueryEvaluator.Evaluate(Parse(query), new MediaContext()).Should().Be(matches);
+    }
+
     [TestMethod]
     public void Not_inverts_query()
     {
