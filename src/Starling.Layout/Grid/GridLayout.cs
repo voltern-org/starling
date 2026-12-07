@@ -106,8 +106,8 @@ internal sealed class GridLayout
         var explicitRows = subgrid.Rows?.Count ?? rowDefs.Count;
 
         // --- Per-item placement specs (§8.3/§8.5) ---------------------------
-        var colLineNames = ReadLineNames(columns, colRepeats, areas, isRow: false);
-        var rowLineNames = ReadLineNames(rows, rowRepeats, areas, isRow: true);
+        var colLineNames = ReadLineNames(columns, colRepeats, subgrid.Columns, areas, isRow: false);
+        var rowLineNames = ReadLineNames(rows, rowRepeats, subgrid.Rows, areas, isRow: true);
         var colSpec = new AxisSpec[n];
         var rowSpec = new AxisSpec[n];
         for (var i = 0; i < n; i++)
@@ -296,9 +296,9 @@ internal sealed class GridLayout
 
             var p = placements[i];
             var axes = subgridItems[i];
-            ParentTrackSpan? columns = axes.Columns ? new ParentTrackSpan(colX, colSizes, p.Col, p.ColSpan) : null;
+            ParentTrackSpan? columns = axes.Columns ? new ParentTrackSpan(colX, colSizes, p.Col, p.ColSpan) { LineNames = colLineNames } : null;
             ParentTrackSpan? rows = axes.Rows && rowPositions is not null && rowLengths is not null
-                ? new ParentTrackSpan(rowPositions, rowLengths, p.Row, p.RowSpan) : null;
+                ? new ParentTrackSpan(rowPositions, rowLengths, p.Row, p.RowSpan) { LineNames = rowLineNames } : null;
             return new SubgridTracks { Columns = columns, Rows = rows };
         }
 
@@ -471,10 +471,7 @@ internal sealed class GridLayout
             return default;
         }
 
-        return (IsSubgrid(style.Get(PropertyId.GridTemplateColumns)), IsSubgrid(style.Get(PropertyId.GridTemplateRows)));
-
-        static bool IsSubgrid(CssValue value) => value is CssKeyword { Name: "subgrid" }
-            or CssValueList { Values: [CssKeyword { Name: "subgrid" }, ..] };
+        return (GridLineNames.IsSubgrid(style.Get(PropertyId.GridTemplateColumns)), GridLineNames.IsSubgrid(style.Get(PropertyId.GridTemplateRows)));
 
         static bool HasPaintContainment(CssValue value) => value is CssKeyword { Name: "paint" }
             || value is CssValueList list && list.Values.Any(static v => v is CssKeyword { Name: "paint" });
@@ -551,9 +548,9 @@ internal sealed class GridLayout
         return new AxisSpec { Start = -1, Span = 1 };
     }
 
-    private static GridLineNames? ReadLineNames(CssValue? template, int autoRepeats, AreaMap? areas, bool isRow)
+    private static GridLineNames? ReadLineNames(CssValue? template, int autoRepeats, ParentTrackSpan? parent, AreaMap? areas, bool isRow)
     {
-        var names = GridLineNames.FromTemplate(template, autoRepeats);
+        var names = GridLineNames.FromTemplate(template, autoRepeats, parent);
         if (areas is not null)
         {
             names ??= new GridLineNames();
@@ -918,7 +915,7 @@ internal sealed class GridLayout
     {
         autoRepeats = 1;
         var defs = new List<TrackDef>();
-        if (value is null || value is CssKeyword { Name: "none" })
+        if (value is null || value is CssKeyword { Name: "none" } || GridLineNames.IsSubgrid(value))
         {
             return defs;
         }

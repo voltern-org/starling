@@ -10,6 +10,8 @@ internal readonly record struct SubgridTracks
 
 internal readonly record struct ParentTrackSpan(double[] Positions, double[] Sizes, int Start, int Count)
 {
+    public GridLineNames? LineNames { get; init; }
+
     public (double[] Positions, double[] Sizes, double Extent) Geometry(double leadingInset, double trailingInset, double? gap)
     {
         var positions = new double[Count];

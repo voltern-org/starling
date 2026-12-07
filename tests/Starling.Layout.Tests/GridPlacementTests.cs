@@ -199,6 +199,42 @@ public sealed class GridPlacementTests
 
     [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#subgrids", section: "9")]
+    public void Subgrid_merges_local_and_parent_line_names_within_its_span()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template:12px / [slot] 10px [slot] 20px 30px [slot] 40px [slot] 50px">
+              <div style="display:grid; grid-column:2 / 5; grid-template:12px / subgrid [] [slot] [] [last]">
+                <div style="display:grid; grid-column:1 / -1; grid-template:12px / subgrid">
+                  <div id="item" style="grid-column:2 slot / last"></div>
+                </div>
+              </div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "item")!.Frame.Should().Be(new Rect(20, 0, 70, 12));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#repeat-to-fill", section: "7.2.3.2")]
+    public void Subgrid_name_repeats_leave_room_for_fixed_line_names()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template:12px 12px / 10px 20px 30px 40px">
+              <div style="display:grid; grid-column:1 / -1; grid-template:12px / subgrid [first] repeat(auto-fill, [middle]) [last]">
+                <div id="filled" style="grid-column:2 middle / last"></div>
+              </div>
+              <div style="display:grid; grid-column:1 / -1; grid-template:12px / subgrid [first] repeat(auto-fill, [middle]) repeat(8, [last])">
+                <div id="fixed" style="grid-column:1 last / 3 last"></div>
+              </div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "filled")!.Frame.Should().Be(new Rect(30, 0, 70, 12));
+        ById(root, "fixed")!.Frame.Should().Be(new Rect(10, 0, 50, 12));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#subgrids", section: "9")]
     public void Subgrid_uses_the_parent_tracks_it_spans_on_both_axes()
     {
         var root = Layout("""
