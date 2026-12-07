@@ -51,6 +51,32 @@ public sealed class PresentationalHintTests
     private static string Value(StyleEngine engine, Element element, string property) => engine.Compute(element).GetPropertyValue(property);
 
     [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#tables-2", section: "15.3.8")]
+    [TestMethod]
+    [DataRow("groups", "solid", "solid", "none", "none", "none")]
+    [DataRow("ROWS", "none", "none", "solid", "none", "none")]
+    [DataRow("cols", "none", "none", "none", "solid", "none")]
+    [DataRow("all", "none", "none", "none", "solid", "solid")]
+    [DataRow("none", "none", "none", "none", "none", "none")]
+    public void Rules_selects_the_collapsed_edges_of_its_table_parts(
+        string rules, string groupBlock, string groupInline, string rowBlock, string cellInline, string cellBlock)
+    {
+        var table = Add(Body(out _), "table", ("rules", rules));
+        var columns = Add(table, "colgroup");
+        var group = Add(table, "tbody");
+        var row = Add(group, "tr");
+        var cell = Add(row, "td");
+        var engine = Engine();
+
+        Value(engine, table, "border-collapse").Should().Be("collapse");
+        Value(engine, table, "border-top-style").Should().Be("hidden");
+        Value(engine, group, "border-top-style").Should().Be(groupBlock);
+        Value(engine, columns, "border-left-style").Should().Be(groupInline);
+        Value(engine, row, "border-top-style").Should().Be(rowBlock);
+        Value(engine, cell, "border-left-style").Should().Be(cellInline);
+        Value(engine, cell, "border-top-style").Should().Be(cellBlock);
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#tables-2", section: "15.3.8")]
     [SpecFact]
     public void Table_attributes_style_the_table_and_reach_its_cells()
     {

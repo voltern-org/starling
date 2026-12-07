@@ -25,6 +25,9 @@ internal static class PresentationalHints
         /// <summary>The attribute of the table a cell belongs to.</summary>
         Table,
 
+        /// <summary>The table that directly owns this row, column group, row group or cell.</summary>
+        TableGrid,
+
         /// <summary>The attribute of the document's body.</summary>
         Body,
     }
@@ -100,11 +103,26 @@ internal static class PresentationalHints
         Row("width", ["img", "video"], Source.Element, AspectRatio) with { Partner = "height" },
         Row("hspace", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } space ? $"margin-left: {space}; margin-right: {space}" : null),
         Row("vspace", s_embedded, Source.Element, value => Dimension(value, allowZero: true) is { } space ? $"margin-top: {space}; margin-bottom: {space}" : null),
+        Row("rules", ["table"], Source.Element, value => value.ToLowerInvariant() is "none" or "groups" or "rows" or "cols" or "all"
+            ? "border-style: hidden; border-collapse: collapse" : null),
+        Row("rules", ["thead", "tbody", "tfoot"], Source.TableGrid, value => value.Equals("groups", StringComparison.OrdinalIgnoreCase)
+            ? "border-block-width: 1px; border-block-style: solid" : null),
+        Row("rules", ["colgroup"], Source.TableGrid, value => value.Equals("groups", StringComparison.OrdinalIgnoreCase)
+            ? "border-inline-width: 1px; border-inline-style: solid" : null),
+        Row("rules", ["tr"], Source.TableGrid, value => value.Equals("rows", StringComparison.OrdinalIgnoreCase)
+            ? "border-block-width: 1px; border-block-style: solid" : null),
         Row("border", ["table"], Source.Element, value => NonNegativeInteger(value) is > 0 and var width
             ? $"border: {width}px outset rgb(128, 128, 128)"
             : null),
         Row("border", ["img", "object"], Source.Element, value => NonNegativeInteger(value) is { } width ? $"border: {width}px solid" : null),
         Row("border", s_cells, Source.Table, value => NonNegativeInteger(value) is > 0 ? "border: 1px inset rgb(128, 128, 128)" : null),
+        Row("rules", s_cells, Source.TableGrid, value => value.ToLowerInvariant() switch
+        {
+            "none" or "groups" or "rows" => "border-width: 1px; border-style: none",
+            "cols" => "border-width: 1px; border-block-style: none; border-inline-style: solid",
+            "all" => "border-width: 1px; border-style: solid",
+            _ => null,
+        }),
         Row("cellspacing", ["table"], Source.Element, value => NonNegativeInteger(value) is { } spacing ? $"border-spacing: {spacing}px" : null),
         Row("cellpadding", s_cells, Source.Table, value => NonNegativeInteger(value) is { } padding ? $"padding: {padding}px" : null),
 
@@ -184,6 +202,7 @@ internal static class PresentationalHints
                     self |= hint.Elements.Contains(element.LocalName);
                     break;
                 case Source.Table:
+                case Source.TableGrid:
                     descendants |= element.LocalName == "table";
                     break;
                 case Source.Body:
@@ -214,9 +233,32 @@ internal static class PresentationalHints
     {
         Source.Element => element,
         Source.Table => TableOf(element),
+        Source.TableGrid => GridTableOf(element),
         Source.Body => element.HasAttribute("href") ? element.OwnerDocument?.Body : null,
         _ => null,
     };
+
+    private static Element? GridTableOf(Element part)
+    {
+        var parent = part.ParentElement;
+        if (part.LocalName is "td" or "th")
+        {
+            if (parent is not { Namespace: Element.HtmlNamespace, LocalName: "tr" })
+            {
+                return null;
+            }
+
+            part = parent;
+            parent = part.ParentElement;
+        }
+
+        if (part.LocalName == "tr" && parent is { Namespace: Element.HtmlNamespace, LocalName: "thead" or "tbody" or "tfoot" })
+        {
+            parent = parent.ParentElement;
+        }
+
+        return parent is { Namespace: Element.HtmlNamespace, LocalName: "table" } ? parent : null;
+    }
 
     private static Element? TableOf(Element cell)
     {
