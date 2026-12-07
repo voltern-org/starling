@@ -2056,9 +2056,9 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    private static void EmitCollapsedTableBorders(Box table, DisplayList list, PaintState state, Func<Box, ComputedStyle?>? styleOverride)
+    private static void EmitCollapsedTableBorders(Box box, DisplayList list, PaintState state, Func<Box, ComputedStyle?>? styleOverride)
     {
-        foreach (var edge in table.TableBorders ?? [])
+        foreach (var edge in box.TableBorders ?? [])
         {
             if (EffectiveStyle(edge.Owner, styleOverride) is not { } style
                 || style.Get(PropertyId.Visibility) is CssKeyword { Name: "hidden" or "collapse" })
@@ -2066,18 +2066,32 @@ public sealed partial class DisplayListBuilder
                 continue;
             }
 
-            var bounds = edge.Bounds with { X = state.OriginX + edge.Bounds.X, Y = state.OriginY + edge.Bounds.Y };
+            var bounds = edge.Bounds.Translate(state.OriginX, state.OriginY);
+            var clip = edge.Clip?.Translate(state.OriginX, state.OriginY);
             var color = style.GetColor(edge.Color);
             var line = ReadBorderSideStyle(style, edge.Style);
             if (line == BorderSideStyle.Solid)
             {
-                Emit(list, new FillRect(bounds, color, FillRectPixelAlignment.Preserve), bounds, state.Current, state.Cull);
+                var fill = clip ?? bounds;
+                // Snap the clipping area shared by both cells so the background
+                // does not bleed through a fractional device-pixel seam.
+                var alignment = clip is null ? FillRectPixelAlignment.Preserve : FillRectPixelAlignment.SnapToDevicePixels;
+                Emit(list, new FillRect(fill, color, alignment), fill, state.Current, state.Cull);
             }
             else
             {
                 var border = new DrawBorderSides(bounds, CornerRadii.None, edge.Vertical ? 0 : bounds.Height, 0, 0, edge.Vertical ? bounds.Width : 0,
                     color, color, color, color, line, BorderSideStyle.None, BorderSideStyle.None, line);
-                Emit(list, border, bounds, state.Current, state.Cull);
+                if (clip is { } area)
+                {
+                    list.Add(new PushClip(area));
+                }
+
+                Emit(list, border, clip ?? bounds, state.Current, state.Cull);
+                if (clip is not null)
+                {
+                    list.Add(PopClip.Instance);
+                }
             }
         }
     }

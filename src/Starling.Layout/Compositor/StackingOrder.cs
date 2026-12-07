@@ -300,7 +300,7 @@ public static class StackingOrder
         private void FillAtomic(Layer<TState> layer, Box.Box box, TState state, PaintStep<TState> own)
         {
             layer.Blocks.Add(own);
-            if (box.Children.Count > 0)
+            if (box.Children.Count > 0 || box.TableBorders is { Length: > 0 })
             {
                 PlaceChildren(box, enterChildren(box, state), layer);
             }

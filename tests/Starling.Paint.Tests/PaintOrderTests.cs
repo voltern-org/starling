@@ -94,6 +94,22 @@ public sealed class PaintOrderTests
     }
 
     [TestMethod]
+    [Spec("css-tables-3", "https://www.w3.org/TR/css-tables-3/#drawing-cell-borders", section: "5.3.3")]
+    [DataRow("tr")]
+    [DataRow("td")]
+    public void Positioned_table_parts_keep_their_collapsed_border_above_the_cell_background(string part)
+    {
+        using var bitmap = new Painter().RenderDocument(HtmlParser.Parse($$"""
+            <style>{{part}} { position: relative } td { width:20px; height:12px; padding:0; background:yellow; border:4px solid green }</style>
+            <body style="margin:0"><table style="border-collapse:collapse"><tr><td></td><td></td></tr></table></body>
+            """), new LayoutSize(100, 60));
+
+        bitmap.GetPixel(3, 9).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(26, 9).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(10, 9).Should().Be(((byte)255, (byte)255, (byte)0, (byte)255));
+    }
+
+    [TestMethod]
     [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#border-conflict-resolution", section: "17.6.2.1")]
     public void Rightmost_cell_wins_an_equal_border_in_a_right_to_left_table()
     {

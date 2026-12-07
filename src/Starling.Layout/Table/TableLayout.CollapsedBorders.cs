@@ -21,6 +21,8 @@ internal sealed partial class TableLayout
 
     private readonly record struct Edge(Box.Box Owner, Side Side, double Width, int StyleRank, int SourceRank)
     {
+        public Box.Box? Before { get; init; }
+        public Box.Box? After { get; init; }
         public (bool Hidden, double Width, int Style, int Source) Priority => (StyleRank == 9, Width, StyleRank, SourceRank);
     }
 
@@ -88,9 +90,10 @@ internal sealed partial class TableLayout
                         }
                     }
 
-                    cell.CollapsedEdges = PhysicalEdges(MaxWidth(_horizontal, rowIndex, cell.Column, end),
-                        MaxWidth(_vertical, end, rowIndex, bottom), MaxWidth(_horizontal, bottom, cell.Column, end),
-                        MaxWidth(_vertical, cell.Column, rowIndex, bottom));
+                    cell.CollapsedEdges = PhysicalEdges(Attach(_horizontal, rowIndex, cell.Column, end, cell.Box, before: false),
+                        Attach(_vertical, end, rowIndex, bottom, cell.Box, before: true),
+                        Attach(_horizontal, bottom, cell.Column, end, cell.Box, before: true),
+                        Attach(_vertical, cell.Column, rowIndex, bottom, cell.Box, before: false));
                 }
 
                 rowIndex++;
@@ -153,18 +156,66 @@ internal sealed partial class TableLayout
             return width;
         }
 
+        // The adjacent cells paint the two halves of a shared border in their
+        // own stacking contexts (CSS Tables 3 §5.3.3.1).
+        private static double Attach(Dictionary<(int Line, int Track), Edge> edges, int line, int first, int end, Box.Box cell, bool before)
+        {
+            var width = 0d;
+            for (var i = first; i < end; i++)
+            {
+                var key = (line, i);
+                if (edges.TryGetValue(key, out var edge))
+                {
+                    edges[key] = before ? edge with { Before = cell } : edge with { After = cell };
+                    width = Math.Max(width, edge.Width / 2);
+                }
+            }
+
+            return width;
+        }
+
         public TableBorderSegment[] Segments(Structure structure, double[] columns, double gridTop)
         {
+            if (_horizontal.Count == 0 && _vertical.Count == 0)
+            {
+                return [];
+            }
+
             var rows = new List<double> { gridTop };
+            var parts = new Dictionary<Box.Box, (double X, double Y, List<TableBorderSegment> Edges)>();
             foreach (var row in structure.Groups.SelectMany(group => group.Rows))
             {
+                foreach (var cell in row.Cells)
+                {
+                    var box = cell.Box;
+                    parts[box] = (box.Frame.X + box.Border.Left + box.Padding.Left, rows[^1] + box.Border.Top + box.Padding.Top, []);
+                }
+
                 rows.Add(rows[^1] + row.Box.Frame.Height);
             }
 
-            var segments = new List<(Edge Winner, TableBorderSegment Segment)>();
+            var segments = new List<(Edge Winner, Box.Box? Cell, TableBorderSegment Segment)>();
             Collect(_horizontal, _vertical, rows, columns, vertical: false);
             Collect(_vertical, _horizontal, columns, rows, vertical: true);
-            return segments.OrderBy(pair => pair.Winner.Priority).Select(pair => pair.Segment).ToArray();
+            var uncovered = new List<TableBorderSegment>();
+            foreach (var (_, cell, segment) in segments.OrderBy(part => part.Winner.Priority))
+            {
+                if (cell is null)
+                {
+                    uncovered.Add(segment);
+                    continue;
+                }
+
+                var (x, y, edges) = parts[cell];
+                edges.Add(segment with { Bounds = segment.Bounds.Translate(-x, -y), Clip = segment.Clip?.Translate(-x, -y) });
+            }
+
+            foreach (var (cell, part) in parts)
+            {
+                cell.TableBorders = [.. part.Edges];
+            }
+
+            return [.. uncovered];
 
             void Collect(Dictionary<(int Line, int Track), Edge> edges, Dictionary<(int Line, int Track), Edge> crossing,
                 IReadOnlyList<double> lines, IReadOnlyList<double> tracks, bool vertical)
@@ -178,10 +229,22 @@ internal sealed partial class TableLayout
 
                     var from = tracks[track] - Math.Max(Width(crossing, track, line - 1), Width(crossing, track, line));
                     var to = tracks[track + 1] + Math.Max(Width(crossing, track + 1, line - 1), Width(crossing, track + 1, line));
-                    var offset = lines[line] - winner.Width / 2;
-                    var rect = vertical ? new Rect(offset, from, winner.Width, to - from) : new Rect(from, offset, to - from, winner.Width);
+                    var center = lines[line];
+                    var half = winner.Width / 2;
+                    var rect = vertical ? new Rect(center - half, from, winner.Width, to - from) : new Rect(from, center - half, to - from, winner.Width);
                     var bounds = _rightToLeft ? Mirror(rect, columns[^1]) : rect;
-                    segments.Add((winner, new TableBorderSegment(bounds, vertical, winner.Owner, winner.Side.Style, winner.Side.Color)));
+                    var segment = new TableBorderSegment(bounds, vertical, winner.Owner, winner.Side.Style, winner.Side.Color);
+
+                    if (line == 0 || line == lines.Count - 1)
+                    {
+                        segments.Add((winner, winner.Before ?? winner.After, segment));
+                        continue;
+                    }
+
+                    var before = vertical ? rect with { Width = half } : rect with { Height = half };
+                    var after = vertical ? before.Translate(half, 0) : before.Translate(0, half);
+                    segments.Add((winner, winner.Before, segment with { Clip = _rightToLeft ? Mirror(before, columns[^1]) : before }));
+                    segments.Add((winner, winner.After, segment with { Clip = _rightToLeft ? Mirror(after, columns[^1]) : after }));
                 }
             }
         }

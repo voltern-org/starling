@@ -57,8 +57,8 @@ public abstract class Box
         };
     }
 
-    /// <summary>Resolved collapsed borders in table content coordinates. An
-    /// empty list on a cell means its table paints the shared grid lines.</summary>
+    /// <summary>Collapsed border fragments in this box's content coordinates.
+    /// A null value uses the normal border painting path.</summary>
     internal Table.TableBorderSegment[]? TableBorders { get; set; }
 
     /// <summary>
