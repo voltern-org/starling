@@ -80,6 +80,7 @@ public static class WebAssemblyBinding
             return JsValue.Object(new WasmModuleObject(prototype, module));
         }, isConstructor: true);
         WireConstructor(moduleCtor, moduleProto, "Module");
+        IdlInterfaces.DefineClassString(moduleProto, "WebAssembly.Module");
 
         var instanceCtor = new JsNativeFunction(realm, "Instance", 1, (newTarget, args) =>
         {
@@ -98,6 +99,7 @@ public static class WebAssemblyBinding
                 importObject));
         }, isConstructor: true);
         WireConstructor(instanceCtor, instanceProto, "Instance");
+        IdlInterfaces.DefineClassString(instanceProto, "WebAssembly.Instance");
 
         var memoryCtor = new JsNativeFunction(realm, "Memory", 1, (newTarget, args) =>
         {
@@ -122,6 +124,7 @@ public static class WebAssemblyBinding
             return JsValue.Object(wrapper);
         }, isConstructor: true);
         WireConstructor(memoryCtor, memoryProto, "Memory");
+        IdlInterfaces.DefineClassString(memoryProto, "WebAssembly.Memory");
         EventTargetBinding.DefineAccessor(realm, memoryProto, "buffer", (thisV, _) =>
         {
             var memory = RequireMemory(realm, thisV);
@@ -163,6 +166,7 @@ public static class WebAssemblyBinding
             return JsValue.Object(new WasmTableObject(prototype, table));
         }, isConstructor: true);
         WireConstructor(tableCtor, tableProto, "Table");
+        IdlInterfaces.DefineClassString(tableProto, "WebAssembly.Table");
         EventTargetBinding.DefineAccessor(realm, tableProto, "length", (thisV, _) =>
             JsValue.Number(RequireTable(realm, thisV).Table.GetSize()));
         EventTargetBinding.DefineMethod(realm, tableProto, "get", (thisV, args) =>
@@ -188,6 +192,7 @@ public static class WebAssemblyBinding
         }, length: 1);
 
         var wasm = new JsObject(realm.ObjectPrototype);
+        IdlInterfaces.DefineClassString(wasm, "WebAssembly");
         wasm.DefineOwnProperty("Module",
             PropertyDescriptor.Data(JsValue.Object(moduleCtor), writable: true, enumerable: false, configurable: true));
         wasm.DefineOwnProperty("Instance",

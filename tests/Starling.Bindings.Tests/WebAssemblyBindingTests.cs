@@ -330,6 +330,42 @@ public sealed class WebAssemblyBindingTests
         env.Runtime.GetGlobal("answer").AsString.Should().Be("1|7|TypeError|5|1,5|TypeError");
     }
 
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#dfn-class-string", "3.7.3")]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#webassembly-namespace", "WebAssembly namespace")]
+    public void Namespace_and_interface_objects_report_their_class_string()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(ValueConversionModuleBytes())}}]));
+            const tag = new WebAssembly.Tag({ parameters: [] });
+            const objects = [
+                WebAssembly, module, new WebAssembly.Instance(module, { env: { i32() {}, i64() {}, pair() {} } }),
+                new WebAssembly.Memory({ initial: 1 }), new WebAssembly.Table({ element: 'anyfunc', initial: 0 }),
+                tag, new WebAssembly.Exception(tag, []), WebAssembly.JSTag
+            ];
+            const owners = [WebAssembly, ...['Module', 'Instance', 'Memory', 'Table', 'Tag', 'Exception'].map(n => WebAssembly[n].prototype)];
+            const shape = o => {
+                const p = Object.getOwnPropertyDescriptor(o, Symbol.toStringTag);
+                return p ? [p.writable, p.enumerable, p.configurable].join('/') : 'missing';
+            };
+            const errorTags = ['CompileError', 'LinkError', 'RuntimeError']
+                .map(n => Object.hasOwn(WebAssembly[n].prototype, Symbol.toStringTag));
+            globalThis.answer = [
+                objects.map(o => Object.prototype.toString.call(o)).join(),
+                owners.map(shape).join(),
+                errorTags.join()
+            ].join('|');
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be(
+            "[object WebAssembly],[object WebAssembly.Module],[object WebAssembly.Instance]," +
+            "[object WebAssembly.Memory],[object WebAssembly.Table],[object WebAssembly.Tag]," +
+            "[object WebAssembly.Exception],[object WebAssembly.Tag]|" +
+            string.Join(",", Enumerable.Repeat("false/false/true", 7)) + "|" +
+            "false,false,false");
+    }
+
     [TestMethod]
     public async Task Imported_memory_is_visible_through_live_buffer()
     {

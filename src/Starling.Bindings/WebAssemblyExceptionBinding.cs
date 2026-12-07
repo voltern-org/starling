@@ -28,6 +28,7 @@ internal static class WebAssemblyExceptionBinding
             return JsValue.Object(new WasmUserTagObject(prototype, parameters));
         }, isConstructor: true);
         WebAssemblyBinding.WireConstructor(tagCtor, tagProto, "Tag");
+        IdlInterfaces.DefineClassString(tagProto, "WebAssembly.Tag");
         wasm.DefineOwnProperty("Tag",
             PropertyDescriptor.Data(JsValue.Object(tagCtor), writable: true, enumerable: false, configurable: true));
 
@@ -56,6 +57,7 @@ internal static class WebAssemblyExceptionBinding
             return JsValue.Object(new WasmExceptionObject(prototype, userTag, values));
         }, isConstructor: true);
         WebAssemblyBinding.WireConstructor(exceptionCtor, exceptionProto, "Exception");
+        IdlInterfaces.DefineClassString(exceptionProto, "WebAssembly.Exception");
         wasm.DefineOwnProperty("Exception",
             PropertyDescriptor.Data(JsValue.Object(exceptionCtor), writable: true, enumerable: false, configurable: true));
 
