@@ -72,8 +72,8 @@ internal static unsafe class WasmExecutionStack
         }
 
         byte here;
-        var left = (nuint)(&here) - t_floor;
-        var needed = outermost ? MaximumWasmStackSize + HostStackReserve : HostStackReserve;
-        return left >= (nuint)needed;
+        var stackPointer = (nuint)(&here);
+        var needed = (nuint)(outermost ? MaximumWasmStackSize + HostStackReserve : HostStackReserve);
+        return stackPointer > t_floor && stackPointer - t_floor >= needed;
     }
 }

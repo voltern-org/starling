@@ -34,8 +34,7 @@ internal sealed unsafe class WasmRealmState
     private WasmFunction? _takeException;
     private WasmExnRoot? _takenException;
     private ExceptionDispatchInfo? _hostFault;
-    private int _wasmCallDepth;
-    private int _wasmCallThreadId;
+    private WasmCall? _wasmCall;
 
     public WasmRealmState(
         Lazy<WasmEngine> engine,
@@ -69,26 +68,30 @@ internal sealed unsafe class WasmRealmState
     /// <see cref="ExitWasmCall"/>. Wasmtime sets the store's stack limit at the outermost
     /// such call, from this thread's stack, so nested calls must stay on this thread.</summary>
     /// <exception cref="JsThrow">A RangeError: this thread has too little stack left.</exception>
-    /// <exception cref="InvalidOperationException">The store has a call active on another thread.</exception>
+    /// <exception cref="InvalidOperationException">The store has a call active on another
+    /// thread. This catches a host that enters the store from a second thread, as far as
+    /// the entry passes through here. A native function turns it into a TypeError for script.</exception>
     public void EnterWasmCall()
     {
         var thread = Environment.CurrentManagedThreadId;
-        var outermost = _wasmCallDepth == 0;
-        if (!outermost && _wasmCallThreadId != thread)
+        if (_wasmCall is { } active && active.ThreadId != thread)
         {
             throw new InvalidOperationException("A WebAssembly store was entered from a second thread during a call.");
         }
 
-        if (!WasmExecutionStack.HasRoomForCall(outermost))
+        if (!WasmExecutionStack.HasRoomForCall(outermost: _wasmCall is null))
         {
             throw new JsThrow(Realm.NewRangeError("Maximum call stack size exceeded"));
         }
 
-        _wasmCallThreadId = thread;
-        _wasmCallDepth++;
+        _wasmCall = new WasmCall(thread, (_wasmCall?.Depth ?? 0) + 1);
     }
 
-    public void ExitWasmCall() => _wasmCallDepth--;
+    public void ExitWasmCall()
+    {
+        var active = _wasmCall ?? throw new InvalidOperationException("No WebAssembly call is active in the store.");
+        _wasmCall = active.Depth == 1 ? null : active with { Depth = active.Depth - 1 };
+    }
 
     /// <summary>[WASM-JS-API] "get the JavaScript exception tag": allocated in the store on first use.</summary>
     public WasmJsTagObject JsTag
@@ -601,3 +604,6 @@ internal static unsafe class WasmPayloadMarshal
         }
     }
 }
+
+/// <summary>The thread that a store's active native calls run on, and how many are nested.</summary>
+internal readonly record struct WasmCall(int ThreadId, int Depth);
