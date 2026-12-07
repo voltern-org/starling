@@ -4,7 +4,8 @@
     <!--
       Starling.Codecs is the designated interop seam for the engine.
       LibraryImport / GeneratedComInterface source generators are permitted
-      here and nowhere else — see AGENTS.md and wp:M3-06l-ci-policy.
+      here. AGENTS.md names the only other place, the libwasmtime calls in
+      Starling.Bindings.
       AllowUnsafeBlocks is needed for the fixed-pointer copies in the native
       decode paths.
     -->
