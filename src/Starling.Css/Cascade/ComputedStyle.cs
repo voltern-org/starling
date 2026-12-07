@@ -231,7 +231,19 @@ public sealed class ComputedStyle
     private static readonly IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> NoRegistrations =
         new Dictionary<string, PropertiesValues.CustomPropertyRegistration>(StringComparer.Ordinal);
 
-    public CssValue Get(PropertyId property) => _frame is null ? _values[(int)property] : FrameGet(property);
+    public CssValue Get(PropertyId property)
+    {
+        if (property == PropertyId.TextWrap)
+        {
+            var mode = Get(PropertyId.TextWrapMode);
+            var style = Get(PropertyId.TextWrapStyle);
+            return style is CssKeyword { Name: "auto" } ? mode
+                : mode is CssKeyword { Name: "wrap" } ? style
+                : new CssValueList([mode, style]);
+        }
+
+        return _frame is null ? _values[(int)property] : FrameGet(property);
+    }
 
     /// <summary>True when <paramref name="other"/> computes <paramref name="property"/> to an equal value.
     /// A value kind that has no deep comparison can report a false difference.</summary>

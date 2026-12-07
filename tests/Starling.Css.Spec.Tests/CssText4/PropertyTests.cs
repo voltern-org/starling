@@ -113,7 +113,7 @@ public sealed class PropertyTests
     [Spec("css-text-4", "https://www.w3.org/TR/css-text-4/#text-wrap", "7.1")]
     [SpecFact]
     public void Text_wrap_balance()
-        => Single("text-wrap: balance;").Should().Be(new CssKeyword("balance"));
+        => Expand("text-wrap: balance;").Single(d => d.Id == PropertyId.TextWrapStyle).Value.Should().Be(new CssKeyword("balance"));
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-text-4/#text-wrap"/>
     /// <para>Level-4 <c>text-wrap: pretty</c>.</para>
@@ -121,7 +121,7 @@ public sealed class PropertyTests
     [Spec("css-text-4", "https://www.w3.org/TR/css-text-4/#text-wrap", "7.1")]
     [SpecFact]
     public void Text_wrap_pretty()
-        => Single("text-wrap: pretty;").Should().Be(new CssKeyword("pretty"));
+        => Expand("text-wrap: pretty;").Single(d => d.Id == PropertyId.TextWrapStyle).Value.Should().Be(new CssKeyword("pretty"));
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-text-4/#text-wrap"/>
     /// <para>Level-4 <c>text-wrap: stable</c>.</para>
@@ -129,7 +129,7 @@ public sealed class PropertyTests
     [Spec("css-text-4", "https://www.w3.org/TR/css-text-4/#text-wrap", "7.1")]
     [SpecFact]
     public void Text_wrap_stable()
-        => Single("text-wrap: stable;").Should().Be(new CssKeyword("stable"));
+        => Expand("text-wrap: stable;").Single(d => d.Id == PropertyId.TextWrapStyle).Value.Should().Be(new CssKeyword("stable"));
 
     // ---- text-align-last (CSS Text 4 §9.3) ------------------------------
 

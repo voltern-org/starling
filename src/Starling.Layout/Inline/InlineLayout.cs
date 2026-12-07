@@ -63,6 +63,11 @@ internal sealed partial class InlineLayout
         _percentageHeightBasis = percentageHeightBasis;
         try
         {
+            if (!measure && ShouldBalance(container, availableWidth))
+            {
+                return LayoutBalancedLines(container, availableWidth, floats, verticalLines);
+            }
+
             return LayoutLines(container, availableWidth, measure, floats, verticalLines);
         }
         finally
@@ -90,7 +95,8 @@ internal sealed partial class InlineLayout
         }
     }
 
-    private double LayoutLines(Box.Box container, double availableWidth, bool measure, Block.FloatSpace? floats, bool verticalLines)
+    private double LayoutLines(Box.Box container, double availableWidth, bool measure, Block.FloatSpace? floats, bool verticalLines,
+        BalanceProbe? balance = null)
     {
         var fontSize = ResolveFontSize(container.Style);
         var containerSpec = ResolveFontSpec(container.Style);
@@ -130,7 +136,7 @@ internal sealed partial class InlineLayout
         var aligned = new List<AlignedItem>();
         var staticBoxes = new List<Box.Box>();
         var line = new LineState(lines, floats ?? new Block.FloatSpace(new Block.FloatContext(availableWidth), 0, 0),
-            availableWidth, lineHeight, strutBaseline, container.Style, verticalLines, runs.Exists(static run => run is FloatRun), aligned, fragments, placedImages, placedAtomics, staticBoxes);
+            availableWidth, lineHeight, strutBaseline, container.Style, verticalLines, balance, runs.Exists(static run => run is FloatRun), aligned, fragments, placedImages, placedAtomics, staticBoxes);
         line.IsMinContentProbe = measure && availableWidth == 0;
         line.FitEdges(0);
         _lineStates.Push(line);
@@ -362,6 +368,7 @@ internal sealed partial class InlineLayout
         var contentHeight = hasInFlow
             ? cursorY + finalLineHeight + growth
             : ReservesEmptyTextLine(container.Element) ? lineHeight : 0;
+        balance?.Read(lines, fragments, placedImages, placedAtomics, container.Style, line.Floats.Axes, contentHeight);
         if (floats is null)
         {
             contentHeight = Math.Max(contentHeight, line.Floats.Context.MaxFloatBottom());
@@ -395,7 +402,7 @@ internal sealed partial class InlineLayout
             }
         }
 
-        if (container is AnonymousBlockBox { ColumnLineStarts: { } starts })
+        if (balance is not { Trial: true } && container is AnonymousBlockBox { ColumnLineStarts: { } starts })
         {
             foreach (var span in lines)
             {
@@ -688,7 +695,7 @@ internal sealed partial class InlineLayout
 
         pendingStartEdge = 0;
         _lineStates.Peek().PlaceContent();
-        if (ws.Wrap && breakMode != BreakMode.None && width > LineRight - LineLeft && !lineHasContent)
+        if (ws.Wrap && breakMode != BreakMode.None && width > line.Right - line.CloneEnd - LineLeft && !lineHasContent)
         {
             LayoutBrokenWord(owner, token.Text, fontSize, spec,
                 lineHeight, baseline, letterSpacing,
@@ -817,7 +824,7 @@ internal sealed partial class InlineLayout
             {
                 var ch = word[start + count].ToString();
                 var chW = _measurer.MeasureWidth(ch, fontSize, spec) + letterSpacing;
-                if (count > 0 && cursorX + sliceWidth + chW > LineRight)
+                if (count > 0 && cursorX + sliceWidth + chW > PhysicalLineRight)
                 {
                     break;
                 }
@@ -2291,6 +2298,7 @@ internal sealed partial class InlineLayout
         double baseline,
         ComputedStyle? containerStyle,
         bool verticalLines,
+        BalanceProbe? balance,
         bool hasInlineFloats,
         List<AlignedItem> aligned,
         List<(TextBox Owner, int Index)> fragments,
@@ -2318,6 +2326,11 @@ internal sealed partial class InlineLayout
         public double Left { get; private set; }
 
         public double Right { get; private set; } = width;
+
+        public int BalanceGroup { get; set; }
+
+        public double WrapRight => balance is null ? Right
+            : Math.Min(Right, Left + balance.WidthAt(BalanceGroup));
 
         /// <summary>
         /// CSS Break 3 §5.4 <c>box-decoration-break: clone</c>: the start
@@ -2488,7 +2501,9 @@ internal sealed partial class InlineLayout
 
     private const double WrapTolerance = 0.05;
 
-    private double LineRight => _lineStates.Peek() is var line ? line.Right - line.CloneEnd : 0;
+    private double PhysicalLineRight => _lineStates.Peek() is var line ? line.Right - line.CloneEnd : 0;
+
+    private double LineRight => _lineStates.Peek() is var line ? line.WrapRight - line.CloneEnd : 0;
 
     /// <summary>
     /// CSS 2.2 §9.5: moves an empty line down past floats until content
@@ -2707,6 +2722,10 @@ internal sealed partial class InlineLayout
         var line = _lineStates.Peek();
         var growth = line.UsedHeight(currentLineHeight) - currentLineHeight;
         line.Lines.Add(new LineSpan(cursorY, currentLineHeight, line.Left, line.Right, growth, forced));
+        if (forced)
+        {
+            line.BalanceGroup++;
+        }
         cursorY += currentLineHeight + growth;
         currentLineHeight = nextLineHeight;
         line.PlacePendingFloats(cursorY, floatsBefore);

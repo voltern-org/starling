@@ -47,6 +47,30 @@ public sealed class CssText3InlineTests
     // ---- white-space ------------------------------------------------------
 
     [TestMethod]
+    [Spec("css-text-4", "https://www.w3.org/TR/css-text-4/#text-wrap-style", section: "7.1")]
+    [DataRow("text-wrap:balance", 1, DisplayName = "Shorthand")]
+    [DataRow("text-wrap-style:balance", 1, DisplayName = "Longhand")]
+    [DataRow("text-wrap:balance", 2, DisplayName = "Forced break")]
+    [DataRow("text-wrap:balance", 4, DisplayName = "Line limit applies to each forced group")]
+    public void Balance_preserves_line_count_and_alignment_width(string declaration, int groupCount)
+    {
+        var words = string.Join("<br>", Enumerable.Repeat("aaaa aa aa aa", groupCount));
+        var root = Layout($$"""
+            <body style="margin:0;font:16px/20px Arial">
+              <div style="width:80px;text-align:right;{{declaration}}">{{words}}</div>
+            </body>
+            """, new Size(400, 200));
+
+        var lines = Fragments(root).Where(static f => f.Text != " ").GroupBy(static f => f.Y).ToArray();
+        lines.Length.Should().Be(groupCount * 2);
+        foreach (var line in lines)
+        {
+            line.Should().HaveCount(2);
+            line.Max(static fragment => fragment.X + fragment.Width).Should().BeApproximately(80, 0.01);
+        }
+    }
+
+    [TestMethod]
     [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#valdef-white-space-pre", section: "3")]
     public void Preformatted_text_overflows_its_line_beside_a_float_without_retrying()
     {

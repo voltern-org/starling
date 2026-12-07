@@ -383,4 +383,7 @@ public enum PropertyId
     Orphans,
     Widows,
     CaptionSide,
+
+    TextWrapMode,
+    TextWrapStyle,
 }

@@ -53,7 +53,7 @@ internal readonly record struct WhiteSpaceMode
         return new WhiteSpaceMode
         {
             Collapse = collapse,
-            Wrap = style?.Get(PropertyId.TextWrap) is not CssKeyword { Name: "nowrap" },
+            Wrap = style?.Get(PropertyId.TextWrapMode) is not CssKeyword { Name: "nowrap" },
         };
     }
 }

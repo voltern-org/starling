@@ -106,6 +106,8 @@ public static partial class PropertyRegistry
         PropertyId.WhiteSpace,
         PropertyId.WhiteSpaceCollapse,
         PropertyId.TextWrap,
+        PropertyId.TextWrapMode,
+        PropertyId.TextWrapStyle,
         PropertyId.WordBreak,
         PropertyId.OverflowWrap,
         PropertyId.Hyphens,
@@ -361,7 +363,8 @@ public static partial class PropertyRegistry
             PropertyId.TextIndent => CssLength.Zero,
             PropertyId.WhiteSpace => new CssKeyword("normal"),
             PropertyId.WhiteSpaceCollapse => new CssKeyword("collapse"),
-            PropertyId.TextWrap => new CssKeyword("wrap"),
+            PropertyId.TextWrap or PropertyId.TextWrapMode => new CssKeyword("wrap"),
+            PropertyId.TextWrapStyle => new CssKeyword("auto"),
             PropertyId.WordBreak => new CssKeyword("normal"),
             PropertyId.OverflowWrap => new CssKeyword("normal"),
             PropertyId.Hyphens => new CssKeyword("manual"),
@@ -624,7 +627,7 @@ public static partial class PropertyRegistry
         new Dictionary<string, PropertyId[]>(StringComparer.Ordinal)
         {
             // CSS Text 4 §3: white-space sets white-space-collapse and text-wrap.
-            ["white-space"] = [PropertyId.WhiteSpace, PropertyId.WhiteSpaceCollapse, PropertyId.TextWrap],
+            ["white-space"] = [PropertyId.WhiteSpace, PropertyId.WhiteSpaceCollapse, PropertyId.TextWrapMode],
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static IEnumerable<PropertyDeclaration> ExpandSwitch(
@@ -1202,6 +1205,24 @@ public static partial class PropertyRegistry
                 break;
 
             // ---- Text decoration shorthand ----
+            case "text-wrap":
+                var wrapMode = new CssKeyword("wrap");
+                var wrapStyle = new CssKeyword("auto");
+                foreach (var wrapKeyword in values.OfType<CssKeyword>())
+                {
+                    if (wrapKeyword.Name is "wrap" or "nowrap")
+                    {
+                        wrapMode = wrapKeyword;
+                    }
+                    else
+                    {
+                        wrapStyle = wrapKeyword;
+                    }
+                }
+
+                yield return new PropertyDeclaration(PropertyId.TextWrapMode, wrapMode, important);
+                yield return new PropertyDeclaration(PropertyId.TextWrapStyle, wrapStyle, important);
+                break;
             case "text-decoration":
                 foreach (var item in ExpandTextDecoration(values, important))
                 {
@@ -2235,7 +2256,7 @@ public static partial class PropertyRegistry
         if (mapped is { } m)
         {
             yield return new PropertyDeclaration(PropertyId.WhiteSpaceCollapse, new CssKeyword(m.collapse), important);
-            yield return new PropertyDeclaration(PropertyId.TextWrap, new CssKeyword(m.wrap), important);
+            yield return new PropertyDeclaration(PropertyId.TextWrapMode, new CssKeyword(m.wrap), important);
         }
     }
     private static IEnumerable<PropertyDeclaration> ExpandListStyle(List<CssValue> values, bool important)
@@ -2622,6 +2643,7 @@ public static partial class PropertyRegistry
         ["view-timeline"] = [PropertyId.ViewTimelineName, PropertyId.ViewTimelineAxis],
         ["columns"] = [PropertyId.ColumnWidth, PropertyId.ColumnCount],
         ["column-rule"] = [PropertyId.ColumnRuleColor, PropertyId.ColumnRuleStyle, PropertyId.ColumnRuleWidth],
+        ["text-wrap"] = [PropertyId.TextWrapMode, PropertyId.TextWrapStyle],
         ["text-decoration"] = [PropertyId.TextDecorationLine, PropertyId.TextDecorationStyle, PropertyId.TextDecorationColor, PropertyId.TextDecorationThickness],
         ["list-style"] = [PropertyId.ListStyleType, PropertyId.ListStylePosition, PropertyId.ListStyleImage],
         ["transition"] = [PropertyId.TransitionProperty, PropertyId.TransitionDuration, PropertyId.TransitionTimingFunction, PropertyId.TransitionDelay],

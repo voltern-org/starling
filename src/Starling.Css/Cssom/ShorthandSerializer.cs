@@ -34,6 +34,7 @@ internal static class ShorthandSerializer
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
                 or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size" =>
                 v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}",
+            "text-wrap" => v[1] == "auto" ? v[0] : v[0] == "wrap" ? v[1] : $"{v[0]} {v[1]}",
             "grid-row-gap" or "grid-column-gap" => v[0],
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
                 or "border-block-start" or "border-block-end" or "outline" or "flex" or "flex-flow" => string.Join(' ', v),

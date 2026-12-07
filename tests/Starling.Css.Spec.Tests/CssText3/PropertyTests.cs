@@ -41,7 +41,7 @@ public sealed class PropertyTests
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-text-3/#white-space-property"/>
     /// <para>The legacy <c>white-space</c> keyword expands to the
-    /// <c>white-space-collapse</c> + <c>text-wrap</c> longhands (CSS Text 4 §3).</para>
+    /// <c>white-space-collapse</c> + <c>text-wrap-mode</c> longhands (CSS Text 4 §3).</para>
     /// </summary>
     [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#white-space-property", "3")]
     [SpecFact]
@@ -49,7 +49,7 @@ public sealed class PropertyTests
     {
         var decls = Expand("white-space: pre;");
         decls.Should().Contain(d => d.Id == PropertyId.WhiteSpaceCollapse && d.Value.Equals(new CssKeyword("preserve")));
-        decls.Should().Contain(d => d.Id == PropertyId.TextWrap && d.Value.Equals(new CssKeyword("nowrap")));
+        decls.Should().Contain(d => d.Id == PropertyId.TextWrapMode && d.Value.Equals(new CssKeyword("nowrap")));
     }
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-text-3/#white-space-property"/></summary>
@@ -59,7 +59,7 @@ public sealed class PropertyTests
     {
         var decls = Expand("white-space: pre-wrap;");
         decls.Should().Contain(d => d.Id == PropertyId.WhiteSpaceCollapse && d.Value.Equals(new CssKeyword("preserve")));
-        decls.Should().Contain(d => d.Id == PropertyId.TextWrap && d.Value.Equals(new CssKeyword("wrap")));
+        decls.Should().Contain(d => d.Id == PropertyId.TextWrapMode && d.Value.Equals(new CssKeyword("wrap")));
     }
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-text-3/#white-space-property"/></summary>
@@ -69,7 +69,7 @@ public sealed class PropertyTests
     {
         var decls = Expand("white-space: pre-line;");
         decls.Should().Contain(d => d.Id == PropertyId.WhiteSpaceCollapse && d.Value.Equals(new CssKeyword("preserve-breaks")));
-        decls.Should().Contain(d => d.Id == PropertyId.TextWrap && d.Value.Equals(new CssKeyword("wrap")));
+        decls.Should().Contain(d => d.Id == PropertyId.TextWrapMode && d.Value.Equals(new CssKeyword("wrap")));
     }
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-text-3/#white-space-property"/></summary>
@@ -79,7 +79,7 @@ public sealed class PropertyTests
     {
         var decls = Expand("white-space: nowrap;");
         decls.Should().Contain(d => d.Id == PropertyId.WhiteSpaceCollapse && d.Value.Equals(new CssKeyword("collapse")));
-        decls.Should().Contain(d => d.Id == PropertyId.TextWrap && d.Value.Equals(new CssKeyword("nowrap")));
+        decls.Should().Contain(d => d.Id == PropertyId.TextWrapMode && d.Value.Equals(new CssKeyword("nowrap")));
     }
 
     /// <summary>Spec: <see href="https://www.w3.org/TR/css-text-3/#white-space-collapsing"/>
@@ -97,7 +97,7 @@ public sealed class PropertyTests
     [SpecFact]
     public void Parses_text_wrap_longhand()
     {
-        Single("text-wrap: nowrap;").Should().Be(new CssKeyword("nowrap"));
+        Single("text-wrap-mode: nowrap;").Should().Be(new CssKeyword("nowrap"));
     }
 
     // ---- text-transform (CSS Text 3 §2.1) --------------------------------

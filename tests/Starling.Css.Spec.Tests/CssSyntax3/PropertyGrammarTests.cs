@@ -358,6 +358,8 @@ public sealed class PropertyGrammarTests
         ("text-underline-offset", "2px", "red"),
         ("text-underline-position", "under", "over"),
         ("text-wrap", "balance", "tight"),
+        ("text-wrap-mode", "nowrap", "balance"),
+        ("text-wrap-style", "balance", "nowrap"),
         ("top", "10px", "red"),
         ("transform", "rotate(45deg)", "rotate(45px)"),
         ("transform-box", "fill-box", "margin-box"),
