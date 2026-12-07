@@ -174,6 +174,29 @@ internal sealed partial class TableLayout
             return width;
         }
 
+        private sealed record CellFragments(double OriginX, double OriginY, double Left, double Top, double Right, double Bottom)
+        {
+            public List<TableBorderSegment> Edges { get; } = [];
+
+            public void Add(TableBorderSegment segment)
+            {
+                var clip = segment.Clip ?? segment.Bounds;
+                // Only outer table edges extend beyond a cell. At a corner
+                // all interior pieces stop at that cell's grid lines.
+                var x = Math.Max(clip.X, Left);
+                var y = Math.Max(clip.Y, Top);
+                var bounded = new Rect(x, y, Math.Min(clip.Right, Right) - x, Math.Min(clip.Bottom, Bottom) - y);
+                if (bounded.Width > 0 && bounded.Height > 0)
+                {
+                    Edges.Add(segment with
+                    {
+                        Bounds = segment.Bounds.Translate(-OriginX, -OriginY),
+                        Clip = bounded == segment.Bounds ? null : bounded.Translate(-OriginX, -OriginY),
+                    });
+                }
+            }
+        }
+
         public TableBorderSegment[] Segments(Structure structure, double[] columns, double gridTop)
         {
             if (_horizontal.Count == 0 && _vertical.Count == 0)
@@ -182,13 +205,20 @@ internal sealed partial class TableLayout
             }
 
             var rows = new List<double> { gridTop };
-            var parts = new Dictionary<Box.Box, (double X, double Y, List<TableBorderSegment> Edges)>();
+            var parts = new Dictionary<Box.Box, CellFragments>();
+            var rowCount = structure.Groups.Sum(group => group.Rows.Count);
             foreach (var row in structure.Groups.SelectMany(group => group.Rows))
             {
                 foreach (var cell in row.Cells)
                 {
                     var box = cell.Box;
-                    parts[box] = (box.Frame.X + box.Border.Left + box.Padding.Left, rows[^1] + box.Border.Top + box.Padding.Top, []);
+                    var atStart = cell.Column == 0;
+                    var atEnd = cell.Column + cell.Span == structure.ColumnCount;
+                    parts[box] = new CellFragments(box.Frame.X + box.Border.Left + box.Padding.Left, rows[^1] + box.Border.Top + box.Padding.Top,
+                        (_rightToLeft ? atEnd : atStart) ? double.NegativeInfinity : box.Frame.X,
+                        rows.Count == 1 ? double.NegativeInfinity : rows[^1],
+                        (_rightToLeft ? atStart : atEnd) ? double.PositiveInfinity : box.Frame.Right,
+                        rows.Count - 1 + cell.RowSpan == rowCount ? double.PositiveInfinity : rows[^1] + box.Frame.Height);
                 }
 
                 rows.Add(rows[^1] + row.Box.Frame.Height);
@@ -206,8 +236,7 @@ internal sealed partial class TableLayout
                     continue;
                 }
 
-                var (x, y, edges) = parts[cell];
-                edges.Add(segment with { Bounds = segment.Bounds.Translate(-x, -y), Clip = segment.Clip?.Translate(-x, -y) });
+                parts[cell].Add(segment);
             }
 
             foreach (var (cell, part) in parts)

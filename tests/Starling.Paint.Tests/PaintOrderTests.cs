@@ -110,6 +110,23 @@ public sealed class PaintOrderTests
     }
 
     [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#table-display", section: "17.2")]
+    [Spec("css-tables-3", "https://www.w3.org/TR/css-tables-3/#drawing-cell-borders", section: "5.3.3")]
+    public void Reordered_header_and_body_keep_their_own_side_of_the_border_joint()
+    {
+        using var bitmap = new Painter().RenderDocument(HtmlParser.Parse("""
+            <style>thead { border:10px solid green } tbody { border:10px solid orange }
+              td { padding:0;width:30px;height:20px }</style>
+            <body style="margin:0"><table style="border-collapse:collapse">
+              <tbody><tr><td></td></tr></tbody><thead><tr><td></td></tr></thead>
+            </table></body>
+            """), new LayoutSize(80, 80));
+
+        bitmap.GetPixel(2, 33).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(2, 37).Should().Be(((byte)255, (byte)165, (byte)0, (byte)255));
+    }
+
+    [TestMethod]
     [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#border-conflict-resolution", section: "17.6.2.1")]
     public void Rightmost_cell_wins_an_equal_border_in_a_right_to_left_table()
     {
