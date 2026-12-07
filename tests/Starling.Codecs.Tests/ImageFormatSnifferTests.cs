@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+
 namespace Starling.Codecs.Tests;
 
 /// <summary>
@@ -127,15 +128,15 @@ public sealed class ImageFormatSnifferTests
     [TestMethod]
     public void DetectsSvgRootElement()
     {
-        ImageFormatSniffer.Detect("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"u8)
-            .Should().Be(ImageFormat.Svg);
+        ImageFormatSniffer.LooksLikeSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"u8)
+            .Should().BeTrue();
     }
 
     [TestMethod]
     public void DetectsSvgWithXmlProlog()
     {
-        ImageFormatSniffer.Detect("<?xml version=\"1.0\"?>\n<svg></svg>"u8)
-            .Should().Be(ImageFormat.Svg);
+        ImageFormatSniffer.LooksLikeSvg("<?xml version=\"1.0\"?>\n<svg></svg>"u8)
+            .Should().BeTrue();
     }
 
     [TestMethod]
@@ -143,22 +144,22 @@ public sealed class ImageFormatSnifferTests
     {
         // UTF-8 BOM (EF BB BF), then whitespace, then the root element.
         byte[] bytes = [0xEF, 0xBB, 0xBF, (byte)' ', (byte)'\n', (byte)'<', (byte)'s', (byte)'v', (byte)'g', (byte)'>'];
-        ImageFormatSniffer.Detect(bytes).Should().Be(ImageFormat.Svg);
+        ImageFormatSniffer.LooksLikeSvg(bytes).Should().BeTrue();
     }
 
     [TestMethod]
     public void DetectsSvgWithDoctype()
     {
-        ImageFormatSniffer.Detect(
+        ImageFormatSniffer.LooksLikeSvg(
             "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"svg11.dtd\">\n<svg/>"u8)
-            .Should().Be(ImageFormat.Svg);
+            .Should().BeTrue();
     }
 
     [TestMethod]
     public void DetectsSvgWithLeadingComment()
     {
-        ImageFormatSniffer.Detect("<!-- generator --><svg></svg>"u8)
-            .Should().Be(ImageFormat.Svg);
+        ImageFormatSniffer.LooksLikeSvg("<!-- generator --><svg></svg>"u8)
+            .Should().BeTrue();
     }
 
     [TestMethod]
@@ -178,21 +179,19 @@ public sealed class ImageFormatSnifferTests
             "<rect width=\"10\" height=\"10\"/></svg>";
         byte[] bytes = System.Text.Encoding.UTF8.GetBytes(header);
 
-        ImageFormatSniffer.Detect(bytes).Should().Be(ImageFormat.Svg);
         ImageFormatSniffer.LooksLikeSvg(bytes).Should().BeTrue();
-        NativeImageDecoder.IsSvg(bytes).Should().BeTrue();
     }
 
     [TestMethod]
     public void DoesNotDetectPlainXmlAsSvg()
     {
         // An XML document that is clearly not SVG must not sniff as SVG.
-        ImageFormatSniffer.Detect("<?xml version=\"1.0\"?><note><to>x</to></note>"u8)
-            .Should().Be(ImageFormat.Unknown);
+        ImageFormatSniffer.LooksLikeSvg("<?xml version=\"1.0\"?><note><to>x</to></note>"u8)
+            .Should().BeFalse();
     }
 
     [TestMethod]
-    public void LooksLikeSvgPublicHelperMatchesDetect()
+    public void DistinguishesSvgMarkupFromPng()
     {
         ImageFormatSniffer.LooksLikeSvg("<svg></svg>"u8).Should().BeTrue();
         // Raster signatures must not be mistaken for SVG.

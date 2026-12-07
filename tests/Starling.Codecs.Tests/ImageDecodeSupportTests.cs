@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using static Starling.Codecs.Tests.TestImages;
+using Starling.Paint;
 
 namespace Starling.Codecs.Tests;
 
@@ -33,26 +34,14 @@ public sealed class ImageDecodeSupportTests
     }
 
     [TestMethod]
-    public void NativeFormatsMatchWhatTheHostDecodes()
+    [DataRow("image/png", "dot.png")]
+    [DataRow("image/jpeg", "swatch.jpg")]
+    [DataRow("image/webp", "tile.webp")]
+    public void CommonFormatsAreAdvertisedAndDecode(string type, string fixture)
     {
-        AssertMatches("image/png", Fixture("dot.png"));
-        AssertMatches("image/jpeg", Fixture("swatch.jpg"));
-        AssertMatches("image/webp", Fixture("tile.webp"));
-    }
-
-    private static void AssertMatches(string type, byte[] sample)
-    {
-        bool decodes;
-        try
-        {
-            NativeImageDecoder.Decode(sample).Dispose();
-            decodes = true;
-        }
-        catch (ImageDecodeException)
-        {
-            decodes = false;
-        }
-
-        ImageDecodeSupport.CanDecode(type).Should().Be(decodes, type);
+        ImageDecodeSupport.CanDecode(type).Should().BeTrue();
+        ImageDecodeSupport.MimeTypes.Should().Contain(type);
+        using var image = RasterImageDecoder.Decode(Fixture(fixture));
+        image.Width.Should().BePositive();
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using static Starling.Codecs.Tests.TestImages;
+using Starling.Paint;
 
 namespace Starling.Codecs.Tests;
 
@@ -29,7 +30,7 @@ public sealed class AvifDecodeTests
         // quad.avif: sips encoded a 16x16 image with red, green and blue
         // quadrants and a white quadrant at alpha 128. AVIF is lossy, so the
         // quadrant centres are checked with a tolerance.
-        using var img = NativeImageDecoder.Decode(Fixture("quad.avif"));
+        using var img = RasterImageDecoder.Decode(Fixture("quad.avif"));
 
         img.Width.Should().Be(16);
         img.Height.Should().Be(16);
@@ -45,7 +46,7 @@ public sealed class AvifDecodeTests
         RequireAvif();
 
         // orange10.avif: SVT-AV1 encoded 64x64 opaque (255, 128, 0) at 10 bits.
-        using var img = NativeImageDecoder.Decode(Fixture("orange10.avif"));
+        using var img = RasterImageDecoder.Decode(Fixture("orange10.avif"));
 
         img.Width.Should().Be(64);
         img.Height.Should().Be(64);
@@ -58,7 +59,7 @@ public sealed class AvifDecodeTests
         bool decodes;
         try
         {
-            NativeImageDecoder.Decode(Fixture("quad.avif")).Dispose();
+            RasterImageDecoder.Decode(Fixture("quad.avif")).Dispose();
             decodes = true;
         }
         catch (ImageDecodeException)

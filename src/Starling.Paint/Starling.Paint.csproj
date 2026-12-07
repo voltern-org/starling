@@ -11,6 +11,7 @@
     <InternalsVisibleTo Include="Starling.Bench" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Starling.Codecs\Starling.Codecs.csproj" />
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
     <ProjectReference Include="..\Starling.Layout\Starling.Layout.csproj" />
     <ProjectReference Include="..\Starling.Dom\Starling.Dom.csproj" />

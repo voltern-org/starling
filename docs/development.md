@@ -18,17 +18,13 @@ The key is an assembly-scoped community key, which Six Labors permits in a publi
 
 If a sandbox prevents apphost replacement, add `-p:UseAppHost=false`.
 
-Starling decodes GIF, BMP, ICO and CUR in managed code on every OS. PNG, JPEG, WebP and AVIF use the platform codec:
+Starling.Paint uses ImageSharp for GIF, PNG, JPEG, WebP and most BMP images. Starling handles OS/2 2.x headers, run-length encoding, bitfield masks and extended 32-bit uncompressed BMPs. For ICO and CUR, Starling selects the best entry. ImageSharp decodes a selected PNG. Starling decodes a selected bitmap. For uncompressed icon entries, it uses the stored alpha values when available and otherwise applies the transparency mask.
 
-| OS | Codec | AVIF |
-|---|---|---|
-| macOS | ImageIO | macOS 13 and later |
-| Windows | Windows Imaging Component | With the AV1 Video Extension from the Microsoft Store |
-| Linux | One shared library per format | With `libavif16` |
+When an image needs a smaller output buffer, macOS uses ImageIO to scale PNG, JPEG and WebP. Windows uses Windows Imaging Component for PNG and JPEG. Windows WebP and Linux PNG, JPEG and WebP use ImageSharp up to 256 MiB of full-size RGBA pixels. Above that limit, Windows WebP requires an installed decoder. Linux can decode JPEG with `libturbojpeg.so.0` and rejects PNG and WebP.
 
-Linux loads each library on first use: `libpng16.so.16`, `libturbojpeg.so.0`, `libwebp.so.7` and `libavif.so.16`. On Debian 13, install `libpng16-16t64`, `libturbojpeg0`, `libwebp7` and `libavif16`. Ubuntu 24.04 names the JPEG package `libturbojpeg` and the AVIF package `libavif16`. A system that has only `libjpeg.so` cannot decode JPEG images. The build needs none of these libraries.
+AVIF uses the platform decoder. macOS 13 and later include AVIF support. Windows requires an installed AVIF decoder. On Linux, install `libavif.so.16` for AVIF. On Ubuntu 24.04 the packages for oversized JPEG and AVIF are `libturbojpeg` and `libavif16`.
 
-On first use, `ImageDecodeSupport` decodes a tiny sample of each platform format to learn what this host decodes. A missing library or extension removes only its format. Image requests name only those formats in `Accept`, and `<picture>` skips a `<source type>` the host cannot decode. Codec tests for a format the host lacks report inconclusive.
+On first use, `ImageDecodeSupport` decodes an AVIF sample to check host support. Image requests use the supported formats in the `Accept` header. The same check controls AVIF source selection in `<picture>`.
 
 Tests use MSTest on Microsoft Testing Platform. See [tests](../tests/README.md) for targeted runs and optional corpora, and [benchmarks](../bench/README.md) for performance checks. Missing upstream corpora can produce inconclusive tests, so a passing run does not establish full coverage.
 

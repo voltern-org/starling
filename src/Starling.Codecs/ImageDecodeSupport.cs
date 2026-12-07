@@ -5,11 +5,7 @@ using System.Reflection;
 namespace Starling.Codecs;
 
 /// <summary>
-/// The raster image formats <see cref="NativeImageDecoder"/> decodes on this
-/// host. GIF, BMP and ICO decode in managed code everywhere. PNG, JPEG, WebP
-/// and AVIF use the platform codec, so the first use decodes a tiny sample of
-/// each through it once: an AVIF sample fails on macOS before 13, on Windows
-/// without the AV1 Video Extension and on Linux without <c>libavif16</c>.
+/// Raster formats available to Starling. AVIF support depends on the host codec.
 /// </summary>
 /// <remarks>SVG is not a raster format and is never listed here.</remarks>
 public static class ImageDecodeSupport
@@ -43,12 +39,14 @@ public static class ImageDecodeSupport
         (ImageFormat.Ico, "image/x-icon"),
     ];
 
-    private static readonly Lazy<HostFormats> Host = new(Probe);
+    private static readonly Lazy<bool> Avif = new(ProbeAvif);
+    private static readonly Lazy<IReadOnlyList<string>> SupportedTypes = new(() =>
+        Array.AsReadOnly(CanonicalTypes.Where(entry => IsSupported(entry.Format)).Select(entry => entry.MimeType).ToArray()));
 
     /// <summary>One lowercase MIME type per decodable format, newest
     /// formats first: <c>image/avif</c> and <c>image/webp</c> lead when this
     /// host decodes them.</summary>
-    public static IReadOnlyList<string> MimeTypes => Host.Value.MimeTypes;
+    public static IReadOnlyList<string> MimeTypes => SupportedTypes.Value;
 
     /// <summary>Whether this host decodes images of <paramref name="mimeType"/>.
     /// Only the essence counts: case, surrounding whitespace and parameters
@@ -59,60 +57,21 @@ public static class ImageDecodeSupport
     {
         var semicolon = mimeType.IndexOf(';');
         var essence = (semicolon < 0 ? mimeType : mimeType[..semicolon]).Trim(" \t\r\n");
-        return FormatsBySpan.TryGetValue(essence, out var format) && Host.Value.Formats.Contains(format);
+        return FormatsBySpan.TryGetValue(essence, out var format) && IsSupported(format);
     }
 
-    private static HostFormats Probe()
+    private static bool IsSupported(ImageFormat format) => format != ImageFormat.Avif || Avif.Value;
+
+    private static bool ProbeAvif()
     {
-        var formats = new HashSet<ImageFormat> { ImageFormat.Gif, ImageFormat.Bmp, ImageFormat.Ico };
-        IImageDecoder? backend;
-        try
-        {
-            backend = NativeImageDecoder.SelectBackend();
-        }
-        catch (ImageDecodeException)
-        {
-            backend = null;
-        }
-
-        if (backend is not null)
-        {
-            foreach (var (format, sample) in new[]
-            {
-                (ImageFormat.Png, "probe.png"),
-                (ImageFormat.Jpeg, "probe.jpg"),
-                (ImageFormat.Webp, "probe.webp"),
-                (ImageFormat.Avif, "probe.avif"),
-            })
-            {
-                if (Decodes(backend, sample))
-                {
-                    formats.Add(format);
-                }
-            }
-        }
-
-        var types = new List<string>();
-        foreach (var (format, type) in CanonicalTypes)
-        {
-            if (formats.Contains(format))
-            {
-                types.Add(type);
-            }
-        }
-
-        return new HostFormats(formats.ToFrozenSet(), types.AsReadOnly());
-    }
-
-    private static bool Decodes(IImageDecoder backend, string sample)
-    {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Starling.Codecs.Probes." + sample)
-            ?? throw new InvalidOperationException($"The probe sample {sample} is not embedded.");
+        const string resource = "Starling.Codecs.Probes.probe.avif";
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"Missing embedded image probe: {resource}.");
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
         try
         {
-            backend.Decode(bytes).Dispose();
+            NativeImageDecoder.SelectBackend().Decode(bytes).Dispose();
             return true;
         }
         catch (Exception ex) when (ex is ImageDecodeException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -120,6 +79,4 @@ public static class ImageDecodeSupport
             return false;
         }
     }
-
-    private sealed record HostFormats(FrozenSet<ImageFormat> Formats, IReadOnlyList<string> MimeTypes);
 }

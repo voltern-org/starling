@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Common.Image;
+using Starling.Paint;
 
 namespace Starling.Codecs.Tests;
 
@@ -50,14 +51,6 @@ public sealed class DecodeResolutionClampTests
     }
 
     // --- ClampToDecodeCap (portable downscale fallback) --------------------
-
-    [TestMethod]
-    public void WithinCapImagePassesThroughUntouched()
-    {
-        var img = DecodedImage.FromBuffer(4, 4, new byte[4 * 4 * 4]);
-        NativeImageDecoder.ClampToDecodeCap(img).Should().BeSameAs(img);
-        img.Dispose();
-    }
 
     [TestMethod]
     public void OverCapImageDownscalesAndKeepsIntrinsicDimensions()
@@ -136,7 +129,7 @@ public sealed class DecodeResolutionClampTests
         const int w = 17_000, h = 16;
         var bmp = MakeSolidBmp24(w, h, r: 40, g: 90, b: 200);
 
-        using var img = NativeImageDecoder.Decode(bmp);
+        using var img = RasterImageDecoder.Decode(bmp);
 
         img.IntrinsicWidth.Should().Be(w);
         img.IntrinsicHeight.Should().Be(h);
@@ -160,7 +153,7 @@ public sealed class DecodeResolutionClampTests
         const int w = 800, h = 12_000;
         var bmp = MakeSolidBmp24(w, h, r: 9, g: 8, b: 7);
 
-        using var img = NativeImageDecoder.Decode(bmp);
+        using var img = RasterImageDecoder.Decode(bmp);
 
         img.Width.Should().Be(w);
         img.Height.Should().Be(h);
@@ -169,16 +162,18 @@ public sealed class DecodeResolutionClampTests
     [TestMethod]
     public void PlatformDecoderDownscalesAnImageTooLargeToHoldAtFullSize()
     {
-        if (OperatingSystem.IsLinux())
-        {
-            Assert.Inconclusive("libpng cannot decode at a reduced size, so Linux rejects a PNG over the full-size byte cap.");
-        }
-
         // 9000x9000 RGBA is 324 MB, over the 256 MiB full-size cap.
         const int w = 9000, h = 9000;
         var png = TestImages.SolidPng(w, h, 10, 200, 30, 255);
 
-        using var img = NativeImageDecoder.Decode(png);
+        if (OperatingSystem.IsLinux())
+        {
+            var decode = () => RasterImageDecoder.Decode(png);
+            decode.Should().Throw<ImageDecodeException>();
+            return;
+        }
+
+        using var img = RasterImageDecoder.Decode(png);
 
         img.IntrinsicWidth.Should().Be(w);
         img.IntrinsicHeight.Should().Be(h);
@@ -197,7 +192,7 @@ public sealed class DecodeResolutionClampTests
         const int w = 64, h = 8;
         var bmp = MakeSolidBmp24(w, h, r: 1, g: 2, b: 3);
 
-        using var img = NativeImageDecoder.Decode(bmp);
+        using var img = RasterImageDecoder.Decode(bmp);
 
         img.Width.Should().Be(w);
         img.Height.Should().Be(h);

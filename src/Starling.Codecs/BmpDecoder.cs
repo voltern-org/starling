@@ -6,8 +6,7 @@ using Starling.Common.Image;
 namespace Starling.Codecs;
 
 /// <summary>
-/// Managed decoder for Windows bitmaps, on every OS. It reads BMP files and
-/// the device-independent bitmaps (DIBs) inside icons and cursors: core,
+/// Decodes icon and cursor bitmaps and BMP variants that require alpha handling: core,
 /// info, V4 and V5 headers; 1, 2, 4 and 8-bit palettes; 16, 24 and 32-bit
 /// pixels with default or bit-field masks; RLE4 and RLE8; and rows stored
 /// bottom-up or top-down.
@@ -19,59 +18,82 @@ namespace Starling.Codecs;
 /// </remarks>
 internal static class BmpDecoder
 {
-    private const int FileHeaderSize = 14;
     private const int BiRgb = 0;
     private const int BiRle8 = 1;
     private const int BiRle4 = 2;
     private const int BiBitfields = 3;
     private const int BiAlphaBitfields = 6;
 
-    public static DecodedImage Decode(ReadOnlySpan<byte> bytes)
+    public static DecodedImage? TryDecodeBitmap(ReadOnlyMemory<byte> bitmap)
     {
-        if (bytes.Length < FileHeaderSize + 12)
+        const int fileHeaderSize = 14;
+        if (bitmap.Length < fileHeaderSize + 16)
         {
-            throw new ImageDecodeException("BMP: truncated header.");
+            return null;
         }
 
-        var pixelOffset = BinaryPrimitives.ReadUInt32LittleEndian(bytes[10..]);
-        return DecodeDib(bytes, FileHeaderSize, pixelOffset, icon: false);
+        var dib = bitmap[fileHeaderSize..];
+        var header = dib.Span;
+        int size = BinaryPrimitives.ReadInt32LittleEndian(header);
+        if (size < 16 || size > 124 || header.Length < size)
+        {
+            return null;
+        }
+
+        int bitCount = BinaryPrimitives.ReadUInt16LittleEndian(header[14..]);
+        int compression = size >= 20 ? BinaryPrimitives.ReadInt32LittleEndian(header[16..]) : BiRgb;
+        bool os2 = IsOs2Header(size);
+        // These variants need Starling's alpha-mask, unused high-byte or skipped-pixel rules.
+        bool bitfields = compression is BiBitfields or BiAlphaBitfields && bitCount is 16 or 32;
+        bool unusedHighByte = size >= 52 && bitCount == 32 && compression == BiRgb;
+        if (!os2 && !bitfields && !unusedHighByte && compression is not (BiRle4 or BiRle8))
+        {
+            return null;
+        }
+
+        uint offset = BinaryPrimitives.ReadUInt32LittleEndian(bitmap.Span[10..]);
+        if (offset < fileHeaderSize || offset > bitmap.Length)
+        {
+            throw new ImageDecodeException("BMP: invalid pixel offset.");
+        }
+
+        return DecodeDib(dib, (int)offset - fileHeaderSize);
     }
 
-    /// <summary>Decodes the DIB of an icon or cursor entry: the header height
-    /// counts the XOR image and the 1-bit AND mask that follows it.</summary>
-    public static DecodedImage DecodeIconEntry(ReadOnlySpan<byte> entry) =>
-        DecodeDib(entry, 0, pixelOffset: null, icon: true);
+    private static bool IsOs2Header(int size) => size is not (12 or 40 or 52 or 56 or 108 or 124);
 
-    private static DecodedImage DecodeDib(ReadOnlySpan<byte> file, int dibStart, uint? pixelOffset, bool icon)
+    /// <summary>An icon DIB stores both image rows and mask rows in its header height.</summary>
+    public static DecodedImage DecodeIconEntry(ReadOnlyMemory<byte> dib) =>
+        DecodeDib(dib, pixelOffset: null);
+
+    // Standalone BMPs specify the pixel offset. In icons the pixels follow the palette.
+    private static DecodedImage DecodeDib(ReadOnlyMemory<byte> dib, int? pixelOffset)
     {
-        var header = DibHeader.Parse(file, dibStart, icon);
+        var header = DibHeader.Parse(dib.Span, doubleHeight: pixelOffset is null);
         var (width, height, _) = NativeImageDecoder.ValidateDecodedDimensions(header.Width, header.Height);
-        var palette = ReadPalette(file, header);
-        var pixelStart = header.PaletteEnd;
-        if (pixelOffset is { } offset && offset >= header.PaletteStart && offset < file.Length)
+        if (pixelOffset < header.PaletteStart)
         {
-            pixelStart = (int)offset;
+            throw new ImageDecodeException("BMP: pixel data overlaps the header.");
         }
 
-        var src = file.ToArray();
+        int pixelStart = pixelOffset ?? Math.Min(header.PaletteEnd, dib.Length);
+        var palette = ReadPalette(dib.Span[..pixelStart], header);
+        var rows = dib[pixelStart..];
         return DecodedImage.CreatePooled(width, height, dst =>
         {
             dst.Clear();
-            var data = src.AsSpan(Math.Min(pixelStart, src.Length));
-            switch (header.Compression)
+            var data = rows.Span;
+            if (header.Compression is BiRle4 or BiRle8)
             {
-                case BiRle8:
-                case BiRle4:
-                    DecodeRle(data, header, palette, width, height, dst);
-                    break;
-                default:
-                    var usesAlpha = DecodeRows(data, header, palette, width, height, dst);
-                    if (icon && !usesAlpha)
-                    {
-                        ApplyAndMask(data[Math.Min(data.Length, header.RowStride * height)..], header, width, height, dst);
-                    }
+                DecodeRle(data, header, palette, width, height, dst);
+                return;
+            }
 
-                    break;
+            bool usesAlpha = DecodeRows(data, header, palette, width, height, dst);
+            if (pixelOffset is null && !usesAlpha)
+            {
+                int maskOffset = Math.Min(data.Length, header.RowStride * height);
+                ApplyAndMask(data[maskOffset..], header, width, height, dst);
             }
         });
     }
@@ -323,25 +345,25 @@ internal static class BmpDecoder
 
         public int RowStride => (int)((((long)Width * BitCount) + 31) / 32 * 4);
 
-        public static DibHeader Parse(ReadOnlySpan<byte> file, int start, bool icon)
+        public static DibHeader Parse(ReadOnlySpan<byte> file, bool doubleHeight)
         {
-            if (file.Length < start + 4)
+            if (file.Length < 4)
             {
                 throw new ImageDecodeException("BMP: truncated header.");
             }
 
-            var size = BinaryPrimitives.ReadInt32LittleEndian(file[start..]);
+            var size = BinaryPrimitives.ReadInt32LittleEndian(file);
             if (size != 12 && (size < 16 || size > 124))
             {
                 throw new ImageDecodeException($"BMP: unsupported header size {size}.");
             }
 
-            if (file.Length < start + size)
+            if (file.Length < size)
             {
                 throw new ImageDecodeException("BMP: truncated header.");
             }
 
-            var h = file[start..(start + size)];
+            var h = file[..size];
             var core = size == 12;
             long width = core ? BinaryPrimitives.ReadUInt16LittleEndian(h[4..]) : BinaryPrimitives.ReadInt32LittleEndian(h[4..]);
             long height = core ? BinaryPrimitives.ReadInt16LittleEndian(h[6..]) : BinaryPrimitives.ReadInt32LittleEndian(h[8..]);
@@ -349,18 +371,14 @@ internal static class BmpDecoder
             var compression = size >= 20 ? BinaryPrimitives.ReadInt32LittleEndian(h[16..]) : BiRgb;
             var colorsUsed = size >= 36 ? BinaryPrimitives.ReadUInt32LittleEndian(h[32..]) : 0;
             var topDown = height < 0;
-            height = Math.Abs(height);
-            if (icon)
-            {
-                height /= 2;
-            }
+            height = Math.Abs(height) / (doubleHeight ? 2 : 1);
 
             if (width > int.MaxValue || height > int.MaxValue)
             {
                 throw new ImageDecodeException($"BMP: dimensions {width}x{height} exceed the supported range.");
             }
 
-            var osTwo = size is not (12 or 40 or 52 or 56 or 108 or 124);
+            var osTwo = IsOs2Header(size);
             var valid = (compression, bitCount) switch
             {
                 (BiRgb, 1 or 2 or 4 or 8 or 16 or 24 or 32) => true,
@@ -387,12 +405,12 @@ internal static class BmpDecoder
                 else
                 {
                     maskBytes = count * 4;
-                    if (file.Length < start + size + maskBytes)
-                    {
-                        throw new ImageDecodeException("BMP: truncated bit-field masks.");
-                    }
+                    m = file[size..];
+                }
 
-                    m = file[(start + size)..];
+                if (m.Length < count * 4)
+                {
+                    throw new ImageDecodeException("BMP: truncated bit-field masks.");
                 }
 
                 masks = new ChannelMasks(
@@ -406,7 +424,7 @@ internal static class BmpDecoder
             return new DibHeader((int)width, (int)height, bitCount, compression, topDown, core)
             {
                 Masks = masks,
-                PaletteStart = start + size + maskBytes,
+                PaletteStart = size + maskBytes,
                 PaletteBytes = paletteCount * (core ? 3 : 4),
             };
         }

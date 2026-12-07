@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using static Starling.Codecs.Tests.TestImages;
+using Starling.Paint;
 
 namespace Starling.Codecs.Tests;
 
-/// <summary>ICO and CUR decoding. Entries encoded as BMP decode on every OS.
-/// PNG entries need the host's PNG codec.</summary>
+/// <summary>ICO and CUR entry selection, pixel decoding, and transparency.</summary>
 [TestClass]
 public sealed class IcoDecoderTests
 {
@@ -14,7 +14,7 @@ public sealed class IcoDecoderTests
     {
         // quad.ico: sips wrote a 16x16 32-bit entry with red, green and blue
         // quadrants and a white quadrant at alpha 128.
-        using var img = NativeImageDecoder.Decode(Fixture("quad.ico"));
+        using var img = RasterImageDecoder.Decode(Fixture("quad.ico"));
 
         img.Width.Should().Be(16);
         img.Height.Should().Be(16);
@@ -27,7 +27,7 @@ public sealed class IcoDecoderTests
     [TestMethod]
     public void AndMaskMakesPixelsTransparent()
     {
-        using var img = NativeImageDecoder.Decode(Icon(1, (2, 2, 24, MaskedBlue2x2())));
+        using var img = RasterImageDecoder.Decode(Icon(1, (2, 2, 24, MaskedBlue2x2())));
 
         img.Width.Should().Be(2);
         img.Height.Should().Be(2);
@@ -39,56 +39,40 @@ public sealed class IcoDecoderTests
     [TestMethod]
     public void DecodesCursor()
     {
-        using var img = NativeImageDecoder.Decode(Icon(2, (2, 2, 24, MaskedBlue2x2())));
+        using var img = RasterImageDecoder.Decode(Icon(2, (2, 2, 24, MaskedBlue2x2())));
 
         PixelAt(img, 1, 1).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
     }
 
     [TestMethod]
-    public void PicksTheLargestEntryByDefault()
+    [DataRow(1)]
+    [DataRow(2)]
+    public void PicksTheLargestEntryByDefault(int type)
     {
-        RequirePng();
-        var ico = Icon(1, (2, 2, 24, MaskedBlue2x2()), (32, 32, 32, SolidPng(32, 32, 0, 255, 0, 255)));
+        var ico = Icon(type, (2, 2, 24, MaskedBlue2x2()), (32, 32, 32, SolidPng(32, 32, 0, 255, 0, 128)));
 
-        using var img = NativeImageDecoder.Decode(ico);
+        using var img = RasterImageDecoder.Decode(ico);
 
         img.Width.Should().Be(32);
-        PixelAt(img, 5, 5).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255));
+        PixelAt(img, 5, 5).Should().Be(((byte)0, (byte)255, (byte)0, (byte)128));
     }
 
     [TestMethod]
-    public void PicksTheSmallestEntryThatCoversTheRequestedSize()
+    public void PicksTheDeeperIconEntryWhenDimensionsMatch()
     {
-        RequirePng();
-        var ico = Icon(
-            1,
-            (64, 64, 32, SolidPng(64, 64, 255, 0, 0, 255)),
-            (2, 2, 24, MaskedBlue2x2()),
-            (32, 32, 32, SolidPng(32, 32, 0, 255, 0, 255)));
+        var ico = Icon(1, (2, 2, 24, MaskedBlue2x2()), (2, 2, 32, SolidPng(2, 2, 0, 255, 0, 128)));
 
-        using var small = IcoDecoder.Decode(ico, desiredSize: 2);
-        using var mid = IcoDecoder.Decode(ico, desiredSize: 20);
-        using var big = IcoDecoder.Decode(ico, desiredSize: 500);
+        using var image = RasterImageDecoder.Decode(ico);
 
-        small.Width.Should().Be(2);
-        mid.Width.Should().Be(32);
-        big.Width.Should().Be(64);
+        PixelAt(image, 0, 0).Should().Be(((byte)0, (byte)255, (byte)0, (byte)128));
     }
 
     [TestMethod]
     public void EmptyDirectoryThrows()
     {
-        var act = () => NativeImageDecoder.Decode(new byte[] { 0, 0, 1, 0, 0, 0 });
+        var act = () => RasterImageDecoder.Decode(new byte[] { 0, 0, 1, 0, 0, 0 });
 
         act.Should().Throw<ImageDecodeException>();
-    }
-
-    private static void RequirePng()
-    {
-        if (!ImageDecodeSupport.CanDecode("image/png"))
-        {
-            Assert.Inconclusive("This host has no PNG codec, so PNG-encoded icon entries cannot decode.");
-        }
     }
 
     /// <summary>A 2x2 24-bit icon DIB: blue, with the AND mask set for the

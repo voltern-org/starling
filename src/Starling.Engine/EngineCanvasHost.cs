@@ -41,7 +41,7 @@ internal static class EngineCanvasHost
     {
         try
         {
-            return ImageFetcher.Decode(bytes.Span, budget: null).PixelsAtConcreteSize(300, 150);
+            return ImageFetcher.Decode(bytes, budget: null).PixelsAtConcreteSize(300, 150);
         }
         catch (Exception ex) when (ex is ImageDecodeException or SvgDecodeException)
         {

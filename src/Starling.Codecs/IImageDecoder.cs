@@ -7,9 +7,7 @@ namespace Starling.Codecs;
 /// <see cref="DecodedImage"/> (straight RGBA8888, top-down, tightly packed).
 /// </summary>
 /// <remarks>
-/// Each platform backend (macOS ImageIO, Windows WIC, Linux libpng/libjpeg/libavif/
-/// libwebp) implements this. <see cref="NativeImageDecoder"/> is the public
-/// entry point that dispatches to the right one via <see cref="OperatingSystem"/>
+/// Each platform backend (macOS ImageIO, Windows WIC, Linux libturbojpeg or libavif) implements this. <see cref="NativeImageDecoder"/> selects the backend through <see cref="OperatingSystem"/>
 /// runtime guards.
 /// </remarks>
 internal interface IImageDecoder

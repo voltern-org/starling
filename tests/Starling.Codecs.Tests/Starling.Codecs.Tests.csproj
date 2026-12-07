@@ -8,6 +8,7 @@
     <PackageReference Include="AwesomeAssertions" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Starling.Paint\Starling.Paint.csproj" />
     <ProjectReference Include="..\..\src\Starling.Codecs\Starling.Codecs.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -1,11 +1,10 @@
 using AwesomeAssertions;
+using Starling.Paint;
+
 namespace Starling.Codecs.Tests;
 
 /// <summary>
-/// End-to-end decode tests for <see cref="NativeImageDecoder"/>. The actual
-/// decode runs on whatever OS the test executes on — macOS uses ImageIO,
-/// Windows uses WIC, Linux uses libpng/libjpeg/libwebp. A test whose format
-/// this host has no codec for reports inconclusive with the reason.
+/// End-to-end raster decoding through the public paint entry point.
 /// </summary>
 [TestClass]
 public sealed class NativeImageDecoderTests
@@ -31,20 +30,20 @@ public sealed class NativeImageDecoderTests
         return (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]);
     }
 
-    private static void RequireCodec(string mimeType)
-    {
-        if (!ImageDecodeSupport.CanDecode(mimeType))
-        {
-            Assert.Inconclusive($"This host has no {mimeType} codec. docs/development.md lists the Linux libraries.");
-        }
-    }
-
     // --- failure paths (run on every OS) -----------------------------------
+
+    [TestMethod]
+    public void ConvertsLinearGrayPngToSrgb()
+    {
+        // The embedded profile defines linear RGB. Linear 128/255 maps to sRGB 188/255.
+        using var image = RasterImageDecoder.Decode(Fixture("linear-gray.png"));
+        PixelAt(image.Pixels.Span, image.Width, 0, 0).Should().Be(((byte)188, (byte)188, (byte)188, (byte)255));
+    }
 
     [TestMethod]
     public void EmptyBufferThrows()
     {
-        var act = () => NativeImageDecoder.Decode(ReadOnlySpan<byte>.Empty);
+        var act = () => RasterImageDecoder.Decode(ReadOnlyMemory<byte>.Empty);
         act.Should().Throw<ImageDecodeException>();
     }
 
@@ -52,7 +51,7 @@ public sealed class NativeImageDecoderTests
     public void UnrecognisedBytesThrow()
     {
         byte[] garbage = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB];
-        var act = () => NativeImageDecoder.Decode(garbage);
+        var act = () => RasterImageDecoder.Decode(garbage);
         act.Should().Throw<ImageDecodeException>()
             .WithMessage("*Unrecognised image format*");
     }
@@ -63,16 +62,8 @@ public sealed class NativeImageDecoderTests
         // Valid PNG signature so the sniffer accepts it, but no actual chunks —
         // the native codec must reject it as ImageDecodeException.
         byte[] truncated = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x00];
-        var act = () => NativeImageDecoder.Decode(truncated);
+        var act = () => RasterImageDecoder.Decode(truncated);
         act.Should().Throw<ImageDecodeException>();
-    }
-
-    [TestMethod]
-    public void SelectBackendReturnsABackendForThisOs()
-    {
-        // On every CI OS one of the three guards matches; assert no throw.
-        var backend = NativeImageDecoder.SelectBackend();
-        backend.Should().NotBeNull();
     }
 
     [TestMethod]
@@ -95,20 +86,12 @@ public sealed class NativeImageDecoderTests
     }
 
     [TestMethod]
-    public void SvgIsReportedByIsSvg()
-    {
-        NativeImageDecoder.IsSvg("<svg></svg>"u8).Should().BeTrue();
-        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        NativeImageDecoder.IsSvg(png).Should().BeFalse();
-    }
-
-    [TestMethod]
     public void SvgBytesThrowFromNativePathWithGuidance()
     {
         // SVG must not reach the OS-native raster codecs; Decode rejects it with
         // a message pointing at the managed rasterizer (the engine routes around
-        // this via NativeImageDecoder.IsSvg before calling Decode).
-        var act = () => NativeImageDecoder.Decode("<svg></svg>"u8);
+        // this via ImageFormatSniffer.LooksLikeSvg before calling Decode).
+        var act = () => RasterImageDecoder.Decode("<svg></svg>"u8.ToArray());
         act.Should().Throw<ImageDecodeException>().WithMessage("*managed SVG rasterizer*");
     }
 
@@ -117,8 +100,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesPngDimensions()
     {
-        RequireCodec("image/png");
-        using var img = NativeImageDecoder.Decode(Fixture("dot.png"));
+        using var img = RasterImageDecoder.Decode(Fixture("dot.png"));
         img.Width.Should().Be(4);
         img.Height.Should().Be(4);
         img.Pixels.Length.Should().Be(4 * 4 * 4);
@@ -127,8 +109,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesPngCornerPixels()
     {
-        RequireCodec("image/png");
-        using var img = NativeImageDecoder.Decode(Fixture("dot.png"));
+        using var img = RasterImageDecoder.Decode(Fixture("dot.png"));
         var px = img.Pixels.Span;
 
         // dot.png: (0,0) opaque red, (3,0) opaque green, (0,3) opaque blue,
@@ -149,8 +130,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesJpegDimensions()
     {
-        RequireCodec("image/jpeg");
-        using var img = NativeImageDecoder.Decode(Fixture("swatch.jpg"));
+        using var img = RasterImageDecoder.Decode(Fixture("swatch.jpg"));
         img.Width.Should().Be(8);
         img.Height.Should().Be(8);
         img.Pixels.Length.Should().Be(8 * 8 * 4);
@@ -159,8 +139,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesJpegPixelsNearGray()
     {
-        RequireCodec("image/jpeg");
-        using var img = NativeImageDecoder.Decode(Fixture("swatch.jpg"));
+        using var img = RasterImageDecoder.Decode(Fixture("swatch.jpg"));
         var px = img.Pixels.Span;
 
         // JPEG is lossy; a flat fill survives within a few levels. Check the
@@ -177,8 +156,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesWebpDimensions()
     {
-        RequireCodec("image/webp");
-        using var img = NativeImageDecoder.Decode(Fixture("tile.webp"));
+        using var img = RasterImageDecoder.Decode(Fixture("tile.webp"));
         img.Width.Should().Be(4);
         img.Height.Should().Be(4);
         img.Pixels.Length.Should().Be(4 * 4 * 4);
@@ -187,8 +165,7 @@ public sealed class NativeImageDecoderTests
     [TestMethod]
     public void DecodesWebpPixels()
     {
-        RequireCodec("image/webp");
-        using var img = NativeImageDecoder.Decode(Fixture("tile.webp"));
+        using var img = RasterImageDecoder.Decode(Fixture("tile.webp"));
         var px = img.Pixels.Span;
 
         // tile.webp is lossless solid orange (255,128,0,255).
@@ -204,11 +181,17 @@ public sealed class NativeImageDecoderTests
     // offset-interlaced-first.png is ImageMagick's coalesced first frame.
 
     [TestMethod]
-    public void DecodesGifFirstFrameOntoTheLogicalScreen()
+    [DataRow(0)]
+    [DataRow(2)]
+    [DataRow(3)]
+    public void DecodesGifFirstFrameOntoTheLogicalScreen(int disposalMethod)
     {
-        RequireCodec("image/png");
-        using var gif = NativeImageDecoder.Decode(Fixture("offset-interlaced.gif"));
-        using var expected = NativeImageDecoder.Decode(Fixture("offset-interlaced-first.png"));
+        var bytes = Fixture("offset-interlaced.gif");
+        int control = bytes.AsSpan().IndexOf(new byte[] { 0x21, 0xf9, 4 });
+        control.Should().BeGreaterThanOrEqualTo(0);
+        bytes[control + 3] = (byte)((bytes[control + 3] & 0xe3) | (disposalMethod << 2));
+        using var gif = RasterImageDecoder.Decode(bytes);
+        using var expected = RasterImageDecoder.Decode(Fixture("offset-interlaced-first.png"));
 
         gif.Width.Should().Be(40);
         gif.Height.Should().Be(28);
@@ -232,7 +215,7 @@ public sealed class NativeImageDecoderTests
             2, 2, 0x4C, 0x01, 0,                   // LZW data
             0x3B,
         ];
-        var act = () => NativeImageDecoder.Decode(gif);
+        var act = () => RasterImageDecoder.Decode(gif);
         act.Should().Throw<ImageDecodeException>().WithMessage("*invalid dimensions 0x1*");
     }
 }

@@ -11,11 +11,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Starling.Paint" />
     <InternalsVisibleTo Include="Starling.Codecs.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <!-- One tiny sample per platform-decoded format; ImageDecodeSupport decodes each once to learn what this host supports. -->
-    <EmbeddedResource Include="Probes\*" LogicalName="Starling.Codecs.Probes.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Probes\probe.avif" LogicalName="Starling.Codecs.Probes.probe.avif" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />

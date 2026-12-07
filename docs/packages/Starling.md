@@ -17,7 +17,7 @@ starling render https://example.com -o example.png --viewport 1280x800
 
 `render` and `browse` tell the terminal what they are doing with the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), an escape sequence numbered 7501. `render` says working, then done or error, when stderr is a terminal. `browse` says working while a page loads and idle once it is ready.
 
-On Linux, image decoding uses libpng, libturbojpeg, libwebp and libavif at runtime. Each one that is missing removes only its format.
+On Linux, AVIF requires libavif. Oversized JPEG images require libturbojpeg. See the [image decoding requirements](https://github.com/voltern-org/starling/blob/main/docs/development.md).
 
 To embed the engine in a .NET app, use the `Starling.Engine` package. See the [repository](https://github.com/voltern-org/starling) for documentation.
 

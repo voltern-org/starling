@@ -11,6 +11,7 @@ using Starling.Net;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
+using Starling.Paint;
 using Starling.Paint.Svg;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -24,10 +25,6 @@ namespace Starling.Engine;
 /// images and disposes them when the fetcher itself is disposed.
 /// </summary>
 /// <remarks>
-/// The actual decode goes through <see cref="NativeImageDecoder"/> — the
-/// OS-native codec seam (ImageIO / WIC / libpng+libjpeg+libwebp) — which hands
-/// back a backend-neutral <see cref="ImageSource"/> so nothing downstream
-/// names a concrete decoder type.
 /// <para>
 /// Caches per absolute URL so an image referenced N times decodes once. The
 /// fetcher is fail-soft: a network or decode failure leaves the element
@@ -542,11 +539,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             }
 
             Activity.Current?.SetTag("bytes", body.Bytes.Length);
-            // SVG is a vector (XML) format the OS-native raster codecs cannot
-            // touch. Sniff it first and route to the pure-managed rasterizer in
-            // Starling.Paint (ImageSharp.Drawing); everything else goes through
-            // NativeImageDecoder, which sniffs PNG/JPEG/WebP/GIF/BMP and decodes
-            // via the OS-native codec.
             var decoded = Decode(body.Bytes, Pixels);
             if (decoded is DecodedImage raster)
             {
@@ -691,11 +683,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     }
 
     /// <summary>Parses an SVG, whose rasters <paramref name="budget"/> charges,
-    /// and decodes any other format with the native codecs.</summary>
+    /// or decodes a raster image into RGBA pixels.</summary>
     /// <exception cref="ImageDecodeException">The bytes are not a supported raster image.</exception>
     /// <exception cref="SvgDecodeException">The bytes are not a valid SVG.</exception>
-    internal static ImageSource Decode(ReadOnlySpan<byte> bytes, PixelBudget? budget) =>
-        NativeImageDecoder.IsSvg(bytes) ? SvgImage.Parse(bytes, currentColor: null, budget) : NativeImageDecoder.Decode(bytes);
+    internal static ImageSource Decode(ReadOnlyMemory<byte> bytes, PixelBudget? budget) =>
+        ImageFormatSniffer.LooksLikeSvg(bytes.Span) ? SvgImage.Parse(bytes.Span, currentColor: null, budget) : RasterImageDecoder.Decode(bytes);
 
     private static StarlingUrl? ResolveAbsolute(string src, StarlingUrl? baseUrl)
     {

@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace Starling.Codecs;
 
-/// <summary>The container formats <see cref="NativeImageDecoder"/> recognises.</summary>
+/// <summary>The image container formats Starling recognises.</summary>
 internal enum ImageFormat
 {
     Unknown = 0,
@@ -31,14 +31,14 @@ internal enum ImageFormat
 /// raster signatures. The specification has no AVIF row, so AVIF follows the
 /// ISO base media file type box rule of §6.2.1 with the AVIF brands.
 /// </summary>
-internal static class ImageFormatSniffer
+public static class ImageFormatSniffer
 {
     /// <summary>
     /// Inspect the header of <paramref name="bytes"/> and return the detected
     /// <see cref="ImageFormat"/>, or <see cref="ImageFormat.Unknown"/> if no
     /// signature matches.
     /// </summary>
-    public static ImageFormat Detect(ReadOnlySpan<byte> bytes)
+    internal static ImageFormat Detect(ReadOnlySpan<byte> bytes)
     {
         // PNG: 89 50 4E 47 0D 0A 1A 0A
         if (bytes.Length >= 8 &&
@@ -100,10 +100,7 @@ internal static class ImageFormatSniffer
     }
 
     /// <summary>
-    /// True when <paramref name="bytes"/> appears to be an SVG document. Public
-    /// so the engine — which cannot see the internal <see cref="ImageFormat"/>
-    /// enum — can route SVG bytes to the managed rasterizer instead of the
-    /// OS-native raster codecs (which would reject XML).
+    /// True when the content prefix identifies an SVG document.
     /// </summary>
     public static bool LooksLikeSvg(ReadOnlySpan<byte> bytes)
     {

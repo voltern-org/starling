@@ -5,7 +5,7 @@ using Starling.Common.Image;
 
 namespace Starling.Codecs;
 
-public static class NativeImageDecoder
+internal static class NativeImageDecoder
 {
     /// <summary>The largest full-size RGBA buffer a decoder that cannot scale
     /// while decoding may allocate before the clamp downscales it.</summary>
@@ -20,49 +20,6 @@ public static class NativeImageDecoder
 
     /// <summary>The longest side a retained decoded image has.</summary>
     internal const int MaxDecodeSide = 16_384;
-
-    /// <summary>
-    /// Decodes a complete PNG, JPEG, WebP, GIF, BMP, ICO, CUR or AVIF image,
-    /// identified by its content. GIF decodes its first frame. An image over
-    /// <see cref="MaxDecodePixels"/> or <see cref="MaxDecodeSide"/> decodes at
-    /// a reduced size and reports its true size as the intrinsic size. The
-    /// caller owns the result and must dispose it.
-    /// </summary>
-    /// <exception cref="ImageDecodeException">
-    /// The bytes are empty, SVG, an unrecognised format, corrupt or
-    /// truncated, a format this host has no codec for (see
-    /// <see cref="ImageDecodeSupport"/>), or too large to decode.
-    /// </exception>
-    public static DecodedImage Decode(ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.IsEmpty)
-        {
-            throw new ImageDecodeException("Cannot decode an empty image buffer.");
-        }
-
-        var format = ImageFormatSniffer.Detect(bytes);
-        var decoded = format switch
-        {
-            ImageFormat.Svg => throw new ImageDecodeException(
-                "SVG is a vector format and cannot be decoded by the OS-native raster " +
-                "codecs. Route it to the managed SVG rasterizer (Starling.Paint); the " +
-                "engine does this automatically via ImageFormatSniffer.LooksLikeSvg."),
-            ImageFormat.Unknown => throw new ImageDecodeException(
-                "Unrecognised image format: no PNG/JPEG/WebP/GIF/BMP/ICO/AVIF signature in the leading bytes."),
-
-            // GIF, BMP and icons decode in managed code on every OS: Linux has
-            // no system codec for them, and WIC returns a GIF's first frame at
-            // its own size instead of placing it on the logical screen.
-            ImageFormat.Gif => GifDecoder.Decode(bytes),
-            ImageFormat.Bmp => BmpDecoder.Decode(bytes),
-            ImageFormat.Ico => IcoDecoder.Decode(bytes, desiredSize: null),
-            _ => SelectBackend().Decode(bytes),
-        };
-
-        // ImageIO and WIC scale while decoding. For the other decoders this
-        // downscales the full-size result before anything retains it.
-        return ClampToDecodeCap(decoded);
-    }
 
     /// <summary>
     /// Target pixel-buffer size for an image of the given intrinsic size:
@@ -231,16 +188,6 @@ public static class NativeImageDecoder
 
         return ((int)width, (int)height, (int)bytes);
     }
-
-    /// <summary>
-    /// True when <paramref name="bytes"/> sniff as an SVG document. The engine
-    /// uses this to route SVG to the managed vector rasterizer
-    /// (<c>Starling.Paint</c>) instead of this OS-native raster path, which can
-    /// only decode bitmap containers. Exposed publicly because the
-    /// <see cref="ImageFormat"/> enum and its sniffer are internal to this
-    /// interop seam.
-    /// </summary>
-    public static bool IsSvg(ReadOnlySpan<byte> bytes) => ImageFormatSniffer.LooksLikeSvg(bytes);
 
     /// <summary>
     /// Pick the decoder backend for the current OS. Split out so tests can

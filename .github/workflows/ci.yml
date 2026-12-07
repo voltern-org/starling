@@ -28,11 +28,6 @@ jobs:
           # global.json pins the SDK.
           # Install from it so CI always matches the repo's pinned SDK.
           global-json-file: global.json
-      - name: Install native codec libs (Linux)
-        if: runner.os == 'Linux'
-        # Starling.Codecs' Linux decoder tests dlopen these at runtime; the
-        # ubuntu runner does not ship libwebp by default.
-        run: sudo apt-get update && sudo apt-get install -y libpng16-16 libturbojpeg libwebp7
       - name: Restore (locked)
         run: dotnet restore --locked-mode
       - name: Build
@@ -72,7 +67,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Install native codec libs
-        run: sudo apt-get update && sudo apt-get install -y libpng16-16t64 libturbojpeg libwebp7 libavif16
+        run: sudo apt-get update && sudo apt-get install -y libturbojpeg libavif16
       - name: Test (Codecs)
         run: dotnet test tests/Starling.Codecs.Tests -c Debug
 
