@@ -148,7 +148,7 @@ public class StarlingHttpClientTests
     [Spec("RFC9112", "https://www.rfc-editor.org/rfc/rfc9112#section-9.3", "9.3 Persistence")]
     public async Task Consecutive_GETs_to_an_HTTP_1_0_server_that_closes_each_connection_both_succeed()
     {
-        using var server = await Http10Server.StartAsync();
+        using var server = Http10Server.Start();
         using var client = new StarlingHttpClient();
 
         var first = await client.GetAsync($"http://127.0.0.1:{server.Port}/a", CancellationToken.None);
@@ -159,6 +159,22 @@ public class StarlingHttpClientTests
         Encoding.ASCII.GetString(first.Value.Body.Span).Should().Be("/a");
         Encoding.ASCII.GetString(second.Value.Body.Span).Should().Be("/b");
         second.Value.Headers.GetAll("Connection").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [Spec("RFC9112", "https://www.rfc-editor.org/rfc/rfc9112#section-9.3", "9.3 Persistence")]
+    public async Task Concurrent_GETs_to_an_HTTP_1_0_server_that_closes_each_connection_all_succeed()
+    {
+        using var server = Http10Server.Start();
+        using var client = new StarlingHttpClient();
+
+        for (var round = 0; round < 5; round++)
+        {
+            var paths = Enumerable.Range(0, 40).Select(i => $"/{round}-{i}").ToArray();
+            var results = await Task.WhenAll(paths.Select(path => client.GetAsync($"http://127.0.0.1:{server.Port}{path}", CancellationToken.None)));
+
+            results.Select(r => r.IsOk ? Encoding.ASCII.GetString(r.Value.Body.Span) : r.Error.ToString()).Should().Equal(paths);
+        }
     }
 
     [TestMethod]
@@ -328,11 +344,11 @@ internal sealed class Http10Server : IDisposable
         _accept = Task.Run(AcceptLoop);
     }
 
-    public static Task<Http10Server> StartAsync()
+    public static Http10Server Start()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        return Task.FromResult(new Http10Server(listener));
+        return new Http10Server(listener);
     }
 
     private async Task AcceptLoop()
