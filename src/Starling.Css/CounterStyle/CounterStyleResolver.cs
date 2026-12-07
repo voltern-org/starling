@@ -172,14 +172,19 @@ public sealed partial class CounterStyleResolver
     {
         // An extends rule takes its base's algorithm + any descriptors it does
         // not itself specify. If the base is itself a user style, recurse.
-        if (_userStyles.TryGetValue(baseName, out var baseRule))
+        if (!_userStyles.TryGetValue(baseName, out var baseRule))
+        {
+            baseRule = PredefinedAdditiveStyleFor(baseName.Trim().ToLowerInvariant());
+        }
+
+        if (baseRule is not null)
         {
             if (baseRule.System == CounterSystem.Extends && baseRule.ExtendsName is { } grand && depth < 32)
             {
                 baseRule = MergeExtends(baseRule, grand, depth + 1);
             }
 
-            return rule with
+            var effective = rule with
             {
                 System = baseRule.System,
                 ExtendsName = baseRule.ExtendsName,
@@ -192,8 +197,11 @@ public sealed partial class CounterStyleResolver
                 HasExplicitRange = rule.HasExplicitRange || baseRule.HasExplicitRange,
                 PadLength = rule.PadLength > 0 ? rule.PadLength : baseRule.PadLength,
                 PadSymbol = rule.PadLength > 0 ? rule.PadSymbol : baseRule.PadSymbol,
-                Fallback = rule.Fallback != "decimal" ? rule.Fallback : baseRule.Fallback,
             };
+
+            return !rule.HasExplicitFallback && baseRule.HasExplicitFallback
+                ? effective with { Fallback = baseRule.Fallback }
+                : effective;
         }
         // Extends a predefined style: render directly via the predefined path,
         // but the extends rule may override affixes/range. We synthesize an
@@ -205,14 +213,14 @@ public sealed partial class CounterStyleResolver
 
     private string RenderUserStyleResolved(CounterStyleRule rule, int value, int depth, bool signed)
     {
-        if (OutOfRange(rule, value))
-        {
-            return RenderCore(rule.Fallback, value, depth + 1, signed);
-        }
-
         if (rule.System == CounterSystem.Extends && rule.ExtendsName is { } baseName)
         {
             return RenderPredefinedExtension(rule, baseName, value, depth, signed);
+        }
+
+        if (OutOfRange(rule, value))
+        {
+            return RenderCore(rule.Fallback, value, depth + 1, signed);
         }
 
         var negative = value < 0 && UsesNegativeSign(rule.System);
@@ -236,19 +244,16 @@ public sealed partial class CounterStyleResolver
     private string RenderPredefinedExtension(CounterStyleRule rule, string baseName, int value, int depth, bool signed)
     {
         var name = baseName.Trim().ToLowerInvariant();
-        if (EastAsianNumberingFor(name) is not null && !InEastAsianRange(value))
+        var ordinal = CjkOrdinalSymbols(name);
+        var eastAsian = EastAsianNumberingFor(name);
+        if (OutOfRange(rule, value)
+            || (ordinal is not null && (value < 1 || value > ordinal.Length))
+            || (eastAsian is not null && !InEastAsianRange(value))
+            || (value < 0 && IsNonnegativePredefined(name) && !rule.HasExplicitRange))
         {
-            return RenderCore(rule.Fallback == "decimal" ? "cjk-decimal" : rule.Fallback, value, depth + 1, signed);
-        }
-
-        if (name is "cjk-earthly-branch" or "cjk-heavenly-stem" && value < 1)
-        {
-            return RenderCore(rule.Fallback == "decimal" ? "cjk-decimal" : rule.Fallback, value, depth + 1, signed);
-        }
-
-        if (value < 0 && IsNonnegativePredefined(name) && !rule.HasExplicitRange)
-        {
-            return RenderCore(rule.Fallback, value, depth + 1, signed);
+            var fallback = !rule.HasExplicitFallback && (ordinal is not null || eastAsian is not null)
+                ? "cjk-decimal" : rule.Fallback;
+            return RenderCore(fallback, value, depth + 1, signed);
         }
 
         var negative = value < 0 && !IsGlyph(name);
@@ -542,6 +547,16 @@ public sealed partial class CounterStyleResolver
             return signed && value < 0 ? "-" + digits : digits;
         }
 
+        if (CjkOrdinalSymbols(name) is { } ordinal)
+        {
+            return FixedOrdinal(value, ordinal, depth);
+        }
+
+        if (PredefinedAdditiveStyleFor(name) is { } additive)
+        {
+            return RenderUserStyleResolved(additive, value, depth, signed);
+        }
+
         switch (name)
         {
             case "disc":
@@ -555,20 +570,8 @@ public sealed partial class CounterStyleResolver
             case "cjk-decimal":
                 return value < 0 ? RenderCore("decimal", value, depth + 1)
                     : LocalizedDecimal(value, default, "〇一二三四五六七八九");
-            case "cjk-heavenly-stem":
-                return FixedOrdinal(value, "甲乙丙丁戊己庚辛壬癸", depth);
-            case "cjk-earthly-branch":
-                return FixedOrdinal(value, "子丑寅卯辰巳午未申酉戌亥", depth);
             case "decimal-leading-zero":
                 return DecimalLeadingZero(value);
-            case "armenian" or "upper-armenian":
-                return RenderUserStyleResolved(PredefinedAdditiveCounterStyles.Armenian, value, depth, signed);
-            case "lower-armenian":
-                return RenderUserStyleResolved(PredefinedAdditiveCounterStyles.LowerArmenian, value, depth, signed);
-            case "georgian":
-                return RenderUserStyleResolved(PredefinedAdditiveCounterStyles.Georgian, value, depth, signed);
-            case "hebrew":
-                return RenderUserStyleResolved(PredefinedAdditiveCounterStyles.Hebrew, value, depth, signed);
             case "lower-roman":
                 return Roman(value, upper: false, depth);
             case "upper-roman":
@@ -628,6 +631,22 @@ public sealed partial class CounterStyleResolver
 
         return new string(digits[start..]);
     }
+
+    private static string? CjkOrdinalSymbols(string name) => name switch
+    {
+        "cjk-heavenly-stem" => "甲乙丙丁戊己庚辛壬癸",
+        "cjk-earthly-branch" => "子丑寅卯辰巳午未申酉戌亥",
+        _ => null,
+    };
+
+    private static CounterStyleRule? PredefinedAdditiveStyleFor(string name) => name switch
+    {
+        "armenian" or "upper-armenian" => PredefinedAdditiveCounterStyles.Armenian,
+        "lower-armenian" => PredefinedAdditiveCounterStyles.LowerArmenian,
+        "georgian" => PredefinedAdditiveCounterStyles.Georgian,
+        "hebrew" => PredefinedAdditiveCounterStyles.Hebrew,
+        _ => null,
+    };
 
     private string FixedOrdinal(int value, string symbols, int depth)
         => value >= 1 && value <= symbols.Length

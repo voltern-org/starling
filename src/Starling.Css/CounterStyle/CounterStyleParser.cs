@@ -62,7 +62,7 @@ public static class CounterStyleParser
         IReadOnlyList<(int? Low, int? High)> rangeSegments = [];
         var padLength = 0;
         var padSymbol = "";
-        var fallback = "decimal";
+        string? fallback = null;
 
         foreach (var decl in rule.Declarations)
         {
@@ -121,8 +121,12 @@ public static class CounterStyleParser
             RangeSegments = rangeSegments,
             PadLength = padLength,
             PadSymbol = padSymbol,
-            Fallback = fallback,
         };
+        if (fallback is not null)
+        {
+            counterStyle = counterStyle with { Fallback = fallback };
+        }
+
         return true;
     }
 

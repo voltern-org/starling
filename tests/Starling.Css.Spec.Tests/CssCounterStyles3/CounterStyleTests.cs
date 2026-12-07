@@ -97,6 +97,22 @@ public sealed class CounterStyleTests
         resolver.Render("invalid", 4).Should().Be("4. ");
     }
 
+    [TestMethod]
+    [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#extends-system", section: "3.1.7")]
+    [DataRow("cjk-heavenly-stem", "fallback: lower-roman", 11, "xi、")]
+    [DataRow("cjk-earthly-branch", "fallback: decimal", 13, "13、")]
+    [DataRow("cjk-earthly-branch", "", 13, "一三、")]
+    [DataRow("armenian", "fallback: arabic-indic", -1, "-١. ")]
+    [DataRow("georgian", "fallback: thai", 20000, "๒๐๐๐๐. ")]
+    [DataRow("hebrew", "fallback: arabic-indic", 11000, "١١٠٠٠. ")]
+    public void Extensions_preserve_predefined_ranges_and_honor_authored_fallbacks(
+        string baseName, string descriptors, int value, string expected)
+    {
+        var resolver = ResolverFor($"@counter-style example {{ system: extends {baseName}; {descriptors} }}");
+
+        resolver.Render("example", value).Should().Be(expected);
+    }
+
     // --- §3 at-rule parsing ---
 
     [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#the-counter-style-rule", section: "3")]

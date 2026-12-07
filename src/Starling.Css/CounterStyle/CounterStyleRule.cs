@@ -98,5 +98,12 @@ public sealed record CounterStyleRule
     public string PadSymbol { get; init; } = "";
 
     /// <summary>The <c>fallback</c> style name (§3.6). Defaults to "decimal".</summary>
-    public string Fallback { get; init; } = "decimal";
+    public string Fallback
+    {
+        get => _fallback ?? "decimal";
+        init => _fallback = value;
+    }
+
+    private readonly string? _fallback;
+    internal bool HasExplicitFallback => _fallback is not null;
 }
