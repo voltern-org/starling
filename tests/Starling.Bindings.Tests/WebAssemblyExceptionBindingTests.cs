@@ -477,15 +477,19 @@ public sealed class WebAssemblyExceptionBindingTests
 
     [SpecFact]
     [Spec(WasmJsApi, CallExportedFunctionUrl, "call an Exported Function")]
-    public void Trap_stays_a_RuntimeError_before_and_after_an_uncaught_exception()
+    public void Trap_stays_a_RuntimeError_after_a_caught_or_uncaught_exception()
     {
         Eval($$"""
             const module = new WebAssembly.Module(new Uint8Array([{{ByteList(TagsModuleBytes)}}]));
             const t = new WebAssembly.Tag({ parameters: ['i32'] });
             const e = new WebAssembly.Instance(module, { env: { t, f() {} } }).exports;
+            const c = new WebAssembly.Instance(module, { env: { t, f() { throw new Error('x'); } } }).exports;
             const kind = f => { try { f(); return 'none'; } catch (x) { return x instanceof WebAssembly.Exception ? 'Exception' : x.constructor.name; } };
-            result = [kind(() => e.trap()), kind(() => e.throw(1)), kind(() => e.trap()), kind(() => e.call())].join();
-            """).Should().Be("RuntimeError,Exception,RuntimeError,none");
+            result = [
+                kind(() => e.trap()), kind(() => e.throw(1)), kind(() => e.trap()), kind(() => e.call()),
+                c.catchAll(), kind(() => c.trap()), kind(() => e.call())
+            ].join();
+            """).Should().Be("RuntimeError,Exception,RuntimeError,none,1,RuntimeError,none");
     }
 
     private static string Eval(string source)
