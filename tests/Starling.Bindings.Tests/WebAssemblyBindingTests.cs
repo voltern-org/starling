@@ -476,6 +476,30 @@ public sealed class WebAssemblyBindingTests
     //     (i32.add))
     //   (func (export "throwUncaught")
     //     (throw $e (i32.const 7))))
+    [TestMethod]
+    public void Module_that_exports_a_tag_instantiates_and_runs_its_functions()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(TagExportModuleBytes())}}]);
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            globalThis.answer = String(instance.exports.f()) + "," + ("t" in instance.exports);
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("1,false");
+    }
+
+    // (module
+    //   (tag $t (param i32))
+    //   (export "t" (tag $t))
+    //   (func (export "f") (result i32) i32.const 1))
+    private static byte[] TagExportModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x09,0x02,0x60,0x01,0x7f,0x00,0x60,
+        0x00,0x01,0x7f,0x03,0x02,0x01,0x01,0x0d,0x03,0x01,0x00,0x00,0x07,0x09,0x02,0x01,
+        0x74,0x04,0x00,0x01,0x66,0x00,0x00,0x0a,0x06,0x01,0x04,0x00,0x41,0x01,0x0b,
+    ];
+
     private static byte[] ExceptionHandlingModuleBytes() =>
     [
         0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x0d,0x03,0x60,0x01,0x7f,0x00,0x60,
