@@ -46,10 +46,11 @@ public sealed partial class PageSession
 
             var page = RequirePage();
             var hit = Hit(x, y).Box;
-            if (!ScrollController.TryScroll(page.ScrollState, hit, deltaX, deltaY, precise: true))
+            var remaining = ScrollController.Route(page.ScrollState, hit, deltaX, deltaY);
+            if (remaining != (0, 0))
             {
                 var root = page.ScrollState.Root;
-                page.ScrollState.WriteRoot(root.OffsetX + deltaX, root.OffsetY + deltaY);
+                page.ScrollState.WriteRoot(root.OffsetX + remaining.X, root.OffsetY + remaining.Y);
             }
 
             RelayoutIfNeeded();

@@ -261,6 +261,30 @@ public sealed class PageSessionPointerTests
         state.ScrollY.Should().Be(0);
     }
 
+    [TestMethod]
+    [Spec("css-overscroll-1", "https://drafts.csswg.org/css-overscroll/#overscroll-behavior-properties")]
+    [DataRow("auto", "contain", 0, 30)]
+    [DataRow("hidden", "none", 0, 30)]
+    [DataRow("clip", "contain", 25, 30)]
+    public async Task Wheel_chains_only_the_allowed_axes_to_the_viewport(
+        string overflow, string behaviorX, int expectedX, int expectedY)
+    {
+        using var files = new Pages();
+        var url = files.Write("wheel-boundary.html", $$"""
+            <style>
+            body { margin: 0; width: 600px; height: 600px }
+            section { width: 100px; height: 100px; overflow: {{overflow}}; overscroll-behavior: {{behaviorX}} auto }
+            </style><section></section>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        var state = await session.ScrollAsync(10, 10, 25, 30);
+
+        state.ScrollX.Should().Be(expectedX);
+        state.ScrollY.Should().Be(expectedY);
+    }
+
     [SpecFact]
     [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-direction-property", "5.1")]
     public async Task Wheel_scrolls_a_reverse_flex_scroller_into_its_negative_range()

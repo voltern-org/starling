@@ -44,86 +44,80 @@ public static class ScrollController
     /// </summary>
     public static bool TryScroll(ScrollStateStore store, LayoutBox? hitBox, double deltaX, double deltaY, bool precise)
     {
-        ArgumentNullException.ThrowIfNull(store);
-        if (hitBox is null)
-        {
-            return false;
-        }
-
         var dx = precise ? deltaX : deltaX * LinePixels;
         var dy = precise ? deltaY : deltaY * LinePixels;
-        if (dx == 0 && dy == 0)
-        {
-            return false;
-        }
-
-        // Latch each axis to its own deepest scroller with room in the delta's
-        // direction. The axes can land on different containers (an inner
-        // vertical feed inside an outer horizontal strip).
-        var targetX = dx != 0 ? FindScroller(store, hitBox, dx, vertical: false) : null;
-        var targetY = dy != 0 ? FindScroller(store, hitBox, dy, vertical: true) : null;
-        if (targetX is null && targetY is null)
-        {
-            return false;
-        }
-
-        if (targetX is not null && ReferenceEquals(targetX, targetY))
-        {
-            Apply(store, targetX, dx, dy);
-            return true;
-        }
-        if (targetX is not null)
-        {
-            Apply(store, targetX, dx, 0);
-        }
-
-        if (targetY is not null)
-        {
-            Apply(store, targetY, 0, dy);
-        }
-
-        return true;
+        var remaining = Route(store, hitBox, dx, dy);
+        return remaining.X != dx || remaining.Y != dy;
     }
 
-    /// <summary>
-    /// Walk from <paramref name="hitBox"/> up the parent chain for the first
-    /// (deepest) box that scrolls on the requested axis per its computed
-    /// <c>overflow-x</c>/<c>overflow-y</c> AND has room to move in the
-    /// delta's direction per the store's measured geometry. Style gates the
-    /// axis — a wide <c>overflow-y</c>-only box must not pan sideways even
-    /// though its measured overflow would allow it.
-    /// </summary>
-    private static DomElement? FindScroller(ScrollStateStore store, LayoutBox hitBox, double delta, bool vertical)
+    // Return the delta available to the viewport after each axis visits its scroll chain.
+    internal static (double X, double Y) Route(ScrollStateStore store, LayoutBox? hitBox, double dx, double dy)
     {
-        for (var node = (LayoutBox?)hitBox; node is not null; node = node.Parent)
+        ArgumentNullException.ThrowIfNull(store);
+        var horizontal = FindScroller(store, hitBox, dx, vertical: false);
+        var vertical = FindScroller(store, hitBox, dy, vertical: true);
+        if (horizontal.Target is { } x && ReferenceEquals(x, vertical.Target))
         {
-            if (node.Style is not { } style || node.Element is not { } el)
+            Apply(store, x, dx, dy);
+        }
+        else
+        {
+            if (horizontal.Target is { } targetX)
             {
-                continue;
+                Apply(store, targetX, dx, 0);
             }
-
-            var axisValue = style.Get(vertical ? PropertyId.OverflowY : PropertyId.OverflowX);
-            if (!IsScrollKeyword(axisValue))
+            if (vertical.Target is { } targetY)
             {
-                continue;
-            }
-
-            if (!store.TryGet(el, out var state))
-            {
-                continue;
-            }
-
-            var offset = vertical ? state.OffsetY : state.OffsetX;
-            var max = vertical ? state.MaxOffsetY : state.MaxOffsetX;
-            var min = vertical ? state.MinOffsetY : state.MinOffsetX;
-            // Room in the delta's direction; a scroller pinned at the rail
-            // lets the delta chain to an ancestor.
-            if (delta > 0 ? offset < max : offset > min)
-            {
-                return el;
+                Apply(store, targetY, 0, dy);
             }
         }
-        return null;
+
+        return (horizontal.Consumed ? 0 : dx, vertical.Consumed ? 0 : dy);
+    }
+
+    private static (DomElement? Target, bool Consumed) FindScroller(ScrollStateStore store, LayoutBox? hitBox, double delta, bool vertical)
+    {
+        if (delta == 0)
+        {
+            return default;
+        }
+
+        for (var node = hitBox; node is not null; node = node.Parent)
+        {
+            if (node.Style is not { } style || node.Element is not { } el
+                || el.ParentNode is Starling.Dom.Document
+                || (node is Starling.Layout.Box.InlineBox && style.Get(PropertyId.Display) is CssKeyword { Name: "inline" }))
+            {
+                continue;
+            }
+
+            var overflow = style.Get(vertical ? PropertyId.OverflowY : PropertyId.OverflowX);
+            var userScrollable = IsScrollKeyword(overflow);
+            if (!userScrollable && overflow is not CssKeyword { Name: "hidden" })
+            {
+                continue;
+            }
+
+            if (userScrollable && store.TryGet(el, out var state))
+            {
+                var offset = vertical ? state.OffsetY : state.OffsetX;
+                var max = vertical ? state.MaxOffsetY : state.MaxOffsetX;
+                var min = vertical ? state.MinOffsetY : state.MinOffsetX;
+                if (delta > 0 ? offset < max : offset > min)
+                {
+                    return (el, true);
+                }
+            }
+
+            // A scroll container without overflow is already at its boundary.
+            if (style.Get(vertical ? PropertyId.OverscrollBehaviorY : PropertyId.OverscrollBehaviorX)
+                is CssKeyword { Name: "contain" or "none" })
+            {
+                return (null, true);
+            }
+        }
+
+        return default;
     }
 
     private static void Apply(ScrollStateStore store, DomElement element, double dx, double dy)
