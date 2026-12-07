@@ -254,7 +254,7 @@ internal sealed class SelectPickerLayout
             Widths = widths,
             LabelWidth = Math.Ceiling(widest),
             RowHeight = rowHeight,
-            Baseline = Math.Floor((rowHeight - normal) / 2) + measurer.Baseline(font.Size, font.Spec),
+            Baseline = measurer.Baseline(font.Size, font.Spec, rowHeight),
         };
         Cache.AddOrUpdate(select, measured);
         return measured;

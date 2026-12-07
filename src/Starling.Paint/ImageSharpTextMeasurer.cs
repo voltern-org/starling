@@ -186,6 +186,18 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
         return ascent + Math.Floor(leading / 2.0);
     }
 
+    public double Baseline(double fontSize, FontSpec spec, double lineHeight)
+    {
+        if (fontSize <= 0)
+        {
+            return Math.Floor(lineHeight / 2);
+        }
+
+        var (ascent, descent, _) = ScaledMetrics(GetFont((float)fontSize, spec));
+        // The used height already includes any font line gap. Split the total leading once.
+        return ascent + Math.Floor((lineHeight - ascent - descent) / 2);
+    }
+
     public CharWidths? CharWidths(double fontSize, FontSpec spec)
     {
         var metrics = GetFont((float)fontSize, spec).FontMetrics;

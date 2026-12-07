@@ -212,7 +212,7 @@ internal sealed partial class InlineLayout
         var line = control.TextControl!.Lines.Lines[0];
         var fontSize = ResolveFontSize(control.Style);
         var spec = ResolveFontSpec(control.Style);
-        var baseline = _measurer.Baseline(fontSize, spec) + HalfLeading(line.Height, fontSize, spec);
+        var baseline = _measurer.Baseline(fontSize, spec, line.Height);
         if (FindRun(control) is { } run)
         {
             run.Fragments.Clear();
@@ -277,7 +277,7 @@ internal sealed partial class InlineLayout
         var lineHeight = ResolveLineHeight(textStyle, fontSize, spec);
         var laterStyle = containerStyle?.WithOverrides(NoTextIndent);
         return new ParagraphContext(containerStyle, laterStyle, textStyle, width, WhiteSpaceMode.Resolve(textStyle), lineHeight,
-            _measurer.Baseline(fontSize, spec) + HalfLeading(lineHeight, fontSize, spec),
+            _measurer.Baseline(fontSize, spec, lineHeight),
             EmptyLineX(containerStyle, fontSize, width), EmptyLineX(laterStyle, fontSize, width));
     }
 

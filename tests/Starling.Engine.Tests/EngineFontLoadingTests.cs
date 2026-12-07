@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers.Binary;
 using AwesomeAssertions;
 using Starling.Paint;
 using Starling.Spec;
@@ -25,7 +26,8 @@ public sealed class EngineFontLoadingTests
         Directory.CreateDirectory(_directory);
         var mono = BundledFontBytes("GeistMono-Variable.ttf");
         File.WriteAllBytes(Path.Combine(_directory, "mono.ttf"), mono);
-        File.WriteAllBytes(Path.Combine(_directory, "bad.ttf"), WithClearedHeadTable(mono));
+        FontTable(mono, "head"u8).Clear();
+        File.WriteAllBytes(Path.Combine(_directory, "bad.ttf"), mono);
     }
 
     [TestCleanup]
@@ -442,6 +444,34 @@ public sealed class EngineFontLoadingTests
         }
     }
 
+    [SpecFact]
+    [Spec("css-inline-3", "https://drafts.csswg.org/css-inline-3/#inline-height")]
+    public async Task Explicit_line_height_places_the_baseline_independently_of_the_font_line_gap()
+    {
+        // At 20px, Geist Mono has a 20px ascent and a 6px descent.
+        // A 50-unit line gap adds 1px to its normal line height.
+        var font = BundledFontBytes("GeistMono-Variable.ttf");
+        BinaryPrimitives.WriteInt16BigEndian(FontTable(font, "hhea"u8)[8..], 50);
+        BinaryPrimitives.WriteInt16BigEndian(FontTable(font, "OS/2"u8)[72..], 50);
+        File.WriteAllBytes(Path.Combine(_directory, "gap.ttf"), font);
+        var result = await RenderHtmlAsync("""
+            <style>
+              @font-face { font-family: Probe; src: url(gap.ttf) }
+              .line { font: 20px/24px Probe }
+              i { display: inline-block; width: 0; height: 0 }
+            </style>
+            <div class="line" id="line"><i id="marker"></i>Text</div><p id="out"></p>
+            <script>
+              document.fonts.ready.then(() => {
+                document.getElementById('out').textContent = 'baseline=' +
+                  (document.getElementById('marker').getBoundingClientRect().top - document.getElementById('line').getBoundingClientRect().top) +
+                  ',loaded=' + document.fonts.check('20px Probe');
+              });
+            </script>
+            """);
+        result.DisplayText.Should().Contain("baseline=19,loaded=true");
+    }
+
     private static async Task<string> AdvanceUntilDoneAsync(PageSession session)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -456,22 +486,21 @@ public sealed class EngineFontLoadingTests
         return text;
     }
 
-    private static byte[] WithClearedHeadTable(byte[] font)
+    private static Span<byte> FontTable(byte[] font, ReadOnlySpan<byte> tag)
     {
-        var copy = (byte[])font.Clone();
-        int tables = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(copy.AsSpan(4));
+        var tables = BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4));
         for (var i = 0; i < tables; i++)
         {
-            var record = copy.AsSpan(12 + (16 * i), 16);
-            if (record[..4].SequenceEqual("head"u8))
+            var record = font.AsSpan(12 + (16 * i), 16);
+            if (record[..4].SequenceEqual(tag))
             {
-                var offset = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(record[8..]);
-                var length = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(record[12..]);
-                copy.AsSpan(offset, length).Clear();
+                var offset = (int)BinaryPrimitives.ReadUInt32BigEndian(record[8..]);
+                var length = (int)BinaryPrimitives.ReadUInt32BigEndian(record[12..]);
+                return font.AsSpan(offset, length);
             }
         }
 
-        return copy;
+        throw new InvalidDataException("Missing font table.");
     }
 
     private async Task<RenderOutcome> RenderHtmlAsync(string html) => (await RenderHtmlWithRequestsAsync(html)).Outcome;

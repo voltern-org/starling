@@ -287,6 +287,10 @@ public interface ITextMeasurer
     /// <summary>Distance from the top of the line box to the alphabetic baseline.</summary>
     double Baseline(double fontSize, FontSpec spec);
 
+    /// <summary>Alphabetic baseline measured from the top of a line with the given used height.</summary>
+    double Baseline(double fontSize, FontSpec spec, double lineHeight)
+        => Baseline(fontSize, spec) + Math.Floor((lineHeight - NormalLineHeight(fontSize, spec)) / 2);
+
     /// <summary>The font's x-height in CSS px: the height of its lowercase
     /// letters above the baseline, which <c>ex</c> and
     /// <c>vertical-align: middle</c> use.</summary>

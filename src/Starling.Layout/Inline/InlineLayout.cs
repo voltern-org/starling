@@ -95,9 +95,8 @@ internal sealed partial class InlineLayout
         var fontSize = ResolveFontSize(container.Style);
         var containerSpec = ResolveFontSpec(container.Style);
         var lineHeight = ResolveLineHeight(container.Style, fontSize, containerSpec);
-        var baseline = _measurer.Baseline(fontSize, containerSpec);
         // CSS 2.2 §10.8.1: the strut's baseline, half-leading below the line top.
-        var strutBaseline = baseline + HalfLeading(lineHeight, fontSize, containerSpec);
+        var strutBaseline = _measurer.Baseline(fontSize, containerSpec, lineHeight);
 
         // Collect a flat sequence of inline-formatting items by walking the
         // container's inline subtree. Regular `<span>` wrappers flatten so
@@ -269,7 +268,7 @@ internal sealed partial class InlineLayout
             {
                 case TextRun text:
                     var firstFragment = text.Owner.Fragments.Count;
-                    LayoutText(text, container.Style, baseline,
+                    LayoutText(text, container.Style,
                         fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, ref openWords, indent);
                     if (text.IsFirstLetter && text.Style is { } letterStyle)
                     {
@@ -378,7 +377,6 @@ internal sealed partial class InlineLayout
     private void LayoutText(
         TextRun run,
         ComputedStyle? containerStyle,
-        double containerBaseline,
         List<(TextBox Owner, int Index)> fragments,
         List<(InlineBox Box, int FragmentCount)> endEdges,
         ref double cursorX,
@@ -393,16 +391,8 @@ internal sealed partial class InlineLayout
         var localFontSize = ResolveFontSize(effectiveStyle);
         var localSpec = ResolveFontSpec(effectiveStyle);
         var localLineHeight = ResolveLineHeight(effectiveStyle, localFontSize, localSpec);
-        // CSS 2.2 §10.8.1 — the difference between the used line-height and the
-        // font's content area ("leading") is split half above and half below the
-        // glyphs. Push the baseline down by that half-leading so text is centred
-        // in its line box rather than pinned to the top (which made every box
-        // with line-height > normal — pills, buttons, search fields — sit too
-        // high). The term is zero when line-height resolves to `normal`, so the
-        // common case is unchanged.
-        var ascent = _measurer.Baseline(localFontSize, localSpec);
-        var localBaseline = ascent + HalfLeading(localLineHeight, localFontSize, localSpec);
-        run.Owner.ContentAreaAscent = ascent;
+        var localBaseline = _measurer.Baseline(localFontSize, localSpec, localLineHeight);
+        run.Owner.ContentAreaAscent = _measurer.Baseline(localFontSize, localSpec);
         run.Owner.ContentAreaHeight = _measurer.NormalLineHeight(localFontSize, localSpec);
 
         // CSS Text 3 §3 / §4 — resolve the white-space behaviour and the
@@ -1271,14 +1261,6 @@ internal sealed partial class InlineLayout
         return Math.Max(Block.IntrinsicSizes.ContentExtent(box), available);
     }
 
-    /// <summary>
-    /// The space CSS 2.2 §10.8.1 adds above the glyphs of a line
-    /// <paramref name="lineHeight"/> tall: half the leading, floored to a whole
-    /// pixel as Chrome does, so the other part goes below the glyphs.
-    /// </summary>
-    private double HalfLeading(double lineHeight, double fontSize, FontSpec spec)
-        => Math.Floor((lineHeight - _measurer.NormalLineHeight(fontSize, spec)) / 2);
-
     /// <summary>An inline text-entry or button-type <c>&lt;input&gt;</c> laid
     /// out as one text line, the value, placeholder or label, even when it is
     /// empty.</summary>
@@ -1298,7 +1280,7 @@ internal sealed partial class InlineLayout
         var spec = ResolveFontSpec(box.Style);
         var lineHeight = ResolveLineHeight(box.Style, fontSize, spec);
         var top = (contentHeight - lineHeight) / 2;
-        return (top, top + _measurer.Baseline(fontSize, spec) + HalfLeading(lineHeight, fontSize, spec));
+        return (top, top + _measurer.Baseline(fontSize, spec, lineHeight));
     }
 
     /// <summary>Puts the text fragments of one-line control <paramref name="box"/>
@@ -1965,7 +1947,7 @@ internal sealed partial class InlineLayout
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
         var ascent = _measurer.Baseline(fontSize, spec);
-        var baseline = ascent + HalfLeading(ResolveLineHeight(box.Style, fontSize, spec), fontSize, spec);
+        var baseline = _measurer.Baseline(fontSize, spec, ResolveLineHeight(box.Style, fontSize, spec));
         var anchor = new TextBox(string.Empty, box.Style)
         {
             ContentAreaAscent = ascent,
@@ -2764,7 +2746,7 @@ internal sealed partial class InlineLayout
         if (!hasLine)
         {
             var lineHeight = ResolveLineHeight(marker.Style, fontSize, spec);
-            baseline = HalfLeading(lineHeight, fontSize, spec) + ascent;
+            baseline = _measurer.Baseline(fontSize, spec, lineHeight);
             minHeight = lineHeight;
         }
 
