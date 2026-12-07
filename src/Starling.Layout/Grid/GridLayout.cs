@@ -71,33 +71,45 @@ internal sealed class GridLayout
         var n = items.Count;
 
         var style = container.Style;
+        var mode = Keyword(style, PropertyId.WritingMode);
+        var vertical = IsVertical(mode);
+        var rtl = Keyword(style, PropertyId.Direction) == "rtl";
+        var reverseX = vertical ? mode is "vertical-rl" or "sideways-rl" : rtl;
+        var reverseY = vertical && (rtl ^ (mode == "sideways-lr"));
+
+        // Size physical widths before measuring content heights. In vertical
+        // writing modes the horizontal tracks are CSS rows, the vertical tracks columns.
+        var horizontalGap = vertical ? PropertyId.RowGap : PropertyId.ColumnGap;
+        var verticalGap = vertical ? PropertyId.ColumnGap : PropertyId.RowGap;
+        var horizontalContent = vertical ? PropertyId.AlignContent : PropertyId.JustifyContent;
+        var verticalContent = vertical ? PropertyId.JustifyContent : PropertyId.AlignContent;
 
         // Under a max-content probe the container's inline size is indefinite
         // (css-grid-2 §5.2): percentage tracks and gaps are cyclic, and track
         // sizing has no free space to maximize, flex or stretch into. Sizing
         // against the probe instead would hand it back as the content width.
         var availableWidth = IntrinsicSizes.PercentageBasis(containerWidth);
-        var columnGap = ResolveGap(style, PropertyId.ColumnGap, availableWidth ?? 0);
+        var columnGap = ResolveGap(style, horizontalGap, availableWidth ?? 0);
         // A percentage row gap against an auto height counts as 0 while the
         // rows are sized (css-align-3 §8.1).
-        var rowGap = ResolveGap(style, PropertyId.RowGap, explicitHeight ?? 0);
+        var rowGap = ResolveGap(style, verticalGap, explicitHeight ?? 0);
 
         // --- Explicit grid: track lists + named areas -----------------------
         var areas = ParseAreas(style?.Get(PropertyId.GridTemplateAreas));
-        var columns = style?.Get(PropertyId.GridTemplateColumns);
-        var rows = style?.Get(PropertyId.GridTemplateRows);
+        var columns = style?.Get(vertical ? PropertyId.GridTemplateRows : PropertyId.GridTemplateColumns);
+        var rows = style?.Get(vertical ? PropertyId.GridTemplateColumns : PropertyId.GridTemplateRows);
         var colDefs = ParseTrackDefs(columns, availableWidth, availableWidth, columnGap, out var colRepeats);
         var rowDefs = ParseTrackDefs(rows, explicitHeight, explicitHeight, rowGap, out var rowRepeats);
 
         // grid-template-areas implies that many explicit (auto-sized) tracks.
         if (areas is not null)
         {
-            while (colDefs.Count < areas.Cols)
+            while (colDefs.Count < (vertical ? areas.Rows : areas.Cols))
             {
                 colDefs.Add(AutoDef());
             }
 
-            while (rowDefs.Count < areas.Rows)
+            while (rowDefs.Count < (vertical ? areas.Cols : areas.Rows))
             {
                 rowDefs.Add(AutoDef());
             }
@@ -106,19 +118,20 @@ internal sealed class GridLayout
         var explicitRows = subgrid.Rows?.Count ?? rowDefs.Count;
 
         // --- Per-item placement specs (§8.3/§8.5) ---------------------------
-        var colLineNames = ReadLineNames(columns, colRepeats, subgrid.Columns, areas, isRow: false);
-        var rowLineNames = ReadLineNames(rows, rowRepeats, subgrid.Rows, areas, isRow: true);
+        var colLineNames = ReadLineNames(columns, colRepeats, subgrid.Columns, areas, isRow: vertical);
+        var rowLineNames = ReadLineNames(rows, rowRepeats, subgrid.Rows, areas, isRow: !vertical);
         var colSpec = new AxisSpec[n];
         var rowSpec = new AxisSpec[n];
         for (var i = 0; i < n; i++)
         {
-            colSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridColumnStart, PropertyId.GridColumnEnd, explicitCols, colLineNames).WithinGridLimit(explicitCols);
-            rowSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridRowStart, PropertyId.GridRowEnd, explicitRows, rowLineNames).WithinGridLimit(explicitRows);
+            colSpec[i] = ResolveAxisSpec(items[i].Style, explicitCols, colLineNames, isRow: vertical).WithinGridLimit(explicitCols);
+            rowSpec[i] = ResolveAxisSpec(items[i].Style, explicitRows, rowLineNames, isRow: !vertical).WithinGridLimit(explicitRows);
         }
 
         // §8.5 is written for row flow; column flow runs it with the axes
         // swapped, so "rows" below are the flow axis and "columns" the cross axis.
         var (columnFlow, dense) = ReadAutoFlow(style);
+        columnFlow ^= vertical;
         var (flowSpec, crossSpec, explicitCross) = columnFlow
             ? (colSpec, rowSpec, explicitRows)
             : (rowSpec, colSpec, explicitCols);
@@ -170,8 +183,8 @@ internal sealed class GridLayout
         }
 
         // Full per-axis track arrays, implicit tracks taking grid-auto-* sizes.
-        var colTracks = BuildTrackArray(colDefs, numCols, ImplicitDef(style, PropertyId.GridAutoColumns, availableWidth));
-        var rowTracks = BuildTrackArray(rowDefs, numRows, ImplicitDef(style, PropertyId.GridAutoRows, explicitHeight));
+        var colTracks = BuildTrackArray(colDefs, numCols, ImplicitDef(style, vertical ? PropertyId.GridAutoRows : PropertyId.GridAutoColumns, availableWidth));
+        var rowTracks = BuildTrackArray(rowDefs, numRows, ImplicitDef(style, vertical ? PropertyId.GridAutoColumns : PropertyId.GridAutoRows, explicitHeight));
 
         // repeat(auto-fit): tracks with no items collapse to zero (and their
         // gap goes with them).
@@ -201,6 +214,10 @@ internal sealed class GridLayout
             autoMargin[i] = AutoMargins(item);
             jAlign[i] = ResolveInlineAlign(style, item);
             aAlign[i] = ResolveBlockAlign(style, item);
+            if (vertical)
+            {
+                (jAlign[i], aAlign[i]) = (aAlign[i], jAlign[i]);
+            }
 
             // Max-content contribution: an explicit fixed width wins; percent
             // and calc widths (cyclic vs. the track) measure like auto.
@@ -208,13 +225,13 @@ internal sealed class GridLayout
             maxContentW[i] = fixedW[i] ?? MeasureMaxContent(item, null);
         }
 
-        var stretchCols = IsStretchContent(style, PropertyId.JustifyContent);
+        var stretchCols = IsStretchContent(style, horizontalContent);
         double[] colSizes = [], colX = [];
         void SizeColumns()
         {
             if (subgrid.Columns is { } parentColumns)
             {
-                var gap = style?.Get(PropertyId.ColumnGap) is CssKeyword { Name: "normal" } ? (double?)null : columnGap;
+                var gap = style?.Get(horizontalGap) is CssKeyword { Name: "normal" } ? (double?)null : columnGap;
                 (colX, colSizes, _) = parentColumns.Geometry(container.Margin.Left + container.Border.Left + container.Padding.Left,
                     container.Margin.Right + container.Border.Right + container.Padding.Right, gap);
                 return;
@@ -243,7 +260,7 @@ internal sealed class GridLayout
             }
 
             colX = TrackPositions(colSizes, colTracks, columnGap, out var totalWidth);
-            DistributeContent(colX, colTracks, availableWidth, totalWidth, Keyword(style, PropertyId.JustifyContent));
+            DistributeContent(colX, colTracks, availableWidth, totalWidth, Keyword(style, horizontalContent));
         }
 
         // --- Item inline sizes, block-axis contributions ---------------------
@@ -343,13 +360,13 @@ internal sealed class GridLayout
         double totalHeight;
         if (subgrid.Rows is { } parentRows)
         {
-            var gap = style?.Get(PropertyId.RowGap) is CssKeyword { Name: "normal" } ? (double?)null : rowGap;
+            var gap = style?.Get(verticalGap) is CssKeyword { Name: "normal" } ? (double?)null : rowGap;
             (rowY, rowSizes, totalHeight) = parentRows.Geometry(container.Margin.Top + container.Border.Top + container.Padding.Top,
                 container.Margin.Bottom + container.Border.Bottom + container.Padding.Bottom, gap);
         }
         else
         {
-            var stretchRows = IsStretchContent(style, PropertyId.AlignContent);
+            var stretchRows = IsStretchContent(style, verticalContent);
             rowSizes = SizeTracks(rowTracks, rowContrib, autoMinContrib: null, explicitHeight, rowGap, stretchRows);
             if (!emptyRows && NeedsMinimumContributions(rowTracks, rowContrib, rowSizes, explicitHeight, rowGap))
             {
@@ -364,14 +381,14 @@ internal sealed class GridLayout
             }
 
             rowY = TrackPositions(rowSizes, rowTracks, rowGap, out totalHeight);
-            if (explicitHeight is null && style?.Get(PropertyId.RowGap) is CssPercentage)
+            if (explicitHeight is null && style?.Get(verticalGap) is CssPercentage)
             {
                 // Then it resolves against the content box the rows produced.
-                rowGap = ResolveGap(style, PropertyId.RowGap, totalHeight);
+                rowGap = ResolveGap(style, verticalGap, totalHeight);
                 rowY = TrackPositions(rowSizes, rowTracks, rowGap, out _);
             }
 
-            DistributeContent(rowY, rowTracks, explicitHeight, totalHeight, Keyword(style, PropertyId.AlignContent));
+            DistributeContent(rowY, rowTracks, explicitHeight, totalHeight, Keyword(style, verticalContent));
         }
 
         // §12.1 step 3: with the rows sized, a percentage height resolves
@@ -421,10 +438,12 @@ internal sealed class GridLayout
 
             var outerW = contentW + pad[i].H;
             var outerH = contentH + pad[i].V;
-            var xOff = margin.Left + PlaceInArea(effJ[i], autoMargin[i].Left, autoMargin[i].Right, cellW - margin.Horizontal, outerW);
-            var yOff = margin.Top + PlaceInArea(
-                areaHeight[i] is null ? effA[i] : NonStretch(aAlign[i]), autoMargin[i].Top, autoMargin[i].Bottom, cellH - margin.Vertical, outerH);
-            item.Frame = new Rect(colX[p.Col] + xOff, rowY[p.Row] + yOff, outerW, outerH);
+            var auto = autoMargin[i];
+            var x = PlaceOnAxis(colX[p.Col], cellW, outerW, containerWidth, margin.Left, margin.Right,
+                auto.Left, auto.Right, effJ[i], reverseX);
+            var y = PlaceOnAxis(rowY[p.Row], cellH, outerH, explicitHeight ?? totalHeight, margin.Top, margin.Bottom,
+                auto.Top, auto.Bottom, areaHeight[i] is null ? effA[i] : NonStretch(aAlign[i]), reverseY);
+            item.Frame = new Rect(x, y, outerW, outerH);
         }
 
         return explicitHeight ?? totalHeight;
@@ -462,6 +481,17 @@ internal sealed class GridLayout
         public int RowSpan;
     }
 
+    private static bool IsVertical(string? mode) => mode is "vertical-lr" or "vertical-rl" or "sideways-lr" or "sideways-rl";
+
+    private static double PlaceOnAxis(double trackStart, double cell, double outer, double container,
+        double before, double after, bool autoBefore, bool autoAfter, Align align, bool reverse)
+    {
+        var freeArea = cell - before - after;
+        return reverse
+            ? container - trackStart - after - PlaceInArea(align, autoAfter, autoBefore, freeArea, outer) - outer
+            : trackStart + before + PlaceInArea(align, autoBefore, autoAfter, freeArea, outer);
+    }
+
     private static (bool Columns, bool Rows) SubgridAxes(Box.Box item)
     {
         var style = item.Style;
@@ -471,7 +501,9 @@ internal sealed class GridLayout
             return default;
         }
 
-        return (GridLineNames.IsSubgrid(style.Get(PropertyId.GridTemplateColumns)), GridLineNames.IsSubgrid(style.Get(PropertyId.GridTemplateRows)));
+        var columns = GridLineNames.IsSubgrid(style.Get(PropertyId.GridTemplateColumns));
+        var rows = GridLineNames.IsSubgrid(style.Get(PropertyId.GridTemplateRows));
+        return IsVertical(Keyword(style, PropertyId.WritingMode)) ? (rows, columns) : (columns, rows);
 
         static bool HasPaintContainment(CssValue value) => value is CssKeyword { Name: "paint" }
             || value is CssValueList list && list.Values.Any(static v => v is CssKeyword { Name: "paint" });
@@ -486,10 +518,10 @@ internal sealed class GridLayout
     /// grid-template-areas (start longhand → area start line, end longhand →
     /// area end line, per the *-start/*-end implicit line names).
     /// </summary>
-    private static AxisSpec ResolveAxisSpec(ComputedStyle? style, PropertyId startId, PropertyId endId, int explicitTracks, GridLineNames? names)
+    private static AxisSpec ResolveAxisSpec(ComputedStyle? style, int explicitTracks, GridLineNames? names, bool isRow)
     {
-        Classify(style?.Get(startId), names, explicitTracks, isStart: true, out var sk, out var sn, out var startName);
-        Classify(style?.Get(endId), names, explicitTracks, isStart: false, out var ek, out var en, out var endName);
+        Classify(style?.Get(isRow ? PropertyId.GridRowStart : PropertyId.GridColumnStart), names, explicitTracks, isStart: true, out var sk, out var sn, out var startName);
+        Classify(style?.Get(isRow ? PropertyId.GridRowEnd : PropertyId.GridColumnEnd), names, explicitTracks, isStart: false, out var ek, out var en, out var endName);
 
         // Resolve a 1-based (possibly negative) line number to a 0-based index;
         // negative lines count from the end of the explicit grid. Indices

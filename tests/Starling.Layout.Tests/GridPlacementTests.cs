@@ -283,6 +283,36 @@ public sealed class GridPlacementTests
     }
 
     [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-item-margins", section: "6.1")]
+    [DataRow("horizontal-tb", "rtl", 32, 4)]
+    [DataRow("vertical-rl", "ltr", 32, 4)]
+    [DataRow("vertical-rl", "rtl", 32, 48)]
+    [DataRow("vertical-lr", "rtl", 16, 48)]
+    public void Grid_starts_at_the_writing_mode_edge_with_physical_margins(string mode, string direction, int x, int y)
+    {
+        var root = Layout($"""
+            <div style="display:grid;width:80px;height:80px;grid-template-columns:80px;writing-mode:{mode};direction:{direction}">
+              <div id="item" style="grid-area:1/1;width:40px;height:20px;margin:4px 8px 12px 16px"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "item")!.Frame.Should().Be(new Rect(x, y, 40, 20));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-track", section: "3")]
+    public void Vertical_grid_columns_run_top_to_bottom_and_rows_run_right_to_left()
+    {
+        var root = Layout("""
+            <div style="display:grid;width:80px;height:60px;grid-template:20px 30px / 15px 25px;writing-mode:vertical-rl">
+              <div id="item" style="grid-area:2 / 2"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "item")!.Frame.Should().Be(new Rect(30, 15, 30, 25));
+    }
+
+    [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
     public void Auto_placement_uses_order_and_preserves_source_order_for_ties()
     {
