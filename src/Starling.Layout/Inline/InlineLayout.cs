@@ -2088,25 +2088,33 @@ internal sealed partial class InlineLayout
         List<InlineBox> placedAtomics,
         Block.FloatShapeAxes axes)
     {
-        var trailing = new List<(TextBox Owner, int Index, int Line)>();
+        var lastCandidate = fragments.Count - 1;
+        while (lastCandidate >= 0)
+        {
+            var (owner, index) = fragments[lastCandidate];
+            if (CanTrim(owner, owner.Fragments[index]))
+            {
+                break;
+            }
+
+            lastCandidate--;
+        }
+        if (lastCandidate < 0)
+        {
+            return;
+        }
+
         var contentEnd = new double[lines.Count];
+        var previousY = double.NaN;
+        var previousLine = 0;
         foreach (var (owner, index) in fragments)
         {
             var fragment = owner.Fragments[index];
-            var line = LineAt(lines, fragment.Y);
-            if (WhiteSpaceMode.IsTrimmableSpace(fragment.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces)
+            if (!CanTrim(owner, fragment))
             {
-                trailing.Add((owner, index, line));
-            }
-            else
-            {
+                var line = FragmentLine(fragment.Y);
                 contentEnd[line] = Math.Max(contentEnd[line], fragment.X + fragment.Width);
             }
-        }
-
-        if (trailing.Count == 0)
-        {
-            return;
         }
 
         foreach (var image in placedImages)
@@ -2118,13 +2126,28 @@ internal sealed partial class InlineLayout
             SetEnd(atomic);
         }
 
-        foreach (var (owner, index, line) in trailing)
+        for (var i = lastCandidate; i >= 0; i--)
         {
+            var (owner, index) = fragments[i];
             var fragment = owner.Fragments[index];
-            if (fragment.X >= contentEnd[line])
+            if (CanTrim(owner, fragment) && fragment.X >= contentEnd[FragmentLine(fragment.Y)])
             {
                 owner.Fragments[index] = fragment with { Width = 0, Shaped = null };
             }
+        }
+
+        static bool CanTrim(TextBox owner, TextFragment fragment)
+            => WhiteSpaceMode.IsTrimmableSpace(fragment.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces;
+
+        int FragmentLine(double y)
+        {
+            if (y != previousY)
+            {
+                previousY = y;
+                previousLine = LineAt(lines, y);
+            }
+
+            return previousLine;
         }
 
         void SetEnd(Box.Box box)
