@@ -107,6 +107,33 @@ public sealed class EngineFontLoadingTests
     }
 
     [SpecFact]
+    [Spec("css-22", "https://www.w3.org/TR/CSS22/visudet.html#inline-non-replaced", "10.6.1")]
+    public async Task Empty_inline_uses_its_primary_font_for_baseline_metrics()
+    {
+        var html = """
+            <style>
+            @font-face { font-family: Anchor; src: url(mono.ttf?anchor); unicode-range: U+0000-007F; }
+            @font-face { font-family: Anchor; src: url(mono.ttf?greek); unicode-range: U+0370-03FF; }
+            @font-face { font-family: Unused; src: url(mono.ttf?unused); }
+            .anchor { font-family: Anchor; }
+            .unused { font-family: Unused; }
+            </style>
+            <p>x<span class="anchor"></span></p>
+            <div hidden><span class="unused"></span></div>
+            <div style="display:flex"><span style="display:contents"><span class="unused"></span></span></div>
+            <div class="unused"></div>
+            <img class="unused" style="display:inline">
+            <span class="unused" style="float:left"></span>
+            <span class="unused" style="position:absolute"></span>
+            """;
+
+        var (_, requested) = await RenderHtmlWithRequestsAsync(html);
+
+        requested.Should().Contain("/mono.ttf?anchor");
+        requested.Should().NotContain("/mono.ttf?greek").And.NotContain("/mono.ttf?unused");
+    }
+
+    [SpecFact]
     [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-css-connection", "2.3")]
     public async Task Engine_loads_of_font_face_rules_settle_the_connected_faces()
     {
@@ -334,6 +361,53 @@ public sealed class EngineFontLoadingTests
         server.Hits("/bold.ttf").Should().Be(1);
         await session.AdvanceAsync(ct: deadline.Token);
         (await session.NeedsRenderAsync(deadline.Token)).Should().BeTrue("the arrived face changes the text's layout");
+    }
+
+    [TestMethod]
+    public async Task Removing_a_font_rule_while_its_bytes_load_leaves_the_face_unloaded()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/data", () => ImageRouteServer.Response(200, "text/plain", "ok"u8.ToArray()));
+        server.Hold("/data");
+        server.Hold("/face.ttf");
+        server.Page("/page", """
+            <style id=sheet>@font-face { font-family: Late; src: url(/face.ttf) }</style>
+            <p id=out>waiting</p><span id=text></span>
+            <script>
+              addEventListener('load', () => {
+                var text = document.getElementById('text');
+                text.style.fontFamily = 'Late';
+                text.textContent = 'needed';
+                text.getBoundingClientRect();
+                var face = [...document.fonts][0];
+                fetch('/data').then(() => {
+                  document.getElementById('sheet').remove();
+                  document.getElementById('out').textContent = face.status + ':' + document.fonts.size;
+                });
+              });
+            </script>
+            """);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var load = new StarlingEngine().LayoutPageAsync(server.Origin + "/page", DefaultOptions, stop.Token);
+        try
+        {
+            await Task.WhenAll(server.Requested("/data"), server.Requested("/face.ttf")).WaitAsync(stop.Token);
+            server.Release("/data");
+            var result = await load;
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            using var page = result.Value;
+            page.Document.GetElementById("out")!.TextContent.Should().Be("unloaded:0");
+            await server.Aborted("/face.ttf").WaitAsync(stop.Token);
+            server.Hits("/face.ttf").Should().Be(1);
+        }
+        finally
+        {
+            stop.Cancel();
+            server.Release("/data");
+            server.Release("/face.ttf");
+            await ((Task)load).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
     private static async Task<string> AdvanceUntilDoneAsync(PageSession session)

@@ -115,6 +115,46 @@ public sealed class WebSocketTransportTests
     }
 
     [TestMethod]
+    public async Task Closing_a_request_scope_closes_its_stream_and_leaves_the_document_client_usable()
+    {
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = LoopbackServer.Start(async ctx =>
+        {
+            if (ctx.Request.RawUrl == "/stream")
+            {
+                ctx.Response.SendChunked = true;
+                await ctx.Response.OutputStream.WriteAsync(new byte[] { 42 });
+                await ctx.Response.OutputStream.FlushAsync();
+                await finish.Task;
+            }
+            else
+            {
+                ctx.Response.StatusCode = 204;
+            }
+        });
+
+        var options = new StarlingHttpClientOptions();
+        using var document = new StarlingHttpClient(options);
+        using var realm = document.CreateRequestScope(options)!;
+        try
+        {
+            var url = UrlParser.Parse($"http://127.0.0.1:{server.Port}/stream").Value;
+            var result = await realm.OpenStreamAsync(HttpRequest.Get(url), true, CancellationToken.None);
+            await using var response = result.Value;
+            response.Body.ReadByte().Should().Be(42);
+
+            realm.Dispose();
+
+            response.Body.CanRead.Should().BeFalse();
+            (await document.GetAsync(Http(server.Port))).Value.StatusCode.Should().Be(204);
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
+    }
+
+    [TestMethod]
     public async Task Stream_response_is_readable_before_the_body_ends_and_outlives_the_request_timeout()
     {
         var second = new TaskCompletionSource();

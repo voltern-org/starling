@@ -32,14 +32,14 @@ public sealed class BrowserSession : IDisposable
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         Cookies = cookieJar ?? new CookieJar();
         var blobUrls = new BlobUrlStore();
-        StarlingHttpClient NewClient() => new(new StarlingHttpClientOptions
+        var httpOptions = new StarlingHttpClientOptions
         {
             CookieJar = Cookies,
             BlobUrls = blobUrls,
             LoggerFactory = _loggerFactory,
-        });
-        _http = NewClient();
-        _engine = new StarlingEngine(_loggerFactory, httpFactory: NewClient);
+        };
+        _http = new StarlingHttpClient(httpOptions);
+        _engine = new StarlingEngine(_loggerFactory, painter: null, httpOptions);
     }
 
     public SessionHistory History { get; private set; } = new(SessionHistory.DefaultMaxEntries);

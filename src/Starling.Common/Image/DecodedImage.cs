@@ -21,7 +21,10 @@ namespace Starling.Common.Image;
 /// </remarks>
 public sealed class DecodedImage : ImageSource, IDisposable
 {
+    private readonly Lock _gate = new();
     private byte[]? _buffer;
+    private int _readers;
+    private volatile bool _disposed;
     private readonly bool _pooled;
     private readonly int _length;
 
@@ -75,8 +78,39 @@ public sealed class DecodedImage : ImageSource, IDisposable
     {
         get
         {
-            var buffer = _buffer ?? throw new ObjectDisposedException(nameof(DecodedImage));
-            return new ReadOnlyMemory<byte>(buffer, 0, _length);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return PixelMemory;
+        }
+    }
+
+    private ReadOnlyMemory<byte> PixelMemory => new(
+        _buffer ?? throw new ObjectDisposedException(nameof(DecodedImage)), 0, _length);
+
+    /// <summary>Keeps the source pixels available until the reader releases them.</summary>
+    public BorrowedPixels BorrowPixels()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var reader = new BorrowedPixels(this);
+            _readers++;
+            return reader;
+        }
+    }
+
+    /// <summary>A read-only view that can outlive the source image.</summary>
+    public sealed class BorrowedPixels : IDisposable
+    {
+        private DecodedImage? _image;
+
+        internal BorrowedPixels(DecodedImage image) => _image = image;
+
+        public ReadOnlyMemory<byte> Pixels => (Volatile.Read(ref _image)
+            ?? throw new ObjectDisposedException(nameof(BorrowedPixels))).PixelMemory;
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _image, null)?.ReleaseReader();
         }
     }
 
@@ -159,10 +193,32 @@ public sealed class DecodedImage : ImageSource, IDisposable
         return length;
     }
 
-    /// <summary>Returns the pooled backing buffer to the pool, if there is one.
-    /// Safe to call more than once.</summary>
+    /// <summary>Releases the image. Outstanding readers keep its pixels until they finish.</summary>
     public void Dispose()
     {
+        lock (_gate)
+        {
+            _disposed = true;
+            ReleaseBufferIfUnused();
+        }
+    }
+
+    private void ReleaseReader()
+    {
+        lock (_gate)
+        {
+            _readers--;
+            ReleaseBufferIfUnused();
+        }
+    }
+
+    private void ReleaseBufferIfUnused()
+    {
+        if (!_disposed || _readers != 0)
+        {
+            return;
+        }
+
         var buffer = _buffer;
         _buffer = null;
         if (buffer is not null && _pooled)

@@ -41,7 +41,7 @@ public sealed class FontFaceRegistry : IDisposable
     private readonly Dictionary<string, List<RegisteredFace>> _byFamily =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<CssFontFace, ScriptFace> _scriptFaces = new(ReferenceEqualityComparer.Instance);
-    private readonly ConditionalWeakTable<byte[], StrongBoxedBytes> _decoded = new();
+    private readonly ConditionalWeakTable<byte[], StrongBox<DecodedFont?>> _decoded = new();
     private readonly HashSet<FontSpec> _requested = [];
     private readonly Lock _requestedLock = new();
     private readonly Lock _selectorLock = new();
@@ -72,12 +72,12 @@ public sealed class FontFaceRegistry : IDisposable
         // Key on the canonical family name: surrounding quotes/whitespace are
         // CSS syntax, not part of the name, and must not split the key space.
         var family = FontFamilyKey.Normalize(face.Family);
-        if (family.Length == 0 || fontBytes.Length == 0 || !TryDecode(fontBytes, out var bytes))
+        if (family.Length == 0 || fontBytes.Length == 0 || Decode(fontBytes) is not { } decoded)
         {
             return false;
         }
 
-        Register(family, new RegisteredFace(face, new FetchedFont(bytes, FontFaceHandle.FromBytes(face.Traits.Resolve(OwnTraits(bytes)), face.UnicodeRange, bytes)), Owner: null));
+        Register(family, new RegisteredFace(face, decoded.Face(face), Owner: null));
         return true;
     }
 
@@ -90,9 +90,8 @@ public sealed class FontFaceRegistry : IDisposable
 
     // Registration is the boundary where bad src entries must fail so CSS
     // Fonts fallback can continue to the next source.
-    private static bool TryDecode(ReadOnlySpan<byte> fontBytes, out byte[] bytes)
+    private static DecodedFont? Decode(ReadOnlySpan<byte> fontBytes)
     {
-        bytes = [];
         try
         {
             var decoded = Woff2Decoder.IsWoff2(fontBytes) ? Woff2Decoder.Decode(fontBytes) : fontBytes.ToArray();
@@ -106,18 +105,17 @@ public sealed class FontFaceRegistry : IDisposable
             {
                 if (!loaded.TryGetMetrics(style, out var metrics))
                 {
-                    return false;
+                    return null;
                 }
 
                 _ = metrics.UnitsPerEm;
             }
 
-            bytes = decoded;
-            return true;
+            return new DecodedFont(loaded, OwnTraits(decoded));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -150,11 +148,11 @@ public sealed class FontFaceRegistry : IDisposable
     public bool CanDecode(byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        return FontData.IsFont(data) && Decoded(data).Bytes is not null;
+        return FontData.IsFont(data) && Decoded(data) is not null;
     }
 
-    private StrongBoxedBytes Decoded(byte[] data) =>
-        _decoded.GetValue(data, static d => new StrongBoxedBytes(TryDecode(d, out var bytes) ? bytes : null));
+    private DecodedFont? Decoded(byte[] data) =>
+        _decoded.GetValue(data, static d => new StrongBox<DecodedFont?>(Decode(d))).Value;
 
     /// <summary>Records a font request that text layout made. Safe to call
     /// from any thread.</summary>
@@ -270,7 +268,7 @@ public sealed class FontFaceRegistry : IDisposable
                 continue;
             }
 
-            if (Decoded(data).Bytes is not { } fontBytes)
+            if (Decoded(data) is not { } decoded)
             {
                 continue;
             }
@@ -278,10 +276,10 @@ public sealed class FontFaceRegistry : IDisposable
             var descriptors = new WebFontFace(family, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRange.Length == 0 ? null : face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display));
             wanted[face] = _scriptFaces.TryGetValue(face, out var current)
                 && current.Face.Descriptors == descriptors
-                && current.Face.Data is FetchedFont { Bytes: var currentBytes }
-                && currentBytes == fontBytes
+                && current.Face.Data is FetchedFont currentFont
+                && ReferenceEquals(currentFont.Source, decoded)
                 ? current
-                : new ScriptFace(family, new RegisteredFace(descriptors, new FetchedFont(fontBytes, FontFaceHandle.FromBytes(descriptors.Traits.Resolve(OwnTraits(fontBytes)), descriptors.UnicodeRange, fontBytes)), face));
+                : new ScriptFace(family, new RegisteredFace(descriptors, decoded.Face(descriptors), face));
         }
 
         var changed = false;
@@ -325,7 +323,12 @@ public sealed class FontFaceRegistry : IDisposable
 
     private sealed record ScriptFace(string Family, RegisteredFace Face);
 
-    private sealed record StrongBoxedBytes(byte[]? Bytes);
+    // Font matching uses the same family that passed source validation.
+    private sealed record DecodedFont(FontFamily Family, FontFaceTraits Traits)
+    {
+        public FetchedFont Face(WebFontFace descriptors) => new(this,
+            FontFaceHandle.FromFamily(descriptors.Traits.Resolve(Traits), descriptors.UnicodeRange, Family));
+    }
 
     /// <summary>
     /// Registers the installed font face that <c>local(<paramref name="faceName"/>)</c>
@@ -444,8 +447,8 @@ public sealed class FontFaceRegistry : IDisposable
     /// handle font matching draws it through.</summary>
     private abstract record FaceData(FontFaceHandle Handle);
 
-    /// <summary>The bytes of a fetched <c>url()</c> source.</summary>
-    private sealed record FetchedFont(byte[] Bytes, FontFaceHandle Handle) : FaceData(Handle);
+    /// <summary>The decoded family of a fetched <c>url()</c> source.</summary>
+    private sealed record FetchedFont(DecodedFont Source, FontFaceHandle Handle) : FaceData(Handle);
 
     /// <summary>The file of the installed face a <c>local()</c> source matched.</summary>
     private sealed record InstalledFont(string Path, FontFaceHandle Handle) : FaceData(Handle);

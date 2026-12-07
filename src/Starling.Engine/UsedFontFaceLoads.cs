@@ -10,30 +10,54 @@ namespace Starling.Engine;
 /// font fetch: faces of <c>@font-face</c> rules that script added.
 /// </summary>
 internal sealed class UsedFontFaceLoads(
-    FontFaceFetcher fetcher, FontFaceRegistry registry, Document document, BoxLayoutHost layout)
+    FontFaceFetcher fetcher, FontFaceRegistry registry, Document document, BoxLayoutHost layout) : IAsyncDisposable
 {
+    private Dictionary<string, Task<byte[]?>>? _warming;
+    private CancellationTokenSource? _stop;
+
+    // Revisit a layout that load handlers used and may have changed. While the event loop
+    // awaits another request, only download the bytes. FontFace state stays on the script thread.
+    public void WarmWhileWaiting(CancellationToken ct)
+    {
+        if (!layout.HasLayout || !EnsureDemand())
+        {
+            return;
+        }
+
+        _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _warming = new(StringComparer.Ordinal);
+        fetcher.WarmRequestedUrls(document, registry, _warming, _stop.Token);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_stop is not null)
+        {
+            _stop.Cancel();
+            await ((Task)Task.WhenAll(_warming!.Values)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            _stop.Dispose();
+        }
+    }
+
     /// <summary>Lays the page out when an unloaded connected face exists,
     /// then loads the ones its text asked for.</summary>
     /// <returns>True when a load ran, so script has promises and events to
     /// settle and layout must run again.</returns>
-    public async Task<bool> LoadAsync(CancellationToken ct)
+    public Task<bool> LoadAsync(CancellationToken ct) => EnsureDemand()
+        ? fetcher.LoadRequestedFacesAsync(document, registry, document.BaseUrl, ct, _warming)
+        : Task.FromResult(false);
+
+    private bool EnsureDemand()
     {
-        var anyUnloaded = false;
         foreach (var face in document.Fonts.Entries)
         {
             if (face.IsCssConnected && face.Status == FontFaceLoadStatus.Unloaded)
             {
-                anyUnloaded = true;
-                break;
+                layout.EnsureLaidOut();
+                return true;
             }
         }
 
-        if (!anyUnloaded)
-        {
-            return false;
-        }
-
-        layout.EnsureLaidOut();
-        return await fetcher.LoadRequestedFacesAsync(document, registry, document.BaseUrl, ct).ConfigureAwait(false);
+        return false;
     }
 }

@@ -36,7 +36,10 @@ public sealed partial class StarlingHttpClient : IDisposable
 {
     private readonly StarlingHttpClientOptions _options;
     private readonly System.Net.Http.HttpClient _http;
+    private readonly SocketsHttpHandler _handler;
     private readonly SecureConnector _connector;
+    private readonly CancellationTokenSource? _scope;
+    private readonly CancellationToken _scopeLifetime;
     private readonly ILogger _log;
     private bool _disposed;
 
@@ -50,7 +53,7 @@ public sealed partial class StarlingHttpClient : IDisposable
         _log = loggerFactory.CreateLogger<StarlingHttpClient>();
         _connector = new SecureConnector(options.AlpnProtocols);
 
-        var handler = new SocketsHttpHandler
+        _handler = new SocketsHttpHandler
         {
             // Browser policy lives above the transport — the engine follows
             // redirects, our jar drives cookies. Let .NET only decompress.
@@ -63,13 +66,30 @@ public sealed partial class StarlingHttpClient : IDisposable
             ConnectCallback = _connector.ConnectAsync,
         };
 
-        _http = new System.Net.Http.HttpClient(handler, disposeHandler: true)
-        {
-            // Per-request timeouts are enforced with a linked CTS in SendAsync so
-            // a timeout is distinguishable from caller cancellation.
-            Timeout = Timeout.InfiniteTimeSpan,
-        };
+        _http = CreateClient(_handler, ownsHandler: true);
     }
+
+    // A realm cancels its requests and sockets on unload. Its document owns the connection pool.
+    internal StarlingHttpClient? CreateRequestScope(StarlingHttpClientOptions options)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return ReferenceEquals(_options, options) ? new StarlingHttpClient(this) : null;
+    }
+
+    private StarlingHttpClient(StarlingHttpClient document)
+    {
+        _options = document._options;
+        _log = document._log;
+        _connector = document._connector;
+        _handler = document._handler;
+        AcceptLanguage = document.AcceptLanguage;
+        _scope = new CancellationTokenSource();
+        _scopeLifetime = _scope.Token;
+        _http = CreateClient(_handler, ownsHandler: false);
+    }
+
+    private static System.Net.Http.HttpClient CreateClient(SocketsHttpHandler handler, bool ownsHandler) =>
+        new(handler, disposeHandler: ownsHandler) { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>The User-Agent presented on the wire. Surfaced so the JS layer
     /// can keep <c>navigator.userAgent</c> in lockstep with what we actually
@@ -172,6 +192,7 @@ public sealed partial class StarlingHttpClient : IDisposable
                 message, HttpCompletionOption.ResponseHeadersRead, requestCts.Token).ConfigureAwait(false);
             var responseStart = Stopwatch.GetTimestamp();
 
+            using var closeOnUnload = _scopeLifetime.UnsafeRegister(static body => ((HttpResponseMessage)body!).Dispose(), response);
             var body = await ReadBodyAsync(response.Content, maxBodyBytes, requestCts.Token).ConfigureAwait(false);
             if (body is null)
             {
@@ -461,6 +482,8 @@ public sealed partial class StarlingHttpClient : IDisposable
         _disposed = true;
         AbortWebSockets();
         _http.Dispose();
+        _scope?.Cancel();
+        _scope?.Dispose();
     }
 }
 

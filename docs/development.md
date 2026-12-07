@@ -24,7 +24,7 @@ When an image needs a smaller output buffer, macOS uses ImageIO to scale PNG, JP
 
 AVIF uses the platform decoder. macOS 13 and later include AVIF support. Windows requires an installed AVIF decoder. On Linux, install `libavif.so.16` for AVIF. On Ubuntu 24.04 the packages for oversized JPEG and AVIF are `libturbojpeg` and `libavif16`.
 
-On first use, `ImageDecodeSupport` decodes an AVIF sample to check host support. Image requests use the supported formats in the `Accept` header. The same check controls AVIF source selection in `<picture>`.
+On first use, `ImageDecodeSupport` checks for a registered AVIF decoder on macOS. If it cannot confirm support there, or runs on another platform, it decodes an AVIF sample. Image requests use the supported formats in the `Accept` header. The same check controls AVIF source selection in `<picture>`.
 
 Tests use MSTest on Microsoft Testing Platform. See [tests](../tests/README.md) for targeted runs and optional corpora, and [benchmarks](../bench/README.md) for performance checks. Missing upstream corpora can produce inconclusive tests, so a passing run does not establish full coverage.
 

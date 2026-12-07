@@ -20,6 +20,39 @@ namespace Starling.Codecs.Mac;
 /// </remarks>
 internal sealed partial class ImageIODecoder : IImageDecoder
 {
+    internal static unsafe bool HasRegisteredAvifDecoder()
+    {
+        var types = CGImageSourceCopyTypeIdentifiers();
+        if (types == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            ReadOnlySpan<byte> avif = "public.avif"u8;
+            var capacity = avif.Length + 1;
+            byte* identifier = stackalloc byte[capacity];
+            const uint utf8 = 0x08000100;
+            var count = CFArrayGetCount(types);
+            for (nint i = 0; i < count; i++)
+            {
+                var type = CFArrayGetValueAtIndex(types, i);
+                if (CFStringGetCString(type, identifier, capacity, utf8) != 0
+                    && MemoryMarshal.CreateReadOnlySpanFromNullTerminated(identifier).SequenceEqual(avif))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            CFRelease(types);
+        }
+    }
+
     public unsafe DecodedImage Decode(ReadOnlySpan<byte> bytes)
     {
         nint data = 0;
@@ -316,6 +349,18 @@ internal sealed partial class ImageIODecoder : IImageDecoder
 
     [LibraryImport(CoreFoundation)]
     private static partial void CFRelease(nint cf);
+
+    [LibraryImport(ImageIO)]
+    private static partial nint CGImageSourceCopyTypeIdentifiers();
+
+    [LibraryImport(CoreFoundation)]
+    private static partial nint CFArrayGetCount(nint array);
+
+    [LibraryImport(CoreFoundation)]
+    private static partial nint CFArrayGetValueAtIndex(nint array, nint index);
+
+    [LibraryImport(CoreFoundation)]
+    private static unsafe partial byte CFStringGetCString(nint value, byte* buffer, nint capacity, uint encoding);
 
     [LibraryImport(ImageIO)]
     private static partial nint CGImageSourceCreateWithData(nint data, nint options);

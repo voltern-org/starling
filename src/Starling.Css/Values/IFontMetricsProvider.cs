@@ -28,6 +28,13 @@ public interface IFontMetricsProvider
     FontMetrics Resolve(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx);
 }
 
+/// <summary>Supplies metrics for the current font set that can be measured when a length first needs them.</summary>
+public interface IDeferredFontMetricsProvider : IFontMetricsProvider
+{
+    /// <summary>The metrics must still describe this font selection if the active font set later changes.</summary>
+    Lazy<FontMetrics> ResolveDeferred(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx);
+}
+
 /// <summary>
 /// Default <see cref="IFontMetricsProvider"/>. Derives metrics from the font
 /// size using stable empirical ratios:

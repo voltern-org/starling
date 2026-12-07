@@ -6,6 +6,7 @@
     <!-- Paint and the test harness reach into layout-internal helpers
          (BlockLayout.ToPx, etc.) to convert resolved style values to px. -->
     <InternalsVisibleTo Include="Starling.Paint" />
+    <InternalsVisibleTo Include="Starling.Engine" />
     <InternalsVisibleTo Include="Starling.Layout.Tests" />
   </ItemGroup>
   <ItemGroup>

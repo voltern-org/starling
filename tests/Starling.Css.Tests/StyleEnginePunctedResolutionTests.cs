@@ -146,6 +146,38 @@ public sealed class StyleEnginePunctedResolutionTests
 
     // ---------- A.7 — IFontMetricsProvider for ex/cap/ch/ic ----------
 
+    [TestMethod]
+    public void Unused_font_metrics_stay_unmeasured_until_a_descendant_uses_the_root_line_height()
+    {
+        var (root, engine) = Setup("div { width: 80%; padding: 1em; } span { font-size: 30px; }");
+        var child = root.OwnerDocument!.CreateElement("span");
+        root.AppendChild(child);
+        var metrics = new DeferredMetrics();
+        engine.FontMetrics = metrics;
+
+        var style = engine.Compute(root);
+        style.GetLength(PropertyId.PaddingTop).Value.Should().Be(16);
+        metrics.Measurements.Should().Be(0);
+
+        child.SetAttribute("style", "width: 2rlh");
+        engine.Compute(child).GetLength(PropertyId.Width).Value.Should().Be(46);
+        metrics.Measurements.Should().Be(1);
+    }
+
+    private sealed class DeferredMetrics : IDeferredFontMetricsProvider
+    {
+        public int Measurements { get; private set; }
+
+        public FontMetrics Resolve(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx)
+        {
+            Measurements++;
+            return new FontMetrics(9, 14, 11, 20, fontSizePx + 7);
+        }
+
+        public Lazy<FontMetrics> ResolveDeferred(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx)
+            => new(() => Resolve(fontFamily, fontSizePx, selection, opticalSizePx));
+    }
+
     private sealed class FakeFontMetrics : IFontMetricsProvider
     {
         public string? LastFamily;

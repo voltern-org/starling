@@ -24,7 +24,7 @@ public sealed partial class StarlingEngine
     /// file as HTML, and an HTTP(S) URL is a navigation request. The request names who requested the
     /// document, with the referrer, policy and POST resource to send. userActivation is true when the
     /// user started this navigation, through the host or a page.</summary>
-    private static async Task<Result<NavigationResponse, RenderError>> FetchTopLevelDocumentAsync(
+    private async Task<Result<NavigationResponse, RenderError>> FetchTopLevelDocumentAsync(
         StarlingUrl url, DocumentRequest request, bool userActivation, StarlingHttpClient http, CancellationToken ct)
     {
         if (request is DocumentRequest.Page { Post: not null } && !url.IsHttp && !url.IsHttps)
@@ -57,7 +57,13 @@ public sealed partial class StarlingEngine
 
         if (url.IsHttp || url.IsHttps || url.IsData || url.IsBlob)
         {
-            return await FetchNavigationAsync(url, request, userActivation, http, ct).ConfigureAwait(false);
+            var fetch = FetchNavigationAsync(url, request, userActivation, http, ct);
+            if ((url.IsHttp || url.IsHttps) && !fetch.IsCompleted)
+            {
+                Starling.Css.Cascade.StyleEngine.PrepareUserAgentStyleSheet(_loggerFactory);
+            }
+
+            return await fetch.ConfigureAwait(false);
         }
 
         if (!url.IsFile)

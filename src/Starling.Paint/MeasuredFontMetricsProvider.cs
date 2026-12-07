@@ -12,14 +12,18 @@ namespace Starling.Paint;
 /// font, and <c>line-height: normal</c> the height layout gives a line
 /// (CSS Values 4 §6.1.1). The other metrics keep the <see cref="HeuristicFontMetricsProvider"/> ratios.
 /// </summary>
-internal sealed class MeasuredFontMetricsProvider(Func<ITextMeasurer> measurer) : IFontMetricsProvider
+internal sealed class MeasuredFontMetricsProvider(ITextMeasurer measurer) : IDeferredFontMetricsProvider
 {
     private static readonly HeuristicFontMetricsProvider s_heuristic = new();
 
-    private readonly ConcurrentDictionary<(string Family, double SizePx, FontSelection Selection, double? OpticalSizePx), FontMetrics> _cache = new();
+    private readonly ConcurrentDictionary<(string Family, double SizePx, FontSelection Selection, double? OpticalSizePx), Lazy<FontMetrics>> _cache = new();
 
     public FontMetrics Resolve(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx)
-        => _cache.GetOrAdd((fontFamily, fontSizePx, selection, opticalSizePx), Measure);
+        => ResolveDeferred(fontFamily, fontSizePx, selection, opticalSizePx).Value;
+
+    public Lazy<FontMetrics> ResolveDeferred(string fontFamily, double fontSizePx, FontSelection selection, double? opticalSizePx)
+        => _cache.GetOrAdd((fontFamily, fontSizePx, selection, opticalSizePx),
+            static (key, provider) => new Lazy<FontMetrics>(() => provider.Measure(key)), this);
 
     private FontMetrics Measure((string Family, double SizePx, FontSelection Selection, double? OpticalSizePx) key)
     {
@@ -29,9 +33,9 @@ internal sealed class MeasuredFontMetricsProvider(Func<ITextMeasurer> measurer) 
         var spec = new FontSpec([key.Family], key.Selection, variations);
         return s_heuristic.Resolve(key.Family, key.SizePx, key.Selection, key.OpticalSizePx) with
         {
-            ZeroAdvancePx = measurer().MeasureWidth("0", key.SizePx, spec),
-            XHeightPx = measurer().XHeight(key.SizePx, spec),
-            NormalLineHeightPx = measurer().NormalLineHeight(key.SizePx, spec),
+            ZeroAdvancePx = measurer.MeasureWidth("0", key.SizePx, spec),
+            XHeightPx = measurer.XHeight(key.SizePx, spec),
+            NormalLineHeightPx = measurer.NormalLineHeight(key.SizePx, spec),
         };
     }
 }

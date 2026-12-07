@@ -64,6 +64,21 @@ public static class ImageDecodeSupport
 
     private static bool ProbeAvif()
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            try
+            {
+                if (Mac.ImageIODecoder.HasRegisteredAvifDecoder())
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+            {
+                // The sample also works on hosts without the decoder registry API.
+            }
+        }
+
         const string resource = "Starling.Codecs.Probes.probe.avif";
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)
             ?? throw new InvalidOperationException($"Missing embedded image probe: {resource}.");

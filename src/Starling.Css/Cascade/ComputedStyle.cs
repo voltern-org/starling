@@ -172,7 +172,7 @@ public sealed class ComputedStyle
     internal double RootFontSizePx { get; init; } = 16d;
 
     /// <summary>The px value <c>rlh</c> resolves to in this element's descendants: the root element's line height.</summary>
-    internal double RootLineHeightPx { get; init; } = CssResolutionContext.Default.RootLineHeightPx;
+    internal FontMetricLength RootLineHeight { get; init; } = CssResolutionContext.Default.RootLineHeight;
 
     /// <summary>The fonts, viewport and container that resolved this
     /// element's relative lengths. Keyframe values compute against it.</summary>
@@ -262,7 +262,7 @@ public sealed class ComputedStyle
         }
 
         return RootFontSizePx.Equals(other.RootFontSizePx)
-            && RootLineHeightPx.Equals(other.RootLineHeightPx)
+            && RootLineHeight.Equals(other.RootLineHeight)
             && Equals(LengthContext, other.LengthContext)
             && Equals(FontSizeContext, other.FontSizeContext)
             && SameFontDependents(FontDependents, other.FontDependents)
@@ -391,7 +391,7 @@ public sealed class ComputedStyle
         return new ComputedStyle(Merge(overrides), CustomProperties)
         {
             RootFontSizePx = RootFontSizePx,
-            RootLineHeightPx = RootLineHeightPx,
+            RootLineHeight = RootLineHeight,
             LengthContext = LengthContext,
             FontSizeContext = FontSizeContext,
             FontDependents = FontDependents?.Without(overrides),
@@ -427,7 +427,7 @@ public sealed class ComputedStyle
         return new ComputedStyle(Merge(overrides), customProperties)
         {
             RootFontSizePx = RootFontSizePx,
-            RootLineHeightPx = RootLineHeightPx,
+            RootLineHeight = RootLineHeight,
             LengthContext = lengthContext,
             FontSizeContext = fontSizeContext,
             FontDependents = FontDependents,
@@ -460,7 +460,7 @@ public sealed class ComputedStyle
                 : PropertyRegistry.InitialValue(id);
         }
 
-        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeightPx = RootLineHeightPx, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
+        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeight = RootLineHeight, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
     }
 
     /// <summary>Layout-time used-value resolution. Resolves any remaining

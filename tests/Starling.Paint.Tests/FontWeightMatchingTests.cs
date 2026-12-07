@@ -3,8 +3,10 @@ using AwesomeAssertions;
 using SixLabors.Fonts;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
+using Starling.Common.Text;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
+using Starling.Css.Values;
 using Starling.Html;
 using Starling.Html.Canvas;
 using Starling.Paint.Canvas;
@@ -22,6 +24,27 @@ namespace Starling.Paint.Tests;
 public sealed class FontWeightMatchingTests
 {
     private static readonly int[] Weights = [300, 400, 500, 600, 700];
+
+    [TestMethod]
+    public void Deferred_metrics_keep_the_font_selection_that_computed_the_style()
+    {
+        var painter = new Painter();
+        var doc = HtmlParser.Parse("<body></body>");
+        var viewport = new LayoutSize(320, 200);
+        using var fonts = new FontFaceRegistry();
+        var (_, initial) = painter.LayoutDocumentWithStyle(doc, viewport, webFonts: fonts);
+        var provider = (IDeferredFontMetricsProvider)initial.FontMetrics;
+        var missing = provider.Resolve("MissingTestFamily", 32, FontSelection.Default, null);
+        var pending = provider.ResolveDeferred("Probe", 32, FontSelection.Default, null);
+
+        AddFace(fonts, 400, FontFaceTraits.Default);
+        var (_, updated) = painter.LayoutDocumentWithStyle(doc, viewport, webFonts: fonts);
+        var loaded = updated.FontMetrics.Resolve("Probe", 32, FontSelection.Default, null);
+
+        pending.IsValueCreated.Should().BeFalse();
+        loaded.Should().NotBe(missing);
+        pending.Value.Should().Be(missing);
+    }
 
     [SpecFact]
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]

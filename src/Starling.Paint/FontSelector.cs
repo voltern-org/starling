@@ -66,63 +66,54 @@ internal sealed class FontSelector
 
     private Font Create(FontSpec spec, float size)
     {
-        var chain = Candidates(spec);
-        var primary = -1;
-        for (var i = 0; i < chain.Count; i++)
-        {
-            // CSS Fonts 4 §5.2: the first available font is the first face
-            // whose unicode-range holds the space character.
-            if (chain[i].Covers(' ') && chain[i].TryGetFamily(out _, out _))
-            {
-                primary = i;
-                break;
-            }
-        }
+        // The stack belongs to this font even if the caller later changes its list.
+        var candidates = Candidates(_webFaces, [.. spec.Families], spec.Selection);
+        // CSS Fonts 4 §5.2: the primary face must cover the space character.
+        var primary = candidates.FirstOrDefault(face => face.Covers(' ') && face.TryGetFamily(out _, out _))
+            ?? LastResort(spec.Selection);
+        var font = Instantiate(primary, spec, size);
 
-        if (primary < 0)
+        // Resolving an installed family can read every face in a system font
+        // collection. A primary face with all requested glyphs needs none of
+        // those later families. Materialize the fallback list on its first use.
+        ImageSharpFontLookup.SetFallback(font, new FaceChainFallback(() =>
         {
-            chain.Add(LastResort(spec.Selection));
-            primary = chain.Count - 1;
-        }
-
-        var font = Instantiate(chain[primary], spec, size);
-        chain.RemoveAt(primary);
-        ImageSharpFontLookup.SetFallback(font, new FaceChainFallback(chain, ImageSharpFontLookup.SystemFallback));
+            var faces = candidates.ToList();
+            faces.Remove(primary);
+            return faces;
+        }));
         return font;
     }
 
-    // The faces each family in the list contributes, in the order a code
-    // point tries them: the matched faces of an @font-face family in reverse
-    // rule order, then the matched face of an installed family.
-    private List<FontFaceHandle> Candidates(FontSpec spec)
+    // Each family contributes its matching web faces in reverse rule order
+    // or one matching installed face. Stop resolving families at the primary.
+    private static IEnumerable<FontFaceHandle> Candidates(
+        IReadOnlyDictionary<string, FontFaceHandle[]> webFamilies, string[] families, FontSelection selection)
     {
-        var chain = new List<FontFaceHandle>();
         var scratch = new List<FontFaceHandle>();
-        foreach (var family in spec.Families)
+        foreach (var family in families)
         {
             var name = FontFamilyKey.Normalize(family);
-            if (_webFaces.TryGetValue(name, out var webFaces))
+            if (webFamilies.TryGetValue(name, out var webFaces))
             {
                 // A family with a registered @font-face face never matches an
                 // installed family of the same name.
                 scratch.Clear();
                 scratch.AddRange(webFaces);
-                FontMatcher.Narrow(scratch, spec.Selection);
+                FontMatcher.Narrow(scratch, selection);
                 for (var i = scratch.Count - 1; i >= 0; i--)
                 {
-                    chain.Add(scratch[i]);
+                    yield return scratch[i];
                 }
 
                 continue;
             }
 
-            if (InstalledMatch(name, spec.Selection, scratch) is { } installed)
+            if (InstalledMatch(name, selection, scratch) is { } installed)
             {
-                chain.Add(installed);
+                yield return installed;
             }
         }
-
-        return chain;
     }
 
     /// <summary>The face font matching picks for <paramref name="selection"/>
@@ -281,12 +272,14 @@ internal sealed class FontSelector
     /// to an installed font. A face is used for a code point in its
     /// <c>unicode-range</c> whose glyph it has.
     /// </summary>
-    private sealed class FaceChainFallback(List<FontFaceHandle> chain, IFontFallbackResolver? system) : IFontFallbackResolver
+    private sealed class FaceChainFallback(Func<List<FontFaceHandle>> resolveFaces) : IFontFallbackResolver
     {
+        private readonly Lazy<List<FontFaceHandle>> _chain = new(resolveFaces);
         private readonly ConcurrentDictionary<int, FontFamily?> _resolved = new();
 
         public bool TryResolve(CodePoint codePoint, FontFamily requestedFamily, FontStyle style, CultureInfo? culture, out FontFamily family)
         {
+            var chain = _chain.Value;
             if (chain.Count > 0
                 && _resolved.GetOrAdd(codePoint.Value, static (cp, faces) => Find(faces, cp), chain) is { } found)
             {
@@ -294,7 +287,7 @@ internal sealed class FontSelector
                 return true;
             }
 
-            if (system is not null)
+            if (ImageSharpFontLookup.SystemFallback is { } system)
             {
                 return system.TryResolve(codePoint, requestedFamily, style, culture, out family);
             }

@@ -172,7 +172,7 @@ public sealed partial class StarlingHttpClient
             }
 
             var protocol = VersionString(response.Version);
-            var result = new HttpStreamResponse((int)response.StatusCode, response.ReasonPhrase ?? "", headers, body, response, message, lifetime)
+            var result = new HttpStreamResponse((int)response.StatusCode, response.ReasonPhrase ?? "", headers, body, response, message, lifetime, _scopeLifetime)
             {
                 // A new connection opens after the send began; the request starts once it is open.
                 RequestStart = Math.Max(sendStart, connection?.ConnectEnd ?? sendStart),
@@ -289,16 +289,18 @@ public sealed class WebSocketConnection : IDisposable
 public sealed class HttpStreamResponse : IAsyncDisposable
 {
     private readonly HttpResponseMessage _response;
+    private readonly CancellationTokenRegistration _closeOnUnload;
     private readonly HttpRequestMessage _request;
     private readonly CancellationTokenSource _lifetime;
 
-    internal HttpStreamResponse(int statusCode, string reasonPhrase, HttpHeaders headers, Stream body, HttpResponseMessage response, HttpRequestMessage request, CancellationTokenSource lifetime)
+    internal HttpStreamResponse(int statusCode, string reasonPhrase, HttpHeaders headers, Stream body, HttpResponseMessage response, HttpRequestMessage request, CancellationTokenSource lifetime, CancellationToken scopeLifetime = default)
     {
         StatusCode = statusCode;
         ReasonPhrase = reasonPhrase;
         Headers = headers;
         Body = body;
         _response = response;
+        _closeOnUnload = scopeLifetime.UnsafeRegister(static body => ((HttpResponseMessage)body!).Dispose(), response);
         _request = request;
         _lifetime = lifetime;
     }
@@ -326,6 +328,7 @@ public sealed class HttpStreamResponse : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _closeOnUnload.Dispose();
         await _lifetime.CancelAsync().ConfigureAwait(false);
         await Body.DisposeAsync().ConfigureAwait(false);
         _response.Dispose();

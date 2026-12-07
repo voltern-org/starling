@@ -117,46 +117,39 @@ internal sealed class FontFaceFetcher : IDisposable
             }
         }
 
-        // Pass 1: kick off the network fetch for each rule's first usable url()
-        // source in parallel, so a page with N web fonts pays one wave of
-        // round-trips instead of N sequential ones. A @font-face `src` is a
-        // fallback chain (first entry that loads wins), and authors put the
-        // preferred format first, so warming the first readable url() covers the
-        // common single-round-trip case; the byte cache (keyed by absolute URL)
-        // then lets pass 2 resolve from memory. A rare validation miss in pass 2
-        // falls back to fetching the next entry on demand.
-        var warm = new List<Task>();
-        foreach (var (rule, baseUrl) in rules)
-        {
-            ct.ThrowIfCancellationRequested();
-            foreach (var source in rule.Sources)
-            {
-                if (source is not UrlFontSource url || !IsSupported(url))
-                {
-                    continue;
-                }
+        // Warm each rule's first supported URL. RegisterAsync still tries the
+        // sources in declaration order, including any preceding local source.
+        var warm = rules.Select(pair => WarmFirstSource(pair.Rule, pair.BaseUrl, ct)).ToArray();
+        var outcomes = new List<(FontFaceRule Rule, bool Loaded)>(rules.Count);
+        // Drain every started download even when registration fails or is canceled.
+        await Task.WhenAll(warm.Append(RegisterInOrderAsync())).ConfigureAwait(false);
+        return outcomes;
 
-                warm.Add(FetchBytesAsync(url.Url, baseUrl, ct));
-                break; // the remaining url() entries are fallbacks
+        async Task RegisterInOrderAsync()
+        {
+            // Registration order breaks ties between faces. Decode and register each
+            // rule while later downloads are still in flight.
+            for (var i = 0; i < rules.Count; i++)
+            {
+                await warm[i].ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                var (rule, baseUrl) = rules[i];
+                outcomes.Add((rule, await RegisterAsync(rule, baseUrl, registry, ct).ConfigureAwait(false)));
             }
         }
-        if (warm.Count > 0)
+    }
+
+    private Task WarmFirstSource(FontFaceRule rule, StarlingUrl? baseUrl, CancellationToken ct)
+    {
+        foreach (var source in rule.Sources)
         {
-            await Task.WhenAll(warm).ConfigureAwait(false);
+            if (source is UrlFontSource url && IsSupported(url))
+            {
+                return FetchBytesAsync(url.Url, baseUrl, ct);
+            }
         }
 
-        // Pass 2: resolve + register each rule in document order. Registration
-        // mutates the (non-thread-safe) FontFaceRegistry, so it stays
-        // single-threaded; the warm-up above has populated the byte cache, so
-        // this reads bytes and registers without re-hitting the network.
-        var outcomes = new List<(FontFaceRule Rule, bool Loaded)>(rules.Count);
-        foreach (var (rule, baseUrl) in rules)
-        {
-            ct.ThrowIfCancellationRequested();
-            outcomes.Add((rule, await RegisterAsync(rule, baseUrl, registry, ct).ConfigureAwait(false)));
-        }
-
-        return outcomes;
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -203,12 +196,62 @@ internal sealed class FontFaceFetcher : IDisposable
     /// session pumps.
     /// </summary>
     /// <returns>True when at least one load ran.</returns>
-    public async Task<bool> LoadRequestedFacesAsync(Document document, FontFaceRegistry registry, StarlingUrl baseUrl, CancellationToken ct)
+    public async Task<bool> LoadRequestedFacesAsync(Document document, FontFaceRegistry registry, StarlingUrl baseUrl, CancellationToken ct,
+        IReadOnlyDictionary<string, Task<byte[]?>>? warming = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(baseUrl);
 
+        var faces = RequestedFaces(document, registry).Where(static face => face.TryBeginLoad()).ToArray();
+        foreach (var face in faces)
+        {
+            var sheetBase = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : baseUrl;
+            if (!await LoadFaceAsync(face, sheetBase, registry, warming, ct).ConfigureAwait(false))
+            {
+                face.FailLoad();
+            }
+        }
+
+        return faces.Length > 0;
+    }
+
+    // Only the first usable source can be requested before normal source selection. A preceding
+    // local() must be tried on the script thread, so leave that chain to LoadFaceAsync.
+    internal void WarmRequestedUrls(Document document, FontFaceRegistry registry,
+        Dictionary<string, Task<byte[]?>> warming, CancellationToken ct)
+    {
+        foreach (var face in RequestedFaces(document, registry))
+        {
+            var sheetBase = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : document.BaseUrl;
+            foreach (var source in face.Sources)
+            {
+                if (source is LocalFontSource)
+                {
+                    break;
+                }
+
+                if (source is not UrlFontSource url || !IsSupported(url))
+                {
+                    continue;
+                }
+
+                if (ResolveAbsolute(url.Url, sheetBase) is { } absolute && (absolute.IsHttp || absolute.IsHttps))
+                {
+                    var key = absolute.ToString();
+                    if (!warming.ContainsKey(key) && !_byUrl.ContainsKey(key))
+                    {
+                        warming.Add(key, FetchBytesAsync(url.Url, sheetBase, ct));
+                    }
+                }
+
+                break;
+            }
+        }
+    }
+
+    private static IEnumerable<CssFontFace> RequestedFaces(Document document, FontFaceRegistry registry)
+    {
         // Matching runs over every face of a family, loaded or not, so a
         // loaded face that wins keeps an unloaded one from loading.
         var connected = new List<CssFontFace>();
@@ -222,28 +265,17 @@ internal sealed class FontFaceFetcher : IDisposable
 
         var requested = registry.RequestedFonts().Select(static spec => new FontUse(spec, CodePoints: null));
         var needed = FontFaceDemand.Needed(connected, static f => f.FamilyName, static f => f.UnicodeRanges, requested);
-        var faces = new List<CssFontFace>();
         for (var i = 0; i < connected.Count; i++)
         {
-            if (needed[i] && connected[i].Status == FontFaceLoadStatus.Unloaded && connected[i].TryBeginLoad())
+            if (needed[i] && connected[i].Status == FontFaceLoadStatus.Unloaded)
             {
-                faces.Add(connected[i]);
+                yield return connected[i];
             }
         }
-
-        foreach (var face in faces)
-        {
-            var sheetBase = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : baseUrl;
-            if (!await LoadFaceAsync(face, sheetBase, registry, ct).ConfigureAwait(false))
-            {
-                face.FailLoad();
-            }
-        }
-
-        return faces.Count > 0;
     }
 
-    private async Task<bool> LoadFaceAsync(CssFontFace face, StarlingUrl baseUrl, FontFaceRegistry registry, CancellationToken ct)
+    private async Task<bool> LoadFaceAsync(CssFontFace face, StarlingUrl baseUrl, FontFaceRegistry registry,
+        IReadOnlyDictionary<string, Task<byte[]?>>? warming, CancellationToken ct)
     {
         foreach (var source in face.Sources)
         {
@@ -253,8 +285,19 @@ internal sealed class FontFaceFetcher : IDisposable
                 return true;
             }
 
-            if (source is UrlFontSource url && IsSupported(url)
-                && await FetchBytesAsync(url.Url, baseUrl, ct).ConfigureAwait(false) is { } bytes
+            if (source is not UrlFontSource url || !IsSupported(url))
+            {
+                continue;
+            }
+
+            if (warming is { Count: > 0 } && ResolveAbsolute(url.Url, baseUrl) is { } absolute
+                && warming.TryGetValue(absolute.ToString(), out var pending) && await pending.ConfigureAwait(false) is null)
+            {
+                continue;
+            }
+
+            // Even warmed bytes must pass the current document's cached-response policy check.
+            if (await FetchBytesAsync(url.Url, baseUrl, ct).ConfigureAwait(false) is { } bytes
                 && face.CompleteLoad(bytes, registry.CanDecode))
             {
                 StarlingTelemetry.Counter("engine.fetch.font", 1);

@@ -39,6 +39,7 @@ public sealed partial class StarlingEngine
     private readonly ILogger _log;
     private readonly Painter _painter;
     private readonly Func<StarlingHttpClient> _httpFactory;
+    private readonly StarlingHttpClientOptions? _pageHttpOptions;
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
     private readonly BroadcastChannelHub _broadcastChannels = new();
@@ -139,20 +140,26 @@ public sealed partial class StarlingEngine
         _log = _loggerFactory.CreateLogger<StarlingEngine>();
         _jsConsoleLog = _loggerFactory.CreateLogger("Starling.engine.js");
         _painter = painter ?? new Painter(loggerFactory: _loggerFactory);
-        // Default factory: share one CookieJar across every client this engine
-        // creates (main document fetch + per-session XHR/fetch + images/fonts) so
-        // Set-Cookie from one request is carried to the next. Real sites gate
-        // content on session cookies set during a token/auth handshake (e.g.
-        // McMaster's tokenauthorization.aspx → ProdPageWebPart.aspx), which 403s
-        // without the cookie. Also forward logger so net spans/logs surface.
-        var sharedCookies = new Starling.Net.Http.Cookies.CookieJar();
-        var sharedBlobUrls = new BlobUrlStore();
-        _httpFactory = httpFactory ?? (() => new StarlingHttpClient(new StarlingHttpClientOptions
+        if (httpFactory is not null)
         {
-            CookieJar = sharedCookies,
-            BlobUrls = sharedBlobUrls,
-            LoggerFactory = _loggerFactory,
-        }));
+            _httpFactory = httpFactory;
+        }
+        else
+        {
+            _pageHttpOptions = new StarlingHttpClientOptions
+            {
+                CookieJar = new Starling.Net.Http.Cookies.CookieJar(),
+                BlobUrls = new BlobUrlStore(),
+                LoggerFactory = _loggerFactory,
+            };
+            _httpFactory = () => new StarlingHttpClient(_pageHttpOptions);
+        }
+    }
+
+    internal StarlingEngine(ILoggerFactory loggerFactory, Painter? painter, StarlingHttpClientOptions pageHttpOptions)
+        : this(loggerFactory, painter, () => new StarlingHttpClient(pageHttpOptions))
+    {
+        _pageHttpOptions = pageHttpOptions;
     }
 
     /// <summary>
@@ -257,31 +264,19 @@ public sealed partial class StarlingEngine
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
         using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting, ct);
 
-        // Start downloading external scripts now, concurrently with the
-        // stylesheet/image fetch below (and the font fetch that follows).
-        // Scripts have no data dependency on stylesheets or fonts being
-        // *downloaded* — only script *execution* must wait for stylesheets to
-        // apply, which is enforced where scripts run below — so serializing the
-        // downloads only inflates the critical path. FetchAllAsync enumerates
-        // the <script> elements synchronously before its first await, so this
-        // reads the DOM before any concurrent fetch can touch it. The task is
-        // awaited just before scripts execute.
-        var scriptsFetch = scripts.FetchAllAsync(doc, ct);
-
         using var webFonts = new FontFaceRegistry();
         webFonts.Track(doc.Fonts);
         doc.Fonts.Media = Painter.CreateMediaContext(
             new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.PreferredColorScheme, options.DeviceScaleFactor);
         using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client);
 
-        // Fonts are declared by @font-face in the author stylesheets, so the font
-        // fetch depends on the stylesheets being downloaded + parsed — but not on
-        // the images. Chain the font fetch onto the stylesheet fetch and run that
-        // chain alongside the image fetch, so web fonts start downloading the
-        // moment the sheets land instead of waiting out the whole image wave.
+        // Start the stylesheet request first. Fonts are discovered once it arrives.
+        var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
+        var scriptsFetch = scripts.FetchAllAsync(doc, ct);
+
         async Task FetchSheetsThenFontsAsync()
         {
-            await stylesheets.FetchAllAsync(doc, ct).ConfigureAwait(false);
+            await sheetsFetch.ConfigureAwait(false);
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
                 var fontOutcomes = await fontFaceFetcher
@@ -294,8 +289,8 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_resources"))
         {
             await Task.WhenAll(
-                images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
-                FetchSheetsThenFontsAsync()
+                FetchSheetsThenFontsAsync(),
+                images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
             ).ConfigureAwait(false);
         }
         if (roz.Checkpoint(RenderStage.FetchedResources) is { } fetchErr)
@@ -528,11 +523,8 @@ public sealed partial class StarlingEngine
                 using (StarlingTelemetry.Span("engine", "save_png"))
                 {
                     EnsureOutputDirectory(outputPath);
-                    // PNG encode stays via ImageSharp for now: wrap the
-                    // backend-neutral RGBA8888 bytes back into an Image<Rgba32>
-                    // purely for the encoder. LoadPixelData copies.
-                    using var image = Image.LoadPixelData<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-                        bitmap.Rgba, bitmap.Width, bitmap.Height);
+                    using var image = Image.WrapMemory<SixLabors.ImageSharp.PixelFormats.Rgba32>(
+                        bitmap.Rgba.AsMemory(), bitmap.Width, bitmap.Height);
                     image.SaveAsPng(outputPath);
                 }
             }
@@ -862,20 +854,23 @@ public sealed partial class StarlingEngine
                 // A frame's document loads into a window, so frames need a session too. A live page without any of
                 // these starts its realm later, when it first needs one.
                 var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc);
-                var interactive = onFirstPaint is not null && hasScripts;
-                var scriptsFetch = interactive
-                    ? scripts.FetchBlockingAsync(doc, ct)
-                    : scripts.FetchAllAsync(doc, ct);
-
+                // Keep the navigation callback out of the layout hooks that outlive this load.
+                var isSnapshot = onFirstPaint is null;
+                var interactive = !isSnapshot && hasScripts;
                 // Fonts depend on the @font-face rules in the stylesheets, not on
                 // the images — chain the font fetch onto the stylesheet fetch and
                 // run it alongside the image fetch so web fonts start as soon as
                 // the sheets land. (Mirrors RenderAsync.)
                 using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client))
                 {
+                    var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
+                    var scriptsFetch = interactive
+                        ? scripts.FetchBlockingAsync(doc, ct)
+                        : scripts.FetchAllAsync(doc, ct);
+
                     async Task FetchSheetsThenFontsAsync()
                     {
-                        await stylesheets.FetchAllAsync(doc, ct).ConfigureAwait(false);
+                        await sheetsFetch.ConfigureAwait(false);
                         var fontOutcomes = await fontFaceFetcher
                             .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
                             .ConfigureAwait(false);
@@ -895,8 +890,8 @@ public sealed partial class StarlingEngine
                     {
                         await Task.WhenAll(
                             scriptsFetch,
-                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
-                            FetchSheetsThenFontsAsync()
+                            FetchSheetsThenFontsAsync(),
+                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
                         ).ConfigureAwait(false);
                         StarlingEngineLog.PhaseDone(_log, "subresources", pageSw.ElapsedMilliseconds);
                         StarlingEngineLog.PhaseDone(_log, "scripts_fetched", pageSw.ElapsedMilliseconds);
@@ -986,9 +981,21 @@ public sealed partial class StarlingEngine
                         }
                         else
                         {
-                            (root, style) = _painter.LayoutDocumentWithStyle(
-                                doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
-                                options.PreferredColorScheme, options.DeviceScaleFactor, ct, scrollState);
+                            if (isSnapshot && scriptLayout is not null)
+                            {
+                                // Finish the snapshot with the layout that served script geometry reads.
+                                // This pass checks late fonts, images, sheet changes and DOM mutations.
+                                (root, style, _) = _painter.LayoutDocumentForScript(
+                                    scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
+                                    options.PreferredColorScheme, options.DeviceScaleFactor, scrollState, ct);
+                                scriptLayout = null;
+                            }
+                            else
+                            {
+                                (root, style) = _painter.LayoutDocumentWithStyle(
+                                    doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
+                                    options.PreferredColorScheme, options.DeviceScaleFactor, ct, scrollState);
+                            }
                             staticLayoutInputs = LayoutInputs.Current(doc, images, webFonts, style);
                         }
                         return new LaidOutPage(
@@ -1587,8 +1594,8 @@ public sealed partial class StarlingEngine
                 scrollState: fullPage ? null : page.ScrollState);
 
         EnsureOutputDirectory(outputPath);
-        using var image = Image.LoadPixelData<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-            bitmap.Rgba, bitmap.Width, bitmap.Height);
+        using var image = Image.WrapMemory<SixLabors.ImageSharp.PixelFormats.Rgba32>(
+            bitmap.Rgba.AsMemory(), bitmap.Width, bitmap.Height);
         image.SaveAsPng(outputPath);
 
         return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty) { HttpStatus = page.HttpStatus };
@@ -1750,7 +1757,8 @@ public sealed partial class StarlingEngine
         CanvasHost canvasHost, ImageFetcher.LiveImages images, long? lateStartFrameMs, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "begin_scripts");
-        var http = _httpFactory();
+        // A host can supply a separate script-client factory or a document client with other credentials.
+        var http = _pageHttpOptions is null ? _httpFactory() : scriptFetcher.CreateRequestScope(_pageHttpOptions) ?? _httpFactory();
 
         // Stand up the JS backend. The session owns the realm, the simulated
         // loop, the dynamic-script runner, and the src/inject hooks; the engine
@@ -2026,7 +2034,8 @@ public sealed partial class StarlingEngine
         s.Session.FireLoad();
         clock.LoadFired();
         var tFireLoad = sw.ElapsedMilliseconds;
-        await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct).ConfigureAwait(false);
+        await using var requestedFonts = fonts;
+        await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct, requestedFonts).ConfigureAwait(false);
 
         // Faces of @font-face rules that script added load once text uses
         // them; each load lets script settle its promises and may reveal text
@@ -2217,7 +2226,8 @@ public sealed partial class StarlingEngine
     /// report idle. <paramref name="clock"/> bounds how far they move the
     /// simulated clock before the page is handed to the live phase.
     /// </summary>
-    private async Task PumpToQuiescenceAsync(ScriptSession s, SettleClock clock, bool awaitLinks, CancellationToken ct)
+    private async Task PumpToQuiescenceAsync(ScriptSession s, SettleClock clock, bool awaitLinks, CancellationToken ct,
+        UsedFontFaceLoads? fontsToWarm = null)
     {
         var iters = 0;
 
@@ -2261,7 +2271,10 @@ public sealed partial class StarlingEngine
                 // racing ahead, so page timeouts do not fire before the response.
                 if (clock.WaitAdvanceMs(s.Session.ClockMilliseconds) >= 0)
                 {
-                    await Task.Delay(20, ct).ConfigureAwait(false);
+                    fontsToWarm?.WarmWhileWaiting(ct);
+                    fontsToWarm = null;
+                    await s.Session.WaitForPumpAsync(TimeSpan.FromMilliseconds(20), ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
                     continue;
                 }
             }
@@ -2273,9 +2286,10 @@ public sealed partial class StarlingEngine
 
             if (clock.WaitsFor(s.Session) || s.Images.HasPendingWork)
             {
-                // An inserted script's fetch wakes the loop as soon as it lands.
-                var scripts = s.Session.WhenInsertedScriptsSettle();
-                await (scripts.IsCompleted ? Task.Delay(20, ct) : Task.WhenAny(scripts, Task.Delay(20, ct))).ConfigureAwait(false);
+                fontsToWarm?.WarmWhileWaiting(ct);
+                fontsToWarm = null;
+                // A single request can queue a job while another request stays open.
+                await s.Session.WaitForPumpAsync(TimeSpan.FromMilliseconds(20), ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 continue;
             }

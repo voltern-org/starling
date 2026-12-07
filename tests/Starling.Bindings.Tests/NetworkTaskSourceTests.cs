@@ -58,6 +58,35 @@ public sealed class NetworkTaskSourceTests
         page.Log.Should().Equal(first, first + ":microtask", second, second + ":microtask");
     }
 
+    [TestMethod]
+    [DynamicData(nameof(Requests))]
+    public async Task A_response_wakes_the_pump_while_another_request_stays_open(string api, string request)
+    {
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = await LocalServer.Start(ctx =>
+            ctx.Request.Url?.AbsolutePath == "/held" ? held.Task : ready.Task);
+        using var page = new LoopbackPage(server.BaseUrl + "/");
+        try
+        {
+            page.Run($"fetch('/held'); var done = log, name = '{api}', url = '/ready'; {request}");
+            var wake = page.Session.WaitForPumpAsync(Timeout.InfiniteTimeSpan, CancellationToken.None);
+            wake.IsCompleted.Should().BeFalse();
+
+            ready.SetResult();
+            await wake.WaitAsync(TimeSpan.FromSeconds(5));
+            page.Session.PumpFrame(16);
+
+            page.Log.Should().Equal(api);
+            page.Session.HasPendingHostAsyncWork.Should().BeTrue();
+        }
+        finally
+        {
+            ready.TrySetResult();
+            held.SetResult();
+        }
+    }
+
     private sealed class Page : IAsyncDisposable
     {
         private readonly LocalServer _server;

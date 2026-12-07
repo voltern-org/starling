@@ -222,12 +222,10 @@ public class CssCalcResolverTests
     }
 
     [TestMethod]
-    public void Resolve_pixel_length_returns_pixels()
+    public void Resolve_pixel_length_reuses_the_input()
     {
         var v = new CssLength(50, CssLengthUnit.Px);
-        var r = CssCalcResolver.Resolve(v, CssResolutionContext.Default);
-        r.Should().BeOfType<CssLength>().Which.Value.Should().Be(50);
-        ((CssLength)r).Unit.Should().Be(CssLengthUnit.Px);
+        CssCalcResolver.Resolve(v, CssResolutionContext.Default).Should().BeSameAs(v);
     }
 
     [TestMethod]

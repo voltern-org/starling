@@ -389,7 +389,8 @@ internal sealed class GlyphMaskBatch(GlyphRasterCache cache)
             }
 
             _pending.Clear();
-            using (var scratch = new Image<Rgba32>(width, y + rowHeight + 1))
+            // The brush writes coverage to each mask. It never reads or writes the canvas pixels.
+            using (var scratch = new Image<L8>(width, y + rowHeight + 1))
             {
                 scratch.Mutate(context => context.Paint(canvas =>
                 {
