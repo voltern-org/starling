@@ -247,8 +247,7 @@ public readonly record struct BackgroundTileAxis
 /// <c>top-left, top-right, bottom-right, bottom-left</c> order — the same order
 /// the <c>border-*-radius</c> longhands and the <c>border-radius</c> shorthand
 /// use. Each corner carries a horizontal (<c>Rx</c>) and vertical (<c>Ry</c>)
-/// radius so elliptical corners are representable; the current builder fills
-/// both from the single per-corner length, which is the common circular case.
+/// radius in CSS pixels.
 /// </summary>
 public readonly record struct CornerRadii(
     double TopLeftX, double TopLeftY,
@@ -280,60 +279,37 @@ public readonly record struct CornerRadii(
     /// </summary>
     public static CornerRadii FromStyle(ComputedStyle style, double width, double height)
     {
-        var tl = ResolveRadius(style.Get(PropertyId.BorderTopLeftRadius), width, height);
-        var tr = ResolveRadius(style.Get(PropertyId.BorderTopRightRadius), width, height);
-        var br = ResolveRadius(style.Get(PropertyId.BorderBottomRightRadius), width, height);
-        var bl = ResolveRadius(style.Get(PropertyId.BorderBottomLeftRadius), width, height);
-        if (tl <= 0 && tr <= 0 && br <= 0 && bl <= 0)
-        {
-            return CornerRadii.None;
-        }
+        var tl = Resolve(style.Get(PropertyId.BorderTopLeftRadius));
+        var tr = Resolve(style.Get(PropertyId.BorderTopRightRadius));
+        var br = Resolve(style.Get(PropertyId.BorderBottomRightRadius));
+        var bl = Resolve(style.Get(PropertyId.BorderBottomLeftRadius));
+        var horizontal = Math.Max(tl.X + tr.X, bl.X + br.X);
+        var vertical = Math.Max(tl.Y + bl.Y, tr.Y + br.Y);
+        var scale = Math.Min(SafeRatio(width, horizontal), SafeRatio(height, vertical));
+        return new CornerRadii(tl.X * scale, tl.Y * scale, tr.X * scale, tr.Y * scale,
+            br.X * scale, br.Y * scale, bl.X * scale, bl.Y * scale);
 
-        // §5.1 overlap clamp — scale every corner by the smallest side ratio.
-        var scale = 1d;
-        if (tl + tr > 0)
+        (double X, double Y) Resolve(CssValue value)
         {
-            scale = Math.Min(scale, SafeRatio(width, tl + tr));
+            var (x, y) = value is CssValueList { Values: [var rx, var ry] } ? (rx, ry) : (value, value);
+            var horizontal = ResolveAxis(x, width);
+            var vertical = ResolveAxis(y, height);
+            return horizontal <= 0 || vertical <= 0 ? default : (horizontal, vertical);
         }
-
-        if (bl + br > 0)
-        {
-            scale = Math.Min(scale, SafeRatio(width, bl + br));
-        }
-
-        if (tl + bl > 0)
-        {
-            scale = Math.Min(scale, SafeRatio(height, tl + bl));
-        }
-
-        if (tr + br > 0)
-        {
-            scale = Math.Min(scale, SafeRatio(height, tr + br));
-        }
-
-        if (scale < 1d)
-        {
-            tl *= scale; tr *= scale; br *= scale; bl *= scale;
-        }
-
-        return CornerRadii.Uniform(tl, tr, br, bl);
     }
 
     private static double SafeRatio(double available, double requested)
         => requested <= 0 ? 1d : Math.Min(1d, available / requested);
 
-    private static double ResolveRadius(CssValue? value, double width, double height)
-        => value switch
-        {
-            CssLength len => Math.Max(0, Starling.Layout.Block.BlockLayout.ToPx(len)),
-            // §5: a percentage radius is relative to the box's width for the
-            // horizontal component; we use the smaller dimension as a single
-            // circular approximation (rx == ry) which matches the common case.
-            CssPercentage pct => Math.Max(0, Math.Min(width, height) * pct.Value / 100d),
-            CssNumber n => Math.Max(0, n.Value),
-            CssValueList list when list.Values.Count > 0 => ResolveRadius(list.Values[0], width, height),
-            _ => 0,
-        };
+    private static double ResolveAxis(CssValue value, double basis) => value switch
+    {
+        CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
+        CssPercentage pct => basis * pct.Value / 100d,
+        CssNumber number => number.Value,
+        CssCalc calc when calc.Resolve(CssResolutionContext.Default with { PercentageBasisPx = basis }) is CssLength length
+            => Starling.Layout.Block.BlockLayout.ToPx(length),
+        _ => 0,
+    };
 }
 
 /// <summary>

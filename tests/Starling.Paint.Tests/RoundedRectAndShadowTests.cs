@@ -1,5 +1,10 @@
 using AwesomeAssertions;
+using Starling.Css.Cascade;
+using Starling.Css.Parser;
+using Starling.Css.PropertiesValues;
 using Starling.Css.Values;
+using Starling.Dom;
+using Starling.Spec;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
 using LayoutRect = Starling.Layout.Rect;
@@ -18,6 +23,17 @@ namespace Starling.Paint.Tests;
 public sealed class RoundedRectAndShadowTests
 {
     private static readonly CssColor Red = new(255, 0, 0, 255);
+
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#corner-overlap")]
+    [SpecFact]
+    public void Elliptical_percentages_use_their_own_axis_and_scale_all_adjacent_radii_together()
+    {
+        var engine = new StyleEngine(new CustomPropertyRegistry());
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("div { border-radius: 80% 40% 0 0 / 20% 60% 0 0 }"));
+        var style = engine.Compute(new Element("div"));
+        var radii = CornerRadii.FromStyle(style, 120, 60);
+        radii.Should().Be(new CornerRadii(80, 10, 40, 30, 0, 0, 0, 0));
+    }
 
     [TestMethod]
     public void Rounded_fill_leaves_extreme_corner_unpainted_but_fills_centre()
