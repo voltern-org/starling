@@ -17,6 +17,25 @@ namespace Starling.Paint.Tests;
 public sealed class PaintOrderTests
 {
     [TestMethod]
+    [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#paint-containment")]
+    [DataRow("contain:paint")]
+    [DataRow("contain:layout style paint")]
+    [DataRow("content-visibility:auto")]
+    public void Paint_containment_clips_overflow_at_the_extended_padding_edge(string containment)
+    {
+        using var bitmap = new Painter().RenderDocument(HtmlParser.Parse($"""
+            <body style="margin:0">
+              <div style="{containment};overflow-clip-margin:5px;width:25px;height:30px;border:5px solid black">
+                <div style="width:75px;height:20px;background:lime"></div>
+              </div>
+            </body>
+            """), new LayoutSize(100, 100));
+
+        bitmap.GetPixel(33, 12).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255));
+        bitmap.GetPixel(37, 12).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+    }
+
+    [TestMethod]
     [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#content-visibility")]
     public void Hidden_contents_paint_only_the_container_decorations()
     {

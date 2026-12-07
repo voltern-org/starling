@@ -221,7 +221,7 @@ public static class BoxTransform
     private static bool IsVisibleOrClip(CssValue? value)
         => value is null or CssKeyword { Name: "visible" or "clip" };
 
-    private static bool ContainsPaint(CssValue? value) => value switch
+    internal static bool ContainsPaint(CssValue? value) => value switch
     {
         CssKeyword { Name: "paint" or "strict" or "content" } => true,
         CssValueList list => list.Values.Any(ContainsPaint),

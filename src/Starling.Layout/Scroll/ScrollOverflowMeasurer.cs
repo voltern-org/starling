@@ -158,7 +158,7 @@ internal static class ScrollOverflowMeasurer
             {
                 f |= ScrollBoxFlags.ScrollContainer | ScrollBoxFlags.ClipsOverflow;
             }
-            else if (IsClipKeyword(ox) || IsClipKeyword(oy))
+            else if (IsClipKeyword(ox) || IsClipKeyword(oy) || box.HasPaintContainment(style))
             {
                 f |= ScrollBoxFlags.ClipsOverflow;
             }

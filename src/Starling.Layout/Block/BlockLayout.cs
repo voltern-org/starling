@@ -470,15 +470,7 @@ internal sealed partial class BlockLayout
             && style.Get(PropertyId.ContainerType) is CssKeyword { Name: "normal" }
             && style.Get(PropertyId.ColumnCount) is CssKeyword { Name: "auto" }
             && style.Get(PropertyId.ColumnWidth) is CssKeyword { Name: "auto" }
-            && !NamesContainment(style.Get(PropertyId.Contain))
-            && !box.SkipsContents(style);
-
-        static bool NamesContainment(CssValue? value) => value switch
-        {
-            CssKeyword { Name: "layout" or "paint" or "strict" or "content" } => true,
-            CssValueList list => list.Values.Any(NamesContainment),
-            _ => false,
-        };
+            && !box.HasLayoutOrPaintContainment(style);
     }
 
     /// <summary>True for an in-flow block-level box that establishes a block

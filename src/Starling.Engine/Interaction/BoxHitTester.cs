@@ -586,7 +586,7 @@ public static class BoxHitTester
     {
         var contentX = frameX + box.Border.Left + box.Padding.Left;
         var contentY = frameY + box.Border.Top + box.Padding.Top;
-        if (box.Kind is BoxKind.AnonymousBlock || frame.StyleOf(box) is not { } style || !BoxCoordinates.ClipsOverflow(style))
+        if (box.Kind is BoxKind.AnonymousBlock || frame.StyleOf(box) is not { } style || !BoxCoordinates.ClipsContents(box, style))
         {
             return new HitState(contentX, contentY, clips);
         }

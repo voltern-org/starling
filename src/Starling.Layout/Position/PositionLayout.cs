@@ -553,8 +553,7 @@ internal sealed class PositionLayout
             || IsKeyword(style.Get(PropertyId.TransformStyle), "preserve-3d")
             || !IsKeyword(style.Get(PropertyId.Filter), "none")
             || !IsKeyword(style.Get(PropertyId.BackdropFilter), "none")
-            || (IntrinsicSizes.ContainmentApplies(box) && Names(style.Get(PropertyId.Contain), ContainKeywords))
-            || box.SkipsContents(style)
+            || box.HasLayoutOrPaintContainment(style)
             || Names(style.Get(PropertyId.WillChange), WillChangeKeywords);
 
         static bool IsKeyword(CssValue? value, string name)
@@ -567,9 +566,6 @@ internal sealed class PositionLayout
             _ => false,
         };
     }
-
-    private static readonly System.Collections.Frozen.FrozenSet<string> ContainKeywords =
-        System.Collections.Frozen.FrozenSet.ToFrozenSet(["layout", "paint", "strict", "content"], System.StringComparer.OrdinalIgnoreCase);
 
     private static readonly System.Collections.Frozen.FrozenSet<string> WillChangeKeywords =
         System.Collections.Frozen.FrozenSet.ToFrozenSet(

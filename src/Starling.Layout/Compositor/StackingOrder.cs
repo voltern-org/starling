@@ -39,6 +39,7 @@ public static class StackingOrder
         PropertyId.BackfaceVisibility, PropertyId.Filter, PropertyId.BackdropFilter, PropertyId.MixBlendMode, PropertyId.Isolation,
         PropertyId.ClipPath, PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat,
         PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskMode, PropertyId.MaskComposite, PropertyId.WillChange,
+        PropertyId.Contain, PropertyId.ContentVisibility,
     ];
 
     /// <summary>
@@ -139,18 +140,10 @@ public static class StackingOrder
 
         // Compositing 1 §3.2, CSS Containment 2 §3.2 and §3.3, CSS Masking 1 §5 and §6.
         return style.Get(PropertyId.MixBlendMode) is CssKeyword { Name: var blend } && !blend.Equals("normal", StringComparison.OrdinalIgnoreCase)
-            || ContainsPaintOrLayout(style.Get(PropertyId.Contain))
-            || box.SkipsContents(style)
+            || box.HasLayoutOrPaintContainment(style)
             || style.Get(PropertyId.MaskImage) is { } mask && mask is not CssKeyword { Name: "none" }
             || style.Get(PropertyId.ClipPath) is CssClipPath { IsNone: false };
     }
-
-    private static bool ContainsPaintOrLayout(CssValue? value) => value switch
-    {
-        CssKeyword { Name: var name } => name.ToLowerInvariant() is "paint" or "layout" or "strict" or "content",
-        CssValueList list => list.Values.Any(ContainsPaintOrLayout),
-        _ => false,
-    };
 
     private static int CompareZThenTree<TState>((int Z, int Order, PaintStep<TState> Step) a, (int Z, int Order, PaintStep<TState> Step) b)
         => a.Z != b.Z ? a.Z.CompareTo(b.Z) : a.Order.CompareTo(b.Order);

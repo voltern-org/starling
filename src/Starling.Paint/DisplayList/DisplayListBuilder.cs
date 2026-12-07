@@ -944,7 +944,7 @@ public sealed partial class DisplayListBuilder
             return state with { OriginX = contentX, OriginY = contentY };
         }
 
-        if (!ClipsOverflow(style))
+        if (!BoxCoordinates.ClipsContents(box, style))
         {
             return state with { OriginX = contentX, OriginY = contentY };
         }
@@ -1425,20 +1425,6 @@ public sealed partial class DisplayListBuilder
     private static bool OverflowKeywordScrolls(CssValue? value) => value switch
     {
         CssKeyword { Name: var n } =>
-            n.Equals("scroll", StringComparison.OrdinalIgnoreCase) ||
-            n.Equals("auto", StringComparison.OrdinalIgnoreCase),
-        _ => false,
-    };
-
-    private static bool ClipsOverflow(ComputedStyle style)
-        => OverflowKeywordClips(style.Get(PropertyId.OverflowX))
-        || OverflowKeywordClips(style.Get(PropertyId.OverflowY));
-
-    private static bool OverflowKeywordClips(CssValue? value) => value switch
-    {
-        CssKeyword { Name: var n } =>
-            n.Equals("hidden", StringComparison.OrdinalIgnoreCase) ||
-            n.Equals("clip", StringComparison.OrdinalIgnoreCase) ||
             n.Equals("scroll", StringComparison.OrdinalIgnoreCase) ||
             n.Equals("auto", StringComparison.OrdinalIgnoreCase),
         _ => false,

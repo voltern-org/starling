@@ -51,8 +51,9 @@ public readonly record struct OverflowClipEdge(double Left, double Top, double R
         ArgumentNullException.ThrowIfNull(style);
         var x = style.Get(PropertyId.OverflowX) as CssKeyword;
         var y = style.Get(PropertyId.OverflowY) as CssKeyword;
-        var clipX = x is { Name: "clip" };
-        var clipY = y is { Name: "clip" };
+        var containsPaint = box.HasPaintContainment(style);
+        var clipX = x is { Name: "clip" } || (containsPaint && x is null or { Name: "visible" });
+        var clipY = y is { Name: "clip" } || (containsPaint && y is null or { Name: "visible" });
         if ((!clipX && !clipY) || x is not (null or { Name: "clip" or "visible" }) || y is not (null or { Name: "clip" or "visible" }))
         {
             return null;

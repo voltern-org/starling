@@ -35,6 +35,10 @@ public static class BoxCoordinates
     public static bool ClipsOverflow(ComputedStyle? style)
         => style is not null && (ClipsAxis(style.Get(PropertyId.OverflowX)) || ClipsAxis(style.Get(PropertyId.OverflowY)));
 
+    /// <summary>True when overflow or paint containment clips the descendants of the box.</summary>
+    public static bool ClipsContents(Box.Box box, ComputedStyle style)
+        => ClipsOverflow(style) || box.HasPaintContainment(style);
+
     /// <summary>
     /// True when <paramref name="ancestor"/>, an ancestor of
     /// <paramref name="box"/>, lies strictly between the box and its

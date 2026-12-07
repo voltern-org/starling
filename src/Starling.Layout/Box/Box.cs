@@ -40,9 +40,25 @@ public abstract class Box
     /// <summary>CSS Containment 2 §4 skips the contents of a hidden principal
     /// box when layout containment applies to that box.</summary>
     internal bool SkipsContents(ComputedStyle? style)
+        => style?.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "hidden" } && SupportsLayoutAndPaintContainment(style);
+
+    internal bool HasPaintContainment(ComputedStyle style)
+        => (style.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" or "hidden" }
+            || BoxTransform.ContainsPaint(style.Get(PropertyId.Contain))) && SupportsLayoutAndPaintContainment(style);
+
+    internal bool HasLayoutOrPaintContainment(ComputedStyle style)
+        => HasPaintContainment(style) || (NamesLayout(style.Get(PropertyId.Contain)) && SupportsLayoutAndPaintContainment(style));
+
+    private static bool NamesLayout(CssValue? value) => value switch
     {
-        if (style?.Get(PropertyId.ContentVisibility) is not CssKeyword { Name: "hidden" }
-            || Kind is BoxKind.Text or BoxKind.AnonymousBlock || (Element is null && GeneratedFor is null))
+        CssKeyword { Name: "layout" } => true,
+        CssValueList list => list.Values.Any(NamesLayout),
+        _ => false,
+    };
+
+    private bool SupportsLayoutAndPaintContainment(ComputedStyle style)
+    {
+        if (Kind is BoxKind.Text or BoxKind.AnonymousBlock || (Element is null && GeneratedFor is null))
         {
             return false;
         }
