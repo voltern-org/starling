@@ -24,6 +24,18 @@ public sealed class CssomValueTests
     }
 
     [TestMethod]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#serialize-a-css-value")]
+    [DataRow("overscroll-behavior", "contain contain", "contain")]
+    [DataRow("overscroll-behavior", "chain auto", "chain auto")]
+    [DataRow("overflow", "hidden hidden", "hidden")]
+    public void Serializes_an_axis_keyword_once_when_both_axes_match(string property, string input, string expected)
+    {
+        var block = FirstRule("p {}").Style;
+        block.SetProperty(property, input, string.Empty);
+        block.GetPropertyValue(property).Should().Be(expected);
+    }
+
+    [TestMethod]
     [DataRow("1.0", "1")]
     [DataRow(".1", "0.1")]
     [DataRow("1.50", "1.5")]

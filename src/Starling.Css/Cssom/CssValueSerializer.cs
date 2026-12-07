@@ -28,6 +28,18 @@ public static class CssValueSerializer
         ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(value);
         var canonical = Canonicalize(value);
+        if (canonical is not null && property is "overflow" or "overscroll-behavior")
+        {
+            // These shorthands omit the second axis when its keyword matches the first.
+            var tokens = CssTokenizer.Tokenize(canonical);
+            if (tokens is [{ Type: CssTokenType.Ident, Value: var first }, { Type: CssTokenType.Whitespace },
+                { Type: CssTokenType.Ident, Value: var second }, { Type: CssTokenType.Eof }]
+                && first.Equals(second, StringComparison.OrdinalIgnoreCase))
+            {
+                return first.ToLowerInvariant();
+            }
+        }
+
         if (canonical is null
             || !Properties.PropertyRegistry.TryGetPropertyId(property, out var id)
             || !Properties.PropertyRegistry.IsColorProperty(id))
