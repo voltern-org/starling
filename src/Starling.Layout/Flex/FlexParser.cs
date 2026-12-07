@@ -37,11 +37,19 @@ internal static class FlexParser
             MainIsReversed: (row ? inlineReversed : blockReversed) ^ reverse,
             CrossIsReversed: (row ? blockReversed : inlineReversed) ^ (wrap == FlexWrap.WrapReverse));
 
-        // `justify-content: normal` is the initial value; in a flex container
-        // its used value is `flex-start` (CSS Box Alignment §6.2).
+        // Physical left/right use line-left/right on a vertical inline axis.
+        // On the vertical block axis both fall back to logical start.
+        var hasLeftEdge = axes.MainIsHorizontal || row;
+        var leftAtEnd = axes.MainIsReversed ^ (!axes.MainIsHorizontal && writingMode == "sideways-lr");
+        var logicalStart = reverse ? JustifyContent.FlexEnd : JustifyContent.FlexStart;
         var justify = Keyword(style, PropertyId.JustifyContent, "flex-start") switch
         {
-            "flex-end" or "end" or "right" => JustifyContent.FlexEnd,
+            "flex-end" => JustifyContent.FlexEnd,
+            "start" => logicalStart,
+            "end" => reverse ? JustifyContent.FlexStart : JustifyContent.FlexEnd,
+            "left" when hasLeftEdge => leftAtEnd ? JustifyContent.FlexEnd : JustifyContent.FlexStart,
+            "right" when hasLeftEdge => leftAtEnd ? JustifyContent.FlexStart : JustifyContent.FlexEnd,
+            "left" or "right" => logicalStart,
             "center" => JustifyContent.Center,
             "space-between" => JustifyContent.SpaceBetween,
             "space-around" => JustifyContent.SpaceAround,
