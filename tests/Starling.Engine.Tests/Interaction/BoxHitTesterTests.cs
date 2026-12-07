@@ -529,12 +529,14 @@ public sealed class BoxHitTesterTests
 
     [TestMethod]
     [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#scrollport")]
-    public void Child_scrolled_out_of_the_scrollport_is_not_hit()
+    [DataRow("auto")]
+    [DataRow("hidden")]
+    public void Child_scrolled_out_of_the_scrollport_is_not_hit(string overflow)
     {
-        var root = Layout("""
+        var root = Layout($"""
             <body style="margin:0;height:600px">
               <div id="above" style="height:50px"></div>
-              <div id="scroller" style="width:200px;height:100px;overflow:auto">
+              <div id="scroller" style="width:200px;height:100px;overflow:{overflow}">
                 <div id="s0" style="height:40px"></div><div id="s1" style="height:40px"></div>
                 <div id="s2" style="height:40px"></div><div id="s3" style="height:40px"></div>
                 <div id="s4" style="height:40px"></div><div id="s5" style="height:40px"></div>

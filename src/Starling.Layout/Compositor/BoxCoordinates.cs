@@ -25,7 +25,7 @@ public static class BoxCoordinates
         => style?.Get(PropertyId.Position) is CssKeyword { Name: var name }
            && name.Equals("sticky", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>True when either overflow axis is <c>auto</c> or <c>scroll</c>,
+    /// <summary>True when either overflow axis allows programmatic scrolling,
     /// so the box translates its content by its scroll offset.</summary>
     public static bool ScrollsOverflow(ComputedStyle? style)
         => style is not null && (IsScrollKeyword(style.Get(PropertyId.OverflowX)) || IsScrollKeyword(style.Get(PropertyId.OverflowY)));
@@ -170,12 +170,12 @@ public static class BoxCoordinates
 
     private static bool IsScrollKeyword(CssValue? value)
         => value is CssKeyword { Name: var n }
-           && (n.Equals("scroll", StringComparison.OrdinalIgnoreCase) || n.Equals("auto", StringComparison.OrdinalIgnoreCase));
+           && (n.Equals("scroll", StringComparison.OrdinalIgnoreCase) || n.Equals("auto", StringComparison.OrdinalIgnoreCase)
+               || n.Equals("hidden", StringComparison.OrdinalIgnoreCase));
 
     private static bool ClipsAxis(CssValue? value)
         => value is CssKeyword { Name: var n }
            && (IsScrollKeyword(value)
-               || n.Equals("hidden", StringComparison.OrdinalIgnoreCase)
                || n.Equals("clip", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Accumulates a translation until the first transform, then a plane map.</summary>

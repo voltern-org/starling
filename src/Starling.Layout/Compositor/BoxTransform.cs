@@ -310,7 +310,7 @@ public static class BoxTransform
             return null;
         }
 
-        if (inputs.ScrollOffsets is { } scrollOffsets && parent.Element is { } scroller && ScrollsOverflow(style))
+        if (inputs.ScrollOffsets is { } scrollOffsets && parent.Element is { } scroller && BoxCoordinates.ScrollsOverflow(style))
         {
             var (scrollX, scrollY) = scrollOffsets(scroller);
             offsetX -= scrollX;
@@ -320,13 +320,6 @@ public static class BoxTransform
         var (originX, originY, _) = TransformOrigin.Resolve(style.Get(PropertyId.PerspectiveOrigin), parent.Frame.Width, parent.Frame.Height);
         return TransformMatrix.Perspective(px).About(originX - offsetX, originY - offsetY);
     }
-
-    private static bool ScrollsOverflow(ComputedStyle style)
-        => IsScrollKeyword(style.Get(PropertyId.OverflowX)) || IsScrollKeyword(style.Get(PropertyId.OverflowY));
-
-    private static bool IsScrollKeyword(CssValue? value)
-        => value is CssKeyword { Name: var name }
-            && (name.Equals("scroll", StringComparison.OrdinalIgnoreCase) || name.Equals("auto", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The nearest ancestor box with an element, and the offset of

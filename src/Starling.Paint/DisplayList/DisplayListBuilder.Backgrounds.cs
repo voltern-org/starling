@@ -5,6 +5,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 using Starling.Layout.Tree;
 
 namespace Starling.Paint.DisplayList;
@@ -314,7 +315,7 @@ public sealed partial class DisplayListBuilder
             case BackgroundAttachment.Fixed when current is { A: 1, B: 0, C: 0, D: 1 }:
                 return new Rect(_fixedBackgroundArea.X - current.E, _fixedBackgroundArea.Y - current.F, _fixedBackgroundArea.Width, _fixedBackgroundArea.Height);
 
-            case BackgroundAttachment.Local when box.Element is { } element && ScrollsOverflow(style):
+            case BackgroundAttachment.Local when box.Element is { } element && BoxCoordinates.ScrollsOverflow(style):
                 {
                     // The background scrolls with the content and spans the
                     // scrollable overflow area.

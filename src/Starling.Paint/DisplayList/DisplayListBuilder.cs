@@ -962,7 +962,7 @@ public sealed partial class DisplayListBuilder
 
         (double X, double Y) scroll = default;
         var current = state.Current;
-        if (box.Element is { } scrollElement && _scrollOffsets is { } offsets && ScrollsOverflow(style))
+        if (box.Element is { } scrollElement && _scrollOffsets is { } offsets && BoxCoordinates.ScrollsOverflow(style))
         {
             scroll = offsets(scrollElement);
             if (scroll.X != 0 || scroll.Y != 0)
@@ -1417,18 +1417,6 @@ public sealed partial class DisplayListBuilder
 
         target.Add(PopClipPath.Instance);
     }
-
-    private static bool ScrollsOverflow(ComputedStyle style)
-        => OverflowKeywordScrolls(style.Get(PropertyId.OverflowX))
-        || OverflowKeywordScrolls(style.Get(PropertyId.OverflowY));
-
-    private static bool OverflowKeywordScrolls(CssValue? value) => value switch
-    {
-        CssKeyword { Name: var n } =>
-            n.Equals("scroll", StringComparison.OrdinalIgnoreCase) ||
-            n.Equals("auto", StringComparison.OrdinalIgnoreCase),
-        _ => false,
-    };
 
     private static Rect IntersectRect(Rect a, Rect b)
     {

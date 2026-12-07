@@ -1,6 +1,3 @@
-using Starling.Css.Properties;
-using Starling.Css.Values;
-
 namespace Starling.Layout.Position;
 
 /// <summary>
@@ -20,9 +17,7 @@ internal static class StickyLayout
 {
     internal static bool IsScrollContainer(Box.Box box)
         => box.Element is not null && box.Element.ParentNode is not Starling.Dom.Document
-            && box.Style is { } style && (Compositor.BoxCoordinates.ScrollsOverflow(style)
-                || style.Get(PropertyId.OverflowX) is CssKeyword { Name: "hidden" }
-                || style.Get(PropertyId.OverflowY) is CssKeyword { Name: "hidden" });
+            && Compositor.BoxCoordinates.ScrollsOverflow(box.Style);
 
     internal static Box.Box? ScrollContainerOf(Box.Box box)
     {
