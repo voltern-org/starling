@@ -20,7 +20,7 @@ namespace Starling.Layout.Table;
 /// table's content box, a row in its group, and a cell in its row. Row groups
 /// and rows take no margin, border or padding.
 /// </remarks>
-internal sealed class TableLayout(BlockLayout block, Size viewport)
+internal sealed partial class TableLayout(BlockLayout block, Size viewport)
 {
     internal static bool IsTable(Box.Box box) => TableBoxes.IsTable(TableBoxes.Display(box));
 
@@ -28,7 +28,10 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
         => style?.Get(PropertyId.BorderCollapse) is CssKeyword { Name: "collapse" }
             && style.Get(PropertyId.Display) is CssKeyword { Name: "table" or "inline-table" };
 
-    private sealed record Cell(Box.Box Box, int Column, int Span);
+    private sealed record Cell(Box.Box Box, int Column, int Span)
+    {
+        public HiddenSides Hidden { get; set; }
+    }
 
     private sealed record Row(Box.Box Box, List<Cell> Cells);
 
@@ -154,52 +157,13 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
     /// </summary>
     private static void PlaceColumns(Box.Box table, double[] x, double hs, double top, double height, int count)
     {
-        var next = 0;
-        foreach (var child in table.Children)
+        foreach (var (box, first, end, groupStart) in ColumnRanges(table))
         {
-            var display = TableBoxes.Display(child);
-            if (display == "table-column")
-            {
-                ClearEdges(child);
-                child.Frame = Area(next, next += Span(child));
-                continue;
-            }
-
-            if (display != "table-column-group")
-            {
-                continue;
-            }
-
-            var first = next;
-            var hasColumns = false;
-            foreach (var column in child.Children)
-            {
-                if (TableBoxes.Display(column) == "table-column")
-                {
-                    hasColumns = true;
-                    next += Span(column);
-                }
-            }
-
-            if (!hasColumns)
-            {
-                next += Span(child);
-            }
-
-            ClearEdges(child);
-            child.Frame = Area(first, next);
-
-            // A column in a group is placed relative to the group.
-            var start = first;
-            foreach (var column in child.Children)
-            {
-                if (TableBoxes.Display(column) == "table-column")
-                {
-                    ClearEdges(column);
-                    var area = Area(start, start += Span(column));
-                    column.Frame = area with { X = area.X - child.Frame.X, Y = 0 };
-                }
-            }
+            ClearEdges(box);
+            var area = Area(first, end);
+            box.Frame = groupStart is { } start
+                ? area with { X = area.X - Area(start, start).X, Y = 0 }
+                : area;
         }
 
         Rect Area(int first, int end)
@@ -209,6 +173,40 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
             return end > first
                 ? new Rect(hs + x[first], top, x[end] - x[first] - hs, height)
                 : new Rect(hs + x[first], top, 0, 0);
+        }
+    }
+
+    private static IEnumerable<(Box.Box Box, int First, int End, int? GroupStart)> ColumnRanges(Box.Box table)
+    {
+        var next = 0;
+        foreach (var child in table.Children)
+        {
+            var first = next;
+            switch (TableBoxes.Display(child))
+            {
+                case "table-column":
+                    next += Span(child);
+                    yield return (child, first, next, null);
+                    break;
+                case "table-column-group":
+                    foreach (var column in child.Children)
+                    {
+                        if (TableBoxes.Display(column) == "table-column")
+                        {
+                            var start = next;
+                            next += Span(column);
+                            yield return (column, start, next, first);
+                        }
+                    }
+
+                    if (next == first)
+                    {
+                        next += Span(child);
+                    }
+
+                    yield return (child, first, next, null);
+                    break;
+            }
         }
     }
 
@@ -232,7 +230,7 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
             var cell = row.Cells[i].Box;
             var first = row.Cells[i].Column;
             var cellWidth = x[first + row.Cells[i].Span] - x[first] - hs;
-            ResolveCellEdges(cell, available);
+            ResolveCellEdges(row.Cells[i], available);
             var inner = Math.Max(0, cellWidth - cell.Padding.Horizontal - cell.Border.Horizontal);
             contentHeights[i] = block.LayoutItem(cell, inner, null, subgrid: default, measure);
             var specified = BlockLayout.ContentBoxSize(
@@ -354,7 +352,7 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
         var firstRow = structure.Groups.SelectMany(g => g.Rows).FirstOrDefault();
         foreach (var cell in firstRow?.Cells ?? [])
         {
-            ResolveCellEdges(cell.Box, available);
+            ResolveCellEdges(cell, available);
             double? width = cell.Box.Style?.Get(PropertyId.Width) switch
             {
                 CssLength length => BorderBoxWidth(cell.Box, BlockLayout.ToPx(length, viewport)),
@@ -511,7 +509,7 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
                 continue;
             }
 
-            var (min, max, fixedWidth, percent) = CellWidths(cell.Box);
+            var (min, max, fixedWidth, percent) = CellWidths(cell);
             var c = cell.Column;
             sizes.Min[c] = Math.Max(sizes.Min[c], min);
             sizes.Max[c] = Math.Max(sizes.Max[c], max);
@@ -537,7 +535,7 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
 
         foreach (var cell in spanning)
         {
-            var (min, max, _, _) = CellWidths(cell.Box);
+            var (min, max, _, _) = CellWidths(cell);
             var gaps = (cell.Span - 1) * hs;
             Spread(sizes.Min, cell, min - gaps, sizes.Max);
             Spread(sizes.Max, cell, max - gaps, sizes.Max);
@@ -628,9 +626,10 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
 
     /// <summary>The minimum and maximum border-box widths of a cell, and the
     /// border-box length or the percentage its <c>width</c> specifies.</summary>
-    private (double Min, double Max, double? Fixed, double? Percent) CellWidths(Box.Box cell)
+    private (double Min, double Max, double? Fixed, double? Percent) CellWidths(Cell entry)
     {
-        ResolveCellEdges(cell, IntrinsicSizes.ProbeWidth);
+        ResolveCellEdges(entry, IntrinsicSizes.ProbeWidth);
+        var cell = entry.Box;
         var edges = cell.Padding.Horizontal + cell.Border.Horizontal;
         var min = block.MinContentWidth(cell) + edges;
         var max = Math.Max(min, block.MaxContentWidth(cell, IntrinsicSizes.ProbeWidth) + edges);
@@ -644,9 +643,20 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
 
     /// <summary>Resolves a cell's padding and border. Margins do not apply to
     /// table cells (CSS 2.1 §17.5).</summary>
-    private void ResolveCellEdges(Box.Box cell, double containerWidth)
+    private void ResolveCellEdges(Cell entry, double containerWidth)
     {
+        var cell = entry.Box;
         block.ResolveBoxModel(cell, containerWidth);
+        if (entry.Hidden != HiddenSides.None)
+        {
+            var edges = cell.Border;
+            cell.Border = new Edges(
+                entry.Hidden.HasFlag(HiddenSides.Top) ? 0 : edges.Top,
+                entry.Hidden.HasFlag(HiddenSides.Right) ? 0 : edges.Right,
+                entry.Hidden.HasFlag(HiddenSides.Bottom) ? 0 : edges.Bottom,
+                entry.Hidden.HasFlag(HiddenSides.Left) ? 0 : edges.Left);
+        }
+
         cell.Margin = Edges.Zero;
     }
 
@@ -730,7 +740,13 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
             }
         }
 
-        return new Structure(captions, [.. header, .. body, .. footer], columns);
+        var structure = new Structure(captions, [.. header, .. body, .. footer], columns);
+        if (UsesCollapsedBorders(table.Style))
+        {
+            SuppressHiddenEdges(table, structure);
+        }
+
+        return structure;
     }
 
     private static Group BuildGroup(Box.Box group, ref int columns)

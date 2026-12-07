@@ -35,6 +35,41 @@ public sealed class TableLayoutTests
         BorderBox(root, "b").Should().Be(new Rect(20, 0, 30, 12));
     }
 
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#border-conflict-resolution", section: "17.6.2.1")]
+    [TestMethod]
+    [DataRow("tr")]
+    [DataRow("colgroup")]
+    [DataRow("col")]
+    [DataRow("tbody")]
+    public void Hidden_table_part_borders_suppress_coincident_cell_edges(string part)
+    {
+        string Style(string display) => part == display ? "style='border-style:hidden'" : "";
+        var root = Layout($"""
+            <body style="margin:0"><table id="table" style="border-collapse:collapse">
+            <colgroup {Style("colgroup")}><col {Style("col")}></colgroup><tbody {Style("tbody")}><tr {Style("tr")}>
+            <td id="cell" style="padding:0;border:6px solid;width:24px;height:12px"></td>
+            </tr></tbody></table></body>
+            """);
+
+        BorderBox(root, "table").Should().Be(new Rect(0, 0, 24, 12));
+        BorderBox(root, "cell").Should().Be(new Rect(0, 0, 24, 12));
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#border-conflict-resolution", section: "17.6.2.1")]
+    [SpecFact]
+    public void Hidden_cell_border_removes_the_adjacent_cells_facing_border()
+    {
+        var root = Layout("""
+            <body style="margin:0"><table id="table" style="border-collapse:collapse"><tr>
+              <td id="a" style="padding:0;width:20px;height:12px;border-right:hidden"></td>
+              <td id="b" style="padding:0;width:30px;border-left:8px solid"></td>
+            </tr></table></body>
+            """);
+
+        BorderBox(root, "table").Should().Be(new Rect(0, 0, 50, 12));
+        BorderBox(root, "b").Should().Be(new Rect(20, 0, 30, 12));
+    }
+
     [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
     [SpecFact]
     public void Auto_layout_places_cells_in_columns_separated_by_border_spacing()
