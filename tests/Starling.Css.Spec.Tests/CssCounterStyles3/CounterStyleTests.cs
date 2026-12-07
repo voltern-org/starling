@@ -61,23 +61,36 @@ public sealed class CounterStyleTests
 
     [TestMethod]
     [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#limited-range", section: "7.1.1")]
-    [DataRow("japanese-informal", "千十", "マイナス一、", "、")]
-    [DataRow("japanese-formal", "壱阡壱拾", "マイナス壱、", "、")]
-    [DataRow("korean-hangul-formal", "일천일십", "마이너스 일, ", ", ")]
-    [DataRow("korean-hanja-informal", "千十", "마이너스 一, ", ", ")]
-    [DataRow("korean-hanja-formal", "壹仟壹拾", "마이너스 壹, ", ", ")]
-    [DataRow("simp-chinese-informal", "一千零一十", "负一、", "、")]
-    [DataRow("simp-chinese-formal", "壹仟零壹拾", "负壹、", "、")]
-    [DataRow("trad-chinese-informal", "一千零一十", "負一、", "、")]
-    [DataRow("trad-chinese-formal", "壹仟零壹拾", "負壹、", "、")]
-    public void Limited_east_asian_styles_use_their_sign_and_digit_rules(string name, string core, string negative, string suffix)
+    [DataRow("japanese-informal", "千十", "マイナス一、", "、", "一〇〇〇〇", "-10000")]
+    [DataRow("japanese-formal", "壱阡壱拾", "マイナス壱、", "、", "一〇〇〇〇", "-10000")]
+    [DataRow("korean-hangul-formal", "일천일십", "마이너스 일, ", ", ", "일만", "마이너스 일만")]
+    [DataRow("korean-hanja-informal", "千十", "마이너스 一, ", ", ", "萬", "마이너스 萬")]
+    [DataRow("korean-hanja-formal", "壹仟壹拾", "마이너스 壹, ", ", ", "壹萬", "마이너스 壹萬")]
+    [DataRow("simp-chinese-informal", "一千零一十", "负一、", "、", "一〇〇〇〇", "-10000")]
+    [DataRow("simp-chinese-formal", "壹仟零壹拾", "负壹、", "、", "一〇〇〇〇", "-10000")]
+    [DataRow("trad-chinese-informal", "一千零一十", "負一、", "、", "一〇〇〇〇", "-10000")]
+    [DataRow("trad-chinese-formal", "壹仟零壹拾", "負壹、", "、", "一〇〇〇〇", "-10000")]
+    public void East_asian_styles_use_their_sign_and_digit_rules(
+        string name, string core, string negative, string suffix, string above, string below)
     {
         var resolver = CounterStyleResolver.Default;
 
         resolver.RenderCore(name, 1010).Should().Be(core);
         resolver.Render(name, -1).Should().Be(negative);
-        resolver.Render(name, 10000).Should().Be("一〇〇〇〇" + suffix);
-        resolver.Render(name, -10000).Should().Be("-10000" + suffix);
+        resolver.Render(name, 10000).Should().Be(above + suffix);
+        resolver.Render(name, -10000).Should().Be(below + suffix);
+    }
+
+    [TestMethod]
+    [Spec("css-counter-styles-3", "https://drafts.csswg.org/css-counter-styles-3/#extended-range", section: "7.1.2")]
+    [DataRow("korean-hangul-formal", 10_001, "일만 일")]
+    [DataRow("korean-hanja-formal", 10_001, "壹萬 壹")]
+    [DataRow("korean-hanja-informal", 10_001, "萬 一")]
+    [DataRow("korean-hanja-informal", 100_000_001, "一億 一")]
+    [DataRow("korean-hangul", int.MinValue, "마이너스 이십일억 사천칠백사십팔만 삼천육백사십팔")]
+    public void Korean_styles_render_four_digit_groups(string name, int value, string expected)
+    {
+        CounterStyleResolver.Default.RenderRepresentation(name, value).Should().Be(expected);
     }
 
     [SpecFact]

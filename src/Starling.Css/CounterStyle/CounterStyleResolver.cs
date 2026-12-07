@@ -248,7 +248,7 @@ public sealed partial class CounterStyleResolver
         var eastAsian = EastAsianNumberingFor(name);
         if (OutOfRange(rule, value)
             || (ordinal is not null && (value < 1 || value > ordinal.Length))
-            || (eastAsian is not null && !InEastAsianRange(value))
+            || (eastAsian is { } numbering && !InEastAsianRange(numbering, value))
             || (value < 0 && IsNonnegativePredefined(name) && !rule.HasExplicitRange))
         {
             var fallback = !rule.HasExplicitFallback && (ordinal is not null || eastAsian is not null)
@@ -511,12 +511,12 @@ public sealed partial class CounterStyleResolver
         var name = styleName.Trim().ToLowerInvariant();
         if (EastAsianNumberingFor(name) is { } eastAsian)
         {
-            if (!InEastAsianRange(value))
+            if (!InEastAsianRange(eastAsian, value))
             {
                 return RenderCore("cjk-decimal", value, depth + 1, signed);
             }
 
-            var core = RenderEastAsian(eastAsian, Math.Abs(value));
+            var core = RenderEastAsian(eastAsian, Math.Abs((long)value));
             return signed && value < 0 ? eastAsian.Negative + core : core;
         }
 
