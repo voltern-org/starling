@@ -121,6 +121,63 @@ public sealed class GridPlacementTests
     }
 
     [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#line-placement", section: "8.3")]
+    public void Named_grid_lines_select_the_track_on_each_axis()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template-columns:30px [content body] 70px [end]; grid-template-rows:20px [caption] 40px">
+              <div id="item" style="grid-column:body / end; grid-row:caption"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "item")!.Frame.Should().Be(new Rect(30, 20, 70, 40));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#repeat-to-fill", section: "7.2.3.2")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#line-placement", section: "8.3")]
+    public void Repeated_grid_lines_count_each_boundary_once_from_either_end()
+    {
+        var root = Layout("""
+            <div style="display:grid; width:100px; grid-template-columns:repeat(auto-fill, [step] 10px [middle] 15px [step]); grid-template-rows:repeat(3, [step] 10px [step])">
+              <div id="item" style="grid-column:2 step / step -1; grid-row:2 step / step -1"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "item")!.Frame.Should().Be(new Rect(25, 10, 75, 20));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#implicit-named-lines", section: "7.3.3")]
+    public void Area_edges_and_explicit_grid_lines_share_names_in_track_order()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template-areas:'. tile .'; grid-template-columns:10px 20px [tile-start] 30px; grid-template-rows:[panel-start] 20px [panel-end]">
+              <div id="item" style="grid-column:1 tile-start / 2 tile-start; grid-row:panel"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "item")!.Frame.Should().Be(new Rect(10, 0, 20, 20));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#overlarge-grids", section: "5.4")]
+    public void Oversized_implicit_placements_stay_inside_the_last_grid_track()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template:12px / 2px; grid-auto-columns:1px">
+              <div id="named" style="grid-row:1; grid-column:10008 slot / span 3"></div>
+              <div id="numeric" style="grid-row:1; grid-column:10009 / 10012"></div>
+              <div id="crossing" style="grid-row:1; grid-column:9999 / span 8"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "named")!.Frame.Should().Be(new Rect(10000, 0, 1, 12));
+        ById(root, "numeric")!.Frame.Should().Be(new Rect(10000, 0, 1, 12));
+        ById(root, "crossing")!.Frame.Should().Be(new Rect(9999, 0, 2, 12));
+    }
+
+    [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
     public void Auto_placement_flows_around_a_fully_definite_item()
     {

@@ -27,8 +27,7 @@ namespace Starling.Layout.Grid;
 /// <c>justify-content</c>/<c>align-content</c> is <c>normal</c>/<c>stretch</c>.
 /// </summary>
 /// <remarks>
-/// Out of scope (degrade gracefully): named <c>[line-name]</c> placement (bracketed
-/// names are skipped in track lists; only area names resolve), <c>baseline</c>
+/// Out of scope (degrade gracefully): <c>baseline</c>
 /// alignment (falls back to <c>stretch</c>), <c>auto</c> margins, implicit
 /// tracks before line 1 (negative resolved indices clamp to 0), and
 /// <c>subgrid</c>. <c>fit-content(l)</c> is approximated as
@@ -85,8 +84,10 @@ internal sealed class GridLayout
 
         // --- Explicit grid: track lists + named areas -----------------------
         var areas = ParseAreas(style?.Get(PropertyId.GridTemplateAreas));
-        var colDefs = ParseTrackDefs(style?.Get(PropertyId.GridTemplateColumns), availableWidth, availableWidth, columnGap);
-        var rowDefs = ParseTrackDefs(style?.Get(PropertyId.GridTemplateRows), explicitHeight, explicitHeight, rowGap);
+        var columns = style?.Get(PropertyId.GridTemplateColumns);
+        var rows = style?.Get(PropertyId.GridTemplateRows);
+        var colDefs = ParseTrackDefs(columns, availableWidth, availableWidth, columnGap, out var colRepeats);
+        var rowDefs = ParseTrackDefs(rows, explicitHeight, explicitHeight, rowGap, out var rowRepeats);
 
         // grid-template-areas implies that many explicit (auto-sized) tracks.
         if (areas is not null)
@@ -105,14 +106,14 @@ internal sealed class GridLayout
         var explicitRows = rowDefs.Count;
 
         // --- Per-item placement specs (§8.3/§8.5) ---------------------------
-        var colLineNames = HasLineNames(style?.Get(PropertyId.GridTemplateColumns));
-        var rowLineNames = HasLineNames(style?.Get(PropertyId.GridTemplateRows));
+        var colLineNames = ReadLineNames(columns, colRepeats, areas, isRow: false);
+        var rowLineNames = ReadLineNames(rows, rowRepeats, areas, isRow: true);
         var colSpec = new AxisSpec[n];
         var rowSpec = new AxisSpec[n];
         for (var i = 0; i < n; i++)
         {
-            colSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridColumnStart, PropertyId.GridColumnEnd, explicitCols, areas, colLineNames, isRow: false);
-            rowSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridRowStart, PropertyId.GridRowEnd, explicitRows, areas, rowLineNames, isRow: true);
+            colSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridColumnStart, PropertyId.GridColumnEnd, explicitCols, colLineNames).WithinGridLimit(explicitCols);
+            rowSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridRowStart, PropertyId.GridRowEnd, explicitRows, rowLineNames).WithinGridLimit(explicitRows);
         }
 
         // §8.5 is written for row flow; column flow runs it with the axes
@@ -378,6 +379,19 @@ internal sealed class GridLayout
     {
         public int Start;
         public int Span;
+
+        public readonly AxisSpec WithinGridLimit(int explicitTracks)
+        {
+            // CSS Grid §5.4 allows a finite implicit grid. Keep every
+            // explicit track and at least 10,000 tracks on this axis.
+            var limit = Math.Max(10_000, explicitTracks);
+            if (Start >= limit)
+            {
+                return new AxisSpec { Start = limit - 1, Span = 1 };
+            }
+
+            return new AxisSpec { Start = Start, Span = Math.Min(Span, limit - Math.Max(0, Start)) };
+        }
     }
 
     private struct ItemPlacement
@@ -397,15 +411,10 @@ internal sealed class GridLayout
     /// grid-template-areas (start longhand → area start line, end longhand →
     /// area end line, per the *-start/*-end implicit line names).
     /// </summary>
-    private static AxisSpec ResolveAxisSpec(ComputedStyle? style, PropertyId startId, PropertyId endId, int explicitTracks, AreaMap? areas, bool axisHasLineNames, bool isRow)
+    private static AxisSpec ResolveAxisSpec(ComputedStyle? style, PropertyId startId, PropertyId endId, int explicitTracks, GridLineNames? names)
     {
-        // §8.3: a name that no line has names every implicit line, so it
-        // resolves to the first line after the explicit grid. Named lines in
-        // the track list are not resolved, so a template that declares any
-        // keeps such a name as auto instead of misplacing the item.
-        int? unknownNameLine = axisHasLineNames ? null : explicitTracks + 2;
-        Classify(style?.Get(startId), areas, isRow, isStart: true, unknownNameLine, out var sk, out var sn);
-        Classify(style?.Get(endId), areas, isRow, isStart: false, unknownNameLine, out var ek, out var en);
+        Classify(style?.Get(startId), names, explicitTracks, isStart: true, out var sk, out var sn);
+        Classify(style?.Get(endId), names, explicitTracks, isStart: false, out var ek, out var en);
 
         // Resolve a 1-based (possibly negative) line number to a 0-based index;
         // negative lines count from the end of the explicit grid. Indices
@@ -462,15 +471,23 @@ internal sealed class GridLayout
         return new AxisSpec { Start = -1, Span = 1 };
     }
 
-    private static bool HasLineNames(CssValue? template) => template switch
+    private static GridLineNames? ReadLineNames(CssValue? template, int autoRepeats, AreaMap? areas, bool isRow)
     {
-        CssFunctionValue { Name: nameof(Starling.Css.Tokenizer.CssTokenType.LeftSquare) } => true,
-        CssFunctionValue function => function.Arguments.Any(HasLineNames),
-        CssValueList list => list.Values.Any(HasLineNames),
-        _ => false,
-    };
+        var names = GridLineNames.FromTemplate(template, autoRepeats);
+        if (areas is not null)
+        {
+            names ??= new GridLineNames();
+            foreach (var (name, area) in areas.Areas)
+            {
+                names.Add(name + "-start", (isRow ? area.R0 : area.C0) + 1);
+                names.Add(name + "-end", (isRow ? area.R1 : area.C1) + 2);
+            }
+        }
 
-    private static void Classify(CssValue? value, AreaMap? areas, bool isRow, bool isStart, int? unknownNameLine, out LineKind kind, out int number)
+        return names;
+    }
+
+    private static void Classify(CssValue? value, GridLineNames? names, int explicitTracks, bool isStart, out LineKind kind, out int number)
     {
         kind = LineKind.Auto;
         number = 0;
@@ -483,45 +500,44 @@ internal sealed class GridLayout
             case CssValueList list:
                 {
                     var sawSpan = false;
-                    var spanCount = 0;
+                    var count = 0;
+                    string? name = null;
                     foreach (var v in list.Values)
                     {
-                        if (v is CssKeyword { Name: "span" })
+                        switch (v)
                         {
-                            sawSpan = true;
-                        }
-                        else if (v is CssNumber m)
-                        {
-                            spanCount = (int)m.Value;
+                            case CssKeyword { Name: "span" }:
+                                sawSpan = true;
+                                break;
+                            case CssNumber m:
+                                count = (int)m.Value;
+                                break;
+                            case CssKeyword keyword:
+                                name = keyword.Ident;
+                                break;
                         }
                     }
-                    if (sawSpan && spanCount > 0)
+
+                    if (sawSpan && count > 0)
                     {
                         kind = LineKind.Span;
-                        number = spanCount;
+                        number = count;
                     }
-                    // `span <custom-ident>` and other shapes degrade to auto.
+                    else if (!sawSpan && name is not null && count != 0)
+                    {
+                        kind = LineKind.Line;
+                        number = GridLineNames.Resolve(names, name, count, explicitTracks);
+                    }
+
                     return;
                 }
             case CssKeyword { Name: "auto" }:
                 return;
             case CssKeyword k:
                 {
-                    // An area name places against the area's implicit
-                    // name-start/name-end lines.
-                    if (areas is not null && areas.Areas.TryGetValue(k.Ident, out var rect))
-                    {
-                        kind = LineKind.Line;
-                        number = isRow
-                            ? (isStart ? rect.R0 + 1 : rect.R1 + 2)
-                            : (isStart ? rect.C0 + 1 : rect.C1 + 2);
-                    }
-                    else if (unknownNameLine is { } line)
-                    {
-                        kind = LineKind.Line;
-                        number = line;
-                    }
-
+                    kind = LineKind.Line;
+                    number = names?.FirstEdge(k.Ident, isStart)
+                        ?? GridLineNames.Resolve(names, k.Ident, 1, explicitTracks);
                     return;
                 }
         }
@@ -816,8 +832,9 @@ internal sealed class GridLayout
     /// An auto-fill/auto-fit repeat() expands to a count derived from the
     /// definite <paramref name="autoRepeatAvailable"/> size including gaps.
     /// </summary>
-    private List<TrackDef> ParseTrackDefs(CssValue? value, double? percentBasis, double? autoRepeatAvailable, double gap)
+    private List<TrackDef> ParseTrackDefs(CssValue? value, double? percentBasis, double? autoRepeatAvailable, double gap, out int autoRepeats)
     {
+        autoRepeats = 1;
         var defs = new List<TrackDef>();
         if (value is null || value is CssKeyword { Name: "none" })
         {
@@ -832,6 +849,7 @@ internal sealed class GridLayout
         if (repeatBody is { Count: > 0 })
         {
             var count = AutoRepeatCount(defs, repeatBody, autoRepeatAvailable, gap);
+            autoRepeats = count;
             var expanded = new List<TrackDef>(defs.Count + count * repeatBody.Count);
             for (var i = 0; i < repeatAt; i++)
             {
