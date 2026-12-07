@@ -1,3 +1,6 @@
+using Starling.Css.Properties;
+using Starling.Css.Values;
+
 namespace Starling.Layout.Position;
 
 /// <summary>
@@ -15,6 +18,30 @@ namespace Starling.Layout.Position;
 /// </summary>
 internal static class StickyLayout
 {
+    internal static bool IsScrollContainer(Box.Box box)
+        => box.Element is not null && box.Element.ParentNode is not Starling.Dom.Document
+            && box.Style is { } style && (Compositor.BoxCoordinates.ScrollsOverflow(style)
+                || style.Get(PropertyId.OverflowX) is CssKeyword { Name: "hidden" }
+                || style.Get(PropertyId.OverflowY) is CssKeyword { Name: "hidden" });
+
+    internal static Box.Box? ScrollContainerOf(Box.Box box)
+    {
+        for (var parent = box.ContainingBlockBox; parent is not null; parent = parent.ContainingBlockBox)
+        {
+            if (IsScrollContainer(parent))
+            {
+                return parent;
+            }
+        }
+
+        return null;
+    }
+
+    internal static Size PercentageBasis(Box.Box? scroller, Size viewport)
+        => scroller is null ? viewport : new Size(
+            Math.Max(0, scroller.Frame.Width - scroller.Border.Horizontal - scroller.Padding.Horizontal),
+            Math.Max(0, scroller.Frame.Height - scroller.Border.Vertical - scroller.Padding.Vertical));
+
     /// <summary>
     /// Compute the shifted frame for a sticky element.
     /// </summary>
@@ -29,18 +56,19 @@ internal static class StickyLayout
     /// is its containing block, this is <c>(0, 0, cbWidth, cbHeight)</c>.
     /// </param>
     /// <param name="props">Resolved positioning properties for the element.</param>
+    /// <param name="percentageBasis">The nearest scroll container's content size, or the viewport size.</param>
     public static Rect ResolveOffset(
         Rect naturalFrame,
         Rect containingBlockContentRect,
-        PositionedProps props)
+        PositionedProps props,
+        Size? percentageBasis = null)
     {
-        // Percentage basis: top/bottom against CB height, left/right against
-        // CB width — matches the percentage basis used by `position: relative`.
         var cb = containingBlockContentRect;
-        var topPx = props.Top.Resolve(cb.Height);
-        var bottomPx = props.Bottom.Resolve(cb.Height);
-        var leftPx = props.Left.Resolve(cb.Width);
-        var rightPx = props.Right.Resolve(cb.Width);
+        var basis = percentageBasis ?? new Size(cb.Width, cb.Height);
+        var topPx = props.Top.Resolve(basis.Height);
+        var bottomPx = props.Bottom.Resolve(basis.Height);
+        var leftPx = props.Left.Resolve(basis.Width);
+        var rightPx = props.Right.Resolve(basis.Width);
 
         var rect = naturalFrame;
 

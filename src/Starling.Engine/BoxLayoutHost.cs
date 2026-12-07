@@ -1606,7 +1606,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var parent = box.ContainingBlockBox;
         var horizontal = side is PropertyId.Left or PropertyId.Right;
         var extent = horizontal ? viewport.Width : viewport.Height;
-        if (parent is not null)
+        if (style.PositionScheme == PositionScheme.Sticky)
+        {
+            var basis = Layout.Position.StickyLayout.PercentageBasis(Layout.Position.StickyLayout.ScrollContainerOf(box), viewport);
+            extent = horizontal ? basis.Width : basis.Height;
+        }
+        else if (parent is not null)
         {
             extent = horizontal ? parent.Frame.Width - parent.Border.Horizontal : parent.Frame.Height - parent.Border.Vertical;
             if (!positioned)

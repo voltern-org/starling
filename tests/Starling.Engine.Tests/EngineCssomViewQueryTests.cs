@@ -35,6 +35,27 @@ public sealed class EngineCssomViewQueryTests
     }
 
     [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#box-insets")]
+    public async Task Sticky_percentage_insets_use_the_nearest_scroll_container()
+    {
+        var result = await RenderHtmlAsync("""
+            <body style="margin:0">
+              <div style="overflow:hidden;width:300px;height:100px">
+                <div style="width:80px;height:40px">
+                  <div id="sticky" style="position:sticky;top:25%;left:10%"></div>
+                </div>
+              </div>
+              <p id="out"></p><script>
+                const css = getComputedStyle(document.getElementById('sticky'));
+                document.getElementById('out').textContent = [css.top, css.left, css.bottom].join(' ');
+              </script>
+            </body>
+            """);
+
+        result.DisplayText.Should().Contain("25px 30px auto");
+    }
+
+    [SpecFact]
     [Spec("cssom", "https://drafts.csswg.org/cssom/#resolved-values")]
     public async Task Positioned_insets_resolve_against_the_containing_block()
     {

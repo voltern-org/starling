@@ -143,7 +143,8 @@ internal sealed class PositionLayout
             var (cbWidth, cbHeight) = ContainingBlockContentSizeOf(box.Parent);
             var cbLocal = new Rect(0, 0, cbWidth, cbHeight);
             var natural = NaturalFrameOf(box);
-            CommitShift(box, natural, StickyLayout.ResolveOffset(natural, cbLocal, props));
+            var basis = StickyLayout.PercentageBasis(StickyLayout.ScrollContainerOf(box), _viewport);
+            CommitShift(box, natural, StickyLayout.ResolveOffset(natural, cbLocal, props, basis));
         }
 
         // Recurse into children with the (possibly shifted) origin baked in.
@@ -216,7 +217,7 @@ internal sealed class PositionLayout
     // the scrollport origin every sticky constraint is expressed against.
     // Only meaningful when a scroll store is attached.
     private void Walk(Box.Box box, double parentContentOriginX, double parentContentOriginY, System.Collections.Generic.Stack<ContainingBlock> ancestorStack,
-        Starling.Dom.Element? scroller, double scrollerPadX, double scrollerPadY)
+        Box.Box? scroller, double scrollerPadX, double scrollerPadY)
     {
         // box.Frame is the *border-box* rect in parent's content-box coords.
         var borderBoxDocX = parentContentOriginX + box.Frame.X;
@@ -243,6 +244,7 @@ internal sealed class PositionLayout
         if (_scroll is { } scrollStore && props.Kind == PositionKind.Sticky && box.Element is { } stickyEl)
         {
             var (cbW, cbH) = ContainingBlockContentSizeOf(box.Parent);
+            var basis = StickyLayout.PercentageBasis(scroller, _viewport);
             var cbRight = parentContentOriginX + cbW - scrollerPadX;
             var cbBottom = parentContentOriginY + cbH - scrollerPadY;
             // When the containing block IS the bound scroller, the constraint
@@ -251,7 +253,7 @@ internal sealed class PositionLayout
             // child of the scroller" pins for only contentHeight−natural px
             // and then stops dead mid-scroll. v1 models that as unbounded end
             // edges, exact whenever element+inset fit inside the scrollport.
-            if (box.Parent is { } cbBox && ReferenceEquals(cbBox.Element, scroller) && scroller is not null)
+            if (scroller is not null && ReferenceEquals(box.Parent, scroller))
             {
                 cbRight = double.PositiveInfinity;
                 cbBottom = double.PositiveInfinity;
@@ -265,11 +267,11 @@ internal sealed class PositionLayout
                 CbY: parentContentOriginY - scrollerPadY,
                 CbRight: cbRight,
                 CbBottom: cbBottom,
-                Top: props.Top.Resolve(cbH),
-                Right: props.Right.Resolve(cbW),
-                Bottom: props.Bottom.Resolve(cbH),
-                Left: props.Left.Resolve(cbW),
-                Scroller: scroller));
+                Top: props.Top.Resolve(basis.Height),
+                Right: props.Right.Resolve(basis.Width),
+                Bottom: props.Bottom.Resolve(basis.Height),
+                Left: props.Left.Resolve(basis.Width),
+                Scroller: scroller?.Element));
         }
 
         // If this box is out-of-flow, position it now. The containing block
@@ -336,22 +338,16 @@ internal sealed class PositionLayout
         // A scroll container rebinds sticky descendants to itself: they stick
         // against the FIRST scroller up the chain, and outer scrollers move
         // this whole subtree (constraints included) for free.
-        if (_scroll is not null && box.Element is not null
-            && (Scroll.ScrollOverflowMeasurer.Classify(box) & Scroll.ScrollBoxFlags.ScrollContainer) != 0)
+        if (_scroll is not null && StickyLayout.IsScrollContainer(box))
         {
-            foreach (var child in box.Children)
-            {
-                Walk(child, contentOriginX, contentOriginY, ancestorStack,
-                    box.Element, paddingBoxRect.X, paddingBoxRect.Y);
-            }
+            scroller = box;
+            scrollerPadX = paddingBoxRect.X;
+            scrollerPadY = paddingBoxRect.Y;
         }
-        else
+
+        foreach (var child in box.Children)
         {
-            foreach (var child in box.Children)
-            {
-                Walk(child, contentOriginX, contentOriginY, ancestorStack,
-                    scroller, scrollerPadX, scrollerPadY);
-            }
+            Walk(child, contentOriginX, contentOriginY, ancestorStack, scroller, scrollerPadX, scrollerPadY);
         }
 
         if (pushed)
