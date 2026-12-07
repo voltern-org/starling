@@ -801,6 +801,14 @@ public static class AbstractOperations
     private const int MaxNativeCallDepth = 2_000;
     [ThreadStatic] private static int t_nativeCallDepth;
 
+    /// <summary>This thread's native call depth and the NewTarget of the running native
+    /// body, which <see cref="JsVm.CaptureThreadState"/> carries to another thread.</summary>
+    internal static (int Depth, JsObject? NewTarget) NativeCallState
+    {
+        get => (t_nativeCallDepth, t_nativeNewTarget);
+        set => (t_nativeCallDepth, t_nativeNewTarget) = value;
+    }
+
     private static JsValue CallNative(JsVm? vm, JsNativeFunction nat, JsValue thisValue, JsValue[] args)
     {
         if (t_nativeCallDepth >= MaxNativeCallDepth)

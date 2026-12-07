@@ -8,6 +8,24 @@ public sealed partial class JsVm
     /// as the referrer when it resolves a module specifier.</summary>
     internal static string? CurrentScriptPath => t_current?.Chunk is { } chunk ? chunk.SourcePath ?? chunk.Name : null;
 
+    /// <summary>The script-running state of this thread: the frame chain, the running
+    /// execution context, the depth counters and the arrays being joined.</summary>
+    internal static ScriptThreadState CaptureThreadState() => new(
+        t_current, t_activeOnThread, t_frameDepth, t_barrierDepth, AbstractOperations.NativeCallState, Intrinsics.ArrayCtor.JoinStack);
+
+    /// <summary>Makes <paramref name="state"/> this thread's script-running state. A thread
+    /// that continues script while the thread that captured it waits takes its state, so
+    /// script on it sees the same running realm and execution context stack.</summary>
+    internal static void RestoreThreadState(ScriptThreadState state)
+    {
+        t_current = state.Current;
+        t_activeOnThread = state.Active;
+        t_frameDepth = state.FrameDepth;
+        t_barrierDepth = state.BarrierDepth;
+        AbstractOperations.NativeCallState = state.NativeCall;
+        Intrinsics.ArrayCtor.JoinStack = state.JoinStack;
+    }
+
     /// <summary>Runs <paramref name="body"/> with <paramref name="vm"/> as this
     /// thread's active VM, so natives that take the running realm from
     /// <see cref="ActiveOnThread"/>, such as Proxy traps, use its realm.</summary>
@@ -25,3 +43,11 @@ public sealed partial class JsVm
         }
     }
 }
+
+internal readonly record struct ScriptThreadState(
+    CallFrame? Current,
+    JsVm? Active,
+    int FrameDepth,
+    int BarrierDepth,
+    (int Depth, JsObject? NewTarget) NativeCall,
+    HashSet<JsObject>? JoinStack);

@@ -196,7 +196,7 @@ public sealed class WebAssemblyStackTests
         failures.Should().NotBeEmpty().And.OnlyContain(name => name == "RangeError" || name == "RuntimeError");
     }
 
-    private static string ByteList(byte[] bytes) =>
+    internal static string ByteList(byte[] bytes) =>
         string.Join(",", bytes.Select(b => "0x" + b.ToString("x2")));
 
     // (module
@@ -211,7 +211,7 @@ public sealed class WebAssemblyStackTests
     //     ;; the body of $recurse, calling $mono)
     //   (func (export "viaImport") (param i32) (result i32)
     //     (call $cb (local.get 0))))
-    private static byte[] RecursionModuleBytes() =>
+    internal static byte[] RecursionModuleBytes() =>
     [
         0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x06,0x01,0x60,0x01,0x7f,0x01,0x7f,
         0x02,0x0a,0x01,0x03,0x65,0x6e,0x76,0x02,0x63,0x62,0x00,0x00,0x03,0x04,0x03,0x00,
@@ -243,7 +243,7 @@ public sealed class WebAssemblyStackTests
     //   (import "env" "cb" (func $cb (param i32) (result i32)))
     //   (func $start (drop (call $cb (i32.const 0))))
     //   (start $start))
-    private static byte[] StartCallsImportModuleBytes() =>
+    internal static byte[] StartCallsImportModuleBytes() =>
     [
         0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x09,0x02,0x60,0x01,0x7f,0x01,0x7f,
         0x60,0x00,0x00,0x02,0x0a,0x01,0x03,0x65,0x6e,0x76,0x02,0x63,0x62,0x00,0x00,0x03,

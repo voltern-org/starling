@@ -22,6 +22,13 @@ public static class ArrayCtor
 
     [ThreadStatic] private static HashSet<JsObject>? s_joinStack;
 
+    /// <summary>The arrays whose join or toLocaleString is running on this thread.</summary>
+    internal static HashSet<JsObject>? JoinStack
+    {
+        get => s_joinStack;
+        set => s_joinStack = value;
+    }
+
     public static void Install(JsRealm realm)
     {
         ArgumentNullException.ThrowIfNull(realm);
