@@ -558,7 +558,7 @@ internal sealed partial class InlineLayout
             // In collapsing modes (white-space: normal/nowrap/pre-line) a
             // collapsed space that would lead a line contributes nothing
             // visible, so drop it (CSS Text 3 §4.1.1 trimming).
-            var separator = IsOtherSpaceSeparator(token.Text[0]);
+            var separator = WhiteSpaceMode.IsOtherSpaceSeparator(token.Text[0]);
             if (!separator && !ws.PreserveSpaces && (atLineStart || HasCollapsedSpaceBefore(fragments, cursorX, cursorY)))
             {
                 return;
@@ -989,10 +989,7 @@ internal sealed partial class InlineLayout
     }
 
     private static bool Separates(char c, WhiteSpaceMode mode)
-        => IsOtherSpaceSeparator(c) && (!mode.BreakSpaces || !IsGlueSeparator(c));
-
-    private static bool IsOtherSpaceSeparator(char c)
-        => c is '\u1680' or (>= '\u2000' and <= '\u200A') or '\u202F' or '\u205F' or '\u3000';
+        => WhiteSpaceMode.IsOtherSpaceSeparator(c) && (!mode.BreakSpaces || !IsGlueSeparator(c));
 
     private static bool IsGlueSeparator(char c) => c is '\u2007' or '\u202F';
 
@@ -2185,7 +2182,7 @@ internal sealed partial class InlineLayout
 
     private static bool ContributesToAlignment(TextFragment fragment, ComputedStyle? style, LineSpan line)
     {
-        var separator = fragment.Text.Length == 1 && IsOtherSpaceSeparator(fragment.Text[0]);
+        var separator = fragment.Text.Length == 1 && WhiteSpaceMode.IsOtherSpaceSeparator(fragment.Text[0]);
         if (!separator && !IsWhitespaceText(fragment.Text))
         {
             return true;

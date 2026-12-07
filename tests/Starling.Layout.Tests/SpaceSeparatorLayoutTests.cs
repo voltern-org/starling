@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Css.PropertiesValues;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Layout.Inline;
 using Starling.Spec;
 
 namespace Starling.Layout.Tests;
@@ -48,13 +49,54 @@ public sealed class SpaceSeparatorLayoutTests
         words[1].Y.Should().BeGreaterThan(words[0].Y);
     }
 
+    [TestMethod]
+    public void Hanging_ideographic_space_retains_the_inline_background_before_a_break()
+    {
+        var root = LayoutRoot("<div style='width:15px'><span style='background:green'>X&#x3000;<br>X</span></div>");
+        var inline = Descendants(root).OfType<InlineBox>().Single(box => box.Element?.LocalName == "span");
+        var borders = new List<InlineBoxFragment>();
+        InlineBoxFragments.Collect(inline, inline.Metrics!, borders);
+
+        borders.Should().HaveCount(2);
+        borders[0].BorderBox.Width.Should().BeGreaterThan(15);
+        borders[1].BorderBox.Width.Should().BeLessThan(15);
+    }
+
+    [TestMethod]
+    public void Preserved_separator_extends_preformatted_max_content_width()
+    {
+        var root = LayoutRoot("<div id='test' style='width:max-content;white-space:pre'>X&#x3000;</div>");
+        var box = Descendants(root).Single(box => box.Element?.GetAttribute("id") == "test");
+        var text = Descendants(box).OfType<TextBox>().Single();
+        var last = text.Fragments.Last();
+        (last.X + last.Width).Should().BeApproximately(box.Frame.Width, 0.01);
+    }
+
+    [TestMethod]
+    [DataRow(" ", DisplayName = "Collapsible space")]
+    [DataRow("&#x1680;", DisplayName = "Trailing Ogham space")]
+    public void Terminal_collapsible_whitespace_does_not_extend_an_inline_border_box(string space)
+    {
+        var root = LayoutRoot($"<div><span style='background:green'>X{space}</span></div>");
+        var inline = Descendants(root).OfType<InlineBox>().Single(box => box.Element?.LocalName == "span");
+        var word = inline.Children.OfType<TextBox>().Single().Fragments.Single(f => f.Text == "X");
+        var borders = new List<InlineBoxFragment>();
+        InlineBoxFragments.Collect(inline, inline.Metrics!, borders);
+        borders.Single().BorderBox.Width.Should().BeApproximately(word.Width, 0.01);
+    }
+
+    private static IEnumerable<Box.Box> Descendants(Box.Box box)
+        => new[] { box }.Concat(box.Children.SelectMany(Descendants));
+
     private static IEnumerable<TextFragment> Layout(string html)
     {
-        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
-            HtmlParser.Parse("<body style='margin:0;font:20px/1 monospace'>" + html), new Size(400, 400));
-        return Fragments(root);
+        return Fragments(LayoutRoot(html));
 
         static IEnumerable<TextFragment> Fragments(Box.Box box)
             => box is TextBox text ? text.Fragments : box.Children.SelectMany(Fragments);
     }
+
+    private static BlockBox LayoutRoot(string html)
+        => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
+            HtmlParser.Parse("<body style='margin:0;font:20px/1 monospace'>" + html), new Size(400, 400));
 }

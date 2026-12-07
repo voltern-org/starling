@@ -51,7 +51,7 @@ public static class InlineBoxFragments
 
             // CSS Text 3 §4.1.2: the collapsible space where a line breaks is
             // removed, so a fragment the box continues past ends at its last ink.
-            var right = i == lines.Count - 1 ? line.Right : line.InkRight;
+            var right = i == lines.Count - 1 ? line.Right : line.TrimmedRight;
             if (double.IsNegativeInfinity(right))
             {
                 continue;
@@ -145,10 +145,9 @@ public static class InlineBoxFragments
     private static bool IsFlowInline(InlineBox box) =>
         box.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" } && box.Frame.Height == 0 && !Block.BlockLayout.IsOutOfFlow(box.Style);
 
-    /// <summary>One line's share of the box. <see cref="InkRight"/> excludes
-    /// white space; it is <see cref="double.NegativeInfinity"/> when the line
-    /// has none.</summary>
-    private record struct LineExtent(int ColumnIndex, double Y, double BaselineY, double Left, double Right, double InkRight);
+    /// <summary>One line's share of the box. <see cref="TrimmedRight"/> excludes
+    /// collapsible white space at the end of the line.</summary>
+    private record struct LineExtent(int ColumnIndex, double Y, double BaselineY, double Left, double Right, double TrimmedRight);
 
     private static void CollectLineExtents(Box.Box box, List<LineExtent> lines)
     {
@@ -157,9 +156,10 @@ public static class InlineBoxFragments
             switch (child)
             {
                 case TextBox text:
+                    var collapses = WhiteSpaceMode.Resolve(text.Style).CollapseSpaces;
                     foreach (var fragment in text.Fragments)
                     {
-                        AddToLine(lines, fragment);
+                        AddToLine(lines, fragment, collapses);
                     }
 
                     break;
@@ -173,14 +173,15 @@ public static class InlineBoxFragments
         {
             foreach (var fragment in anchor.Fragments)
             {
-                AddToLine(lines, fragment);
+                AddToLine(lines, fragment, collapses: false);
             }
         }
     }
 
-    private static void AddToLine(List<LineExtent> lines, TextFragment fragment)
+    private static void AddToLine(List<LineExtent> lines, TextFragment fragment, bool collapses)
     {
-        var inkRight = string.IsNullOrWhiteSpace(fragment.Text) ? double.NegativeInfinity : fragment.X + fragment.Width;
+        var right = fragment.X + fragment.Width;
+        var trimmedRight = fragment.Text.Length == 0 || (collapses && IsCollapsibleText(fragment.Text)) ? double.NegativeInfinity : right;
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
@@ -189,13 +190,26 @@ public static class InlineBoxFragments
                 lines[i] = line with
                 {
                     Left = Math.Min(line.Left, fragment.X),
-                    Right = Math.Max(line.Right, fragment.X + fragment.Width),
-                    InkRight = Math.Max(line.InkRight, inkRight),
+                    Right = Math.Max(line.Right, right),
+                    TrimmedRight = Math.Max(line.TrimmedRight, trimmedRight),
                 };
                 return;
             }
         }
 
-        lines.Add(new LineExtent(fragment.ColumnIndex, fragment.Y, fragment.Y + fragment.Baseline, fragment.X, fragment.X + fragment.Width, inkRight));
+        lines.Add(new LineExtent(fragment.ColumnIndex, fragment.Y, fragment.Y + fragment.Baseline, fragment.X, right, trimmedRight));
+    }
+
+    private static bool IsCollapsibleText(string text)
+    {
+        foreach (var c in text)
+        {
+            if (c is not (' ' or '\t' or '\u1680'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

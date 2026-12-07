@@ -23,6 +23,9 @@ internal readonly record struct WhiteSpaceMode
     public bool PreserveNewlines => Collapse is CollapseMode.Preserve or CollapseMode.PreserveBreaks or CollapseMode.BreakSpaces;
     public bool BreakSpaces => Collapse == CollapseMode.BreakSpaces;
 
+    public static bool IsOtherSpaceSeparator(char c)
+        => c is '\u1680' or (>= '\u2000' and <= '\u200A') or '\u202F' or '\u205F' or '\u3000';
+
     public static WhiteSpaceMode Resolve(ComputedStyle? style)
     {
         var collapse = (style?.Get(PropertyId.WhiteSpaceCollapse) as CssKeyword)?.Name switch

@@ -2,6 +2,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout.Box;
+using Starling.Layout.Inline;
 
 namespace Starling.Layout.Block;
 
@@ -353,16 +354,14 @@ internal static class IntrinsicSizes
                     max = Math.Max(max, item.Frame.X + item.Frame.Width + item.Margin.Right);
                     break;
                 case TextBox tb:
-                    var breakSpaces = tb.Style?.Get(PropertyId.WhiteSpaceCollapse) is CssKeyword { Name: "break-spaces" };
+                    var mode = WhiteSpaceMode.Resolve(tb.Style);
+                    var canHang = mode.CollapseSpaces || (mode.Wrap && !mode.BreakSpaces);
                     foreach (var frag in tb.Fragments)
                     {
-                        // A collapsible space that trails a line hangs in
-                        // this engine instead of being removed (CSS Text 3
-                        // §4.1.1 line-end trimming); it is not content, so
-                        // it must not widen the measured extent (a
-                        // zero-width min-content probe would otherwise
-                        // report longest-word + space).
-                        if (!breakSpaces && string.IsNullOrWhiteSpace(frag.Text))
+                        // The next glyph's position accounts for any spaces
+                        // before it. Only spaces that cannot hang extend an
+                        // intrinsic width at the end of the line.
+                        if (canHang && IsHangingSpace(frag.Text))
                         {
                             continue;
                         }
@@ -418,5 +417,18 @@ internal static class IntrinsicSizes
             }
         }
         return max;
+    }
+
+    private static bool IsHangingSpace(string text)
+    {
+        foreach (var c in text)
+        {
+            if (c is not (' ' or '\t') && !WhiteSpaceMode.IsOtherSpaceSeparator(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
