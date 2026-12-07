@@ -228,7 +228,7 @@ public sealed class MediaQueryParser
             {
                 SkipWs();
                 var rhs = ParseFeatureValue();
-                return new MediaFeatureRange(name, ToReversed(op), rhs, RangeOp.None, null);
+                return new MediaFeatureRange(name, op, rhs, RangeOp.None, null);
             }
             return new MediaFeatureBoolean(name);
         }
@@ -252,19 +252,20 @@ public sealed class MediaQueryParser
         SkipWs();
         if (!TryParseRangeOp(out var op2))
         {
-            return new MediaFeatureRange(featureName, op1, lhs, RangeOp.None, null);
+            return new MediaFeatureRange(featureName, MediaQueryEvaluator.ReverseOp(op1), lhs, RangeOp.None, null);
+        }
+
+        // In a chained range both comparisons must run in the same direction.
+        if (op1 == RangeOp.Equal || op2 == RangeOp.Equal ||
+            (op1 is RangeOp.Less or RangeOp.LessOrEqual) != (op2 is RangeOp.Less or RangeOp.LessOrEqual))
+        {
+            return new MediaFeatureBoolean("__unknown__");
         }
 
         SkipWs();
         var rhs2 = ParseFeatureValue();
         return new MediaFeatureRange(featureName, op1, lhs, op2, rhs2);
     }
-
-    private static RangeOp ToReversed(RangeOp op) => op switch
-    {
-        // (width >= 400px) means `width >= 400px`; from feature-name perspective op stays as-is.
-        _ => op,
-    };
 
     // True only for range-op delimiters (the ident branch handles `:` itself).
     private bool LooksLikeRangeContinuation(int offset)
