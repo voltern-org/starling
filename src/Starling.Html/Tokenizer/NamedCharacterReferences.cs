@@ -28,6 +28,8 @@ public static class NamedCharacterReferences
         return best;
     }
 
+    internal static ReadOnlySpan<(string Name, int Cp1, int? Cp2)> Entries => Table;
+
     private static readonly (string Name, int Cp1, int? Cp2)[] Table =
     [
         ("AElig", 0xC6, null),

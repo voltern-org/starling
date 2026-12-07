@@ -46,7 +46,7 @@ public static class FrameDocumentParser
                 IgnoreComments = false,
                 IgnoreProcessingInstructions = false,
                 CheckCharacters = false,
-                XmlResolver = null, // never fetch external DTDs
+                XmlResolver = HtmlEntityResolver.Instance,
             };
             using var sr = new System.IO.StringReader(body);
             using var reader = System.Xml.XmlReader.Create(sr, settings);
