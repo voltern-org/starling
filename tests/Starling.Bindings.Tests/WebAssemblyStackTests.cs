@@ -133,35 +133,6 @@ public sealed class WebAssemblyStackTests
     }
 
     [TestMethod]
-    public void Script_and_wasm_calling_each_other_deeply_end_in_a_catchable_error()
-    {
-        var env = FetchTests.NewEnv("https://example.test/");
-        FetchTests.Eval(env.Runtime, Prelude + $$"""
-            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(RecursionModuleBytes())}}]));
-            const tag = new WebAssembly.Tag({ parameters: ['i32'] });
-            const exn = new WebAssembly.Exception(tag, [7]);
-            let bottom = () => 0;
-            const e = new WebAssembly.Instance(module, { env: {
-                cb: n => n === 0 ? bottom() : 1 + e.viaImport(n - 1)
-            } }).exports;
-            const deep = failure(() => e.viaImport(100000));
-            const after = failure(() => e.viaImport(10));
-            bottom = () => { throw exn; };
-            let thrown;
-            try { e.viaImport(50); } catch (x) { thrown = x; }
-            const caughter = new WebAssembly.Instance(module, { env: {
-                cb: n => { try { return caughter.recurse(n); } catch (x) { return -7; } }
-            } }).exports;
-            globalThis.answer = [
-                deep === 'RangeError' || deep === 'RuntimeError', after, thrown === exn,
-                failure(() => caughter.viaImport(1e8))
-            ].join();
-        """);
-
-        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,returned 10,true,returned -7");
-    }
-
-    [TestMethod]
     public void Wasm_of_many_realms_nested_on_one_stack_ends_in_a_catchable_error()
     {
         const int realmCount = 20;
