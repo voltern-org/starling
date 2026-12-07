@@ -74,6 +74,24 @@ public sealed class CssText3InlineTests
     }
 
     [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#valdef-white-space-break-spaces")]
+    [DataRow("white-space:break-spaces", "A  \n B", 100, "A  ", " B", DisplayName = "Shorthand preserves newline and adjacent spaces")]
+    [DataRow("white-space-collapse:break-spaces", "A  \n B", 100, "A  ", " B", DisplayName = "Longhand preserves newline and adjacent spaces")]
+    [DataRow("white-space:break-spaces", "A   B", 13, "A  ", " B", DisplayName = "Wrap inside a preserved run")]
+    [DataRow("white-space:break-spaces", "A AA B", 23, "A ", "AA B", DisplayName = "Keep a word with its first following space")]
+    [DataRow("white-space:pre;white-space-collapse:break-spaces;text-wrap:wrap", "A   B", 13, "A  ", " B", DisplayName = "Longhands override an earlier shorthand")]
+    public void Break_spaces_preserves_text_and_wraps_after_each_space(
+        string style, string text, int width, string firstLine, string secondLine)
+    {
+        var root = Layout($"<body style='margin:0;font-size:10px'><div style='{style};width:{width}px'>{text}</div></body>",
+            new Size(200, 100));
+
+        var lines = Fragments(root).GroupBy(fragment => fragment.Y)
+            .Select(line => string.Concat(line.Select(fragment => fragment.Text)));
+        lines.Should().Equal(firstLine, secondLine);
+    }
+
+    [TestMethod]
     public void WhiteSpace_pre_does_not_soft_wrap()
     {
         // A long line under a tiny viewport must stay on a single line (pre

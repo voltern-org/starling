@@ -2169,8 +2169,7 @@ public static partial class PropertyRegistry
     {
         // CSS Text 4 §3 maps the legacy `white-space` keyword onto the
         // white-space-collapse + text-wrap longhands. We emit those longhands
-        // *and* keep the `white-space` longhand itself so layout's legacy
-        // fast-path and DevTools-style serialization both keep working.
+        // and keep the shorthand keyword for serialization.
         var keyword = values[0] is CssKeyword k ? k.Name.ToLowerInvariant() : "normal";
 
         // Pass values like `normal` / global keywords (inherit/initial/unset)
@@ -2184,6 +2183,7 @@ public static partial class PropertyRegistry
             "pre" => ("preserve", "nowrap"),
             "pre-wrap" => ("preserve", "wrap"),
             "pre-line" => ("preserve-breaks", "wrap"),
+            "break-spaces" => ("break-spaces", "wrap"),
             _ => null,
         };
         if (mapped is { } m)

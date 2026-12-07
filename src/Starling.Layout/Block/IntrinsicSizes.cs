@@ -346,6 +346,7 @@ internal static class IntrinsicSizes
                     max = Math.Max(max, item.Frame.X + item.Frame.Width + item.Margin.Right);
                     break;
                 case TextBox tb:
+                    var breakSpaces = tb.Style?.Get(PropertyId.WhiteSpaceCollapse) is CssKeyword { Name: "break-spaces" };
                     foreach (var frag in tb.Fragments)
                     {
                         // A collapsible space that trails a line hangs in
@@ -354,7 +355,7 @@ internal static class IntrinsicSizes
                         // it must not widen the measured extent (a
                         // zero-width min-content probe would otherwise
                         // report longest-word + space).
-                        if (string.IsNullOrWhiteSpace(frag.Text))
+                        if (!breakSpaces && string.IsNullOrWhiteSpace(frag.Text))
                         {
                             continue;
                         }

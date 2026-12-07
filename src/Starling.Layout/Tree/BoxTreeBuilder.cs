@@ -1271,8 +1271,7 @@ internal sealed class BoxTreeBuilder
             {
                 return false;
             }
-            // `white-space: pre*` keeps whitespace significant — don't drop it.
-            if (text.Style?.Get(PropertyId.WhiteSpace) is CssKeyword { Name: "pre" or "pre-wrap" or "pre-line" })
+            if (text.Style?.Get(PropertyId.WhiteSpaceCollapse) is CssKeyword { Name: "preserve" or "preserve-breaks" or "preserve-spaces" or "break-spaces" })
             {
                 return false;
             }
