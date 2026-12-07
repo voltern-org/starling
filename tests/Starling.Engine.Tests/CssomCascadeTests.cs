@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Css.Cascade;
+using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.PropertiesValues;
 using Starling.Html;
@@ -21,6 +22,28 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public sealed class CssomCascadeTests
 {
+    [Spec("mediaqueries-5", "https://www.w3.org/TR/mediaqueries-5/#mf-user-preferences")]
+    [SpecFact]
+    public void Host_media_preferences_and_device_features_share_the_viewport_context()
+    {
+        var preferences = new MediaContext(
+            ReducedMotion: ReducedMotion.Reduce, Contrast: Contrast.More, ForcedColors: ForcedColors.Active,
+            Pointer: Pointer.Coarse, AnyPointer: Pointer.Coarse, Hover: Hover.None, AnyHover: Hover.None);
+        var options = new RenderOptions(new ViewportSize(320, 180)) { MediaEnvironment = preferences, DeviceScaleFactor = 2 };
+        var media = options.MediaFor(MediaContext.Default);
+        media.Should().Be(preferences with { ViewportWidthPx = 320, ViewportHeightPx = 180, Resolution = 2 });
+
+        var document = HtmlParser.Parse("""
+            <style>@media (prefers-reduced-motion: reduce) and (pointer: coarse) { p { color: green; } }</style>
+            <p id=target></p>
+            """);
+        var (root, style) = new Starling.Paint.Painter().LayoutDocumentWithStyle(document, new Starling.Layout.Size(320, 180),
+            options.FontSize, images: null, externalStylesheet: null, webFonts: null, nowMs: null, media);
+        var host = new BoxLayoutHost(root, style);
+        host.MatchMedia("(forced-colors: active) and (prefers-contrast: more) and (hover: none)").Should().BeTrue();
+        host.GetComputedProperty(document.GetElementById("target")!, "color").Should().Be("rgb(0, 128, 0)");
+    }
+
     [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#size-container")]
     [SpecFact]
     public void A_color_read_measures_the_query_container_before_matching()

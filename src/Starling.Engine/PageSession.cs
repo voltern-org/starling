@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Starling.Common;
 using Starling.Common.Image;
+using Starling.Css.FontLoading;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Dom;
@@ -515,6 +516,7 @@ public sealed partial class PageSession : IAsyncDisposable
     {
         var old = RequirePage();
         old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
+        old.Document.Fonts.Media = old.Style.MediaContext;
         old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
         _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: false);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);

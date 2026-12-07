@@ -395,11 +395,11 @@ public sealed partial class StarlingEngine
                 using var span = StarlingTelemetry.Span("engine", "paint_frame");
                 var options = _owner._options;
                 var viewport = new LayoutSize(width, height);
-                Document.Fonts.Media = Painter.CreateMediaContext(viewport, options.PreferredColorScheme, options.DeviceScaleFactor);
+                var media = options.MediaFor(viewport);
+                Document.Fonts.Media = media;
                 var painter = _owner._engine._painter;
-                var root = painter.LayoutDocument(
-                    Document, viewport, options.FontSize, _images, _stylesheets.Resolve, _webFonts,
-                    nowMs: null, options.PreferredColorScheme, options.DeviceScaleFactor);
+                var (root, _) = painter.LayoutDocumentWithStyle(
+                    Document, viewport, options.FontSize, _images, _stylesheets.Resolve, _webFonts, nowMs: null, media);
                 var bitmap = painter.PaintCpuViewport(
                     root, new Starling.Layout.Rect(0, 0, width, height), _owner._rasterScale, _images, _webFonts);
                 var image = DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
