@@ -19,6 +19,25 @@ public sealed class TableLayoutTests
     private static BlockBox Layout(string html)
         => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
 
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#table-layout", section: "17.5")]
+    [SpecFact]
+    public void Right_to_left_tables_place_cells_and_columns_from_the_right_edge()
+    {
+        var root = Layout("""
+            <body style="margin:0"><table style="direction:rtl;border-spacing:3px">
+              <colgroup id="group"><col id="first"><col id="second"></colgroup>
+              <tr><td id="a" style="width:20px;height:12px;padding:0"></td>
+                <td id="b" style="width:30px;padding:0"></td></tr>
+            </table></body>
+            """);
+
+        BorderBox(root, "a").Should().Be(new Rect(36, 3, 20, 12));
+        BorderBox(root, "b").Should().Be(new Rect(3, 3, 30, 12));
+        BorderBox(root, "first").Should().Be(BorderBox(root, "a"));
+        BorderBox(root, "second").Should().Be(BorderBox(root, "b"));
+        BorderBox(root, "group").Should().Be(new Rect(3, 3, 53, 12));
+    }
+
     [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#collapsing-borders", section: "17.6.2")]
     [SpecFact]
     public void Collapsing_tables_ignore_padding_and_border_spacing()

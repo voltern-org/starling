@@ -28,10 +28,12 @@ internal sealed partial class TableLayout
     {
         private readonly Dictionary<(int Line, int Track), Edge> _horizontal = [];
         private readonly Dictionary<(int Line, int Track), Edge> _vertical = [];
+        private readonly bool _rightToLeft;
         public Edges OuterEdges { get; }
 
         public BorderGrid(Box.Box table, Structure structure, Size? viewport)
         {
+            _rightToLeft = IsRightToLeft(table);
             var columns = structure.ColumnCount;
             var rows = structure.Groups.Sum(group => group.Rows.Count);
             Add(table, 0, 0, columns, 0, rows);
@@ -61,7 +63,7 @@ internal sealed partial class TableLayout
                 }
             }
 
-            OuterEdges = new Edges(MaxWidth(_horizontal, 0, 0, columns), Width(_vertical, columns, 0),
+            OuterEdges = PhysicalEdges(MaxWidth(_horizontal, 0, 0, columns), Width(_vertical, columns, 0),
                 MaxWidth(_horizontal, rows, 0, columns), Width(_vertical, 0, 0));
             rowIndex = 0;
             foreach (var row in structure.Groups.SelectMany(group => group.Rows))
@@ -86,7 +88,7 @@ internal sealed partial class TableLayout
                         }
                     }
 
-                    cell.CollapsedEdges = new Edges(MaxWidth(_horizontal, rowIndex, cell.Column, end),
+                    cell.CollapsedEdges = PhysicalEdges(MaxWidth(_horizontal, rowIndex, cell.Column, end),
                         MaxWidth(_vertical, end, rowIndex, bottom), MaxWidth(_horizontal, bottom, cell.Column, end),
                         MaxWidth(_vertical, cell.Column, rowIndex, bottom));
                 }
@@ -103,8 +105,8 @@ internal sealed partial class TableLayout
 
                 AddSide(_horizontal, Side.Top, top, first, end);
                 AddSide(_horizontal, Side.Bottom, bottom, first, end);
-                AddSide(_vertical, Side.Left, first, top, bottom);
-                AddSide(_vertical, Side.Right, end, top, bottom);
+                AddSide(_vertical, _rightToLeft ? Side.Right : Side.Left, first, top, bottom);
+                AddSide(_vertical, _rightToLeft ? Side.Left : Side.Right, end, top, bottom);
 
                 void AddSide(Dictionary<(int Line, int Track), Edge> edges, Side side, int line, int start, int stop)
                 {
@@ -132,6 +134,9 @@ internal sealed partial class TableLayout
                 }
             }
         }
+
+        private Edges PhysicalEdges(double top, double end, double bottom, double start)
+            => _rightToLeft ? new Edges(top, start, bottom, end) : new Edges(top, end, bottom, start);
 
         // Each cell supplies half of a collapsed border to its track.
         private static double Width(Dictionary<(int Line, int Track), Edge> edges, int line, int track)
@@ -175,7 +180,8 @@ internal sealed partial class TableLayout
                     var to = tracks[track + 1] + Math.Max(Width(crossing, track + 1, line - 1), Width(crossing, track + 1, line));
                     var offset = lines[line] - winner.Width / 2;
                     var rect = vertical ? new Rect(offset, from, winner.Width, to - from) : new Rect(from, offset, to - from, winner.Width);
-                    segments.Add((winner, new TableBorderSegment(rect, vertical, winner.Owner, winner.Side.Style, winner.Side.Color)));
+                    var bounds = _rightToLeft ? Mirror(rect, columns[^1]) : rect;
+                    segments.Add((winner, new TableBorderSegment(bounds, vertical, winner.Owner, winner.Side.Style, winner.Side.Color)));
                 }
             }
         }

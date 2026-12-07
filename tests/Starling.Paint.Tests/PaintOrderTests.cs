@@ -95,6 +95,21 @@ public sealed class PaintOrderTests
 
     [TestMethod]
     [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#border-conflict-resolution", section: "17.6.2.1")]
+    public void Rightmost_cell_wins_an_equal_border_in_a_right_to_left_table()
+    {
+        using var bitmap = new Painter().RenderDocument(HtmlParser.Parse("""
+            <body style="margin:0"><table style="direction:rtl;border-collapse:collapse">
+              <tr><td style="direction:ltr;width:20px;height:12px;padding:0;border-left:4px solid green"></td>
+                <td style="direction:ltr;width:30px;padding:0;border-right:4px solid red"></td></tr>
+            </table></body>
+            """), new LayoutSize(100, 60));
+
+        bitmap.GetPixel(31, 6).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(1, 6).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#border-conflict-resolution", section: "17.6.2.1")]
     public void Collapsed_border_winners_paint_at_the_grid_lines()
     {
         using var bitmap = new Painter().RenderDocument(HtmlParser.Parse("""

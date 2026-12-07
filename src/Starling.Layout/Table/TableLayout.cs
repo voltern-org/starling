@@ -37,6 +37,10 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
 
     internal static bool IsTable(Box.Box box) => TableBoxes.IsTable(TableBoxes.Display(box));
 
+    private static bool IsRightToLeft(Box.Box table) => table.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+
+    private static Rect Mirror(Rect frame, double width) => frame with { X = width - frame.X - frame.Width };
+
     internal static bool UsesCollapsedBorders(ComputedStyle? style)
         => style?.Get(PropertyId.BorderCollapse) is CssKeyword { Name: "collapse" }
             && style.Get(PropertyId.Display) is CssKeyword { Name: "table" or "inline-table" };
@@ -122,7 +126,8 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         var available = Math.Max(0, width - ((count + 1) * hs));
         var widths = UsesFixedLayout(table) ? FixedColumns(structure, available, hs) : AutoColumns(structure, available, hs);
 
-        // Left edge of each column, from the left edge of the first.
+        // Distance from the table's inline-start edge to each column.
+        var rightToLeft = IsRightToLeft(table);
         var x = new double[count + 1];
         for (var c = 0; c < count; c++)
         {
@@ -153,7 +158,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             var top = y;
             foreach (var row in group.Rows)
             {
-                MeasureRow(row, x, hs, available, measure);
+                MeasureRow(row, x, hs, available, rightToLeft, measure);
             }
 
             SizeRowSpans(group.Rows, vs);
@@ -176,7 +181,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             }
         }
 
-        PlaceColumns(table, x, hs, gridTop, Math.Max(0, y - vs - gridTop), count);
+        PlaceColumns(table, x, hs, gridTop, Math.Max(0, y - vs - gridTop), count, rightToLeft);
         table.TableBorders = structure.Borders?.Segments(structure, x, gridTop);
         return y;
     }
@@ -185,17 +190,28 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// CSS Tables 3 §3.8: a column box spans its grid columns from the top
     /// of the first row to the bottom of the last, without border spacing,
     /// and a column group box spans its columns. <paramref name="x"/> holds
-    /// each column's left edge from the first column's.
+    /// the inline-start offset of each column.
     /// </summary>
-    private static void PlaceColumns(Box.Box table, double[] x, double hs, double top, double height, int count)
+    private static void PlaceColumns(Box.Box table, double[] x, double hs, double top, double height, int count, bool rightToLeft)
     {
         foreach (var (box, first, end, groupStart) in ColumnRanges(table))
         {
             ClearEdges(box);
             var area = Area(first, end);
-            box.Frame = groupStart is { } start
-                ? area with { X = area.X - Area(start, start).X, Y = 0 }
-                : area;
+            if (groupStart is { } start)
+            {
+                box.Frame = area with { X = area.X - Area(start, start).X, Y = 0 };
+                continue;
+            }
+
+            box.Frame = rightToLeft ? Mirror(area, x[^1] + hs) : area;
+            if (rightToLeft && TableBoxes.Display(box) == "table-column-group")
+            {
+                foreach (var column in box.Children.Where(child => TableBoxes.Display(child) == "table-column"))
+                {
+                    column.Frame = Mirror(column.Frame, area.Width);
+                }
+            }
         }
 
         Rect Area(int first, int end)
@@ -252,7 +268,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// Measures the cells in their columns and sets the row's minimum height
     /// before distributing the height of spanning cells (CSS 2.1 §17.5.3).
     /// </summary>
-    private void MeasureRow(Row row, double[] x, double hs, double available, bool measure)
+    private void MeasureRow(Row row, double[] x, double hs, double available, bool rightToLeft, bool measure)
     {
         row.Baseline = 0;
         row.Height = BlockLayout.ResolveHeight(row.Box.Style, PropertyId.Height, null, viewport, allowAuto: true) ?? 0;
@@ -266,7 +282,8 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             var specified = BlockLayout.ContentBoxSize(
                 cell, BlockLayout.ResolveHeight(cell.Style, PropertyId.Height, null, viewport, allowAuto: true), horizontal: false) ?? 0;
             entry.MinimumHeight = Math.Max(entry.ContentHeight, specified) + cell.Padding.Vertical + cell.Border.Vertical;
-            cell.Frame = new Rect(x[entry.Column], 0, cellWidth, 0);
+            var left = rightToLeft ? x[^1] - x[entry.Column + entry.Span] : x[entry.Column];
+            cell.Frame = new Rect(left, 0, cellWidth, 0);
             if (IsBaselineAligned(cell))
             {
                 entry.Baseline = cell.Border.Top + cell.Padding.Top + (FirstBaseline(cell) ?? entry.ContentHeight);
