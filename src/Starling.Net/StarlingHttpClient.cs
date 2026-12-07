@@ -380,15 +380,14 @@ public sealed partial class StarlingHttpClient : IDisposable
         // Set-Cookie), which the fetch/XHR bindings depend on.
         foreach (var header in message.Headers.NonValidated)
         {
-            var addedClose = header.Key.Equals("Connection", StringComparison.OrdinalIgnoreCase)
-                && header.Value.Contains(Http10PersistenceStream.AddedOption);
-            foreach (var value in header.Value)
+            IEnumerable<string> values = header.Value;
+            if (header.Key.Equals("Connection", StringComparison.OrdinalIgnoreCase))
             {
-                if (addedClose && (value == Http10PersistenceStream.AddedOption || value.Equals("close", StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
+                values = Http10PersistenceStream.ServerConnectionOptions(values);
+            }
 
+            foreach (var value in values)
+            {
                 headers.Add(header.Key, value);
             }
         }
