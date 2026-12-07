@@ -580,7 +580,8 @@ internal sealed partial class InlineLayout
                         firstLine = false;
                     }
                 }
-                else if (!atLineStart)
+                if (cursorX > LineLeft && cursorX + spaceWidth > LineRight + WrapTolerance
+                    && (openWords is null || wrapping == CharacterWrapping.Anywhere || breakMode != BreakMode.None))
                 {
                     BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
                     cursorX = LineLeft + pendingStartEdge;
