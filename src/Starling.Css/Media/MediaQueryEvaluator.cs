@@ -30,7 +30,7 @@ public static class MediaQueryEvaluator
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(ctx);
         var typeMatch = MatchType(query.MediaType, ctx);
-        var condMatch = query.Condition is null || EvaluateCondition(query.Condition, ctx);
+        var condMatch = query.Condition is null || EvaluateCondition(query.Condition, feature => EvaluateFeature(feature, ctx)) == true;
         var raw = typeMatch && condMatch;
         return query.Modifier == MediaQueryModifier.Not ? !raw : raw;
     }
@@ -45,17 +45,37 @@ public static class MediaQueryEvaluator
         return mediaType.Equals(ctx.MediaType, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool EvaluateCondition(MediaCondition cond, MediaContext ctx)
-        => cond switch
+    internal static bool? EvaluateCondition(MediaCondition condition, Func<MediaFeature, bool?> evaluateFeature)
+        => condition switch
         {
-            MediaConditionFeature feat => EvaluateFeature(feat.Feature, ctx),
-            MediaConditionNot not => !EvaluateCondition(not.Inner, ctx),
-            MediaConditionAnd and => and.Parts.All(p => EvaluateCondition(p, ctx)),
-            MediaConditionOr or => or.Parts.Any(p => EvaluateCondition(p, ctx)),
-            _ => false,
+            MediaConditionFeature feature => evaluateFeature(feature.Feature),
+            MediaConditionNot not => !EvaluateCondition(not.Inner, evaluateFeature),
+            MediaConditionAnd and => EvaluateParts(and.Parts, evaluateFeature, all: true),
+            MediaConditionOr or => EvaluateParts(or.Parts, evaluateFeature, all: false),
+            _ => null,
         };
 
-    private static bool EvaluateFeature(MediaFeature feat, MediaContext ctx)
+    private static bool? EvaluateParts(IReadOnlyList<MediaCondition> parts, Func<MediaFeature, bool?> evaluateFeature, bool all)
+    {
+        bool? result = all;
+        foreach (var part in parts)
+        {
+            var value = EvaluateCondition(part, evaluateFeature);
+            if (value == !all)
+            {
+                return value;
+            }
+
+            if (value is null)
+            {
+                result = null;
+            }
+        }
+
+        return result;
+    }
+
+    internal static bool EvaluateFeature(MediaFeature feat, MediaContext ctx)
         => feat switch
         {
             MediaFeatureBoolean b => EvaluateBoolean(b.Name, ctx),
@@ -69,6 +89,8 @@ public static class MediaQueryEvaluator
         {
             "width" => ctx.ViewportWidthPx > 0,
             "height" => ctx.ViewportHeightPx > 0,
+            "inline-size" or "block-size" => TryGetNumericContext(name, ctx, out var size) && size > 0,
+            "aspect-ratio" or "orientation" when ctx.VerticalContainer.HasValue => true,
             "color" => ctx.Color > 0,
             "monochrome" => ctx.Monochrome > 0,
             "hover" => ctx.Hover != Hover.None,
@@ -305,6 +327,12 @@ public static class MediaQueryEvaluator
         {
             case "width": value = ctx.ViewportWidthPx; return true;
             case "height": value = ctx.ViewportHeightPx; return true;
+            case "inline-size" when ctx.VerticalContainer is bool verticalInline:
+                value = verticalInline ? ctx.ViewportHeightPx : ctx.ViewportWidthPx;
+                return true;
+            case "block-size" when ctx.VerticalContainer is bool verticalBlock:
+                value = verticalBlock ? ctx.ViewportWidthPx : ctx.ViewportHeightPx;
+                return true;
             case "aspect-ratio": value = ctx.AspectRatio; return true;
             case "device-aspect-ratio": value = ctx.AspectRatio; return true;
             case "device-width": value = ctx.ViewportWidthPx; return true;

@@ -26,6 +26,8 @@ public sealed record MediaContext(
 {
     public static MediaContext Default { get; } = new();
 
+    internal bool? VerticalContainer { get; init; }
+
     public Orientation Orientation
         => ViewportHeightPx >= ViewportWidthPx ? Orientation.Portrait : Orientation.Landscape;
 

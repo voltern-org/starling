@@ -55,6 +55,25 @@ public sealed class ScopedStyleCascadeTests
 
     private static double Px(StyleEngine engine, Element element, PropertyId property) => engine.Compute(element).GetLength(property).Value;
 
+    [Spec("css-cascade-6", "https://drafts.csswg.org/css-cascade-6/#scope-nesting")]
+    [SpecFact]
+    public void Name_definitions_inside_a_scope_apply_outside_its_root()
+    {
+        var element = Add(Body(), "p");
+        var engine = Engine("""
+            @scope (.missing) {
+                @property --gap { syntax: "<length>"; inherits: false; initial-value: 13px; }
+                @keyframes pulse { to { opacity: 0.5 } }
+                p { --scoped: yes; }
+            }
+            p { padding-left: var(--gap); }
+            """);
+
+        Px(engine, element, PropertyId.PaddingLeft).Should().Be(13);
+        engine.Compute(element).GetPropertyValue("--scoped").Should().BeEmpty();
+        engine.AnimationEngine.HasKeyframes("pulse").Should().BeTrue();
+    }
+
     [Spec("css-cascade-6", "https://drafts.csswg.org/css-cascade-6/#scope-limits", section: "2.5.1")]
     [SpecFact]
     public void Scoped_rules_reach_from_the_root_down_to_but_not_into_a_limit()

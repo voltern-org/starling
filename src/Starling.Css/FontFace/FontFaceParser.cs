@@ -28,7 +28,7 @@ public static class FontFaceParser
     /// The <c>@font-face</c> rules of <paramref name="sheet"/> in order,
     /// including those inside <c>@media</c> and <c>@supports</c> rules whose
     /// condition holds for <paramref name="media"/>, and inside <c>@layer</c>
-    /// blocks.
+    /// blocks and element-dependent groups.
     /// </summary>
     public static IEnumerable<FontFaceRule> ParseAll(StyleSheet sheet, MediaContext media)
     {
@@ -70,7 +70,7 @@ public static class FontFaceParser
     /// True when the <c>@font-face</c> rules inside <paramref name="group"/>
     /// define fonts: a <c>@media</c> rule matching <paramref name="media"/>,
     /// a <c>@supports</c> rule whose condition holds, or a <c>@layer</c>
-    /// block. Other group rules do not hold font faces.
+    /// block. A container query or scope also defines its fonts globally.
     /// </summary>
     internal static bool AppliesFontFaces(AtRule group, MediaContext media)
     {
@@ -83,7 +83,7 @@ public static class FontFaceParser
         {
             "media" => MediaQueryEvaluator.Evaluate(MediaQueryParser.ParseList(group.Prelude), media),
             "supports" => SupportsEvaluator.Evaluate(group.Prelude),
-            "layer" => true,
+            "layer" or "container" or "scope" => true,
             _ => false,
         };
     }

@@ -8,6 +8,12 @@ public sealed class LayerOrder
     private readonly Dictionary<string, int> _paths = new(StringComparer.Ordinal);
     private int _nextIndex;
 
+    internal void Clear()
+    {
+        _paths.Clear();
+        _nextIndex = 0;
+    }
+
     public int RegisterLayer(string? dottedPath)
     {
         if (string.IsNullOrEmpty(dottedPath))

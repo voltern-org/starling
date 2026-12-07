@@ -98,6 +98,39 @@ public sealed class QueryContainerLayoutTests
     }
 
     [TestMethod]
+    [Spec("css-conditional-5", "https://www.w3.org/TR/css-conditional-5/#size-container")]
+    [DataRow("horizontal-tb", "inline-size", "block-size")]
+    [DataRow("vertical-rl", "block-size", "inline-size")]
+    public void Logical_queries_follow_the_containers_writing_mode(string mode, string widthAxis, string heightAxis)
+    {
+        var root = Layout($$"""
+            .c { writing-mode: {{mode}}; width: 120px; height: 80px; container-type: size; }
+            #q { writing-mode: horizontal-tb; width: 5px; height: 5px; }
+            @container (min-{{widthAxis}}: 120px) and ({{heightAxis}} = 80px) { #q { width: 20px; } }
+            @container ({{widthAxis}} < 120px) { #q { height: 30px; } }
+            """, "<div class=c><div id=q></div></div>");
+
+        var box = FindBox(root, "q")!;
+        (box.Frame.Width, box.Frame.Height).Should().Be((20d, 5d));
+    }
+
+    [TestMethod]
+    [Spec("css-conditional-5", "https://www.w3.org/TR/css-conditional-5/#container-queries")]
+    public void Compound_query_uses_one_ancestor_that_supports_every_axis()
+    {
+        var root = Layout("""
+            .outer { container: panel / size; width: 300px; height: 100px; }
+            .inner { container: panel / inline-size; width: 60px; height: 50px; }
+            #q { width: 5px; height: 5px; }
+            @container panel (width < 100px) or (height < 100px) { #q { width: 20px; } }
+            @container panel (width = 300px) and (height = 100px) { #q { height: 30px; } }
+            """, "<div class=outer><div class=inner><div id=q></div></div></div>");
+
+        var box = FindBox(root, "q")!;
+        (box.Frame.Width, box.Frame.Height).Should().Be((5d, 30d));
+    }
+
+    [TestMethod]
     [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-rule", section: "3.2")]
     [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-name", section: "4.2")]
     public void Named_query_selects_the_nearest_container_with_that_name()
