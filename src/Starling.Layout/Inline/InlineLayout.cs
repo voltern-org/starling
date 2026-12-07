@@ -595,6 +595,12 @@ internal sealed partial class InlineLayout
             var separator = WhiteSpaceMode.IsOtherSpaceSeparator(token.Text[0]);
             if (!separator && !ws.PreserveSpaces && (atLineStart || CollapsedSpaceWidthBefore(fragments, cursorX, cursorY).HasValue))
             {
+                // A space can collapse against a nowrap sibling and still
+                // supply a break opportunity before the following word.
+                if (ws.Wrap && !atLineStart)
+                {
+                    openWords = null;
+                }
                 return;
             }
 
@@ -667,7 +673,9 @@ internal sealed partial class InlineLayout
         // A nowrap group can move as a unit when it meets a float. Text
         // that preserves spaces keeps its existing break and overflow rules.
         var retryNowrap = !ws.Wrap && ws.CollapseSpaces && line.HasFloats;
-        var mayWrapGroup = ws.Wrap || (retryNowrap && WhiteSpaceMode.Resolve(line.ContainerStyle).Wrap);
+        var followsBreakableSpace = openWords is null && !atLineStart
+            && CollapsedSpaceWidthBefore(fragments, cursorX, cursorY).HasValue;
+        var mayWrapGroup = ws.Wrap || followsBreakableSpace || openWords is { MayWrapBefore: true } || (retryNowrap && WhiteSpaceMode.Resolve(line.ContainerStyle).Wrap);
         var overflows = (mayWrapGroup || (retryNowrap && line.Narrowed)) && (!expanded || cursorX + width > LineRight + WrapTolerance);
 
         // A word that meets the previous one with no space between them, as
@@ -736,7 +744,7 @@ internal sealed partial class InlineLayout
         cursorX += width;
         openWords = joinedTo is { } joined
             ? joined with { LastWord = token.Text, AfterSpace = false, LineHeight = Math.Max(joined.LineHeight, lineHeight) }
-            : new UnbreakableWords(firstFragment, leadingEdge, token.Text, AfterSpace: false, lineHeight);
+            : new UnbreakableWords(firstFragment, leadingEdge, token.Text, AfterSpace: false, lineHeight, MayWrapBefore: followsBreakableSpace);
     }
 
     /// <summary>
@@ -817,7 +825,7 @@ internal sealed partial class InlineLayout
     /// true when a space that cannot wrap follows <paramref name="LastWord"/>.
     /// <paramref name="LineHeight"/> is the tallest line height among the words.
     /// </summary>
-    private readonly record struct UnbreakableWords(int FirstFragment, double LeadingEdge, string LastWord, bool AfterSpace, double LineHeight);
+    private readonly record struct UnbreakableWords(int FirstFragment, double LeadingEdge, string LastWord, bool AfterSpace, double LineHeight, bool MayWrapBefore = false);
 
     /// <summary>
     /// Break an over-long unbreakable token across lines one character at a time
@@ -1149,8 +1157,10 @@ internal sealed partial class InlineLayout
             return BreakMode.None;
         }
 
-        if (style.Get(PropertyId.OverflowWrap) is CssKeyword wrap
-            && (wrap.Name == "anywhere" || (wrap.Name == "break-word" && !minContentProbe)))
+        // CSS Text 3 §5.2: the legacy word-break value implies overflow-wrap:anywhere.
+        if (style.Get(PropertyId.WordBreak) is CssKeyword { Name: "break-word" }
+            || (style.Get(PropertyId.OverflowWrap) is CssKeyword wrap
+                && (wrap.Name == "anywhere" || (wrap.Name == "break-word" && !minContentProbe))))
         {
             return BreakMode.Anywhere;
         }
