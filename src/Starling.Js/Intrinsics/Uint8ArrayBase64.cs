@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
+using System.Buffers.Text;
 using System.Diagnostics;
-using System.Text;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -28,7 +29,7 @@ internal static class Uint8ArrayBase64
         StopBeforePartial,
     }
 
-    /// <summary>The outcome of FromBase64 or FromHex: the characters consumed,
+    /// <summary>The outcome of FromBase64: the characters consumed,
     /// the bytes decoded, and an error message when decoding stopped on bad input.</summary>
     private readonly record struct DecodeResult(int Read, List<byte> Bytes, string? Error);
 
@@ -48,14 +49,16 @@ internal static class Uint8ArrayBase64
             var lastChunk = GetLastChunkHandling(realm, opts);
             var result = FromBase64(str, alphabet, lastChunk, int.MaxValue);
             ThrowIfError(realm, result);
-            return JsValue.Object(Allocate(realm, proto, result.Bytes));
+            var array = Allocate(realm, proto, result.Bytes.Count);
+            result.Bytes.CopyTo(array.Buffer.GetSpan());
+            return JsValue.Object(array);
         });
         IntrinsicHelpers.DefineMethod(realm, ctor, "fromHex", 1, (_, args) =>
         {
             var str = RequireString(realm, Arg(args, 0));
-            var result = FromHex(str, int.MaxValue);
-            ThrowIfError(realm, result);
-            return JsValue.Object(Allocate(realm, proto, result.Bytes));
+            var array = Allocate(realm, proto, HexByteLength(realm, str));
+            DecodeHex(realm, str, array.Buffer.GetSpan());
+            return JsValue.Object(array);
         });
         IntrinsicHelpers.DefineMethod(realm, proto, "toBase64", 0, (thisV, args) =>
         {
@@ -87,8 +90,9 @@ internal static class Uint8ArrayBase64
             var into = RequireMutable(realm, ValidateUint8Array(realm, thisV));
             var str = RequireString(realm, Arg(args, 0));
             var byteLength = RequireInBounds(realm, into);
-            var result = FromHex(str, byteLength);
-            return SetBytes(realm, into, result);
+            var count = Math.Min(byteLength, HexByteLength(realm, str));
+            DecodeHex(realm, str.AsSpan(0, count * 2), into.Buffer.GetSpan(into.ByteOffset, count));
+            return ReadWriteCounts(realm, count * 2, count);
         });
     }
 
@@ -202,11 +206,10 @@ internal static class Uint8ArrayBase64
     private static JsObject Uint8ArrayPrototype(JsObject ctor)
         => ctor.GetOwnPropertyDescriptor("prototype")!.Value.Value.AsObject;
 
-    private static JsTypedArray Allocate(JsRealm realm, JsObject proto, List<byte> bytes)
+    private static JsTypedArray Allocate(JsRealm realm, JsObject proto, int length)
     {
-        var buffer = new JsArrayBuffer(realm.ArrayBufferPrototype, bytes.Count);
-        bytes.CopyTo(buffer.GetSpan());
-        return new JsTypedArray(proto, JsTypedArrayKind.Uint8, buffer, 0, bytes.Count, lengthTracking: false, realm);
+        var buffer = new JsArrayBuffer(realm.ArrayBufferPrototype, length);
+        return new JsTypedArray(proto, JsTypedArrayKind.Uint8, buffer, 0, length, lengthTracking: false, realm);
     }
 
     /// <summary>Writes the decoded bytes, then throws a decode error, so a
@@ -220,47 +223,38 @@ internal static class Uint8ArrayBase64
         }
 
         ThrowIfError(realm, result);
+        return ReadWriteCounts(realm, result.Read, result.Bytes.Count);
+    }
+
+    private static JsValue ReadWriteCounts(JsRealm realm, int read, int written)
+    {
         var obj = realm.NewOrdinaryObject();
-        obj.DefineOwnProperty("read", PropertyDescriptor.Data(JsValue.Number(result.Read), true, true, true));
-        obj.DefineOwnProperty("written", PropertyDescriptor.Data(JsValue.Number(result.Bytes.Count), true, true, true));
+        obj.DefineOwnProperty("read", PropertyDescriptor.Data(JsValue.Number(read), true, true, true));
+        obj.DefineOwnProperty("written", PropertyDescriptor.Data(JsValue.Number(written), true, true, true));
         return JsValue.Object(obj);
     }
 
     private static string Characters(Base64Alphabet alphabet)
         => alphabet == Base64Alphabet.Base64Url ? UrlAlphabet : StandardAlphabet;
 
-    private static string ToBase64(byte[] bytes, Base64Alphabet alphabetKind, bool omitPadding)
+    private static string ToBase64(byte[] bytes, Base64Alphabet alphabet, bool omitPadding)
     {
-        var alphabet = Characters(alphabetKind);
-        var sb = new StringBuilder(((bytes.Length + 2) / 3) * 4);
-        var i = 0;
-        for (; i + 2 < bytes.Length; i += 3)
+        if (alphabet == Base64Alphabet.Base64Url)
         {
-            var n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-            sb.Append(alphabet[(n >> 18) & 63]).Append(alphabet[(n >> 12) & 63]).Append(alphabet[(n >> 6) & 63]).Append(alphabet[n & 63]);
+            if (omitPadding || bytes.Length % 3 == 0)
+            {
+                return Base64Url.EncodeToString(bytes);
+            }
+
+            return string.Create(Base64.GetMaxEncodedToUtf8Length(bytes.Length), bytes, static (destination, source) =>
+            {
+                int written = Base64Url.EncodeToChars(source, destination);
+                destination[written..].Fill('=');
+            });
         }
 
-        var rest = bytes.Length - i;
-        if (rest == 1)
-        {
-            var n = bytes[i] << 16;
-            sb.Append(alphabet[(n >> 18) & 63]).Append(alphabet[(n >> 12) & 63]);
-            if (!omitPadding)
-            {
-                sb.Append("==");
-            }
-        }
-        else if (rest == 2)
-        {
-            var n = (bytes[i] << 16) | (bytes[i + 1] << 8);
-            sb.Append(alphabet[(n >> 18) & 63]).Append(alphabet[(n >> 12) & 63]).Append(alphabet[(n >> 6) & 63]);
-            if (!omitPadding)
-            {
-                sb.Append('=');
-            }
-        }
-
-        return sb.ToString();
+        var encoded = Convert.ToBase64String(bytes);
+        return omitPadding ? encoded.TrimEnd('=') : encoded;
     }
 
     private static int SkipAsciiWhitespace(string s, int index)
@@ -414,36 +408,23 @@ internal static class Uint8ArrayBase64
         }
     }
 
-    private static DecodeResult FromHex(string s, int maxLength)
+    private static int HexByteLength(JsRealm realm, string hex)
     {
-        var bytes = new List<byte>();
-        if (s.Length % 2 != 0)
+        // Odd input is an error even when the destination is empty or would fill first.
+        if (hex.Length % 2 != 0)
         {
-            return new DecodeResult(0, bytes, "Hex string must have an even length");
+            throw new JsThrow(realm.NewSyntaxError("Hex string must have an even length"));
         }
 
-        var read = 0;
-        while (read < s.Length && bytes.Count < maxLength)
-        {
-            var hi = HexValue(s[read]);
-            var lo = HexValue(s[read + 1]);
-            if (hi < 0 || lo < 0)
-            {
-                return new DecodeResult(read, bytes, "Invalid hex string");
-            }
-
-            read += 2;
-            bytes.Add((byte)((hi << 4) | lo));
-        }
-
-        return new DecodeResult(read, bytes, null);
+        return hex.Length / 2;
     }
 
-    private static int HexValue(char c) => c switch
+    private static void DecodeHex(JsRealm realm, ReadOnlySpan<char> hex, Span<byte> destination)
     {
-        >= '0' and <= '9' => c - '0',
-        >= 'a' and <= 'f' => c - 'a' + 10,
-        >= 'A' and <= 'F' => c - 'A' + 10,
-        _ => -1,
-    };
+        // The span decoder leaves all complete pairs before an invalid character in the destination.
+        if (Convert.FromHexString(hex, destination, out _, out _) != OperationStatus.Done)
+        {
+            throw new JsThrow(realm.NewSyntaxError("Invalid hex string"));
+        }
+    }
 }

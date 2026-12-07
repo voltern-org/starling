@@ -217,6 +217,76 @@ public class TypedArrayTests
             .AsString.Should().Be("SyntaxError:72,101,108,0,0,0");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-uint8array.prototype.tobase64", "Uint8Array.prototype.toBase64")]
+    [DataRow(0, "|||")]
+    [DataRow(1, "+w==|+w|-w==|-w")]
+    [DataRow(2, "+/8=|+/8|-_8=|-_8")]
+    [DataRow(3, "+///|+///|-___|-___")]
+    public void ToBase64_respects_alphabet_and_padding_on_a_view(int length, string expected)
+    {
+        var encoded = Eval($$"""
+            var data = new Uint8Array([0, 251, 255, 255, 0]).subarray(1, 1 + {{length}});
+            [data.toBase64(), data.toBase64({omitPadding: true}),
+             data.toBase64({alphabet: 'base64url'}),
+             data.toBase64({alphabet: 'base64url', omitPadding: true})].join('|');
+            """);
+        encoded.AsString.Should().Be(expected);
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-uint8array.prototype.setfromhex", "Uint8Array.prototype.setFromHex")]
+    [DataRow("aBcg", 2, "SyntaxError:9,171,9,9")]
+    [DataRow("aBｃ0", 2, "SyntaxError:9,171,9,9")]
+    [DataRow("aBcd0", 1, "SyntaxError:9,9,9,9")]
+    [DataRow("aBcd00", 2, "4/2:9,171,205,9")]
+    [DataRow("aBgg", 1, "2/1:9,171,9,9")]
+    [DataRow("gg", 0, "0/0:9,9,9,9")]
+    [DataRow("a", 0, "SyntaxError:9,9,9,9")]
+    public void SetFromHex_writes_only_complete_pairs_inside_the_view(string hex, int length, string expected)
+    {
+        var result = Eval($$"""
+            var bytes = new Uint8Array([9, 9, 9, 9]);
+            var view = bytes.subarray(1, 1 + {{length}});
+            var outcome;
+            try {
+                var counts = view.setFromHex('{{hex}}');
+                outcome = counts.read + '/' + counts.written;
+            } catch (e) {
+                outcome = e.name;
+            }
+            outcome + ':' + bytes.join();
+            """);
+        result.AsString.Should().Be(expected);
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-uint8array.fromhex", "Uint8Array.fromHex")]
+    [DataRow("ab0")]
+    [DataRow("ab０0")]
+    public void FromHex_throws_SyntaxError_for_malformed_input(string hex)
+    {
+        Eval($"try {{ Uint8Array.fromHex('{hex}'); 'accepted'; }} catch (e) {{ e.name; }}")
+            .AsString.Should().Be("SyntaxError");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-uint8array.prototype.setfromhex", "Uint8Array.prototype.setFromHex")]
+    public void SetFromHex_preserves_the_suffix_after_a_long_valid_prefix()
+    {
+        var result = Eval("""
+            var bytes = new Uint8Array(96).fill(85);
+            var error;
+            try {
+                bytes.setFromHex('aB'.repeat(37) + 'cg' + 'de'.repeat(58));
+            } catch (e) {
+                error = e.name;
+            }
+            error + ':' + bytes.toHex();
+            """);
+        result.AsString.Should().Be("SyntaxError:" + string.Concat(Enumerable.Repeat("ab", 37)) + new string('5', 118));
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
