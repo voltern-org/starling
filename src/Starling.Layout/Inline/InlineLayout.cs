@@ -1284,7 +1284,7 @@ internal sealed partial class InlineLayout
                 const double measureWidth = 1_000_000d;
                 var measureLayout = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
                 measureLayout.LayoutChildren(box, measureWidth, measure: true);
-                var maxContent = Block.IntrinsicSizes.ContentExtent(box);
+                var maxContent = Block.IntrinsicSizes.ContentExtent(box, maxContent: true);
                 subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => measureLayout.LayoutChildren(box, 0, measure: true));
             }
 
@@ -1319,7 +1319,7 @@ internal sealed partial class InlineLayout
             {
                 const double measureWidth = 1_000_000d;
                 this.Layout(box, measureWidth, measure: true, verticalLines: false);
-                var maxContent = Block.IntrinsicSizes.ContentExtent(box);
+                var maxContent = Block.IntrinsicSizes.ContentExtent(box, maxContent: true);
                 subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => this.Layout(box, 0, measure: true, verticalLines: false));
             }
 

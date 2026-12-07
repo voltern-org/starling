@@ -85,6 +85,24 @@ public sealed class SpaceSeparatorLayoutTests
         borders.Single().BorderBox.Width.Should().BeApproximately(word.Width, 0.01);
     }
 
+    [TestMethod]
+    [DataRow("max-content", false, DisplayName = "Max-content keeps spaces at the block end")]
+    [DataRow("max-content", true, DisplayName = "Max-content keeps spaces before a forced break")]
+    [DataRow("min-content", false, DisplayName = "Min-content fits the word with trailing spaces hanging")]
+    public void Pre_wrap_intrinsic_width_depends_on_the_probe(string sizing, bool lineBreak)
+    {
+        var root = LayoutRoot($"""
+            <div id="control" style="width:max-content;white-space:pre">XX  </div>
+            <div id="word" style="width:max-content">XX</div>
+            <div id="target" style="width:{sizing};white-space:pre-wrap">XX  {(lineBreak ? "<br>X" : "")}</div>
+            """);
+        var boxes = Descendants(root).Where(box => box.Element?.GetAttribute("id") is not null)
+            .ToDictionary(box => box.Element!.GetAttribute("id")!, box => box.Frame.Width);
+
+        boxes["control"].Should().BeGreaterThan(boxes["word"]);
+        boxes["target"].Should().BeApproximately(boxes[sizing == "max-content" ? "control" : "word"], 0.01);
+    }
+
     private static IEnumerable<Box.Box> Descendants(Box.Box box)
         => new[] { box }.Concat(box.Children.SelectMany(Descendants));
 

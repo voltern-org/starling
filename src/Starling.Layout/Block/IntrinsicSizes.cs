@@ -324,13 +324,13 @@ internal static class IntrinsicSizes
     /// directly. Out-of-flow boxes contribute nothing (CSS Sizing 3 §5). An
     /// inline-size-contained box reports its contained width instead.
     /// </summary>
-    internal static double ContentExtent(Box.Box box, List<Box.Box>? children = null)
-        => ContainedWidth(box) ?? box.TextControlWidth ?? Walk(box, inInline: false, children);
+    internal static double ContentExtent(Box.Box box, List<Box.Box>? children = null, bool maxContent = false)
+        => ContainedWidth(box) ?? box.TextControlWidth ?? Walk(box, inInline: false, maxContent, children);
 
     // inInline: below a non-atomic inline box. Inline layout flattens a block
     // there into the surrounding line (block-in-inline) and never gives it a
     // frame, so its content is rooted at the formatting context like text.
-    private static double Walk(Box.Box box, bool inInline, List<Box.Box>? children = null)
+    private static double Walk(Box.Box box, bool inInline, bool maxContent, List<Box.Box>? children = null)
     {
         // Text fragments carry coordinates rooted at their inline formatting
         // context (the nearest block container), so descending into a block
@@ -355,7 +355,9 @@ internal static class IntrinsicSizes
                     break;
                 case TextBox tb:
                     var mode = WhiteSpaceMode.Resolve(tb.Style);
-                    var canHang = mode.CollapseSpaces || (mode.Wrap && !mode.BreakSpaces);
+                    // Max-content has no soft wraps. Preserved spaces at
+                    // those forced line ends hang only when they do not fit.
+                    var canHang = mode.CollapseSpaces || (!maxContent && mode.Wrap && !mode.BreakSpaces);
                     foreach (var frag in tb.Fragments)
                     {
                         // The next glyph's position accounts for any spaces
@@ -396,13 +398,13 @@ internal static class IntrinsicSizes
                     max = Math.Max(
                         max,
                         bb.Frame.X + bb.Border.Left + bb.Padding.Left
-                            + ContentExtent(bb)
+                            + ContentExtent(bb, maxContent: maxContent)
                             + bb.Padding.Right + bb.Border.Right + bb.Margin.Right);
                     break;
                 default:
                     // Non-atomic inline boxes: their text fragments are
                     // already rooted at this formatting context's origin.
-                    max = Math.Max(max, Walk(child, inInline: true));
+                    max = Math.Max(max, Walk(child, inInline: true, maxContent));
 
                     // End padding and border follow the last fragment. A box
                     // without them ends at its last ink, as a trailing space

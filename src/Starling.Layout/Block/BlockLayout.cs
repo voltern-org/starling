@@ -1478,7 +1478,7 @@ internal sealed partial class BlockLayout
         }
 
         LayoutItem(box, IntrinsicSizes.ProbeWidth, null, subgrid: default, measure: true);
-        var max = IntrinsicSizes.ContentExtent(box);
+        var max = IntrinsicSizes.ContentExtent(box, maxContent: true);
         box.CachedMaxContentWidth = max;
         return max;
     }

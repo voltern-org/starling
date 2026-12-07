@@ -1979,7 +1979,7 @@ internal sealed class GridLayout
         }
 
         _block.LayoutItem(item, measureWidth, height, subgrid: default, measure: true);
-        var width = UsedContentWidth(item);
+        var width = UsedContentWidth(item, maxContent: true);
         if (height is null)
         {
             item.CachedGridMaxContentWidth = width;
@@ -2122,7 +2122,7 @@ internal sealed class GridLayout
     /// children sit far from the start of the measurement box, and that offset
     /// is not content. Any other item reports its content extent.
     /// </summary>
-    private static double UsedContentWidth(Box.Box box)
+    private static double UsedContentWidth(Box.Box box, bool maxContent = false)
     {
         if (IntrinsicSizes.ContainedWidth(box) is { } contained)
         {
@@ -2149,7 +2149,7 @@ internal sealed class GridLayout
             return Math.Max(0, end - Math.Max(0, start));
         }
 
-        return IntrinsicSizes.ContentExtent(box);
+        return IntrinsicSizes.ContentExtent(box, maxContent: maxContent);
     }
 
     private double ResolveGap(ComputedStyle? style, PropertyId id, double basis)

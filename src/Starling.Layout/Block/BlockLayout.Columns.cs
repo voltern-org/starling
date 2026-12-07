@@ -36,14 +36,14 @@ internal sealed partial class BlockLayout
         box.LaidConstraint = null;
         var spans = children.FindAll(SpansColumns);
         var ordinary = spans.Count == 0 ? children : children.FindAll(child => !SpansColumns(child));
-        var single = IntrinsicSizes.ContentExtent(box, ordinary);
+        var single = IntrinsicSizes.ContentExtent(box, ordinary, maxContent: !minimum);
         var preferred = ResolveLength(style, PropertyId.ColumnWidth, null, _viewport, allowAuto: true);
         var count = style.Get(PropertyId.ColumnCount) is CssNumber specified ? Math.Max(1, specified.Value) : 1;
         var gap = columns.Gap * (count - 1);
         var width = minimum && preferred is { } fixedWidth
             ? Math.Min(single, fixedWidth)
             : Math.Max(single, preferred ?? 0) * count + gap;
-        return spans.Count == 0 ? width : Math.Max(width, IntrinsicSizes.ContentExtent(box, spans));
+        return spans.Count == 0 ? width : Math.Max(width, IntrinsicSizes.ContentExtent(box, spans, maxContent: !minimum));
     }
 
     // CSS Multicol 1 §2: an out-of-flow descendant whose containing block

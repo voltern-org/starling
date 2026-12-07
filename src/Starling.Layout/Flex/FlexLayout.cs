@@ -1167,7 +1167,7 @@ internal sealed class FlexLayout
 
             const double measureWidth = 1_000_000d;
             _block.LayoutItem(box, measureWidth, null, subgrid: default, measure: true);
-            var natural = IntrinsicSizes.ContentExtent(box);
+            var natural = IntrinsicSizes.ContentExtent(box, maxContent: true);
             box.CachedMaxContentWidth = natural;
             return natural;
         }
@@ -1398,7 +1398,7 @@ internal sealed class FlexLayout
             {
                 const double measureWidth = 1_000_000d;
                 _block.LayoutItem(child, measureWidth, null, subgrid: default, measure: true);
-                probed = IntrinsicSizes.ContentExtent(child);
+                probed = IntrinsicSizes.ContentExtent(child, maxContent: true);
                 child.CachedFlexProbeWidth = probed;
             }
 

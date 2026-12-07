@@ -19,7 +19,7 @@ internal sealed partial class BlockLayout
             _inline.Layout(box, 0, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(0), 0, 0, axes));
             var minimum = IntrinsicSizes.ContentExtent(box);
             _inline.Layout(box, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(IntrinsicSizes.ProbeWidth), 0, 0, axes));
-            return (minimum, IntrinsicSizes.ContentExtent(box));
+            return (minimum, IntrinsicSizes.ContentExtent(box, maxContent: true));
         }
 
         double min = 0, max = 0;
@@ -359,7 +359,7 @@ internal sealed partial class BlockLayout
             _inline.Layout(child, 0, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(0), 0, 0, axes));
             var minimum = IntrinsicSizes.ContentExtent(child);
             _inline.Layout(child, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(IntrinsicSizes.ProbeWidth), 0, 0, axes));
-            return (minimum, IntrinsicSizes.ContentExtent(child));
+            return (minimum, IntrinsicSizes.ContentExtent(child, maxContent: true));
         }
 
         double LayoutContentsAtWidth(double? contentWidth)
