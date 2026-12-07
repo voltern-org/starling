@@ -40,21 +40,22 @@ internal sealed unsafe class WasmHostImport
     {
         var parameters = ToValueTypes(import.Parameters);
         var results = ToValueTypes(import.Results);
+        var linkerHandle = WasmtimeNative.LinkerHandle(linker);
+        var target = new WasmHostImport(state, function, results, $"{import.ModuleName}.{import.Name}");
+        var moduleBytes = Encoding.UTF8.GetBytes(import.ModuleName);
+        var nameBytes = Encoding.UTF8.GetBytes(import.Name);
         var funcType = WasmtimeNative.NewFuncType(parameters.AsSpan(), results.AsSpan());
         try
         {
-            var target = new WasmHostImport(state, function, results, $"{import.ModuleName}.{import.Name}");
-            var env = GCHandle.ToIntPtr(GCHandle.Alloc(target));
-            var moduleBytes = Encoding.UTF8.GetBytes(import.ModuleName);
-            var nameBytes = Encoding.UTF8.GetBytes(import.Name);
             IntPtr error;
             fixed (byte* module = moduleBytes)
             fixed (byte* name = nameBytes)
             {
-                // Wasmtime owns env from here on, even if the definition fails.
+                // Nothing may throw between allocating env and this call: Wasmtime owns
+                // env from the call on, even if the definition fails.
+                var env = GCHandle.ToIntPtr(GCHandle.Alloc(target));
                 error = WasmtimeNative.wasmtime_linker_define_func(
-                    WasmtimeNative.LinkerHandle(linker),
-                    module, (nuint)moduleBytes.Length, name, (nuint)nameBytes.Length,
+                    linkerHandle, module, (nuint)moduleBytes.Length, name, (nuint)nameBytes.Length,
                     funcType, &Call, env, &Release);
             }
 
@@ -122,10 +123,39 @@ internal sealed unsafe class WasmHostImport
         }
     }
 
-    // [WASM-JS-API] "run a host function", then the throw steps of "create a host function".
+    // Every failure, memory syncs included, becomes the trap this returns.
     private IntPtr Run(IntPtr context, ReadOnlySpan<WasmtimeVal> args, Span<WasmtimeVal> results)
     {
-        _state.SyncMemoryObjectsFromWasm();
+        IntPtr trap;
+        try
+        {
+            _state.SyncMemoryObjectsFromWasm();
+            trap = CallFunction(context, args, results);
+        }
+        catch (Exception exception)
+        {
+            return _state.FailHostCall(exception);
+        }
+
+        try
+        {
+            _state.SyncMemoryObjectsFromWasm();
+            return trap;
+        }
+        catch (Exception exception)
+        {
+            if (trap != IntPtr.Zero)
+            {
+                WasmtimeNative.wasm_trap_delete(trap);
+            }
+
+            return _state.FailHostCall(exception);
+        }
+    }
+
+    // [WASM-JS-API] "run a host function", then the throw steps of "create a host function".
+    private IntPtr CallFunction(IntPtr context, ReadOnlySpan<WasmtimeVal> args, Span<WasmtimeVal> results)
+    {
         try
         {
             var jsArgs = new JsValue[args.Length];
@@ -146,10 +176,6 @@ internal sealed unsafe class WasmHostImport
         catch (Exception exception)
         {
             return _state.FailHostCall(exception);
-        }
-        finally
-        {
-            _state.SyncMemoryObjectsFromWasm();
         }
     }
 
