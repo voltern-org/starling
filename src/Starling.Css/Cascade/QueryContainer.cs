@@ -66,8 +66,12 @@ internal enum ContainerAxes
 
 internal sealed class ContainerSizeQuery(MediaQuery query)
 {
-    public MediaQuery Query { get; } = query;
     private readonly ContainerAxes _axes = RequiredAxes(query.Condition);
+
+    public bool Matches(MediaContext context) =>
+        query is { MediaType: null, Condition: { } condition } &&
+        MediaQueryEvaluator.EvaluateCondition(condition, feature =>
+            FeatureAxes(feature) == ContainerAxes.None ? null : MediaQueryEvaluator.EvaluateFeature(feature, context)) == true;
 
     public bool CanQuery(QueryContainer container)
     {
@@ -83,9 +87,7 @@ internal sealed class ContainerSizeQuery(MediaQuery query)
         MediaConditionNot not => RequiredAxes(not.Inner),
         MediaConditionAnd and => Union(and.Parts),
         MediaConditionOr or => Union(or.Parts),
-        MediaConditionFeature { Feature: MediaFeatureBoolean b } => FeatureAxes(b.Name),
-        MediaConditionFeature { Feature: MediaFeatureRange r } => FeatureAxes(r.Name),
-        MediaConditionFeature { Feature: MediaFeaturePlain p } => FeatureAxes(p.Name),
+        MediaConditionFeature feature => FeatureAxes(feature.Feature),
         _ => ContainerAxes.None,
     };
 
@@ -100,13 +102,23 @@ internal sealed class ContainerSizeQuery(MediaQuery query)
         return axes;
     }
 
-    private static ContainerAxes FeatureAxes(string name) => name switch
+    private static ContainerAxes FeatureAxes(MediaFeature feature)
     {
-        "width" or "min-width" or "max-width" => ContainerAxes.Width,
-        "height" or "min-height" or "max-height" => ContainerAxes.Height,
-        "inline-size" or "min-inline-size" or "max-inline-size" => ContainerAxes.Inline,
-        "block-size" or "min-block-size" or "max-block-size" => ContainerAxes.Block,
-        "aspect-ratio" or "min-aspect-ratio" or "max-aspect-ratio" or "orientation" => ContainerAxes.Width | ContainerAxes.Height,
-        _ => ContainerAxes.None,
-    };
+        var name = feature switch
+        {
+            MediaFeatureBoolean boolean => boolean.Name,
+            MediaFeaturePlain plain => plain.Name,
+            MediaFeatureRange range => range.Name,
+            _ => null,
+        };
+        return name switch
+        {
+            "width" or "min-width" or "max-width" => ContainerAxes.Width,
+            "height" or "min-height" or "max-height" => ContainerAxes.Height,
+            "inline-size" or "min-inline-size" or "max-inline-size" => ContainerAxes.Inline,
+            "block-size" or "min-block-size" or "max-block-size" => ContainerAxes.Block,
+            "aspect-ratio" or "min-aspect-ratio" or "max-aspect-ratio" or "orientation" => ContainerAxes.Width | ContainerAxes.Height,
+            _ => ContainerAxes.None,
+        };
+    }
 }

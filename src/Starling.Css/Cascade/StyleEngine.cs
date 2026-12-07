@@ -2774,7 +2774,7 @@ public sealed class StyleEngine
                 ViewportHeightPx = read.Height ?? 0,
                 VerticalContainer = read.IsVertical,
             };
-            if (MediaQueryEvaluator.Evaluate(query.Query, context))
+            if (query.Matches(context))
             {
                 return true;
             }

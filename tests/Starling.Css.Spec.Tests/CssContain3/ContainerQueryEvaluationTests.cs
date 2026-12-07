@@ -75,6 +75,42 @@ public sealed class ContainerQueryEvaluationTests
         engine.Compute(child).GetColor(PropertyId.Color).Should().NotBe(Red);
     }
 
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#container-rule")]
+    [SpecFact]
+    public void Viewport_only_features_are_unknown_in_container_conditions()
+    {
+        var (engine, child) = Setup("""
+            @container (width > 10px) and (color) { p { --and: yes; } }
+            @container (width < 10px) or (color) { p { --or: yes; } }
+            @container not ((width < 10px) or (monochrome)) { p { --negated: yes; } }
+            @container (width > 10px) or (color) { p { --known: yes; } }
+            @container not ((width < 10px) and (color)) { p { --false: yes; } }
+            """, 100, 20);
+
+        var style = engine.Compute(child);
+        style.GetPropertyValue("--and").Should().BeEmpty();
+        style.GetPropertyValue("--or").Should().BeEmpty();
+        style.GetPropertyValue("--negated").Should().BeEmpty();
+        style.GetPropertyValue("--known").Should().Be("yes");
+        style.GetPropertyValue("--false").Should().Be("yes");
+    }
+
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#aspect-ratio")]
+    [SpecFact]
+    public void A_zero_width_container_has_a_zero_aspect_ratio()
+    {
+        var (engine, child) = Setup("""
+            @container (aspect-ratio) { p { --ratio: present; } }
+            @container (aspect-ratio: 0 / 1) { p { --zero: yes; } }
+            @container (aspect-ratio > 0 / 1) { p { --positive: yes; } }
+            """, 0, 40);
+
+        var style = engine.Compute(child);
+        style.GetPropertyValue("--ratio").Should().Be("present");
+        style.GetPropertyValue("--zero").Should().Be("yes");
+        style.GetPropertyValue("--positive").Should().BeEmpty();
+    }
+
     [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#style-container", section: "6")]
     [PendingFact("style() container queries are not implemented", trackingWp: "wp:spec-css-contain-3")]
     public void Style_container_query_evaluates_custom_property()
