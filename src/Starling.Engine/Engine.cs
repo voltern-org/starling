@@ -535,11 +535,8 @@ public sealed partial class StarlingEngine
                 using (StarlingTelemetry.Span("engine", "save_png"))
                 {
                     EnsureOutputDirectory(outputPath);
-                    // PNG encode stays via ImageSharp for now: wrap the
-                    // backend-neutral RGBA8888 bytes back into an Image<Rgba32>
-                    // purely for the encoder. LoadPixelData copies.
-                    using var image = Image.LoadPixelData<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-                        bitmap.Rgba, bitmap.Width, bitmap.Height);
+                    using var image = Image.WrapMemory<SixLabors.ImageSharp.PixelFormats.Rgba32>(
+                        bitmap.Rgba.AsMemory(), bitmap.Width, bitmap.Height);
                     image.SaveAsPng(outputPath);
                 }
             }
@@ -1608,8 +1605,8 @@ public sealed partial class StarlingEngine
                 scrollState: fullPage ? null : page.ScrollState);
 
         EnsureOutputDirectory(outputPath);
-        using var image = Image.LoadPixelData<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-            bitmap.Rgba, bitmap.Width, bitmap.Height);
+        using var image = Image.WrapMemory<SixLabors.ImageSharp.PixelFormats.Rgba32>(
+            bitmap.Rgba.AsMemory(), bitmap.Width, bitmap.Height);
         image.SaveAsPng(outputPath);
 
         return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty) { HttpStatus = page.HttpStatus };

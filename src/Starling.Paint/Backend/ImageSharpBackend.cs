@@ -209,10 +209,28 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             // the diagnostics trace shape stays stable for tooling.
         }
 
+        byte[] pixels;
         Image<Rgba32> image;
+        var start = 0;
         using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
         {
-            image = new Image<Rgba32>(width, height, new Rgba32(255, 255, 255, 255));
+            // The CPU canvas writes the buffer handed to the caller.
+            pixels = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
+            // An opaque first rectangle with exact device edges can supply the canvas color.
+            if (viewportTransform.IsIdentity && list.Items.Count > 0
+                && list.Items[0] is FillRect { PixelAlignment: FillRectPixelAlignment.Preserve, Color.A: 255 } fill
+                && fill.Bounds.X == 0 && fill.Bounds.Y == 0
+                && (double)((float)fill.Bounds.Width * scale) == width && (double)((float)fill.Bounds.Height * scale) == height)
+            {
+                MemoryMarshal.Cast<byte, Rgba32>(pixels).Fill(new Rgba32(fill.Color.R, fill.Color.G, fill.Color.B, 255));
+                start = 1;
+            }
+            else
+            {
+                pixels.AsSpan().Fill(255);
+            }
+
+            image = Image.WrapMemory<Rgba32>(pixels.AsMemory(), width, height);
         }
 
         using (image)
@@ -230,18 +248,14 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 // The CPU image is allocated pre-filled with the background
                 // color, so the replay does not clear it again. ImageSharp
                 // rasterizes each paint scope when it unwinds.
-                PaintSurface(image, list.Items, 0, list.Items.Count, viewportTransform,
+                PaintSurface(image, list.Items, start, list.Items.Count, viewportTransform,
                     new LayoutRect(0, 0, width / scale, height / scale), scale, pendingImageSources);
             }
 
-            byte[] pixels;
             using (StarlingTelemetry.Span("paint", "raster.readback"))
             {
-                pixels = new byte[checked(width * height * 4)];
-                image.CopyPixelDataTo(pixels);
+                return new RenderedBitmap(width, height, pixels);
             }
-
-            return new RenderedBitmap(width, height, pixels);
         }
     }
 
@@ -1512,10 +1526,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        // ImageSharp's LoadPixelData<TPixel> wants a ReadOnlySpan<byte> of the
-        // exact byte length; DecodedImage's buffer is straight-alpha RGBA8888
-        // which matches Rgba32's layout precisely.
-        var src = Image.LoadPixelData<Rgba32>(decoded.Pixels.Span, decoded.Width, decoded.Height);
+        // DrawImage only reads its source. The canvas can replay it after this
+        // method returns, even if the page has released the decoded image.
+        var pixels = decoded.BorrowPixels();
+        pendingImageSources.Add(pixels);
+        var src = Image.WrapMemory<Rgba32>(MemoryMarshal.AsMemory(pixels.Pixels), decoded.Width, decoded.Height);
         pendingImageSources.Add(src);
         // DrawingCanvas.DrawImage signature is (image, sourceRect, destinationRect, resampler):
         // sourceRect is the integer crop inside the source image and
