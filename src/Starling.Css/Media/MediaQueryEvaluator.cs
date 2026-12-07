@@ -69,6 +69,8 @@ public static class MediaQueryEvaluator
         {
             "width" => ctx.ViewportWidthPx > 0,
             "height" => ctx.ViewportHeightPx > 0,
+            "inline-size" or "block-size" => TryGetNumericContext(name, ctx, out var size) && size > 0,
+            "aspect-ratio" or "orientation" when ctx.VerticalContainer.HasValue => true,
             "color" => ctx.Color > 0,
             "monochrome" => ctx.Monochrome > 0,
             "hover" => ctx.Hover != Hover.None,
@@ -305,6 +307,12 @@ public static class MediaQueryEvaluator
         {
             case "width": value = ctx.ViewportWidthPx; return true;
             case "height": value = ctx.ViewportHeightPx; return true;
+            case "inline-size" when ctx.VerticalContainer is bool verticalInline:
+                value = verticalInline ? ctx.ViewportHeightPx : ctx.ViewportWidthPx;
+                return true;
+            case "block-size" when ctx.VerticalContainer is bool verticalBlock:
+                value = verticalBlock ? ctx.ViewportWidthPx : ctx.ViewportHeightPx;
+                return true;
             case "aspect-ratio": value = ctx.AspectRatio; return true;
             case "device-aspect-ratio": value = ctx.AspectRatio; return true;
             case "device-width": value = ctx.ViewportWidthPx; return true;

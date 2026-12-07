@@ -2,8 +2,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
-using Starling.Css.Properties;
-using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout.Block;
 using Starling.Layout.Box;
@@ -191,7 +189,7 @@ internal static class QueryContainers
     {
         foreach (var read in reads)
         {
-            if (style.ContainerSizeFor(element, read.Name) != (read.Width, read.Height))
+            if (style.ContainerReadChanged(element, read))
             {
                 return true;
             }
@@ -322,37 +320,21 @@ internal static class QueryContainers
 
             // A box that size containment does not apply to, such as a
             // non-atomic inline or a table cell, is not an eligible query container.
-            if (box.Element is not { } element || !IntrinsicSizes.ContainmentApplies(box) || box.Style is not { } s
-                || s.Get(PropertyId.ContainerType) is not CssKeyword { Name: var type }
-                || (type != "size" && type != "inline-size"))
+            if (box.Element is not { } element || !IntrinsicSizes.ContainmentApplies(box) || box.Style is not { } style)
             {
                 continue;
             }
 
             var width = box.Frame.Width - box.Padding.Horizontal - box.Border.Horizontal;
             var height = box.Frame.Height - box.Padding.Vertical - box.Border.Vertical;
-            var names = ContainerNames(s.Get(PropertyId.ContainerName));
-            if (type == "size")
+            if (QueryContainer.FromContentBox(style, width, height) is { } container)
             {
-                sizes.TryAdd(element, new QueryContainer(width, height) { Names = names });
-            }
-            else if (s.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" })
-            {
-                sizes.TryAdd(element, new QueryContainer(width, null) { Names = names });
+                sizes.TryAdd(element, container);
             }
         }
 
         return sizes;
     }
-
-    // CSS Containment 3 §4.2: none | <custom-ident>+, compared as written.
-    private static IReadOnlyList<string> ContainerNames(CssValue value) => value switch
-    {
-        CssKeyword { Name: "none" } => [],
-        CssKeyword k => [k.Ident],
-        CssValueList list => [.. list.Values.OfType<CssKeyword>().Select(k => k.Ident)],
-        _ => [],
-    };
 
     private static bool SameSizes(
         Dictionary<Element, QueryContainer> a,
@@ -368,6 +350,8 @@ internal static class QueryContainers
             if (!b.TryGetValue(element, out var other)
                 || other.Width != size.Width
                 || other.Height != size.Height
+                || other.IsVertical != size.IsVertical
+                || other.SupportsWidth != size.SupportsWidth
                 || !other.Names.SequenceEqual(size.Names, StringComparer.Ordinal))
             {
                 return false;

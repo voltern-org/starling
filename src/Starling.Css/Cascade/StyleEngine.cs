@@ -561,9 +561,8 @@ public sealed class StyleEngine
 
     /// <summary>Each size query container, used for <c>cq*</c> units and
     /// <c>@container</c> size queries. Returns null for an element that is not a
-    /// size container. For <c>cq*</c> units and unnamed queries each axis uses the
-    /// nearest ancestor that answers it, else the small viewport (CSS Containment 3
-    /// §5.1); a named query uses the nearest ancestor with that name (§3.2).
+    /// size container. Container units resolve each axis independently. A size
+    /// query requires one ancestor that answers every axis in its condition.
     /// Layout sets this after it lays the containers out.</summary>
     public Func<Element, QueryContainer?>? ContainerSizeLookup { get; set; }
 
@@ -574,11 +573,16 @@ public sealed class StyleEngine
     public System.Collections.Concurrent.ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)>? ContainerSizeReads { get; set; }
 
     /// <summary>The query container size <paramref name="element"/> resolves
-    /// <c>cq*</c> units and unnamed <c>@container</c> queries against when
-    /// <paramref name="name"/> is null, else queries for that container name,
+    /// <c>cq*</c> units against when <paramref name="name"/> is null, else
+    /// the first container of that name,
     /// under the current <see cref="ContainerSizeLookup"/>. An axis is null when
     /// no container answers it.</summary>
     public (double? Width, double? Height) ContainerSizeFor(Element element, string? name) => FindContainerSize(element, name);
+
+    /// <summary>Whether a size or axis used by a computed style changed after layout.</summary>
+    public bool ContainerReadChanged(Element element, ContainerRead read) => read.Query is { } query
+        ? ReadQueryContainer(element, read.Name, query) != read
+        : FindContainerSize(element, read.Name) != (read.Width, read.Height);
 
     // The container sizes the cascade on this thread read since the last style
     // it finished, for ContainerSizeReads.
@@ -2683,13 +2687,13 @@ public sealed class StyleEngine
                 {
                     if (container.Names.Contains(name, StringComparer.Ordinal))
                     {
-                        return (container.Width, container.Height);
+                        return (container.QueryWidth, container.Height);
                     }
 
                     continue;
                 }
 
-                width ??= container.Width;
+                width ??= container.QueryWidth;
                 height ??= container.Height;
             }
         }
@@ -2697,41 +2701,68 @@ public sealed class StyleEngine
         return (width, height);
     }
 
-    private (double? Width, double? Height) RecordContainerRead(Element element, string? name)
+    private void RecordContainerRead(Element element, string? name)
     {
         var (width, height) = FindContainerSize(element, name);
+        TrackContainerRead(element, new ContainerRead(name, width, height));
+    }
+
+    private void TrackContainerRead(Element element, ContainerRead read)
+    {
         if (ContainerSizeReads is not null)
         {
             t_containerRead ??= (element, []);
-            var read = new ContainerRead(name, width, height);
             if (!t_containerRead.Value.Reads.Contains(read))
             {
                 t_containerRead.Value.Reads.Add(read);
             }
         }
-
-        return (width, height);
     }
 
-    // CSS Containment 3 §5: evaluate an `@container` size query against the
-    // element's query container: the nearest one with the rule's container name,
-    // or the nearest one per axis without a name. The condition is a size feature
-    // query evaluated against the container box (reusing the media-feature
-    // evaluator with a container-sized context).
-    private bool ContainerQueryMatches(string? name, MediaQueryList queryList, Element element)
+    private bool ContainerQueryMatches(RuleCondition condition, Element element)
     {
-        var (width, height) = RecordContainerRead(element, name);
-
-        // CSS Containment 3 §3.2: with no eligible query container the query
-        // is unknown, which does not match.
-        if (width is null && height is null)
+        foreach (var query in condition.SizeQueries)
         {
-            return false;
+            var read = ReadQueryContainer(element, condition.ContainerName, query);
+            TrackContainerRead(element, read);
+            if (read.Width is null && read.Height is null)
+            {
+                continue;
+            }
+
+            var context = _mediaContext with
+            {
+                ViewportWidthPx = read.Width ?? 0,
+                ViewportHeightPx = read.Height ?? 0,
+                VerticalContainer = read.IsVertical,
+            };
+            if (MediaQueryEvaluator.Evaluate(query.Query, context))
+            {
+                return true;
+            }
         }
 
-        var (cw, ch) = (width ?? _mediaContext.ViewportWidthPx, height ?? _mediaContext.ViewportHeightPx);
-        var ctx = _mediaContext with { ViewportWidthPx = cw, ViewportHeightPx = ch };
-        return MediaQueryEvaluator.Evaluate(queryList, ctx);
+        return false;
+    }
+
+    private ContainerRead ReadQueryContainer(Element element, string? name, ContainerSizeQuery query)
+    {
+        // One container must support every axis used by this condition.
+        if (ContainerSizeLookup is { } lookup)
+        {
+            for (var parent = FlatTree.InheritanceParent(element); parent is not null; parent = FlatTree.InheritanceParent(parent))
+            {
+                if (lookup(parent) is not { } container || !query.CanQuery(container)
+                    || (name is not null && !container.Names.Contains(name, StringComparer.Ordinal)))
+                {
+                    continue;
+                }
+
+                return new ContainerRead(name, container.QueryWidth, container.Height) { Query = query, IsVertical = container.IsVertical };
+            }
+        }
+
+        return new ContainerRead(name, null, null) { Query = query };
     }
 
     private static string ExtractFontFamily(CssValue[] values)
@@ -3129,7 +3160,7 @@ public sealed class StyleEngine
 
                     break;
                 case RuleConditionKind.Container:
-                    if (condition.QueryList is null || !ContainerQueryMatches(condition.ContainerName, condition.QueryList, element))
+                    if (!ContainerQueryMatches(condition, element))
                     {
                         return false;
                     }
@@ -3924,12 +3955,17 @@ internal sealed class RuleCondition
                 break;
             case RuleConditionKind.Container:
                 (ContainerName, QueryList) = TryParseContainerQueryList(rule.Prelude);
+                if (QueryList is not null)
+                {
+                    SizeQueries = [.. QueryList.Queries.Select(static query => new ContainerSizeQuery(query))];
+                }
                 break;
         }
     }
 
     public RuleConditionKind Kind { get; }
     public MediaQueryList? QueryList { get; }
+    public IReadOnlyList<ContainerSizeQuery> SizeQueries { get; } = [];
 
     /// <summary>The <c>&lt;container-name&gt;</c> of a container rule, or null.</summary>
     public string? ContainerName { get; }
