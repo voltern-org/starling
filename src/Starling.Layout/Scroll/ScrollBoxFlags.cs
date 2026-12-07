@@ -15,8 +15,8 @@ internal enum ScrollBoxFlags : byte
     /// <summary>The flags below have been computed for this box.</summary>
     Computed = 1,
 
-    /// <summary>Either overflow axis computes to <c>auto</c> or <c>scroll</c> —
-    /// the v1 scroll-container test (see ScrollOverflowMeasurer remarks).</summary>
+    /// <summary>Either overflow axis allows programmatic scrolling
+    /// (<c>auto</c>, <c>scroll</c>, or <c>hidden</c>).</summary>
     ScrollContainer = 2,
 
     /// <summary>Either overflow axis clips

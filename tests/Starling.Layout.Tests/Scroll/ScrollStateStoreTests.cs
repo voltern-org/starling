@@ -168,20 +168,22 @@ public sealed class ScrollStateStoreTests
         inner.OverflowHeight.Should().Be(300);
     }
 
+    [Starling.Spec.Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-hidden")]
     [TestMethod]
-    public void Overflow_hidden_boxes_get_no_v1_store_entry()
+    [DataRow("hidden", true)]
+    [DataRow("clip", false)]
+    public void Programmatic_scrolling_can_reach_hidden_overflow(string overflow, bool scrollable)
     {
-        // CSS Overflow 3: hidden boxes are programmatically scrollable, but
-        // v1 scopes the store to auto|scroll (scroll-model.md, Goals). They
-        // still clip — see the nested-boundary test above.
         var store = new ScrollStateStore();
-        var doc = Layout("""
-            <body><div id=h style="overflow:hidden;width:200px;height:100px">
+        var doc = Layout($"""
+            <body><div id=h style="overflow:{overflow};width:200px;height:100px">
               <div style="width:600px;height:300px"></div>
             </div></body>
             """, store);
 
-        store.TryGet(doc.GetElementById("h")!, out _).Should().BeFalse();
+        var element = doc.GetElementById("h")!;
+        store.Write(element, 25, 175);
+        store.GetOffset(element).Should().Be(scrollable ? (25d, 175d) : (0d, 0d));
     }
 
     [TestMethod]

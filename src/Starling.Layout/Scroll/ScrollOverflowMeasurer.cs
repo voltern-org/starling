@@ -31,11 +31,7 @@ namespace Starling.Layout.Scroll;
 /// <c>padding:10px</c> plus a 300px child in a 100px-tall scroller gives
 /// <c>scrollHeight</c> 320). The inline axis stays content-only, matching
 /// Chromium's block-container behavior.</para>
-/// <para>Current limits: only
-/// <c>auto</c>/<c>scroll</c> boxes get store entries — an
-/// <c>overflow: hidden</c> box is programmatically scrollable per spec but
-/// is not stored (it still clips).
-/// A <c>position: fixed</c> descendant anchored to the viewport contributes
+/// <para>A <c>position: fixed</c> descendant anchored to the viewport contributes
 /// to no scrolling area. An out-of-flow descendant counts only in the
 /// scrolling areas of the boxes on its containing-block chain: its parents
 /// pass it up as an escapee until its containing block adds it, so a box
@@ -657,7 +653,8 @@ internal static class ScrollOverflowMeasurer
     private static bool IsScrollKeyword(CssValue? value)
         => value is CssKeyword { Name: var n }
            && (n.Equals("auto", StringComparison.OrdinalIgnoreCase)
-               || n.Equals("scroll", StringComparison.OrdinalIgnoreCase));
+               || n.Equals("scroll", StringComparison.OrdinalIgnoreCase)
+               || n.Equals("hidden", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsClipKeyword(CssValue? value)
         => value is CssKeyword { Name: var n }
