@@ -441,17 +441,21 @@ public sealed partial class JsRuntime
     /// <summary>Runs <paramref name="body"/> on a new thread with a stack of
     /// <paramref name="maxStackSize"/> bytes while the calling thread waits for
     /// it. The new thread may run script on this runtime's event loop in place
-    /// of the caller.</summary>
+    /// of the caller. Script that the caller is running stays running there:
+    /// the running realm, the execution context stack and the depth limits carry
+    /// over, so no microtask checkpoint runs that would not run on the caller.</summary>
     public T RunOnDedicatedThread<T>(Func<T> body, int maxStackSize, string threadName)
     {
         ArgumentNullException.ThrowIfNull(body);
         var scriptThread = _scriptThread;
         var caller = Environment.CurrentManagedThreadId;
+        var callerState = JsVm.CaptureThreadState();
         T result = default!;
         System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
         var thread = new Thread(() =>
         {
             var took = scriptThread.TryTakeFrom(caller);
+            JsVm.RestoreThreadState(callerState);
             try
             {
                 result = body();
@@ -462,6 +466,7 @@ public sealed partial class JsRuntime
             }
             finally
             {
+                JsVm.RestoreThreadState(default);
                 if (took)
                 {
                     scriptThread.ReturnTo(caller);

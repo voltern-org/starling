@@ -34,6 +34,7 @@ internal sealed unsafe class WasmRealmState
     private WasmFunction? _takeException;
     private WasmExnRoot? _takenException;
     private ExceptionDispatchInfo? _hostFault;
+    private WasmCall? _wasmCall;
 
     public WasmRealmState(
         Lazy<WasmEngine> engine,
@@ -62,6 +63,35 @@ internal sealed unsafe class WasmRealmState
     /// <summary>The store's context. This state holds the store, so the pointer stays
     /// valid while the state lives.</summary>
     public IntPtr Context => WasmtimeNative.Context(Store);
+
+    /// <summary>Starts a native call that can run this store's wasm. Pair it with
+    /// <see cref="ExitWasmCall"/>. Wasmtime sets the store's stack limit at the outermost
+    /// such call, from this thread's stack, so nested calls must stay on this thread.</summary>
+    /// <exception cref="JsThrow">A RangeError: this thread has too little stack left.</exception>
+    /// <exception cref="InvalidOperationException">The store has a call active on another
+    /// thread. This catches a host that enters the store from a second thread, as far as
+    /// the entry passes through here. A native function turns it into a TypeError for script.</exception>
+    public void EnterWasmCall()
+    {
+        var thread = Environment.CurrentManagedThreadId;
+        if (_wasmCall is { } active && active.ThreadId != thread)
+        {
+            throw new InvalidOperationException("A WebAssembly store was entered from a second thread during a call.");
+        }
+
+        if (!WasmExecutionStack.HasRoomForCall(outermost: _wasmCall is null))
+        {
+            throw new JsThrow(Realm.NewRangeError("Maximum call stack size exceeded"));
+        }
+
+        _wasmCall = new WasmCall(thread, (_wasmCall?.Depth ?? 0) + 1);
+    }
+
+    public void ExitWasmCall()
+    {
+        var active = _wasmCall ?? throw new InvalidOperationException("No WebAssembly call is active in the store.");
+        _wasmCall = active.Depth == 1 ? null : active with { Depth = active.Depth - 1 };
+    }
 
     /// <summary>[WASM-JS-API] "get the JavaScript exception tag": allocated in the store on first use.</summary>
     public WasmJsTagObject JsTag
@@ -574,3 +604,6 @@ internal static unsafe class WasmPayloadMarshal
         }
     }
 }
+
+/// <summary>The thread that a store's active native calls run on, and how many are nested.</summary>
+internal readonly record struct WasmCall(int ThreadId, int Depth);
