@@ -96,7 +96,7 @@ internal sealed partial class InlineLayout
     }
 
     private double LayoutLines(Box.Box container, double availableWidth, bool measure, Block.FloatSpace? floats, bool verticalLines,
-        BalanceProbe? balance = null)
+        BalanceProbe? balance = null, bool editableValue = false)
     {
         var fontSize = ResolveFontSize(container.Style);
         var containerSpec = ResolveFontSpec(container.Style);
@@ -358,7 +358,8 @@ internal sealed partial class InlineLayout
 
         // CSS 2.2 §9.4.2: the empty line opened by a terminal br has no height.
         var finalLineHeight = afterTrailingBreak && !ReservesEmptyTextLine(container.Element) ? 0 : currentLineHeight;
-        lines.Add(new LineSpan(cursorY, finalLineHeight, line.Left, line.Right));
+        // At the block end, pre-wrap spaces hang only if they overflow.
+        lines.Add(new LineSpan(cursorY, finalLineHeight, line.Left, line.Right, ForcedBreak: !editableValue));
         line.PlacePendingFloats(cursorY + line.UsedHeight(finalLineHeight));
         _lineStates.Pop();
         var growth = AlignLinesVertically(lines, aligned, fragments, staticBoxes, strutBaseline);

@@ -108,7 +108,7 @@ public sealed class CssText3InlineTests
     [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#white-space-phase-2", section: "4.1.2")]
     [DataRow("normal", false, false, false, DisplayName = "Collapsed spaces without floats")]
     [DataRow("normal", true, false, false, DisplayName = "Collapsed spaces beside a right float")]
-    [DataRow("pre-wrap", true, false, false, DisplayName = "Hanging spaces on the last line")]
+    [DataRow("pre-wrap", true, false, true, DisplayName = "Preserved spaces at the block end")]
     [DataRow("pre-wrap", true, true, true, DisplayName = "Preserved spaces before a forced break")]
     [DataRow("pre", true, false, true, DisplayName = "Preserved spaces in pre")]
     [DataRow("break-spaces", true, false, true, DisplayName = "Preserved spaces in break-spaces")]
@@ -125,6 +125,22 @@ public sealed class CssText3InlineTests
         var fragments = Fragments(root);
         var final = spaceContributes ? fragments.Last(f => f.Text == " ") : fragments.Single(f => f.Text == "X");
         (final.X + final.Width).Should().BeApproximately(shapedFloat ? 140 : 200, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#white-space-phase-2", section: "4.1.2")]
+    public void Pre_wrap_space_at_a_soft_break_does_not_shift_right_aligned_text()
+    {
+        var root = Layout("""
+            <body style="margin:0;font:20px/1 monospace">
+              <div style="width:30px;text-align:right;white-space:pre-wrap">XX XX</div>
+            </body>
+            """, new Size(400, 600));
+
+        var words = Fragments(root).Where(f => f.Text == "XX").ToArray();
+        words.Should().HaveCount(2);
+        words[0].Y.Should().BeLessThan(words[1].Y);
+        (words[0].X + words[0].Width).Should().BeApproximately(30, 0.01);
     }
 
     [TestMethod]
