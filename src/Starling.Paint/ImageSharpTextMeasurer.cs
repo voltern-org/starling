@@ -195,7 +195,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
 
         var (ascent, descent, _) = ScaledMetrics(GetFont((float)fontSize, spec));
         // The used height already includes any font line gap. Split the total leading once.
-        return ascent + Math.Floor((lineHeight - ascent - descent) / 2);
+        return ascent + Math.Floor((lineHeight - (ascent + descent)) / 2);
     }
 
     public CharWidths? CharWidths(double fontSize, FontSpec spec)
@@ -249,9 +249,20 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     {
         var fm = font.FontMetrics;
         var h = fm.HorizontalMetrics;
+        var descentUnits = Math.Abs(h.Descender);
+        if (h.LineGap == 0 && h.Ascender + descentUnits == fm.UnitsPerEm)
+        {
+            // Match the glyph paths' 26.6 fixed-point grid. Whole-pixel
+            // rounding moves the ink away from the edges of a full-em line.
+            const double fontGrid = 64;
+            var scaledAscent = (double)h.Ascender * font.Size / fm.UnitsPerEm;
+            var exactAscent = Math.Round(scaledAscent * fontGrid, MidpointRounding.AwayFromZero) / fontGrid;
+            return (exactAscent, font.Size - exactAscent, 0);
+        }
+
         var scale = font.Size / fm.UnitsPerEm;
         var ascent = Math.Round(h.Ascender * scale, MidpointRounding.AwayFromZero);
-        var descent = Math.Round(Math.Abs(h.Descender) * scale, MidpointRounding.AwayFromZero);
+        var descent = Math.Round(descentUnits * scale, MidpointRounding.AwayFromZero);
         var leading = Math.Round(h.LineGap * scale, MidpointRounding.AwayFromZero);
         return (ascent, descent, leading);
     }
