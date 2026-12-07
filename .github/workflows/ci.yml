@@ -85,15 +85,13 @@ jobs:
       - name: dotnet format
         run: dotnet format --verify-no-changes
       - name: interop seam policy — confine native interop
-        # Interop seam policy: native LibraryImport/DllImport is confined to the
-        # designated interop project — Starling.Codecs (image decode). Every
-        # other engine project stays P/Invoke-free. Codecs is enforced-clean by
-        # *omission* from the grep list below: it is simply never added. If the
-        # Shell needs platform interop later, narrow this list rather than
-        # relax the policy. CPU paint uses managed ImageSharp.Drawing.
+        # Native LibraryImport is confined to Starling.Codecs (image decode),
+        # which the list omits, and to WasmtimeNative.cs in Starling.Bindings
+        # (the libwasmtime C API), which the grep excludes. Every other engine
+        # project stays P/Invoke-free. CPU paint uses managed ImageSharp.Drawing.
         run: |
           set -e
-          ! grep -rn --include='*.cs' 'DllImport\|LibraryImport' \
+          ! grep -rn --include='*.cs' --exclude='WasmtimeNative.cs' 'DllImport\|LibraryImport' \
               src/Starling.Common/   \
               src/Starling.Url/      \
               src/Starling.Net/      \

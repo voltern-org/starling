@@ -26,8 +26,12 @@ internal static unsafe partial class WasmtimeResolver
         }
 
         var candidate = Path.Combine(folder, "libwasmtime.dylib");
-        NativeLibrary.SetDllImportResolver(typeof(Wasmtime.Engine).Assembly, (name, _, _) =>
-            name == "wasmtime" && NativeLibrary.TryLoad(candidate, out var handle) ? handle : IntPtr.Zero);
+        DllImportResolver resolver = (name, _, _) =>
+            name == "wasmtime" && NativeLibrary.TryLoad(candidate, out var handle) ? handle : IntPtr.Zero;
+
+        // Starling.Bindings calls libwasmtime directly as well as through Wasmtime.Dotnet.
+        NativeLibrary.SetDllImportResolver(typeof(Wasmtime.Engine).Assembly, resolver);
+        NativeLibrary.SetDllImportResolver(typeof(Starling.Bindings.WebAssemblyBinding).Assembly, resolver);
     }
 
     private static string? OwnFolder()
