@@ -1929,7 +1929,14 @@ internal sealed partial class InlineLayout
         var align = style?.Get(PropertyId.TextAlign) is CssKeyword keyword
             ? keyword.Name.ToLowerInvariant()
             : "start";
-        if (align is not ("center" or "right" or "end") ||
+        // CSS Text 3 §7.1: start and end follow the block's base direction.
+        if (align is "start" or "end")
+        {
+            var rtl = style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+            align = (align == "start") == rtl ? "right" : "left";
+        }
+
+        if (align is not ("center" or "right") ||
             (fragments.Count == 0 && placedImages.Count == 0 && placedAtomics.Count == 0))
         {
             return;

@@ -296,6 +296,21 @@ public sealed class CssText3InlineTests
             "a larger tab-size pushes the post-tab content further right");
     }
 
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#text-align-property")]
+    [DataRow("start", true, DisplayName = "An RTL line starts on the right")]
+    [DataRow("end", false, DisplayName = "An RTL line ends on the left")]
+    [DataRow("right", true, DisplayName = "Physical right is independent of direction")]
+    [DataRow("left", false, DisplayName = "Physical left is independent of direction")]
+    public void Logical_alignment_uses_the_inherited_paragraph_direction(string alignment, bool alignRight)
+    {
+        var root = Layout($"<body dir='rtl'><div style='width:100px;text-align:{alignment}'>abc</div></body>",
+            new Size(200, 100));
+        var word = Fragments(root).Single(fragment => fragment.Text == "abc");
+
+        (alignRight ? word.X + word.Width : word.X).Should().BeApproximately(alignRight ? 100 : 0, 0.01);
+    }
+
     // ---- overflow-wrap / word-break --------------------------------------
 
     [TestMethod]
