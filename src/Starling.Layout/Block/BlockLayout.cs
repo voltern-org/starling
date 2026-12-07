@@ -100,7 +100,7 @@ internal sealed partial class BlockLayout
             // (it has no element); it only clears the chain to the root.
             NoteRelaid(item);
             ForgetFinalLayouts(item);
-            return _inline.Layout(item, containerWidth, measure, containerHeight, floats: null);
+            return _inline.Layout(item, containerWidth, measure, verticalLines: false, containerHeight, floats: null);
         }
 
         // A replaced flex/grid item has no content to lay out: its content
@@ -244,9 +244,10 @@ internal sealed partial class BlockLayout
         }
 
         if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode
-            && containerHeight is { } inlineSize && parent.Children.TrueForAll(child => child is BlockBox or ImageBox && !IsFloat(child.Style)))
+            && containerHeight is { } inlineSize && parent.Children.TrueForAll(child => child is BlockBox or AnonymousBlockBox or ImageBox && !IsFloat(child.Style)))
         {
-            return LayoutVerticalBlocks(parent, containerWidth, inlineSize, mode.Name, measure, reuseHeight);
+            LayoutVerticalBlocks(parent, containerWidth, inlineSize, containerWidth, mode.Name, measure);
+            return inlineSize;
         }
 
         var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));
@@ -721,7 +722,7 @@ internal sealed partial class BlockLayout
             child.Padding = Edges.Zero;
             child.Border = Edges.Zero;
 
-            var inlineHeight = _inline.Layout(child, containerWidth, measure, containerHeight, floats with { Y = floats.Y + flow.PendingY });
+            var inlineHeight = _inline.Layout(child, containerWidth, measure, verticalLines: false, containerHeight, floats with { Y = floats.Y + flow.PendingY });
             flow.PlaceLines(child, containerWidth, inlineHeight);
             child.TouchesFloats = besideFloats || floats.Context.Count != floatCount;
             Stamp(child, cs, measure);

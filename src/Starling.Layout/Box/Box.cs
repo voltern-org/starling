@@ -159,6 +159,8 @@ public abstract class Box
         StaticFromBottom = fromBottom;
     }
 
+    internal Grid.GridLayout.PositioningTracks? GridPositioningTracks;
+
     // ---- Margin collapsing (CSS 2.2 §8.3.1), written by block layout ---------
 
     /// <summary>The margins of the first and last in-flow children that pass
@@ -511,4 +513,7 @@ public readonly record struct TextFragment(
     double Width,
     double Height,
     double Baseline,
-    Text.ShapedRun? Shaped = null);
+    Text.ShapedRun? Shaped = null)
+{
+    public bool Sideways { get; init; }
+}

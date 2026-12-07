@@ -38,7 +38,7 @@ internal sealed partial class InlineLayout
     }
 
     public double Layout(Box.Box container, double availableWidth)
-        => Layout(container, availableWidth, measure: false);
+        => Layout(container, availableWidth, measure: false, verticalLines: false);
 
     /// <summary>
     /// Internal overload used by the inline-block shrink-to-fit measurement
@@ -55,7 +55,7 @@ internal sealed partial class InlineLayout
     /// formatting context the lines sit in, seen from the container's content
     /// box. Without one the container is the root of its own context and
     /// grows to hold its floats (CSS 2.2 §10.6.7).</remarks>
-    internal double Layout(Box.Box container, double availableWidth, bool measure, double? percentageHeightBasis = null, Block.FloatSpace? floats = null)
+    internal double Layout(Box.Box container, double availableWidth, bool measure, bool verticalLines, double? percentageHeightBasis = null, Block.FloatSpace? floats = null)
     {
         // Atomic inlines lay out nested block contexts that can re-enter this
         // instance, so restore the outer basis afterwards.
@@ -63,7 +63,7 @@ internal sealed partial class InlineLayout
         _percentageHeightBasis = percentageHeightBasis;
         try
         {
-            return LayoutLines(container, availableWidth, measure, floats);
+            return LayoutLines(container, availableWidth, measure, floats, verticalLines);
         }
         finally
         {
@@ -90,7 +90,7 @@ internal sealed partial class InlineLayout
         }
     }
 
-    private double LayoutLines(Box.Box container, double availableWidth, bool measure, Block.FloatSpace? floats)
+    private double LayoutLines(Box.Box container, double availableWidth, bool measure, Block.FloatSpace? floats, bool verticalLines)
     {
         var fontSize = ResolveFontSize(container.Style);
         var containerSpec = ResolveFontSpec(container.Style);
@@ -131,7 +131,7 @@ internal sealed partial class InlineLayout
         var aligned = new List<AlignedItem>();
         var staticBoxes = new List<Box.Box>();
         var line = new LineState(lines, floats ?? new Block.FloatSpace(new Block.FloatContext(), 0, 0),
-            availableWidth, lineHeight, strutBaseline, container.Style, runs.Exists(static run => run is FloatRun), aligned, fragments, placedImages, placedAtomics, staticBoxes);
+            availableWidth, lineHeight, strutBaseline, container.Style, verticalLines, runs.Exists(static run => run is FloatRun), aligned, fragments, placedImages, placedAtomics, staticBoxes);
         line.FitEdges(0);
         _lineStates.Push(line);
 
@@ -278,11 +278,11 @@ internal sealed partial class InlineLayout
 
                     break;
                 case ImageRun image:
-                    LayoutImage(image.Box, availableWidth, lineHeight,
+                    LayoutImage(image.Box, availableWidth, lineHeight, verticalLines,
                         placedImages, ref cursorX, ref cursorY, ref currentLineHeight);
                     if (outOfFlowDepth == 0)
                     {
-                        line.AddAlignedItem(AlignReplaced(image.Box, container.Style, lines.Count));
+                        line.AddAlignedItem(AlignReplaced(image.Box, line));
                     }
 
                     pendingStartEdge = 0;
@@ -349,6 +349,14 @@ internal sealed partial class InlineLayout
         if (!measure)
         {
             AlignLines(container.Style, lines, fragments, placedImages, placedAtomics);
+        }
+
+        if (!verticalLines && container.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
+        {
+            foreach (var box in staticBoxes)
+            {
+                box.SetStaticPosition(availableWidth - box.StaticX, box.StaticY, fromRight: true);
+            }
         }
 
         fragments.Clear();
@@ -1173,14 +1181,14 @@ internal sealed partial class InlineLayout
             else
             {
                 const double measureWidth = 1_000_000d;
-                this.Layout(box, measureWidth, measure: true);
+                this.Layout(box, measureWidth, measure: true, verticalLines: false);
                 var maxContent = Block.IntrinsicSizes.ContentExtent(box);
-                subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => this.Layout(box, 0, measure: true));
+                subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => this.Layout(box, 0, measure: true, verticalLines: false));
             }
 
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
 
-            var consumed = Layout(box, subWidth, measure: false, percentageHeightBasis: definiteHeight);
+            var consumed = Layout(box, subWidth, measure: false, verticalLines: false, percentageHeightBasis: definiteHeight);
             contentHeight = consumed;
             contentWidth = subWidth;
         }
@@ -1669,6 +1677,7 @@ internal sealed partial class InlineLayout
         ImageBox image,
         double availableWidth,
         double strutLineHeight,
+        bool verticalLines,
         List<ImageBox> placedImages,
         ref double cursorX,
         ref double cursorY,
@@ -1677,11 +1686,15 @@ internal sealed partial class InlineLayout
         // CSS 2.2 §9.4.2: an inline replaced box's margins, borders and
         // padding take inline space like an inline-block's.
         ResolveAtomicBoxModel(image, availableWidth);
-        var (width, height) = ResolveReplacedSize(image, availableWidth);
+        var (width, height) = verticalLines
+            ? ResolveBlockReplacedSize(image, _percentageHeightBasis ?? availableWidth, availableWidth)
+            : ResolveReplacedSize(image, availableWidth);
         var outerWidth = width + image.Padding.Horizontal + image.Border.Horizontal;
         var outerHeight = height + image.Padding.Vertical + image.Border.Vertical;
 
-        image.Frame = new Rect(0, 0, outerWidth, outerHeight);
+        image.Frame = verticalLines
+            ? new Rect(0, 0, outerHeight, outerWidth)
+            : new Rect(0, 0, outerWidth, outerHeight);
         PlaceReplacedOrAtomic(image, strutLineHeight, ref cursorX, ref cursorY, ref currentLineHeight);
         placedImages.Add(image);
     }
@@ -1694,10 +1707,11 @@ internal sealed partial class InlineLayout
         ref double currentLineHeight)
     {
         var line = _lineStates.Peek();
-        var width = box.Frame.Width + box.Margin.Horizontal;
+        var verticalImage = box is ImageBox && line.VerticalLines;
+        var width = box.Frame.Width + (verticalImage ? box.Margin.Vertical : box.Margin.Horizontal);
         AlignedItem? item = line.Floats.Context.Count > 0
             ? box is ImageBox image
-                ? AlignReplaced(image, line.ContainerStyle, line.Lines.Count)
+                ? AlignReplaced(image, line)
                 : AlignAtomic((InlineBox)box, line.ContainerStyle, line.Lines.Count)
             : null;
         var expands = line.TryExpandBand(cursorY, line.UsedHeight(currentLineHeight, item), width, ref cursorX);
@@ -1714,7 +1728,7 @@ internal sealed partial class InlineLayout
             FitLine(width, ref cursorX, ref cursorY);
         }
 
-        box.Frame = box.Frame with { X = cursorX + box.Margin.Left, Y = cursorY };
+        box.Frame = box.Frame with { X = cursorX + (verticalImage ? box.Margin.Top : box.Margin.Left), Y = cursorY };
         cursorX += width;
     }
 
@@ -1724,7 +1738,7 @@ internal sealed partial class InlineLayout
     /// <c>width</c>/<c>height</c>/<c>min-*</c>/<c>max-*</c> against the
     /// available inline-axis width, preserving the intrinsic aspect ratio
     /// when one axis is <c>auto</c>. Percentage min/max-height resolve against
-    /// the containing block's definite height passed to <see cref="Layout(Box.Box, double, bool, double?, Block.FloatSpace?)"/>.
+    /// the containing block's definite height passed to <see cref="Layout(Box.Box, double, bool, bool, double?, Block.FloatSpace?)"/>.
     /// </summary>
     internal (double Width, double Height) ResolveReplacedSize(ImageBox image, double availableWidth)
     {
@@ -1952,13 +1966,13 @@ internal sealed partial class InlineLayout
             ? keyword.Name.ToLowerInvariant()
             : "start";
         // CSS Text 3 §7.1: start and end follow the block's base direction.
+        var rtl = style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
         if (align is "start" or "end")
         {
-            var rtl = style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
             align = (align == "start") == rtl ? "right" : "left";
         }
 
-        if (align is not ("center" or "right") ||
+        if ((align is not ("center" or "right") && !(rtl && placedImages.Count + placedAtomics.Count > 1)) ||
             (fragments.Count == 0 && placedImages.Count == 0 && placedAtomics.Count == 0))
         {
             return;
@@ -2014,10 +2028,17 @@ internal sealed partial class InlineLayout
         {
             // The line box ends at the floats beside it (CSS 2.2 §9.5).
             var lineRight = lineSpans[index].Right;
-            var offset = align == "center"
-                ? Math.Max(0, (lineRight - line.RightEdge) / 2d)
-                : Math.Max(0, lineRight - line.RightEdge);
-            if (offset == 0)
+            var offset = align switch
+            {
+                "center" => Math.Max(0, (lineRight - line.RightEdge) / 2d),
+                "right" => Math.Max(0, lineRight - line.RightEdge),
+                _ => 0,
+            };
+            // Atomic inlines are bidi neutrals. A line of neutrals takes the paragraph direction.
+            var reverse = rtl && line.Images.Count + line.Atomics.Count > 1 &&
+                line.Texts.TrueForAll(item => string.IsNullOrWhiteSpace(item.Owner.Fragments[item.Index].Text));
+            var edges = lineSpans[index].Left + line.RightEdge;
+            if (offset == 0 && !reverse)
             {
                 continue;
             }
@@ -2025,15 +2046,15 @@ internal sealed partial class InlineLayout
             foreach (var item in line.Texts)
             {
                 var fragment = item.Owner.Fragments[item.Index];
-                item.Owner.Fragments[item.Index] = fragment with { X = fragment.X + offset };
+                item.Owner.Fragments[item.Index] = fragment with { X = (reverse ? edges - fragment.X - fragment.Width : fragment.X) + offset };
             }
             foreach (var image in line.Images)
             {
-                image.Frame = image.Frame with { X = image.Frame.X + offset };
+                image.Frame = image.Frame with { X = (reverse ? edges - image.Frame.Right + image.Margin.Left - image.Margin.Right : image.Frame.X) + offset };
             }
             foreach (var atomic in line.Atomics)
             {
-                atomic.Frame = atomic.Frame with { X = atomic.Frame.X + offset };
+                atomic.Frame = atomic.Frame with { X = (reverse ? edges - atomic.Frame.Right + atomic.Margin.Left - atomic.Margin.Right : atomic.Frame.X) + offset };
             }
         }
     }
@@ -2064,6 +2085,7 @@ internal sealed partial class InlineLayout
         double lineHeight,
         double baseline,
         ComputedStyle? containerStyle,
+        bool verticalLines,
         bool hasInlineFloats,
         List<AlignedItem> aligned,
         List<(TextBox Owner, int Index)> fragments,
@@ -2079,6 +2101,10 @@ internal sealed partial class InlineLayout
         public Block.FloatSpace Floats { get; } = floats;
 
         public double Width { get; } = width;
+
+        public bool VerticalLines { get; } = verticalLines;
+
+        public double ReplacedAscent(double height) => VerticalLines ? (height - _strutHeight) / 2 + baseline : height;
 
         public ComputedStyle? ContainerStyle { get; } = containerStyle;
 
@@ -2489,6 +2515,14 @@ internal sealed partial class InlineLayout
         }
     }
 
+    private AlignedItem AlignReplaced(ImageBox image, LineState line)
+    {
+        var margin = image.Margin;
+        var height = image.Frame.Height + (line.VerticalLines ? margin.Horizontal : margin.Vertical);
+        return Align(image, line.ContainerStyle, line.Lines.Count, height, line.ReplacedAscent(height),
+            line.VerticalLines ? margin.Left : margin.Top);
+    }
+
     /// <summary>The alignment of atomic inline <paramref name="box"/>, whose frame is sized.</summary>
     private AlignedItem AlignAtomic(InlineBox box, ComputedStyle? containerStyle, int line)
     {
@@ -2549,14 +2583,6 @@ internal sealed partial class InlineLayout
         }
 
         return Align(box, containerStyle, line, marginHeight, ascent, box.Margin.Top);
-    }
-
-    /// <summary>The alignment of replaced inline <paramref name="image"/>: the
-    /// bottom edge of its margin box is its baseline (CSS 2.2 §10.8.1).</summary>
-    private AlignedItem AlignReplaced(ImageBox image, ComputedStyle? containerStyle, int line)
-    {
-        var marginHeight = image.Frame.Height + image.Margin.Vertical;
-        return Align(image, containerStyle, line, marginHeight, marginHeight, image.Margin.Top);
     }
 
     /// <summary>

@@ -70,7 +70,7 @@ public static class UaStyleSheet
         }
 
         /* HTML §15.3.3 flow content. */
-        blockquote, figure, listing, p, plaintext, pre, xmp { margin-top: 1em; margin-bottom: 1em; }
+        blockquote, figure, listing, p, plaintext, pre, xmp { margin-block-start: 1em; margin-block-end: 1em; }
         blockquote, figure { margin-left: 40px; margin-right: 40px; }
         address { font-style: italic; }
         listing, plaintext, pre, xmp { font-family: monospace; white-space: pre; }

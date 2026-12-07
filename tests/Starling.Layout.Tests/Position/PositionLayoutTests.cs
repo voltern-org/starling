@@ -93,6 +93,72 @@ public sealed class PositionLayoutTests
         _ = parent;
     }
 
+    [SpecFact]
+    [Spec("css-writing-modes-3", "https://www.w3.org/TR/css-writing-modes-3/#vertical-layout", "7.1")]
+    [DataRow("vertical-lr")]
+    [DataRow("vertical-rl")]
+    public void Position_absolute_shrink_wraps_the_vertical_inline_axis(string writingMode)
+    {
+        var root = Layout($"""
+            <body><div style="position:relative; writing-mode:{writingMode}; width:200px; height:100px">
+              <div id="a" style="position:absolute; left:10px; top:60px; padding-top:5%">
+                <div style="width:10px; height:47px"></div>
+                <div style="width:20px; height:30px"></div>
+              </div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var a = ById(root, "a")!;
+        a.Frame.Should().Be(new Rect(10, 60, 30, 52));
+    }
+
+    [SpecFact]
+    [Spec("css-position-3", "https://www.w3.org/TR/css-position-3/#abspos-margins", "4.2")]
+    [DataRow("", 100d, 37d)]
+    [DataRow("width:190px; height:93px; margin:auto", 0d, 4d)]
+    public void Position_absolute_resolves_overconstraints_in_the_containing_blocks_axes(string margins, double x, double y)
+    {
+        var root = Layout($"""
+            <body><div style="position:relative; writing-mode:vertical-rl; direction:rtl; width:200px; height:100px">
+              <div id="a" style="position:absolute; direction:ltr; width:80px; height:60px;
+                  left:10px; right:20px; top:5px; bottom:3px; {margins}"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var a = ById(root, "a")!;
+        (a.Frame.X, a.Frame.Y).Should().Be((x, y));
+    }
+
+    [SpecFact]
+    [Spec("css-grid-1", "https://www.w3.org/TR/css-grid-1/#grid-containers", "5")]
+    public void Position_absolute_lays_out_children_in_its_vertical_grid()
+    {
+        var root = Layout("""
+            <body><div style="position:absolute; display:grid; writing-mode:vertical-lr; width:100px; height:100px;
+                grid-template-columns:20px 30px; grid-template-rows:40px">
+              <div id="a" style="grid-column:2; grid-row:1"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var a = ById(root, "a")!;
+        a.Frame.Should().Be(new Rect(0, 20, 40, 30));
+    }
+
+    [SpecFact]
+    [Spec("css-writing-modes-3", "https://www.w3.org/TR/css-writing-modes-3/#orthogonal-flows", "7.3")]
+    public void Positioned_vertical_box_uses_a_horizontal_childs_block_size_in_its_inline_axis()
+    {
+        var root = Layout("""
+            <body><div style="position:relative; width:200px; height:100px">
+              <div id="a" style="position:absolute; writing-mode:vertical-lr; top:0; left:0">
+                <div style="writing-mode:horizontal-tb; width:100px; font:20px/1 monospace">ABC</div>
+              </div>
+            </div></body>
+            """, new Size(800, 600));
+
+        ById(root, "a")!.Frame.Should().Be(new Rect(0, 0, 100, 20));
+    }
+
     [TestMethod]
     public void Position_absolute_with_no_positioned_ancestor_uses_initial_containing_block()
     {

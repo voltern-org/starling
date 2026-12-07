@@ -531,7 +531,7 @@ internal sealed partial class InlineLayout
         var container = new BlockBox(containerStyle, element: null);
         var run = new TextBox(paragraph, textStyle);
         container.AppendChild(run);
-        var height = LayoutLines(container, width, measure: false, floats: null);
+        var height = LayoutLines(container, width, measure: false, floats: null, verticalLines: false);
         _tokens.Remove(run);
 
         var fragments = run.Fragments.ToArray();

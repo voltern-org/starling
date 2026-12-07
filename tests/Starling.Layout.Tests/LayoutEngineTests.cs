@@ -76,6 +76,36 @@ public sealed class LayoutEngineTests
     }
 
     [TestMethod]
+    [Spec("css-writing-modes-3", "https://www.w3.org/TR/css-writing-modes-3/#block-flow")]
+    [DataRow("vertical-lr", 0, 20)]
+    [DataRow("vertical-rl", 80, 60)]
+    public void Vertical_text_wraps_into_columns(string mode, int firstX, int secondX)
+    {
+        var root = Layout($"""
+            <section style="writing-mode:{mode};width:100px;height:35px;font:16px/20px monospace">ab cd</section>
+            """, new Size(800, 600));
+        var section = FindBox(root, "section")!;
+        var lineBox = section.Children.Single();
+        var words = AllFragments(lineBox).Where(f => !string.IsNullOrWhiteSpace(f.Text)).ToArray();
+        words.Should().HaveCount(2);
+        (lineBox.Frame.X + words[0].X).Should().Be(firstX);
+        (lineBox.Frame.X + words[1].X).Should().Be(secondX);
+        words[1].Y.Should().Be(0);
+    }
+
+    [TestMethod]
+    [Spec("css-writing-modes-3", "https://www.w3.org/TR/css-writing-modes-3/#bidi-algo")]
+    public void Replaced_inline_boxes_follow_the_right_to_left_line_direction()
+    {
+        var root = Layout("""
+            <section style="direction:rtl;width:100px"><canvas width="30" height="20"></canvas><canvas width="15" height="20"></canvas></section>
+            """, new Size(800, 600));
+        var images = FindBox(root, "section")!.Children.Single().Children.OfType<ImageBox>().ToArray();
+        images[0].Frame.X.Should().Be(70);
+        images[1].Frame.X.Should().Be(55);
+    }
+
+    [TestMethod]
     public void Inline_text_runs_get_wrapped_into_anonymous_block()
     {
         var root = Layout("<body><p>some words here</p></body>", new Size(800, 600));

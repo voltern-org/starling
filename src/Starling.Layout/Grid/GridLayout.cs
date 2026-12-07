@@ -63,11 +63,6 @@ internal sealed class GridLayout
             }
         }
 
-        if (items.Count == 0)
-        {
-            return explicitHeight ?? 0;
-        }
-
         var n = items.Count;
 
         var style = container.Style;
@@ -165,8 +160,8 @@ internal sealed class GridLayout
             (numCols, numRows) = (crossCount, flowCount);
         }
 
-        numCols = Math.Max(numCols, Math.Max(1, explicitCols));
-        numRows = Math.Max(numRows, Math.Max(1, explicitRows));
+        numCols = n == 0 ? explicitCols : Math.Max(numCols, explicitCols);
+        numRows = n == 0 ? explicitRows : Math.Max(numRows, explicitRows);
 
         if (!subgrid.IsStandalone)
         {
@@ -198,6 +193,7 @@ internal sealed class GridLayout
         var aAlign = new Align[n];
         var fixedW = new double?[n];
         (bool Columns, bool Rows)[]? subgridItems = null;
+        (double Min, double Max)?[]? verticalInlineSizes = null;
         var maxContentW = new double[n];
         for (var i = 0; i < n; i++)
         {
@@ -222,7 +218,20 @@ internal sealed class GridLayout
             // Max-content contribution: an explicit fixed width wins; percent
             // and calc widths (cyclic vs. the track) measure like auto.
             fixedW[i] = FixedWidth(item.Style);
-            maxContentW[i] = fixedW[i] ?? MeasureMaxContent(item, null);
+            if (IsVertical(Keyword(item.Style, PropertyId.WritingMode)) && item is not ImageBox
+                && !BlockLayout.IsFlexContainer(item.Style) && !BlockLayout.IsGridContainer(item.Style)
+                && !Table.TableLayout.IsTable(item))
+            {
+                var sizes = _block.VerticalIntrinsicInlineSizes(item, containerWidth);
+                (verticalInlineSizes ??= new (double Min, double Max)?[n])[i] = sizes;
+                var height = BlockLayout.ContentBoxSize(item,
+                    BlockLayout.ResolveHeight(item.Style, PropertyId.Height, null, _viewport, allowAuto: true), horizontal: false);
+                maxContentW[i] = fixedW[i] ?? _block.LayoutVerticalItem(item, height ?? sizes.Max, null, containerWidth, measure: true);
+            }
+            else
+            {
+                maxContentW[i] = fixedW[i] ?? MeasureMaxContent(item, null);
+            }
         }
 
         var stretchCols = IsStretchContent(style, horizontalContent);
@@ -253,7 +262,10 @@ internal sealed class GridLayout
                 var colMin = new double[numCols];
                 for (var i = 0; i < n; i++)
                 {
-                    DistributeContribution(colMin, colTracks, placements[i].Col, placements[i].ColSpan, MinimumContentWidth(items[i], fixedW[i], maxContentW[i]) + outside[i], columnGap);
+                    var minWidth = verticalInlineSizes?[i] is not null
+                        ? maxContentW[i]
+                        : MinimumContentWidth(items[i], fixedW[i], maxContentW[i]);
+                    DistributeContribution(colMin, colTracks, placements[i].Col, placements[i].ColSpan, minWidth + outside[i], columnGap);
                 }
 
                 colSizes = SizeTracks(colTracks, colContrib, colMin, availableWidth, columnGap, stretchCols);
@@ -342,6 +354,10 @@ internal sealed class GridLayout
                 blockContent[i] = h;
                 hasExplicitH[i] = true;
             }
+            else if (verticalInlineSizes?[i] is { } sizes)
+            {
+                blockContent[i] = sizes.Max;
+            }
             else
             {
                 var content = _block.LayoutItem(item, inline[i], null, ParentTracks(i, null, null), measure: true);
@@ -373,7 +389,9 @@ internal sealed class GridLayout
                 var rowMin = new double[numRows];
                 for (var i = 0; i < n; i++)
                 {
-                    var minHeight = MinimumContentHeight(items[i], blockContent[i], hasExplicitH[i]);
+                    var minHeight = !hasExplicitH[i] && verticalInlineSizes?[i] is { } sizes
+                        ? sizes.Min
+                        : MinimumContentHeight(items[i], blockContent[i], hasExplicitH[i]);
                     DistributeContribution(rowMin, rowTracks, placements[i].Row, placements[i].RowSpan, minHeight + pad[i].V + items[i].Margin.Vertical, rowGap);
                 }
 
@@ -403,7 +421,9 @@ internal sealed class GridLayout
             areaHeight[i] = subgridItems?[i].Rows == true ? null : PercentageHeight(items[i], SpanExtent(rowY, rowSizes, p.Row, p.RowSpan));
             if (areaHeight[i] is { } h && fixedW[i] is null)
             {
-                var measured = MeasureMaxContent(items[i], h);
+                var measured = verticalInlineSizes?[i] is not null
+                    ? _block.LayoutVerticalItem(items[i], h, null, containerWidth, measure: true)
+                    : MeasureMaxContent(items[i], h);
                 columnsChanged |= measured != maxContentW[i];
                 maxContentW[i] = measured;
             }
@@ -434,7 +454,26 @@ internal sealed class GridLayout
                 ?? (effA[i] == Align.Stretch
                     ? Math.Max(emptyRows && SpansAutoMin(rowTracks, p.Row, p.RowSpan) ? blockContent[i] : 0, cellH - pad[i].V - margin.Vertical)
                     : blockContent[i]);
-            _block.LayoutItem(item, contentW, contentH, ParentTracks(i, rowY, rowSizes));
+            if (verticalInlineSizes?[i] is { } sizes)
+            {
+                if (areaHeight[i] is null && !hasExplicitH[i] && effA[i] != Align.Stretch)
+                {
+                    var availableHeight = Math.Max(0, cellH - pad[i].V - margin.Vertical);
+                    contentH = Math.Min(sizes.Max, Math.Max(sizes.Min, availableHeight));
+                }
+
+                if (effJ[i] != Align.Stretch
+                    && BlockLayout.ResolveLength(item.Style, PropertyId.Width, cellW, _viewport, allowAuto: true) is null)
+                {
+                    contentW = _block.LayoutVerticalItem(item, contentH, null, cellW, measure: true);
+                }
+
+                _block.LayoutVerticalItem(item, contentH, contentW, cellW, measure: false);
+            }
+            else
+            {
+                _block.LayoutItem(item, contentW, contentH, ParentTracks(i, rowY, rowSizes));
+            }
 
             var outerW = contentW + pad[i].H;
             var outerH = contentH + pad[i].V;
@@ -446,7 +485,80 @@ internal sealed class GridLayout
             item.Frame = new Rect(x, y, outerW, outerH);
         }
 
+        container.GridPositioningTracks = new PositioningTracks(
+            new PositioningAxis(colX, colSizes, colLineNames, explicitCols, reverseX, IsRow: vertical),
+            new PositioningAxis(rowY, rowSizes, rowLineNames, explicitRows, reverseY, IsRow: !vertical));
         return explicitHeight ?? totalHeight;
+    }
+
+    internal sealed record PositioningTracks(PositioningAxis Horizontal, PositioningAxis Vertical)
+    {
+        public Rect ContainingArea(ComputedStyle? childStyle, Rect paddingBox, Edges padding)
+        {
+            var (left, right) = Horizontal.ResolveEdges(childStyle, paddingBox.Width, padding.Left, padding.Right);
+            var (top, bottom) = Vertical.ResolveEdges(childStyle, paddingBox.Height, padding.Top, padding.Bottom);
+            return new Rect(paddingBox.X + left, paddingBox.Y + top, right - left, bottom - top);
+        }
+    }
+
+    internal readonly record struct PositioningAxis(
+        double[] Positions, double[] Sizes, GridLineNames? Names, int ExplicitTracks, bool Reversed, bool IsRow)
+    {
+        public (double Start, double End) ResolveEdges(ComputedStyle? style, double extent, double before, double after)
+        {
+            Classify(style?.Get(IsRow ? PropertyId.GridRowStart : PropertyId.GridColumnStart),
+                Names, ExplicitTracks, isStart: true, out var startKind, out var startNumber, out var startName);
+            Classify(style?.Get(IsRow ? PropertyId.GridRowEnd : PropertyId.GridColumnEnd),
+                Names, ExplicitTracks, isStart: false, out var endKind, out var endNumber, out var endName);
+
+            var start = startKind == LineKind.Line ? LineIndex(startNumber) : (int?)null;
+            var end = endKind == LineKind.Line ? LineIndex(endNumber) : (int?)null;
+            if (start is { } startIndex && endKind == LineKind.Span)
+            {
+                end = SpanEdge(startIndex, endName, endNumber, forward: true);
+            }
+            if (end is { } endIndex && startKind == LineKind.Span)
+            {
+                start = SpanEdge(endIndex, startName, startNumber, forward: false);
+            }
+
+            // Lines outside the laid-out grid act like auto. An abspos
+            // descendant must never create implicit tracks.
+            if (!HasLine(start))
+            {
+                start = null;
+            }
+            if (!HasLine(end))
+            {
+                end = null;
+            }
+            if (start > end)
+            {
+                (start, end) = (end, start);
+            }
+            if (start == end)
+            {
+                end = null;
+            }
+
+            var contentOffset = Reversed ? after : before;
+            var logicalStart = start is { } s ? contentOffset + StartEdge(s) : 0;
+            var logicalEnd = end is { } e ? contentOffset + EndEdge(e) : extent;
+            logicalEnd = Math.Max(logicalStart, logicalEnd);
+            return Reversed ? (extent - logicalEnd, extent - logicalStart) : (logicalStart, logicalEnd);
+        }
+
+        private int LineIndex(int number) => number > 0 ? number - 1 : ExplicitTracks + 1 + number;
+
+        private bool HasLine(int? line) => Positions.Length > 0 && line >= 0 && line <= Positions.Length;
+
+        private int SpanEdge(int anchor, string? name, int count, bool forward)
+            => name is null ? anchor + (forward ? count : -count)
+                : GridLineNames.FindSpanEdge(Names, name, count, anchor, ExplicitTracks, forward);
+
+        // The two edges of an interior line bound its gutter.
+        private double StartEdge(int line) => line < Positions.Length ? Positions[line] : Positions[^1] + Sizes[^1];
+        private double EndEdge(int line) => line > 0 ? Positions[line - 1] + Sizes[line - 1] : Positions[0];
     }
 
     // ====================================================================

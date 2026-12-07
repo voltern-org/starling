@@ -46,6 +46,78 @@ public sealed class StaticPositionFallbackTests
     }
 
     [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#abspos-layout", section: "4")]
+    [DataRow("vertical-rl", "ltr", 160, 10)]
+    [DataRow("vertical-rl", "rtl", 160, 140)]
+    [DataRow("vertical-lr", "rtl", 10, 140)]
+    [DataRow("sideways-lr", "ltr", 10, 140)]
+    public void Horizontal_child_honors_the_vertical_containing_blocks_start_edges(
+        string writingMode, string direction, int x, int y)
+    {
+        var root = Layout($"""
+            <body style="margin:0"><div style="position:relative; width:200px; height:180px;
+                writing-mode:{writingMode}; direction:{direction}">
+              <div id="abs" style="position:absolute; writing-mode:horizontal-tb; direction:ltr;
+                  inset:10px; width:30px; height:30px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var abs = FindBox(root, b => b.Element?.GetAttribute("id") == "abs")!;
+        abs.Frame.Should().Be(new Rect(x, y, 30, 30));
+    }
+
+    [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#abspos-margins", section: "4.2")]
+    public void Horizontal_child_splits_negative_auto_margins_on_the_vertical_containing_blocks_block_axis()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; writing-mode:vertical-lr;
+                width:100px; height:100px">
+              <div id="abs" style="position:absolute; writing-mode:horizontal-tb; inset:0;
+                  width:120px; height:120px; margin:auto"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var abs = FindBox(root, b => b.Element?.GetAttribute("id") == "abs")!;
+        abs.Frame.Should().Be(new Rect(-10, 0, 120, 120));
+    }
+
+    [SpecFact]
+    [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#abspos", section: "10")]
+    public void Orthogonal_absolute_grid_child_uses_the_selected_grid_area()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div id="grid" style="position:relative; display:grid;
+                grid-template-columns:100px 200px; grid-template-rows:60px 120px; padding:10px 20px">
+              <div id="abs" style="position:absolute; writing-mode:vertical-lr; grid-area:2 / 2 / 3 / 3;
+                  width:30px; height:40px; right:5px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var abs = FindBox(root, b => b.Element?.GetAttribute("id") == "abs")!;
+        abs.Frame.Should().Be(new Rect(265, 60, 30, 40));
+    }
+
+    [SpecFact]
+    [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#abspos-containing-block", section: "10.1")]
+    public void Orthogonal_absolute_grid_descendant_uses_grid_insets_and_its_own_static_position()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; display:grid;
+                grid-template-columns:100px 200px; grid-template-rows:60px 120px; padding:10px 20px">
+              <div style="grid-area:2 / 2">
+                <div style="height:25px"></div>
+                <div id="abs" style="position:absolute; writing-mode:vertical-lr; grid-column:1 / 2;
+                    width:30px; height:40px; right:5px"></div>
+              </div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var abs = FindBox(root, b => b.Element?.GetAttribute("id") == "abs")!;
+        abs.Frame.Should().Be(new Rect(-35, 25, 30, 40));
+    }
+
+    [SpecFact]
     public void Absolute_box_with_no_insets_keeps_its_hypothetical_flow_position()
     {
         // The abs box follows a 120px sibling, so its static position is

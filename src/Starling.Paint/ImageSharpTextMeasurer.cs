@@ -182,7 +182,8 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
 
         var font = GetFont((float)fontSize, spec);
         var (ascent, _, leading) = ScaledMetrics(font);
-        return ascent + (leading / 2.0);
+        // Match inline layout: an odd pixel of leading goes below the baseline.
+        return ascent + Math.Floor(leading / 2.0);
     }
 
     public CharWidths? CharWidths(double fontSize, FontSpec spec)

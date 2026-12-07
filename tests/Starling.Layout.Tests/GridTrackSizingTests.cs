@@ -29,6 +29,40 @@ public sealed class GridTrackSizingTests
         return new LayoutEngine(engine).LayoutDocument(HtmlParser.Parse(html), viewport);
     }
 
+    [SpecFact]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-item-sizing", "6.2")]
+    public void Orthogonal_grid_item_sizes_to_its_vertical_contents()
+    {
+        var root = Layout("""
+            <body><div style="display:grid; grid:100px / 200px; place-items:start">
+              <div id="item" style="writing-mode:vertical-lr">
+                <div style="width:10px; height:47px"></div>
+                <div style="width:20px; height:30px"></div>
+              </div>
+            </div></body>
+            """, new Size(800, 600));
+
+        ById(root, "item")!.Frame.Should().Be(new Rect(0, 0, 30, 47));
+    }
+
+    [SpecFact]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-items", "6")]
+    public void Direct_text_in_a_vertical_grid_forms_a_vertical_line()
+    {
+        var root = Layout("""
+            <body><div id="grid" style="display:grid; writing-mode:vertical-lr; place-items:start;
+                grid:100px / 100px; font:20px/1 monospace">ABC</div></body>
+            """, new Size(800, 600));
+
+        var item = ById(root, "grid")!.Children.Single();
+        var text = (TextBox)item.Children.Single();
+        var fragment = text.Fragments.Single();
+        fragment.Text.Should().Be("ABC");
+        fragment.Width.Should().Be(20);
+        item.Frame.Width.Should().Be(20);
+        item.Frame.Height.Should().Be(fragment.Height);
+    }
+
     [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#track-sizing", section: "7.2")]
     public void Grid_template_rows_sizes_fixed_rows()

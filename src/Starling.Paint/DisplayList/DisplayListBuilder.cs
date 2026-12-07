@@ -103,7 +103,7 @@ public sealed partial class DisplayListBuilder
 
     // Per line of each inline formatting context, the end of its last ink; a
     // space before it carries text decorations. Built once per Build call.
-    private readonly Dictionary<Box, Dictionary<double, double>> _lineInkEnds = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Box, Dictionary<(bool Sideways, double Line), double>> _lineInkEnds = new(ReferenceEqualityComparer.Instance);
 
     public DisplayListBuilder() : this(CancellationToken.None) { }
 
@@ -2622,8 +2622,8 @@ public sealed partial class DisplayListBuilder
         return baseStyle;
     }
 
-    private void EmitStyledTextFragments(TextBox text, int start, int end, ComputedStyle? style, double x, double y,
-        DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    private void EmitStyledTextFragments(TextBox text, int start, int end, ComputedStyle? style, double frameX, double frameY,
+        DisplayList list, Matrix2D currentTransform, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
         var color = style?.GetColor(PropertyId.Color) ?? CssColor.Black;
         // HTML placeholder text renders muted (the UA ::placeholder default —
@@ -2662,11 +2662,25 @@ public sealed partial class DisplayListBuilder
                 continue;
             }
 
+            var run = frag;
+            var runX = frameX;
+            var runY = frameY;
+            var runMatrix = currentTransform;
+            var sidewaysTransform = Matrix2D.Identity;
+            if (frag.Sideways)
+            {
+                sidewaysTransform = new Matrix2D(0, 1, -1, 0, frameX + frag.X + frag.Width, frameY + frag.Y);
+                runMatrix = currentTransform.Multiply(sidewaysTransform);
+                run = frag with { X = 0, Y = 0, Width = frag.Height, Height = frag.Width };
+                runX = 0;
+                runY = 0;
+            }
+
             if (cull is { } visible)
             {
-                var top = Math.Min(frag.Y, frag.Y + frag.Baseline - fontSize);
-                var bottom = Math.Max(frag.Y + frag.Height, frag.Y + frag.Baseline + (fontSize * 0.3));
-                var reachBox = TransformedAabb(new Rect(x + frag.X - reach, y + top - reach, frag.Width + (2 * reach), bottom - top + (2 * reach)), current);
+                var top = Math.Min(run.Y, run.Y + run.Baseline - fontSize);
+                var bottom = Math.Max(run.Y + run.Height, run.Y + run.Baseline + (fontSize * 0.3));
+                var reachBox = TransformedAabb(new Rect(runX + run.X - reach, runY + top - reach, run.Width + (2 * reach), bottom - top + (2 * reach)), runMatrix);
                 list.Ink?.Include(reachBox);
                 if (!Intersects(reachBox, visible))
                 {
@@ -2674,15 +2688,37 @@ public sealed partial class DisplayListBuilder
                 }
             }
 
+            var whitespace = string.IsNullOrWhiteSpace(frag.Text);
+            var hasFollowingInk = whitespace
+                && decorations.Count > 0
+                && run.Width > 0
+                && LineInkEnd(text, frag.Sideways, frag.Sideways ? frag.X : frag.Y)
+                    > (frag.Sideways ? frag.Y : frag.X) + run.Width;
+
+            if (frag.Sideways)
+            {
+                list.Add(new PushTransform(sidewaysTransform));
+            }
+
+            EmitFragment(index, run, runX, runY, runMatrix, whitespace, hasFollowingInk);
+
+            if (frag.Sideways)
+            {
+                list.Add(PopTransform.Instance);
+            }
+        }
+
+        void EmitFragment(int index, TextFragment frag, double x, double y, Matrix2D current, bool whitespace, bool hasFollowingInk)
+        {
             var selected = marks is null ? null : EmitSelectionHighlight(marks, index, frag, x, y, list, current, cull);
-            if (string.IsNullOrWhiteSpace(frag.Text))
+            if (whitespace)
             {
                 // CSS Text 3 §4.1.2: a space at the end of a line is removed,
                 // so only a space with content after it on its line carries the
                 // decorations.
-                if (decorations.Count > 0 && frag.Width > 0 && LineInkEnd(text, frag.Y) > frag.X + frag.Width)
+                if (hasFollowingInk)
                 {
-                    EmitDecorations(frag);
+                    EmitDecorations();
                 }
 
                 if (marks is not null)
@@ -2690,12 +2726,12 @@ public sealed partial class DisplayListBuilder
                     EmitMarkDecorations(marks, index, frag, x, y, fontSize, spec, color, list, current, cull);
                 }
 
-                continue;
+                return;
             }
 
             if (selected is null || !RecolorsSelection(selected, shadow))
             {
-                EmitGlyphs(frag, color, shadow);
+                EmitGlyphs(color, shadow);
             }
             else
             {
@@ -2712,7 +2748,7 @@ public sealed partial class DisplayListBuilder
 
             if (frag.Width > 0)
             {
-                EmitDecorations(frag);
+                EmitDecorations();
             }
 
             if (marks is not null)
@@ -2728,99 +2764,100 @@ public sealed partial class DisplayListBuilder
                 }
 
                 list.Add(new PushClip(clip));
-                EmitGlyphs(frag, glyphColor, glyphShadow);
+                EmitGlyphs(glyphColor, glyphShadow);
                 list.Add(PopClip.Instance);
             }
-        }
 
-        void EmitGlyphs(TextFragment frag, CssColor color, CssTextShadow shadow)
-        {
-            var baselineY = y + frag.Y + frag.Baseline;
-            // Cull bounds: the glyph run sits on the baseline. Cover ascent
-            // (≈ font size above the baseline) and a small descent below so the
-            // AABB safely encloses the rasterized glyphs.
-            var glyphBounds = new Rect(
-                x + frag.X,
-                baselineY - fontSize,
-                frag.Width,
-                fontSize * 1.3d);
-
-            // text-shadow (CSS Text Decoration 3 §5): paint each layer beneath
-            // the foreground glyphs, back-to-front. Per spec the first listed
-            // layer renders on top, so emit the list in reverse.
-            for (var i = shadow.Layers.Count - 1; i >= 0; i--)
+            void EmitGlyphs(CssColor glyphColor, CssTextShadow glyphShadow)
             {
-                var layer = shadow.Layers[i];
-                var layerColor = layer.Color ?? color;
-                if (layerColor.A == 0)
+                var baselineY = y + frag.Y + frag.Baseline;
+                // Cull bounds: the glyph run sits on the baseline. Cover ascent
+                // (≈ font size above the baseline) and a small descent below so the
+                // AABB safely encloses the rasterized glyphs.
+                var glyphBounds = new Rect(
+                    x + frag.X,
+                    baselineY - fontSize,
+                    frag.Width,
+                    fontSize * 1.3d);
+
+                // text-shadow (CSS Text Decoration 3 §5): paint each layer beneath
+                // the foreground glyphs, back-to-front. Per spec the first listed
+                // layer renders on top, so emit the list in reverse.
+                for (var i = glyphShadow.Layers.Count - 1; i >= 0; i--)
                 {
-                    continue;
+                    var layer = glyphShadow.Layers[i];
+                    var layerColor = layer.Color ?? glyphColor;
+                    if (layerColor.A == 0)
+                    {
+                        continue;
+                    }
+
+                    // CSS shadow offsets are physical, so map them back into glyph coordinates.
+                    var (offsetX, offsetY) = frag.Sideways ? (layer.OffsetY, -layer.OffsetX) : (layer.OffsetX, layer.OffsetY);
+                    var shadowBounds = new Rect(
+                        glyphBounds.X + offsetX - layer.Blur,
+                        glyphBounds.Y + offsetY - layer.Blur,
+                        glyphBounds.Width + 2 * layer.Blur,
+                        glyphBounds.Height + 2 * layer.Blur);
+                    Emit(list, new DrawTextShadow
+                    {
+                        Text = frag.Text,
+                        X = x + frag.X,
+                        BaselineY = baselineY,
+                        FontSize = fontSize,
+                        Color = layerColor,
+                        OffsetX = offsetX,
+                        OffsetY = offsetY,
+                        Blur = layer.Blur,
+                        Font = spec,
+                        Shaped = frag.Shaped,
+                    }, shadowBounds, current, cull);
                 }
 
-                var shadowBounds = new Rect(
-                    glyphBounds.X + layer.OffsetX - layer.Blur,
-                    glyphBounds.Y + layer.OffsetY - layer.Blur,
-                    glyphBounds.Width + 2 * layer.Blur,
-                    glyphBounds.Height + 2 * layer.Blur);
-                Emit(list, new DrawTextShadow
+                Emit(list, new DrawText
                 {
                     Text = frag.Text,
                     X = x + frag.X,
                     BaselineY = baselineY,
                     FontSize = fontSize,
-                    Color = layerColor,
-                    OffsetX = layer.OffsetX,
-                    OffsetY = layer.OffsetY,
-                    Blur = layer.Blur,
+                    Color = glyphColor,
                     Font = spec,
                     Shaped = frag.Shaped,
-                }, shadowBounds, current, cull);
+                }, glyphBounds, current, cull);
             }
 
-            Emit(list, new DrawText
+            void EmitDecorations()
             {
-                Text = frag.Text,
-                X = x + frag.X,
-                BaselineY = baselineY,
-                FontSize = fontSize,
-                Color = color,
-                Font = spec,
-                Shaped = frag.Shaped,
-            }, glyphBounds, current, cull);
-        }
-
-        void EmitDecorations(TextFragment frag)
-        {
-            var baselineY = y + frag.Y + frag.Baseline;
-            var glyphBounds = new Rect(x + frag.X, baselineY - fontSize, frag.Width, fontSize * 1.3d);
-            foreach (var decoration in decorations)
-            {
-                // Decoration position/thickness depend on real font metrics, so
-                // emit a typed primitive carrying the run geometry + style and
-                // let the backend resolve exact y-offsets from the resolved
-                // face (CSS Text Decoration 3 §2). Cull bounds cover the full
-                // glyph box, which encloses all three line positions.
-                Emit(list, new DrawTextDecoration
+                var baselineY = y + frag.Y + frag.Baseline;
+                var glyphBounds = new Rect(x + frag.X, baselineY - fontSize, frag.Width, fontSize * 1.3d);
+                foreach (var decoration in decorations)
                 {
-                    X = x + frag.X,
-                    Width = frag.Width,
-                    BaselineY = baselineY,
-                    FontSize = fontSize,
-                    Color = decoration.Color,
-                    Lines = decoration.Lines,
-                    Style = decoration.Style,
-                    Thickness = decoration.Thickness,
-                    UnderlineOffset = decoration.UnderlineOffset,
-                    Font = spec,
-                }, glyphBounds, current, cull);
+                    // Decoration position/thickness depend on real font metrics, so
+                    // emit a typed primitive carrying the run geometry + style and
+                    // let the backend resolve exact y-offsets from the resolved
+                    // face (CSS Text Decoration 3 §2). Cull bounds cover the full
+                    // glyph box, which encloses all three line positions.
+                    Emit(list, new DrawTextDecoration
+                    {
+                        X = x + frag.X,
+                        Width = frag.Width,
+                        BaselineY = baselineY,
+                        FontSize = fontSize,
+                        Color = decoration.Color,
+                        Lines = decoration.Lines,
+                        Style = decoration.Style,
+                        Thickness = decoration.Thickness,
+                        UnderlineOffset = decoration.UnderlineOffset,
+                        Font = spec,
+                    }, glyphBounds, current, cull);
+                }
             }
         }
     }
 
-    /// <summary>The right end of the last non-white-space text on the line at
-    /// <paramref name="lineY"/> of <paramref name="text"/>'s inline formatting
-    /// context, or negative infinity when the line has none.</summary>
-    private double LineInkEnd(TextBox text, double lineY)
+    /// <summary>The greatest inline end of non-whitespace text on the line,
+    /// or negative infinity when the line has none.</summary>
+    private double LineInkEnd(TextBox text, bool sideways, double line)
     {
         Box context = text.Parent!;
         while (context is InlineBox && context.Parent is { } parent
@@ -2837,9 +2874,9 @@ public sealed partial class DisplayListBuilder
             _lineInkEnds.Add(context, ends);
         }
 
-        return ends.TryGetValue(lineY, out var end) ? end : double.NegativeInfinity;
+        return ends.TryGetValue((sideways, line), out var end) ? end : double.NegativeInfinity;
 
-        static void Collect(Box box, Dictionary<double, double> ends)
+        static void Collect(Box box, Dictionary<(bool Sideways, double Line), double> ends)
         {
             foreach (var child in box.Children)
             {
@@ -2849,7 +2886,9 @@ public sealed partial class DisplayListBuilder
                     {
                         if (!string.IsNullOrWhiteSpace(f.Text))
                         {
-                            ends[f.Y] = Math.Max(ends.GetValueOrDefault(f.Y, double.NegativeInfinity), f.X + f.Width);
+                            var key = (f.Sideways, f.Sideways ? f.X : f.Y);
+                            var end = f.Sideways ? f.Y + f.Height : f.X + f.Width;
+                            ends[key] = Math.Max(ends.GetValueOrDefault(key, double.NegativeInfinity), end);
                         }
                     }
                 }
