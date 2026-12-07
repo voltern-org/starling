@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
@@ -389,9 +390,9 @@ internal sealed partial class InlineLayout
         var wordSpacing = ResolveSpacing(effectiveStyle, PropertyId.WordSpacing, localFontSize);
         var tabSize = ResolveTabSize(effectiveStyle, localFontSize, localSpec);
         var breakMode = ResolveBreakMode(effectiveStyle);
-        var keepAll = effectiveStyle?.Get(PropertyId.WordBreak) is CssKeyword { Name: "keep-all" };
+        var wrapping = LineBreakRules.CharacterWrappingFor(effectiveStyle);
 
-        var segments = SegmentTokens(run, effectiveStyle, ws, tabSize, localFontSize, localSpec);
+        var segments = SegmentTokens(run, effectiveStyle, ws, tabSize, localFontSize, localSpec, wrapping);
         for (var s = 0; s < segments.Length; s++)
         {
             if (s > 0)
@@ -409,7 +410,7 @@ internal sealed partial class InlineLayout
 
             foreach (var token in segments[s])
             {
-                LayoutToken(run.Owner, token, ws, breakMode, keepAll,
+                LayoutToken(run.Owner, token, ws, breakMode, wrapping,
                     localFontSize, localSpec, localLineHeight, localBaseline,
                     letterSpacing, wordSpacing,
                     fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, ref openWords, indent);
@@ -429,7 +430,8 @@ internal sealed partial class InlineLayout
         WhiteSpaceMode ws,
         double tabSize,
         double fontSize,
-        FontSpec spec)
+        FontSpec spec,
+        CharacterWrapping wrapping)
     {
         if (_tokens.TryGetValue(run.Owner, out var cached)
             && ReferenceEquals(cached.Text, run.Text)
@@ -453,10 +455,9 @@ internal sealed partial class InlineLayout
                 ? SplitOnNewlines(text)
                 : new[] { ws.CollapseSpaces ? NormalizeWhitespace(text) : text };
             segments = new Token[parts.Length][];
-            var keepAll = style?.Get(PropertyId.WordBreak) is CssKeyword { Name: "keep-all" };
             for (var i = 0; i < parts.Length; i++)
             {
-                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec, keepAll)];
+                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec, wrapping)];
             }
         }
 
@@ -476,7 +477,7 @@ internal sealed partial class InlineLayout
         Token token,
         WhiteSpaceMode ws,
         BreakMode breakMode,
-        bool keepAll,
+        CharacterWrapping wrapping,
         double fontSize,
         FontSpec spec,
         double lineHeight,
@@ -522,9 +523,9 @@ internal sealed partial class InlineLayout
 
             if (ws.BreakSpaces && ws.Wrap && cursorX + spaceWidth > LineRight + WrapTolerance)
             {
-                // A break opportunity follows each space, including the first
-                // space after a word. Keep that first space with the word.
-                if (openWords is { } wordsBeforeSpace)
+                // Break-spaces keeps the first space with the preceding word
+                // unless line-break:anywhere also allows a break before it.
+                if (wrapping != CharacterWrapping.Anywhere && openWords is { } wordsBeforeSpace)
                 {
                     if (TryMoveWordsToNextLine(wordsBeforeSpace, spaceWidth, lineHeight, lineOrigin,
                         fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight))
@@ -566,7 +567,7 @@ internal sealed partial class InlineLayout
         // between their characters is allowed (CSS Text 3 §5.1). A word that
         // cannot wrap never starts one.
         UnbreakableWords? joinedTo = openWords is { } open
-            && (!ws.Wrap || (!open.AfterSpace && !LineBreakRules.IsBreakBetweenWords(open.LastWord, token.Text, keepAll)))
+            && (!ws.Wrap || (!open.AfterSpace && !LineBreakRules.IsBreakBetweenWords(open.LastWord, token.Text, wrapping)))
                 ? open
                 : null;
         if (joinedTo is { } words && overflows)
@@ -578,8 +579,7 @@ internal sealed partial class InlineLayout
             }
             else if (breakMode != BreakMode.None && contentX > lineOrigin)
             {
-                // overflow-wrap and word-break allow an emergency break
-                // between any two characters when no other break fits.
+                // Emergency wrapping applies when no ordinary opportunity fits.
                 BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
                 cursorX = LineLeft + pendingStartEdge;
                 firstLine = false;
@@ -597,9 +597,7 @@ internal sealed partial class InlineLayout
         var leadingEdge = pendingStartEdge;
         var firstFragment = fragments.Count;
 
-        // If a single word still overflows the line and breaking inside words is
-        // allowed (overflow-wrap: anywhere/break-word or word-break: break-all),
-        // split it character-by-character at the available width.
+        // A token wider than an empty line can use an emergency opportunity.
         var lineHasContent = cursorX - pendingStartEdge > LineLeft + 0.0001;
         if (ws.Wrap && !lineHasContent)
         {
@@ -785,7 +783,7 @@ internal sealed partial class InlineLayout
         double tabSize,
         double fontSize,
         FontSpec spec,
-        bool keepAll)
+        CharacterWrapping wrapping)
     {
         if (segment.Length == 0)
         {
@@ -841,11 +839,23 @@ internal sealed partial class InlineLayout
             var wordStart = i;
             while (i < segment.Length && segment[i] != ' ' && segment[i] != '\t')
             {
-                i++;
-                if (LineBreakRules.IsBreakAfterHyphen(segment, i)
-                    || (ws.Wrap && LineBreakRules.IsEastAsianBreak(segment, i, keepAll)))
+                if (ws.Wrap && wrapping is CharacterWrapping.BreakAll or CharacterWrapping.Anywhere)
                 {
-                    break;
+                    var unitStart = i;
+                    i += StringInfo.GetNextTextElementLength(segment.AsSpan(i));
+                    if (LineBreakRules.CanBreakAfterUnit(segment, unitStart, i, wrapping))
+                    {
+                        break;
+                    }
+                }
+                else
+                {
+                    i++;
+                    if (LineBreakRules.IsBreakAfterHyphen(segment, i)
+                        || (ws.Wrap && LineBreakRules.IsEastAsianBreak(segment, i, wrapping == CharacterWrapping.KeepAll)))
+                    {
+                        break;
+                    }
                 }
             }
 
@@ -950,13 +960,8 @@ internal sealed partial class InlineLayout
     /// <summary>How an over-long word may break inside itself.</summary>
     private enum BreakMode { None, Anywhere }
 
-    /// <summary>
-    /// Resolve the in-word emergency break policy from <c>overflow-wrap</c> and
-    /// <c>word-break</c> (CSS Text 3 §6.2 / §6.4). <c>overflow-wrap: anywhere |
-    /// break-word</c> and <c>word-break: break-all</c> all permit breaking a
-    /// word that would otherwise overflow; <c>word-break: keep-all</c> and the
-    /// initial values do not.
-    /// </summary>
+    /// <summary>CSS Text 3 §5.5: overflow-wrap adds emergency opportunities
+    /// only when an otherwise unbreakable token overflows.</summary>
     private static BreakMode ResolveBreakMode(ComputedStyle? style)
     {
         if (style is null)
@@ -965,11 +970,6 @@ internal sealed partial class InlineLayout
         }
 
         if (style.Get(PropertyId.OverflowWrap) is CssKeyword { Name: "anywhere" or "break-word" })
-        {
-            return BreakMode.Anywhere;
-        }
-
-        if (style.Get(PropertyId.WordBreak) is CssKeyword { Name: "break-all" })
         {
             return BreakMode.Anywhere;
         }

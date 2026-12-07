@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text;
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
 
 namespace Starling.Layout.Inline;
+
+internal enum CharacterWrapping { Normal = 0, KeepAll, BreakAll, Anywhere }
 
 /// <summary>
 /// Soft wrap opportunities inside a run of non-space text (CSS Text 3 §5.1,
@@ -13,6 +19,28 @@ namespace Starling.Layout.Inline;
 /// </summary>
 internal static class LineBreakRules
 {
+    public static CharacterWrapping CharacterWrappingFor(ComputedStyle? style)
+        => style?.Get(PropertyId.LineBreak) is CssKeyword { Name: "anywhere" } ? CharacterWrapping.Anywhere
+            : style?.Get(PropertyId.WordBreak) switch
+            {
+                CssKeyword { Name: "break-all" } => CharacterWrapping.BreakAll,
+                CssKeyword { Name: "keep-all" } => CharacterWrapping.KeepAll,
+                _ => CharacterWrapping.Normal,
+            };
+
+    // CSS Text 3 §§5.2–5.3: anywhere permits all typographic unit boundaries.
+    // Break-all treats alphabetic and numeric units like ideographs while
+    // retaining the existing prohibitions around punctuation.
+    public static bool CanBreakAfterUnit(ReadOnlySpan<char> text, int unitStart, int next, CharacterWrapping wrapping)
+        => next < text.Length && (wrapping == CharacterWrapping.Anywhere
+            || IsBreakBetween(AsIdeographic(CodePointStartingAt(text, unitStart)), AsIdeographic(CodePointStartingAt(text, next))));
+
+    private static BreakClass AsIdeographic(int codePoint)
+    {
+        var kind = Classify(codePoint);
+        return kind == BreakClass.Alphabetic ? BreakClass.Ideographic : kind;
+    }
+
     /// <summary>
     /// True when a soft wrap is allowed at <paramref name="index"/>, just after
     /// a U+002D HYPHEN-MINUS (UAX #14 class HY). It is allowed before a letter.
@@ -86,8 +114,28 @@ internal static class LineBreakRules
     /// rules are those of a break inside one run that can wrap. Both words
     /// must be non-empty.
     /// </summary>
-    public static bool IsBreakBetweenWords(string before, string after, bool keepAll)
+    public static bool IsBreakBetweenWords(string before, string after, CharacterWrapping wrapping)
     {
+        if (wrapping is CharacterWrapping.BreakAll or CharacterWrapping.Anywhere)
+        {
+            if (char.IsAscii(before[^1]) && char.IsAscii(after[0]))
+            {
+                return wrapping == CharacterWrapping.Anywhere
+                    || IsBreakBetween(AsIdeographic(before[^1]), AsIdeographic(after[0]));
+            }
+
+            var joinedUnits = string.Concat(before, after);
+            var start = 0;
+            var next = 0;
+            while (next < before.Length)
+            {
+                start = next;
+                next += StringInfo.GetNextTextElementLength(joinedUnits.AsSpan(start));
+            }
+
+            return next == before.Length && CanBreakAfterUnit(joinedUnits, start, next, wrapping);
+        }
+
         // Two code units on each side hold a surrogate pair, and the character
         // before a hyphen that the digit rule reads.
         Span<char> joined = stackalloc char[4];
@@ -98,7 +146,7 @@ internal static class LineBreakRules
         var text = joined[..(beforeTail.Length + afterHead.Length)];
 
         return IsBreakAfterHyphen(text, beforeTail.Length)
-            || IsEastAsianBreak(text, beforeTail.Length, keepAll);
+            || IsEastAsianBreak(text, beforeTail.Length, wrapping == CharacterWrapping.KeepAll);
     }
 
     /// <summary>
