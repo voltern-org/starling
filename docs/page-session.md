@@ -386,6 +386,8 @@ List markers follow CSS Lists 3 §3 and use Chrome's geometry. Any `display: lis
 
 A box with `content-visibility: hidden` paints its background and border. Its descendants retain geometry for script queries and are excluded from painting and hit testing. Size containment applies where the box supports it.
 
+Collapsible whitespace at the end of a text node keeps the preceding words’ glyph positions and widths intact.
+
 In horizontal, vertical and sideways writing modes, `shape-outside` wraps inline content around a float’s reference box, circle, ellipse, inset rectangle, polygon or path. Circle and ellipse centers accept keyword pairs in either order, such as `at center right`. The default reference box is the margin box. `shape-margin` expands the shape up to the margin box edges. Float placement and clearance use the full margin box. Paths can contain straight segments and Bézier curves. `shape()` supports absolute moves, lines, curves and closed contours. Image shapes and paths with elliptical arc commands use rectangular float wrapping.
 
 A rectangular float with zero outer height shortens a line when its position falls strictly between the line’s top and bottom edges. A float inside unbreakable text can move below the line when the text needs its full width. A block that establishes a formatting context can shrink beside floats or move below them. Table captions participate in that fit. `caption-side: top` and `bottom` place a caption above or below the grid.

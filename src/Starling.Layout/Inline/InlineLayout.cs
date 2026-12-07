@@ -864,8 +864,13 @@ internal sealed partial class InlineLayout
         }
 
         // Shape the whole segment once; slice words from it when 1:1.
-        var whole = _measurer.Shape(segment, fontSize, spec);
-        var canSlice = whole.Glyphs.Length == segment.Length;
+        // Collapsed spaces have their own advance below. A shaper can omit
+        // trailing spaces, so exclude them from the glyph-to-character check.
+        var shapingText = ws.CollapseSpaces
+            ? segment[..segment.AsSpan().TrimEnd(" \t").Length]
+            : segment;
+        var whole = _measurer.Shape(shapingText, fontSize, spec);
+        var canSlice = whole.Glyphs.Length == shapingText.Length;
 
         var i = 0;
         while (i < segment.Length)
