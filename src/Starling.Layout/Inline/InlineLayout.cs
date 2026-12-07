@@ -492,11 +492,6 @@ internal sealed partial class InlineLayout
 
         if (token.IsSpace)
         {
-            // A space that cannot wrap holds its words together.
-            openWords = !ws.Wrap && openWords is { } spaced
-                ? spaced with { AfterSpace = true }
-                : null;
-
             // In collapsing modes (white-space: normal/nowrap/pre-line) a
             // collapsed space that would lead a line contributes nothing
             // visible, so drop it (CSS Text 3 §4.1.1 trimming).
@@ -513,6 +508,30 @@ internal sealed partial class InlineLayout
                 spaceWidth += wordSpacing * token.SpaceCount;
             }
 
+            if (ws.BreakSpaces && ws.Wrap && cursorX + spaceWidth > LineRight + WrapTolerance)
+            {
+                // A break opportunity follows each space, including the first
+                // space after a word. Keep that first space with the word.
+                if (openWords is { } wordsBeforeSpace)
+                {
+                    if (TryMoveWordsToNextLine(wordsBeforeSpace, spaceWidth, lineHeight, lineOrigin,
+                        fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight))
+                    {
+                        firstLine = false;
+                    }
+                }
+                else if (!atLineStart)
+                {
+                    BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
+                    cursorX = LineLeft + pendingStartEdge;
+                    firstLine = false;
+                }
+            }
+
+            openWords = !ws.Wrap && openWords is { } spaced
+                ? spaced with { AfterSpace = true }
+                : null;
+
             AddFragment(owner, fragments,
                 new TextFragment(token.Text, cursorX, cursorY, spaceWidth, currentLineHeight, baseline, token.Shaped));
             cursorX += spaceWidth;
@@ -528,8 +547,7 @@ internal sealed partial class InlineLayout
         // available width exactly in theory, but float accumulation can push the
         // final word a hair over and trigger a spurious wrap. Allow a fraction
         // of a pixel of slack so exact-fit content stays on one line.
-        const double wrapTolerance = 0.05;
-        var overflows = ws.Wrap && cursorX + width > LineRight + wrapTolerance;
+        var overflows = ws.Wrap && cursorX + width > LineRight + WrapTolerance;
 
         // A word that meets the previous one with no space between them, as
         // across adjacent inline boxes, starts a line only where a break
@@ -783,8 +801,8 @@ internal sealed partial class InlineLayout
                 // Run of whitespace. In collapsing modes (e.g. pre-line) a run
                 // of spaces becomes a single space; in preserving modes the run
                 // is kept verbatim.
-                var start = i;
-                while (i < segment.Length && (segment[i] == ' ' || segment[i] == '\t'))
+                var start = i++;
+                while (!ws.BreakSpaces && i < segment.Length && (segment[i] == ' ' || (!ws.PreserveSpaces && segment[i] == '\t')))
                 {
                     i++;
                 }
@@ -945,53 +963,6 @@ internal sealed partial class InlineLayout
         }
 
         return BreakMode.None;
-    }
-
-    /// <summary>
-    /// Resolved CSS Text white-space behaviour. Bundles the three axes the
-    /// inline engine needs: whether to collapse runs of spaces, whether to
-    /// preserve segment-breaking newlines, and whether soft-wrapping is allowed.
-    /// Built from the legacy <c>white-space</c> keyword or the modern
-    /// <c>white-space-collapse</c> + <c>text-wrap</c> longhands (CSS Text 4 §3).
-    /// </summary>
-    private readonly record struct WhiteSpaceMode(bool CollapseSpaces, bool PreserveNewlines, bool Wrap)
-    {
-        public bool PreserveSpaces => !CollapseSpaces;
-
-        public static WhiteSpaceMode Resolve(ComputedStyle? style)
-        {
-            if (style is null)
-            {
-                return new WhiteSpaceMode(CollapseSpaces: true, PreserveNewlines: false, Wrap: true);
-            }
-
-            // Legacy shorthand keyword first — it is what authors and the UA
-            // sheet (e.g. `pre { white-space: pre }`) overwhelmingly set.
-            if (style.Get(PropertyId.WhiteSpace) is CssKeyword { Name: var ws } && ws != "normal")
-            {
-                switch (ws)
-                {
-                    case "nowrap":
-                        return new WhiteSpaceMode(CollapseSpaces: true, PreserveNewlines: false, Wrap: false);
-                    case "pre":
-                        return new WhiteSpaceMode(CollapseSpaces: false, PreserveNewlines: true, Wrap: false);
-                    case "pre-wrap":
-                        return new WhiteSpaceMode(CollapseSpaces: false, PreserveNewlines: true, Wrap: true);
-                    case "pre-line":
-                        return new WhiteSpaceMode(CollapseSpaces: true, PreserveNewlines: true, Wrap: true);
-                }
-            }
-
-            // Modern longhands: white-space-collapse {collapse|preserve|
-            // preserve-breaks|...} + text-wrap {wrap|nowrap|...}.
-            var collapseKw = (style.Get(PropertyId.WhiteSpaceCollapse) as CssKeyword)?.Name ?? "collapse";
-            var wrapKw = (style.Get(PropertyId.TextWrap) as CssKeyword)?.Name ?? "wrap";
-
-            var collapse = collapseKw is "collapse" or "preserve-breaks";
-            var preserveNewlines = collapseKw is "preserve" or "preserve-breaks";
-            var wrap = wrapKw != "nowrap";
-            return new WhiteSpaceMode(collapse, preserveNewlines, wrap);
-        }
     }
 
     /// <summary>
@@ -2102,6 +2073,8 @@ internal sealed partial class InlineLayout
 
     private double LineLeft => _lineStates.Peek() is var line ? line.Left + line.CloneStart : 0;
 
+    private const double WrapTolerance = 0.05;
+
     private double LineRight => _lineStates.Peek() is var line ? line.Right - line.CloneEnd : 0;
 
     /// <summary>
@@ -2147,7 +2120,8 @@ internal sealed partial class InlineLayout
         // A space that ends the line hangs, so it takes no room from the float.
         if (fragments.Count > 0 && fragments[^1] is var (lastOwner, lastIndex)
             && lastOwner.Fragments[lastIndex] is { } last && last.Y == cursorY
-            && string.IsNullOrWhiteSpace(last.Text) && Math.Abs(last.X + last.Width - cursorX) < 0.01)
+            && string.IsNullOrWhiteSpace(last.Text) && !WhiteSpaceMode.Resolve(lastOwner.Style).BreakSpaces
+            && Math.Abs(last.X + last.Width - cursorX) < 0.01)
         {
             used -= last.Width;
         }

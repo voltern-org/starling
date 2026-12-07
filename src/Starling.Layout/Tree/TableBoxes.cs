@@ -220,5 +220,5 @@ internal static class TableBoxes
     private static bool IsCollapsibleWhitespace(Box.Box box)
         => box is TextBox text
             && !text.Text.AsSpan().ContainsAnyExcept(CollapsibleWhiteSpace)
-            && text.Style?.Get(PropertyId.WhiteSpace) is not CssKeyword { Name: "pre" or "pre-wrap" or "pre-line" };
+            && text.Style?.Get(PropertyId.WhiteSpaceCollapse) is not CssKeyword { Name: "preserve" or "preserve-breaks" or "preserve-spaces" or "break-spaces" };
 }

@@ -36,6 +36,18 @@ public sealed class SizingKeywordsTests
     private static double TextWidth(string text)
         => DefaultTextMeasurer.Instance.MeasureWidth(text, 16, FontSpec.Default);
 
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#valdef-white-space-break-spaces")]
+    [DataRow("max-content", "XX  ")]
+    [DataRow("min-content", "XX ")]
+    public void Break_spaces_counts_trailing_spaces_in_intrinsic_width(string width, string expectedText)
+    {
+        var root = Layout($"<body style='margin:0'><div id='box' style='width:{width};white-space:break-spaces'>XX  </div></body>",
+            new Size(800, 600));
+
+        FindById(root, "box")!.Frame.Width.Should().BeApproximately(TextWidth(expectedText), 0.01);
+    }
+
     // ---- aspect-ratio (css-sizing-4 §5) ------------------------------------
 
     [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5")]
