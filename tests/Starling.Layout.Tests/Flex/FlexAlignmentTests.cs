@@ -50,6 +50,27 @@ public sealed class FlexAlignmentTests
     // ---------- align-self ----------
 
     [TestMethod]
+    [Spec("css-align-3", "https://www.w3.org/TR/css-align-3/#positional-values")]
+    [DataRow("horizontal-tb", "rtl", "row", "left", 0, 0)]
+    [DataRow("horizontal-tb", "rtl", "row", "right", 80, 0)]
+    [DataRow("horizontal-tb", "rtl", "row-reverse", "start", 80, 0)]
+    [DataRow("horizontal-tb", "ltr", "row-reverse", "end", 80, 0)]
+    [DataRow("horizontal-tb", "ltr", "column", "right", 0, 0)]
+    [DataRow("vertical-rl", "ltr", "column", "left", 0, 0)]
+    [DataRow("sideways-lr", "ltr", "row", "right", 0, 0)]
+    public void Justify_content_positions_on_the_requested_edge(
+        string writingMode, string direction, string flexDirection, string alignment, int x, int y)
+    {
+        var root = Layout($"""
+            <body><div style="display:flex; writing-mode:{writingMode}; direction:{direction};
+                       flex-direction:{flexDirection}; justify-content:{alignment}; align-items:flex-start;
+                       width:100px; height:80px"><div id="item" style="width:20px; height:10px"></div></div></body>
+            """, new Size(800, 600));
+
+        ById(root, "item").Frame.Should().Be(new Rect(x, y, 20, 10));
+    }
+
+    [TestMethod]
     public void Align_self_overrides_container_align_items_per_item()
     {
         // The container packs items at flex-start; each item picks its own
