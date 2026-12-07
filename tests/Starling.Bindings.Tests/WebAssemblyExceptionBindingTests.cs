@@ -492,6 +492,41 @@ public sealed class WebAssemblyExceptionBindingTests
             """).Should().Be("RuntimeError,Exception,RuntimeError,none,1,RuntimeError,none");
     }
 
+    [SpecFact]
+    [Spec(WasmJsApi, ReadImportsUrl, "read the imports")]
+    public void Tag_from_another_realm_is_a_LinkError_as_an_import()
+    {
+        Eval($$"""
+            const frame = document.documentElement.appendChild(document.createElement('iframe')).contentWindow;
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(TagImportModuleBytes)}}]));
+            const foreign = new frame.WebAssembly.Tag({ parameters: ['i32'] });
+            let error;
+            try { new WebAssembly.Instance(module, { env: { t: foreign } }); error = 'none'; } catch (x) { error = x.constructor.name; }
+            result = error;
+            """).Should().Be("LinkError");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, CreateHostFunctionUrl, "create a host function")]
+    [Spec(WasmJsApi, CallExportedFunctionUrl, "call an Exported Function")]
+    public void Exception_from_another_realm_enters_wasm_under_JSTag_and_leaves_as_the_same_object()
+    {
+        Eval($$"""
+            const frame = document.documentElement.appendChild(document.createElement('iframe')).contentWindow;
+            const foreignTag = new frame.WebAssembly.Tag({ parameters: ['i32'] });
+            const foreign = new frame.WebAssembly.Exception(foreignTag, [3]);
+            const tags = new WebAssembly.Module(new Uint8Array([{{ByteList(TagsModuleBytes)}}]));
+            const t = new WebAssembly.Tag({ parameters: ['i32'] });
+            const e = new WebAssembly.Instance(tags, { env: { t, f() { throw foreign; } } }).exports;
+            const js = new WebAssembly.Module(new Uint8Array([{{ByteList(JsTagModuleBytes)}}]));
+            const j = new WebAssembly.Instance(js, { env: { jstag: WebAssembly.JSTag, f() { throw foreign; } } }).exports;
+            const same = f => { try { f(); return 'none'; } catch (x) { return x === foreign; } };
+            result = [
+                e.catchAll(), j.catchJs(), same(() => e.catchT()), same(() => e.call()), foreign.getArg(foreignTag, 0)
+            ].join();
+            """).Should().Be("1,1,true,true,3");
+    }
+
     private static string Eval(string source)
     {
         var env = FetchTests.NewEnv("https://example.test/");
