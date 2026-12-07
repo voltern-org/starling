@@ -304,6 +304,40 @@ public sealed class CounterStyleTests
         r.RenderCore("lower-roman", 4000).Should().Be("4000");
     }
 
+    [Spec("css-counter-styles-3", "https://drafts.csswg.org/css-counter-styles-3/#simple-numeric")]
+    [SpecFact]
+    public void Predefined_additive_styles_respect_their_ranges()
+    {
+        var resolver = CounterStyleResolver.Default;
+        (string Style, int UpperBound, string First, string Last)[] cases =
+        [
+            ("armenian", 9999, "Ա", "ՔՋՂԹ"),
+            ("upper-armenian", 9999, "Ա", "ՔՋՂԹ"),
+            ("lower-armenian", 9999, "ա", "քջղթ"),
+            ("georgian", 19999, "ა", "ჵჰშჟთ"),
+            ("hebrew", 10999, "א", "י׳תתקצט"),
+        ];
+
+        foreach (var (style, upperBound, first, last) in cases)
+        {
+            resolver.RenderCore(style, 1).Should().Be(first, style);
+            resolver.RenderCore(style, upperBound).Should().Be(last, style);
+            resolver.RenderCore(style, upperBound + 1).Should().Be((upperBound + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), style);
+            resolver.RenderCore(style, 0).Should().Be("0", style);
+            resolver.RenderCore(style, -15).Should().Be("-15", style);
+            resolver.RenderCore(style, int.MinValue).Should().Be("-2147483648", style);
+        }
+    }
+
+    [Spec("css-counter-styles-3", "https://drafts.csswg.org/css-counter-styles-3/#simple-numeric")]
+    [SpecFact]
+    public void Hebrew_preserves_traditional_fifteen_and_sixteen_inside_larger_values()
+    {
+        var resolver = CounterStyleResolver.Default;
+        resolver.Render("hebrew", 15).Should().Be("טו. ");
+        resolver.RenderCore("hebrew", 1016).Should().Be("א׳טז");
+    }
+
     [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#alphabetic-system", section: "7.1.2")]
     [SpecFact]
     public void Predefined_alpha()

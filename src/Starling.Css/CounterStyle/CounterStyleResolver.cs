@@ -441,6 +441,14 @@ public sealed class CounterStyleResolver
                 return FixedOrdinal(value, "子丑寅卯辰巳午未申酉戌亥", depth);
             case "decimal-leading-zero":
                 return DecimalLeadingZero(value);
+            case "armenian" or "upper-armenian":
+                return RenderUserStyleResolved(PredefinedAdditiveCounterStyles.Armenian, value, depth);
+            case "lower-armenian":
+                return RenderUserStyleResolved(PredefinedAdditiveCounterStyles.LowerArmenian, value, depth);
+            case "georgian":
+                return RenderUserStyleResolved(PredefinedAdditiveCounterStyles.Georgian, value, depth);
+            case "hebrew":
+                return RenderUserStyleResolved(PredefinedAdditiveCounterStyles.Hebrew, value, depth);
             case "lower-roman":
                 return Roman(value, upper: false, depth);
             case "upper-roman":
