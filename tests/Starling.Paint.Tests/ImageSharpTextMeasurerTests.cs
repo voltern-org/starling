@@ -169,26 +169,25 @@ public sealed class ImageSharpTextMeasurerTests
         using var measurer = new ImageSharpTextMeasurer();
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), measurer).LayoutDocument(
             HtmlParser.Parse("""
-                <body style="font:48px 'Open Sans'; font-kerning:none">
+                <body style="font:48px Geist; font-kerning:none">
                   <div><span id="inherited">AVAV</span></div>
                   <div><span id="enabled" style="font-feature-settings:'kern' off, 'kern'">AVAV</span></div>
                   <div><span id="disabled" style="font-kerning:normal;font-feature-settings:'kern' on, 'kern' 0">AVAV</span></div>
-                  <div><span id="reset" style="font:48px 'Open Sans'">AVAV</span></div>
+                  <div><span id="reset" style="font:48px Geist">AVAV</span></div>
                 </body>
                 """),
             new Starling.Layout.Size(800, 600));
 
-        var inherited = TextWidth(Find(root, "inherited")!);
-        var enabled = TextWidth(Find(root, "enabled")!);
+        var inherited = Width("inherited");
+        var enabled = Width("enabled");
         inherited.Should().BeGreaterThan(enabled);
-        TextWidth(Find(root, "disabled")!).Should().BeApproximately(inherited, 0.001);
-        TextWidth(Find(root, "reset")!).Should().BeApproximately(enabled, 0.001);
+        Width("disabled").Should().BeApproximately(inherited, 0.001);
+        Width("reset").Should().BeApproximately(enabled, 0.001);
+
+        double Width(string id) => Find(root, id)!.Children.OfType<Starling.Layout.Box.TextBox>().Single().Fragments.Single().Width;
 
         static Starling.Layout.Box.Box? Find(Starling.Layout.Box.Box box, string id)
             => box.Element?.GetAttribute("id") == id ? box : box.Children.Select(child => Find(child, id)).FirstOrDefault(found => found is not null);
-
-        static double TextWidth(Starling.Layout.Box.Box box)
-            => box.Children.OfType<Starling.Layout.Box.TextBox>().Single().Fragments.Single().Width;
     }
 
     /// <summary>
