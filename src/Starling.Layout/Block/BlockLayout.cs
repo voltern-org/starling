@@ -1510,7 +1510,7 @@ internal sealed class BlockLayout
         // A column flex container sized by containment keeps an indefinite
         // main size for its items' percentages, as an auto height does.
         var columnFromContainment = transferred is null && contained is not null
-            && IsFlexContainer(box.Style) && Flex.FlexParser.ParseContainer(box.Style, 0, 0, _viewport) is { IsRow: false };
+            && IsFlexContainer(box.Style) && Flex.FlexParser.ParseContainer(box.Style, 0, 0, _viewport) is { Axes.MainIsHorizontal: false };
         if (height != contentHeight && !columnFromContainment && (IsFlexContainer(box.Style) || IsGridContainer(box.Style)))
         {
             contentHeight = LayoutContents(box, width, height, measure, reuseHeight, floats: null);

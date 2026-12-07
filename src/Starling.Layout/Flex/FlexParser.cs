@@ -15,15 +15,15 @@ namespace Starling.Layout.Flex;
 /// </summary>
 internal static class FlexParser
 {
-    public static FlexContainerProps ParseContainer(ComputedStyle? style, double mainAxisBasisPx, double crossAxisBasisPx, Size? viewport)
+    public static FlexContainerProps ParseContainer(ComputedStyle? style, double widthBasis, double heightBasis, Size? viewport)
     {
-        var direction = Keyword(style, PropertyId.FlexDirection, "row") switch
-        {
-            "row-reverse" => FlexDirection.RowReverse,
-            "column" => FlexDirection.Column,
-            "column-reverse" => FlexDirection.ColumnReverse,
-            _ => FlexDirection.Row,
-        };
+        var direction = Keyword(style, PropertyId.FlexDirection, "row");
+        var row = direction is "row" or "row-reverse";
+        var reverse = direction is "row-reverse" or "column-reverse";
+        var writingMode = Keyword(style, PropertyId.WritingMode, "horizontal-tb");
+        var horizontal = writingMode == "horizontal-tb";
+        var inlineReversed = (Keyword(style, PropertyId.Direction, "ltr") == "rtl") ^ (writingMode == "sideways-lr");
+        var blockReversed = writingMode is "vertical-rl" or "sideways-rl";
 
         var wrap = Keyword(style, PropertyId.FlexWrap, "nowrap") switch
         {
@@ -31,6 +31,11 @@ internal static class FlexParser
             "wrap-reverse" => FlexWrap.WrapReverse,
             _ => FlexWrap.NoWrap,
         };
+
+        var axes = new FlexAxes(
+            MainIsHorizontal: row == horizontal,
+            MainIsReversed: (row ? inlineReversed : blockReversed) ^ reverse,
+            CrossIsReversed: (row ? blockReversed : inlineReversed) ^ (wrap == FlexWrap.WrapReverse));
 
         // `justify-content: normal` is the initial value; in a flex container
         // its used value is `flex-start` (CSS Box Alignment §6.2).
@@ -66,10 +71,11 @@ internal static class FlexParser
 
         // `gap`'s initial computed value is the `normal` keyword, which for
         // flex resolves to 0 (CSS Box Alignment §8.1).
-        var rowGap = ResolveGap(style, PropertyId.RowGap, crossAxisBasisPx, viewport);
-        var columnGap = ResolveGap(style, PropertyId.ColumnGap, mainAxisBasisPx, viewport);
+        var rowGap = ResolveGap(style, PropertyId.RowGap, horizontal ? heightBasis : widthBasis, viewport);
+        var columnGap = ResolveGap(style, PropertyId.ColumnGap, horizontal ? widthBasis : heightBasis, viewport);
 
-        return new FlexContainerProps(direction, wrap, justify, align, contentAlign, rowGap, columnGap);
+        return new FlexContainerProps(axes, wrap, justify, align, contentAlign,
+            row ? columnGap : rowGap, row ? rowGap : columnGap);
     }
 
     public static FlexItemProps ParseItem(ComputedStyle? style)

@@ -1,22 +1,11 @@
 namespace Starling.Layout.Flex;
 
-/// <summary>
-/// Strongly-typed flex container properties resolved from a
-/// <see cref="Starling.Css.Cascade.ComputedStyle"/> in <see cref="FlexParser"/>.
-/// </summary>
-internal enum FlexDirection : byte
-{
-    Row,
-    RowReverse,
-    Column,
-    ColumnReverse,
-}
+internal readonly record struct FlexAxes(bool MainIsHorizontal, bool MainIsReversed, bool CrossIsReversed);
 
 internal enum FlexWrap : byte
 {
     NoWrap,
     Wrap,
-    // Honoured as `wrap` — reversing the cross-axis line order is deferred.
     WrapReverse,
 }
 
@@ -36,8 +25,7 @@ internal enum AlignItems : byte
     FlexStart,
     FlexEnd,
     Center,
-    // The top or left edge, which wrap-reverse does not move, unlike the
-    // flex-relative values.
+    // Logical start and end keep their sides under wrap-reverse.
     Start,
     End,
     // First-baseline alignment. Row containers align items on their first
@@ -59,7 +47,7 @@ internal enum AlignContent : byte
     FlexStart,
     FlexEnd,
     Center,
-    // The top or left edge, which wrap-reverse does not move.
+    // Logical start and end keep their sides under wrap-reverse.
     Start,
     End,
     SpaceBetween,
@@ -68,23 +56,15 @@ internal enum AlignContent : byte
 }
 
 internal readonly record struct FlexContainerProps(
-    FlexDirection Direction,
+    FlexAxes Axes,
     FlexWrap Wrap,
     JustifyContent Justify,
     AlignItems Align,
     AlignContent ContentAlign,
-    double RowGap,
-    double ColumnGap)
+    double MainGap,
+    double CrossGap)
 {
-    public bool IsRow => Direction is FlexDirection.Row or FlexDirection.RowReverse;
-    public bool IsReverse => Direction is FlexDirection.RowReverse or FlexDirection.ColumnReverse;
     public bool IsWrap => Wrap is FlexWrap.Wrap or FlexWrap.WrapReverse;
-
-    /// <summary>The gap between adjacent items along the main axis.</summary>
-    public double MainGap => IsRow ? ColumnGap : RowGap;
-
-    /// <summary>The gap between adjacent flex lines (the cross axis).</summary>
-    public double CrossGap => IsRow ? RowGap : ColumnGap;
 }
 
 /// <summary>

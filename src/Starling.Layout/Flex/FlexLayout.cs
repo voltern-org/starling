@@ -61,8 +61,8 @@ internal sealed class FlexLayout
         // against zero (css-sizing-3 §5.2.1).
         var props = FlexParser.ParseContainer(
             container.Style,
-            mainAxisBasisPx: IntrinsicSizes.PercentageBasis(containerWidth) ?? 0,
-            crossAxisBasisPx: explicitHeight ?? 0,
+            widthBasis: IntrinsicSizes.PercentageBasis(containerWidth) ?? 0,
+            heightBasis: explicitHeight ?? 0,
             _viewport);
 
         // Main / cross sizes of the container's content box.
@@ -82,9 +82,9 @@ internal sealed class FlexLayout
         // or grow, justify-content and auto margins spread the probe width
         // over the items and every frame-based measurement reads it back.
         var probe = IntrinsicSizes.IsProbe(containerWidth);
-        var mainIsDefinite = props.IsRow ? !probe : explicitHeight.HasValue;
-        var mainSize = props.IsRow ? containerWidth : (explicitHeight ?? _viewport.Height);
-        var crossSize = props.IsRow ? (explicitHeight ?? double.NaN) : containerWidth;
+        var mainIsDefinite = props.Axes.MainIsHorizontal ? !probe : explicitHeight.HasValue;
+        var mainSize = props.Axes.MainIsHorizontal ? containerWidth : (explicitHeight ?? _viewport.Height);
+        var crossSize = props.Axes.MainIsHorizontal ? (explicitHeight ?? double.NaN) : containerWidth;
 
         // A column container's `min-height` raises a definite floor under the
         // main size even when `height` is auto (CSS Sizing 3 §5). Resolve it so
@@ -92,7 +92,7 @@ internal sealed class FlexLayout
         // the floor, while still treating a purely content-sized column as
         // indefinite (no free space).
         double? minMainFloor = null;
-        if (!props.IsRow && container.Style is not null)
+        if (!props.Axes.MainIsHorizontal && container.Style is not null)
         {
             minMainFloor = BlockLayout.ContentBoxSize(
                 container,
@@ -159,16 +159,16 @@ internal sealed class FlexLayout
                 MinMain = minMain,
                 MaxMain = maxMain,
                 MaxCross = ResolveMaxCrossSize(child, props, containerWidth, explicitHeight),
-                MainPad = props.IsRow
+                MainPad = props.Axes.MainIsHorizontal
                     ? child.Padding.Horizontal + child.Border.Horizontal
                     : child.Padding.Vertical + child.Border.Vertical,
-                CrossPad = props.IsRow
+                CrossPad = props.Axes.MainIsHorizontal
                     ? child.Padding.Vertical + child.Border.Vertical
                     : child.Padding.Horizontal + child.Border.Horizontal,
                 // CSS Flexbox §9.2: line breaking, free space and alignment
                 // use the item's outer (margin-box) size.
-                MainMargin = props.IsRow ? child.Margin.Horizontal : child.Margin.Vertical,
-                CrossMargin = props.IsRow ? child.Margin.Vertical : child.Margin.Horizontal,
+                MainMargin = props.Axes.MainIsHorizontal ? child.Margin.Horizontal : child.Margin.Vertical,
+                CrossMargin = props.Axes.MainIsHorizontal ? child.Margin.Vertical : child.Margin.Horizontal,
             };
         }
 
@@ -211,17 +211,17 @@ internal sealed class FlexLayout
         // size is definite for a column (its width) and for a row with an
         // explicit height; an indefinite cross has no free space, so lines
         // stack at their natural sizes separated by the cross gap.
-        var containerCross = props.IsRow ? crossSize : containerWidth;
+        var containerCross = props.Axes.MainIsHorizontal ? crossSize : containerWidth;
         // A column's cross size at the probe width is its items' widest
         // extent, not the probe width they would stretch to.
-        var crossDefinite = !double.IsNaN(containerCross) && containerCross >= 0 && (props.IsRow || !probe);
+        var crossDefinite = !double.IsNaN(containerCross) && containerCross >= 0 && (props.Axes.MainIsHorizontal || !probe);
 
         // §9.4 step 8 and 15: an auto-height row container's cross size is its
         // lines' extent clamped by its own min-height and max-height, and the
         // lines are then sized and aligned in that clamped space. Percentages
         // have no basis here and are ignored.
         var crossClamped = false;
-        if (props.IsRow && !crossDefinite && container.Style is not null)
+        if (props.Axes.MainIsHorizontal && !crossDefinite && container.Style is not null)
         {
             var natural = props.CrossGap * (lines.Count - 1);
             for (var li = 0; li < lineCross.Length; li++)
@@ -292,16 +292,15 @@ internal sealed class FlexLayout
             totalCross += lineCross[li];
         }
 
-        // CSS Flexbox §5.2: wrap-reverse swaps cross-start and cross-end. The
-        // lines were placed from the cross-end edge as if it were the start,
-        // so mirroring across the container's cross size puts them in place.
-        if (props.Wrap == FlexWrap.WrapReverse)
+        // PositionLine measures from cross-start. Mirror once when that
+        // edge is physically at the right or bottom of the container.
+        if (props.Axes.CrossIsReversed)
         {
             var extent = crossDefinite ? containerCross : totalCross;
             foreach (var item in items)
             {
                 var f = item.Box.Frame;
-                item.Box.Frame = props.IsRow
+                item.Box.Frame = props.Axes.MainIsHorizontal
                     ? f with { Y = extent - f.Y - f.Height }
                     : f with { X = extent - f.X - f.Width };
             }
@@ -312,7 +311,7 @@ internal sealed class FlexLayout
         // it. Column: the tallest line's main extent, raised to a
         // `min-height` floor when one is set so the box never collapses
         // below it.
-        if (props.IsRow)
+        if (props.Axes.MainIsHorizontal)
         {
             return crossClamped ? containerCross : crossDefinite ? Math.Max(containerCross, totalCross) : totalCross;
         }
@@ -454,11 +453,11 @@ internal sealed class FlexLayout
         // §8.3). Stretch grows auto-cross items to the line. A percentage
         // cross size that resolved to `auto` (indefinite container cross, see
         // MeasureCrossSize) is auto for stretch too.
-        var crossIndefinite = props.IsRow && double.IsNaN(crossSize);
+        var crossIndefinite = props.Axes.MainIsHorizontal && double.IsNaN(crossSize);
         for (var i = start; i < end; i++)
         {
             // An item with an auto cross margin does not stretch (§8.1).
-            var (crossAutoStart, crossAutoEnd) = AutoMargins(items[i].Box, props.IsRow, mainAxis: false);
+            var (crossAutoStart, crossAutoEnd) = AutoMargins(items[i].Box, props.Axes.MainIsHorizontal, mainAxis: false);
             if ((items[i].Props.AlignSelf ?? props.Align) == AlignItems.Stretch
                 && !crossAutoStart && !crossAutoEnd
                 && ChildCrossSizeIsAuto(items[i].Box, props, crossIndefinite))
@@ -481,7 +480,7 @@ internal sealed class FlexLayout
         // lands there. Runs after the final content layout above so the text
         // fragments it reads carry their final positions.
         var maxAscent = 0d;
-        if (props.IsRow)
+        if (props.Axes.MainIsHorizontal)
         {
             for (var i = start; i < end; i++)
             {
@@ -495,7 +494,7 @@ internal sealed class FlexLayout
                 // edge and mirrored, so the distance from the margin-box
                 // bottom aligns instead.
                 items[i].Ascent = items[i].Box.Margin.Top + ItemFirstBaseline(ref items[i]);
-                if (props.Wrap == FlexWrap.WrapReverse)
+                if (props.Axes.CrossIsReversed)
                 {
                     items[i].Ascent = items[i].CrossSize + items[i].CrossPad + items[i].CrossMargin - items[i].Ascent;
                 }
@@ -519,7 +518,7 @@ internal sealed class FlexLayout
         var autoMainCount = 0;
         for (var i = start; i < end; i++)
         {
-            var (autoStart, autoEnd) = AutoMargins(items[i].Box, props.IsRow, mainAxis: true);
+            var (autoStart, autoEnd) = AutoMargins(items[i].Box, props.Axes.MainIsHorizontal, mainAxis: true);
             autoMainCount += (autoStart ? 1 : 0) + (autoEnd ? 1 : 0);
         }
 
@@ -535,29 +534,29 @@ internal sealed class FlexLayout
             var margin = item.Box.Margin;
             var mainExtent = item.MainSize + item.MainPad;
             var crossExtent = item.CrossSize + item.CrossPad;
-            var (mainAutoStart, mainAutoEnd) = AutoMargins(item.Box, props.IsRow, mainAxis: true);
-            var mainStartMargin = (props.IsRow ? margin.Left : margin.Top) + (mainAutoStart ? autoMainShare : 0);
+            var (mainAutoStart, mainAutoEnd) = AutoMargins(item.Box, props.Axes.MainIsHorizontal, mainAxis: true);
+            var mainStartMargin = (props.Axes.MainIsHorizontal ? margin.Left : margin.Top) + (mainAutoStart ? autoMainShare : 0);
             var mainOuter = item.MainOuter + (mainAutoStart ? autoMainShare : 0) + (mainAutoEnd ? autoMainShare : 0);
 
             // Place the margin box, then step in by the physical start
             // margin. For *-reverse the main-start edge is on the far end;
             // mirror the logical position while keeping paint order.
-            var mainPos = (props.IsReverse ? justifyMain - cursor - mainOuter : cursor) + mainStartMargin;
+            var mainPos = (props.Axes.MainIsReversed ? justifyMain - cursor - mainOuter : cursor) + mainStartMargin;
 
             var align = item.Props.AlignSelf ?? props.Align;
             var crossOuter = crossExtent + item.CrossMargin;
-            var (crossAutoStart, crossAutoEnd) = AutoMargins(item.Box, props.IsRow, mainAxis: false);
+            var (crossAutoStart, crossAutoEnd) = AutoMargins(item.Box, props.Axes.MainIsHorizontal, mainAxis: false);
 
-            // Under wrap-reverse the cross-start side is the bottom or right;
+            // When cross-start is the bottom or right edge,
             // the caller mirrors the line afterwards, so lay it out with that
             // side's margin and auto margin first.
-            var reverseCross = props.Wrap == FlexWrap.WrapReverse;
+            var reverseCross = props.Axes.CrossIsReversed;
             if (reverseCross)
             {
                 (crossAutoStart, crossAutoEnd) = (crossAutoEnd, crossAutoStart);
             }
 
-            var crossStartMargin = props.IsRow
+            var crossStartMargin = props.Axes.MainIsHorizontal
                 ? (reverseCross ? margin.Bottom : margin.Top)
                 : (reverseCross ? margin.Right : margin.Left);
             double crossInLine;
@@ -568,14 +567,14 @@ internal sealed class FlexLayout
             }
             else
             {
-                crossInLine = props.IsRow && align == AlignItems.Baseline
+                crossInLine = props.Axes.MainIsHorizontal && align == AlignItems.Baseline
                     ? maxAscent - item.Ascent
-                    : ResolveCrossOffset(align, lineCrossSize, crossOuter, reverseCross);
+                    : ResolveCrossOffset(align, lineCrossSize, crossOuter, props.Wrap == FlexWrap.WrapReverse);
             }
 
             var cross = crossOffset + crossInLine + crossStartMargin;
 
-            item.Box.Frame = props.IsRow
+            item.Box.Frame = props.Axes.MainIsHorizontal
                 ? new Rect(mainPos, cross, mainExtent, crossExtent)
                 : new Rect(cross, mainPos, crossExtent, mainExtent);
 
@@ -743,8 +742,8 @@ internal sealed class FlexLayout
             return double.PositiveInfinity;
         }
 
-        var maxProp = props.IsRow ? PropertyId.MaxWidth : PropertyId.MaxHeight;
-        var basisPx = props.IsRow ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
+        var maxProp = props.Axes.MainIsHorizontal ? PropertyId.MaxWidth : PropertyId.MaxHeight;
+        var basisPx = props.Axes.MainIsHorizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
         var max = BlockLayout.ContentBoxSize(child, BlockLayout.ResolveMaxLength(child.Style, maxProp, basisPx, _viewport), horizontal: maxProp == PropertyId.MaxWidth);
         return max is { } m ? Math.Max(0, m) : double.PositiveInfinity;
     }
@@ -762,8 +761,8 @@ internal sealed class FlexLayout
             return double.PositiveInfinity;
         }
 
-        var maxProp = props.IsRow ? PropertyId.MaxHeight : PropertyId.MaxWidth;
-        var basisPx = props.IsRow ? containerHeight : IntrinsicSizes.PercentageBasis(containerWidth);
+        var maxProp = props.Axes.MainIsHorizontal ? PropertyId.MaxHeight : PropertyId.MaxWidth;
+        var basisPx = props.Axes.MainIsHorizontal ? containerHeight : IntrinsicSizes.PercentageBasis(containerWidth);
         var max = BlockLayout.ContentBoxSize(child, BlockLayout.ResolveMaxLength(child.Style, maxProp, basisPx, _viewport), horizontal: maxProp == PropertyId.MaxWidth);
         return max is { } m ? Math.Max(0, m) : double.PositiveInfinity;
     }
@@ -821,15 +820,15 @@ internal sealed class FlexLayout
     /// </summary>
     private double ResolveBasis(Box.Box child, FlexItemProps itemProps, FlexContainerProps props, double containerWidth, double? containerHeight, bool mainIsDefinite)
     {
-        if (BlockLayout.ContentBoxSize(child, itemProps.Basis, props.IsRow) is { } basis)
+        if (BlockLayout.ContentBoxSize(child, itemProps.Basis, props.Axes.MainIsHorizontal) is { } basis)
         {
             return Math.Max(0, basis);
         }
 
-        var mainProperty = props.IsRow ? PropertyId.Width : PropertyId.Height;
+        var mainProperty = props.Axes.MainIsHorizontal ? PropertyId.Width : PropertyId.Height;
         // A percentage main size against an auto-height column is cyclic and
         // behaves as auto (CSS 2.1 §10.5, Flexbox §9.8).
-        var mainBasis = props.IsRow ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
+        var mainBasis = props.Axes.MainIsHorizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
 
         // A percentage flex-basis resolves against the container's inner main
         // size. Against an indefinite main size it behaves as `content`
@@ -837,13 +836,13 @@ internal sealed class FlexLayout
         if (mainIsDefinite
             && child.Style?.Get(PropertyId.FlexBasis) is CssPercentage or CssCalc
             && BlockLayout.ContentBoxSize(
-                child, BlockLayout.ResolveLength(child.Style, PropertyId.FlexBasis, mainBasis, _viewport), props.IsRow) is { } percentBasis)
+                child, BlockLayout.ResolveLength(child.Style, PropertyId.FlexBasis, mainBasis, _viewport), props.Axes.MainIsHorizontal) is { } percentBasis)
         {
             return Math.Max(0, percentBasis);
         }
 
         var explicitMain = BlockLayout.ContentBoxSize(
-            child, BlockLayout.ResolveLength(child.Style, mainProperty, mainBasis, _viewport, allowAuto: true), props.IsRow);
+            child, BlockLayout.ResolveLength(child.Style, mainProperty, mainBasis, _viewport, allowAuto: true), props.Axes.MainIsHorizontal);
         if (explicitMain is { } main)
         {
             return Math.Max(0, main);
@@ -851,7 +850,7 @@ internal sealed class FlexLayout
 
         // Flexbox §9.2 step 3: a min-content, max-content or fit-content width
         // is a definite main size for the flex base size (CSS Sizing 3 §4-5).
-        if (props.IsRow
+        if (props.Axes.MainIsHorizontal
             && _block.TryResolveIntrinsicWidth(child.Style?.Get(PropertyId.Width), child, containerWidth, containerWidth, out var intrinsic))
         {
             return Math.Max(0, intrinsic);
@@ -862,7 +861,7 @@ internal sealed class FlexLayout
         if (IntrinsicSizes.TryGetPreferredRatio(child.Style, out var ratio)
             && DefiniteCrossSize(child, itemProps, props, containerWidth, containerHeight) is { } cross)
         {
-            return props.IsRow ? IntrinsicSizes.RatioContentWidth(child, cross, ratio) : IntrinsicSizes.RatioContentHeight(child, cross, ratio);
+            return props.Axes.MainIsHorizontal ? IntrinsicSizes.RatioContentWidth(child, cross, ratio) : IntrinsicSizes.RatioContentHeight(child, cross, ratio);
         }
 
         // auto + no explicit width/height: use content size.
@@ -876,15 +875,15 @@ internal sealed class FlexLayout
     /// </summary>
     private double? DefiniteCrossSize(Box.Box child, FlexItemProps itemProps, FlexContainerProps props, double containerWidth, double? containerHeight)
     {
-        var crossProperty = props.IsRow ? PropertyId.Height : PropertyId.Width;
-        var containerCross = props.IsRow ? containerHeight : IntrinsicSizes.PercentageBasis(containerWidth);
+        var crossProperty = props.Axes.MainIsHorizontal ? PropertyId.Height : PropertyId.Width;
+        var containerCross = props.Axes.MainIsHorizontal ? containerHeight : IntrinsicSizes.PercentageBasis(containerWidth);
         if (BlockLayout.ContentBoxSize(
-                child, BlockLayout.ResolveLength(child.Style, crossProperty, containerCross, _viewport, allowAuto: true), !props.IsRow) is { } explicitCross)
+                child, BlockLayout.ResolveLength(child.Style, crossProperty, containerCross, _viewport, allowAuto: true), !props.Axes.MainIsHorizontal) is { } explicitCross)
         {
             return Math.Max(0, explicitCross);
         }
 
-        var (autoStart, autoEnd) = AutoMargins(child, props.IsRow, mainAxis: false);
+        var (autoStart, autoEnd) = AutoMargins(child, props.Axes.MainIsHorizontal, mainAxis: false);
         if (props.IsWrap || containerCross is not { } available || autoStart || autoEnd
             || (itemProps.AlignSelf ?? props.Align) != AlignItems.Stretch
             || child.Style?.Get(crossProperty) is not CssKeyword { Name: "auto" })
@@ -892,7 +891,7 @@ internal sealed class FlexLayout
             return null;
         }
 
-        var inset = props.IsRow
+        var inset = props.Axes.MainIsHorizontal
             ? child.Padding.Vertical + child.Border.Vertical + child.Margin.Vertical
             : child.Padding.Horizontal + child.Border.Horizontal + child.Margin.Horizontal;
         return Math.Max(0, available - inset);
@@ -913,14 +912,14 @@ internal sealed class FlexLayout
             return 0;
         }
 
-        var minProp = props.IsRow ? PropertyId.MinWidth : PropertyId.MinHeight;
+        var minProp = props.Axes.MainIsHorizontal ? PropertyId.MinWidth : PropertyId.MinHeight;
         var ratioAutoMain = IntrinsicSizes.TryGetPreferredRatio(child.Style, out _)
-            && child.Style.Get(props.IsRow ? PropertyId.Width : PropertyId.Height) is CssKeyword { Name: "auto" };
+            && child.Style.Get(props.Axes.MainIsHorizontal ? PropertyId.Width : PropertyId.Height) is CssKeyword { Name: "auto" };
         if (child.Style.Get(minProp) is not CssKeyword { Name: "auto" })
         {
-            var basisPx = props.IsRow ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
+            var basisPx = props.Axes.MainIsHorizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
             var explicitMin = BlockLayout.ContentBoxSize(
-                child, BlockLayout.ResolveLength(child.Style, minProp, basisPx, _viewport), props.IsRow);
+                child, BlockLayout.ResolveLength(child.Style, minProp, basisPx, _viewport), props.Axes.MainIsHorizontal);
             if (explicitMin is { } m)
             {
                 return Math.Max(0, m);
@@ -936,7 +935,7 @@ internal sealed class FlexLayout
         // Flexbox §4.5: the automatic minimum applies only when the item's
         // main-axis overflow is visible. A clipping item (the classic
         // nowrap + hidden + text-overflow:ellipsis label) shrinks freely.
-        var overflowProp = props.IsRow ? PropertyId.OverflowX : PropertyId.OverflowY;
+        var overflowProp = props.Axes.MainIsHorizontal ? PropertyId.OverflowX : PropertyId.OverflowY;
         if (child.Style.Get(overflowProp) is CssKeyword { Name: not "visible" })
         {
             return 0;
@@ -962,10 +961,10 @@ internal sealed class FlexLayout
 
         // §4.5: the content size suggestion, capped by the specified size
         // suggestion and the maximum main size, not by the flex base size.
-        var mainProperty = props.IsRow ? PropertyId.Width : PropertyId.Height;
-        var mainBasis = props.IsRow ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
+        var mainProperty = props.Axes.MainIsHorizontal ? PropertyId.Width : PropertyId.Height;
+        var mainBasis = props.Axes.MainIsHorizontal ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
         var specified = BlockLayout.ContentBoxSize(
-            child, BlockLayout.ResolveLength(child.Style, mainProperty, mainBasis, _viewport, allowAuto: true), props.IsRow);
+            child, BlockLayout.ResolveLength(child.Style, mainProperty, mainBasis, _viewport, allowAuto: true), props.Axes.MainIsHorizontal);
         var content = MeasureContentMinSize(child, props, containerWidth);
         return Math.Min(Math.Min(content, specified ?? double.PositiveInfinity), ResolveMaxMainSize(child, props, containerWidth, containerHeight));
     }
@@ -978,7 +977,7 @@ internal sealed class FlexLayout
     /// </summary>
     private double MeasureContentMinSize(Box.Box child, FlexContainerProps props, double containerWidth)
     {
-        if (props.IsRow)
+        if (props.Axes.MainIsHorizontal)
         {
             // css-sizing-3 §5.2.2: a text input whose width or max-width is a
             // percentage is compressible, so it has no min-content width.
@@ -1035,7 +1034,7 @@ internal sealed class FlexLayout
     /// </summary>
     private double MeasureContentMainSize(Box.Box child, FlexContainerProps props, double containerWidth)
     {
-        if (props.IsRow)
+        if (props.Axes.MainIsHorizontal)
         {
             return NaturalWidth(child, containerWidth);
         }
@@ -1099,8 +1098,8 @@ internal sealed class FlexLayout
         box.ItemLaidConstraint = null;
         var props = FlexParser.ParseContainer(
             box.Style,
-            mainAxisBasisPx: IntrinsicSizes.PercentageBasis(containerWidth) ?? 0,
-            crossAxisBasisPx: 0,
+            widthBasis: IntrinsicSizes.PercentageBasis(containerWidth) ?? 0,
+            heightBasis: 0,
             _viewport);
 
         // Out-of-flow items don't participate in flex sizing (Flexbox §4); they
@@ -1120,7 +1119,7 @@ internal sealed class FlexLayout
             return 0;
         }
 
-        if (props.IsRow)
+        if (props.Axes.MainIsHorizontal)
         {
             // Row flex: sum of items' outer natural widths + (n-1) * MainGap.
             double sum = 0;
@@ -1165,7 +1164,7 @@ internal sealed class FlexLayout
         const double basis = IntrinsicSizes.ProbeWidth;
         // Measuring the items rewrites their frames; see NaturalWidth.
         box.ItemLaidConstraint = null;
-        var props = FlexParser.ParseContainer(box.Style, mainAxisBasisPx: 0, crossAxisBasisPx: 0, _viewport);
+        var props = FlexParser.ParseContainer(box.Style, widthBasis: 0, heightBasis: 0, _viewport);
         double sum = 0;
         double max = 0;
         var count = 0;
@@ -1184,7 +1183,7 @@ internal sealed class FlexLayout
             count++;
         }
 
-        return props.IsRow && !props.IsWrap && count > 0 ? sum + props.MainGap * (count - 1) : max;
+        return props.Axes.MainIsHorizontal && !props.IsWrap && count > 0 ? sum + props.MainGap * (count - 1) : max;
     }
 
     // css-sizing-3 §5.1: a definite preferred width is the contribution;
@@ -1232,7 +1231,7 @@ internal sealed class FlexLayout
             item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, IntrinsicSizes.PercentageBasis(containerWidth), _viewport, allowAuto: true), horizontal: true);
         var width = Math.Max(0, explicitWidth ?? NaturalWidth(item, containerWidth));
         var itemProps = FlexParser.ParseItem(item.Style);
-        if (props.IsRow && BlockLayout.ContentBoxSize(item, itemProps.Basis, horizontal: true) is { } basis)
+        if (props.Axes.MainIsHorizontal && BlockLayout.ContentBoxSize(item, itemProps.Basis, horizontal: true) is { } basis)
         {
             basis = Math.Max(0, basis);
             if (itemProps.Grow == 0)
@@ -1265,7 +1264,7 @@ internal sealed class FlexLayout
     /// been told to stretch.</summary>
     private double MeasureCrossSize(Box.Box child, FlexContainerProps props, double itemMainSize, double containerWidth, double containerCross)
     {
-        var crossProperty = props.IsRow ? PropertyId.Height : PropertyId.Width;
+        var crossProperty = props.Axes.MainIsHorizontal ? PropertyId.Height : PropertyId.Width;
         // CSS 2.1 §10.5: a child's percentage cross size resolves to `auto` when
         // the container's cross size is indefinite. For a row container the cross
         // axis is height, and an auto-height container has an indefinite cross
@@ -1275,11 +1274,11 @@ internal sealed class FlexLayout
         // to ~900px, dragging the whole banner past its container. When the cross
         // basis is indefinite we treat a percentage cross size as auto and fall
         // through to the content/stretch path below.
-        var crossBasis = props.IsRow
+        var crossBasis = props.Axes.MainIsHorizontal
             ? (double.IsNaN(containerCross) ? null : containerCross)
             : IntrinsicSizes.PercentageBasis(containerWidth);
         var explicitCross = BlockLayout.ContentBoxSize(
-            child, BlockLayout.ResolveLength(child.Style, crossProperty, crossBasis, _viewport, allowAuto: true), !props.IsRow);
+            child, BlockLayout.ResolveLength(child.Style, crossProperty, crossBasis, _viewport, allowAuto: true), !props.Axes.MainIsHorizontal);
         if (explicitCross is { } c)
         {
             return Math.Max(0, c);
@@ -1289,7 +1288,7 @@ internal sealed class FlexLayout
         // its natural content height settle. For row direction the child's
         // content width is itemMainSize; the consumed block height becomes
         // the natural cross size.
-        if (props.IsRow)
+        if (props.Axes.MainIsHorizontal)
         {
             // Height-only measurement: the caller takes the consumed height and
             // never reads fragments, so a clean subtree may replay its cached
@@ -1345,7 +1344,7 @@ internal sealed class FlexLayout
 
     private static bool ChildCrossSizeIsAuto(Box.Box child, FlexContainerProps props, bool crossIndefinite)
     {
-        var crossProperty = props.IsRow ? PropertyId.Height : PropertyId.Width;
+        var crossProperty = props.Axes.MainIsHorizontal ? PropertyId.Height : PropertyId.Width;
         if (child.Style is null)
         {
             return true;
@@ -1372,7 +1371,7 @@ internal sealed class FlexLayout
         // MainSize / CrossSize are already content-box sizes (see step 1), so
         // they map straight to the block pass's content width/height — no
         // padding subtraction here (that's what double-counted before).
-        var (contentWidth, contentHeight) = props.IsRow
+        var (contentWidth, contentHeight) = props.Axes.MainIsHorizontal
             ? (item.MainSize, item.CrossSize)
             : (item.CrossSize, item.MainSize);
         // The item's used cross/main sizes are definite by the time we get
