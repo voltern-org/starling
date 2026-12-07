@@ -563,13 +563,9 @@ internal sealed partial class InlineLayout
                 return;
             }
 
-            var spaceWidth = token.Advance;
-            // word-spacing adds to the advance of each space (CSS Text 3 §8.1).
-            // Tabs do not receive word-spacing.
-            if (!token.IsTab)
-            {
-                spaceWidth += wordSpacing * token.SpaceCount;
-            }
+            var spaceWidth = token.IsTab
+                ? TabAdvance(cursorX, token.Advance, fontSize, spec)
+                : token.Advance + wordSpacing * token.SpaceCount;
 
             if (ws.BreakSpaces && ws.Wrap && cursorX + spaceWidth > LineRight + WrapTolerance)
             {
@@ -588,6 +584,11 @@ internal sealed partial class InlineLayout
                     BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
                     cursorX = LineLeft + pendingStartEdge;
                     firstLine = false;
+                }
+
+                if (token.IsTab)
+                {
+                    spaceWidth = TabAdvance(cursorX, token.Advance, fontSize, spec);
                 }
             }
 
@@ -1022,6 +1023,19 @@ internal sealed partial class InlineLayout
     /// Resolve <c>tab-size</c> to px. A bare number is that many advance widths
     /// of the space (U+0020) glyph; a length is used directly (CSS Text 3 §6.4).
     /// </summary>
+    private double TabAdvance(double inlinePosition, double interval, double fontSize, FontSpec spec)
+    {
+        if (interval <= 0)
+        {
+            return 0;
+        }
+
+        var nextStop = (Math.Floor(inlinePosition / interval) + 1) * interval;
+        var advance = nextStop - inlinePosition;
+        // CSS Text 3 §4.2 skips the nearest stop when it is less than half a ch away.
+        return advance < _measurer.MeasureWidth("0", fontSize, spec) / 2 ? advance + interval : advance;
+    }
+
     private double ResolveTabSize(ComputedStyle? style, double fontSize, FontSpec spec)
     {
         var spaceWidth = _measurer.MeasureWidth(" ", fontSize, spec);
