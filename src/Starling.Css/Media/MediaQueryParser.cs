@@ -8,6 +8,7 @@ public sealed class MediaQueryParser
 {
     private readonly IReadOnlyList<CssComponentValue> _values;
     private int _position;
+    private bool _styleFeatures;
 
     public MediaQueryParser(IReadOnlyList<CssComponentValue> values)
     {
@@ -169,14 +170,15 @@ public sealed class MediaQueryParser
             // It can be either a nested condition or a feature.
             // If the inner content starts with `not`/`(` → nested condition.
             // Else → feature.
-            return ParseInsideParens(block.Values);
+            return ParseInsideParens(block.Values, _styleFeatures);
         }
 
         if (Current is CssFunction fn)
         {
-            // general_enclosed — unsupported function form, treat as unknown.
             _position++;
-            return new MediaConditionFeature(new MediaFeatureBoolean(fn.Name.ToLowerInvariant()));
+            return !_styleFeatures && fn.Name.Equals("style", StringComparison.OrdinalIgnoreCase)
+                ? ParseInsideParens(fn.Values, styleFeatures: true)
+                : new MediaConditionFeature(new MediaFeatureBoolean("__unknown__"));
         }
 
         // Malformed — consume one token and yield an always-false feature.
@@ -188,20 +190,48 @@ public sealed class MediaQueryParser
         return new MediaConditionFeature(new MediaFeatureBoolean("__unknown__"));
     }
 
-    private static MediaCondition ParseInsideParens(IReadOnlyList<CssComponentValue> values)
+    private static MediaCondition ParseInsideParens(IReadOnlyList<CssComponentValue> values, bool styleFeatures)
     {
         // Filter is unwieldy here; use a sub-parser.
-        var sub = new MediaQueryParser(values);
+        var sub = new MediaQueryParser(values) { _styleFeatures = styleFeatures };
         sub.SkipWs();
         // Nested: `( not ... )` or `( (...) and ... )`
         if (sub.PeekIdentEquals("not") ||
-            sub.Current is CssSimpleBlock { StartToken: CssTokenType.LeftParen })
+            sub.Current is CssSimpleBlock { StartToken: CssTokenType.LeftParen } or CssFunction)
         {
             return sub.ParseConditionAll();
         }
 
         // Otherwise it must be a feature.
-        return new MediaConditionFeature(sub.ParseFeature());
+        return new MediaConditionFeature(styleFeatures ? sub.ParseStyleFeature() : sub.ParseFeature());
+    }
+
+    private MediaFeature ParseStyleFeature()
+    {
+        if (Current is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var name } }
+            && name.StartsWith("--", StringComparison.Ordinal) && name.Length > 2)
+        {
+            _position++;
+            SkipWs();
+            if (IsEnd)
+            {
+                return new ContainerStyleFeature(name, null);
+            }
+
+            if (Current is CssTokenValue { Token.Type: CssTokenType.Colon })
+            {
+                var value = _values.Skip(_position + 1).ToList();
+                if (!value.Any(static item => item is CssTokenValue { Token.Type: CssTokenType.Semicolon }))
+                {
+                    CssParser.TrimEdgeWhitespace(value);
+                    CssParser.RemoveTrailingImportant(value);
+                    CssParser.TrimEdgeWhitespace(value);
+                    return new ContainerStyleFeature(name, value);
+                }
+            }
+        }
+
+        return new MediaFeatureBoolean("__unknown__");
     }
 
     private MediaFeature ParseFeature()

@@ -304,6 +304,7 @@ public sealed class CssParser
     private static bool IsConditionalAtRule(string name)
         => name.Equals("media", StringComparison.OrdinalIgnoreCase)
         || name.Equals("supports", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("container", StringComparison.OrdinalIgnoreCase)
         || name.Equals("layer", StringComparison.OrdinalIgnoreCase);
 
     private static StyleRule NestedDeclarationsRule(IReadOnlyList<CssDeclaration> declarations)
@@ -536,7 +537,7 @@ public sealed class CssParser
 
     /// <summary>CSS Variables L1 §2: trim leading and trailing whitespace tokens
     /// from a preserved custom-property token stream (interior whitespace stays).</summary>
-    private static void TrimEdgeWhitespace(List<CssComponentValue> values)
+    internal static void TrimEdgeWhitespace(List<CssComponentValue> values)
     {
         while (values.Count > 0 && values[^1] is CssTokenValue { Token.Type: CssTokenType.Whitespace })
         {

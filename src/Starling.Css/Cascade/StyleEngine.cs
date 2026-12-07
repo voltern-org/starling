@@ -56,6 +56,7 @@ public sealed class StyleEngine
     // :nth-child only restyle within the changed parent's children, which the
     // structural reconciler handles by re-cascading that subtree.)
     private bool _structuralRebuildSensitive;
+    private bool _hasStyleQueries;
 
     /// <summary>Whether a child insert/remove can change the cascade outside the
     /// changed parent's own subtree (because some selector uses <c>:has()</c> or
@@ -587,7 +588,7 @@ public sealed class StyleEngine
 
     /// <summary>Whether a size or axis used by a computed style changed after layout.</summary>
     public bool ContainerReadChanged(Element element, ContainerRead read) => read.Query is { } query
-        ? ReadQueryContainer(element, read.Name, query) != read
+        ? ReadQueryContainer(element, read.ForPseudoElement, read.Name, query, matching: null, cache: null).Read != read
         : FindContainerSize(element, read.Name) != (read.Width, read.Height);
 
     // The container sizes the cascade on this thread read since the last style
@@ -639,6 +640,7 @@ public sealed class StyleEngine
         _sheetIndexes[sheet] = index;
         _dependencies = null;
         _structuralRebuildSensitive |= index.UsesHasOrEmpty;
+        _hasStyleQueries |= index.HasStyleQueries;
         _referencedAttributes.UnionWith(index.ReferencedAttributes);
         if (index.Keyframes.Count > 0)
         {
@@ -680,6 +682,7 @@ public sealed class StyleEngine
         }
         _dependencies = null;
         _structuralRebuildSensitive = _sheetIndexes.Values.Any(index => index.UsesHasOrEmpty);
+        _hasStyleQueries = _sheetIndexes.Values.Any(static index => index.HasStyleQueries);
         RebuildKeyframes();
         _counterStyles = null;
         _registeredProperties = null;
@@ -697,6 +700,7 @@ public sealed class StyleEngine
         _sheetIndexes.Clear();
         _dependencies = null;
         _structuralRebuildSensitive = false;
+        _hasStyleQueries = false;
         foreach (var origin in Enum.GetValues<StyleOrigin>())
         {
             _layerOrders[origin] = new LayerOrder();
@@ -942,6 +946,7 @@ public sealed class StyleEngine
         public List<NameDefinition<CounterStyleRule>> CounterStyles { get; } = [];
         public List<NameDefinition<PropertiesValues.RegisteredProperty>> RegisteredProperties { get; } = [];
         public bool HasMediaKeyframes { get; set; }
+        public bool HasStyleQueries { get; set; }
 
         public bool UsesHasOrEmpty { get; set; }
 
@@ -1204,13 +1209,15 @@ public sealed class StyleEngine
                         ref sourceOrder);
                     break;
                 case AtRule atRule when atRule.Name.Equals("container", StringComparison.OrdinalIgnoreCase):
+                    var condition = new RuleCondition(RuleConditionKind.Container, atRule);
+                    index.HasStyleQueries |= condition.ContainerQueries.Any(static query => query.QueriesStyle);
                     IndexRules(
                         index,
                         atRule.Rules,
                         log,
                         currentLayerPath,
                         selectors,
-                        AppendCondition(conditions, new RuleCondition(RuleConditionKind.Container, atRule)),
+                        AppendCondition(conditions, condition),
                         scope,
                         ref sourceOrder);
                     break;
@@ -1707,7 +1714,8 @@ public sealed class StyleEngine
     {
         try
         {
-            return ComputeWithAncestors(element, pass, cache);
+            // A style query reads already-computed ancestors within this pass.
+            return ComputeWithAncestors(element, pass, cache ?? (_hasStyleQueries ? new CascadeCache() : null));
         }
         catch (Exception ex)
         {
@@ -1738,7 +1746,7 @@ public sealed class StyleEngine
 
         // A style whose own matches hold stays valid while it inherits from the
         // same parent style object.
-        if (lookup == RetainedLookup.Stale && ReferenceEquals(retainedParent, parentStyle))
+        if (lookup == RetainedLookup.Stale && ReferenceEquals(retainedParent, parentStyle) && (!_hasStyleQueries || !cache!.ReadsStyleQuery(element)))
         {
             cache!.Revalidate(element);
             return retained!;
@@ -2025,7 +2033,7 @@ public sealed class StyleEngine
         foreach (var entry in selectorScratch)
         {
             var indexedRule = entry.Value;
-            if (ConditionsMatch(indexedRule.Conditions, element)
+            if (ConditionsMatch(indexedRule.Conditions, element, context)
                 && ScopeProximity(indexedRule.Scope, entry.Selector, element, context) is not null)
             {
                 return true;
@@ -2156,7 +2164,7 @@ public sealed class StyleEngine
                     _layerOrders[sheet.Origin],
                     OwnTreeContextRank,
                     selectorScratch,
-                    selectorScratchSeen);
+                    selectorScratchSeen, sharing);
             }
         }
 
@@ -2175,7 +2183,7 @@ public sealed class StyleEngine
                         treeScope.Layers,
                         OwnTreeContextRank,
                         selectorScratch,
-                        selectorScratchSeen);
+                        selectorScratchSeen, sharing);
                 }
             }
         }
@@ -2197,17 +2205,17 @@ public sealed class StyleEngine
                         hostedScope.Layers,
                         HostedTreeContextRank,
                         selectorScratch,
-                        selectorScratchSeen);
+                        selectorScratchSeen, sharing);
                 }
             }
         }
 
         if (context.PseudoElement is null)
         {
-            GatherSlotted(element, context, matched, selectorScratch, selectorScratchSeen);
+            GatherSlotted(element, context, matched, selectorScratch, selectorScratchSeen, sharing);
             if (tree is not null && element.GetAttribute("part") is { } part)
             {
-                GatherParts(element, tree, part, context, matched, selectorScratch, selectorScratchSeen);
+                GatherParts(element, tree, part, context, matched, selectorScratch, selectorScratchSeen, sharing);
             }
         }
 
@@ -2765,50 +2773,85 @@ public sealed class StyleEngine
         }
     }
 
-    private bool ContainerQueryMatches(RuleCondition condition, Element element)
+    private bool ContainerQueryMatches(RuleCondition condition, Element element, SelectorMatchContext? matching, CascadeCache? cache)
     {
-        foreach (var query in condition.SizeQueries)
+        foreach (var query in condition.ContainerQueries)
         {
-            var read = ReadQueryContainer(element, condition.ContainerName, query);
-            TrackContainerRead(element, read);
-            if (read.Width is null && read.Height is null)
+            if (query.QueriesStyle)
             {
-                continue;
+                cache?.NoteStyleQuery(element);
             }
 
-            var context = _mediaContext with
+            var (read, container, style) = ReadQueryContainer(element, matching?.PseudoElement is not null, condition.ContainerName, query, matching, cache);
+            if (query.QueriesSize)
             {
-                ViewportWidthPx = read.Width ?? 0,
-                ViewportHeightPx = read.Height ?? 0,
-                VerticalContainer = read.IsVertical,
-            };
-            if (query.Matches(context))
+                TrackContainerRead(element, read);
+            }
+
+            if (container is not null)
             {
-                return true;
+                var size = read.Width is not null || read.Height is not null ? _mediaContext with
+                {
+                    ViewportWidthPx = read.Width ?? 0,
+                    ViewportHeightPx = read.Height ?? 0,
+                    VerticalContainer = read.IsVertical,
+                } : null;
+                if (query.Matches(size, style, container))
+                {
+                    return true;
+                }
             }
         }
 
         return false;
     }
 
-    private ContainerRead ReadQueryContainer(Element element, string? name, ContainerSizeQuery query)
+    private (ContainerRead Read, Element? Container, ComputedStyle? Style) ReadQueryContainer(
+        Element element, bool forPseudoElement, string? name, ContainerQueryCondition query, SelectorMatchContext? matching, CascadeCache? cache)
     {
-        // One container must support every axis used by this condition.
-        if (ContainerSizeLookup is { } lookup)
+        var read = new ContainerRead(name, null, null) { Query = query, ForPseudoElement = forPseudoElement };
+        if (!query.QueriesStyle && ContainerSizeLookup is null)
         {
-            for (var parent = FlatTree.InheritanceParent(element); parent is not null; parent = FlatTree.InheritanceParent(parent))
-            {
-                if (lookup(parent) is not { } container || !query.CanQuery(container)
-                    || (name is not null && !container.Names.Contains(name, StringComparer.Ordinal)))
-                {
-                    continue;
-                }
-
-                return new ContainerRead(name, container.QueryWidth, container.Height) { Query = query, IsVertical = container.IsVertical };
-            }
+            return (read, null, null);
         }
 
-        return new ContainerRead(name, null, null) { Query = query };
+        var start = forPseudoElement ? element : FlatTree.InheritanceParent(element);
+        for (var parent = start; parent is not null; parent = FlatTree.InheritanceParent(parent))
+        {
+            var size = ContainerSizeLookup?.Invoke(parent);
+            ComputedStyle? style = null;
+            if (query.QueriesStyle)
+            {
+                cache ??= new CascadeCache();
+                if (!cache.TryGet(parent, out style))
+                {
+                    var previousRead = t_containerRead;
+                    try
+                    {
+                        style = ComputeWithAncestors(parent, matching?.ForOriginatingElement(), cache);
+                    }
+                    finally
+                    {
+                        t_containerRead = previousRead;
+                    }
+                }
+            }
+
+            var eligible = size ?? (query.QueriesSize && style is not null ? QueryContainer.FromContentBox(style, 0, 0) : null);
+            if (!query.CanQuery(eligible))
+            {
+                continue;
+            }
+
+            if (name is not null && !(style is not null ? QueryContainer.NamesOf(style) : size!.Names).Contains(name, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            return (read with { Width = size?.QueryWidth, Height = size?.Height, IsVertical = size?.IsVertical == true }, parent, style);
+        }
+
+        return (read, null, null);
     }
 
     private static string ExtractFontFamily(CssValue[] values)
@@ -2954,7 +2997,8 @@ public sealed class StyleEngine
         LayerOrder layerOrder,
         int contextRank,
         List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
-        HashSet<int> selectorScratchSeen)
+        HashSet<int> selectorScratchSeen,
+        CascadeCache? cache)
     {
         sheetIndex.Selectors.GetCandidates(
             element,
@@ -2973,7 +3017,7 @@ public sealed class StyleEngine
             if (!ReferenceEquals(indexedRule, currentRule))
             {
                 currentRule = indexedRule;
-                currentConditionsMatched = ConditionsMatch(indexedRule.Conditions, element);
+                currentConditionsMatched = ConditionsMatch(indexedRule.Conditions, element, context, cache);
                 currentLayerIndex = currentConditionsMatched
                     ? layerOrder.GetIndex(indexedRule.LayerPath)
                     : LayerOrder.UnlayeredIndex;
@@ -3005,7 +3049,8 @@ public sealed class StyleEngine
         SelectorMatchContext context,
         MatchedStyleKey matched,
         List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
-        HashSet<int> selectorScratchSeen)
+        HashSet<int> selectorScratchSeen,
+        CascadeCache? cache)
     {
         var rank = OwnTreeContextRank;
         for (var slot = ShadowIncluding.AssignedSlot(element); slot is not null; slot = ShadowIncluding.AssignedSlot(slot))
@@ -3015,7 +3060,7 @@ public sealed class StyleEngine
             {
                 GatherShadowPseudoElement(
                     scope.Sheets, scope.Layers, slot, element, partNames: null, context.WithShadowHost(root.Host), matched, rank,
-                    selectorScratch, selectorScratchSeen);
+                    selectorScratch, selectorScratchSeen, cache);
             }
         }
     }
@@ -3030,7 +3075,8 @@ public sealed class StyleEngine
         SelectorMatchContext context,
         MatchedStyleKey matched,
         List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
-        HashSet<int> selectorScratchSeen)
+        HashSet<int> selectorScratchSeen,
+        CascadeCache? cache)
     {
         var names = PartNames.Parse(part);
         var rank = OwnTreeContextRank;
@@ -3041,7 +3087,7 @@ public sealed class StyleEngine
             {
                 GatherShadowPseudoElement(
                     inner.Sheets, inner.Layers, host, element, names, context.WithShadowHost(host), matched, rank,
-                    selectorScratch, selectorScratchSeen);
+                    selectorScratch, selectorScratchSeen, cache);
             }
 
             rank--;
@@ -3049,7 +3095,7 @@ public sealed class StyleEngine
             {
                 GatherShadowPseudoElement(
                     _documentSheets, layers: null, host, element, names, context.WithShadowHost(null), matched, rank,
-                    selectorScratch, selectorScratchSeen);
+                    selectorScratch, selectorScratchSeen, cache);
                 return;
             }
 
@@ -3057,7 +3103,7 @@ public sealed class StyleEngine
             {
                 GatherShadowPseudoElement(
                     outerScope.Sheets, outerScope.Layers, host, element, names, context.WithShadowHost(outer.Host), matched, rank,
-                    selectorScratch, selectorScratchSeen);
+                    selectorScratch, selectorScratchSeen, cache);
             }
 
             names = PartNames.Export(host.GetAttribute("exportparts"), names);
@@ -3075,7 +3121,8 @@ public sealed class StyleEngine
         MatchedStyleKey matched,
         int contextRank,
         List<SelectorIndexEntry<IndexedStyleRule>> selectorScratch,
-        HashSet<int> selectorScratchSeen)
+        HashSet<int> selectorScratchSeen,
+        CascadeCache? cache)
     {
         var pseudo = partNames is null ? PseudoElement.Slotted : PseudoElement.Part;
         foreach (var sheet in sheets)
@@ -3090,7 +3137,7 @@ public sealed class StyleEngine
             foreach (var entry in selectorScratch)
             {
                 var rule = entry.Value;
-                if (!ConditionsMatch(rule.Conditions, subject)
+                if (!ConditionsMatch(rule.Conditions, subject, context, cache)
                     || !SelectorMatcher.MatchesShadowPseudoElement(entry.Selector, originating, subject, partNames, context))
                 {
                     continue;
@@ -3144,7 +3191,7 @@ public sealed class StyleEngine
             _ => null,
         };
 
-    private bool ConditionsMatch(IReadOnlyList<RuleCondition> conditions, Element? element)
+    private bool ConditionsMatch(IReadOnlyList<RuleCondition> conditions, Element? element, SelectorMatchContext? matching = null, CascadeCache? cache = null)
     {
         foreach (var condition in conditions)
         {
@@ -3169,7 +3216,7 @@ public sealed class StyleEngine
 
                     break;
                 case RuleConditionKind.Container:
-                    if (element is not null && !ContainerQueryMatches(condition, element))
+                    if (element is not null && !ContainerQueryMatches(condition, element, matching, cache))
                     {
                         return false;
                     }
@@ -3982,7 +4029,7 @@ internal sealed class RuleCondition
                 (ContainerName, QueryList) = TryParseContainerQueryList(rule.Prelude);
                 if (QueryList is not null)
                 {
-                    SizeQueries = [.. QueryList.Queries.Select(static query => new ContainerSizeQuery(query))];
+                    ContainerQueries = [.. QueryList.Queries.Select(static query => new ContainerQueryCondition(query))];
                 }
                 break;
         }
@@ -3990,7 +4037,7 @@ internal sealed class RuleCondition
 
     public RuleConditionKind Kind { get; }
     public MediaQueryList? QueryList { get; }
-    public IReadOnlyList<ContainerSizeQuery> SizeQueries { get; } = [];
+    public IReadOnlyList<ContainerQueryCondition> ContainerQueries { get; } = [];
 
     /// <summary>The <c>&lt;container-name&gt;</c> of a container rule, or null.</summary>
     public string? ContainerName { get; }

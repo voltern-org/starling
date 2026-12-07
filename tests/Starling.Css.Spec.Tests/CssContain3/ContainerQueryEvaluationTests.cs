@@ -111,12 +111,66 @@ public sealed class ContainerQueryEvaluationTests
         style.GetPropertyValue("--positive").Should().BeEmpty();
     }
 
-    [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#style-container", section: "6")]
-    [PendingFact("style() container queries are not implemented", trackingWp: "wp:spec-css-contain-3")]
-    public void Style_container_query_evaluates_custom_property()
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#style-container")]
+    [SpecFact]
+    public void Style_container_query_evaluates_the_parents_computed_custom_property()
     {
-        // `@container style(--theme: dark) { ... }` — style queries are not evaluated.
-        var (engine, child) = Setup("@container style(--theme: dark) { p { color: red; } }", 500, 200);
-        engine.Compute(child).GetColor(PropertyId.Color).Should().Be(Red);
+        var (engine, child) = Setup("""
+            div { --theme: var(--palette); --palette: Dark; }
+            @container style(--theme: Dark) { p { --equal: yes; } }
+            @container style(--theme: dark) { p { --case: yes; } }
+            @container (style(--theme)) and (not style(--missing)) { p { --present: yes; } }
+            """, 0, 0);
+        engine.ContainerSizeLookup = null;
+
+        var style = engine.Compute(child);
+        style.GetPropertyValue("--equal").Should().Be("yes");
+        style.GetPropertyValue("--case").Should().BeEmpty();
+        style.GetPropertyValue("--present").Should().Be("yes");
     }
+
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#style-container")]
+    [SpecFact]
+    public void A_named_style_query_uses_the_nearest_matching_ancestor_after_a_change()
+    {
+        var doc = new Document();
+        var outer = doc.CreateElement("main");
+        var inner = doc.CreateElement("div");
+        var child = doc.CreateElement("p");
+        doc.AppendChild(outer);
+        outer.AppendChild(inner);
+        inner.AppendChild(child);
+
+        var engine = new StyleEngine(new CustomPropertyRegistry());
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            main { container-name: card; --theme: Dark; }
+            div { container-name: other; --theme: Light; }
+            p { @container card (style(--theme: Dark)) { color: red; } }
+            """));
+        var cache = new CascadeCache();
+        engine.Compute(child, null, cache).GetColor(PropertyId.Color).Should().Be(Red);
+        inner.SetAttribute("style", "container-name: card;");
+        engine.InvalidateStyles(cache, [new InlineStyleChange(inner)]);
+        engine.Compute(child, null, cache).GetColor(PropertyId.Color).Should().NotBe(Red);
+    }
+
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#style-container")]
+    [SpecFact]
+    public void Registered_style_query_compares_computed_values_on_a_boxless_container()
+    {
+        var (engine, child) = Setup("""
+            @property --gap { syntax: "<length>"; inherits: false; initial-value: 5px; }
+            div { display: contents; container-type: inline-size; font-size: 10px; --gap: 20px; }
+            @container (width > 0px) or style(--gap: 2em) { p { --equal: yes; } }
+            @container style(--gap) { p { --changed: yes; } }
+            @container (width > 0px) and style(--gap: 2em) { p { --both: yes; } }
+            """, 0, 0);
+        engine.ContainerSizeLookup = null;
+
+        var style = engine.Compute(child);
+        style.GetPropertyValue("--equal").Should().Be("yes");
+        style.GetPropertyValue("--changed").Should().Be("yes");
+        style.GetPropertyValue("--both").Should().BeEmpty();
+    }
+
 }

@@ -1,3 +1,5 @@
+using Starling.Css.Parser;
+
 namespace Starling.Css.Media;
 
 // Media Queries Level 5 §2: a media query is "modifier media-type [and condition]"
@@ -22,6 +24,8 @@ public sealed record MediaConditionAnd(IReadOnlyList<MediaCondition> Parts) : Me
 public sealed record MediaConditionOr(IReadOnlyList<MediaCondition> Parts) : MediaCondition;
 
 public abstract record MediaFeature;
+
+internal sealed record ContainerStyleFeature(string Name, IReadOnlyList<CssComponentValue>? Value) : MediaFeature;
 
 public sealed record MediaFeaturePlain(string Name, MediaFeatureValue? Value) : MediaFeature;
 

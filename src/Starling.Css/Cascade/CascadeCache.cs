@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Values;
@@ -29,6 +30,15 @@ public sealed class CascadeCache
     private readonly ConcurrentDictionary<Element, Entry> _styles
         = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<MatchedStyleKey, ComputedStyle> _shared = new();
+    // A named style query may depend on an ancestor above the inheritance parent.
+    private ConditionalWeakTable<Element, object>? _styleQuerySubjects;
+    private static readonly object s_styleQuerySubject = new();
+
+    internal void NoteStyleQuery(Element element) =>
+        LazyInitializer.EnsureInitialized(ref _styleQuerySubjects).TryAdd(element, s_styleQuerySubject);
+
+    internal bool ReadsStyleQuery(Element element) => _styleQuerySubjects?.TryGetValue(element, out _) == true;
+
     private ConcurrentQueue<RestyledElement> _restyled = new();
 
     // An entry of an older generation is revalidated against its parent's
