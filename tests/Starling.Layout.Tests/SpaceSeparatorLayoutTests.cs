@@ -103,6 +103,18 @@ public sealed class SpaceSeparatorLayoutTests
         boxes["target"].Should().BeApproximately(boxes[sizing == "max-content" ? "control" : "word"], 0.01);
     }
 
+    [TestMethod]
+    public void Fitting_part_of_a_conditional_hanging_sequence_affects_alignment()
+    {
+        const string text = "X&#x3000;&#x3000;<span style='white-space:pre-wrap'>  </span>";
+        var measure = Layout($"<div>{text}</div>").ToArray();
+        var preserved = measure.Single(f => f.Text == "  ");
+        var width = (preserved.X + preserved.Width / 2).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var fragments = Layout($"<div style='text-align:right;width:{width}px'>{text}</div>");
+        fragments.Single(f => f.Text == "X").X.Should().BeApproximately(0, 0.01);
+    }
+
     private static IEnumerable<Box.Box> Descendants(Box.Box box)
         => new[] { box }.Concat(box.Children.SelectMany(Descendants));
 

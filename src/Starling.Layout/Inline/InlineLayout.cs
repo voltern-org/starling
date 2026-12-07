@@ -954,7 +954,12 @@ internal sealed partial class InlineLayout
                 {
                     var spaces = segment[start..i];
                     var shaped = canSlice ? whole.Slice(start, i) : _measurer.Shape(spaces, fontSize, spec);
-                    yield return new Token(spaces, shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: spaces.Length, LetterCount: 0);
+                    // Without a glyph for every space, the run's advance may
+                    // account for only one. Preserve the authored count.
+                    var advance = shaped.Glyphs.Length < spaces.Length
+                        ? _measurer.Shape(" ", fontSize, spec).Advance * spaces.Length
+                        : shaped.Advance;
+                    yield return new Token(spaces, shaped, advance, IsSpace: true, IsTab: false, SpaceCount: spaces.Length, LetterCount: 0);
                 }
                 else
                 {
@@ -2216,10 +2221,8 @@ internal sealed partial class InlineLayout
             line.Texts.Add(item);
             // The next item already includes any space before it in its
             // position. Only advances at the end can affect the visible edge.
-            if (ContributesToAlignment(frag, item.Owner.Style ?? style, lineSpans[key]))
-            {
-                line.RightEdge = Math.Max(line.RightEdge, frag.X + frag.Width);
-            }
+            var alignmentEnd = AlignmentEnd(frag, item.Owner.Style ?? style, lineSpans[key]);
+            line.RightEdge = Math.Max(line.RightEdge, alignmentEnd);
             lines[key] = line;
         }
         foreach (var image in placedImages)
@@ -2282,19 +2285,26 @@ internal sealed partial class InlineLayout
         }
     }
 
-    private static bool ContributesToAlignment(TextFragment fragment, ComputedStyle? style, LineSpan line)
+    private static double AlignmentEnd(TextFragment fragment, ComputedStyle? style, LineSpan line)
     {
         var separator = fragment.Text.Length == 1 && WhiteSpaceMode.IsOtherSpaceSeparator(fragment.Text[0]);
+        var end = fragment.X + fragment.Width;
         if (!separator && !IsWhitespaceText(fragment.Text))
         {
-            return true;
+            return end;
         }
 
-        // CSS Text 3 §4.1.2: other separators hang in collapsing modes.
-        // Preserved spaces may hang before a forced break if they overflow.
         var spaces = WhiteSpaceMode.Resolve(style);
-        return spaces.BreakSpaces
-            || (spaces.PreserveSpaces && (!spaces.Wrap || (line.ForcedBreak && fragment.X + fragment.Width <= line.Right + WrapTolerance)));
+        if (spaces.BreakSpaces || (spaces.PreserveSpaces && !spaces.Wrap))
+        {
+            return end;
+        }
+
+        // CSS Text 3 §8.2: only the overflowing part of a conditionally
+        // hanging sequence hangs. A fully hanging fragment has no edge.
+        return spaces.PreserveSpaces && line.ForcedBreak && fragment.X < line.Right - WrapTolerance
+            ? Math.Min(end, line.Right)
+            : 0;
     }
 
     /// <summary>A line box: its top in the container's content space, its

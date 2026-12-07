@@ -160,9 +160,9 @@ internal sealed partial class InlineLayout
             {
                 var fragment = owner.Fragments[index];
                 var line = LineAt(lines, fragment.Y);
-                if (line < LineCount && ContributesToAlignment(fragment, owner.Style ?? style, lines[line]))
+                if (line < LineCount)
                 {
-                    ends[line] = Math.Max(ends[line], fragment.X + fragment.Width);
+                    ends[line] = Math.Max(ends[line], AlignmentEnd(fragment, owner.Style ?? style, lines[line]));
                     if (Clamped && fragment.Text != EllipsisText)
                     {
                         foreach (var character in fragment.Text)
