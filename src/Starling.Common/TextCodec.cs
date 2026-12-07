@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
+using System.Text.Unicode;
 
 namespace Starling.Common;
 
@@ -14,19 +15,8 @@ public sealed class TextEncoder
 
     public TextEncoderEncodeIntoResult EncodeInto(string source, Span<byte> destination)
     {
-        int read = 0;
-        int written = 0;
-        foreach (var rune in source.EnumerateRunes())
-        {
-            if (!rune.TryEncodeToUtf8(destination[written..], out int length))
-            {
-                break;
-            }
-
-            written += length;
-            read += rune.Utf16SequenceLength;
-        }
-
+        ArgumentNullException.ThrowIfNull(source);
+        Utf8.FromUtf16(source, destination, out int read, out int written);
         return new(read, written);
     }
 }
