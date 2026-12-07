@@ -191,30 +191,85 @@ public sealed class WebAssemblyBindingTests
         env.Runtime.GetGlobal("answer").AsString.Should().Be("1:7");
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#create-a-host-function", "create a host function")]
     public async Task Imported_function_throw_surfaces_to_export_caller()
     {
         var env = FetchTests.NewEnv("https://example.test/");
         FetchTests.Eval(env.Runtime, $$"""
             const bytes = new Uint8Array([{{ByteList(ImportedZeroArgModuleBytes())}}]);
+            const thrown = new Error('boom');
             globalThis.answer = null;
             WebAssembly.instantiate(bytes, {
                 env: {
-                    schedule() { throw new Error('boom'); }
+                    schedule() { throw thrown; }
                 }
             }).then(function (result) {
                 try {
                     result.instance.exports.call();
                     globalThis.answer = 'unexpected';
                 } catch (error) {
-                    globalThis.answer = error && error.message ? error.message : String(error);
+                    globalThis.answer = String(error === thrown);
                 }
             });
         """);
 
         await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("answer").IsString);
 
-        env.Runtime.GetGlobal("answer").AsString.Should().Contain("boom");
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#create-a-host-function", "create a host function")]
+    public void Value_thrown_by_an_import_reaches_the_caller_unchanged_on_every_path()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const thrower = thrown => ({ env: { f() { throw thrown; }, schedule() { throw thrown; } } });
+            const caught = f => { try { f(); return undefined; } catch (e) { return e; } };
+            const zeroArg = new WebAssembly.Module(new Uint8Array([{{ByteList(ImportedZeroArgModuleBytes())}}]));
+            const table = new WebAssembly.Module(new Uint8Array([{{ByteList(TableCallsImportModuleBytes())}}]));
+            const start = new WebAssembly.Module(new Uint8Array([{{ByteList(StartCallsImportModuleBytes())}}]));
+
+            const plain = { reason: 'plain' };
+            const direct = caught(() => new WebAssembly.Instance(zeroArg, thrower(plain)).exports.call());
+            const viaTable = caught(() => new WebAssembly.Instance(table, thrower(plain)).exports.table.get(0)());
+            const viaStart = caught(() => new WebAssembly.Instance(start, thrower(plain)));
+            const primitive = caught(() => new WebAssembly.Instance(zeroArg, thrower(42)).exports.call());
+
+            const tag = new WebAssembly.Tag({ parameters: ['i32'] });
+            const exn = new WebAssembly.Exception(tag, [7]);
+            const inner = new WebAssembly.Instance(zeroArg, thrower(exn));
+            const outer = new WebAssembly.Instance(zeroArg, { env: { schedule() { inner.exports.call(); } } });
+            const nested = caught(() => outer.exports.call());
+
+            const isException = nested instanceof WebAssembly.Exception;
+            globalThis.answer = [
+                direct === plain, viaTable === plain, viaStart === plain, String(primitive),
+                nested === exn, isException && nested.is(tag), isException && nested.getArg(tag, 0)
+            ].join();
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,true,true,42,true,true,7");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#dom-webassembly-instantiate-moduleobject-importobject", "instantiate")]
+    public async Task Start_function_throw_rejects_instantiate_with_the_thrown_value()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(StartCallsImportModuleBytes())}}]);
+            const thrown = { reason: 'start' };
+            globalThis.answer = null;
+            WebAssembly.instantiate(bytes, { env: { f() { throw thrown; } } }).then(
+                function () { globalThis.answer = 'unexpected'; },
+                function (reason) { globalThis.answer = String(reason === thrown); });
+        """);
+
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("answer").IsString);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
     }
 
     [TestMethod]
@@ -422,6 +477,30 @@ public sealed class WebAssemblyBindingTests
         0x02,0x10,0x01,0x03,0x65,0x6e,0x76,0x08,0x73,0x63,0x68,0x65,0x64,0x75,0x6c,0x65,0x00,0x00,
         0x03,0x02,0x01,0x00,
         0x07,0x08,0x01,0x04,0x63,0x61,0x6c,0x6c,0x00,0x01,
+        0x0a,0x06,0x01,0x04,0x00,0x10,0x00,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "f" (func $f))
+    //   (table (export "table") 1 funcref)
+    //   (func $callsImport (call $f))
+    //   (elem (i32.const 0) $callsImport))
+    private static byte[] TableCallsImportModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x04,0x01,0x60,0x00,0x00,0x02,0x09,
+        0x01,0x03,0x65,0x6e,0x76,0x01,0x66,0x00,0x00,0x03,0x02,0x01,0x00,0x04,0x04,0x01,
+        0x70,0x00,0x01,0x07,0x09,0x01,0x05,0x74,0x61,0x62,0x6c,0x65,0x01,0x00,0x09,0x07,
+        0x01,0x00,0x41,0x00,0x0b,0x01,0x01,0x0a,0x06,0x01,0x04,0x00,0x10,0x00,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "f" (func $f))
+    //   (func $start (call $f))
+    //   (start $start))
+    private static byte[] StartCallsImportModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x04,0x01,0x60,0x00,0x00,0x02,0x09,
+        0x01,0x03,0x65,0x6e,0x76,0x01,0x66,0x00,0x00,0x03,0x02,0x01,0x00,0x08,0x01,0x01,
         0x0a,0x06,0x01,0x04,0x00,0x10,0x00,0x0b,
     ];
 
