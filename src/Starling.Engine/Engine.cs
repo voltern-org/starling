@@ -264,31 +264,19 @@ public sealed partial class StarlingEngine
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
         using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting, ct);
 
-        // Start downloading external scripts now, concurrently with the
-        // stylesheet/image fetch below (and the font fetch that follows).
-        // Scripts have no data dependency on stylesheets or fonts being
-        // *downloaded* — only script *execution* must wait for stylesheets to
-        // apply, which is enforced where scripts run below — so serializing the
-        // downloads only inflates the critical path. FetchAllAsync enumerates
-        // the <script> elements synchronously before its first await, so this
-        // reads the DOM before any concurrent fetch can touch it. The task is
-        // awaited just before scripts execute.
-        var scriptsFetch = scripts.FetchAllAsync(doc, ct);
-
         using var webFonts = new FontFaceRegistry();
         webFonts.Track(doc.Fonts);
         doc.Fonts.Media = Painter.CreateMediaContext(
             new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.PreferredColorScheme, options.DeviceScaleFactor);
         using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client);
 
-        // Fonts are declared by @font-face in the author stylesheets, so the font
-        // fetch depends on the stylesheets being downloaded + parsed — but not on
-        // the images. Chain the font fetch onto the stylesheet fetch and run that
-        // chain alongside the image fetch, so web fonts start downloading the
-        // moment the sheets land instead of waiting out the whole image wave.
+        // Start the stylesheet request first. Fonts are discovered once it arrives.
+        var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
+        var scriptsFetch = scripts.FetchAllAsync(doc, ct);
+
         async Task FetchSheetsThenFontsAsync()
         {
-            await stylesheets.FetchAllAsync(doc, ct).ConfigureAwait(false);
+            await sheetsFetch.ConfigureAwait(false);
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
                 var fontOutcomes = await fontFaceFetcher
@@ -869,19 +857,20 @@ public sealed partial class StarlingEngine
                 // Keep the navigation callback out of the layout hooks that outlive this load.
                 var isSnapshot = onFirstPaint is null;
                 var interactive = !isSnapshot && hasScripts;
-                var scriptsFetch = interactive
-                    ? scripts.FetchBlockingAsync(doc, ct)
-                    : scripts.FetchAllAsync(doc, ct);
-
                 // Fonts depend on the @font-face rules in the stylesheets, not on
                 // the images — chain the font fetch onto the stylesheet fetch and
                 // run it alongside the image fetch so web fonts start as soon as
                 // the sheets land. (Mirrors RenderAsync.)
                 using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client))
                 {
+                    var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
+                    var scriptsFetch = interactive
+                        ? scripts.FetchBlockingAsync(doc, ct)
+                        : scripts.FetchAllAsync(doc, ct);
+
                     async Task FetchSheetsThenFontsAsync()
                     {
-                        await stylesheets.FetchAllAsync(doc, ct).ConfigureAwait(false);
+                        await sheetsFetch.ConfigureAwait(false);
                         var fontOutcomes = await fontFaceFetcher
                             .FetchAllAsync(EnumerateAuthorSheets(doc, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
                             .ConfigureAwait(false);

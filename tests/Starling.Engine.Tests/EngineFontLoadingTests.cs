@@ -107,6 +107,33 @@ public sealed class EngineFontLoadingTests
     }
 
     [SpecFact]
+    [Spec("css-22", "https://www.w3.org/TR/CSS22/visudet.html#inline-non-replaced", "10.6.1")]
+    public async Task Empty_inline_uses_its_primary_font_for_baseline_metrics()
+    {
+        var html = """
+            <style>
+            @font-face { font-family: Anchor; src: url(mono.ttf?anchor); unicode-range: U+0000-007F; }
+            @font-face { font-family: Anchor; src: url(mono.ttf?greek); unicode-range: U+0370-03FF; }
+            @font-face { font-family: Unused; src: url(mono.ttf?unused); }
+            .anchor { font-family: Anchor; }
+            .unused { font-family: Unused; }
+            </style>
+            <p>x<span class="anchor"></span></p>
+            <div hidden><span class="unused"></span></div>
+            <div style="display:flex"><span style="display:contents"><span class="unused"></span></span></div>
+            <div class="unused"></div>
+            <img class="unused" style="display:inline">
+            <span class="unused" style="float:left"></span>
+            <span class="unused" style="position:absolute"></span>
+            """;
+
+        var (_, requested) = await RenderHtmlWithRequestsAsync(html);
+
+        requested.Should().Contain("/mono.ttf?anchor");
+        requested.Should().NotContain("/mono.ttf?greek").And.NotContain("/mono.ttf?unused");
+    }
+
+    [SpecFact]
     [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-css-connection", "2.3")]
     public async Task Engine_loads_of_font_face_rules_settle_the_connected_faces()
     {

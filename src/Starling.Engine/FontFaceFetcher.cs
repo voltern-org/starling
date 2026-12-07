@@ -117,46 +117,39 @@ internal sealed class FontFaceFetcher : IDisposable
             }
         }
 
-        // Pass 1: kick off the network fetch for each rule's first usable url()
-        // source in parallel, so a page with N web fonts pays one wave of
-        // round-trips instead of N sequential ones. A @font-face `src` is a
-        // fallback chain (first entry that loads wins), and authors put the
-        // preferred format first, so warming the first readable url() covers the
-        // common single-round-trip case; the byte cache (keyed by absolute URL)
-        // then lets pass 2 resolve from memory. A rare validation miss in pass 2
-        // falls back to fetching the next entry on demand.
-        var warm = new List<Task>();
-        foreach (var (rule, baseUrl) in rules)
-        {
-            ct.ThrowIfCancellationRequested();
-            foreach (var source in rule.Sources)
-            {
-                if (source is not UrlFontSource url || !IsSupported(url))
-                {
-                    continue;
-                }
+        // Warm each rule's first supported URL. RegisterAsync still tries the
+        // sources in declaration order, including any preceding local source.
+        var warm = rules.Select(pair => WarmFirstSource(pair.Rule, pair.BaseUrl, ct)).ToArray();
+        var outcomes = new List<(FontFaceRule Rule, bool Loaded)>(rules.Count);
+        // Drain every started download even when registration fails or is canceled.
+        await Task.WhenAll(warm.Append(RegisterInOrderAsync())).ConfigureAwait(false);
+        return outcomes;
 
-                warm.Add(FetchBytesAsync(url.Url, baseUrl, ct));
-                break; // the remaining url() entries are fallbacks
+        async Task RegisterInOrderAsync()
+        {
+            // Registration order breaks ties between faces. Decode and register each
+            // rule while later downloads are still in flight.
+            for (var i = 0; i < rules.Count; i++)
+            {
+                await warm[i].ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                var (rule, baseUrl) = rules[i];
+                outcomes.Add((rule, await RegisterAsync(rule, baseUrl, registry, ct).ConfigureAwait(false)));
             }
         }
-        if (warm.Count > 0)
+    }
+
+    private Task WarmFirstSource(FontFaceRule rule, StarlingUrl? baseUrl, CancellationToken ct)
+    {
+        foreach (var source in rule.Sources)
         {
-            await Task.WhenAll(warm).ConfigureAwait(false);
+            if (source is UrlFontSource url && IsSupported(url))
+            {
+                return FetchBytesAsync(url.Url, baseUrl, ct);
+            }
         }
 
-        // Pass 2: resolve + register each rule in document order. Registration
-        // mutates the (non-thread-safe) FontFaceRegistry, so it stays
-        // single-threaded; the warm-up above has populated the byte cache, so
-        // this reads bytes and registers without re-hitting the network.
-        var outcomes = new List<(FontFaceRule Rule, bool Loaded)>(rules.Count);
-        foreach (var (rule, baseUrl) in rules)
-        {
-            ct.ThrowIfCancellationRequested();
-            outcomes.Add((rule, await RegisterAsync(rule, baseUrl, registry, ct).ConfigureAwait(false)));
-        }
-
-        return outcomes;
+        return Task.CompletedTask;
     }
 
     /// <summary>

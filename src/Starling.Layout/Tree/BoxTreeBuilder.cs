@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Frozen;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -407,44 +408,29 @@ internal sealed class BoxTreeBuilder
             BuildChildren(element, elementStyle, parentBox, blockifyChildren, cache);
             return;
         }
-        if (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase))
+        switch (ReplacedTag(element))
         {
-            BuildImage(element, elementStyle, parentBox);
-            return;
+            case "img":
+                BuildImage(element, elementStyle, parentBox);
+                return;
+            case "svg":
+                BuildSvg(element, elementStyle, parentBox, cache);
+                return;
+            case "iframe":
+                BuildIframe(element, elementStyle, parentBox);
+                return;
+            case "video":
+                BuildVideo(element, elementStyle, parentBox);
+                return;
+            case "audio":
+                BuildAudio(element, elementStyle, parentBox);
+                return;
+            case "canvas":
+                BuildCanvas(element, elementStyle, parentBox);
+                return;
         }
-        if (string.Equals(element.LocalName, "svg", StringComparison.OrdinalIgnoreCase))
-        {
-            BuildSvg(element, elementStyle, parentBox, cache);
-            return;
-        }
-        if (string.Equals(element.LocalName, "iframe", StringComparison.OrdinalIgnoreCase))
-        {
-            BuildIframe(element, elementStyle, parentBox);
-            return;
-        }
-        if (string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase))
-        {
-            BuildVideo(element, elementStyle, parentBox);
-            return;
-        }
-        if (element.LocalName == "audio")
-        {
-            BuildAudio(element, elementStyle, parentBox);
-            return;
-        }
-        if (string.Equals(element.LocalName, "canvas", StringComparison.OrdinalIgnoreCase))
-        {
-            BuildCanvas(element, elementStyle, parentBox);
-            return;
-        }
-        // inline-flex / inline-grid are inline-LEVEL but establish a flex/grid
-        // formatting context internally: they place as atomic inlines in their
-        // parent's line box (shrink-to-fit), so they're InlineBoxes here. When
-        // the parent itself blockifies its children (a flex/grid container), the
-        // child becomes a block-level item regardless.
-        // CSS Display 3 §2.7: an absolutely positioned or floated box is blockified.
-        var isInlineLevel = display is "inline" or "inline-block" or "inline-flex" or "inline-grid";
-        Box.Box box = isInlineLevel && !blockifyChildren && !Block.BlockLayout.IsOutOfFlow(elementStyle) && !Block.BlockLayout.IsFloat(elementStyle)
+
+        Box.Box box = IsInlineLevelBox(display, elementStyle, blockifyChildren)
             ? new InlineBox(elementStyle, element)
             : new BlockBox(elementStyle, element);
         box.Hints = StackingContextResolver.Resolve(box, elementStyle);
@@ -1300,6 +1286,24 @@ internal sealed class BoxTreeBuilder
     private static bool IsBlockLevelDisplay(string display)
         => display is not ("none" or "contents") && !display.StartsWith("inline", StringComparison.Ordinal);
 
+    private static readonly FrozenSet<string> ReplacedTags =
+        new[] { "img", "svg", "iframe", "video", "canvas" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    internal static string? ReplacedTag(Element element)
+    {
+        if (element.LocalName == "audio")
+        {
+            return "audio";
+        }
+
+        return ReplacedTags.TryGetValue(element.LocalName, out var tag) ? tag : null;
+    }
+
+    // CSS Display 3 §2.7: flex/grid items, floats and out-of-flow boxes are blockified.
+    internal static bool IsInlineLevelBox(string display, ComputedStyle style, bool blockifyChildren)
+        => display is "inline" or "inline-block" or "inline-flex" or "inline-grid"
+            && !blockifyChildren && !Block.BlockLayout.IsOutOfFlow(style) && !Block.BlockLayout.IsFloat(style);
+
     private static string DisplayKeyword(ComputedStyle style)
         => style.Get(PropertyId.Display) is CssKeyword k ? k.Name.ToLowerInvariant() : "inline";
 
@@ -1686,7 +1690,7 @@ internal sealed class BoxTreeBuilder
 
     // A textarea and a drop-down select draw a label in place of their children's boxes. A list box select
     // lays its options out as rows.
-    private static bool ShowsControlLabel(Element element)
+    internal static bool ShowsControlLabel(Element element)
         => element.Namespace == Element.HtmlNamespace
             && (element.LocalName == "textarea" || (element.LocalName == "select" && !HtmlFormControls.IsListBox(element)));
 

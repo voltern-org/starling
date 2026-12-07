@@ -6,6 +6,7 @@ using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout.Text;
+using Starling.Layout.Tree;
 using Starling.Paint;
 
 namespace Starling.Engine;
@@ -30,7 +31,7 @@ internal static class DocumentFontUses
         var uses = new Dictionary<FontSpec, HashSet<int>?>();
         if (document.DocumentElement is { } root)
         {
-            Walk(root, style, new CascadeCache(), uses);
+            Walk(root, style, new CascadeCache(), uses, parentBox: null, canHaveInlineBoxes: true);
         }
 
         var result = new List<FontUse>(uses.Count);
@@ -42,10 +43,12 @@ internal static class DocumentFontUses
         return result;
     }
 
-    private static void Walk(Element element, StyleEngine engine, CascadeCache cache, Dictionary<FontSpec, HashSet<int>?> uses)
+    private static void Walk(Element element, StyleEngine engine, CascadeCache cache, Dictionary<FontSpec, HashSet<int>?> uses,
+        ComputedStyle? parentBox, bool canHaveInlineBoxes)
     {
         var computed = engine.Compute(element, context: null, cache);
-        if (computed.Get(PropertyId.Display) is CssKeyword { Name: "none" })
+        var display = (computed.Get(PropertyId.Display) as CssKeyword)?.Name ?? "inline";
+        if (display == "none")
         {
             return;
         }
@@ -62,36 +65,43 @@ internal static class DocumentFontUses
             AddText(uses, spec, MarkerText);
         }
 
+        var empty = true;
         foreach (var pseudo in (ReadOnlySpan<PseudoElement>)[PseudoElement.Before, PseudoElement.After])
         {
             if (engine.ComputeGeneratedPseudoElement(element, pseudo, computed) is { } generated)
             {
+                empty = false;
                 AddUnknown(uses, FontSpec.FromStyle(generated));
             }
         }
 
-        for (var child = element.FirstChild; child is not null; child = child.NextSibling)
+        var generatesBoxes = canHaveInlineBoxes && (display == "contents" ||
+            (BoxTreeBuilder.ReplacedTag(element) is null && !BoxTreeBuilder.ShowsControlLabel(element)));
+        var childParent = display == "contents" ? parentBox : computed;
+        foreach (var child in FlatTree.Children(element))
         {
             switch (child)
             {
-                case Text text when !string.IsNullOrWhiteSpace(text.Data):
-                    AddText(uses, spec, text.Data);
+                case Text text when text.Data.Length > 0:
+                    empty = false;
+                    if (!string.IsNullOrWhiteSpace(text.Data))
+                    {
+                        AddText(uses, spec, text.Data);
+                    }
                     break;
                 case Element childElement:
-                    Walk(childElement, engine, cache, uses);
+                    empty = false;
+                    Walk(childElement, engine, cache, uses, childParent, generatesBoxes);
                     break;
             }
         }
 
-        if (element.ShadowRoot is { } shadow)
+        // PlaceEmptyAnchor reads the primary font's ascent and descent even when no glyph is drawn.
+        if (empty && generatesBoxes && parentBox is not null && display == "inline"
+            && element.Namespace == Element.HtmlNamespace && element.LocalName is not ("br" or "wbr")
+            && BoxTreeBuilder.IsInlineLevelBox(display, computed, BoxTreeBuilder.EstablishesFlexOrGridItems(parentBox)))
         {
-            for (var child = shadow.FirstChild; child is not null; child = child.NextSibling)
-            {
-                if (child is Element shadowChild)
-                {
-                    Walk(shadowChild, engine, cache, uses);
-                }
-            }
+            AddText(uses, spec, " ");
         }
     }
 

@@ -34,7 +34,7 @@ public static class WebAssemblyBinding
     private const int WasmExecutionStackSize = 16 * 1024 * 1024;
     private const int WasmtimeMaximumStackSize = 2 * 1024 * 1024;
 
-    private static readonly WasmEngine SharedEngine = new(CreateEngineConfig());
+    private static readonly Lazy<WasmEngine> SharedEngine = new(static () => new WasmEngine(CreateEngineConfig()));
     private static readonly ConditionalWeakTable<JsObject, WasmFunctionReference> WasmFunctionReferences = new();
 
     [ThreadStatic]
@@ -224,7 +224,7 @@ public static class WebAssemblyBinding
             try
             {
                 var bytes = CoreWebApiBinding.BytesFromBufferSource(realm, Arg(args, 0));
-                return JsValue.Boolean(WasmModule.Validate(SharedEngine, bytes) is null);
+                return JsValue.Boolean(WasmModule.Validate(SharedEngine.Value, bytes) is null);
             }
             catch
             {
@@ -390,7 +390,7 @@ public static class WebAssemblyBinding
         EnsureMayCompile(realm, compileErrorProto);
         try
         {
-            return WasmModule.FromBytes(SharedEngine, "starling", CoreWebApiBinding.BytesFromBufferSource(realm, value));
+            return WasmModule.FromBytes(SharedEngine.Value, "starling", CoreWebApiBinding.BytesFromBufferSource(realm, value));
         }
         catch (JsThrow)
         {
@@ -407,7 +407,7 @@ public static class WebAssemblyBinding
         EnsureMayCompile(realm, compileErrorProto);
         try
         {
-            return WasmModule.FromBytes(SharedEngine, "starling", bytes);
+            return WasmModule.FromBytes(SharedEngine.Value, "starling", bytes);
         }
         catch (Exception ex)
         {
@@ -466,7 +466,7 @@ public static class WebAssemblyBinding
         WasmModule module,
         JsValue importObject)
     {
-        using var linker = new WasmLinker(SharedEngine);
+        using var linker = new WasmLinker(SharedEngine.Value);
         RegisterImports(state, realm, linker, module, importObject, linkErrorProto);
         WasmInstance instance;
         try
@@ -1058,14 +1058,12 @@ public static class WebAssemblyBinding
     }
 }
 
-internal sealed class WasmRealmState
+internal sealed class WasmRealmState(Lazy<WasmEngine> engine)
 {
+    private readonly Lazy<WasmStore> _store = new(() => new WasmStore(engine.Value));
     private readonly List<WasmMemoryObject> _memories = new();
 
-    public WasmRealmState(WasmEngine engine)
-        => Store = new WasmStore(engine);
-
-    public WasmStore Store { get; }
+    public WasmStore Store => _store.Value;
 
     public void RegisterMemory(WasmMemoryObject memory)
     {

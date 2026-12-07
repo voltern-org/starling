@@ -278,6 +278,14 @@ public sealed class StyleEngine
     // engines built for the same document hold the same sheets.
     private static readonly StyleSheet s_userAgentSheet = UaStyleSheet.Parse();
 
+    /// <summary>Parses and indexes the shared user-agent rules. A host can do this
+    /// while the first document is downloading.</summary>
+    public static void PrepareUserAgentStyleSheet(ILoggerFactory loggerFactory)
+    {
+        ArgumentNullException.ThrowIfNull(loggerFactory);
+        IndexFor(s_userAgentSheet, loggerFactory);
+    }
+
     /// <summary>The state of an engine that, with the document, the
     /// interaction state and the container sizes, decides every computed style:
     /// the sheet objects of each tree in order, the media context, the font
@@ -613,7 +621,7 @@ public sealed class StyleEngine
     {
         _sheets.Add(sheet);
         RegisterLayers(sheet.Rules, layerOrder, currentPath: null);
-        var index = s_sheetIndexes.GetValue(sheet, s => BuildSheetIndex(s, _loggerFactory));
+        var index = IndexFor(sheet, _loggerFactory);
         foreach (var layerPath in index.AnonymousLayers)
         {
             layerOrder.RegisterLayer(layerPath);
@@ -955,6 +963,9 @@ public sealed class StyleEngine
         /// the element rather than the rule.</summary>
         public bool ReadsAttributes { get; } = rule.Declarations.Any(static d => UsesAttr(d.Value));
     }
+
+    private static SheetIndex IndexFor(StyleSheet sheet, ILoggerFactory loggerFactory) =>
+        s_sheetIndexes.GetOrAdd(sheet, BuildSheetIndex, loggerFactory);
 
     private static SheetIndex BuildSheetIndex(StyleSheet sheet, ILoggerFactory loggerFactory)
     {
