@@ -83,7 +83,16 @@ public static class SelectionModel
             // A vertical mismatch outweighs any horizontal distance so the
             // caret stays on whatever line the user is dragging across.
             var penalty = (dy * 10000) + dx;
-            if (penalty < bestPenalty) { bestPenalty = penalty; best = i; }
+            // A trimmed space shares the previous fragment's right edge. A
+            // point beyond that edge selects the DOM position after the space.
+            var afterCollapsed = penalty == bestPenalty && best >= 0 && f.Width == 0
+                && f.Text.Length > 0 && x > f.X && f.Y == fragments[best].Y
+                && f.X == fragments[best].X + fragments[best].Width;
+            if (penalty < bestPenalty || afterCollapsed)
+            {
+                bestPenalty = penalty;
+                best = i;
+            }
         }
 
         var frag = fragments[best];
@@ -191,7 +200,7 @@ public static class SelectionModel
 
     private static int CharOffsetAtX(BoxHitTester.PlacedFragment f, double localX)
     {
-        if (f.Text.Length == 0 || f.Width <= 0)
+        if (f.Text.Length == 0)
         {
             return 0;
         }
@@ -233,7 +242,7 @@ public static class SelectionModel
     internal static (double Left, double Right) SubFragmentBounds(
         BoxHitTester.PlacedFragment f, int startChar, int endChar)
     {
-        if (f.Text.Length == 0 || f.Width <= 0)
+        if (f.Text.Length == 0)
         {
             return (0, 0);
         }

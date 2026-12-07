@@ -167,11 +167,23 @@ internal sealed partial class InlineLayout
         var outOfFlowDepth = 0;
         var hasInFlow = false;
         var afterTrailingBreak = false;
+        var lastDecoratedLine = -1;
         (double X, double Y, double LineHeight, bool FirstLine, double PendingStartEdge, UnbreakableWords? OpenWords) savedLine = default;
         LineVerticalExtent savedVerticalExtent = default;
         var savedLineCount = 0;
         var savedFragmentCount = 0;
         var savedEdgeCount = 0;
+
+        void RecordInlineEdge(InlineBox box)
+        {
+            // A negative margin can cancel a border's advance. Both still make
+            // the line nonempty (CSS 2.2 §9.4.2).
+            lastDecoratedLine = lines.Count;
+            afterTrailingBreak = false;
+            hasInFlow = true;
+            currentLineHeight = Math.Max(currentLineHeight,
+                ResolveLineHeight(box.Style, ResolveFontSize(box.Style), ResolveFontSpec(box.Style)));
+        }
 
         for (var runIndex = 0; runIndex < runs.Count; runIndex++)
         {
@@ -204,7 +216,7 @@ internal sealed partial class InlineLayout
                     else
                     {
                         // A hypothetical block starts below a nonempty preceding line.
-                        var occupied = cursorX != LineLeft || pendingStartEdge != 0;
+                        var occupied = cursorX != LineLeft || pendingStartEdge != 0 || lastDecoratedLine == lines.Count;
                         oof.Box.SetStaticPosition(0, occupied ? cursorY + line.UsedHeight(currentLineHeight) : cursorY);
                     }
                     staticBoxes.Add(oof.Box);
@@ -248,9 +260,9 @@ internal sealed partial class InlineLayout
 
                     var metrics = ResolveInlineBoxMetrics(edge.Box, availableWidth);
                     var start = edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left;
-                    if (outOfFlowDepth == 0 && start != 0)
+                    if (outOfFlowDepth == 0 && (edge.Box.Margin.Left != 0 || metrics.Padding.Left != 0 || metrics.Border.Left != 0))
                     {
-                        afterTrailingBreak = false;
+                        RecordInlineEdge(edge.Box);
                     }
 
                     cursorX += start;
@@ -277,9 +289,9 @@ internal sealed partial class InlineLayout
                     var end = metrics.Padding.Right + metrics.Border.Right + edge.Box.Margin.Right;
                     if (outOfFlowDepth == 0)
                     {
-                        if (end != 0)
+                        if (edge.Box.Margin.Right != 0 || metrics.Padding.Right != 0 || metrics.Border.Right != 0)
                         {
-                            afterTrailingBreak = false;
+                            RecordInlineEdge(edge.Box);
                         }
 
                         if (InlineBoxFragments.Clones(edge.Box))
