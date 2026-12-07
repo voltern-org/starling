@@ -284,6 +284,23 @@ public sealed class GridPlacementTests
 
     [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
+    public void Auto_placement_uses_order_and_preserves_source_order_for_ties()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template:10px 20px / 30px 40px">
+              <div id="last" style="order:2"></div><div id="firstTie"></div>
+              <div id="first" style="order:-1"></div><div id="secondTie"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "first")!.Frame.Should().Be(new Rect(0, 0, 30, 10));
+        ById(root, "firstTie")!.Frame.Should().Be(new Rect(30, 0, 40, 10));
+        ById(root, "secondTie")!.Frame.Should().Be(new Rect(0, 10, 30, 20));
+        ById(root, "last")!.Frame.Should().Be(new Rect(30, 10, 40, 20));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
     public void Auto_placement_flows_around_a_fully_definite_item()
     {
         // `a` is pinned to row 2 / column 2; auto items fill (0,0), (0,1) and

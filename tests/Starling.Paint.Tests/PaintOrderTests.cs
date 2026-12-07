@@ -36,6 +36,8 @@ public sealed class PaintOrderTests
     [TestMethod]
     [Spec("css2", "https://www.w3.org/TR/CSS22/zindex.html", section: "E.2")]
     [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#painting", section: "4.3")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#z-order", section: "6.5")]
+    [DataRow("""<div style="display:grid;grid-template:50px / 50px"><div style="grid-area:1/1;order:2;background:#0f0"></div><div style="grid-area:1/1;background:#f00"></div></div>""", 25)]
     [DataRow("""<div style="position:relative;height:50px"><div style="position:absolute;z-index:2;inset:0;background:#0f0"></div><div style="position:absolute;z-index:1;inset:0;background:#f00"></div></div>""", 25)]
     [DataRow("""<div style="position:relative;top:50px;width:50px;height:50px;background:#0f0"></div><div style="width:50px;height:50px;background:#f00"></div>""", 75)]
     [DataRow("""<div style="width:50px;height:50px;background:#0f0"></div><div style="position:relative;z-index:-1;top:-50px;width:50px;height:50px;background:#f00"></div>""", 25)]

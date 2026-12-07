@@ -55,7 +55,7 @@ internal sealed class GridLayout
         // PositionLayout. Mirror FlexLayout so a hidden `position: fixed`
         // overlay doesn't occupy a grid cell.
         var items = new List<Box.Box>(container.Children.Count);
-        foreach (var c in container.Children)
+        foreach (var c in BoxOrder.OrderModified(container.Children, static child => child.Style))
         {
             if (!BlockLayout.IsOutOfFlow(c.Style))
             {

@@ -31,7 +31,7 @@ public static class StackingOrder
 {
     private static readonly PropertyId[] s_contextProperties =
     [
-        PropertyId.ZIndex, PropertyId.Opacity, PropertyId.Transform, PropertyId.Translate, PropertyId.Rotate, PropertyId.Scale,
+        PropertyId.ZIndex, PropertyId.Order, PropertyId.Opacity, PropertyId.Transform, PropertyId.Translate, PropertyId.Rotate, PropertyId.Scale,
         PropertyId.TransformOrigin, PropertyId.TransformStyle, PropertyId.Perspective, PropertyId.PerspectiveOrigin,
         PropertyId.BackfaceVisibility, PropertyId.Filter, PropertyId.BackdropFilter, PropertyId.MixBlendMode, PropertyId.Isolation,
         PropertyId.ClipPath, PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat,
@@ -168,7 +168,8 @@ public static class StackingOrder
             var itemsStack = parent.Kind is not BoxKind.AnonymousBlock
                 && styleOf(parent) is { } parentStyle
                 && parentStyle.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" or "grid" or "inline-grid" };
-            foreach (var child in parent.Children)
+            var children = itemsStack ? BoxOrder.OrderModified(parent.Children, styleOf) : parent.Children;
+            foreach (var child in children)
             {
                 Place(child, childState, layer, itemsStack);
             }
