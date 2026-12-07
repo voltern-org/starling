@@ -142,19 +142,15 @@ internal static class WebAssemblyExceptionBinding
 
     private static WasmPayloadValue ToWebAssemblyValue(JsRealm realm, JsValue value, WasmTagValueType type) => type switch
     {
-        WasmTagValueType.I32 => new WasmPayloadValue.I32(AbstractOperations.ToInt32(realm, value)),
-        WasmTagValueType.I64 => new WasmPayloadValue.I64(ToBigInt64(realm, value)),
-        WasmTagValueType.F32 => new WasmPayloadValue.F32((float)AbstractOperations.ToNumber(realm, value)),
-        WasmTagValueType.F64 => new WasmPayloadValue.F64(AbstractOperations.ToNumber(realm, value)),
+        WasmTagValueType.I32 => new WasmPayloadValue.I32(WebAssemblyBinding.ToWasmI32(realm, value)),
+        WasmTagValueType.I64 => new WasmPayloadValue.I64(WebAssemblyBinding.ToWasmI64(realm, value)),
+        WasmTagValueType.F32 => new WasmPayloadValue.F32(WebAssemblyBinding.ToWasmF32(realm, value)),
+        WasmTagValueType.F64 => new WasmPayloadValue.F64(WebAssemblyBinding.ToWasmF64(realm, value)),
         WasmTagValueType.ExternRef => new WasmPayloadValue.ExternRef(value),
         WasmTagValueType.FuncRef => new WasmPayloadValue.FuncRef(ToFuncRef(realm, value)),
         WasmTagValueType.V128 => throw new JsThrow(realm.NewTypeError("A v128 value cannot cross into JavaScript")),
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, null),
     };
-
-    // ECMAScript ToBigInt64: the BigInt modulo 2^64, read as a signed value.
-    private static long ToBigInt64(JsRealm realm, JsValue value) =>
-        unchecked((long)(ulong)(AbstractOperations.ToBigInt(realm, value) & ulong.MaxValue));
 
     private static JsObject? ToFuncRef(JsRealm realm, JsValue value)
     {

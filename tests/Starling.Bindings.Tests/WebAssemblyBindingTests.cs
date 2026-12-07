@@ -287,6 +287,49 @@ public sealed class WebAssemblyBindingTests
         env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
     }
 
+    [SpecFact]
+    [Spec(WasmJsApi, ToWebAssemblyValueUrl, "ToWebAssemblyValue")]
+    public void Export_arguments_convert_through_ToWebAssemblyValue()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(ValueConversionModuleBytes())}}]));
+            const e = new WebAssembly.Instance(module, { env: { i32: () => 0, i64: () => 0n, pair: () => [0, 0n] } }).exports;
+            const call = (f, ...args) => { try { return String(f(...args)); } catch (x) { return x.constructor.name; } };
+            globalThis.answer = [
+                call(e.id32, 4294967297), call(e.id32, { valueOf() { return 7; } }), call(e.id32, -1.9), call(e.id32, NaN),
+                call(e.id64, 5), call(e.id64), call(e.id64, 2n ** 64n + 5n), call(e.id64, 2n ** 63n),
+                e.idf32(0.1) === Math.fround(0.1), call(e.idf32, { valueOf() { return 2.5; } }),
+                call(e.idf64, { [Symbol.toPrimitive]() { return 1.5; } })
+            ].join('|');
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should()
+            .Be("1|7|-1|0|TypeError|TypeError|5|-9223372036854775808|true|2.5|1.5");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, ToWebAssemblyValueUrl, "ToWebAssemblyValue")]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#run-a-host-function", "run a host function")]
+    public void Import_results_convert_through_ToWebAssemblyValue()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(ValueConversionModuleBytes())}}]));
+            let next;
+            const e = new WebAssembly.Instance(module, { env: { i32: () => next, i64: () => next, pair: () => next } }).exports;
+            const returning = (f, value) => { next = value; try { return String(f()); } catch (x) { return x.constructor.name; } };
+            globalThis.answer = [
+                returning(e.import32, 4294967297), returning(e.import32, { valueOf() { return 7; } }),
+                returning(e.import64, 5), returning(e.import64, 2n ** 64n + 5n),
+                returning(e.importPair, [4294967297, 2n ** 64n + 5n]),
+                returning(e.importPair, [{ valueOf() { return 7; } }, 5])
+            ].join('|');
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("1|7|TypeError|5|1,5|TypeError");
+    }
+
     [TestMethod]
     public async Task Imported_memory_is_visible_through_live_buffer()
     {
@@ -457,6 +500,7 @@ public sealed class WebAssemblyBindingTests
     }
 
     private const string WasmJsApi = "wasm-js-api";
+    private const string ToWebAssemblyValueUrl = "https://webassembly.github.io/spec/js-api/#towebassemblyvalue";
 
     private static string ByteList(byte[] bytes) =>
         string.Join(",", bytes.Select(b => "0x" + b.ToString("x2")));
@@ -564,6 +608,34 @@ public sealed class WebAssemblyBindingTests
         0x02,0x0c,0x01,0x03,0x65,0x6e,0x76,0x04,0x70,0x61,0x69,0x72,0x00,0x00,0x03,0x02,
         0x01,0x00,0x07,0x08,0x01,0x04,0x63,0x61,0x6c,0x6c,0x00,0x01,0x0a,0x06,0x01,0x04,
         0x00,0x10,0x00,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "i32" (func $i32 (result i32)))
+    //   (import "env" "i64" (func $i64 (result i64)))
+    //   (import "env" "pair" (func $pair (result i32 i64)))
+    //   (func (export "id32") (param i32) (result i32) local.get 0)
+    //   (func (export "id64") (param i64) (result i64) local.get 0)
+    //   (func (export "idf32") (param f32) (result f32) local.get 0)
+    //   (func (export "idf64") (param f64) (result f64) local.get 0)
+    //   (func (export "import32") (result i32) call $i32)
+    //   (func (export "import64") (result i64) call $i64)
+    //   (func (export "importPair") (result i32 i64) call $pair))
+    private static byte[] ValueConversionModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x22,0x07,0x60,0x00,0x01,0x7f,0x60,
+        0x00,0x01,0x7e,0x60,0x00,0x02,0x7f,0x7e,0x60,0x01,0x7f,0x01,0x7f,0x60,0x01,0x7e,
+        0x01,0x7e,0x60,0x01,0x7d,0x01,0x7d,0x60,0x01,0x7c,0x01,0x7c,0x02,0x20,0x03,0x03,
+        0x65,0x6e,0x76,0x03,0x69,0x33,0x32,0x00,0x00,0x03,0x65,0x6e,0x76,0x03,0x69,0x36,
+        0x34,0x00,0x01,0x03,0x65,0x6e,0x76,0x04,0x70,0x61,0x69,0x72,0x00,0x02,0x03,0x08,
+        0x07,0x03,0x04,0x05,0x06,0x00,0x01,0x02,0x07,0x42,0x07,0x04,0x69,0x64,0x33,0x32,
+        0x00,0x03,0x04,0x69,0x64,0x36,0x34,0x00,0x04,0x05,0x69,0x64,0x66,0x33,0x32,0x00,
+        0x05,0x05,0x69,0x64,0x66,0x36,0x34,0x00,0x06,0x08,0x69,0x6d,0x70,0x6f,0x72,0x74,
+        0x33,0x32,0x00,0x07,0x08,0x69,0x6d,0x70,0x6f,0x72,0x74,0x36,0x34,0x00,0x08,0x0a,
+        0x69,0x6d,0x70,0x6f,0x72,0x74,0x50,0x61,0x69,0x72,0x00,0x09,0x0a,0x24,0x07,0x04,
+        0x00,0x20,0x00,0x0b,0x04,0x00,0x20,0x00,0x0b,0x04,0x00,0x20,0x00,0x0b,0x04,0x00,
+        0x20,0x00,0x0b,0x04,0x00,0x10,0x00,0x0b,0x04,0x00,0x10,0x01,0x0b,0x04,0x00,0x10,
+        0x02,0x0b,
     ];
 
     private static byte[] ImportedMemoryModuleBytes() =>

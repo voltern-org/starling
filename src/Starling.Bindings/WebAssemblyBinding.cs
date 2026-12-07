@@ -796,15 +796,26 @@ public static class WebAssemblyBinding
     {
         return type switch
         {
-            WasmValueKind.Int32 => (int)JsValue.ToNumber(value),
-            WasmValueKind.Int64 => value.Kind == JsValueKind.BigInt
-                ? (long)value.AsBigInt
-                : (long)JsValue.ToNumber(value),
-            WasmValueKind.Float32 => (float)JsValue.ToNumber(value),
-            WasmValueKind.Float64 => JsValue.ToNumber(value),
+            WasmValueKind.Int32 => ToWasmI32(realm, value),
+            WasmValueKind.Int64 => ToWasmI64(realm, value),
+            WasmValueKind.Float32 => ToWasmF32(realm, value),
+            WasmValueKind.Float64 => ToWasmF64(realm, value),
             _ => throw new JsThrow(realm.NewTypeError($"Unsupported WebAssembly value type '{type}'")),
         };
     }
+
+    // [WASM-JS-API] ToWebAssemblyValue for the numeric types. Export arguments, import
+    // results and WebAssembly.Exception payloads all convert through these. An object
+    // runs its valueOf or Symbol.toPrimitive, which may throw.
+    internal static int ToWasmI32(JsRealm realm, JsValue value) => AbstractOperations.ToInt32(realm, value);
+
+    // ECMAScript ToBigInt64: the BigInt modulo 2^64, read as a signed value.
+    internal static long ToWasmI64(JsRealm realm, JsValue value) =>
+        unchecked((long)(ulong)(AbstractOperations.ToBigInt(realm, value) & ulong.MaxValue));
+
+    internal static float ToWasmF32(JsRealm realm, JsValue value) => (float)AbstractOperations.ToNumber(realm, value);
+
+    internal static double ToWasmF64(JsRealm realm, JsValue value) => AbstractOperations.ToNumber(realm, value);
 
     private static JsValue FromWasmValue(JsRealm realm, WasmValueBox value, WasmValueKind type)
     {
