@@ -554,6 +554,7 @@ internal sealed class PositionLayout
             || !IsKeyword(style.Get(PropertyId.Filter), "none")
             || !IsKeyword(style.Get(PropertyId.BackdropFilter), "none")
             || (IntrinsicSizes.ContainmentApplies(box) && Names(style.Get(PropertyId.Contain), ContainKeywords))
+            || box.SkipsContents(style)
             || Names(style.Get(PropertyId.WillChange), WillChangeKeywords);
 
         static bool IsKeyword(CssValue? value, string name)

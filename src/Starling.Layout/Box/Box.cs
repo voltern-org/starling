@@ -1,5 +1,7 @@
 using Starling.Common.Image;
 using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout.Compositor;
 
@@ -34,6 +36,26 @@ public abstract class Box
     public List<Box> Children { get; } = [];
 
     public Rect Frame { get; internal set; }
+
+    /// <summary>CSS Containment 2 §4 skips the contents of a hidden principal
+    /// box when layout containment applies to that box.</summary>
+    internal bool SkipsContents(ComputedStyle? style)
+    {
+        if (style?.Get(PropertyId.ContentVisibility) is not CssKeyword { Name: "hidden" }
+            || Kind is BoxKind.Text or BoxKind.AnonymousBlock || (Element is null && GeneratedFor is null))
+        {
+            return false;
+        }
+
+        var display = (style.Get(PropertyId.Display) as CssKeyword)?.Name;
+        return display switch
+        {
+            "table-row" or "table-row-group" or "table-header-group" or "table-footer-group"
+                or "table-column" or "table-column-group" or "ruby-base" or "ruby-text"
+                or "ruby-base-container" or "ruby-text-container" => false,
+            _ => Kind != BoxKind.Inline || display is "inline-block" or "inline-grid" or "inline-flex" or "inline-table",
+        };
+    }
 
     /// <summary>
     /// Why this box establishes a stacking context, populated during the

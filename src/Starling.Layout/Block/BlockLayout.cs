@@ -462,7 +462,8 @@ internal sealed class BlockLayout
             && style.Get(PropertyId.ContainerType) is CssKeyword { Name: "normal" }
             && style.Get(PropertyId.ColumnCount) is CssKeyword { Name: "auto" }
             && style.Get(PropertyId.ColumnWidth) is CssKeyword { Name: "auto" }
-            && !NamesContainment(style.Get(PropertyId.Contain));
+            && !NamesContainment(style.Get(PropertyId.Contain))
+            && !box.SkipsContents(style);
 
         static bool NamesContainment(CssValue? value) => value switch
         {

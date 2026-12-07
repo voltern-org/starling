@@ -237,6 +237,11 @@ internal static class IntrinsicSizes
     /// for alignment (css-contain-2 §3.3).</summary>
     internal static bool HasLayoutContainment(Box.Box box)
     {
+        if (box.SkipsContents(box.Style))
+        {
+            return true;
+        }
+
         if (!ContainmentApplies(box))
         {
             return false;
@@ -284,7 +289,8 @@ internal static class IntrinsicSizes
         }
 
         var style = box.Style!;
-        return Has(style.Get(PropertyId.ContainerType), inlineOnly ? "inline-size" : null, null)
+        return box.SkipsContents(style)
+            || Has(style.Get(PropertyId.ContainerType), inlineOnly ? "inline-size" : null, null)
             || Has(style.Get(PropertyId.Contain), "strict", inlineOnly ? "inline-size" : null);
 
         static bool Has(CssValue? value, string? other, string? another)
