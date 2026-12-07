@@ -21,6 +21,20 @@ public sealed class SizeContainmentLayoutTests
 {
     private static readonly Size Viewport = new(800, 600);
 
+    [TestMethod]
+    [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#content-visibility")]
+    public void Hidden_contents_use_the_intrinsic_size_override_and_keep_child_geometry()
+    {
+        var root = Layout("", """
+            <div id=host style="content-visibility:hidden;contain-intrinsic-size:100px 25px">
+              <div id=child style="width:60px;height:50px"></div>
+            </div>
+            """);
+
+        Size(root, "host").Should().Be((800d, 25d));
+        Size(root, "child").Should().Be((60d, 50d));
+    }
+
     private static BlockBox Layout(string css, string body)
     {
         var style = new StyleEngine(new CustomPropertyRegistry())

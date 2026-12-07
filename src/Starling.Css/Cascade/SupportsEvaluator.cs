@@ -12,26 +12,10 @@ public static class SupportsEvaluator
     public static bool Supports(string property, string value) =>
         value.Length != 0 && !value.Contains('!') && !value.Contains(';') && Supports($"({property}:{value})");
 
-    public static bool Supports(string condition)
-    {
-        try
-        {
-            var sheet = CssParser.ParseStyleSheet($"@supports {condition} {{}}");
-            foreach (var rule in sheet.Rules)
-            {
-                if (rule is AtRule at && string.Equals(at.Name, "supports", StringComparison.OrdinalIgnoreCase))
-                {
-                    return Evaluate(at.Prelude);
-                }
-            }
-
-            return false;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    // CSS.supports(conditionText) accepts the contents of a supports condition
+    // with an implied pair of parentheses around a declaration.
+    public static bool Supports(string condition) =>
+        EvaluateParens(new CssParser(condition).ParseComponentValueList());
 
     public static bool Evaluate(IReadOnlyList<CssComponentValue> prelude)
     {
@@ -155,10 +139,16 @@ public static class SupportsEvaluator
         }
 
         var name = nameTok.Token.Value;
-        var valueTokens = new List<CssComponentValue>();
-        for (var i = 2; i < tokens.Count; i++)
+        var valueTokens = tokens.GetRange(2, tokens.Count - 2);
+        CssParser.RemoveTrailingImportant(valueTokens);
+        foreach (var value in valueTokens)
         {
-            valueTokens.Add(tokens[i]);
+            if (value is CssTokenValue { Token.Type: CssTokenType.Semicolon or CssTokenType.RightBrace
+                    or CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.BadString or CssTokenType.BadUrl }
+                or CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '!' } })
+            {
+                return false;
+            }
         }
 
         // Custom properties are always supported.

@@ -520,7 +520,7 @@ public sealed class CssParser
         _ => CssTokenType.Eof,
     };
 
-    private static bool RemoveTrailingImportant(List<CssComponentValue> values)
+    internal static bool RemoveTrailingImportant(List<CssComponentValue> values)
     {
         if (values.Count < 2 ||
             values[^2] is not CssTokenValue { Token.Type: CssTokenType.Delim, Token.Delimiter: '!' } ||

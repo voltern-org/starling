@@ -80,6 +80,11 @@ public static class StackingOrder
         ArgumentNullException.ThrowIfNull(enterChildren);
         ArgumentNullException.ThrowIfNull(sink);
 
+        if (context.SkipsContents(styleOf(context)))
+        {
+            return;
+        }
+
         var collector = new Collector<TState>(styleOf, enterChildren);
         var flow = new Layer<TState>();
         collector.PlaceChildren(context, childState, flow);
@@ -132,6 +137,7 @@ public static class StackingOrder
         // Compositing 1 §3.2, CSS Containment 2 §3.2 and §3.3, CSS Masking 1 §5 and §6.
         return style.Get(PropertyId.MixBlendMode) is CssKeyword { Name: var blend } && !blend.Equals("normal", StringComparison.OrdinalIgnoreCase)
             || ContainsPaintOrLayout(style.Get(PropertyId.Contain))
+            || box.SkipsContents(style)
             || style.Get(PropertyId.MaskImage) is { } mask && mask is not CssKeyword { Name: "none" }
             || style.Get(PropertyId.ClipPath) is CssClipPath { IsNone: false };
     }

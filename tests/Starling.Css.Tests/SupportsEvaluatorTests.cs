@@ -21,6 +21,17 @@ public sealed class SupportsEvaluatorTests
     }
 
     [TestMethod]
+    [Spec("css-conditional-3", "https://www.w3.org/TR/css-conditional-3/#dom-css-supports-conditiontext")]
+    public void Supports_condition_text_accepts_a_bare_declaration()
+    {
+        SupportsEvaluator.Supports("container-type:size").Should().BeTrue();
+        SupportsEvaluator.Supports("container-type:missing").Should().BeFalse();
+        SupportsEvaluator.Supports("container-type:size !important").Should().BeTrue();
+        SupportsEvaluator.Supports("--custom:x; color:red").Should().BeFalse();
+        Evaluate("container-type:size").Should().BeFalse();
+    }
+
+    [TestMethod]
     public void Property_value_supported_when_registry_parses()
     {
         // `color: red` is registered. TODO(lane-B): re-test with `(display: grid)` after grid lands.

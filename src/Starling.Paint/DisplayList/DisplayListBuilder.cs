@@ -1302,6 +1302,12 @@ public sealed partial class DisplayListBuilder
         }
 
         EmitOwnDecorations(box, list, activeList, frameX, frameY, current, cull, styleOverride, images, paintsBox, selfVisible);
+        if (box.SkipsContents(EffectiveStyle(box, styleOverride)))
+        {
+            FlushBrackets();
+            return;
+        }
+
         if (Editing is not null && selfVisible && box is not TextBox and not ImageBox)
         {
             EmitEditingOverlay(box, frameX, frameY, activeList, current, cull);

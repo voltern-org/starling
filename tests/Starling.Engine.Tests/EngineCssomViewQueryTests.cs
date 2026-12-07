@@ -17,6 +17,30 @@ public sealed class EngineCssomViewQueryTests
     private static readonly RenderOptions DefaultOptions = new(new ViewportSize(800, 600), 16f);
 
     [SpecFact]
+    [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#content-visibility")]
+    public async Task Hidden_contents_exclude_descendants_from_hit_testing_until_revealed()
+    {
+        var outcome = await RenderHtmlAsync("""
+            <body style="margin:0">
+              <div id="host" style="content-visibility:hidden;height:40px">
+                <div id="child" style="position:relative;z-index:1;width:40px;height:40px"></div>
+              </div>
+              <p id="out"></p>
+              <script>
+                const host = document.getElementById('host');
+                const child = document.getElementById('child');
+                const before = [document.elementFromPoint(10, 10).id, host.checkVisibility(), child.checkVisibility()];
+                host.style.contentVisibility = 'visible';
+                const after = [document.elementFromPoint(10, 10).id, child.checkVisibility()];
+                document.getElementById('out').textContent = before.join(',') + ' then ' + after.join(',');
+              </script>
+            </body>
+            """);
+
+        outcome.DisplayText.Should().Contain("host,true,false then child,true");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint", "5")]
     public async Task elementFromPoint_returns_the_topmost_laid_out_element_at_a_viewport_point()
     {

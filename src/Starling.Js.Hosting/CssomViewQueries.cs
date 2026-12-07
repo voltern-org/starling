@@ -95,8 +95,7 @@ public static class CssomViewQueries
         return sequence;
     }
 
-    /// <summary>CSSOM View §7 <c>element.checkVisibility()</c>. Starling does not skip
-    /// <c>content-visibility</c> subtrees, so that property never makes an element invisible.</summary>
+    /// <summary>CSSOM View §7 <c>element.checkVisibility()</c>.</summary>
     public static bool CheckVisibility(ILayoutHost? host, Element element, CheckVisibilityOptions options)
     {
         if (host is null || !host.TryGetBoundingClientRect(element, out _))
@@ -104,15 +103,18 @@ public static class CssomViewQueries
             return false;
         }
 
-        if (options.CheckOpacity || options.OpacityProperty)
+        for (var current = element; current is not null; current = FlatTree.InheritanceParent(current))
         {
-            for (var current = element; current is not null; current = FlatTree.InheritanceParent(current))
+            if (current != element && host.GetComputedProperty(current, "content-visibility") == "hidden")
             {
-                if (double.TryParse(host.GetComputedProperty(current, "opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var opacity)
-                    && opacity == 0)
-                {
-                    return false;
-                }
+                return false;
+            }
+
+            if ((options.CheckOpacity || options.OpacityProperty)
+                && double.TryParse(host.GetComputedProperty(current, "opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var opacity)
+                && opacity == 0)
+            {
+                return false;
             }
         }
 

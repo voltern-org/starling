@@ -17,6 +17,23 @@ namespace Starling.Paint.Tests;
 public sealed class PaintOrderTests
 {
     [TestMethod]
+    [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#content-visibility")]
+    public void Hidden_contents_paint_only_the_container_decorations()
+    {
+        using var bitmap = new Painter().RenderDocument(HtmlParser.Parse("""
+            <body style="margin:0">
+              <div style="content-visibility:hidden;width:40px;height:30px;background:lime">
+                <div style="background:red;height:30px"></div>
+                <div style="position:fixed;z-index:3;left:30px;top:0;width:40px;height:30px;background:red"></div>
+              </div>
+            </body>
+            """), new LayoutSize(100, 100));
+
+        bitmap.GetPixel(20, 15).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255));
+        bitmap.GetPixel(50, 15).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+    }
+
+    [TestMethod]
     [Spec("css2", "https://www.w3.org/TR/CSS22/zindex.html", section: "E.2")]
     [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#painting", section: "4.3")]
     [DataRow("""<div style="position:relative;height:50px"><div style="position:absolute;z-index:2;inset:0;background:#0f0"></div><div style="position:absolute;z-index:1;inset:0;background:#f00"></div></div>""", 25)]
