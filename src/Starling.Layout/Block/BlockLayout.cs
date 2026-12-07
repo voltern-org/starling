@@ -24,6 +24,8 @@ internal sealed partial class BlockLayout
     private readonly Size _viewport;
     private readonly InlineLayout _inline;
     private readonly CancellationToken _abort;
+    private Table.TableLayout? _tables;
+    internal Table.TableLayout Tables => _tables ??= new Table.TableLayout(this, _viewport);
 
     // When true, the block pass records each box's constraint space and reuses a
     // clean subtree (not dirty + same constraint) by repositioning it in O(1)
@@ -155,7 +157,7 @@ internal sealed partial class BlockLayout
         }
         else if (Table.TableLayout.IsTable(item))
         {
-            content = new Table.TableLayout(this, _viewport).Layout(item, containerWidth, measure);
+            content = Tables.Layout(item, containerWidth, measure);
         }
         else
         {
@@ -1131,12 +1133,12 @@ internal sealed partial class BlockLayout
         return value is not CssKeyword k || k.Name != "auto";
     }
 
-    internal static Edges ResolveBoxBorder(Box.Box box, Size? viewport)
-        => Table.TableLayout.UsesCollapsedBorders(box.Style) ? Table.TableLayout.CollapsedOuterEdges(box, viewport) : new Edges(
-            ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, viewport),
-            ResolveBorderWidth(box.Style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle, viewport),
-            ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle, viewport),
-            ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, viewport));
+    internal Edges ResolveBoxBorder(Box.Box box)
+        => Table.TableLayout.UsesCollapsedBorders(box.Style) ? Table.TableLayout.CollapsedOuterEdges(box, _viewport, Tables) : new Edges(
+            ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, _viewport),
+            ResolveBorderWidth(box.Style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle, _viewport),
+            ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle, _viewport),
+            ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, _viewport));
 
     internal static Edges ResolvePadding(ComputedStyle? style, double? basis, Size? viewport)
         => Table.TableLayout.UsesCollapsedBorders(style) ? Edges.Zero : new Edges(
@@ -1162,7 +1164,7 @@ internal sealed partial class BlockLayout
 
         box.Padding = ResolvePadding(box.Style, basis, _viewport);
 
-        box.Border = ResolveBoxBorder(box, _viewport);
+        box.Border = ResolveBoxBorder(box);
     }
 
     internal double ContentWidth(Box.Box box, double containerWidth, double? transferredWidth = null, double? availableWidth = null)
@@ -1218,7 +1220,7 @@ internal sealed partial class BlockLayout
         {
             // CSS 2.1 §17.5.2.2: an auto-width table is as wide as its columns
             // need, within the available space.
-            tentative = Math.Min(available, new Table.TableLayout(this, _viewport).ContentWidths(box).Max);
+            tentative = Math.Min(available, Tables.ContentWidths(box).Max);
         }
         else
         {
@@ -1229,7 +1231,7 @@ internal sealed partial class BlockLayout
 
         // CSS 2.1 §17.5.2: a table is never narrower than its columns need.
         return Table.TableLayout.IsTable(box)
-            ? Math.Max(used, new Table.TableLayout(this, _viewport).ContentWidths(box).Min)
+            ? Math.Max(used, Tables.ContentWidths(box).Min)
             : used;
     }
 
@@ -1347,7 +1349,7 @@ internal sealed partial class BlockLayout
         double min;
         if (Table.TableLayout.IsTable(box))
         {
-            min = new Table.TableLayout(this, _viewport).ContentWidths(box).Min;
+            min = Tables.ContentWidths(box).Min;
         }
         else if (box.Kind != BoxKind.AnonymousBlock && IsFlexContainer(box.Style))
         {
@@ -1385,7 +1387,7 @@ internal sealed partial class BlockLayout
         }
         if (Table.TableLayout.IsTable(box))
         {
-            return new Table.TableLayout(this, _viewport).ContentWidths(box).Max;
+            return Tables.ContentWidths(box).Max;
         }
 
         if (!box.SubtreeDirty && box.CachedMaxContentWidth is { } cached)
@@ -1449,7 +1451,7 @@ internal sealed partial class BlockLayout
 
         if (Table.TableLayout.IsTable(box))
         {
-            return new Table.TableLayout(this, _viewport).Layout(box, width, measure);
+            return Tables.Layout(box, width, measure);
         }
 
         return LayoutChildren(box, width, height, measure, reuseHeight, floats);

@@ -8,8 +8,8 @@ namespace Starling.Layout.Table;
 
 internal sealed partial class TableLayout
 {
-    internal static Edges CollapsedOuterEdges(Box.Box table, Size? viewport)
-        => Build(table, viewport).Borders!.OuterEdges;
+    internal static Edges CollapsedOuterEdges(Box.Box table, Size? viewport, TableLayout? tables)
+        => (tables?.GetStructure(table) ?? Build(table, viewport)).Borders!.OuterEdges;
 
     private readonly record struct Side(PropertyId Style, PropertyId Width, PropertyId Color)
     {

@@ -20,6 +20,21 @@ namespace Starling.Layout.Table;
 /// </remarks>
 internal sealed partial class TableLayout(BlockLayout block, Size viewport)
 {
+    // One block layout pass shares cell assignments and border winners across
+    // intrinsic measurement and final layout. Row heights depend on the width.
+    private readonly Dictionary<Box.Box, Structure> _structures = [];
+
+    private Structure GetStructure(Box.Box table)
+    {
+        if (!_structures.TryGetValue(table, out var structure))
+        {
+            structure = Build(table, viewport);
+            _structures.Add(table, structure);
+        }
+
+        return structure;
+    }
+
     internal static bool IsTable(Box.Box box) => TableBoxes.IsTable(TableBoxes.Display(box));
 
     internal static bool UsesCollapsedBorders(ComputedStyle? style)
@@ -59,7 +74,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// </summary>
     internal (double Min, double Max) ContentWidths(Box.Box table)
     {
-        var structure = Build(table, viewport);
+        var structure = GetStructure(table);
         var hs = Spacing(table).Horizontal;
         var spacing = structure.ColumnCount > 0 ? (structure.ColumnCount + 1) * hs : 0;
         if (UsesFixedLayout(table))
@@ -101,7 +116,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// </summary>
     internal double Layout(Box.Box table, double width, bool measure)
     {
-        var structure = Build(table, viewport);
+        var structure = GetStructure(table);
         var (hs, vs) = Spacing(table);
         var count = structure.ColumnCount;
         var available = Math.Max(0, width - ((count + 1) * hs));
@@ -239,6 +254,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// </summary>
     private void MeasureRow(Row row, double[] x, double hs, double available, bool measure)
     {
+        row.Baseline = 0;
         row.Height = BlockLayout.ResolveHeight(row.Box.Style, PropertyId.Height, null, viewport, allowAuto: true) ?? 0;
         foreach (var entry in row.Cells)
         {
