@@ -178,12 +178,17 @@ public sealed class ClipPathParserTests
     }
 
     [TestMethod]
-    public void ClipPath_circle_at_center_keyword()
+    [DataRow("center", 50, 50)]
+    [DataRow("center right", 100, 50)]
+    [DataRow("right center", 100, 50)]
+    [DataRow("center left", 0, 50)]
+    [DataRow("bottom center", 50, 100)]
+    public void ClipPath_circle_at_center_keyword(string position, int x, int y)
     {
-        var v = ParseClipPathValue("circle(at center)");
+        var v = ParseClipPathValue($"circle(at {position})");
         var circle = v.Shape.Should().BeOfType<CssCircleShape>().Subject;
-        circle.Position.X.Percentage.Should().Be(50);
-        circle.Position.Y.Percentage.Should().Be(50);
+        circle.Position.X.Percentage.Should().Be(x);
+        circle.Position.Y.Percentage.Should().Be(y);
     }
 
     // -----------------------------------------------------------------------

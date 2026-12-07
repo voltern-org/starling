@@ -936,10 +936,6 @@ public static class CssBasicShapeParser
 
     private static CssShapePosition ParseShapePosition(List<CssValue> flat, ref int i)
     {
-        // <position> := [ center | left | right | top | bottom | <lp> ]{1,2}
-        // We read up to 2 positional components. We store them as X then Y;
-        // keyword mapping is approximate (center→50%, left→0%, right→100%,
-        // top→0%, bottom→100%).
         CssLengthPercentage? x = null, y = null;
 
         if (flat.Count - i == 4
@@ -979,16 +975,14 @@ public static class CssBasicShapeParser
                 {
                     y ??= mapped;
                 }
-                else // center
+                else if (x is not null || (i + 1 < flat.Count && flat[i + 1] is CssKeyword { Name: "left" or "right" }))
                 {
-                    if (x is null)
-                    {
-                        x = mapped;
-                    }
-                    else
-                    {
-                        y = mapped;
-                    }
+                    // A horizontal edge in either position leaves center on the vertical axis.
+                    y = mapped;
+                }
+                else
+                {
+                    x = mapped;
                 }
                 i++;
             }
