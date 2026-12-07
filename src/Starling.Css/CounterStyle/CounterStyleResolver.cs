@@ -439,11 +439,19 @@ public sealed class CounterStyleResolver
             case "upper-roman":
                 return Roman(value, upper: true, depth);
             case "lower-alpha" or "lower-latin":
-                return AlphaLetters(value, 'a', depth);
+                return AlphabeticLetters(value, "abcdefghijklmnopqrstuvwxyz", depth);
             case "upper-alpha" or "upper-latin":
-                return AlphaLetters(value, 'A', depth);
+                return AlphabeticLetters(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", depth);
             case "lower-greek":
-                return Greek(value, depth);
+                return AlphabeticLetters(value, "αβγδεζηθικλμνξοπρστυφχψω", depth);
+            case "hiragana":
+                return AlphabeticLetters(value, "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん", depth);
+            case "katakana":
+                return AlphabeticLetters(value, "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン", depth);
+            case "hiragana-iroha":
+                return AlphabeticLetters(value, "いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせす", depth);
+            case "katakana-iroha":
+                return AlphabeticLetters(value, "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス", depth);
             default:
                 // Unknown predefined name: fall back to decimal (§6).
                 return value.ToString(CultureInfo.InvariantCulture);
@@ -454,7 +462,7 @@ public sealed class CounterStyleResolver
 
     private static string PredefinedSuffix(string styleName) => styleName.Trim().ToLowerInvariant() switch
     {
-        // §7.2/§7.3: numeric and alphabetic predefined styles all use ". ".
+        "hiragana" or "katakana" or "hiragana-iroha" or "katakana-iroha" => "、",
         _ => ". ",
     };
 
@@ -533,27 +541,7 @@ public sealed class CounterStyleResolver
         return sb.ToString();
     }
 
-    private string AlphaLetters(int n, char first, int depth)
-    {
-        // §7.2: bijective base-26. Out of range (n < 1) falls back to decimal.
-        if (n < 1)
-        {
-            return RenderCore("decimal", n, depth + 1);
-        }
-
-        var sb = new StringBuilder();
-        while (n > 0)
-        {
-            n--;
-            sb.Insert(0, (char)(first + n % 26));
-            n /= 26;
-        }
-        return sb.ToString();
-    }
-
-    private const string GreekLetters = "αβγδεζηθικλμνξοπρστυφχψω";
-
-    private string Greek(int n, int depth)
+    private string AlphabeticLetters(int n, string symbols, int depth)
     {
         if (n < 1)
         {
@@ -561,11 +549,11 @@ public sealed class CounterStyleResolver
         }
 
         var sb = new StringBuilder();
-        var count = GreekLetters.Length;
+        var count = symbols.Length;
         while (n > 0)
         {
             n--;
-            sb.Insert(0, GreekLetters[n % count]);
+            sb.Insert(0, symbols[n % count]);
             n /= count;
         }
         return sb.ToString();
