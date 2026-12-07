@@ -21,6 +21,22 @@ public sealed class PerKeyframeTimingTests
         return k!;
     }
 
+    [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animation-timing-function")]
+    [SpecFact]
+    public void The_underlying_start_keyframe_uses_the_animation_timing_function()
+    {
+        var engine = new AnimationEngine();
+        engine.RegisterKeyframes(ParseKeyframes("@keyframes k { to { opacity: 1 } }"));
+        var element = new Element("div");
+        engine.OnAnimationsCascaded(element, [
+            new AnimationDeclaration("k", 1000, 0, new StepsTimingFunction(1, StepPosition.JumpEnd), 1,
+                AnimationDirection.Normal, AnimationFillMode.None, AnimationPlayState.Running),
+        ]);
+
+        engine.Tick(500);
+        engine.GetEffective(element, PropertyId.Opacity, new CssNumber(0.2), resolve: null).Should().Be(new CssNumber(0.2));
+    }
+
     [TestMethod]
     public void Per_keyframe_steps_overrides_animation_timing_function()
     {

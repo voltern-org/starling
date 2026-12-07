@@ -240,6 +240,8 @@ public class KeyframeEffect : AnimationEffect
         }
     }
 
+    private protected virtual Easing ImplicitKeyframeEasing => Easing.Linear;
+
     [ThreadStatic]
     private static List<(double Offset, Easing Easing, CompositeOperation Composite, CssValue Value)>? t_frames;
 
@@ -265,7 +267,7 @@ public class KeyframeEffect : AnimationEffect
         {
             if (frames[0].Offset != 0)
             {
-                frames.Insert(0, (0, Easing.Linear, CompositeOperation.Replace, underlying));
+                frames.Insert(0, (0, ImplicitKeyframeEasing, CompositeOperation.Replace, underlying));
             }
 
             if (frames[^1].Offset != 1)

@@ -135,7 +135,7 @@ internal sealed class CssAnimationEffect : KeyframeEffect
     private AnimationDeclaration _declaration;
     private bool _scriptKeyframes;
     private KeyframesRule? _convertedRule;
-    private TimingFunction? _convertedEasing;
+    private Easing _convertedEasing = Easing.Linear;
     private IReadOnlyList<EffectKeyframe> _converted = [];
 
     public CssAnimationEffect(Element target, AnimationDeclaration declaration, Func<string, KeyframesRule?> lookup)
@@ -162,16 +162,18 @@ internal sealed class CssAnimationEffect : KeyframeEffect
                 return [];
             }
 
-            if (!ReferenceEquals(rule, _convertedRule) || !Equals(_convertedEasing, _declaration.TimingFunction))
+            if (!ReferenceEquals(rule, _convertedRule) || !Equals(_convertedEasing.Function, _declaration.TimingFunction))
             {
-                _converted = Convert(rule, _declaration.TimingFunction);
+                _convertedEasing = Easing.FromTimingFunction(_declaration.TimingFunction);
+                _converted = Convert(rule, _convertedEasing);
                 _convertedRule = rule;
-                _convertedEasing = _declaration.TimingFunction;
             }
 
             return _converted;
         }
     }
+
+    private protected override Easing ImplicitKeyframeEasing => _scriptKeyframes ? Easing.Linear : _convertedEasing;
 
     public override void SetKeyframes(IReadOnlyList<EffectKeyframe> keyframes)
     {
@@ -241,9 +243,8 @@ internal sealed class CssAnimationEffect : KeyframeEffect
 
     // CSS Animations 2 §4.3: the keyframe timing function applies per
     // keyframe; a keyframe without its own uses animation-timing-function.
-    private static List<EffectKeyframe> Convert(KeyframesRule rule, TimingFunction animationEasing)
+    private static List<EffectKeyframe> Convert(KeyframesRule rule, Easing fallback)
     {
-        var fallback = Easing.FromTimingFunction(animationEasing);
         var frames = new List<EffectKeyframe>(rule.Frames.Count);
         foreach (var frame in rule.Frames)
         {
