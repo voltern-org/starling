@@ -62,7 +62,7 @@ internal sealed partial class BlockLayout
         }
 
         ResolveBoxModel(root, _viewport.Width);
-        var contentWidth = _viewport.Width - root.Margin.Horizontal - root.Border.Horizontal - root.Padding.Horizontal;
+        var contentWidth = ContentWidth(root, _viewport.Width);
         // The root's containing block is the viewport (CSS 2.1 §10.1). When the
         // root has `height: auto` we still hand the viewport height down as the
         // percentage basis for descendants — that matches the long-standing

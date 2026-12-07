@@ -215,19 +215,27 @@ public sealed partial class DisplayListBuilder
             return null;
         }
 
-        var children = root.Children;
-        for (var i = 0; i < children.Count; i++)
+        var body = FindBodyBox(root);
+        return body is not null && EffectiveStyle(body, styleOverride) is { } style && HasBackground(style)
+            ? body : null;
+    }
+
+    // Anonymous table and block boxes can sit between the html and body boxes.
+    private static Box? FindBodyBox(Box parent)
+    {
+        foreach (var child in parent.Children)
         {
-            var child = children[i];
-            if (child.Element is not { } childEl
-                || !string.Equals(childEl.TagName, "body", StringComparison.OrdinalIgnoreCase))
+            if (child.Element is { LocalName: "body" })
             {
-                continue;
+                return child;
             }
-            return EffectiveStyle(child, styleOverride) is { } bodyStyle && HasBackground(bodyStyle)
-                ? child
-                : null;
+
+            if (child.Element is null && FindBodyBox(child) is { } body)
+            {
+                return body;
+            }
         }
+
         return null;
     }
 

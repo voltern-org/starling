@@ -1029,12 +1029,11 @@ internal sealed class BoxTreeBuilder
             // A replaced child of a flex/grid container is an item itself; only
             // contiguous text runs share an anonymous item (CSS Flexbox §4,
             // CSS Grid 2 §6).
-            // A float joins the inline content around it, where it is placed
-            // on its line (CSS 2.2 §9.5.1); FlushBucket takes it back out
-            // when the bucket holds no inline content.
+            // Floats and positioned boxes can share a line with inline content.
+            // FlushBucket leaves standalone block-level boxes in block flow.
             var isInline = child.Kind is BoxKind.Inline or BoxKind.Text
                 || (inlineContext && ((child.Kind == BoxKind.Replaced && !IsInFlowBlock(child)) || Block.BlockLayout.IsInlineLevelOutOfFlow(child)
-                    || (bucket is not null && IsFloatBox(child))));
+                    || (bucket is not null && (IsFloatBox(child) || IsBlockLevelOutOfFlow(child)))));
             if (isInline)
             {
                 // An anonymous wrapper inherits only inherited (text) properties
@@ -1253,11 +1252,11 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        if (bucket.Children.TrueForAll(c => IsFloatBox(c) || IsCollapsibleWhitespaceOnly([c])))
+        if (bucket.Children.TrueForAll(c => IsFloatBox(c) || IsBlockLevelOutOfFlow(c) || IsCollapsibleWhitespaceOnly([c])))
         {
             foreach (var child in bucket.Children)
             {
-                if (IsFloatBox(child))
+                if (IsFloatBox(child) || IsBlockLevelOutOfFlow(child))
                 {
                     child.Parent = parent;
                     newChildren.Add(child);
@@ -1291,7 +1290,10 @@ internal sealed class BoxTreeBuilder
         return true;
     }
 
-    // A text box carries its parent's style, so only an element box floats.
+    // Text shares its parent’s style but cannot itself float or be positioned.
+    private static bool IsBlockLevelOutOfFlow(Box.Box box)
+        => box is not TextBox && Block.BlockLayout.IsOutOfFlow(box.Style) && !Block.BlockLayout.IsInlineLevelOutOfFlow(box);
+
     private static bool IsFloatBox(Box.Box box) => box is not TextBox && Block.BlockLayout.IsFloat(box.Style);
 
     private static bool IsBlockLevelDisplay(string display)

@@ -72,11 +72,12 @@ public sealed class CssText3InlineTests
             <body style="margin:0;font:15px/20px serif"><div>A<br>{siblings}B</div></body>
             """, new Size(400, 200));
         var outer = root.Children.Single().Children.Single();
-        var first = outer.Children.OfType<AnonymousBlockBox>().First();
-        var second = outer.Children.OfType<AnonymousBlockBox>().Last();
+        var lines = outer.Children.OfType<AnonymousBlockBox>()
+            .SelectMany(box => Fragments(box).Select(fragment => (fragment.Text, Top: box.Frame.Y + fragment.Y)))
+            .ToDictionary(fragment => fragment.Text, fragment => fragment.Top);
 
-        first.Frame.Height.Should().BeApproximately(20, 0.01);
-        second.Frame.Y.Should().BeApproximately(first.Frame.Bottom, 0.01);
+        lines["A"].Should().BeApproximately(0, 0.01);
+        lines["B"].Should().BeApproximately(20, 0.01);
     }
 
     [TestMethod]

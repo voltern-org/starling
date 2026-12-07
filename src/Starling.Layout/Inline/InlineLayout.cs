@@ -183,7 +183,22 @@ internal sealed partial class InlineLayout
                     // CSS 2.1 §10.3.7 / §10.6.4: the static position is where
                     // the box would sit in this line. Plain inline ancestors
                     // share this formatting context's coordinates.
-                    oof.Box.SetStaticPosition(cursorX, cursorY);
+                    if (Block.BlockLayout.IsInlineLevelOutOfFlow(oof.Box))
+                    {
+                        var x = cursorX;
+                        if (HasCollapsedSpaceBefore(fragments, x, cursorY) && !HasFollowingInlineContent(runs, runIndex, container.Style))
+                        {
+                            var (owner, index) = fragments[^1];
+                            x -= owner.Fragments[index].Width;
+                        }
+                        oof.Box.SetStaticPosition(x, cursorY);
+                    }
+                    else
+                    {
+                        // A hypothetical block starts below a nonempty preceding line.
+                        var occupied = cursorX != LineLeft || pendingStartEdge != 0;
+                        oof.Box.SetStaticPosition(0, occupied ? cursorY + line.UsedHeight(currentLineHeight) : cursorY);
+                    }
                     staticBoxes.Add(oof.Box);
                 }
                 else if (!oof.Begin && --outOfFlowDepth == 0)
@@ -2426,6 +2441,38 @@ internal sealed partial class InlineLayout
         Block.BlockLayout.PlaceFloat(box, line.Floats, line.Width, cursorY);
         line.FitEdges(cursorY, line.UsedHeight(currentLineHeight));
         line.ShiftContent(cursorY, line.Left - oldLeft, ref cursorX);
+    }
+
+    private static bool HasFollowingInlineContent(List<InlineRun> runs, int start, ComputedStyle? style)
+    {
+        var depth = 0;
+        for (var i = start + 1; i < runs.Count; i++)
+        {
+            if (runs[i] is OutOfFlowRun positioned)
+            {
+                if (positioned.Begin)
+                {
+                    depth++;
+                }
+                else if (depth > 0)
+                {
+                    depth--;
+                }
+            }
+            else if (depth == 0)
+            {
+                switch (runs[i])
+                {
+                    case LineBreakRun:
+                        return false;
+                    case AtomicRun or ImageRun:
+                    case TextRun text when HasLineContent(text, style):
+                        return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool HasCollapsedSpaceBefore(List<(TextBox Owner, int Index)> fragments, double x, double y)
