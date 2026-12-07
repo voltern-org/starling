@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout.Block;
@@ -22,6 +23,10 @@ namespace Starling.Layout.Table;
 internal sealed class TableLayout(BlockLayout block, Size viewport)
 {
     internal static bool IsTable(Box.Box box) => TableBoxes.IsTable(TableBoxes.Display(box));
+
+    internal static bool UsesCollapsedBorders(ComputedStyle? style)
+        => style?.Get(PropertyId.BorderCollapse) is CssKeyword { Name: "collapse" }
+            && style.Get(PropertyId.Display) is CssKeyword { Name: "table" or "inline-table" };
 
     private sealed record Cell(Box.Box Box, int Column, int Span);
 
@@ -666,7 +671,7 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
     /// <summary>CSS 2.1 §17.6.1: one <c>border-spacing</c> length applies in
     /// both directions; two give the horizontal and the vertical spacing.</summary>
     private (double Horizontal, double Vertical) Spacing(Box.Box table)
-        => table.Style?.Get(PropertyId.BorderSpacing) switch
+        => UsesCollapsedBorders(table.Style) ? (0, 0) : table.Style?.Get(PropertyId.BorderSpacing) switch
         {
             CssValueList { Values: [var horizontal, var vertical] } => (Px(horizontal), Px(vertical)),
             var both => (Px(both), Px(both)),

@@ -368,4 +368,7 @@ public enum PropertyId
 
     // CSS Break 3 §5.4: box-decoration-break.
     BoxDecorationBreak,
+
+    // CSS 2 §17.6: collapsing and separated table borders.
+    BorderCollapse,
 }

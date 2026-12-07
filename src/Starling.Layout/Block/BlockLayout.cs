@@ -1131,6 +1131,13 @@ internal sealed partial class BlockLayout
         return value is not CssKeyword k || k.Name != "auto";
     }
 
+    internal static Edges ResolvePadding(ComputedStyle? style, double? basis, Size? viewport)
+        => Table.TableLayout.UsesCollapsedBorders(style) ? Edges.Zero : new Edges(
+            ResolveLength(style, PropertyId.PaddingTop, basis, viewport) ?? 0,
+            ResolveLength(style, PropertyId.PaddingRight, basis, viewport) ?? 0,
+            ResolveLength(style, PropertyId.PaddingBottom, basis, viewport) ?? 0,
+            ResolveLength(style, PropertyId.PaddingLeft, basis, viewport) ?? 0);
+
     internal void ResolveBoxModel(Box.Box box, double containerWidth)
     {
         // CSS 2.1 §8.3/§8.4: percentage margins and padding on ALL FOUR sides
@@ -1146,11 +1153,7 @@ internal sealed partial class BlockLayout
             ResolveLength(box.Style, PropertyId.MarginBottom, basis, _viewport) ?? 0,
             ResolveLength(box.Style, PropertyId.MarginLeft, basis, _viewport) ?? 0);
 
-        box.Padding = new Edges(
-            ResolveLength(box.Style, PropertyId.PaddingTop, basis, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingRight, basis, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingBottom, basis, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingLeft, basis, _viewport) ?? 0);
+        box.Padding = ResolvePadding(box.Style, basis, _viewport);
 
         box.Border = new Edges(
             ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, _viewport),

@@ -145,6 +145,7 @@ public static partial class PropertyRegistry
         PropertyId.MarkerEnd,
         PropertyId.ClipRule,
         PropertyId.BorderSpacing,
+        PropertyId.BorderCollapse,
     ]);
 
     private static readonly PropertyId[] s_all = Enum.GetValues<PropertyId>();
@@ -546,6 +547,7 @@ public static partial class PropertyRegistry
 
             PropertyId.TableLayout => new CssKeyword("auto"),
             PropertyId.BorderSpacing => CssLength.Zero,
+            PropertyId.BorderCollapse => new CssKeyword("separate"),
 
             // CSS Backgrounds 3 §6.2–§6.5.
             PropertyId.BorderImageSource => new CssKeyword("none"),

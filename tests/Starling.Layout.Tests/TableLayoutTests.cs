@@ -19,6 +19,22 @@ public sealed class TableLayoutTests
     private static BlockBox Layout(string html)
         => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
 
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#collapsing-borders", section: "17.6.2")]
+    [SpecFact]
+    public void Collapsing_tables_ignore_padding_and_border_spacing()
+    {
+        var root = Layout("""
+            <body style="margin:0; border-collapse:collapse">
+              <table id="table" style="padding:11px; border-spacing:7px 9px"><tr>
+                <td id="a" style="width:20px;height:12px;padding:0"></td><td id="b" style="width:30px;padding:0"></td>
+              </tr></table>
+            </body>
+            """);
+
+        BorderBox(root, "table").Should().Be(new Rect(0, 0, 50, 12));
+        BorderBox(root, "b").Should().Be(new Rect(20, 0, 30, 12));
+    }
+
     [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
     [SpecFact]
     public void Auto_layout_places_cells_in_columns_separated_by_border_spacing()

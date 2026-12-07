@@ -69,6 +69,7 @@ internal static class PropertyGrammars
         ["border-bottom-right-radius"] = "<length-percentage [0,∞]>{1,2}",
         ["border-bottom-style"] = "<line-style>",
         ["border-bottom-width"] = "<line-width>",
+        ["border-collapse"] = "separate | collapse",
         ["border-color"] = "<color>{1,4}",
         ["border-end-end-radius"] = "<'border-top-left-radius'>",
         ["border-end-start-radius"] = "<'border-top-left-radius'>",
