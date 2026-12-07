@@ -72,15 +72,15 @@ internal static class TableBoxes
         var display = Display(parent);
         if (IsTable(display))
         {
-            WrapRuns(parent, static d => d is "table-caption" or "table-row" or "table-column" or "table-column-group" || IsRowGroup(d), "table-row", dropWhitespace: true);
+            WrapRuns(parent, static d => d is "table-caption" or "table-row" or "table-column" or "table-column-group" || IsRowGroup(d), "table-row");
         }
         else if (IsRowGroup(display))
         {
-            WrapRuns(parent, static d => d == "table-row", "table-row", dropWhitespace: true);
+            WrapRuns(parent, static d => d == "table-row", "table-row");
         }
         else if (display == "table-row")
         {
-            WrapRuns(parent, static d => d == "table-cell", "table-cell", dropWhitespace: true);
+            WrapRuns(parent, static d => d == "table-cell", "table-cell");
         }
         else if (display == "table-column-group")
         {
@@ -100,13 +100,14 @@ internal static class TableBoxes
 
     /// <summary>Wraps each run of children that <paramref name="proper"/>
     /// rejects in one anonymous box of <paramref name="wrapperDisplay"/>.</summary>
-    private static void WrapRuns(Box.Box parent, Func<string?, bool> proper, string wrapperDisplay, bool dropWhitespace)
+    private static void WrapRuns(Box.Box parent, Func<string?, bool> proper, string wrapperDisplay)
     {
         var children = parent.Children.ToList();
         parent.Children.Clear();
         Box.Box? wrapper = null;
-        foreach (var child in children)
+        for (var index = 0; index < children.Count; index++)
         {
+            var child = children[index];
             if (proper(Display(child)))
             {
                 wrapper = null;
@@ -114,9 +115,24 @@ internal static class TableBoxes
                 continue;
             }
 
-            if (dropWhitespace && wrapper is null && IsCollapsibleWhitespace(child))
+            // CSS 2.2 §17.2.1 removes anonymous whitespace between proper
+            // table parts even when the table preserves spaces inside cells.
+            if (wrapper is null && IsWhitespace(child))
             {
-                continue;
+                var next = index + 1;
+                while (next < children.Count && IsWhitespace(children[next]))
+                {
+                    next++;
+                }
+                if (next == children.Count || IsTableInternal(Display(children[next])))
+                {
+                    index = next - 1;
+                    continue;
+                }
+                if (IsCollapsibleWhitespace(child))
+                {
+                    continue;
+                }
             }
 
             if (wrapper is null)
@@ -175,7 +191,7 @@ internal static class TableBoxes
                 FlushTo(table, pendingWhitespace);
                 Append(table, child);
             }
-            else if (table is not null && IsCollapsibleWhitespace(child))
+            else if (table is not null && IsWhitespace(child))
             {
                 pendingWhitespace.Add(child);
             }
@@ -217,8 +233,9 @@ internal static class TableBoxes
 
     private static bool IsOutOfFlow(Box.Box box) => Block.BlockLayout.IsOutOfFlow(box.Style);
 
+    private static bool IsWhitespace(Box.Box box)
+        => box is TextBox text && !text.Text.AsSpan().ContainsAnyExcept(CollapsibleWhiteSpace);
+
     private static bool IsCollapsibleWhitespace(Box.Box box)
-        => box is TextBox text
-            && !text.Text.AsSpan().ContainsAnyExcept(CollapsibleWhiteSpace)
-            && text.Style?.Get(PropertyId.WhiteSpaceCollapse) is not CssKeyword { Name: "preserve" or "preserve-breaks" or "preserve-spaces" or "break-spaces" };
+        => IsWhitespace(box) && box.Style?.Get(PropertyId.WhiteSpaceCollapse) is not CssKeyword { Name: "preserve" or "preserve-breaks" or "preserve-spaces" or "break-spaces" };
 }
