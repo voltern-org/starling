@@ -131,6 +131,7 @@ internal sealed partial class InlineLayout
         var staticBoxes = new List<Box.Box>();
         var line = new LineState(lines, floats ?? new Block.FloatSpace(new Block.FloatContext(availableWidth), 0, 0),
             availableWidth, lineHeight, strutBaseline, container.Style, verticalLines, runs.Exists(static run => run is FloatRun), aligned, fragments, placedImages, placedAtomics, staticBoxes);
+        line.IsMinContentProbe = measure && availableWidth == 0;
         line.FitEdges(0);
         _lineStates.Push(line);
 
@@ -241,7 +242,7 @@ internal sealed partial class InlineLayout
                     }
 
                     var metrics = ResolveInlineBoxMetrics(edge.Box, availableWidth);
-                    var start = metrics.Padding.Left + metrics.Border.Left;
+                    var start = edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left;
                     if (outOfFlowDepth == 0 && start != 0)
                     {
                         afterTrailingBreak = false;
@@ -251,7 +252,7 @@ internal sealed partial class InlineLayout
                     pendingStartEdge += start;
                     if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
                     {
-                        line.OpenClone(start, metrics.Padding.Right + metrics.Border.Right);
+                        line.OpenClone(start, metrics.Padding.Right + metrics.Border.Right + edge.Box.Margin.Right);
                     }
 
                     edge.Box.EmptyAnchor = null;
@@ -268,7 +269,7 @@ internal sealed partial class InlineLayout
                         PlaceEmptyAnchor(edge.Box, fragments, anchorX, cursorX - anchorX, cursorY, currentLineHeight);
                     }
 
-                    var end = metrics.Padding.Right + metrics.Border.Right;
+                    var end = metrics.Padding.Right + metrics.Border.Right + edge.Box.Margin.Right;
                     if (outOfFlowDepth == 0)
                     {
                         if (end != 0)
@@ -278,7 +279,7 @@ internal sealed partial class InlineLayout
 
                         if (InlineBoxFragments.Clones(edge.Box))
                         {
-                            line.CloseClone(metrics.Padding.Left + metrics.Border.Left, end);
+                            line.CloseClone(edge.Box.Margin.Left + metrics.Padding.Left + metrics.Border.Left, end);
                         }
                     }
 
@@ -437,7 +438,7 @@ internal sealed partial class InlineLayout
         var letterSpacing = ResolveSpacing(effectiveStyle, PropertyId.LetterSpacing, localFontSize);
         var wordSpacing = ResolveSpacing(effectiveStyle, PropertyId.WordSpacing, localFontSize);
         var tabSize = ResolveTabSize(effectiveStyle, localFontSize, localSpec);
-        var breakMode = ResolveBreakMode(effectiveStyle);
+        var breakMode = ResolveBreakMode(effectiveStyle, _lineStates.Peek().IsMinContentProbe);
         var wrapping = LineBreakRules.CharacterWrappingFor(effectiveStyle);
 
         var segments = SegmentTokens(run, effectiveStyle, ws, tabSize, localFontSize, localSpec, wrapping);
@@ -1104,14 +1105,15 @@ internal sealed partial class InlineLayout
 
     /// <summary>CSS Text 3 §5.5: overflow-wrap adds emergency opportunities
     /// only when an otherwise unbreakable token overflows.</summary>
-    private static BreakMode ResolveBreakMode(ComputedStyle? style)
+    private static BreakMode ResolveBreakMode(ComputedStyle? style, bool minContentProbe)
     {
         if (style is null)
         {
             return BreakMode.None;
         }
 
-        if (style.Get(PropertyId.OverflowWrap) is CssKeyword { Name: "anywhere" or "break-word" })
+        if (style.Get(PropertyId.OverflowWrap) is CssKeyword wrap
+            && (wrap.Name == "anywhere" || (wrap.Name == "break-word" && !minContentProbe)))
         {
             return BreakMode.Anywhere;
         }
@@ -1693,6 +1695,9 @@ internal sealed partial class InlineLayout
     /// </summary>
     private InlineBoxMetrics ResolveInlineBoxMetrics(InlineBox box, double containerWidth)
     {
+        var basis = Block.IntrinsicSizes.PercentageBasis(containerWidth);
+        box.Margin = new Edges(0, ResolveLength(box.Style, PropertyId.MarginRight, basis) ?? 0,
+            0, ResolveLength(box.Style, PropertyId.MarginLeft, basis) ?? 0);
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
         var metrics = new InlineBoxMetrics(
@@ -2278,6 +2283,8 @@ internal sealed partial class InlineLayout
         public Block.FloatSpace Floats { get; } = floats;
 
         public double Width { get; } = width;
+
+        public bool IsMinContentProbe { get; set; }
 
         public bool VerticalLines { get; } = verticalLines;
 
