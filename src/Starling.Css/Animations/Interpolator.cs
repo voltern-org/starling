@@ -15,7 +15,7 @@ namespace Starling.Css.Animations;
 /// signatures) or decompose to matrices and lerp those (mismatched lists,
 /// per CSS Transforms 1 §10.2).
 /// </summary>
-public static class Interpolator
+public static partial class Interpolator
 {
     /// <summary>The interpolated value of <paramref name="property"/>, a
     /// standard longhand or a custom property, at <paramref name="progress"/>.</summary>
@@ -70,6 +70,11 @@ public static class Interpolator
     /// </summary>
     public static CssValue Interpolate(PropertyId property, CssValue from, CssValue to, double progress)
     {
+        if (property is PropertyId.Filter or PropertyId.BackdropFilter)
+        {
+            return InterpolateFilters(from, to, progress) ?? Discrete(from, to, progress);
+        }
+
         if (property is PropertyId.MaxHeight or PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
             or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius)
         {
@@ -337,7 +342,7 @@ public static class Interpolator
         PropertyId.FontSize or PropertyId.LineHeight or PropertyId.LetterSpacing or PropertyId.WordSpacing => true,
         PropertyId.Transform or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate => true,
         PropertyId.Perspective => true,
-        PropertyId.BoxShadow or PropertyId.TextShadow => true,
+        PropertyId.BoxShadow or PropertyId.TextShadow or PropertyId.Filter or PropertyId.BackdropFilter => true,
         PropertyId.BackgroundImage => true,
         PropertyId.ClipPath => true,
         PropertyId.BorderImageSlice or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset => true,

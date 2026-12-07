@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.Animations;
+using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Transforms;
@@ -72,6 +73,38 @@ public sealed class InterpolatorTests
             new CssColor(255, 0, 0, 255),
             new CssColor(255, 0, 0, 0), 0.5);
         mid.A.Should().BeInRange(126, 130);
+    }
+
+    [Spec("filter-effects-1", "https://www.w3.org/TR/filter-effects-1/#interpolation-of-filters")]
+    [TestMethod]
+    [DataRow("none", "brightness(1.08)", "brightness(1.04)")]
+    [DataRow("none", "grayscale() contrast(160%)", "grayscale(0.5) contrast(1.3)")]
+    [DataRow("blur(2px)", "blur(10px) hue-rotate(0.5turn)", "blur(6px) hue-rotate(90deg)")]
+    [DataRow("none", "drop-shadow(red 8px 4px 2px)", "drop-shadow(rgba(255, 0, 0, 0.5) 4px 2px 1px)")]
+    public void Filter_lists_interpolate_against_the_neutral_value_of_each_function(string fromText, string toText, string expected)
+    {
+        var from = Declared("filter", fromText);
+        var to = Declared("filter", toText);
+        Interpolator.CanInterpolate(PropertyId.Filter, from, to).Should().BeTrue();
+        ComputedStyle.ToCssText(Interpolator.Interpolate(PropertyId.Filter, from, to, 0.5)).Should().Be(expected);
+    }
+
+    [Spec("filter-effects-1", "https://www.w3.org/TR/filter-effects-1/#interpolation-of-filters")]
+    [SpecFact]
+    public void A_padded_filter_list_retains_its_neutral_function_at_zero_progress()
+    {
+        var from = Declared("filter", "none");
+        var to = Declared("filter", "hue-rotate(90deg)");
+        ComputedStyle.ToCssText(Interpolator.Interpolate(PropertyId.Filter, from, to, 0)).Should().Be("hue-rotate(0deg)");
+    }
+
+    [Spec("filter-effects-1", "https://www.w3.org/TR/filter-effects-1/#interpolation-of-filters")]
+    [TestMethod]
+    [DataRow("blur(2px)", "brightness(2)")]
+    [DataRow("none", "url(#source)")]
+    public void Incompatible_filter_lists_do_not_start_normal_transitions(string fromText, string toText)
+    {
+        Interpolator.CanInterpolate(PropertyId.Filter, Declared("filter", fromText), Declared("filter", toText)).Should().BeFalse();
     }
 
     private static CssValue Declared(string property, string source)
