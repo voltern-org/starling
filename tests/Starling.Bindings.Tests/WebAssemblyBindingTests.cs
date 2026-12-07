@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using AwesomeAssertions;
+using Starling.Js.Runtime;
 using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
@@ -251,6 +252,29 @@ public sealed class WebAssemblyBindingTests
         """);
 
         env.Runtime.GetGlobal("answer").AsString.Should().Be("true,true,true,42,true,true,7");
+    }
+
+    [TestMethod]
+    public void Canceled_script_in_an_import_stops_the_export_caller_without_a_catchable_error()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        using var abort = new CancellationTokenSource();
+        env.Runtime.AbortToken = abort.Token;
+        env.Runtime.RegisterGlobal("cancelHost", _ =>
+        {
+            abort.Cancel();
+            return JsValue.Undefined;
+        });
+
+        var call = () => FetchTests.Eval(env.Runtime, $$"""
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(ImportedZeroArgModuleBytes())}}]));
+            const exports = new WebAssembly.Instance(module, { env: { schedule() { cancelHost(); while (true) {} } } }).exports;
+            globalThis.caught = 'none';
+            try { exports.call(); } catch (e) { globalThis.caught = String(e); }
+        """);
+
+        call.Should().Throw<OperationCanceledException>();
+        env.Runtime.GetGlobal("caught").AsString.Should().Be("none");
     }
 
     [SpecFact]
@@ -518,10 +542,9 @@ public sealed class WebAssemblyBindingTests
         env.Runtime.GetGlobal("instantiated").AsNumber.Should().Be(2);
     }
 
-    // The JS API says an uncaught wasm exception reaches script as a WebAssembly.Exception.
-    // Wasmtime.Dotnet exposes no exception object, so Starling raises a RuntimeError instead.
-    [TestMethod]
-    public void Uncaught_wasm_exception_reaches_script_as_a_RuntimeError()
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#call-an-exported-function", "call an Exported Function")]
+    public void Uncaught_wasm_exception_reaches_script_as_a_WebAssembly_Exception()
     {
         var env = FetchTests.NewEnv("https://example.test/");
         FetchTests.Eval(env.Runtime, $$"""
@@ -529,10 +552,12 @@ public sealed class WebAssemblyBindingTests
             const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
             let uncaught;
             try { instance.exports.throwUncaught(); } catch (e) { uncaught = e; }
-            globalThis.answer = String(uncaught instanceof WebAssembly.RuntimeError);
+            globalThis.answer = [
+                uncaught instanceof WebAssembly.Exception, uncaught instanceof WebAssembly.RuntimeError
+            ].join();
         """);
 
-        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,false");
     }
 
     private const string WasmJsApi = "wasm-js-api";
@@ -540,6 +565,31 @@ public sealed class WebAssemblyBindingTests
 
     private static string ByteList(byte[] bytes) =>
         string.Join(",", bytes.Select(b => "0x" + b.ToString("x2")));
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#create-an-exports-object", "create an exports object")]
+    public void Module_that_exports_a_tag_exposes_it_and_runs_its_functions()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(TagExportModuleBytes())}}]);
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            globalThis.answer = [instance.exports.f(), instance.exports.t instanceof WebAssembly.Tag].join();
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("1,true");
+    }
+
+    // (module
+    //   (tag $t (param i32))
+    //   (export "t" (tag $t))
+    //   (func (export "f") (result i32) i32.const 1))
+    private static byte[] TagExportModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x09,0x02,0x60,0x01,0x7f,0x00,0x60,
+        0x00,0x01,0x7f,0x03,0x02,0x01,0x01,0x0d,0x03,0x01,0x00,0x00,0x07,0x09,0x02,0x01,
+        0x74,0x04,0x00,0x01,0x66,0x00,0x00,0x0a,0x06,0x01,0x04,0x00,0x41,0x01,0x0b,
+    ];
 
     // (module
     //   (tag $e (param i32))
@@ -556,30 +606,6 @@ public sealed class WebAssemblyBindingTests
     //     (i32.add))
     //   (func (export "throwUncaught")
     //     (throw $e (i32.const 7))))
-    [TestMethod]
-    public void Module_that_exports_a_tag_instantiates_and_runs_its_functions()
-    {
-        var env = FetchTests.NewEnv("https://example.test/");
-        FetchTests.Eval(env.Runtime, $$"""
-            const bytes = new Uint8Array([{{ByteList(TagExportModuleBytes())}}]);
-            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
-            globalThis.answer = String(instance.exports.f()) + "," + ("t" in instance.exports);
-        """);
-
-        env.Runtime.GetGlobal("answer").AsString.Should().Be("1,false");
-    }
-
-    // (module
-    //   (tag $t (param i32))
-    //   (export "t" (tag $t))
-    //   (func (export "f") (result i32) i32.const 1))
-    private static byte[] TagExportModuleBytes() =>
-    [
-        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x09,0x02,0x60,0x01,0x7f,0x00,0x60,
-        0x00,0x01,0x7f,0x03,0x02,0x01,0x01,0x0d,0x03,0x01,0x00,0x00,0x07,0x09,0x02,0x01,
-        0x74,0x04,0x00,0x01,0x66,0x00,0x00,0x0a,0x06,0x01,0x04,0x00,0x41,0x01,0x0b,
-    ];
-
     private static byte[] ExceptionHandlingModuleBytes() =>
     [
         0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x0d,0x03,0x60,0x01,0x7f,0x00,0x60,

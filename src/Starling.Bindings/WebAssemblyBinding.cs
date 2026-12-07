@@ -13,10 +13,11 @@ using WasmLinker = Wasmtime.Linker;
 using WasmMemory = Wasmtime.Memory;
 using WasmMemoryImport = Wasmtime.MemoryImport;
 using WasmModule = Wasmtime.Module;
-using WasmStore = Wasmtime.Store;
 using WasmTable = Wasmtime.Table;
 using WasmTableImport = Wasmtime.TableImport;
 using WasmTableKind = Wasmtime.TableKind;
+using WasmTagExport = Wasmtime.TagExport;
+using WasmTagImport = Wasmtime.TagImport;
 using WasmTrapException = Wasmtime.TrapException;
 using WasmValueBox = Wasmtime.ValueBox;
 using WasmValueKind = Wasmtime.ValueKind;
@@ -26,8 +27,8 @@ namespace Starling.Bindings;
 
 /// <summary>
 /// The WebAssembly JavaScript API, backed by Wasmtime.NET with exception handling on.
-/// A module imports and exports functions, memories and tables. It cannot import or
-/// export a global or a tag.
+/// A module imports and exports functions, memories, tables and tags. It cannot import
+/// or export a global. Exceptions cross between wasm and script in both directions.
 /// </summary>
 public static class WebAssemblyBinding
 {
@@ -63,7 +64,8 @@ public static class WebAssemblyBinding
             return;
         }
 
-        var state = new WasmRealmState(SharedEngine);
+        var state = new WasmRealmState(
+            SharedEngine, realm, new JsObject(realm.ObjectPrototype), new JsObject(realm.ObjectPrototype));
         var moduleProto = new JsObject(realm.ObjectPrototype);
         var instanceProto = new JsObject(realm.ObjectPrototype);
         var memoryProto = new JsObject(realm.ObjectPrototype);
@@ -205,7 +207,7 @@ public static class WebAssemblyBinding
         InstallWasmErrorConstructor(realm, wasm, "CompileError", compileErrorProto);
         InstallWasmErrorConstructor(realm, wasm, "LinkError", linkErrorProto);
         InstallWasmErrorConstructor(realm, wasm, "RuntimeError", runtimeErrorProto);
-        WebAssemblyExceptionBinding.Install(realm, wasm);
+        WebAssemblyExceptionBinding.Install(realm, wasm, state);
 
         EventTargetBinding.DefineMethod(realm, wasm, "compile", (_, args) =>
         {
@@ -483,25 +485,23 @@ public static class WebAssemblyBinding
         {
             instance = linker.Instantiate(state.Store, module);
         }
-        catch (JsThrow)
+        catch (WasmWasmtimeException ex)
         {
-            throw;
-        }
-        catch (WasmWasmtimeException ex) when (ex.InnerException is JsThrow thrown)
-        {
-            // [WASM-JS-API] A value that an import threw reaches the caller unchanged.
-            throw thrown;
-        }
-        catch (WasmTrapException ex)
-        {
-            throw new JsThrow(NewWasmError(runtimeErrorProto, ex.Message));
+            // [WASM-JS-API] "instantiate the core of a WebAssembly module": a start function
+            // that throws passes its exception on, and one that traps is a RuntimeError.
+            if (state.TakeCallFailure() is { } thrown)
+            {
+                throw new JsThrow(thrown);
+            }
+
+            throw new JsThrow(NewWasmError(ex is WasmTrapException ? runtimeErrorProto : linkErrorProto, ex.Message));
         }
         catch (Exception ex)
         {
             throw new JsThrow(NewWasmError(linkErrorProto, ex.Message));
         }
         state.SyncMemoryObjectsFromWasm();
-        var exports = BuildExports(state, realm, memoryProto, tableProto, runtimeErrorProto, instance);
+        var exports = BuildExports(state, realm, memoryProto, tableProto, runtimeErrorProto, module, instance);
         return new WasmInstanceObject(instanceProto, instance, exports);
     }
 
@@ -519,8 +519,7 @@ public static class WebAssemblyBinding
             switch (import)
             {
                 case WasmFunctionImport functionImport:
-                    linker.Define(import.ModuleName, import.Name,
-                        BuildHostFunction(state, realm, functionImport, value, linkErrorProto));
+                    DefineHostFunction(state, linker, functionImport, value, linkErrorProto);
                     break;
                 case WasmMemoryImport memoryImport:
                     linker.Define(import.ModuleName, import.Name,
@@ -528,6 +527,25 @@ public static class WebAssemblyBinding
                     break;
                 case WasmTableImport:
                     linker.Define(import.ModuleName, import.Name, RequireTable(realm, value).Table);
+                    break;
+                case WasmTagImport:
+                    // [WASM-JS-API] "read the imports" checks only that the value is a Tag.
+                    // Instantiation checks its type.
+                    if (!value.IsObject || value.AsObject is not WasmTagObject tag)
+                    {
+                        throw new JsThrow(NewWasmError(
+                            linkErrorProto,
+                            $"WebAssembly import {import.ModuleName}.{import.Name} must be a WebAssembly.Tag"));
+                    }
+
+                    if (!state.Owns(tag))
+                    {
+                        throw new JsThrow(NewWasmError(
+                            linkErrorProto,
+                            $"WebAssembly import {import.ModuleName}.{import.Name} is a WebAssembly.Tag from another realm"));
+                    }
+
+                    state.DefineTag(linker, import.ModuleName, import.Name, tag);
                     break;
                 default:
                     throw new JsThrow(NewWasmError(
@@ -562,9 +580,9 @@ public static class WebAssemblyBinding
     private static JsThrow MissingImport(Wasmtime.Import import, JsObject linkErrorProto) =>
         new(NewWasmError(linkErrorProto, $"Missing WebAssembly import {import.ModuleName}.{import.Name}"));
 
-    private static WasmFunction BuildHostFunction(
+    private static void DefineHostFunction(
         WasmRealmState state,
-        JsRealm realm,
+        WasmLinker linker,
         WasmFunctionImport import,
         JsValue value,
         JsObject linkErrorProto)
@@ -576,47 +594,14 @@ public static class WebAssemblyBinding
                 $"WebAssembly import {import.ModuleName}.{import.Name} must be a function"));
         }
 
-        return WasmFunction.FromCallback(state.Store, (_, args, results) =>
+        try
         {
-            state.SyncMemoryObjectsFromWasm();
-            try
-            {
-                var jsArgs = new JsValue[args.Length];
-                for (var i = 0; i < jsArgs.Length; i++)
-                {
-                    jsArgs[i] = FromWasmValue(realm, args[i], import.Parameters[i]);
-                }
-
-                // A JsThrow passes through Wasmtime as the inner exception of its error.
-                var result = AbstractOperations.Call(realm.ActiveVm, value, JsValue.Undefined, jsArgs);
-
-                if (results.Length == 1)
-                {
-                    results[0] = ToWasmValue(realm, result, import.Results[0]);
-                }
-                else if (results.Length > 1)
-                {
-                    if (!result.IsObject)
-                    {
-                        throw new JsThrow(realm.NewTypeError(
-                            $"WebAssembly import {import.ModuleName}.{import.Name} must return an array"));
-                    }
-
-                    var obj = result.AsObject;
-                    for (var i = 0; i < results.Length; i++)
-                    {
-                        results[i] = ToWasmValue(
-                            realm,
-                            obj.Get(i.ToString(CultureInfo.InvariantCulture)),
-                            import.Results[i]);
-                    }
-                }
-            }
-            finally
-            {
-                state.SyncMemoryObjectsFromWasm();
-            }
-        }, import.Parameters, import.Results);
+            WasmHostImport.Define(linker, state, import, value);
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new JsThrow(NewWasmError(linkErrorProto, ex.Message));
+        }
     }
 
     private static WasmMemory RequireImportedMemory(
@@ -648,6 +633,7 @@ public static class WebAssemblyBinding
         JsObject memoryProto,
         JsObject tableProto,
         JsObject runtimeErrorProto,
+        WasmModule module,
         WasmInstance instance)
     {
         var exports = new JsObject(realm.ObjectPrototype);
@@ -678,7 +664,42 @@ public static class WebAssemblyBinding
                     configurable: true));
         }
 
+        DefineTagExports(state, exports, module, instance);
         return exports;
+    }
+
+    // Wasmtime.Dotnet exposes no exported tag. A linker that holds the instance's exports
+    // gives each one through the C API without the instance's private handle.
+    private static void DefineTagExports(WasmRealmState state, JsObject exports, WasmModule module, WasmInstance instance)
+    {
+        WasmLinker? exportLinker = null;
+        try
+        {
+            foreach (var export in module.Exports)
+            {
+                if (export is not WasmTagExport)
+                {
+                    continue;
+                }
+
+                if (exportLinker is null)
+                {
+                    exportLinker = new WasmLinker(SharedEngine.Value);
+                    exportLinker.DefineInstance(state.Store, "", instance);
+                }
+
+                exports.DefineOwnProperty(export.Name,
+                    PropertyDescriptor.Data(
+                        JsValue.Object(state.LinkedTag(exportLinker, "", export.Name)),
+                        writable: true,
+                        enumerable: true,
+                        configurable: true));
+            }
+        }
+        finally
+        {
+            exportLinker?.Dispose();
+        }
     }
 
     private static JsObject BuildInstantiateResult(
@@ -772,22 +793,19 @@ public static class WebAssemblyBinding
         {
             result = function.Invoke(parameters);
         }
-        catch (WasmWasmtimeException ex) when (ex.InnerException is JsThrow thrown)
-        {
-            // [WASM-JS-API] A value that an import threw reaches the caller unchanged.
-            throw thrown;
-        }
-        catch (WasmTrapException ex)
-        {
-            throw new JsThrow(NewWasmError(
-                runtimeErrorProto,
-                $"WebAssembly function {exportName} trapped: {ex.Message}"));
-        }
         catch (WasmWasmtimeException ex)
         {
+            // [WASM-JS-API] "call an Exported Function": an exception that leaves wasm, or a
+            // value an import threw, reaches the caller. A trap is a RuntimeError.
+            if (state.TakeCallFailure() is { } thrown)
+            {
+                throw new JsThrow(thrown);
+            }
+
+            var outcome = ex is WasmTrapException ? "trapped" : "failed";
             throw new JsThrow(NewWasmError(
                 runtimeErrorProto,
-                $"WebAssembly function {exportName} failed: {ex.Message}"));
+                $"WebAssembly function {exportName} {outcome}: {ex.Message}"));
         }
         finally
         {
@@ -821,18 +839,6 @@ public static class WebAssemblyBinding
     internal static float ToWasmF32(JsRealm realm, JsValue value) => (float)AbstractOperations.ToNumber(realm, value);
 
     internal static double ToWasmF64(JsRealm realm, JsValue value) => AbstractOperations.ToNumber(realm, value);
-
-    private static JsValue FromWasmValue(JsRealm realm, WasmValueBox value, WasmValueKind type)
-    {
-        return type switch
-        {
-            WasmValueKind.Int32 => JsValue.Number(value.AsInt32()),
-            WasmValueKind.Int64 => JsValue.BigInt(new BigInteger(value.AsInt64())),
-            WasmValueKind.Float32 => JsValue.Number(value.AsSingle()),
-            WasmValueKind.Float64 => JsValue.Number(value.AsDouble()),
-            _ => throw new JsThrow(realm.NewTypeError($"Unsupported WebAssembly value type '{type}'")),
-        };
-    }
 
     private static JsValue FromWasmResult(JsRealm realm, object? result, IReadOnlyList<WasmValueKind> types)
     {
@@ -1051,30 +1057,6 @@ public static class WebAssemblyBinding
 
         return AbstractOperations.Call(realm.ActiveVm, then, promise,
             new[] { JsValue.Object(onFulfilled) });
-    }
-}
-
-internal sealed class WasmRealmState(Lazy<WasmEngine> engine)
-{
-    private readonly Lazy<WasmStore> _store = new(() => new WasmStore(engine.Value));
-    private readonly List<WasmMemoryObject> _memories = new();
-
-    public WasmStore Store => _store.Value;
-
-    public void RegisterMemory(WasmMemoryObject memory)
-    {
-        if (!_memories.Contains(memory))
-        {
-            _memories.Add(memory);
-        }
-    }
-
-    public void SyncMemoryObjectsFromWasm()
-    {
-        foreach (var memory in _memories)
-        {
-            memory.SyncFromWasm();
-        }
     }
 }
 
