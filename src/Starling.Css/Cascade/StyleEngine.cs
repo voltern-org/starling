@@ -1853,6 +1853,13 @@ public sealed class StyleEngine
         PropertyId.Direction, PropertyId.UnicodeBidi,
     ];
 
+    /// <summary>Whether any attached stylesheet can style an initial letter.</summary>
+    public bool HasFirstLetterRules => Dependencies.TargetsPseudoElement(PseudoElement.FirstLetter);
+
+    /// <summary>Whether an author rule targets this pseudo-element.</summary>
+    public bool HasAuthorPseudoElementRule(Element element, PseudoElement pseudo)
+        => HasPseudoElementRule(element, pseudo, authorOnly: true);
+
     /// <summary>Whether a matching rule targets the pseudo-element in the
     /// requested origins, including the element's shadow tree.</summary>
     public bool HasPseudoElementRule(Element element, PseudoElement pseudo, bool authorOnly)

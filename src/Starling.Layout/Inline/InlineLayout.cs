@@ -17,6 +17,7 @@ internal sealed partial class InlineLayout
 {
     private readonly ITextMeasurer _measurer;
     private readonly Size? _viewport;
+    private readonly bool _hasFirstLetterRules;
     private double? _percentageHeightBasis;
     private readonly Dictionary<TextBox, RunTokens> _tokens = new(ReferenceEqualityComparer.Instance);
     private readonly Stack<List<(TextBox Owner, int Index)>> _fragmentLists = new();
@@ -28,10 +29,11 @@ internal sealed partial class InlineLayout
     /// such floats are skipped.</summary>
     internal Block.BlockLayout? FloatLayout { get; init; }
 
-    public InlineLayout(ITextMeasurer measurer, Size? viewport = null)
+    public InlineLayout(ITextMeasurer measurer, bool hasFirstLetterRules, Size? viewport = null)
     {
         _measurer = measurer;
         _viewport = viewport;
+        _hasFirstLetterRules = hasFirstLetterRules;
     }
 
     public double Layout(Box.Box container, double availableWidth)
@@ -103,7 +105,10 @@ internal sealed partial class InlineLayout
         // as a single unit with their own frame + box model.
         var runs = new List<InlineRun>();
         Flatten(container, runs);
-        ApplyFirstLetter(container, runs);
+        if (_hasFirstLetterRules)
+        {
+            ApplyFirstLetter(container, runs);
+        }
 
         // No content. Editable text fields (text-family <input>, <textarea>)
         // still reserve one empty line box so an empty field keeps a text
@@ -1060,7 +1065,7 @@ internal sealed partial class InlineLayout
             }
             else
             {
-                var measureBlock = new Block.BlockLayout(_measurer, viewport);
+                var measureBlock = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
                 var measureFlex = new Starling.Layout.Flex.FlexLayout(measureBlock, viewport);
                 var maxContent = measureFlex.NaturalWidth(box, availableWidth);
                 subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => measureFlex.Layout(box, 0, null));
@@ -1070,7 +1075,7 @@ internal sealed partial class InlineLayout
 
             // A definite height sizes the flex lines (css-flexbox-1 §9.4).
             var definiteHeight = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Height, null), horizontal: false);
-            var block = new Block.BlockLayout(_measurer, viewport);
+            var block = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
             var flex = new Starling.Layout.Flex.FlexLayout(block, viewport);
             contentHeight = flex.Layout(box, subWidth, definiteHeight is { } height ? ClampAtomicHeight(box, height) : null);
             contentWidth = subWidth;
@@ -1110,7 +1115,7 @@ internal sealed partial class InlineLayout
             else
             {
                 const double measureWidth = 1_000_000d;
-                var measureLayout = new Block.BlockLayout(_measurer, viewport);
+                var measureLayout = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
                 measureLayout.LayoutChildren(box, measureWidth, measure: true);
                 var maxContent = Block.IntrinsicSizes.ContentExtent(box);
                 subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => measureLayout.LayoutChildren(box, 0, measure: true));
@@ -1118,7 +1123,7 @@ internal sealed partial class InlineLayout
 
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
 
-            var sub = new Block.BlockLayout(_measurer, viewport);
+            var sub = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
             var consumed = sub.LayoutChildren(box, subWidth);
             contentWidth = subWidth;
             contentHeight = consumed;

@@ -41,11 +41,11 @@ internal sealed class BlockLayout
     /// </summary>
     internal List<Box.Box>? RelaidScrollerSink { get; set; }
 
-    public BlockLayout(ITextMeasurer measurer, Size viewport, CancellationToken abort = default, bool incremental = false)
+    public BlockLayout(ITextMeasurer measurer, Size viewport, bool hasFirstLetterRules, CancellationToken abort = default, bool incremental = false)
     {
         _measurer = measurer;
         _viewport = viewport;
-        _inline = new InlineLayout(measurer, viewport) { FloatLayout = this };
+        _inline = new InlineLayout(measurer, hasFirstLetterRules, viewport) { FloatLayout = this };
         _abort = abort;
         _incremental = incremental;
     }

@@ -46,46 +46,26 @@ internal sealed partial class InlineLayout
             return;
         }
 
-        var outsideFlow = 0;
-        for (var i = 0; i < runs.Count; i++)
+        var range = FindFirstLetter(runs);
+        if (range is not { } letter)
         {
-            switch (runs[i])
-            {
-                case OutOfFlowRun positioned:
-                    outsideFlow += positioned.Begin ? 1 : -1;
-                    continue;
-                case InlineBoxEdgeRun or FloatRun:
-                    continue;
-            }
+            return;
+        }
 
-            if (outsideFlow != 0)
+        // Work back so outer punctuation can cross inline or generated text
+        // boundaries without changing the indices still to be visited.
+        var outsideFlow = 0;
+        for (var i = letter.End.Run; i >= letter.Start.Run; i--)
+        {
+            if (runs[i] is OutOfFlowRun positioned)
             {
+                outsideFlow += positioned.Begin ? -1 : 1;
                 continue;
             }
 
-            if (runs[i] is not TextRun { Style: { } style } text || text.Owner.IsControlValue || text.Owner.IsPlaceholder)
-            {
-                // An atomic inline or a forced break ends the search.
-                return;
-            }
-
-            var start = 0;
-            var keepBreaks = WhiteSpaceMode.Resolve(style).PreserveNewlines;
-            while (start < text.Text.Length && char.IsWhiteSpace(text.Text[start])
-                && !(keepBreaks && text.Text[start] is '\n' or '\r' or '\f'))
-            {
-                start++;
-            }
-
-            if (start == text.Text.Length)
+            if (outsideFlow != 0 || runs[i] is not TextRun { Style: { } style } text || text.Text.Length == 0)
             {
                 continue;
-            }
-
-            var end = FirstLetterEnd(text.Text, start);
-            if (end == start)
-            {
-                return;
             }
 
             // CSS Pseudo 4 §2.2.3: nested pseudo-elements inherit from the
@@ -95,6 +75,8 @@ internal sealed partial class InlineLayout
                 style = rules[r].Resolve(style);
             }
 
+            var start = i == letter.Start.Run ? letter.Start.Offset : 0;
+            var end = i == letter.End.Run ? letter.End.Offset : text.Text.Length;
             runs[i] = text with { Text = text.Text[start..end], Style = style, IsFirstLetter = true };
             if (end < text.Text.Length)
             {
@@ -105,8 +87,6 @@ internal sealed partial class InlineLayout
             {
                 runs.Insert(i, text with { Text = text.Text[..start] });
             }
-
-            return;
         }
     }
 
@@ -130,38 +110,78 @@ internal sealed partial class InlineLayout
         return null;
     }
 
-    private static int FirstLetterEnd(string text, int start)
+    private readonly record struct TextRunPosition(int Run, int Offset);
+
+    private static (TextRunPosition Start, TextRunPosition End)? FindFirstLetter(List<InlineRun> runs)
     {
-        var index = start;
-        while (index < text.Length && Rune.TryGetRuneAt(text, index, out var prefix)
-            && (Rune.IsPunctuation(prefix) || (index > start && IsTypographicSpace(prefix))))
+        TextRunPosition? start = null;
+        TextRunPosition? end = null;
+        var outsideFlow = 0;
+        for (var i = 0; i < runs.Count; i++)
         {
-            index += StringInfo.GetNextTextElementLength(text.AsSpan(index));
-        }
-
-        if (index == text.Length || !Rune.TryGetRuneAt(text, index, out var initial)
-            || !(Rune.IsLetter(initial) || Rune.IsNumber(initial) || Rune.IsSymbol(initial)))
-        {
-            return start;
-        }
-
-        index += StringInfo.GetNextTextElementLength(text.AsSpan(index));
-        var end = index;
-        while (index < text.Length && Rune.TryGetRuneAt(text, index, out var suffix))
-        {
-            index += StringInfo.GetNextTextElementLength(text.AsSpan(index));
-            if (Rune.IsPunctuation(suffix)
-                && Rune.GetUnicodeCategory(suffix) is not (UnicodeCategory.OpenPunctuation or UnicodeCategory.DashPunctuation))
+            switch (runs[i])
             {
-                end = index;
+                case OutOfFlowRun positioned:
+                    outsideFlow += positioned.Begin ? 1 : -1;
+                    continue;
+                case InlineBoxEdgeRun or FloatRun:
+                    continue;
             }
-            else if (!IsTypographicSpace(suffix) || suffix.Value is ' ' or 0xA0)
+
+            if (outsideFlow != 0)
+            {
+                continue;
+            }
+
+            if (runs[i] is not TextRun run || run.Owner.IsControlValue || run.Owner.IsPlaceholder)
             {
                 break;
             }
+
+            var preserveBreaks = WhiteSpaceMode.Resolve(run.Style).PreserveNewlines;
+            for (var index = 0; index < run.Text.Length;)
+            {
+                if (!Rune.TryGetRuneAt(run.Text, index, out var unit))
+                {
+                    return Result();
+                }
+
+                var next = index + StringInfo.GetNextTextElementLength(run.Text.AsSpan(index));
+                if (end is null)
+                {
+                    if (Rune.IsLetter(unit) || Rune.IsNumber(unit) || Rune.IsSymbol(unit))
+                    {
+                        start ??= new(i, index);
+                        end = new(i, next);
+                    }
+                    else if (Rune.IsPunctuation(unit))
+                    {
+                        start ??= new(i, index);
+                    }
+                    else if (!(start is null && Rune.IsWhiteSpace(unit)
+                        && !(preserveBreaks && unit.Value is '\n' or '\r' or '\f')) && !IsTypographicSpace(unit))
+                    {
+                        return null;
+                    }
+                }
+                else if (Rune.IsPunctuation(unit)
+                    && Rune.GetUnicodeCategory(unit) is not (UnicodeCategory.OpenPunctuation or UnicodeCategory.DashPunctuation))
+                {
+                    end = new(i, next);
+                }
+                else if (!IsTypographicSpace(unit) || unit.Value is ' ' or 0xA0)
+                {
+                    return Result();
+                }
+
+                index = next;
+            }
         }
 
-        return end;
+        return Result();
+
+        (TextRunPosition Start, TextRunPosition End)? Result() =>
+            start is { } first && end is { } last ? (first, last) : null;
     }
 
     private static bool IsTypographicSpace(Rune rune)

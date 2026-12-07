@@ -2,8 +2,10 @@
 using AwesomeAssertions;
 using Starling.Css;
 using Starling.Css.Cascade;
+using Starling.Css.Cssom;
 using Starling.Css.Parser;
 using Starling.Css.PropertiesValues;
+using Starling.Dom;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
@@ -56,6 +58,53 @@ public sealed class FirstLetterPaintTests
 
         actual.Items.OfType<DrawText>().Select(draw => (draw.Text, draw.X, draw.BaselineY, draw.FontSize, draw.Color))
             .Should().Equal(expected.Items.OfType<DrawText>().Select(draw => (draw.Text, draw.X, draw.BaselineY, draw.FontSize, draw.Color)));
+    }
+
+    [TestMethod]
+    [Spec("css-pseudo-4", "https://www.w3.org/TR/css-pseudo-4/#first-letter-pseudo")]
+    public void Generated_punctuation_and_adjacent_inline_text_share_the_first_letter()
+    {
+        var list = BuildList("<p><span>A</span>»rest</p>", new Size(500, 300), """
+            p::before { content: "«" }
+            p::first-letter { color:red }
+            """);
+
+        string.Concat(list.Items.OfType<DrawText>().Where(draw => draw.Color.R == 255 && draw.Color.G == 0)
+            .Select(draw => draw.Text)).Should().Be("«A»");
+    }
+
+    [TestMethod]
+    [Spec("css-scoping-1", "https://www.w3.org/TR/css-scoping-1/#shadow-cascading")]
+    [DataRow(false, DisplayName = "Shadow-local style element")]
+    [DataRow(true, DisplayName = "Adopted shadow stylesheet")]
+    public void Shadow_rules_style_the_first_letter_only_in_their_own_tree(bool adopted)
+    {
+        var document = HtmlParser.Parse("<div id=host></div><p>Outside</p>");
+        var shadow = document.GetElementById("host")!.AttachShadow(new ShadowRootInit
+        {
+            Mode = ShadowRootMode.Open,
+            DelegatesFocus = false,
+            SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
+        });
+        const string css = "p::first-letter {color:red}";
+        if (adopted)
+        {
+            shadow.InnerHTML = "<p>Inside</p>";
+            var sheet = CssomStyleSheet.Construct(document, disabled: false);
+            sheet.ReplaceSync(css);
+            DocumentOrShadowRoot.SetAdoptedStyleSheets(shadow, [sheet]);
+        }
+        else
+        {
+            shadow.InnerHTML = $"<style>{css}</style><p>Inside</p>";
+        }
+
+        var root = new Painter().LayoutDocument(document, new Size(500, 300));
+        var list = new DisplayListBuilder().Build(root);
+        string.Concat(list.Items.OfType<DrawText>().Where(draw => draw.Color.R == 255 && draw.Color.G == 0)
+            .Select(draw => draw.Text)).Should().Be("I");
     }
 
     private static DisplayList.DisplayList BuildList(string html, Size viewport, string css)

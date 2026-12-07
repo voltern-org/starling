@@ -62,7 +62,6 @@ public abstract class Box
 
     internal Inline.FirstLetterRule? FirstLetterRule { get; set; }
 
-
     /// <summary>
     /// True for a <c>position: fixed</c> box whose containing block is the
     /// viewport, so paint and hit testing move it with the scroll position.
