@@ -195,10 +195,9 @@ internal sealed partial class InlineLayout
                     if (Block.BlockLayout.IsInlineLevelOutOfFlow(oof.Box))
                     {
                         var x = cursorX;
-                        if (HasCollapsedSpaceBefore(fragments, x, cursorY) && !HasFollowingInlineContent(runs, runIndex, container.Style))
+                        if (CollapsedSpaceWidthBefore(fragments, x, cursorY) is double spaceWidth && !HasFollowingInlineContent(runs, runIndex, container.Style))
                         {
-                            var (owner, index) = fragments[^1];
-                            x -= owner.Fragments[index].Width;
+                            x -= spaceWidth;
                         }
                         oof.Box.SetStaticPosition(x, cursorY);
                     }
@@ -581,7 +580,7 @@ internal sealed partial class InlineLayout
             // collapsed space that would lead a line contributes nothing
             // visible, so drop it (CSS Text 3 §4.1.1 trimming).
             var separator = WhiteSpaceMode.IsOtherSpaceSeparator(token.Text[0]);
-            if (!separator && !ws.PreserveSpaces && (atLineStart || HasCollapsedSpaceBefore(fragments, cursorX, cursorY)))
+            if (!separator && !ws.PreserveSpaces && (atLineStart || CollapsedSpaceWidthBefore(fragments, cursorX, cursorY).HasValue))
             {
                 return;
             }
@@ -2611,7 +2610,8 @@ internal sealed partial class InlineLayout
 
     private static bool HasFollowingInlineContent(List<InlineRun> runs, int start, ComputedStyle? style)
     {
-        var depth = 0;
+        // The starting run opens the positioned subtree. Only later in-flow siblings count.
+        var depth = 1;
         for (var i = start + 1; i < runs.Count; i++)
         {
             if (runs[i] is OutOfFlowRun positioned)
@@ -2641,7 +2641,7 @@ internal sealed partial class InlineLayout
         return false;
     }
 
-    private static bool HasCollapsedSpaceBefore(List<(TextBox Owner, int Index)> fragments, double x, double y)
+    private static double? CollapsedSpaceWidthBefore(List<(TextBox Owner, int Index)> fragments, double x, double y)
     {
         for (var i = fragments.Count - 1; i >= 0; i--)
         {
@@ -2649,14 +2649,14 @@ internal sealed partial class InlineLayout
             var last = owner.Fragments[index];
             if (last.Y != y || Math.Abs(last.X + last.Width - x) >= 0.01)
             {
-                return false;
+                return null;
             }
             if (last.Text.Length != 0 || last.Width != 0)
             {
-                return IsWhitespaceText(last.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces;
+                return IsWhitespaceText(last.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces ? last.Width : null;
             }
         }
-        return false;
+        return null;
     }
 
     private double FollowingUnbrokenAdvance(List<InlineRun> runs, int first, ComputedStyle? containerStyle, double spare, double space)
