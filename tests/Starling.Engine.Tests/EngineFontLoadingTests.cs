@@ -249,6 +249,38 @@ public sealed class EngineFontLoadingTests
             + " | Inserted=loaded,StyleRule=loaded,Unused=unloaded,Adopted=loaded | true,true,true");
     }
 
+    [SpecFact]
+    [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-set-ready")]
+    public async Task Ready_waits_for_the_font_of_newly_inserted_text()
+    {
+        var html = """
+            <style>
+              @font-face { font-family: Inserted; src: url(mono.ttf) }
+              @font-face { font-family: Unused; src: url(unused.ttf) }
+            </style>
+            <body><p id="out">waiting</p><span id="fallback" style="display:inline-block;font:40px sans-serif">iiiiiiiiii</span>
+            <script>
+              var previous = document.fonts.ready;
+              var text = document.createElement('span');
+              text.style.cssText = 'display:inline-block;font:40px Inserted, sans-serif';
+              text.textContent = 'iiiiiiiiii';
+              document.body.appendChild(text);
+              var pending = document.fonts.ready;
+              pending.then(set => {
+                var wider = text.offsetWidth > document.getElementById('fallback').offsetWidth + 50;
+                document.getElementById('out').textContent = [
+                  previous !== pending, pending === set.ready, set.check('40px Inserted'), wider
+                ].join(',');
+              });
+            </script></body>
+            """;
+
+        var (outcome, requested) = await RenderHtmlWithRequestsAsync(html);
+
+        outcome.DisplayText.Should().Contain("true,true,true,true");
+        requested.Should().NotContain("/unused.ttf");
+    }
+
     /// <summary>
     /// After load, script adds an <c>@font-face</c> rule and text in its
     /// family. The live page fetches the face once layout asks for it,

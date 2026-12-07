@@ -4,6 +4,7 @@ using Starling.Bindings;
 using Starling.Js.Hosting;
 using Starling.Css.Animations;
 using Starling.Css.Cascade;
+using Starling.Css.FontLoading;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Transforms;
@@ -12,6 +13,7 @@ using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Paint;
 using Starling.Paint.Svg;
 
 namespace Starling.Engine;
@@ -47,6 +49,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private readonly List<int> _sourceIndexScratch = [];
     private readonly List<ViewportRect> _rectScratch = [];
     private readonly Document? _document;
+    private List<FontFace>? _requestedFonts;
     /// <summary>Recompute delegate. The string argument is the trigger reason
     /// — the binding entry that forced layout (e.g. <c>"offsetWidth"</c>,
     /// <c>"getBoundingClientRect"</c>, <c>"getComputedStyle:visibility"</c>).
@@ -246,6 +249,44 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// <see cref="Document.LayoutInvalidationVersion"/> and no late resources arrived).
     /// </summary>
     public (BlockBox Root, StyleEngine Style) Materialized => (_root!, _style!);
+
+    public void RequestFontsForLayout()
+    {
+        if (_document is null)
+        {
+            return;
+        }
+
+        var faces = _document.Fonts.Entries;
+        if (!faces.Any(static face => face.Status == FontFaceLoadStatus.Unloaded))
+        {
+            return;
+        }
+
+        EnsureComputedStyleFresh("document.fonts.ready");
+        if (_style is null)
+        {
+            return;
+        }
+
+        var uses = DocumentFontUses.Collect(_document, _style);
+        var needed = FontFaceDemand.Needed(faces, static face => face.FamilyName, static face => face.UnicodeRanges, uses);
+        for (var i = 0; i < faces.Count; i++)
+        {
+            if (needed[i] && faces[i].TryBeginLoad())
+            {
+                (_requestedFonts ??= []).Add(faces[i]);
+            }
+        }
+    }
+
+    // The getter starts the ready cycle on the script thread. The page's font loader owns the fetches.
+    internal List<FontFace>? TakeRequestedFonts()
+    {
+        var requested = _requestedFonts;
+        _requestedFonts = null;
+        return requested;
+    }
 
     /// <summary>Lays the document out when its layout is stale, so text
     /// measurement records the font families the page uses.</summary>

@@ -21,6 +21,7 @@ internal sealed class LiveFontLoads : IDisposable
     private readonly FontFaceFetcher _fetcher;
     private readonly FontFaceRegistry _registry;
     private readonly Document _document;
+    private readonly BoxLayoutHost _layout;
     private readonly CancellationTokenSource _stop = new();
     private readonly List<(CssFontFace Face, Task<byte[]?> Data)> _inFlight = [];
     private readonly List<CssFontFace> _connected = [];
@@ -32,11 +33,12 @@ internal sealed class LiveFontLoads : IDisposable
     private int _checkedEntryCount = -1;
     private bool _disposed;
 
-    public LiveFontLoads(FontFaceFetcher fetcher, FontFaceRegistry registry, Document document)
+    public LiveFontLoads(FontFaceFetcher fetcher, FontFaceRegistry registry, Document document, BoxLayoutHost layout)
     {
         _fetcher = fetcher;
         _registry = registry;
         _document = document;
+        _layout = layout;
     }
 
     /// <summary>Settles the faces whose fetches finished, then starts the
@@ -98,6 +100,17 @@ internal sealed class LiveFontLoads : IDisposable
 
     private void Start()
     {
+        if (_layout.TakeRequestedFonts() is { } requested)
+        {
+            foreach (var face in requested)
+            {
+                if (face.Status == FontFaceLoadStatus.Loading)
+                {
+                    StartFetch(face);
+                }
+            }
+        }
+
         var entries = _document.Fonts.Entries;
         var anyUnloaded = false;
         foreach (var face in entries)
@@ -141,16 +154,21 @@ internal sealed class LiveFontLoads : IDisposable
                 continue;
             }
 
-            if (FontFaceFetcher.TryLoadLocal(face, _registry))
-            {
-                continue;
-            }
-
-            var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : _document.BaseUrl;
-            _inFlight.Add((face, FetchAsync(face, baseUrl)));
+            StartFetch(face);
         }
 
         _connected.Clear();
+    }
+
+    private void StartFetch(CssFontFace face)
+    {
+        if (FontFaceFetcher.TryLoadLocal(face, _registry))
+        {
+            return;
+        }
+
+        var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : _document.BaseUrl;
+        _inFlight.Add((face, FetchAsync(face, baseUrl)));
     }
 
     private Task<byte[]?> FetchAsync(CssFontFace face, StarlingUrl baseUrl) =>

@@ -22,6 +22,9 @@ namespace Starling.Bindings;
 /// </remarks>
 public interface ILayoutHost
 {
+    /// <summary>Registers font loads required by current text before script reads the font set's ready promise.</summary>
+    void RequestFontsForLayout() { }
+
     /// <summary>CSSOM View <c>getBoundingClientRect</c>: the union of the
     /// element's client rects. Returns <c>false</c> when the element has no
     /// box, as for <c>display: none</c> or a detached element.</summary>

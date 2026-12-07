@@ -37,7 +37,7 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 - The first available font is the first matched face whose `unicode-range` holds the space. A code point that face lacks comes from the later faces in the family list, then from an installed font that has it.
 - A request of 600 or heavier draws a face lighter than 600 with synthetic bold. Italic or oblique text with only upright faces gets a synthetic slant. `font-synthesis` turns either off.
 - Synthetic bold adds 1/31 em to each glyph's advance, in layout and in paint. Starling does not synthesize small caps.
-- The engine downloads only the faces that the page's text matches. It finds them with a cascade over the loaded style sheets, before layout. Faces for text that script adds load after layout asks for them. A face that nothing matched stays `unloaded` in `document.fonts`.
+- The engine downloads only the faces that the page's text matches. It finds them with a cascade over the loaded style sheets, before layout. When script inserts text, reading `document.fonts.ready` checks which faces the text needs. The promise waits for those loads to finish. A face that nothing matched stays `unloaded` in `document.fonts`.
 - The engine waits for every needed face before it draws, whatever `font-display` says.
 - After load, a live page loads faces that its text first needs later: faces of rules that script adds, and faces that new text or a style change selects. Text draws with fallback faces until the face arrives, then lays out again. Every late face swaps in, whatever `font-display` says. Closing the page cancels the fetches.
 

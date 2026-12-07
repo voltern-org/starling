@@ -43,9 +43,13 @@ internal sealed class UsedFontFaceLoads(
     /// then loads the ones its text asked for.</summary>
     /// <returns>True when a load ran, so script has promises and events to
     /// settle and layout must run again.</returns>
-    public Task<bool> LoadAsync(CancellationToken ct) => EnsureDemand()
-        ? fetcher.LoadRequestedFacesAsync(document, registry, document.BaseUrl, ct, _warming)
-        : Task.FromResult(false);
+    public Task<bool> LoadAsync(CancellationToken ct)
+    {
+        var requested = layout.TakeRequestedFonts();
+        return EnsureDemand() || requested is not null
+            ? fetcher.LoadRequestedFacesAsync(document, registry, document.BaseUrl, requested, ct, _warming)
+            : Task.FromResult(false);
+    }
 
     private bool EnsureDemand()
     {

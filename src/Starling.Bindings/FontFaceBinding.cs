@@ -240,6 +240,7 @@ internal static class FontFaceBinding
 
     internal static JsValue Ready(JsRealm realm, FontFaceSet set, JsObject wrapper)
     {
+        WindowBinding.LayoutHostForRealm(realm)?.RequestFontsForLayout();
         var state = ReadyStates.GetValue(wrapper, static _ => new ReadyState());
         if (state.Promise is null || state.Cycle != set.ReadyCycle)
         {

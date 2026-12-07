@@ -1082,7 +1082,7 @@ public sealed partial class StarlingEngine
                             {
                                 var live = new PageScripting(
                                     new ScriptRealm(session.Session, session.Http, session.Fetcher, session.Links), session.Images,
-                                    new LiveFontLoads(new FontFaceFetcher(_loggerFactory, session.Http, client), webFonts, doc), doc, scrollState, progressiveHost);
+                                    new LiveFontLoads(new FontFaceFetcher(_loggerFactory, session.Http, client), webFonts, doc, progressiveHost), doc, scrollState, progressiveHost);
                                 sessionEnded = true;  // page.Dispose() tears the session down now
                                 scriptsDisposed = true;
                                 page.AttachScripting(live);
@@ -1141,7 +1141,7 @@ public sealed partial class StarlingEngine
                             var scripting = PageScripting.WithoutRealm(
                                 environment => StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages),
                                 new LateRealmEnvironment(options.Viewport.Width, options.Viewport.Height, options.DeviceScaleFactor, FrameMs: 0),
-                                liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc), doc, scrollState, layoutHost, windowState.History, InitialRefresh(doc, refreshInitiator, windowState.History),
+                                liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc, layoutHost), doc, scrollState, layoutHost, windowState.History, InitialRefresh(doc, refreshInitiator, windowState.History),
                                 (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs), windowState.RequestNavigation);
                             livePage.AttachScripting(scripting);
                             httpHandedToPage = ownsHttp;

@@ -196,14 +196,16 @@ internal sealed class FontFaceFetcher : IDisposable
     /// session pumps.
     /// </summary>
     /// <returns>True when at least one load ran.</returns>
-    public async Task<bool> LoadRequestedFacesAsync(Document document, FontFaceRegistry registry, StarlingUrl baseUrl, CancellationToken ct,
+    public async Task<bool> LoadRequestedFacesAsync(Document document, FontFaceRegistry registry, StarlingUrl baseUrl, List<CssFontFace>? requested, CancellationToken ct,
         IReadOnlyDictionary<string, Task<byte[]?>>? warming = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(baseUrl);
 
-        var faces = RequestedFaces(document, registry).Where(static face => face.TryBeginLoad()).ToArray();
+        var faces = requested ?? [];
+        faces.RemoveAll(static face => face.Status != FontFaceLoadStatus.Loading);
+        faces.AddRange(RequestedFaces(document, registry).Where(static face => face.TryBeginLoad()));
         foreach (var face in faces)
         {
             var sheetBase = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : baseUrl;
@@ -213,7 +215,7 @@ internal sealed class FontFaceFetcher : IDisposable
             }
         }
 
-        return faces.Length > 0;
+        return faces.Count > 0;
     }
 
     // Only the first usable source can be requested before normal source selection. A preceding
