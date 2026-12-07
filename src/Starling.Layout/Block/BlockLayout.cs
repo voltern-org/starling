@@ -764,7 +764,7 @@ internal sealed class BlockLayout
         if (child is ImageBox image)
         {
             var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
-            ResolveAutoHorizontalMargins(image, containerWidth, imageWidth);
+            ResolveHorizontalMargins(image, containerWidth, imageWidth);
             SetCollapsedMargins(image, separatesBottom: true);
             flow.Place(
                 image,
@@ -820,11 +820,7 @@ internal sealed class BlockLayout
         var explicitHeight = ClampedHeight(child, containerHeight);
         var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight));
 
-        // CSS 2.1 §10.3.3 — resolve `auto` horizontal margins for non-replaced
-        // block-level elements in normal flow. Only when `width` is not `auto`
-        // do auto margins absorb slack; otherwise they resolve to 0 (already
-        // handled by ResolveBoxModel).
-        ResolveAutoHorizontalMargins(child, containerWidth, width);
+        ResolveHorizontalMargins(child, containerWidth, width);
         var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure, reuseHeight, floats);
         flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop);
     }
@@ -1045,79 +1041,42 @@ internal sealed class BlockLayout
         box.ItemLaidConstraint = null;
     }
 
-    /// <summary>
-    /// CSS 2.1 §10.3.3 — for a block-level non-replaced element in normal flow,
-    /// `auto` values for `margin-left` / `margin-right` absorb the slack between
-    /// the used width and the containing block's content width:
-    /// <list type="bullet">
-    ///   <item>Both auto → center the box (each margin gets half the slack; if
-    ///   negative, both go to 0).</item>
-    ///   <item>One auto → that one absorbs all slack.</item>
-    ///   <item>Neither auto → leave margins as computed (over-constrained;
-    ///   spec says ignore margin-right in LTR but we keep the user's values).</item>
-    /// </list>
-    /// This is only meaningful when `width` is not `auto`; if width filled the
-    /// available space, slack is zero (or negative) and there is nothing to
-    /// distribute.
-    /// </summary>
-    private static void ResolveAutoHorizontalMargins(Box.Box child, double containerWidth, double usedWidth)
+    /// <summary>Resolves normal-flow horizontal margins after sizing the border
+    /// box. Auto margins share positive space. An over-constrained box keeps
+    /// the containing block's start margin (CSS 2.2 §10.3.3).</summary>
+    private static void ResolveHorizontalMargins(Box.Box child, double containerWidth, double usedWidth)
     {
-        var leftAuto = IsAutoMargin(child.Style, PropertyId.MarginLeft);
-        var rightAuto = IsAutoMargin(child.Style, PropertyId.MarginRight);
-        if (!leftAuto && !rightAuto)
-        {
-            return;
-        }
-
-        // A max-content probe has no slack to hand out: auto margins stay 0
-        // in an intrinsic contribution.
+        // An intrinsic width probe has no free space to distribute.
         if (IntrinsicSizes.IsProbe(containerWidth))
         {
             return;
         }
 
-        // CSS 2.1 §10.3.3 says auto margins absorb slack when width is not
-        // auto. §10.4 extends this to the max-width / min-width clamp: after
-        // the tentative width is constrained, the leftover horizontal space
-        // is redistributed to auto margins, even though the *computed* width
-        // value is `auto`. Without this, `body { max-width: 35em; margin: auto }`
-        // (the words.html / Justin Jackson layout, MDN article body, etc.)
-        // pins to the left instead of centering. Compute the slack from the
-        // used width — if it's zero (true auto width, no clamp) the autos
-        // collapse to 0 the same way the §10.3.3 path produces.
-        var outerWidth = usedWidth + child.Padding.Horizontal + child.Border.Horizontal;
-        var slack = containerWidth - outerWidth - child.Margin.Left - child.Margin.Right;
-        if (slack <= 0)
+        var margin = child.Margin;
+        var slack = containerWidth - usedWidth - child.Padding.Horizontal - child.Border.Horizontal - margin.Horizontal;
+        if (slack == 0)
         {
             return;
         }
 
-        double newLeft = child.Margin.Left;
-        double newRight = child.Margin.Right;
-        if (leftAuto && rightAuto)
+        if (slack > 0)
         {
-            if (slack < 0)
+            var leftAuto = IsAutoMargin(child.Style, PropertyId.MarginLeft);
+            var rightAuto = IsAutoMargin(child.Style, PropertyId.MarginRight);
+            if (leftAuto || rightAuto)
             {
-                // Negative slack: both autos go to 0 (left edge).
-                newLeft = 0;
-                newRight = 0;
+                var share = leftAuto && rightAuto ? slack / 2 : slack;
+                child.Margin = margin with { Left = leftAuto ? share : margin.Left, Right = rightAuto ? share : margin.Right };
+                return;
             }
-            else
-            {
-                newLeft = slack / 2d;
-                newRight = slack - newLeft;
-            }
-        }
-        else if (leftAuto)
-        {
-            newLeft = Math.Max(0, slack);
-        }
-        else // rightAuto
-        {
-            newRight = Math.Max(0, slack);
         }
 
-        child.Margin = new Edges(child.Margin.Top, newRight, child.Margin.Bottom, newLeft);
+        // BlockFlow places the border box from the physical left. In RTL the
+        // physical right margin governs placement, including negative slack.
+        if (child.Parent?.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" })
+        {
+            child.Margin = margin with { Left = margin.Left + slack };
+        }
     }
 
     private static bool IsAutoMargin(ComputedStyle? style, PropertyId property)

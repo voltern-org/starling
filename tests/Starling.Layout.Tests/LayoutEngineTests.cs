@@ -42,6 +42,23 @@ public sealed class LayoutEngineTests
     }
 
     [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#blockwidth")]
+    [DataRow("ltr", "rtl", "width:6px", 7)]
+    [DataRow("rtl", "ltr", "width:6px", 127)]
+    [DataRow("rtl", "ltr", "width:180px", -47)]
+    [DataRow("rtl", "ltr", "width:180px; margin-left:auto; margin-right:auto", -34)]
+    public void Sized_blocks_use_the_containing_blocks_direction_for_horizontal_margins(
+        string direction, string childDirection, string width, int expectedX)
+    {
+        var root = Layout($"""
+            <body><section style="width:150px;direction:{direction}">
+            <span style="display:block;direction:{childDirection};border:2px solid black;
+                margin:11px 13px 17px 7px;{width}">a</span></section></body>
+            """, new Size(800, 600));
+        FindBox(root, "span")!.Frame.X.Should().Be(expectedX);
+    }
+
+    [TestMethod]
     public void Inline_text_runs_get_wrapped_into_anonymous_block()
     {
         var root = Layout("<body><p>some words here</p></body>", new Size(800, 600));
