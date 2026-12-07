@@ -59,6 +59,44 @@ public sealed class CounterStyleTests
         resolver.Render(name, int.MinValue).Should().Be("-" + minimumMagnitude + ". ");
     }
 
+    [TestMethod]
+    [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#limited-range", section: "7.1.1")]
+    [DataRow("japanese-informal", "千十", "マイナス一、", "、")]
+    [DataRow("japanese-formal", "壱阡壱拾", "マイナス壱、", "、")]
+    [DataRow("korean-hangul-formal", "일천일십", "마이너스 일, ", ", ")]
+    [DataRow("korean-hanja-informal", "千十", "마이너스 一, ", ", ")]
+    [DataRow("korean-hanja-formal", "壹仟壹拾", "마이너스 壹, ", ", ")]
+    [DataRow("simp-chinese-informal", "一千零一十", "负一、", "、")]
+    [DataRow("simp-chinese-formal", "壹仟零壹拾", "负壹、", "、")]
+    [DataRow("trad-chinese-informal", "一千零一十", "負一、", "、")]
+    [DataRow("trad-chinese-formal", "壹仟零壹拾", "負壹、", "、")]
+    public void Limited_east_asian_styles_use_their_sign_and_digit_rules(string name, string core, string negative, string suffix)
+    {
+        var resolver = CounterStyleResolver.Default;
+
+        resolver.RenderCore(name, 1010).Should().Be(core);
+        resolver.Render(name, -1).Should().Be(negative);
+        resolver.Render(name, 10000).Should().Be("一〇〇〇〇" + suffix);
+        resolver.Render(name, -10000).Should().Be("-10000" + suffix);
+    }
+
+    [SpecFact]
+    [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#extends-system", section: "3.1.7")]
+    public void Only_the_participants_in_an_extends_cycle_extend_decimal()
+    {
+        var resolver = ResolverFor("""
+            @counter-style before-cycle { system: extends first; prefix: 'A'; }
+            @counter-style first { system: extends second; suffix: 'B'; }
+            @counter-style second { system: extends first; pad: 2 'C'; }
+            @counter-style invalid { system: extends first; symbols: 'X'; }
+            """);
+
+        resolver.Render("before-cycle", 1).Should().Be("A1B");
+        resolver.Render("first", 2).Should().Be("2B");
+        resolver.Render("second", 3).Should().Be("C3. ");
+        resolver.Render("invalid", 4).Should().Be("4. ");
+    }
+
     // --- §3 at-rule parsing ---
 
     [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#the-counter-style-rule", section: "3")]

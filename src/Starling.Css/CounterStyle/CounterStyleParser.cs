@@ -49,8 +49,8 @@ public static class CounterStyleParser
         var system = CounterSystem.Symbolic;
         var fixedFirst = 1;
         string? extendsName = null;
-        IReadOnlyList<string> symbols = [];
-        IReadOnlyList<AdditiveSymbol> additive = [];
+        List<string> symbols = [];
+        List<AdditiveSymbol> additive = [];
         var negPrefix = "-";
         var negSuffix = "";
         var prefix = "";
@@ -96,6 +96,11 @@ public static class CounterStyleParser
                     fallback = ParseIdent(decl.Value) ?? fallback;
                     break;
             }
+        }
+
+        if (system == CounterSystem.Extends && (symbols.Count > 0 || additive.Count > 0))
+        {
+            return false;
         }
 
         counterStyle = new CounterStyleRule

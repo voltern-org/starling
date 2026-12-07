@@ -1956,9 +1956,7 @@ internal sealed class BoxTreeBuilder
 
     // counter() renders the representation and sign without the style's prefix and suffix.
     private string CounterRepresentation(string styleName, int value)
-        => value < 0 && !IsBulletStyle(styleName)
-            ? "-" + _style.CounterStyles.RenderCore(styleName, -value)
-            : _style.CounterStyles.RenderCore(styleName, value);
+        => _style.CounterStyles.RenderRepresentation(styleName, value);
 
     private static bool IsBulletStyle(string styleName)
         => styleName.ToLowerInvariant() is "disc" or "circle" or "square";

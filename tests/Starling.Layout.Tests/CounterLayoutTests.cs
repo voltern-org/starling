@@ -21,6 +21,28 @@ namespace Starling.Layout.Tests;
 public sealed class CounterLayoutTests
 {
     [TestMethod]
+    [Spec("css-counter-styles-3", "https://www.w3.org/TR/css-counter-styles-3/#generate-a-counter", section: "2.2")]
+    public void Generated_counter_uses_original_value_for_range_and_sign()
+    {
+        var root = Layout("""
+            <body><p style="counter-reset: x -2"></p><p style="counter-reset: x -5"></p></body>
+            """,
+            """
+            @counter-style wrapped {
+                system: numeric;
+                symbols: '0' '1' '2' '3' '4' '5' '6' '7' '8' '9';
+                range: -3 3;
+                negative: '(' ')';
+                prefix: '#';
+                suffix: '!';
+            }
+            p::before { content: counter(x, wrapped) }
+            """);
+
+        GeneratedTexts(root).Should().Equal("(2)", "-5");
+    }
+
+    [TestMethod]
     [Spec("css-lists-3", "https://www.w3.org/TR/css-lists-3/#nested-counters", section: "4.4")]
     public void Counters_join_every_nested_instance()
     {
