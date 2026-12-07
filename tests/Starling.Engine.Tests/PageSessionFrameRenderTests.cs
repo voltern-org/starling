@@ -18,6 +18,73 @@ public sealed class PageSessionFrameRenderTests
         """;
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-object-element")]
+    public async Task Removing_object_data_replaces_the_cross_origin_document_with_fallback()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        var child = origins.OnB("/child.html", "<body style='background:blue'>");
+        var parent = origins.OnA("/parent.html", $$"""
+            <style>body { margin:0 } object, span { display:block; width:80px; height:30px } span { background:red }</style>
+            <object id="embed" data="{{child}}"><span></span></object><button id="remove">Remove</button>
+            <script>document.addEventListener('click', () => {
+              var embed = document.getElementById('embed');
+              document.title = embed.contentDocument === null ? 'cross-origin' : 'readable';
+              embed.removeAttribute('data');
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        using var before = await session.RenderAsync();
+        before.GetPixel(10, 10).Should().Be(Blue);
+
+        await session.ClickAsync("#remove");
+        (await session.AdvanceAsync(16)).Title.Should().Be("cross-origin");
+        using var after = await session.RenderAsync();
+        after.GetPixel(10, 10).Should().Be(Red);
+    }
+
+    [SpecFact]
+    [Spec("csp3", "https://www.w3.org/TR/CSP3/#directive-object-src")]
+    public async Task Object_src_controls_the_document_request_independently_of_frame_src()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/blocked.html", "<body style='background:blue'>");
+        var parent = origins.OnA("/parent.html", """
+            <style>body { margin:0 } span { display:block; width:50px; height:50px; background:red }</style>
+            <object data="/blocked.html" type="text/html"><span></span></object>
+            """, "Content-Security-Policy: object-src 'none'; frame-src 'self'\r\n");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(10, 10).Should().Be(Red);
+        origins.Requests.Should().NotContain("/blocked.html");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-object-element")]
+    public async Task Html_object_paints_its_document_at_the_object_viewport_and_uses_fallback_on_failure()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/child.html", """
+            <style>body { margin: 0 } div { position: absolute; right: 50%; width: 50%; height: 100%; background: blue }</style>
+            <div></div>
+            """);
+        var parent = origins.OnA("/parent.html", """
+            <style>body { margin: 0 } object, span { display: block; width: 80px; height: 30px } span { background: red }</style>
+            <object type="text/html" data="child.html"><span></span></object>
+            <object type="text/html" data="missing.html"><span></span></object>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(39, 15).Should().Be(Blue);
+        frame.GetPixel(40, 15).Should().Be(White);
+        frame.GetPixel(39, 45).Should().Be(Red);
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-iframe-element-2", "15.4.4")]
     public async Task A_frame_paints_its_document_inside_its_content_box()
     {

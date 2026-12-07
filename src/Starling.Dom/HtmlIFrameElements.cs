@@ -28,10 +28,24 @@ public static class HtmlIFrameElements
     internal static bool IsFrame(Element element) =>
         element.Namespace == Element.HtmlNamespace && element.LocalName is "iframe" or "frame";
 
+    internal static bool CanLoadObjectDocument(Element element)
+    {
+        if (element is not { Namespace: Element.HtmlNamespace, LocalName: "object" } || string.IsNullOrWhiteSpace(element.GetAttribute("data")))
+        {
+            return false;
+        }
+
+        var type = element.GetAttribute("type").AsSpan();
+        var separator = type.IndexOf(';');
+        var essence = (separator < 0 ? type : type[..separator]).Trim();
+        return essence.IsEmpty || essence.Equals("text/html", StringComparison.OrdinalIgnoreCase)
+            || essence.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase);
+    }
+
     // HTML iframe and frame "post-connection steps".
     internal static void Connected(Steps steps, Node node)
     {
-        if (node is Element element && IsFrame(element) && element.IsConnected)
+        if (node is Element element && (IsFrame(element) || CanLoadObjectDocument(element)) && element.IsConnected)
         {
             steps.ProcessAttributes(element, FrameAttributeChange.Inserted);
         }
@@ -39,7 +53,17 @@ public static class HtmlIFrameElements
 
     internal static void AttributeChanged(Element element, string localName)
     {
-        if (!element.IsConnected || element.OwnerDocument?.FrameSteps is not { } steps || !IsFrame(element))
+        if (!element.IsConnected || element.OwnerDocument?.FrameSteps is not { } steps)
+        {
+            return;
+        }
+
+        if (element.LocalName == "object" && localName is "data" or "type")
+        {
+            steps.ProcessAttributes(element, FrameAttributeChange.Src);
+            return;
+        }
+        if (!IsFrame(element))
         {
             return;
         }

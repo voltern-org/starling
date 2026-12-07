@@ -1415,7 +1415,7 @@ public abstract class Node : EventTarget
         }
 
         static bool IsFrame(Node node) =>
-            node is Element { Namespace: Element.HtmlNamespace, LocalName: "iframe" or "frame" };
+            node is Element { Namespace: Element.HtmlNamespace, LocalName: "iframe" or "frame" or "object" };
     }
 
     public IEnumerable<Node> ChildNodes

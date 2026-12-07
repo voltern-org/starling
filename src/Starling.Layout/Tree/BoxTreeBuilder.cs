@@ -417,6 +417,7 @@ internal sealed class BoxTreeBuilder
             case "svg":
                 BuildSvg(element, elementStyle, parentBox, cache);
                 return;
+            case "object":
             case "iframe":
                 BuildIframe(element, elementStyle, parentBox);
                 return;
@@ -1301,6 +1302,10 @@ internal sealed class BoxTreeBuilder
 
     internal static string? ReplacedTag(Element element)
     {
+        if (element.ShowsObjectDocument)
+        {
+            return "object";
+        }
         if (element.LocalName == "audio")
         {
             return "audio";
@@ -2210,7 +2215,7 @@ internal sealed class BoxTreeBuilder
                 return RecountChildren(element, live, cache, changed);
             }
 
-            if (element.LocalName.ToLowerInvariant() is "img" or "svg" or "iframe" or "video" or "audio" or "canvas")
+            if (ReplacedTag(element) is not null)
             {
                 return true;
             }

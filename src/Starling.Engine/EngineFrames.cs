@@ -26,7 +26,8 @@ public sealed partial class StarlingEngine
     private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
         => depth >= MaxFrameDepth ? null : new LiveFrames(this, options.WithoutLoadHooks(), rasterScale, http, depth, pixels);
 
-    private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0;
+    private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0
+        || document.GetElementsByTagName("object").Any(HtmlIFrameElements.CanLoadObjectDocument);
 
     /// <summary>
     /// Paints the documents that the <c>&lt;iframe&gt;</c> elements of one document show.
@@ -49,7 +50,7 @@ public sealed partial class StarlingEngine
         private Document? _document;
 
         // A live collection refreshes only after a DOM mutation, so an unchanged frame does not walk the document.
-        private (Document Document, IReadOnlyList<Element> Iframes)? _iframes;
+        private (Document Document, IReadOnlyList<Element> Iframes, IReadOnlyList<Element> Objects)? _containers;
         private bool _disposed;
 
         public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
@@ -69,7 +70,7 @@ public sealed partial class StarlingEngine
         public async Task LoadAllAsync(Document document, CancellationToken ct)
         {
             Show(document);
-            foreach (var element in document.GetElementsByTagName("iframe"))
+            foreach (var element in Containers(document))
             {
                 ct.ThrowIfCancellationRequested();
                 if (Frame(element) is { } frame)
@@ -97,7 +98,7 @@ public sealed partial class StarlingEngine
             }
 
             var loads = new List<Task>();
-            foreach (var element in document.GetElementsByTagName("iframe"))
+            foreach (var element in Containers(document))
             {
                 if (Frame(element) is { } frame)
                 {
@@ -130,7 +131,8 @@ public sealed partial class StarlingEngine
             {
                 foreach (var (element, frame) in _frames)
                 {
-                    if (!element.IsConnected || !ReferenceEquals(element.OwnerDocument, _document)
+                    if (!element.IsConnected || (element.LocalName == "object" && !element.ShowsObjectDocument)
+                        || !ReferenceEquals(element.OwnerDocument, _document)
                         || IFrameBinding.TryGetContext(element) is not { } context || !ReferenceEquals(context.Document, frame.Document))
                     {
                         (removed ??= []).Add(frame);
@@ -181,6 +183,9 @@ public sealed partial class StarlingEngine
             LiveFrame? frame;
             lock (_lock)
             {
+                // Live collections retain their last enumeration until read again.
+                // A removed child must be collectible even if the page never paints again.
+                _containers = null;
                 if (!_frames.Remove(element, out frame))
                 {
                     return;
@@ -240,6 +245,21 @@ public sealed partial class StarlingEngine
             return frame.Paint(width, height);
         }
 
+        private IEnumerable<Element> Containers(Document document)
+        {
+            lock (_lock)
+            {
+                if (_containers is not { } cached || !ReferenceEquals(cached.Document, document))
+                {
+                    cached = (document, document.GetElementsByTagName("iframe"), document.GetElementsByTagName("object"));
+                    _containers = cached;
+                }
+
+                return cached.Objects.Count == 0 ? cached.Iframes
+                    : cached.Iframes.Concat(cached.Objects.Where(static element => element.ShowsObjectDocument));
+            }
+        }
+
         private int ContentVersion()
         {
             Document? document;
@@ -253,14 +273,8 @@ public sealed partial class StarlingEngine
                 return 0;
             }
 
-            if (_iframes is not { } cached || !ReferenceEquals(cached.Document, document))
-            {
-                cached = (document, document.GetElementsByTagName("iframe"));
-                _iframes = cached;
-            }
-
             var version = new HashCode();
-            foreach (var element in cached.Iframes)
+            foreach (var element in Containers(document))
             {
                 version.Add(Frame(element)?.ContentVersion ?? 0);
             }

@@ -541,6 +541,27 @@ public class Element : Node
         }
     }
 
+    /// <summary>Whether this object represents a child document instead of its fallback content.</summary>
+    public bool ShowsObjectDocument { get; private set; }
+
+    /// <summary>Switches the object between its child document and its fallback subtree.</summary>
+    internal void SetObjectDocumentVisible(bool visible)
+    {
+        if (ShowsObjectDocument == visible)
+        {
+            return;
+        }
+
+        ShowsObjectDocument = visible;
+        if (OwnerDocument is { } document)
+        {
+            document.BumpMutationVersion();
+            document.BumpLayoutInvalidationVersion();
+            document.BumpRenderInvalidationVersion();
+            document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+        }
+    }
+
     public override string ToString() => $"<{TagName}>";
 
     internal void OnAttributeMutated(AttrNode attribute, string? oldValue = null)

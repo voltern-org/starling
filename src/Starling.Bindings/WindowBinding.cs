@@ -792,7 +792,8 @@ public static class WindowBinding
         {
             foreach (var el in root.DescendantElements().ToList())
             {
-                if (IFrameBinding.IsFrameElement(el) && (!string.IsNullOrEmpty(el.GetAttribute("src")) || el.HasAttribute("srcdoc")))
+                if (HtmlIFrameElements.CanLoadObjectDocument(el)
+                    || (IFrameBinding.IsFrameElement(el) && (!string.IsNullOrEmpty(el.GetAttribute("src")) || el.HasAttribute("srcdoc"))))
                 {
                     IFrameBinding.LoadSubframeNow(runtime.Realm, el);
                 }

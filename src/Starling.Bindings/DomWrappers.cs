@@ -249,9 +249,7 @@ internal sealed class JsDocumentWrapper : JsObject
         && ((e.LocalName == "object" && IsExposed(e))
             || (e.LocalName == "img" && !string.IsNullOrEmpty(e.GetAttribute("name"))));
 
-    // HTML §3.1.5 "exposed": no exposed object ancestor. Starling never renders
-    // an object's own content, so the fallback-content condition is treated as
-    // met by every object; an object then hides every object and embed below it.
+    // HTML §3.1.5: an exposed object ancestor hides nested object and embed names.
     private static bool IsExposed(Element e)
     {
         for (var ancestor = e.ParentNode; ancestor is not null; ancestor = ancestor.ParentNode)

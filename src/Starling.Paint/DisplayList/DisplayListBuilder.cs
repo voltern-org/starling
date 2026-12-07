@@ -1679,7 +1679,7 @@ public sealed partial class DisplayListBuilder
         var source = imageBox.Source ?? imageBox.Element switch
         {
             { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
-            { LocalName: "iframe" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH)),
+            { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH)),
             _ => null,
         };
         if (source is null || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
