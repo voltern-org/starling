@@ -12,8 +12,8 @@ namespace Starling.Bindings;
 
 /// <summary>
 /// The libwasmtime C API that Starling calls for modules, linking, instances, functions,
-/// tables, memories, tags and exceptions. Wasmtime.Dotnet supplies only the engine and
-/// the store: its module, instance and function types read value types through
+/// tables, memories, tags and exceptions. Wasmtime.Dotnet supplies the engine, the store
+/// and one parameterless host function: its module, instance and function types read value types through
 /// <c>wasm_valtype_kind</c>, which aborts the process for exnref and the GC reference
 /// types that a page's module may use. The declarations and layouts follow the C
 /// headers of the Wasmtime release in the Wasmtime package.
