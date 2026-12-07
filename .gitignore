@@ -9,7 +9,7 @@
 [Ll]og/
 [Ll]ogs/
 BenchmarkDotNet.Artifacts/
-artifacts/packages/
+artifacts/
 
 # Vendored opentelemetry-proto: the [Ll]ogs/ rule above otherwise swallows the
 # logs signal protos, leaving the daemon's Logs collector types ungenerated.
