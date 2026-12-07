@@ -11,6 +11,7 @@ internal sealed partial class InlineLayout
 {
     private const int MaxBalancedGroupLines = 6;
     private const int MaxBalanceProbeLines = 32;
+    private const int MaxBalanceTrials = 16;
 
     private bool _probingBalance;
 
@@ -24,12 +25,11 @@ internal sealed partial class InlineLayout
         var floatCount = floats?.Context.Count ?? 0;
         var columnStarts = (container as AnonymousBlockBox)?.ColumnLineStarts;
         var columnStartCount = columnStarts?.Count ?? 0;
-        var baseline = new BalanceProbe(width);
-        var height = LayoutLines(container, width, measure: false, floats, verticalLines, baseline);
         var blockStyle = container.Kind == BoxKind.AnonymousBlock ? container.Parent?.Style : container.Style;
         var clamp = blockStyle is null ? 0 : ResolveLineClamp(blockStyle);
+        var baseline = new BalanceProbe(width, clamp);
+        var height = LayoutLines(container, width, measure: false, floats, verticalLines, baseline);
         if (baseline.LineCount < 2 || baseline.LineCount > MaxBalanceProbeLines
-            || (clamp > 0 && baseline.LineCount > clamp)
             || !baseline.Variances.Any(variance => variance > 0.0001))
         {
             return height;
@@ -37,7 +37,7 @@ internal sealed partial class InlineLayout
 
         var widths = new double[baseline.GroupCount];
         Array.Fill(widths, width);
-        var probe = new BalanceProbe(width, widths);
+        var probe = new BalanceProbe(width, clamp, widths, baseline.Clamped);
         columnStarts?.RemoveRange(columnStartCount, columnStarts.Count - columnStartCount);
         _probingBalance = true;
         try
@@ -56,19 +56,37 @@ internal sealed partial class InlineLayout
                 var bestWidth = width;
                 var lower = 0d;
                 var upper = width;
-                for (var i = 0; i < 16 && upper - lower > WrapTolerance; i++)
+                for (var i = 0; i < MaxBalanceTrials && upper - lower > WrapTolerance; i++)
                 {
-                    widths[group] = (lower + upper) / 2;
+                    // A clamp keeps the final visible line at full width.
+                    // An earlier break can leave more or less room for the
+                    // ellipsis, so the best width can lie between trials
+                    // with the same amount of visible text.
+                    widths[group] = baseline.Clamped
+                        ? width * (MaxBalanceTrials - i) / (MaxBalanceTrials + 1)
+                        : (lower + upper) / 2;
                     floats?.Context.Rollback(floatCount);
                     LayoutLines(container, width, measure: true, floats, verticalLines, probe);
-                    if (probe.LineCount > baseline.LineCount || probe.Breaks != baseline.Breaks)
+                    if (probe.LineCount > baseline.LineCount || probe.Breaks != baseline.Breaks
+                        || (!baseline.Clamped && probe.Clamped)
+                        || (baseline.Clamped && probe.KeptCharacters < baseline.KeptCharacters))
                     {
-                        lower = widths[group];
+                        if (!baseline.Clamped)
+                        {
+                            lower = widths[group];
+                        }
+
                         continue;
                     }
 
-                    upper = widths[group];
-                    if (probe.LineCount == baseline.LineCount && probe.Variances[group] < bestVariance - 0.0001)
+                    if (!baseline.Clamped)
+                    {
+                        upper = widths[group];
+                    }
+
+                    if (probe.LineCount == baseline.LineCount && probe.Clamped == baseline.Clamped
+                        && (!baseline.Clamped || probe.KeptCharacters == baseline.KeptCharacters)
+                        && probe.Variances[group] < bestVariance - 0.0001)
                     {
                         bestWidth = widths[group];
                         bestVariance = probe.Variances[group];
@@ -88,11 +106,18 @@ internal sealed partial class InlineLayout
         return LayoutLines(container, width, measure: false, floats, verticalLines, probe);
     }
 
-    private sealed class BalanceProbe(double width, double[]? widths = null)
+    private sealed class BalanceProbe(double width, int clamp, double[]? widths = null, bool balanceClamped = false)
     {
         public bool Trial { get; set; } = widths is not null;
 
-        public double WidthAt(int group) => widths is not null && group < widths.Length ? widths[group] : width;
+        public bool IncludesClamp => clamp > 0;
+
+        public bool Clamped { get; private set; }
+
+        public int KeptCharacters { get; private set; }
+
+        public double WidthAt(int group, int line) => widths is not null && group < widths.Length && (!balanceClamped || line != clamp - 1)
+            ? widths[group] : width;
 
         public int LineCount { get; private set; }
 
@@ -103,13 +128,15 @@ internal sealed partial class InlineLayout
         public double[] Variances { get; } = new double[MaxBalanceProbeLines];
 
         public void Read(List<LineSpan> lines, List<(TextBox Owner, int Index)> fragments, List<ImageBox> images,
-            List<InlineBox> atomics, ComputedStyle? style, FloatShapeAxes axes, double height)
+            List<InlineBox> atomics, ComputedStyle? style, FloatShapeAxes axes, double height, bool clamped = false)
         {
             Breaks = 0;
+            KeptCharacters = 0;
+            Clamped = clamped;
             GroupCount = 0;
             Array.Clear(Variances);
-            LineCount = lines.Count;
-            if (LineCount > 0 && lines[^1].Top >= height)
+            LineCount = Clamped ? clamp : lines.Count;
+            if (!Clamped && LineCount > 0 && lines[^1].Top >= height)
             {
                 LineCount--;
             }
@@ -136,6 +163,16 @@ internal sealed partial class InlineLayout
                 if (line < LineCount && ContributesToAlignment(fragment, owner.Style ?? style, lines[line]))
                 {
                     ends[line] = Math.Max(ends[line], fragment.X + fragment.Width);
+                    if (Clamped && fragment.Text != EllipsisText)
+                    {
+                        foreach (var character in fragment.Text)
+                        {
+                            if (!char.IsWhiteSpace(character))
+                            {
+                                KeptCharacters++;
+                            }
+                        }
+                    }
                 }
             }
 

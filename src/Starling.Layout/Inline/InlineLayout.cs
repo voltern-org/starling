@@ -371,7 +371,10 @@ internal sealed partial class InlineLayout
         var contentHeight = hasInFlow
             ? cursorY + finalLineHeight + growth
             : ReservesEmptyTextLine(container.Element) ? lineHeight : 0;
-        balance?.Read(lines, fragments, placedImages, placedAtomics, container.Style, line.Floats.Axes, contentHeight);
+        if (balance is { IncludesClamp: false })
+        {
+            balance?.Read(lines, fragments, placedImages, placedAtomics, container.Style, line.Floats.Axes, contentHeight);
+        }
         if (floats is null)
         {
             contentHeight = Math.Max(contentHeight, line.Floats.Context.MaxFloatBottom());
@@ -385,11 +388,18 @@ internal sealed partial class InlineLayout
         var blockStyle = container.Kind == BoxKind.AnonymousBlock
             ? container.Parent?.Style
             : container.Style;
+        var clamped = false;
         if (blockStyle is not null && fragments.Count > 0)
         {
             contentHeight = ApplyEllipsisAndClamp(
                 blockStyle, availableWidth, contentHeight,
-                lines, fragments, placedImages, placedAtomics, measure);
+                lines, fragments, placedImages, placedAtomics, measure && balance is not { IncludesClamp: true },
+                displaceOverlongWord: balance is { IncludesClamp: true }, out clamped);
+        }
+
+        if (balance is { IncludesClamp: true })
+        {
+            balance.Read(lines, fragments, placedImages, placedAtomics, container.Style, line.Floats.Axes, contentHeight, clamped);
         }
 
         if (!measure)
@@ -2333,7 +2343,7 @@ internal sealed partial class InlineLayout
         public int BalanceGroup { get; set; }
 
         public double WrapRight => balance is null ? Right
-            : Math.Max(Left, Right - (Width - balance.WidthAt(BalanceGroup)));
+            : Math.Max(Left, Right - (Width - balance.WidthAt(BalanceGroup, Lines.Count)));
 
         /// <summary>
         /// CSS Break 3 §5.4 <c>box-decoration-break: clone</c>: the start
@@ -3170,8 +3180,11 @@ internal sealed partial class InlineLayout
         List<(TextBox Owner, int Index)> fragments,
         List<ImageBox> placedImages,
         List<InlineBox> placedAtomics,
-        bool measure)
+        bool measure,
+        bool displaceOverlongWord,
+        out bool clamped)
     {
+        clamped = false;
         var clampLines = ResolveLineClamp(blockStyle);
         var ellipsisActive = clampLines == 0 && ResolveEllipsisActive(blockStyle);
         if (clampLines == 0 && !ellipsisActive)
@@ -3198,6 +3211,7 @@ internal sealed partial class InlineLayout
 
         if (clampLines > 0 && lineTops.Count > clampLines)
         {
+            clamped = true;
             // Lines stack contiguously, so the top of line N+1's box is the
             // bottom of line N — the clamped content height. Its text may sit
             // lower than the box top.
@@ -3277,7 +3291,7 @@ internal sealed partial class InlineLayout
                     continue;
                 }
             }
-            EllipsizeLine(blockStyle, top, availableWidth, fragments, dropped);
+            EllipsizeLine(blockStyle, top, availableWidth, fragments, dropped, force && displaceOverlongWord);
         }
 
         RemoveDroppedFragments(fragments, dropped);
@@ -3296,7 +3310,8 @@ internal sealed partial class InlineLayout
         double lineTop,
         double availableWidth,
         List<(TextBox Owner, int Index)> fragments,
-        HashSet<(TextBox Owner, int Index)> dropped)
+        HashSet<(TextBox Owner, int Index)> dropped,
+        bool displaceOverlongWord)
     {
         // The line's surviving fragments in X order. The master list is
         // append-ordered (X-ascending within a line); sort defensively.
@@ -3353,7 +3368,9 @@ internal sealed partial class InlineLayout
             // every later fragment on the line.
             var room = limit - frag.X;
             var keptChars = 0;
-            if (room > tolerance)
+            // A word that already overflowed its unclamped line is kept
+            // together when identifying the prefix that will be balanced.
+            if (room > tolerance && (!displaceOverlongWord || frag.Width <= availableWidth + tolerance))
             {
                 var runStyle = owner.Style ?? blockStyle;
                 var runFontSize = ResolveFontSize(runStyle);
@@ -3433,9 +3450,8 @@ internal sealed partial class InlineLayout
         var anchor = attachAt >= 0 ? line[attachAt] : line[0];
         var anchorFrag = anchor.Owner.Fragments[anchor.Index];
         var x = endSet ? end : anchorFrag.X;
-        anchor.Owner.Fragments.Add(new TextFragment(
+        AddFragment(anchor.Owner, fragments, new TextFragment(
             EllipsisText, x, lineTop, ellipsisWidth, anchorFrag.Height, anchorFrag.Baseline, ellipsisShaped));
-        fragments.Add((anchor.Owner, anchor.Owner.Fragments.Count - 1));
     }
 
     private static bool IsWhitespaceText(string text)

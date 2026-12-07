@@ -88,6 +88,22 @@ public sealed class CssText3InlineTests
     }
 
     [TestMethod]
+    [Spec("css-text-4", "https://www.w3.org/TR/css-text-4/#text-wrap-style", section: "7.1")]
+    public void Balance_uses_visible_content_and_ellipsis_width_after_clamping()
+    {
+        var root = Layout("""
+            <body style="margin:0;font:16px/20px monospace">
+              <div style="width:68px;text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;
+                          -webkit-line-clamp:3;overflow:hidden">1 2 3 4 5 6 7 8 9 unbreakable stuff</div>
+            </body>
+            """, new Size(400, 200));
+
+        var lines = Fragments(root).Where(static f => f.Text != " ").GroupBy(static f => f.Y)
+            .Select(static line => string.Join(" ", line.Select(static f => f.Text)));
+        lines.Should().Equal("1 2 3", "4 5 6", "7 8 9 …");
+    }
+
+    [TestMethod]
     [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#valdef-white-space-pre", section: "3")]
     public void Preformatted_text_overflows_its_line_beside_a_float_without_retrying()
     {
