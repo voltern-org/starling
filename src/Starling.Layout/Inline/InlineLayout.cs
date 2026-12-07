@@ -526,7 +526,8 @@ internal sealed partial class InlineLayout
         // CSS Text 3 §2.1 — `text-transform` rewrites the rendered text before
         // measuring/shaping so the produced glyphs and advances match the
         // transformed string the painter will draw.
-        var text = TextTransforms.Apply(run.Text, style);
+        var source = ws.DiscardSpaces ? DiscardWhitespace(run.Text) : run.Text;
+        var text = TextTransforms.Apply(source, style);
         Token[][] segments = [];
         if (text.Length > 0)
         {
@@ -3774,6 +3775,26 @@ internal sealed partial class InlineLayout
                     span[i] = source[i] is '\n' or '\r' or '\t' ? ' ' : source[i];
                 }
             });
+
+    private static string DiscardWhitespace(string text)
+    {
+        var first = text.AsSpan().IndexOfAny(CollapsibleWhiteSpace);
+        if (first < 0)
+        {
+            return text;
+        }
+
+        var result = new System.Text.StringBuilder(text.Length);
+        result.Append(text.AsSpan(0, first));
+        foreach (var c in text.AsSpan(first + 1))
+        {
+            if (!CollapsibleWhiteSpace.Contains(c))
+            {
+                result.Append(c);
+            }
+        }
+        return result.ToString();
+    }
 
     private static string NormalizeWhitespace(string text)
     {

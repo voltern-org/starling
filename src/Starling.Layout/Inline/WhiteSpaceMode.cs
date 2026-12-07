@@ -10,6 +10,7 @@ internal readonly record struct WhiteSpaceMode
     private enum CollapseMode
     {
         Collapse = 0,
+        Discard,
         Preserve,
         PreserveBreaks,
         PreserveSpaces,
@@ -18,7 +19,8 @@ internal readonly record struct WhiteSpaceMode
 
     private CollapseMode Collapse { get; init; }
     public bool Wrap { get; private init; }
-    public bool CollapseSpaces => Collapse is CollapseMode.Collapse or CollapseMode.PreserveBreaks;
+    public bool CollapseSpaces => Collapse is CollapseMode.Collapse or CollapseMode.PreserveBreaks or CollapseMode.Discard;
+    public bool DiscardSpaces => Collapse == CollapseMode.Discard;
     public bool PreserveSpaces => !CollapseSpaces;
     public bool PreserveNewlines => Collapse is CollapseMode.Preserve or CollapseMode.PreserveBreaks or CollapseMode.BreakSpaces;
     public bool BreakSpaces => Collapse == CollapseMode.BreakSpaces;
@@ -43,6 +45,7 @@ internal readonly record struct WhiteSpaceMode
     {
         var collapse = (style?.Get(PropertyId.WhiteSpaceCollapse) as CssKeyword)?.Name switch
         {
+            "discard" => CollapseMode.Discard,
             "preserve" => CollapseMode.Preserve,
             "preserve-breaks" => CollapseMode.PreserveBreaks,
             "preserve-spaces" => CollapseMode.PreserveSpaces,
