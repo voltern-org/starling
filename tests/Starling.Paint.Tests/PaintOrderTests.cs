@@ -17,6 +17,22 @@ namespace Starling.Paint.Tests;
 public sealed class PaintOrderTests
 {
     [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#the-height-property")]
+    public void Inline_block_percentage_height_uses_the_block_height_for_its_paint_clip()
+    {
+        using var bitmap = new Painter().RenderDocument(HtmlParser.Parse("""
+            <body style="margin:0"><div style="height:100px;line-height:20px">
+              <span style="display:inline-block;vertical-align:top;contain:paint;width:20px;height:50%">
+                <span style="display:block;height:100px;background:lime"></span>
+              </span>
+            </div></body>
+            """), new LayoutSize(100, 100));
+
+        bitmap.GetPixel(10, 49).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255));
+        bitmap.GetPixel(10, 50).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+    }
+
+    [TestMethod]
     [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#paint-containment")]
     [DataRow("contain:paint")]
     [DataRow("contain:layout style paint")]

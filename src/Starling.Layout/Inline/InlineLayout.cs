@@ -1036,6 +1036,9 @@ internal sealed partial class InlineLayout
         // An inline-size-contained box shrinks to fit as if it were empty
         // (css-contain-2 §3.2), so its contents are laid out at that width.
         var containedWidth = Block.IntrinsicSizes.ContainedWidth(box);
+        var explicitHeight = Block.BlockLayout.ContentBoxSize(box,
+            Block.BlockLayout.ResolveHeight(box.Style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        var definiteHeight = explicitHeight is { } height ? ClampAtomicHeight(box, height) : (double?)null;
 
         if (IsTextarea(box.Element))
         {
@@ -1073,10 +1076,9 @@ internal sealed partial class InlineLayout
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
 
             // A definite height sizes the flex lines (css-flexbox-1 §9.4).
-            var definiteHeight = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Height, null), horizontal: false);
             var block = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
             var flex = new Starling.Layout.Flex.FlexLayout(block, viewport);
-            contentHeight = flex.Layout(box, subWidth, definiteHeight is { } height ? ClampAtomicHeight(box, height) : null);
+            contentHeight = flex.Layout(box, subWidth, definiteHeight);
             contentWidth = subWidth;
         }
         else if (HasBlockLevelChild(box))
@@ -1123,7 +1125,7 @@ internal sealed partial class InlineLayout
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
 
             var sub = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
-            var consumed = sub.LayoutChildren(box, subWidth);
+            var consumed = sub.LayoutChildren(box, subWidth, definiteHeight);
             contentWidth = subWidth;
             contentHeight = consumed;
         }
@@ -1157,7 +1159,7 @@ internal sealed partial class InlineLayout
 
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
 
-            var consumed = this.Layout(box, subWidth);
+            var consumed = Layout(box, subWidth, measure: false, percentageHeightBasis: definiteHeight);
             contentHeight = consumed;
             contentWidth = subWidth;
         }
@@ -1172,7 +1174,6 @@ internal sealed partial class InlineLayout
         var explicitWidth = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
         contentWidth = ClampAtomicWidth(box, explicitWidth ?? contentWidth, availableWidth);
 
-        var explicitHeight = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Height, lineHeight), horizontal: false);
         var naturalHeight = contentHeight;
         contentHeight = ClampAtomicHeight(box, explicitHeight ?? Block.IntrinsicSizes.ContainedHeight(box) ?? contentHeight);
         Block.BlockLayout.CenterButtonContent(box, contentHeight, naturalHeight);
@@ -1615,14 +1616,14 @@ internal sealed partial class InlineLayout
         }
 
         if (style.Get(PropertyId.MaxHeight) is not CssKeyword { Name: "none" }
-            && Block.BlockLayout.ContentBoxSize(box, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, null, _viewport, allowAuto: true), horizontal: false) is { } mx
+            && Block.BlockLayout.ContentBoxSize(box, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) is { } mx
             && height > mx)
         {
             height = mx;
         }
 
         var min = Block.BlockLayout.ContentBoxSize(
-            box, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, null, _viewport, allowAuto: true), horizontal: false);
+            box, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
         return min is { } mn && height < mn ? mn : height;
     }
 
