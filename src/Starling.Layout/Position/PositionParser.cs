@@ -1,7 +1,6 @@
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
-using Starling.Layout.Block;
 
 namespace Starling.Layout.Position;
 
@@ -13,7 +12,7 @@ namespace Starling.Layout.Position;
 /// </summary>
 internal static class PositionParser
 {
-    public static PositionedProps Parse(ComputedStyle? style)
+    public static PositionedProps Parse(ComputedStyle? style, Size? viewport = null)
     {
         if (style is null)
         {
@@ -22,23 +21,14 @@ internal static class PositionParser
 
         var kind = Kind(style.PositionScheme);
 
-        var top = ParseInset(style.Get(PropertyId.Top));
-        var right = ParseInset(style.Get(PropertyId.Right));
-        var bottom = ParseInset(style.Get(PropertyId.Bottom));
-        var left = ParseInset(style.Get(PropertyId.Left));
+        var top = new Inset(style.Get(PropertyId.Top), viewport);
+        var right = new Inset(style.Get(PropertyId.Right), viewport);
+        var bottom = new Inset(style.Get(PropertyId.Bottom), viewport);
+        var left = new Inset(style.Get(PropertyId.Left), viewport);
         var z = ParseZIndex(style.Get(PropertyId.ZIndex));
 
         return new PositionedProps(kind, top, right, bottom, left, z);
     }
-
-    private static Inset ParseInset(CssValue value) => value switch
-    {
-        CssKeyword k when k.Name.Equals("auto", System.StringComparison.OrdinalIgnoreCase) => Inset.Auto,
-        CssLength len => Inset.Pixels(BlockLayout.ToPx(len)),
-        CssPercentage pct => Inset.Percent(pct.Value),
-        CssNumber n => Inset.Pixels(n.Value),
-        _ => Inset.Auto,
-    };
 
     private static int? ParseZIndex(CssValue value) => value switch
     {

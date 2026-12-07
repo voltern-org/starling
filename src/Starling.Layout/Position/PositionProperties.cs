@@ -1,3 +1,6 @@
+using Starling.Css.Values;
+using Starling.Layout.Block;
+
 namespace Starling.Layout.Position;
 
 /// <summary>
@@ -25,40 +28,13 @@ internal enum PositionKind : byte
 /// containing block's content-box dimension, so we keep the original CSS
 /// shape around long enough to apply the right basis.
 /// </summary>
-internal readonly record struct Inset
+internal readonly record struct Inset(CssValue? Value, Size? Viewport)
 {
-    private Inset(bool isAuto, double px, bool isPercentage, double percentage)
-    {
-        IsAuto = isAuto;
-        Px = px;
-        IsPercentage = isPercentage;
-        Percentage = percentage;
-    }
+    public static Inset Auto => default;
+    public static Inset Pixels(double px) => new(new CssLength(px, CssLengthUnit.Px), null);
 
-    public bool IsAuto { get; }
-    public bool IsPercentage { get; }
-    public double Px { get; }
-    public double Percentage { get; }
-
-    public static Inset Auto { get; } = new(isAuto: true, 0, false, 0);
-    public static Inset Pixels(double px) => new(false, px, false, 0);
-    public static Inset Percent(double pct) => new(false, 0, true, pct);
-
-    /// <summary>Resolve this inset against a containing-block basis (in px).</summary>
-    public double? Resolve(double basisPx)
-    {
-        if (IsAuto)
-        {
-            return null;
-        }
-
-        if (IsPercentage)
-        {
-            return basisPx * Percentage / 100d;
-        }
-
-        return Px;
-    }
+    public double? Resolve(double basisPx) => Value is null
+        ? null : BlockLayout.ResolveLength(Value, basisPx, Viewport, allowAuto: true);
 }
 
 /// <summary>

@@ -17,6 +17,34 @@ public sealed class EngineCssomViewQueryTests
     private static readonly RenderOptions DefaultOptions = new(new ViewportSize(800, 600), 16f);
 
     [SpecFact]
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#resolved-values")]
+    public async Task Positioned_insets_resolve_against_the_containing_block()
+    {
+        var outcome = await RenderHtmlAsync("""
+            <body style="margin:0">
+              <div style="position:relative;width:160px;height:80px;padding:10px;border:5px solid">
+                <div id="abs" style="position:absolute;left:10%;bottom:20%;width:12px;height:8px"></div>
+                <div id="rel" style="position:relative;left:10%;bottom:20%"></div>
+                <div id="logical" style="direction:rtl;position:absolute;inset-inline-start:calc(25% - 5px);width:10px"></div>
+                <div id="stat" style="left:10%"></div>
+              </div>
+              <p id="out"></p>
+              <script>
+                function offsets(id) {
+                  const css = getComputedStyle(document.getElementById(id));
+                  return [css.left, css.right, css.top, css.bottom].join(' ');
+                }
+                const logical = getComputedStyle(document.getElementById('logical'));
+                document.getElementById('out').textContent = [offsets('abs'), offsets('rel'), offsets('stat'),
+                  logical.insetInlineStart, logical.left].join('|');
+              </script>
+            </body>
+            """);
+
+        outcome.DisplayText.Should().Contain("18px 150px 72px 20px|16px -16px -16px 16px|10% auto auto auto|40px|130px");
+    }
+
+    [SpecFact]
     [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#content-visibility")]
     public async Task Hidden_contents_exclude_descendants_from_hit_testing_until_revealed()
     {

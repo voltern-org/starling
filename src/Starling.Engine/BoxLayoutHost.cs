@@ -1512,7 +1512,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 computed = AnimationTimeline.For(document).Compositor.Sample(element, frameBase);
             }
 
-            if (includeAnimations && hasBox && UsedSize(box!, computed, propertyName) is { } used)
+            if (includeAnimations && hasBox && (UsedSize(box!, computed, propertyName)
+                ?? UsedInset(box!, computed, propertyName)) is { } used)
             {
                 return used;
             }
@@ -1568,6 +1569,81 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         return ComputedStyle.ToCssText(new CssLength(Math.Max(0, size), CssLengthUnit.Px));
+    }
+
+    // CSSOM §9. In-flow percentages use the content box. An absolute or
+    // fixed box uses its positioning containing block's padding box.
+    private string? UsedInset(Box box, ComputedStyle style, string propertyName)
+    {
+        if (style.PositionScheme == PositionScheme.Static || !PropertyRegistry.TryGetPropertyId(propertyName, out var side))
+        {
+            return null;
+        }
+
+        if (side is PropertyId.InsetInlineStart or PropertyId.InsetInlineEnd or PropertyId.InsetBlockStart or PropertyId.InsetBlockEnd)
+        {
+            side = StyleEngine.PhysicalProperty(style, side);
+        }
+
+        if (side is not (PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left))
+        {
+            return null;
+        }
+
+        var positioned = style.PositionScheme is PositionScheme.Absolute or PositionScheme.Fixed;
+        var viewport = new Size(_style!.MediaContext.ViewportWidthPx, _style.MediaContext.ViewportHeightPx);
+        var parent = box.ContainingBlockBox;
+        var horizontal = side is PropertyId.Left or PropertyId.Right;
+        var extent = horizontal ? viewport.Width : viewport.Height;
+        if (parent is not null)
+        {
+            extent = horizontal ? parent.Frame.Width - parent.Border.Horizontal : parent.Frame.Height - parent.Border.Vertical;
+            if (!positioned)
+            {
+                extent -= horizontal ? parent.Padding.Horizontal : parent.Padding.Vertical;
+            }
+        }
+
+        var length = Layout.Block.BlockLayout.ResolveLength(style, side, extent, viewport, allowAuto: true);
+        if (length is null)
+        {
+            if (style.PositionScheme == PositionScheme.Sticky)
+            {
+                return null;
+            }
+
+            if (positioned)
+            {
+                var (x, y) = BoxCoordinates.LayoutOrigin(box);
+                if (parent is not null)
+                {
+                    var (parentX, parentY) = BoxCoordinates.LayoutOrigin(parent);
+                    x -= parentX + parent.Border.Left;
+                    y -= parentY + parent.Border.Top;
+                }
+
+                length = side switch
+                {
+                    PropertyId.Top => y - box.Margin.Top,
+                    PropertyId.Left => x - box.Margin.Left,
+                    PropertyId.Bottom => extent - y - box.Frame.Height - box.Margin.Bottom,
+                    _ => extent - x - box.Frame.Width - box.Margin.Right,
+                };
+            }
+            else
+            {
+                var opposite = side switch
+                {
+                    PropertyId.Top => PropertyId.Bottom,
+                    PropertyId.Right => PropertyId.Left,
+                    PropertyId.Bottom => PropertyId.Top,
+                    _ => PropertyId.Right,
+                };
+                length = -Layout.Block.BlockLayout.ResolveLength(style, opposite, extent, viewport, allowAuto: true) ?? 0;
+            }
+        }
+
+        return ComputedStyle.ToCssText(new CssLength(length.Value == 0 ? 0 : length.Value, CssLengthUnit.Px));
     }
 
     private ComputedStyle? ParentBoxStyle(Element element)

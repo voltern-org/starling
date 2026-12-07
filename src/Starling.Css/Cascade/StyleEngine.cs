@@ -3623,6 +3623,22 @@ public sealed class StyleEngine
         return s_logicalToPhysical[slot] ??= [.. BuildLogicalToPhysical(vertical, rl, ltr)];
     }
 
+    /// <summary>Maps a logical property to its physical side for this style.</summary>
+    public static PropertyId PhysicalProperty(ComputedStyle style, PropertyId property)
+    {
+        var mode = (style.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb";
+        var direction = (style.Get(PropertyId.Direction) as CssKeyword)?.Name ?? "ltr";
+        foreach (var (logical, physical) in LogicalToPhysical(mode, direction))
+        {
+            if (property == logical)
+            {
+                return physical;
+            }
+        }
+
+        return property;
+    }
+
     private static Dictionary<PropertyId, PropertyId> BuildLogicalToPhysical(bool vertical, bool rl, bool ltr)
     {
 

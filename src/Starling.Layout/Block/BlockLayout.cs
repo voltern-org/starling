@@ -1744,7 +1744,11 @@ internal sealed partial class BlockLayout
             return null;
         }
 
-        var value = style.Get(property);
+        return ResolveLength(style.Get(property), percentageBasis, viewport, allowAuto);
+    }
+
+    internal static double? ResolveLength(CssValue value, double? percentageBasis, Size? viewport, bool allowAuto)
+    {
         return value switch
         {
             CssLength len => ToPx(len, viewport),
