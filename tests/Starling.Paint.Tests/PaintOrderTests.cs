@@ -78,6 +78,22 @@ public sealed class PaintOrderTests
     }
 
     [TestMethod]
+    [Spec("css-tables-3", "https://www.w3.org/TR/css-tables-3/#border-collapsing", section: "3.7")]
+    public void Row_border_stops_at_a_cell_spanning_both_rows()
+    {
+        using var bitmap = new Painter().RenderDocument(HtmlParser.Parse("""
+            <body style="margin:0"><table style="border-collapse:collapse">
+              <tr style="border-bottom:4px solid red"><td rowspan="2" style="padding:0;width:20px;background:green"></td>
+                <td style="padding:0;width:20px;height:12px"></td></tr>
+              <tr><td style="padding:0;height:12px"></td></tr>
+            </table></body>
+            """), new LayoutSize(100, 60));
+
+        bitmap.GetPixel(10, 14).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(30, 14).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+    }
+
+    [TestMethod]
     [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#border-conflict-resolution", section: "17.6.2.1")]
     public void Collapsed_border_winners_paint_at_the_grid_lines()
     {

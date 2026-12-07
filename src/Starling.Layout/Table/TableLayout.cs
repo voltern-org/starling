@@ -9,11 +9,9 @@ using Starling.Layout.Tree;
 namespace Starling.Layout.Table;
 
 /// <summary>
-/// CSS 2.1 §17 table formatting context in the separated borders model
-/// (§17.6.1). Columns are sized by the fixed (§17.5.2.1) or the automatic
-/// (§17.5.2.2) algorithm, a row's <c>height</c> is a minimum (§17.5.3), and
-/// cells span columns and align their content vertically. Captions stack
-/// above the grid.
+/// CSS 2.1 §17 table formatting with separated or collapsed borders. The
+/// fixed or automatic algorithm sizes columns. Cells can span rows within
+/// a row group and columns across the grid. Captions stack above the grid.
 /// </summary>
 /// <remarks>
 /// Frames follow the box tree convention: a row group is placed in the
@@ -28,12 +26,19 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         => style?.Get(PropertyId.BorderCollapse) is CssKeyword { Name: "collapse" }
             && style.Get(PropertyId.Display) is CssKeyword { Name: "table" or "inline-table" };
 
-    private sealed record Cell(Box.Box Box, int Column, int Span)
+    private sealed record Cell(Box.Box Box, int Column, int Span, int RowSpan)
     {
         public Edges? CollapsedEdges { get; set; }
+        public double ContentHeight { get; set; }
+        public double MinimumHeight { get; set; }
+        public double? Baseline { get; set; }
     }
 
-    private sealed record Row(Box.Box Box, List<Cell> Cells);
+    private sealed record Row(Box.Box Box, List<Cell> Cells)
+    {
+        public double Height { get; set; }
+        public double Baseline { get; set; }
+    }
 
     /// <summary>A row group, or a run of rows directly in the table when
     /// <see cref="Box"/> is null.</summary>
@@ -133,7 +138,15 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             var top = y;
             foreach (var row in group.Rows)
             {
-                var height = LayoutRow(row, x, hs, available, measure);
+                MeasureRow(row, x, hs, available, measure);
+            }
+
+            SizeRowSpans(group.Rows, vs);
+            for (var i = 0; i < group.Rows.Count; i++)
+            {
+                var row = group.Rows[i];
+                var height = row.Height;
+                AlignCells(group.Rows, i, vs, measure);
                 ClearEdges(row.Box);
                 row.Box.Frame = group.Box is null
                     ? new Rect(hs, y, gridWidth, height)
@@ -221,78 +234,119 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             : 1;
 
     /// <summary>
-    /// Lays out the cells of <paramref name="row"/> in their columns and
-    /// returns the row height: the largest cell, or the row's
-    /// <c>height</c> when that is larger (CSS 2.1 §17.5.3).
+    /// Measures the cells in their columns and sets the row's minimum height
+    /// before distributing the height of spanning cells (CSS 2.1 §17.5.3).
     /// </summary>
-    private double LayoutRow(Row row, double[] x, double hs, double available, bool measure)
+    private void MeasureRow(Row row, double[] x, double hs, double available, bool measure)
     {
-        var height = BlockLayout.ResolveHeight(row.Box.Style, PropertyId.Height, null, viewport, allowAuto: true) ?? 0;
-        var contentHeights = new double[row.Cells.Count];
-        for (var i = 0; i < row.Cells.Count; i++)
+        row.Height = BlockLayout.ResolveHeight(row.Box.Style, PropertyId.Height, null, viewport, allowAuto: true) ?? 0;
+        foreach (var entry in row.Cells)
         {
-            var cell = row.Cells[i].Box;
-            var first = row.Cells[i].Column;
-            var cellWidth = x[first + row.Cells[i].Span] - x[first] - hs;
-            ResolveCellEdges(row.Cells[i], available);
+            var cell = entry.Box;
+            var cellWidth = x[entry.Column + entry.Span] - x[entry.Column] - hs;
+            ResolveCellEdges(entry, available);
             var inner = Math.Max(0, cellWidth - cell.Padding.Horizontal - cell.Border.Horizontal);
-            contentHeights[i] = block.LayoutItem(cell, inner, null, subgrid: default, measure);
+            entry.ContentHeight = block.LayoutItem(cell, inner, null, subgrid: default, measure);
             var specified = BlockLayout.ContentBoxSize(
-                cell,
-                BlockLayout.ResolveHeight(cell.Style, PropertyId.Height, null, viewport, allowAuto: true),
-                horizontal: false) ?? 0;
-            height = Math.Max(height, Math.Max(contentHeights[i], specified) + cell.Padding.Vertical + cell.Border.Vertical);
-            cell.Frame = new Rect(x[first], 0, cellWidth, 0);
-        }
-
-        // CSS 2.1 §17.5.3: baseline cells align their first lines on the
-        // row's baseline, which can make the row taller.
-        var baselines = new double?[row.Cells.Count];
-        var rowBaseline = 0d;
-        for (var i = 0; i < row.Cells.Count; i++)
-        {
-            var cell = row.Cells[i].Box;
+                cell, BlockLayout.ResolveHeight(cell.Style, PropertyId.Height, null, viewport, allowAuto: true), horizontal: false) ?? 0;
+            entry.MinimumHeight = Math.Max(entry.ContentHeight, specified) + cell.Padding.Vertical + cell.Border.Vertical;
+            cell.Frame = new Rect(x[entry.Column], 0, cellWidth, 0);
             if (IsBaselineAligned(cell))
             {
-                var top = cell.Border.Top + cell.Padding.Top;
-                baselines[i] = top + (FirstBaseline(cell) ?? contentHeights[i]);
-                rowBaseline = Math.Max(rowBaseline, baselines[i]!.Value);
+                entry.Baseline = cell.Border.Top + cell.Padding.Top + (FirstBaseline(cell) ?? entry.ContentHeight);
+                row.Baseline = Math.Max(row.Baseline, entry.Baseline.Value);
             }
         }
 
-        for (var i = 0; i < row.Cells.Count; i++)
+        // Baseline-aligned cells share the first row's baseline. The rest of
+        // a spanning cell's minimum height is distributed over all its rows.
+        foreach (var entry in row.Cells)
         {
-            if (baselines[i] is { } own)
+            if (entry.Baseline is { } baseline)
             {
-                var cell = row.Cells[i].Box;
-                height = Math.Max(height, rowBaseline - own + contentHeights[i] + cell.Padding.Vertical + cell.Border.Vertical);
+                var cell = entry.Box;
+                entry.MinimumHeight = Math.Max(entry.MinimumHeight,
+                    row.Baseline - baseline + entry.ContentHeight + cell.Padding.Vertical + cell.Border.Vertical);
             }
+
+            row.Height = Math.Max(row.Height, entry.RowSpan == 1 ? entry.MinimumHeight : row.Baseline);
         }
+    }
 
-        for (var i = 0; i < row.Cells.Count; i++)
+    private static double SpanHeight(List<Row> rows, int start, int span, double spacing)
+    {
+        var height = (span - 1) * spacing;
+        for (var i = start; i < start + span; i++)
         {
-            var cell = row.Cells[i].Box;
-            cell.Frame = cell.Frame with { Height = height };
-            var slack = height - cell.Padding.Vertical - cell.Border.Vertical - contentHeights[i];
-            var dy = baselines[i] is { } own
-                ? rowBaseline - own
-                : cell.Style?.Get(PropertyId.VerticalAlign) switch
-                {
-                    CssKeyword { Name: "middle" } => slack / 2,
-                    CssKeyword { Name: "bottom" } => slack,
-                    _ => 0,
-                };
-            if (dy > 0 && !measure)
-            {
-                BlockLayout.ShiftContent(cell, dy);
-
-                // The shifted frames are not those a replay of the cell's
-                // layout would return.
-                cell.ItemLaidConstraint = null;
-            }
+            height += rows[i].Height;
         }
 
         return height;
+    }
+
+    private static void SizeRowSpans(List<Row> rows, double spacing)
+    {
+        List<(int Start, Cell Cell)>? spanning = null;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            foreach (var cell in rows[i].Cells)
+            {
+                if (cell.RowSpan > 1)
+                {
+                    (spanning ??= []).Add((i, cell));
+                }
+            }
+        }
+
+        if (spanning is null)
+        {
+            return;
+        }
+
+        foreach (var (start, cell) in spanning.OrderBy(entry => entry.Cell.RowSpan))
+        {
+            var height = SpanHeight(rows, start, cell.RowSpan, spacing);
+            var extra = cell.MinimumHeight - height;
+            if (extra <= 0)
+            {
+                continue;
+            }
+
+            var bases = height - (cell.RowSpan - 1) * spacing;
+            if (bases == 0)
+            {
+                rows[start + cell.RowSpan - 1].Height += extra;
+                continue;
+            }
+
+            for (var i = start; i < start + cell.RowSpan; i++)
+            {
+                rows[i].Height += extra * rows[i].Height / bases;
+            }
+        }
+    }
+
+    private static void AlignCells(List<Row> rows, int index, double spacing, bool measure)
+    {
+        var row = rows[index];
+        foreach (var entry in row.Cells)
+        {
+            var cell = entry.Box;
+            var height = SpanHeight(rows, index, entry.RowSpan, spacing);
+            cell.Frame = cell.Frame with { Height = height };
+            var slack = height - cell.Padding.Vertical - cell.Border.Vertical - entry.ContentHeight;
+            var dy = entry.Baseline is { } baseline ? row.Baseline - baseline : cell.Style?.Get(PropertyId.VerticalAlign) switch
+            {
+                CssKeyword { Name: "middle" } => slack / 2,
+                CssKeyword { Name: "bottom" } => slack,
+                _ => 0,
+            };
+            if (dy > 0 && !measure)
+            {
+                BlockLayout.ShiftContent(cell, dy);
+                cell.ItemLaidConstraint = null;
+            }
+        }
     }
 
     /// <summary>CSS 2.1 §17.5.4: <c>top</c>, <c>middle</c> and <c>bottom</c>
@@ -714,7 +768,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
                     body.Add(new Group(null, loose));
                 }
 
-                loose.Add(BuildRow(child, ref columns));
+                loose.Add(new Row(child, []));
                 continue;
             }
 
@@ -725,18 +779,24 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
                     captions.Add(child);
                     break;
                 case "table-header-group" when header.Count == 0:
-                    header.Add(BuildGroup(child, ref columns));
+                    header.Add(BuildGroup(child));
                     break;
                 case "table-footer-group" when footer.Count == 0:
-                    footer.Add(BuildGroup(child, ref columns));
+                    footer.Add(BuildGroup(child));
                     break;
                 case "table-header-group" or "table-footer-group" or "table-row-group":
-                    body.Add(BuildGroup(child, ref columns));
+                    body.Add(BuildGroup(child));
                     break;
             }
         }
 
-        var structure = new Structure(captions, [.. header, .. body, .. footer], columns);
+        List<Group> groups = [.. header, .. body, .. footer];
+        foreach (var group in groups)
+        {
+            columns = Math.Max(columns, PlaceCells(group));
+        }
+
+        var structure = new Structure(captions, groups, columns);
         if (UsesCollapsedBorders(table.Style))
         {
             structure.Borders = new BorderGrid(table, structure, viewport);
@@ -745,39 +805,67 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         return structure;
     }
 
-    private static Group BuildGroup(Box.Box group, ref int columns)
+    private static Group BuildGroup(Box.Box group)
     {
         var rows = new List<Row>();
         foreach (var child in group.Children)
         {
             if (TableBoxes.Display(child) == "table-row" && !BlockLayout.IsOutOfFlow(child.Style))
             {
-                rows.Add(BuildRow(child, ref columns));
+                rows.Add(new Row(child, []));
             }
         }
 
         return new Group(group, rows);
     }
 
-    private static Row BuildRow(Box.Box row, ref int columns)
+    private static int PlaceCells(Group group)
     {
-        var cells = new List<Cell>();
-        var column = 0;
-        foreach (var child in row.Children)
+        Dictionary<int, int>? occupiedUntil = null;
+        var columns = 0;
+        for (var i = 0; i < group.Rows.Count; i++)
         {
-            if (TableBoxes.Display(child) != "table-cell" || BlockLayout.IsOutOfFlow(child.Style))
+            var row = group.Rows[i];
+            var column = 0;
+            foreach (var child in row.Box.Children)
             {
-                continue;
+                if (TableBoxes.Display(child) != "table-cell" || BlockLayout.IsOutOfFlow(child.Style))
+                {
+                    continue;
+                }
+
+                while (occupiedUntil?.GetValueOrDefault(column) > i)
+                {
+                    column++;
+                }
+
+                var span = ColumnSpan(child);
+                var rowSpan = RowSpan(child, group.Rows.Count - i);
+                row.Cells.Add(new Cell(child, column, span, rowSpan));
+                if (rowSpan > 1)
+                {
+                    occupiedUntil ??= [];
+                    for (var c = column; c < column + span; c++)
+                    {
+                        occupiedUntil[c] = i + rowSpan;
+                    }
+                }
+
+                column += span;
             }
 
-            var span = ColumnSpan(child);
-            cells.Add(new Cell(child, column, span));
-            column += span;
+            columns = Math.Max(columns, column);
         }
 
-        columns = Math.Max(columns, column);
-        return new Row(row, cells);
+        return columns;
     }
+
+    private static int RowSpan(Box.Box cell, int remaining)
+        => cell.Element is { LocalName: "td" or "th", Namespace: Starling.Dom.Element.HtmlNamespace } element
+            && int.TryParse(element.GetAttribute("rowspan"), NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
+                CultureInfo.InvariantCulture, out var span) && span >= 0
+                ? span == 0 ? remaining : Math.Min(remaining, Math.Min(span, 65534))
+                : 1;
 
     /// <summary>WHATWG HTML §4.9.11: <c>colspan</c> is a positive integer of
     /// at most 1000, and 1 when missing or invalid.</summary>

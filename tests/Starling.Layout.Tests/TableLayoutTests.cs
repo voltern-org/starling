@@ -86,6 +86,26 @@ public sealed class TableLayoutTests
         BorderBox(root, "b").Should().Be(new Rect(30, 3, 37, 18));
     }
 
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#height-layout", section: "17.5.3")]
+    [TestMethod]
+    [DataRow("2")]
+    [DataRow("0")]
+    public void Rowspans_reserve_columns_and_end_at_the_row_group(string span)
+    {
+        var root = Layout($"""
+            <body style="margin:0"><table style="border-spacing:0">
+              <tbody><tr><td id="span" rowspan="{span}" style="padding:0;width:30px"></td>
+                <td style="padding:0;width:20px;height:16px"></td></tr>
+              <tr><td id="next" style="padding:0;height:24px"></td></tr></tbody>
+              <tbody><tr><td id="later" style="padding:0;height:8px"></td><td style="padding:0"></td></tr></tbody>
+            </table></body>
+            """);
+
+        BorderBox(root, "span").Should().Be(new Rect(0, 0, 30, 40));
+        BorderBox(root, "next").Should().Be(new Rect(30, 16, 20, 24));
+        BorderBox(root, "later").Should().Be(new Rect(0, 40, 30, 8));
+    }
+
     [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
     [SpecFact]
     public void Auto_layout_places_cells_in_columns_separated_by_border_spacing()

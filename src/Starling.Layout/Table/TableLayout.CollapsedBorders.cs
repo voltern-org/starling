@@ -54,7 +54,7 @@ internal sealed partial class TableLayout
                     Add(row.Box, 4, 0, columns, rowIndex, rowIndex + 1);
                     foreach (var cell in row.Cells)
                     {
-                        Add(cell.Box, 5, cell.Column, cell.Column + cell.Span, rowIndex, rowIndex + 1);
+                        Add(cell.Box, 5, cell.Column, cell.Column + cell.Span, rowIndex, rowIndex + cell.RowSpan);
                     }
 
                     rowIndex++;
@@ -69,14 +69,26 @@ internal sealed partial class TableLayout
                 foreach (var cell in row.Cells)
                 {
                     var end = cell.Column + cell.Span;
-                    for (var line = cell.Column + 1; line < end; line++)
+                    var bottom = rowIndex + cell.RowSpan;
+                    for (var r = rowIndex; r < bottom; r++)
                     {
-                        _vertical.Remove((line, rowIndex));
+                        for (var line = cell.Column + 1; line < end; line++)
+                        {
+                            _vertical.Remove((line, r));
+                        }
+                    }
+
+                    for (var line = rowIndex + 1; line < bottom; line++)
+                    {
+                        for (var c = cell.Column; c < end; c++)
+                        {
+                            _horizontal.Remove((line, c));
+                        }
                     }
 
                     cell.CollapsedEdges = new Edges(MaxWidth(_horizontal, rowIndex, cell.Column, end),
-                        Width(_vertical, end, rowIndex), MaxWidth(_horizontal, rowIndex + 1, cell.Column, end),
-                        Width(_vertical, cell.Column, rowIndex));
+                        MaxWidth(_vertical, end, rowIndex, bottom), MaxWidth(_horizontal, bottom, cell.Column, end),
+                        MaxWidth(_vertical, cell.Column, rowIndex, bottom));
                 }
 
                 rowIndex++;
