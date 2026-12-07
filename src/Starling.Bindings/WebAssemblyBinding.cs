@@ -25,9 +25,9 @@ using WasmWasmtimeException = Wasmtime.WasmtimeException;
 namespace Starling.Bindings;
 
 /// <summary>
-/// Minimal WebAssembly JavaScript API backed by Wasmtime.NET. This first slice is
-/// enough for self-contained numeric modules and gives Blazor WASM a real
-/// <c>WebAssembly</c> object to probe before the next browser-runtime gaps.
+/// The WebAssembly JavaScript API, backed by Wasmtime.NET with exception handling on.
+/// A module imports and exports functions, memories and tables. It cannot import or
+/// export a global or a tag.
 /// </summary>
 public static class WebAssemblyBinding
 {
@@ -49,6 +49,7 @@ public static class WebAssemblyBinding
             .WithRelaxedSIMD(enable: true, deterministic: true)
             .WithBulkMemory(true)
             .WithMultiValue(true)
+            .WithExceptions(true)
             .WithMaximumStackSize(WasmtimeMaximumStackSize);
     }
 
@@ -199,6 +200,7 @@ public static class WebAssemblyBinding
         InstallWasmErrorConstructor(realm, wasm, "CompileError", compileErrorProto);
         InstallWasmErrorConstructor(realm, wasm, "LinkError", linkErrorProto);
         InstallWasmErrorConstructor(realm, wasm, "RuntimeError", runtimeErrorProto);
+        WebAssemblyExceptionBinding.Install(realm, wasm);
 
         EventTargetBinding.DefineMethod(realm, wasm, "compile", (_, args) =>
         {
@@ -308,10 +310,13 @@ public static class WebAssemblyBinding
             PropertyDescriptor.Data(JsValue.Object(wasm), writable: true, enumerable: false, configurable: true));
     }
 
+    // Wrappers that Table.get creates count, as do export wrappers.
+    internal static bool IsExportedFunction(JsObject value) => WasmFunctionReferences.TryGetValue(value, out _);
+
     private static JsValue Arg(JsValue[] args, int index)
         => index < args.Length ? args[index] : JsValue.Undefined;
 
-    private static void WireConstructor(JsObject ctor, JsObject proto, string name)
+    internal static void WireConstructor(JsObject ctor, JsObject proto, string name)
     {
         ctor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
@@ -477,6 +482,11 @@ public static class WebAssemblyBinding
         {
             throw;
         }
+        catch (WasmWasmtimeException ex) when (ex.InnerException is JsThrow thrown)
+        {
+            // [WASM-JS-API] A value that an import threw reaches the caller unchanged.
+            throw thrown;
+        }
         catch (WasmTrapException ex)
         {
             throw new JsThrow(NewWasmError(runtimeErrorProto, ex.Message));
@@ -572,17 +582,8 @@ public static class WebAssemblyBinding
                     jsArgs[i] = FromWasmValue(realm, args[i], import.Parameters[i]);
                 }
 
-                JsValue result;
-                try
-                {
-                    result = AbstractOperations.Call(realm.ActiveVm, value, JsValue.Undefined, jsArgs);
-                }
-                catch (JsThrow ex)
-                {
-                    throw new WasmImportException(
-                        $"WebAssembly import {import.ModuleName}.{import.Name} threw: {DescribeThrown(ex.Value)}",
-                        ex);
-                }
+                // A JsThrow passes through Wasmtime as the inner exception of its error.
+                var result = AbstractOperations.Call(realm.ActiveVm, value, JsValue.Undefined, jsArgs);
 
                 if (results.Length == 1)
                 {
@@ -766,17 +767,10 @@ public static class WebAssemblyBinding
         {
             result = function.Invoke(parameters);
         }
-        catch (WasmTrapException ex) when (ex.InnerException is WasmImportException importException)
+        catch (WasmWasmtimeException ex) when (ex.InnerException is JsThrow thrown)
         {
-            throw new JsThrow(NewWasmError(
-                runtimeErrorProto,
-                $"WebAssembly function {exportName} failed: {importException.Message}"));
-        }
-        catch (WasmWasmtimeException ex) when (ex.InnerException is WasmImportException importException)
-        {
-            throw new JsThrow(NewWasmError(
-                runtimeErrorProto,
-                $"WebAssembly function {exportName} failed: {importException.Message}"));
+            // [WASM-JS-API] A value that an import threw reaches the caller unchanged.
+            throw thrown;
         }
         catch (WasmTrapException ex)
         {
@@ -796,20 +790,6 @@ public static class WebAssemblyBinding
         }
 
         return FromWasmResult(realm, result, function.Results);
-    }
-
-    private static string DescribeThrown(JsValue value)
-    {
-        if (value.IsObject)
-        {
-            var message = value.AsObject.Get("message");
-            if (!message.IsUndefined)
-            {
-                return JsValue.ToStringValue(message);
-            }
-        }
-
-        return JsValue.ToStringValue(value);
     }
 
     private static WasmValueBox ToWasmValue(JsRealm realm, JsValue value, WasmValueKind type)
@@ -1175,21 +1155,4 @@ internal sealed class WasmFunctionReference
         => Function = function;
 
     public WasmFunction Function { get; }
-}
-
-internal sealed class WasmImportException : Exception
-{
-    public WasmImportException()
-    {
-    }
-
-    public WasmImportException(string message)
-        : base(message)
-    {
-    }
-
-    public WasmImportException(string message, Exception innerException)
-        : base(message, innerException)
-    {
-    }
 }

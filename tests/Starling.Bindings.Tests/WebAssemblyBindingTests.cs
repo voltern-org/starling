@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using AwesomeAssertions;
+using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
 
@@ -190,30 +191,100 @@ public sealed class WebAssemblyBindingTests
         env.Runtime.GetGlobal("answer").AsString.Should().Be("1:7");
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#create-a-host-function", "create a host function")]
     public async Task Imported_function_throw_surfaces_to_export_caller()
     {
         var env = FetchTests.NewEnv("https://example.test/");
         FetchTests.Eval(env.Runtime, $$"""
             const bytes = new Uint8Array([{{ByteList(ImportedZeroArgModuleBytes())}}]);
+            const thrown = new Error('boom');
             globalThis.answer = null;
             WebAssembly.instantiate(bytes, {
                 env: {
-                    schedule() { throw new Error('boom'); }
+                    schedule() { throw thrown; }
                 }
             }).then(function (result) {
                 try {
                     result.instance.exports.call();
                     globalThis.answer = 'unexpected';
                 } catch (error) {
-                    globalThis.answer = error && error.message ? error.message : String(error);
+                    globalThis.answer = String(error === thrown);
                 }
             });
         """);
 
         await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("answer").IsString);
 
-        env.Runtime.GetGlobal("answer").AsString.Should().Contain("boom");
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#create-a-host-function", "create a host function")]
+    public void Value_thrown_by_an_import_reaches_export_table_and_start_callers_unchanged()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const thrower = thrown => ({ env: { f() { throw thrown; }, schedule() { throw thrown; } } });
+            const caught = f => { try { f(); return undefined; } catch (e) { return e; } };
+            const zeroArg = new WebAssembly.Module(new Uint8Array([{{ByteList(ImportedZeroArgModuleBytes())}}]));
+            const table = new WebAssembly.Module(new Uint8Array([{{ByteList(TableCallsImportModuleBytes())}}]));
+            const start = new WebAssembly.Module(new Uint8Array([{{ByteList(StartCallsImportModuleBytes())}}]));
+
+            const plain = { reason: 'plain' };
+            const direct = caught(() => new WebAssembly.Instance(zeroArg, thrower(plain)).exports.call());
+            const viaTable = caught(() => new WebAssembly.Instance(table, thrower(plain)).exports.table.get(0)());
+            const viaStart = caught(() => new WebAssembly.Instance(start, thrower(plain)));
+            const primitive = caught(() => new WebAssembly.Instance(zeroArg, thrower(42)).exports.call());
+
+            const tag = new WebAssembly.Tag({ parameters: ['i32'] });
+            const exn = new WebAssembly.Exception(tag, [7]);
+            const inner = new WebAssembly.Instance(zeroArg, thrower(exn));
+            const outer = new WebAssembly.Instance(zeroArg, { env: { schedule() { inner.exports.call(); } } });
+            const nested = caught(() => outer.exports.call());
+
+            const isException = nested instanceof WebAssembly.Exception;
+            globalThis.answer = [
+                direct === plain, viaTable === plain, viaStart === plain, String(primitive),
+                nested === exn, isException && nested.is(tag), isException && nested.getArg(tag, 0)
+            ].join();
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,true,true,42,true,true,7");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#run-a-host-function", "run a host function")]
+    public void Multi_value_import_that_returns_a_non_object_throws_TypeError_to_the_caller()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const pair = new WebAssembly.Module(new Uint8Array([{{ByteList(ImportedPairModuleBytes())}}]));
+            let caught;
+            try { new WebAssembly.Instance(pair, { env: { pair: () => 5 } }).exports.call(); } catch (e) { caught = e; }
+            globalThis.answer = String(caught instanceof TypeError);
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#dom-webassembly-instantiate-moduleobject-importobject", "instantiate")]
+    public async Task Start_function_throw_rejects_instantiate_with_the_thrown_value()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(StartCallsImportModuleBytes())}}]);
+            const thrown = { reason: 'start' };
+            globalThis.answer = null;
+            WebAssembly.instantiate(bytes, { env: { f() { throw thrown; } } }).then(
+                function () { globalThis.answer = 'unexpected'; },
+                function (reason) { globalThis.answer = String(reason === thrown); });
+        """);
+
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("answer").IsString);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
     }
 
     [TestMethod]
@@ -346,8 +417,99 @@ public sealed class WebAssemblyBindingTests
         env.Runtime.GetGlobal("compileErrorShape").AsString.Should().Be("true:true:CompileError");
     }
 
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#dom-webassembly-validate", "validate")]
+    [Spec("wasm-core", "https://webassembly.github.io/spec/core/exec/instructions.html#control-instructions", "try_table")]
+    public async Task Module_that_uses_exception_handling_validates_and_runs()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(ExceptionHandlingModuleBytes())}}]);
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            globalThis.answer = [WebAssembly.validate(bytes), instance.exports.rethrowAndCatch(41)].join();
+            globalThis.instantiated = null;
+            WebAssembly.instantiate(bytes).then(
+                function (result) { globalThis.instantiated = result.instance.exports.rethrowAndCatch(1); },
+                function (error) { globalThis.instantiated = String(error); });
+        """);
+
+        await FetchTests.PumpUntil(env.Runtime, () => !env.Runtime.GetGlobal("instantiated").IsNull);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,42");
+        env.Runtime.GetGlobal("instantiated").AsNumber.Should().Be(2);
+    }
+
+    // The JS API says an uncaught wasm exception reaches script as a WebAssembly.Exception.
+    // Wasmtime.Dotnet exposes no exception object, so Starling raises a RuntimeError instead.
+    [TestMethod]
+    public void Uncaught_wasm_exception_reaches_script_as_a_RuntimeError()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(ExceptionHandlingModuleBytes())}}]);
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            let uncaught;
+            try { instance.exports.throwUncaught(); } catch (e) { uncaught = e; }
+            globalThis.answer = String(uncaught instanceof WebAssembly.RuntimeError);
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
+    }
+
+    private const string WasmJsApi = "wasm-js-api";
+
     private static string ByteList(byte[] bytes) =>
         string.Join(",", bytes.Select(b => "0x" + b.ToString("x2")));
+
+    // (module
+    //   (tag $e (param i32))
+    //   (func (export "rethrowAndCatch") (param i32) (result i32)
+    //     (block $outer (result i32)
+    //       (try_table (catch $e $outer)
+    //         (block $inner (result exnref)
+    //           (try_table (catch_all_ref $inner)
+    //             (throw $e (local.get 0)))
+    //           (unreachable))
+    //         (throw_ref))
+    //       (unreachable))
+    //     (i32.const 1)
+    //     (i32.add))
+    //   (func (export "throwUncaught")
+    //     (throw $e (i32.const 7))))
+    [TestMethod]
+    public void Module_that_exports_a_tag_instantiates_and_runs_its_functions()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(TagExportModuleBytes())}}]);
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            globalThis.answer = String(instance.exports.f()) + "," + ("t" in instance.exports);
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("1,false");
+    }
+
+    // (module
+    //   (tag $t (param i32))
+    //   (export "t" (tag $t))
+    //   (func (export "f") (result i32) i32.const 1))
+    private static byte[] TagExportModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x09,0x02,0x60,0x01,0x7f,0x00,0x60,
+        0x00,0x01,0x7f,0x03,0x02,0x01,0x01,0x0d,0x03,0x01,0x00,0x00,0x07,0x09,0x02,0x01,
+        0x74,0x04,0x00,0x01,0x66,0x00,0x00,0x0a,0x06,0x01,0x04,0x00,0x41,0x01,0x0b,
+    ];
+
+    private static byte[] ExceptionHandlingModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x0d,0x03,0x60,0x01,0x7f,0x00,0x60,
+        0x01,0x7f,0x01,0x7f,0x60,0x00,0x00,0x03,0x03,0x02,0x01,0x02,0x0d,0x03,0x01,0x00,
+        0x00,0x07,0x23,0x02,0x0f,0x72,0x65,0x74,0x68,0x72,0x6f,0x77,0x41,0x6e,0x64,0x43,
+        0x61,0x74,0x63,0x68,0x00,0x00,0x0d,0x74,0x68,0x72,0x6f,0x77,0x55,0x6e,0x63,0x61,
+        0x75,0x67,0x68,0x74,0x00,0x01,0x0a,0x28,0x02,0x1f,0x00,0x02,0x7f,0x1f,0x40,0x01,
+        0x00,0x00,0x00,0x02,0x69,0x1f,0x40,0x01,0x03,0x00,0x20,0x00,0x08,0x00,0x0b,0x00,
+        0x0b,0x0a,0x0b,0x00,0x0b,0x41,0x01,0x6a,0x0b,0x06,0x00,0x41,0x07,0x08,0x00,0x0b,
+    ];
 
     private static byte[] ImportedFunctionModuleBytes() =>
     [
@@ -367,6 +529,41 @@ public sealed class WebAssemblyBindingTests
         0x03,0x02,0x01,0x00,
         0x07,0x08,0x01,0x04,0x63,0x61,0x6c,0x6c,0x00,0x01,
         0x0a,0x06,0x01,0x04,0x00,0x10,0x00,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "f" (func $f))
+    //   (table (export "table") 1 funcref)
+    //   (func $callsImport (call $f))
+    //   (elem (i32.const 0) $callsImport))
+    private static byte[] TableCallsImportModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x04,0x01,0x60,0x00,0x00,0x02,0x09,
+        0x01,0x03,0x65,0x6e,0x76,0x01,0x66,0x00,0x00,0x03,0x02,0x01,0x00,0x04,0x04,0x01,
+        0x70,0x00,0x01,0x07,0x09,0x01,0x05,0x74,0x61,0x62,0x6c,0x65,0x01,0x00,0x09,0x07,
+        0x01,0x00,0x41,0x00,0x0b,0x01,0x01,0x0a,0x06,0x01,0x04,0x00,0x10,0x00,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "f" (func $f))
+    //   (func $start (call $f))
+    //   (start $start))
+    private static byte[] StartCallsImportModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x04,0x01,0x60,0x00,0x00,0x02,0x09,
+        0x01,0x03,0x65,0x6e,0x76,0x01,0x66,0x00,0x00,0x03,0x02,0x01,0x00,0x08,0x01,0x01,
+        0x0a,0x06,0x01,0x04,0x00,0x10,0x00,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "pair" (func $pair (result i32 i32)))
+    //   (func (export "call") (result i32 i32) (call $pair)))
+    private static byte[] ImportedPairModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x06,0x01,0x60,0x00,0x02,0x7f,0x7f,
+        0x02,0x0c,0x01,0x03,0x65,0x6e,0x76,0x04,0x70,0x61,0x69,0x72,0x00,0x00,0x03,0x02,
+        0x01,0x00,0x07,0x08,0x01,0x04,0x63,0x61,0x6c,0x6c,0x00,0x01,0x0a,0x06,0x01,0x04,
+        0x00,0x10,0x00,0x0b,
     ];
 
     private static byte[] ImportedMemoryModuleBytes() =>
