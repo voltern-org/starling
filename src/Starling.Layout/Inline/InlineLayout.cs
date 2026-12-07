@@ -302,7 +302,9 @@ internal sealed partial class InlineLayout
             if (outOfFlowDepth == 0 && (run is not TextRun textRun || HasLineContent(textRun, container.Style)))
             {
                 hasInFlow = true;
-                afterTrailingBreak = run is LineBreakRun;
+                afterTrailingBreak = run is LineBreakRun
+                    || run is TextRun textWithBreak && textWithBreak.Text.EndsWith('\n')
+                    && WhiteSpaceMode.Resolve(textWithBreak.Style ?? container.Style).PreserveNewlines;
             }
             switch (run)
             {
