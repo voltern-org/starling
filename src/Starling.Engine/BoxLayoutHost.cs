@@ -1509,7 +1509,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
             if (includeAnimations && element.OwnerDocument is { } document)
             {
                 var frameBase = hasBox && box!.Style is { } laidOut && StyleEngine.FontDiffers(laidOut, computed) ? laidOut : computed;
-                computed = AnimationTimeline.For(document).Compositor.Sample(element, frameBase);
+                var compositor = AnimationTimeline.For(document).Compositor;
+                compositor.ObserveStyle(element, computed);
+                computed = compositor.Sample(element, frameBase);
             }
 
             if (includeAnimations && hasBox && (UsedSize(box!, computed, propertyName)

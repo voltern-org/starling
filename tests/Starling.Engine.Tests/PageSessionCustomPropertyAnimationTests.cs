@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Css.Animations;
+using Starling.Css.Cascade;
+using Starling.Css.Parser;
+using Starling.Css.PropertiesValues;
+using Starling.Html;
+using Starling.Layout;
 using Starling.Spec;
 
 namespace Starling.Engine.Tests;
@@ -13,6 +19,26 @@ namespace Starling.Engine.Tests;
 [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#animation-behavior-of-custom-properties", "2.6")]
 public sealed class PageSessionCustomPropertyAnimationTests
 {
+    [Spec("css-animations-1", "https://drafts.csswg.org/css-animations-1/#animation-play-state")]
+    [SpecFact]
+    public void The_first_computed_style_read_observes_paused_css_animations()
+    {
+        var document = HtmlParser.Parse("<p id=target></p>");
+        var element = document.GetElementById("target")!;
+        var style = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: true, loggerFactory: null, timeline: AnimationTimeline.For(document));
+        style.AddStyleSheet(CssParser.ParseStyleSheet("""
+            @keyframes first { from { --a: true } to { --a: true } }
+            @keyframes second { from { --b: true } to { --b: true } }
+            p { animation: first 10s paused, second 10s paused; }
+            """));
+        var root = new LayoutEngine(style).LayoutDocument(document, new Size(100, 100));
+        var host = new BoxLayoutHost(root, style, document);
+
+        host.GetBaseComputedProperty(element, "--a").Should().BeEmpty();
+        host.GetComputedProperty(element, "--a").Should().Be("true");
+        host.GetComputedProperty(element, "--b").Should().Be("true");
+    }
+
     [SpecFact]
     [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#conic-gradients", "3.3")]
     public async Task An_animated_angle_turns_a_conic_gradient()

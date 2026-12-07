@@ -219,29 +219,12 @@ public sealed class AnimationCompositor
         }
     }
 
-    /// <summary>
-    /// Sample the engines at <paramref name="nowMs"/> and return a
-    /// <see cref="ComputedStyle"/> where any animation- or transition-driven
-    /// property values overlay the static cascade. Returns
-    /// <paramref name="staticStyle"/> unchanged when no animation /
-    /// transition is in flight for <paramref name="element"/>.
-    /// <paramref name="parentFrame"/>, when given, is the parent's style for
-    /// this frame, whose animated font the element's font-relative values
-    /// follow, and <paramref name="rootFrame"/> the root's font for this
-    /// frame, which its rem and rlh values follow.
-    /// </summary>
-    public ComputedStyle Compose(Element element, ComputedStyle staticStyle, double nowMs, ComputedStyle? parentFrame = null, RootFontFrame? rootFrame = null)
+    /// <summary>Updates CSS animations and transitions from the static cascade
+    /// before a frame or a computed-style read samples the element.</summary>
+    public void ObserveStyle(Element element, ComputedStyle staticStyle)
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(staticStyle);
-
-        // 1. Detect cascade-level animation declaration changes and feed
-        //    the AnimationEngine so it starts/stops instances. Compare
-        //    structurally so a re-cascade with the same shorthand doesn't
-        //    reset playback.
-        //    Only elements that declare animations keep an entry, so the
-        //    elements a page removes do not stay reachable from here.
-        // [Spec] CSS Animations 1 §3: display: none ends the element's animations.
         var decls = IsUndisplayed(staticStyle) ? [] : BuildDeclarations(staticStyle);
         if (_lastDecls.TryGetValue(element, out var prior) ? !DeclsEqual(prior, decls) : decls.Count > 0)
         {
@@ -256,8 +239,7 @@ public sealed class AnimationCompositor
             }
         }
 
-        // 2. Start, retarget or cancel transitions for the properties whose
-        //    static value changed since the before-change style.
+        // Compare the static values before and after this style change.
         if (!_beforeChange.TryGetValue(element, out var before))
         {
             _beforeChange.Add(element, staticStyle);
@@ -284,9 +266,25 @@ public sealed class AnimationCompositor
                 ForgetUndisplayedDescendants(element);
             }
         }
+    }
 
-        // 3. Overlay the animation and transition samples. A transition
-        //    applies at the transition origin and wins (§3.2).
+    /// <summary>
+    /// Sample the engines at <paramref name="nowMs"/> and return a
+    /// <see cref="ComputedStyle"/> where any animation- or transition-driven
+    /// property values overlay the static cascade. Returns
+    /// <paramref name="staticStyle"/> unchanged when no animation /
+    /// transition is in flight for <paramref name="element"/>.
+    /// <paramref name="parentFrame"/>, when given, is the parent's style for
+    /// this frame, whose animated font the element's font-relative values
+    /// follow, and <paramref name="rootFrame"/> the root's font for this
+    /// frame, which its rem and rlh values follow.
+    /// </summary>
+    public ComputedStyle Compose(Element element, ComputedStyle staticStyle, double nowMs, ComputedStyle? parentFrame = null, RootFontFrame? rootFrame = null)
+    {
+        ObserveStyle(element, staticStyle);
+
+        // Overlay the animation and transition samples. A transition
+        // applies at the transition origin and wins (§3.2).
         var followed = FontFrame.FollowParent(element, staticStyle, parentFrame, rootFrame);
         var composed = Overlay(element, followed, rootFrame);
         if (!ReferenceEquals(composed, followed))
