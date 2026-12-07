@@ -1,52 +1,133 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
-using WasmLinker = Wasmtime.Linker;
+using WasmEngine = Wasmtime.Engine;
 using WasmStore = Wasmtime.Store;
 
 namespace Starling.Bindings;
 
 /// <summary>
-/// The libwasmtime C API that Wasmtime.Dotnet does not expose: tags, exception
-/// references, and host functions that can throw into wasm. The declarations and
-/// layouts follow the C headers of the Wasmtime release in the Wasmtime package.
+/// The libwasmtime C API that Starling calls for modules, linking, instances, functions,
+/// tables, memories, tags and exceptions. Wasmtime.Dotnet supplies only the engine and
+/// the store: its module, instance and function types read value types through
+/// <c>wasm_valtype_kind</c>, which aborts the process for exnref and the GC reference
+/// types that a page's module may use. The declarations and layouts follow the C
+/// headers of the Wasmtime release in the Wasmtime package.
 /// </summary>
 internal static unsafe partial class WasmtimeNative
 {
     // Wasmtime.Dotnet imports the same name, so both bind to one library image.
     private const string Library = "wasmtime";
 
+    // wasmtime_extern_kind_t, the kind of an instance's export or a linker definition.
+    public const byte ExternKindFunc = 0;
+    public const byte ExternKindGlobal = 1;
+    public const byte ExternKindTable = 2;
+    public const byte ExternKindMemory = 3;
     public const byte ExternKindTag = 5;
 
-    // Wasmtime.Dotnet keeps the context and linker pointers private. UnsafeAccessor
-    // reaches the IntPtr field. It cannot reach Linker.handle, a SafeHandle of a
+    // wasm_externkind_t, the kind of a module's import or export type. It numbers tags
+    // differently from wasmtime_extern_kind_t.
+    public const byte ExternTypeFunc = 0;
+    public const byte ExternTypeGlobal = 1;
+    public const byte ExternTypeTable = 2;
+    public const byte ExternTypeMemory = 3;
+    public const byte ExternTypeTag = 4;
+
+    private const byte WasmPageSizeLog2 = 16;
+
+    // Wasmtime.Dotnet keeps the context and engine pointers private. UnsafeAccessor
+    // reaches the IntPtr field. It cannot reach Engine.handle, a SafeHandle of a
     // non-public type, so reflection with a literal name reads that field. The
     // trimmer keeps a field named that way.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "contextHandle")]
     private static extern ref IntPtr StoreContextField(WasmStore store);
 
-    private static readonly FieldInfo? LinkerHandleField =
-        typeof(WasmLinker).GetField("handle", BindingFlags.NonPublic | BindingFlags.Instance);
+    private static readonly FieldInfo? EngineHandleField =
+        typeof(WasmEngine).GetField("handle", BindingFlags.NonPublic | BindingFlags.Instance);
 
     /// <summary>The store's <c>wasmtime_context_t*</c>.</summary>
     /// <exception cref="MissingFieldException">The Wasmtime package renamed the field.</exception>
     public static IntPtr Context(WasmStore store) => StoreContextField(store);
 
-    /// <summary>The linker's <c>wasmtime_linker_t*</c>. The caller keeps the linker alive
+    /// <summary>The engine's <c>wasm_engine_t*</c>. The caller keeps the engine alive
     /// while it uses the pointer.</summary>
     /// <exception cref="InvalidOperationException">The Wasmtime package changed the field.</exception>
-    public static IntPtr LinkerHandle(WasmLinker linker)
+    public static IntPtr EngineHandle(WasmEngine engine)
     {
-        if (LinkerHandleField?.GetValue(linker) is not SafeHandle handle)
+        if (EngineHandleField?.GetValue(engine) is not SafeHandle handle)
         {
             throw new InvalidOperationException(
-                "Wasmtime.Linker has no SafeHandle field named 'handle'. The Wasmtime package changed its internals.");
+                "Wasmtime.Engine has no SafeHandle field named 'handle'. The Wasmtime package changed its internals.");
         }
 
         return handle.DangerousGetHandle();
+    }
+
+    /// <summary>The message of <paramref name="error"/>, a <c>wasmtime_error_t*</c>, which this deletes.</summary>
+    public static string TakeErrorMessage(IntPtr error)
+    {
+        WasmByteVec message;
+        wasmtime_error_message(error, &message);
+        var text = ReadUtf8(message.Data, checked((int)message.Size));
+        wasm_byte_vec_delete(&message);
+        wasmtime_error_delete(error);
+        return text;
+    }
+
+    /// <summary>The message of <paramref name="trap"/>, a <c>wasm_trap_t*</c>, which this deletes.</summary>
+    public static string TakeTrapMessage(IntPtr trap)
+    {
+        WasmByteVec message;
+        wasm_trap_message(trap, &message);
+        var size = checked((int)message.Size);
+
+        // wasm_message_t counts a trailing NUL.
+        if (size > 0 && message.Data[size - 1] == 0)
+        {
+            size--;
+        }
+
+        var text = ReadUtf8(message.Data, size);
+        wasm_byte_vec_delete(&message);
+        wasm_trap_delete(trap);
+        return text;
+    }
+
+    /// <summary>The UTF-8 text of a borrowed <c>wasm_name_t</c>.</summary>
+    public static string ReadName(WasmByteVec* name) => ReadUtf8(name->Data, checked((int)name->Size));
+
+    // An empty vector may have a null data pointer, which Encoding rejects.
+    private static string ReadUtf8(byte* data, int length) => length == 0 ? "" : Encoding.UTF8.GetString(data, length);
+
+    /// <summary>The parameter and result types of a borrowed <c>wasm_functype_t*</c>.</summary>
+    public static WasmFunctionSignature ReadSignature(IntPtr funcType) =>
+        new(ClassifyValTypes(wasm_functype_params(funcType)), ClassifyValTypes(wasm_functype_results(funcType)));
+
+    private static ImmutableArray<WasmValueType> ClassifyValTypes(WasmValTypeVec* types)
+    {
+        var builder = ImmutableArray.CreateBuilder<WasmValueType>(checked((int)types->Size));
+        for (nuint i = 0; i < types->Size; i++)
+        {
+            builder.Add(ClassifyValType(types->Data[i]));
+        }
+
+        return builder.MoveToImmutable();
+    }
+
+    /// <summary>A new <c>wasm_memorytype_t*</c> of 64 KiB pages that the caller owns.</summary>
+    public static IntPtr NewMemoryType(ulong minimum, ulong? maximum)
+    {
+        IntPtr memoryType;
+        ThrowIfError(
+            wasmtime_memorytype_new(
+                minimum, maximum.HasValue, maximum ?? 0, is64: false, shared: false, WasmPageSizeLog2, &memoryType),
+            "Creating a memory type");
+        return memoryType;
     }
 
     /// <summary>Throws when <paramref name="error"/> is a <c>wasmtime_error_t*</c>, which this deletes.</summary>
@@ -57,12 +138,7 @@ internal static unsafe partial class WasmtimeNative
             return;
         }
 
-        WasmByteVec message;
-        wasmtime_error_message(error, &message);
-        var text = Encoding.UTF8.GetString(message.Data, checked((int)message.Size));
-        wasm_byte_vec_delete(&message);
-        wasmtime_error_delete(error);
-        throw new InvalidOperationException($"{operation} failed: {text}");
+        throw new InvalidOperationException($"{operation} failed: {TakeErrorMessage(error)}");
     }
 
     /// <summary>A trap that wasm cannot catch. The host function that returns it gives up ownership.</summary>
@@ -247,6 +323,153 @@ internal static unsafe partial class WasmtimeNative
     public static partial void wasmtime_val_unroot(WasmtimeVal* value);
 
     [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_module_new(IntPtr engine, byte* wasm, nuint length, IntPtr* module);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_module_validate(IntPtr engine, byte* wasm, nuint length);
+
+    [LibraryImport(Library)]
+    public static partial void wasmtime_module_delete(IntPtr module);
+
+    /// <summary>The caller owns the vector and deletes it with <see cref="wasm_importtype_vec_delete"/>.</summary>
+    [LibraryImport(Library)]
+    public static partial void wasmtime_module_imports(IntPtr module, WasmPointerVec* imports);
+
+    /// <summary>The caller owns the vector and deletes it with <see cref="wasm_exporttype_vec_delete"/>.</summary>
+    [LibraryImport(Library)]
+    public static partial void wasmtime_module_exports(IntPtr module, WasmPointerVec* exports);
+
+    [LibraryImport(Library)]
+    public static partial void wasm_importtype_vec_delete(WasmPointerVec* imports);
+
+    [LibraryImport(Library)]
+    public static partial void wasm_exporttype_vec_delete(WasmPointerVec* exports);
+
+    [LibraryImport(Library)]
+    public static partial WasmByteVec* wasm_importtype_module(IntPtr importType);
+
+    [LibraryImport(Library)]
+    public static partial WasmByteVec* wasm_importtype_name(IntPtr importType);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_importtype_type(IntPtr importType);
+
+    [LibraryImport(Library)]
+    public static partial WasmByteVec* wasm_exporttype_name(IntPtr exportType);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_exporttype_type(IntPtr exportType);
+
+    [LibraryImport(Library)]
+    public static partial byte wasm_externtype_kind(IntPtr externType);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_externtype_as_functype_const(IntPtr externType);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_externtype_as_tabletype_const(IntPtr externType);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_externtype_as_memorytype_const(IntPtr externType);
+
+    [LibraryImport(Library)]
+    private static partial WasmValTypeVec* wasm_functype_results(IntPtr funcType);
+
+    /// <summary>Borrowed from the table type.</summary>
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_tabletype_element(IntPtr tableType);
+
+    /// <summary>Takes ownership of <paramref name="element"/>.</summary>
+    [LibraryImport(Library)]
+    public static partial IntPtr wasm_tabletype_new(IntPtr element, WasmLimits* limits);
+
+    [LibraryImport(Library)]
+    public static partial void wasm_tabletype_delete(IntPtr tableType);
+
+    [LibraryImport(Library)]
+    private static partial IntPtr wasmtime_memorytype_new(
+        ulong minimum,
+        [MarshalAs(UnmanagedType.U1)] bool hasMaximum,
+        ulong maximum,
+        [MarshalAs(UnmanagedType.U1)] bool is64,
+        [MarshalAs(UnmanagedType.U1)] bool shared,
+        byte pageSizeLog2,
+        IntPtr* memoryType);
+
+    [LibraryImport(Library)]
+    public static partial ulong wasmtime_memorytype_minimum(IntPtr memoryType);
+
+    [LibraryImport(Library)]
+    public static partial void wasm_memorytype_delete(IntPtr memoryType);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_linker_new(IntPtr engine);
+
+    [LibraryImport(Library)]
+    public static partial void wasmtime_linker_delete(IntPtr linker);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_linker_instantiate(
+        IntPtr linker, IntPtr context, IntPtr module, WasmtimeInstance* instance, IntPtr* trap);
+
+    [LibraryImport(Library)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static partial bool wasmtime_instance_export_get(
+        IntPtr context, WasmtimeInstance* instance, byte* name, nuint nameLength, WasmtimeExtern* item);
+
+    /// <summary>Returns a <c>wasm_functype_t*</c> that the caller owns.</summary>
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_func_type(IntPtr context, WasmtimeFunc* function);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_func_call(
+        IntPtr context, WasmtimeFunc* function, WasmtimeVal* args, nuint argCount,
+        WasmtimeVal* results, nuint resultCount, IntPtr* trap);
+
+    /// <summary>The function's <c>VMFuncRef</c>: one address per function for the store's life.</summary>
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_func_to_raw(IntPtr context, WasmtimeFunc* function);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_table_new(
+        IntPtr context, IntPtr tableType, WasmtimeVal* initial, WasmtimeTable* table);
+
+    /// <summary>Returns a <c>wasm_tabletype_t*</c> that the caller owns.</summary>
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_table_type(IntPtr context, WasmtimeTable* table);
+
+    [LibraryImport(Library)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static partial bool wasmtime_table_get(IntPtr context, WasmtimeTable* table, ulong index, WasmtimeVal* value);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_table_set(IntPtr context, WasmtimeTable* table, ulong index, WasmtimeVal* value);
+
+    [LibraryImport(Library)]
+    public static partial ulong wasmtime_table_size(IntPtr context, WasmtimeTable* table);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_table_grow(
+        IntPtr context, WasmtimeTable* table, ulong delta, WasmtimeVal* initial, ulong* previousSize);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_memory_new(IntPtr context, IntPtr memoryType, WasmtimeMemory* memory);
+
+    [LibraryImport(Library)]
+    public static partial byte* wasmtime_memory_data(IntPtr context, WasmtimeMemory* memory);
+
+    [LibraryImport(Library)]
+    public static partial nuint wasmtime_memory_data_size(IntPtr context, WasmtimeMemory* memory);
+
+    /// <summary>The size in pages.</summary>
+    [LibraryImport(Library)]
+    public static partial ulong wasmtime_memory_size(IntPtr context, WasmtimeMemory* memory);
+
+    [LibraryImport(Library)]
+    public static partial IntPtr wasmtime_memory_grow(
+        IntPtr context, WasmtimeMemory* memory, ulong delta, ulong* previousSize);
+
+    [LibraryImport(Library)]
     public static partial IntPtr wasmtime_linker_define(
         IntPtr linker, IntPtr context, byte* module, nuint moduleLength, byte* name, nuint nameLength,
         WasmtimeExtern* item);
@@ -262,15 +485,6 @@ internal static unsafe partial class WasmtimeNative
         delegate* unmanaged[Cdecl]<IntPtr, void> finalizer);
 
     [LibraryImport(Library)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    public static partial bool wasmtime_linker_get(
-        IntPtr linker, IntPtr context, byte* module, nuint moduleLength, byte* name, nuint nameLength,
-        WasmtimeExtern* result);
-
-    [LibraryImport(Library)]
-    public static partial void wasmtime_extern_delete(WasmtimeExtern* item);
-
-    [LibraryImport(Library)]
     public static partial IntPtr wasmtime_caller_context(IntPtr caller);
 
     [LibraryImport(Library)]
@@ -284,6 +498,9 @@ internal static unsafe partial class WasmtimeNative
 
     [LibraryImport(Library)]
     private static partial IntPtr wasmtime_trap_new(byte* message, nuint length);
+
+    [LibraryImport(Library)]
+    private static partial void wasm_trap_message(IntPtr trap, WasmByteVec* message);
 
     [LibraryImport(Library)]
     public static partial void wasm_trap_delete(IntPtr trap);
@@ -355,12 +572,12 @@ internal struct WasmtimeVal
     [FieldOffset(8)]
     public WasmtimeExternRef ExternRef;
 
-    // The first field of wasmtime_func_t. Zero means a null funcref.
+    /// <summary>A store ID of zero is a null funcref.</summary>
     [FieldOffset(8)]
-    public ulong FuncRefStoreId;
+    public WasmtimeFunc FuncRef;
 }
 
-/// <summary><c>wasmtime_extern_t</c>, with only the tag case declared.</summary>
+/// <summary><c>wasmtime_extern_t</c>, without the global and shared memory cases.</summary>
 [StructLayout(LayoutKind.Explicit, Size = 32)]
 internal struct WasmtimeExtern
 {
@@ -368,7 +585,119 @@ internal struct WasmtimeExtern
     public byte Kind;
 
     [FieldOffset(8)]
+    public WasmtimeFunc Func;
+
+    [FieldOffset(8)]
+    public WasmtimeTable Table;
+
+    [FieldOffset(8)]
+    public WasmtimeMemory Memory;
+
+    [FieldOffset(8)]
     public WasmtimeTag Tag;
+}
+
+// The function, table, memory and instance handles index into one store. Passing one
+// with another store's context may abort the process, so each owner checks the store.
+
+/// <summary><c>wasmtime_func_t</c>. A store ID of zero is a null funcref.</summary>
+[StructLayout(LayoutKind.Sequential, Size = 16)]
+internal struct WasmtimeFunc
+{
+    public ulong StoreId;
+    private IntPtr _private;
+}
+
+/// <summary><c>wasmtime_table_t</c>.</summary>
+[StructLayout(LayoutKind.Explicit, Size = 24)]
+internal struct WasmtimeTable
+{
+    [FieldOffset(0)]
+    public ulong StoreId;
+
+    [FieldOffset(8)]
+    private uint _private1;
+
+    [FieldOffset(16)]
+    private uint _private2;
+}
+
+/// <summary><c>wasmtime_memory_t</c>.</summary>
+[StructLayout(LayoutKind.Explicit, Size = 24)]
+internal struct WasmtimeMemory
+{
+    [FieldOffset(0)]
+    public ulong StoreId;
+
+    [FieldOffset(8)]
+    private uint _private1;
+
+    [FieldOffset(16)]
+    private uint _private2;
+}
+
+/// <summary><c>wasmtime_instance_t</c>.</summary>
+[StructLayout(LayoutKind.Sequential, Size = 16)]
+internal struct WasmtimeInstance
+{
+    public ulong StoreId;
+    private nuint _private;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct WasmLimits
+{
+    public uint Minimum;
+    public uint Maximum;
+}
+
+/// <summary>A <c>wasm_importtype_vec_t</c> or <c>wasm_exporttype_vec_t</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct WasmPointerVec
+{
+    public nuint Size;
+    public IntPtr* Data;
+}
+
+/// <summary>Owns a <c>wasmtime_module_t*</c>. Modules are reference counted, so any thread may release one.</summary>
+internal sealed class WasmtimeModuleHandle : SafeHandle
+{
+    public WasmtimeModuleHandle(IntPtr module)
+        : base(IntPtr.Zero, ownsHandle: true) => SetHandle(module);
+
+    public override bool IsInvalid => handle == IntPtr.Zero;
+
+    protected override bool ReleaseHandle()
+    {
+        WasmtimeNative.wasmtime_module_delete(handle);
+        return true;
+    }
+}
+
+/// <summary>Owns a <c>wasmtime_linker_t*</c>.</summary>
+internal sealed class WasmtimeLinkerHandle : SafeHandle
+{
+    public WasmtimeLinkerHandle(IntPtr linker)
+        : base(IntPtr.Zero, ownsHandle: true) => SetHandle(linker);
+
+    public override bool IsInvalid => handle == IntPtr.Zero;
+
+    protected override bool ReleaseHandle()
+    {
+        WasmtimeNative.wasmtime_linker_delete(handle);
+        return true;
+    }
+}
+
+/// <summary>A function type as the JS API sees it.</summary>
+internal sealed record WasmFunctionSignature(ImmutableArray<WasmValueType> Parameters, ImmutableArray<WasmValueType> Results)
+{
+    /// <summary>Whether script can pass every parameter and result. [WASM-JS-API] makes a call
+    /// with a v128 or exnref a TypeError. Starling also has no conversion for references.</summary>
+    public bool ScriptCanCall => Parameters.All(IsNumeric) && Results.All(IsNumeric);
+
+    private static bool IsNumeric(WasmValueType type) =>
+        type is WasmValueType.I32 or WasmValueType.I64 or WasmValueType.F32 or WasmValueType.F64;
 }
 
 [StructLayout(LayoutKind.Sequential)]

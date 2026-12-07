@@ -8,7 +8,6 @@ using System.Text;
 using Starling.Js.Runtime;
 using WasmEngine = Wasmtime.Engine;
 using WasmFunction = Wasmtime.Function;
-using WasmLinker = Wasmtime.Linker;
 using WasmStore = Wasmtime.Store;
 
 namespace Starling.Bindings;
@@ -26,6 +25,9 @@ internal sealed unsafe class WasmRealmState
     private readonly List<WasmMemoryObject> _memories = [];
     private readonly List<WeakReference<WasmTagObject>> _tags = [];
     private readonly Dictionary<uint, WeakReference<WasmExceptionObject>> _exceptions = [];
+
+    // A function lives as long as the store, so its address never names another function.
+    private readonly Dictionary<IntPtr, JsObject> _functions = [];
     private int _nextExceptionCachePrune = FirstCachePrune;
     private int _nextTagCachePrune = FirstCachePrune;
     private WasmJsTagObject? _jsTag;
@@ -33,12 +35,18 @@ internal sealed unsafe class WasmRealmState
     private WasmExnRoot? _takenException;
     private ExceptionDispatchInfo? _hostFault;
 
-    public WasmRealmState(Lazy<WasmEngine> engine, JsRealm realm, JsObject tagPrototype, JsObject exceptionPrototype)
+    public WasmRealmState(
+        Lazy<WasmEngine> engine,
+        JsRealm realm,
+        JsObject tagPrototype,
+        JsObject exceptionPrototype,
+        JsObject runtimeErrorPrototype)
     {
         _store = new Lazy<WasmStore>(() => new WasmStore(engine.Value));
         Realm = realm;
         TagPrototype = tagPrototype;
         ExceptionPrototype = exceptionPrototype;
+        RuntimeErrorPrototype = runtimeErrorPrototype;
     }
 
     public WasmStore Store => _store.Value;
@@ -49,8 +57,11 @@ internal sealed unsafe class WasmRealmState
 
     public JsObject ExceptionPrototype { get; }
 
-    // This state holds the store, so the pointer stays valid while the state lives.
-    private IntPtr Context => WasmtimeNative.Context(Store);
+    public JsObject RuntimeErrorPrototype { get; }
+
+    /// <summary>The store's context. This state holds the store, so the pointer stays
+    /// valid while the state lives.</summary>
+    public IntPtr Context => WasmtimeNative.Context(Store);
 
     /// <summary>[WASM-JS-API] "get the JavaScript exception tag": allocated in the store on first use.</summary>
     public WasmJsTagObject JsTag
@@ -97,14 +108,19 @@ internal sealed unsafe class WasmRealmState
     }
 
     /// <summary>Defines an import of <paramref name="tag"/>, which this store owns.</summary>
-    public void DefineTag(WasmLinker linker, string module, string name, WasmTagObject tag)
+    public void DefineTag(WasmtimeLinkerHandle linker, string module, string name, WasmTagObject tag)
     {
         if (!Owns(tag))
         {
             throw new InvalidOperationException("The tag belongs to another realm's store.");
         }
 
-        var item = new WasmtimeExtern { Kind = WasmtimeNative.ExternKindTag, Tag = tag.Native };
+        Define(linker, module, name, new WasmtimeExtern { Kind = WasmtimeNative.ExternKindTag, Tag = tag.Native });
+    }
+
+    /// <summary>Defines <paramref name="item"/>, which this store owns, in <paramref name="linker"/>.</summary>
+    public void Define(WasmtimeLinkerHandle linker, string module, string name, WasmtimeExtern item)
+    {
         var moduleBytes = Encoding.UTF8.GetBytes(module);
         var nameBytes = Encoding.UTF8.GetBytes(name);
         IntPtr error;
@@ -112,45 +128,26 @@ internal sealed unsafe class WasmRealmState
         fixed (byte* namePointer = nameBytes)
         {
             error = WasmtimeNative.wasmtime_linker_define(
-                WasmtimeNative.LinkerHandle(linker), Context,
+                linker.DangerousGetHandle(), Context,
                 modulePointer, (nuint)moduleBytes.Length, namePointer, (nuint)nameBytes.Length, &item);
         }
 
         GC.KeepAlive(linker);
-        WasmtimeNative.ThrowIfError(error, $"Defining tag {module}.{name}");
+        WasmtimeNative.ThrowIfError(error, $"Defining import {module}.{name}");
     }
 
-    /// <summary>[WASM-JS-API] "create a Tag object" for a tag that <paramref name="linker"/>
-    /// holds under <paramref name="module"/> and <paramref name="name"/>.</summary>
-    public WasmTagObject LinkedTag(WasmLinker linker, string module, string name)
+    /// <summary>[WASM-JS-API] the Exported Function cache: the script function for a
+    /// function address, made by <paramref name="create"/> the first time.</summary>
+    public JsObject FunctionObject(WasmtimeFunc function, Func<JsObject> create)
     {
-        var moduleBytes = Encoding.UTF8.GetBytes(module);
-        var nameBytes = Encoding.UTF8.GetBytes(name);
-        WasmtimeExtern item;
-        bool found;
-        fixed (byte* modulePointer = moduleBytes)
-        fixed (byte* namePointer = nameBytes)
+        var address = WasmtimeNative.wasmtime_func_to_raw(Context, &function);
+        if (!_functions.TryGetValue(address, out var cached))
         {
-            found = WasmtimeNative.wasmtime_linker_get(
-                WasmtimeNative.LinkerHandle(linker), Context,
-                modulePointer, (nuint)moduleBytes.Length, namePointer, (nuint)nameBytes.Length, &item);
+            cached = create();
+            _functions.Add(address, cached);
         }
 
-        GC.KeepAlive(linker);
-        if (!found)
-        {
-            throw new InvalidOperationException($"The linker holds no {module}.{name}.");
-        }
-
-        var kind = item.Kind;
-        var tag = item.Tag;
-        WasmtimeNative.wasmtime_extern_delete(&item);
-        if (kind != WasmtimeNative.ExternKindTag)
-        {
-            throw new InvalidOperationException($"The linker holds {module}.{name} as extern kind {kind}, not a tag.");
-        }
-
-        return TagObjectFor(tag);
+        return cached;
     }
 
     /// <summary>[WASM-JS-API] "create a host function", the throw steps: a thrown
@@ -225,9 +222,9 @@ internal sealed unsafe class WasmRealmState
         }
     }
 
-    // [WASM-JS-API] "create a Tag object from a tag address": the cached object, or a new
-    // one when the tag has none or script dropped it.
-    private WasmTagObject TagObjectFor(WasmtimeTag tag)
+    /// <summary>[WASM-JS-API] "create a Tag object from a tag address": the cached object, or a
+    /// new one when the tag has none or script dropped it.</summary>
+    public WasmTagObject TagObjectFor(WasmtimeTag tag)
     {
         var context = Context;
         for (var i = _tags.Count - 1; i >= 0; i--)
@@ -556,7 +553,7 @@ internal static unsafe class WasmPayloadMarshal
                 return data != IntPtr.Zero && GCHandle.FromIntPtr(data).Target is JsValue value
                     ? new WasmPayloadValue.ExternRef(value)
                     : new WasmPayloadValue.Opaque();
-            case WasmtimeVal.KindFuncRef when field.FuncRefStoreId == 0:
+            case WasmtimeVal.KindFuncRef when field.FuncRef.StoreId == 0:
                 return new WasmPayloadValue.FuncRef(null);
             default:
                 return new WasmPayloadValue.Opaque();

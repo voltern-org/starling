@@ -1,92 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Collections.Immutable;
 using System.Globalization;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Starling.Js.Runtime;
-using WasmFunctionImport = Wasmtime.FunctionImport;
-using WasmLinker = Wasmtime.Linker;
-using WasmValueKind = Wasmtime.ValueKind;
 
 namespace Starling.Bindings;
 
 /// <summary>
 /// [WASM-JS-API] "create a host function": a script function that a module imports.
-/// Wasmtime calls it through the C API rather than Wasmtime.Dotnet, because only a
-/// host function that returns the trap of <c>wasmtime_context_set_exception</c> can
-/// throw an exception that wasm catches.
+/// Only a host function that returns the trap of <c>wasmtime_context_set_exception</c>
+/// can throw an exception that wasm catches.
 /// </summary>
 internal sealed unsafe class WasmHostImport
 {
     private readonly WasmRealmState _state;
     private readonly JsValue _function;
-    private readonly ImmutableArray<WasmValueType> _results;
+    private readonly WasmFunctionSignature _signature;
     private readonly string _description;
 
-    private WasmHostImport(WasmRealmState state, JsValue function, ImmutableArray<WasmValueType> results, string description)
+    private WasmHostImport(WasmRealmState state, JsValue function, WasmFunctionSignature signature, string description)
     {
         _state = state;
         _function = function;
-        _results = results;
+        _signature = signature;
         _description = description;
     }
 
-    /// <summary>Defines <paramref name="function"/> in <paramref name="linker"/> under the import's name.</summary>
-    /// <exception cref="NotSupportedException">The import's type uses a value type Starling cannot build.</exception>
-    public static void Define(WasmLinker linker, WasmRealmState state, WasmFunctionImport import, JsValue function)
+    /// <summary>Defines <paramref name="function"/> in <paramref name="linker"/> as the import
+    /// <paramref name="module"/>.<paramref name="name"/> of type <paramref name="funcType"/>,
+    /// a <c>wasm_functype_t*</c> that this borrows.</summary>
+    public static void Define(
+        WasmtimeLinkerHandle linker, WasmRealmState state, string module, string name, IntPtr funcType, JsValue function)
     {
-        var parameters = ToValueTypes(import.Parameters);
-        var results = ToValueTypes(import.Results);
-        var linkerHandle = WasmtimeNative.LinkerHandle(linker);
-        var target = new WasmHostImport(state, function, results, $"{import.ModuleName}.{import.Name}");
-        var moduleBytes = Encoding.UTF8.GetBytes(import.ModuleName);
-        var nameBytes = Encoding.UTF8.GetBytes(import.Name);
-        var funcType = WasmtimeNative.NewFuncType(parameters.AsSpan(), results.AsSpan());
-        try
+        var target = new WasmHostImport(state, function, WasmtimeNative.ReadSignature(funcType), $"{module}.{name}");
+        var moduleBytes = Encoding.UTF8.GetBytes(module);
+        var nameBytes = Encoding.UTF8.GetBytes(name);
+        IntPtr error;
+        fixed (byte* modulePointer = moduleBytes)
+        fixed (byte* namePointer = nameBytes)
         {
-            IntPtr error;
-            fixed (byte* module = moduleBytes)
-            fixed (byte* name = nameBytes)
-            {
-                // Nothing may throw between allocating env and this call: Wasmtime owns
-                // env from the call on, even if the definition fails.
-                var env = GCHandle.ToIntPtr(GCHandle.Alloc(target));
-                error = WasmtimeNative.wasmtime_linker_define_func(
-                    linkerHandle, module, (nuint)moduleBytes.Length, name, (nuint)nameBytes.Length,
-                    funcType, &Call, env, &Release);
-            }
-
-            GC.KeepAlive(linker);
-            WasmtimeNative.ThrowIfError(error, $"Defining import {target._description}");
-        }
-        finally
-        {
-            WasmtimeNative.wasm_functype_delete(funcType);
-        }
-    }
-
-    private static ImmutableArray<WasmValueType> ToValueTypes(IReadOnlyList<WasmValueKind> kinds)
-    {
-        var builder = ImmutableArray.CreateBuilder<WasmValueType>(kinds.Count);
-        foreach (var kind in kinds)
-        {
-            builder.Add(kind switch
-            {
-                WasmValueKind.Int32 => WasmValueType.I32,
-                WasmValueKind.Int64 => WasmValueType.I64,
-                WasmValueKind.Float32 => WasmValueType.F32,
-                WasmValueKind.Float64 => WasmValueType.F64,
-                WasmValueKind.V128 => WasmValueType.V128,
-                WasmValueKind.FuncRef => WasmValueType.FuncRef,
-                WasmValueKind.ExternRef => WasmValueType.ExternRef,
-                _ => throw new NotSupportedException($"Starling cannot import a function that takes or returns {kind}."),
-            });
+            // Nothing may throw between allocating env and this call: Wasmtime owns
+            // env from the call on, even if the definition fails.
+            var env = GCHandle.ToIntPtr(GCHandle.Alloc(target));
+            error = WasmtimeNative.wasmtime_linker_define_func(
+                linker.DangerousGetHandle(),
+                modulePointer, (nuint)moduleBytes.Length, namePointer, (nuint)nameBytes.Length,
+                funcType, &Call, env, &Release);
         }
 
-        return builder.MoveToImmutable();
+        GC.KeepAlive(linker);
+        WasmtimeNative.ThrowIfError(error, $"Defining import {target._description}");
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -158,10 +123,17 @@ internal sealed unsafe class WasmHostImport
     {
         try
         {
+            // [WASM-JS-API] "run a host function": the TypeError enters wasm as a thrown value.
+            if (!_signature.ScriptCanCall)
+            {
+                throw new JsThrow(_state.Realm.NewTypeError(
+                    $"WebAssembly import {_description} takes or returns a type that Starling cannot pass to script"));
+            }
+
             var jsArgs = new JsValue[args.Length];
             for (var i = 0; i < jsArgs.Length; i++)
             {
-                jsArgs[i] = ToJsValue(args[i]);
+                jsArgs[i] = WebAssemblyBinding.FromWasmValue(args[i]);
             }
 
             var realm = _state.Realm;
@@ -179,21 +151,11 @@ internal sealed unsafe class WasmHostImport
         }
     }
 
-    private JsValue ToJsValue(WasmtimeVal value) => value.Kind switch
-    {
-        WasmtimeVal.KindI32 => JsValue.Number(value.I32),
-        WasmtimeVal.KindI64 => JsValue.BigInt(new BigInteger(value.I64)),
-        WasmtimeVal.KindF32 => JsValue.Number(BitConverter.UInt32BitsToSingle(value.F32Bits)),
-        WasmtimeVal.KindF64 => JsValue.Number(BitConverter.UInt64BitsToDouble(value.F64Bits)),
-        _ => throw new JsThrow(_state.Realm.NewTypeError(
-            $"WebAssembly import {_description} takes a value type that Starling cannot pass to script")),
-    };
-
     private void WriteResults(JsValue result, Span<WasmtimeVal> results)
     {
         if (results.Length == 1)
         {
-            results[0] = ToWasmValue(result, _results[0]);
+            results[0] = ToWasmValue(result, _signature.Results[0]);
             return;
         }
 
@@ -210,7 +172,7 @@ internal sealed unsafe class WasmHostImport
         var values = result.AsObject;
         for (var i = 0; i < results.Length; i++)
         {
-            results[i] = ToWasmValue(values.Get(i.ToString(CultureInfo.InvariantCulture)), _results[i]);
+            results[i] = ToWasmValue(values.Get(i.ToString(CultureInfo.InvariantCulture)), _signature.Results[i]);
         }
     }
 
@@ -232,7 +194,7 @@ internal sealed unsafe class WasmHostImport
                 Kind = WasmtimeVal.KindF64,
                 F64Bits = BitConverter.DoubleToUInt64Bits(WebAssemblyBinding.ToWasmF64(realm, value)),
             },
-            _ => throw new JsThrow(realm.NewTypeError($"Unsupported WebAssembly value type '{type}'")),
+            _ => throw new InvalidOperationException($"A WebAssembly import returns a value of type {type}."),
         };
     }
 }
