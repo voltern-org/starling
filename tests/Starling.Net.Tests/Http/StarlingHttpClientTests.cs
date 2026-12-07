@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AwesomeAssertions;
+using Starling.Spec;
 using StarlingUrlParser = global::Starling.Url.UrlParser;
 
 namespace Starling.Net.Tests.Http;
@@ -144,6 +145,22 @@ public class StarlingHttpClientTests
     }
 
     [TestMethod]
+    [Spec("RFC9112", "https://www.rfc-editor.org/rfc/rfc9112#section-9.3", "9.3 Persistence")]
+    public async Task HTTP_1_0_response_without_keep_alive_is_not_reused_for_the_next_request()
+    {
+        using var server = await Http10Server.StartAsync();
+        using var client = new StarlingHttpClient();
+
+        var first = await client.GetAsync($"http://127.0.0.1:{server.Port}/a", CancellationToken.None);
+        var second = await client.GetAsync($"http://127.0.0.1:{server.Port}/b", CancellationToken.None);
+
+        first.IsOk.Should().BeTrue($"got {(first.IsOk ? "Ok" : first.Error.ToString())}");
+        second.IsOk.Should().BeTrue($"got {(second.IsOk ? "Ok" : second.Error.ToString())}");
+        Encoding.ASCII.GetString(first.Value.Body.Span).Should().Be("/a");
+        Encoding.ASCII.GetString(second.Value.Body.Span).Should().Be("/b");
+    }
+
+    [TestMethod]
     public async Task Returns_UnsupportedScheme_for_file_url()
     {
         using var client = new StarlingHttpClient();
@@ -242,6 +259,80 @@ internal sealed class StubHttpServer : IDisposable
             }
         }
         return false;
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _listener.Stop();
+        try { _accept.Wait(TimeSpan.FromSeconds(2)); } catch { }
+        _cts.Dispose();
+    }
+}
+
+/// <summary>
+/// Answers one request per connection with an HTTP/1.0 response that has no
+/// <c>Connection</c> header, so the connection is not persistent. The socket
+/// stays open, and a second request on it gets a reset with no response.
+/// </summary>
+internal sealed class Http10Server : IDisposable
+{
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly Task _accept;
+
+    public int Port { get; }
+
+    private Http10Server(TcpListener listener)
+    {
+        _listener = listener;
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        _accept = Task.Run(AcceptLoop);
+    }
+
+    public static Task<Http10Server> StartAsync()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return Task.FromResult(new Http10Server(listener));
+    }
+
+    private async Task AcceptLoop()
+    {
+        try
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                var socket = await _listener.AcceptSocketAsync(_cts.Token);
+                _ = Task.Run(() => ServeAsync(socket));
+            }
+        }
+        catch (OperationCanceledException) { /* shutting down */ }
+        catch (ObjectDisposedException) { /* listener closed */ }
+        catch (SocketException) { /* listener closed */ }
+    }
+
+    private async Task ServeAsync(Socket socket)
+    {
+        using (socket)
+        {
+            try
+            {
+                var buffer = new byte[8192];
+                var received = await socket.ReceiveAsync(buffer, _cts.Token);
+                var requestLine = Encoding.ASCII.GetString(buffer, 0, received);
+                var path = requestLine.Split(' ')[1];
+                var response = $"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {path.Length}\r\n\r\n{path}";
+                await socket.SendAsync(Encoding.ASCII.GetBytes(response), _cts.Token);
+
+                if (await socket.ReceiveAsync(buffer, _cts.Token) > 0)
+                {
+                    socket.LingerState = new LingerOption(true, 0);
+                }
+            }
+            catch (OperationCanceledException) { /* shutting down */ }
+            catch (SocketException) { /* peer disconnected */ }
+        }
     }
 
     public void Dispose()

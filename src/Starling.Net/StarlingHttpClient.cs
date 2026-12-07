@@ -64,6 +64,7 @@ public sealed partial class StarlingHttpClient : IDisposable
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(60),
             EnableMultipleHttp2Connections = true,
             ConnectCallback = _connector.ConnectAsync,
+            PlaintextStreamFilter = Http10PersistenceStream.Filter,
         };
 
         _http = CreateClient(_handler, ownsHandler: true);
