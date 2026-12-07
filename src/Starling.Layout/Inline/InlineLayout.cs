@@ -2333,7 +2333,7 @@ internal sealed partial class InlineLayout
         public int BalanceGroup { get; set; }
 
         public double WrapRight => balance is null ? Right
-            : Math.Min(Right, Left + balance.WidthAt(BalanceGroup));
+            : Math.Max(Left, Right - (Width - balance.WidthAt(BalanceGroup)));
 
         /// <summary>
         /// CSS Break 3 §5.4 <c>box-decoration-break: clone</c>: the start

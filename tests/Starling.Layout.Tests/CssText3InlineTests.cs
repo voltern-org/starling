@@ -71,6 +71,23 @@ public sealed class CssText3InlineTests
     }
 
     [TestMethod]
+    [Spec("css-text-4", "https://www.w3.org/TR/css-text-4/#text-wrap-style", section: "7.1")]
+    [DataRow("left")]
+    [DataRow("right")]
+    public void Balance_equalizes_space_left_after_float_intrusion(string side)
+    {
+        var root = Layout($$"""
+            <body style="margin:0;font:20px/30px monospace">
+              <div style="width:270px;text-wrap:balance"><div style="float:{{side}};width:107px;height:56px"></div>111 22 33 444 555 666 7777 888 9999</div>
+            </body>
+            """, new Size(400, 200));
+
+        var lines = Fragments(root).Where(static f => f.Text != " ").GroupBy(static f => f.Y)
+            .Select(static line => string.Join(" ", line.Select(static f => f.Text)));
+        lines.Should().Equal("111 22 33", "444 555", "666 7777 888 9999");
+    }
+
+    [TestMethod]
     [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#valdef-white-space-pre", section: "3")]
     public void Preformatted_text_overflows_its_line_beside_a_float_without_retrying()
     {
