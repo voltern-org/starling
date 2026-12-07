@@ -62,6 +62,45 @@ internal sealed class GridLineNames
         return ordinal > 0 ? (int)line : -(int)line;
     }
 
+    public static int FindSpanEdge(GridLineNames? names, string name, int count, int anchor, int explicitTracks, bool forward)
+    {
+        if (names is not null && names._lines.TryGetValue(name, out var lines))
+        {
+            // The anchor is a track index. Line names use one-based CSS lines.
+            var index = lines.BinarySearch(anchor + 1);
+            var first = index < 0 ? ~index : index;
+            if (forward)
+            {
+                if (index >= 0)
+                {
+                    first++;
+                }
+
+                var available = lines.Count - first;
+                if (count <= available)
+                {
+                    return lines[first + count - 1] - 1;
+                }
+
+                count -= available;
+            }
+            else
+            {
+                if (count <= first)
+                {
+                    return lines[first - count] - 1;
+                }
+
+                count -= first;
+            }
+        }
+
+        // Only implicit lines beyond the explicit grid in the direction of
+        // the span have the requested name.
+        long edge = forward ? (long)Math.Max(anchor, explicitTracks) + count : (long)Math.Min(anchor, 0) - count;
+        return (int)Math.Clamp(edge, int.MinValue, int.MaxValue);
+    }
+
     private static bool ContainsNames(CssValue? template) => template switch
     {
         CssFunctionValue { Name: nameof(CssTokenType.LeftSquare) } => true,

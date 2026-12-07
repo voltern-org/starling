@@ -491,8 +491,8 @@ internal sealed class GridLayout
     /// </summary>
     private static AxisSpec ResolveAxisSpec(ComputedStyle? style, PropertyId startId, PropertyId endId, int explicitTracks, GridLineNames? names)
     {
-        Classify(style?.Get(startId), names, explicitTracks, isStart: true, out var sk, out var sn);
-        Classify(style?.Get(endId), names, explicitTracks, isStart: false, out var ek, out var en);
+        Classify(style?.Get(startId), names, explicitTracks, isStart: true, out var sk, out var sn, out var startName);
+        Classify(style?.Get(endId), names, explicitTracks, isStart: false, out var ek, out var en, out var endName);
 
         // Resolve a 1-based (possibly negative) line number to a 0-based index;
         // negative lines count from the end of the explicit grid. Indices
@@ -511,7 +511,9 @@ internal sealed class GridLayout
         }
         if (sk == LineKind.Line && ek == LineKind.Span)
         {
-            return new AxisSpec { Start = L(sn), Span = Math.Max(1, en) };
+            var start = L(sn);
+            var span = endName is null ? en : GridLineNames.FindSpanEdge(names, endName, en, start, explicitTracks, forward: true) - start;
+            return new AxisSpec { Start = start, Span = Math.Max(1, span) };
         }
 
         if (sk == LineKind.Line)
@@ -522,7 +524,7 @@ internal sealed class GridLayout
         if (sk == LineKind.Span && ek == LineKind.Line)
         {
             var b = L(en);
-            var a = b - Math.Max(1, sn);
+            var a = startName is null ? b - sn : GridLineNames.FindSpanEdge(names, startName, sn, b, explicitTracks, forward: false);
             if (a < 0)
             {
                 a = 0;
@@ -538,12 +540,12 @@ internal sealed class GridLayout
         }
         if (sk == LineKind.Span)
         {
-            return new AxisSpec { Start = -1, Span = Math.Max(1, sn) };
+            return new AxisSpec { Start = -1, Span = startName is null ? sn : 1 };
         }
 
         if (ek == LineKind.Span)
         {
-            return new AxisSpec { Start = -1, Span = Math.Max(1, en) };
+            return new AxisSpec { Start = -1, Span = endName is null ? en : 1 };
         }
 
         return new AxisSpec { Start = -1, Span = 1 };
@@ -565,10 +567,11 @@ internal sealed class GridLayout
         return names;
     }
 
-    private static void Classify(CssValue? value, GridLineNames? names, int explicitTracks, bool isStart, out LineKind kind, out int number)
+    private static void Classify(CssValue? value, GridLineNames? names, int explicitTracks, bool isStart, out LineKind kind, out int number, out string? spanName)
     {
         kind = LineKind.Auto;
         number = 0;
+        spanName = null;
         switch (value)
         {
             case CssNumber num when (int)num.Value != 0:
@@ -578,7 +581,7 @@ internal sealed class GridLayout
             case CssValueList list:
                 {
                     var sawSpan = false;
-                    var count = 0;
+                    int? count = null;
                     string? name = null;
                     foreach (var v in list.Values)
                     {
@@ -596,15 +599,16 @@ internal sealed class GridLayout
                         }
                     }
 
-                    if (sawSpan && count > 0)
+                    if (sawSpan && (count > 0 || count is null && name is not null))
                     {
                         kind = LineKind.Span;
-                        number = count;
+                        number = count ?? 1;
+                        spanName = name;
                     }
-                    else if (!sawSpan && name is not null && count != 0)
+                    else if (!sawSpan && name is not null && count is { } ordinal && ordinal != 0)
                     {
                         kind = LineKind.Line;
-                        number = GridLineNames.Resolve(names, name, count, explicitTracks);
+                        number = GridLineNames.Resolve(names, name, ordinal, explicitTracks);
                     }
 
                     return;

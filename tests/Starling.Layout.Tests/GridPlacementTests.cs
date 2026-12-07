@@ -134,6 +134,26 @@ public sealed class GridPlacementTests
     }
 
     [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#line-placement", section: "8.3")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-placement-errors", section: "8.3.1")]
+    public void Named_spans_count_matching_lines_from_the_opposite_edge()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template-columns:[mark] 10px 20px [mark] 30px 40px [mark] 50px; grid-auto-columns:5px; grid-auto-rows:8px">
+              <div id="forward" style="grid-column:1 / span 2 mark"></div>
+              <div id="backward" style="grid-column:span mark / 5"></div>
+              <div id="implicit" style="grid-column:4 / span mark 2"></div>
+              <div id="unanchored" style="grid-row:4; grid-column:span 2 mark / auto"></div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "forward")!.Frame.Should().Be(new Rect(0, 0, 100, 8));
+        ById(root, "backward")!.Frame.Should().Be(new Rect(30, 8, 70, 8));
+        ById(root, "implicit")!.Frame.Should().Be(new Rect(60, 16, 95, 8));
+        ById(root, "unanchored")!.Frame.Should().Be(new Rect(0, 24, 10, 8));
+    }
+
+    [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#repeat-to-fill", section: "7.2.3.2")]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#line-placement", section: "8.3")]
     public void Repeated_grid_lines_count_each_boundary_once_from_either_end()
