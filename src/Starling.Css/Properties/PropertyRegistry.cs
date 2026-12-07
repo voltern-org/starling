@@ -581,7 +581,7 @@ public static partial class PropertyRegistry
         }
 
         // [Spec] CSS Cascade 5 §7.3: a CSS-wide keyword on a shorthand applies to each of its longhands.
-        if (values is [var keyword] && IsCssWideKeyword(keyword) && ShorthandLonghands.TryGetValue(name, out var longhands))
+        if (values is [var keyword] && IsCssWideKeyword(keyword) && TryGetShorthandLonghands(name, out var longhands))
         {
             foreach (var longhand in longhands)
             {
@@ -597,12 +597,14 @@ public static partial class PropertyRegistry
         }
     }
 
+    private static bool TryGetShorthandLonghands(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out PropertyId[]? longhands)
+        => ShorthandLonghands.TryGetValue(name, out longhands) || LonghandsWithOwnShorthand.TryGetValue(name, out longhands);
+
     // The longhands a declaration of `name` sets, for a value that is parsed
     // only after substitution.
     private static bool TryGetDeclaredLonghands(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out PropertyId[]? longhands)
     {
-        if (ShorthandLonghands.TryGetValue(name, out longhands)
-            || LonghandsWithOwnShorthand.TryGetValue(name, out longhands))
+        if (TryGetShorthandLonghands(name, out longhands))
         {
             return true;
         }
