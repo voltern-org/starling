@@ -74,6 +74,7 @@ public sealed class PropertyGrammarTests
         ("border-bottom-right-radius", "5px 10px", "-5px"),
         ("border-bottom-style", "dashed", "wavy"),
         ("border-bottom-width", "thick", "-1px"),
+        ("border-collapse", "collapse", "hidden"),
         ("border-color", "red blue", "red 10px"),
         ("border-end-end-radius", "5px", "-5px"),
         ("border-end-start-radius", "5px", "-5px"),
