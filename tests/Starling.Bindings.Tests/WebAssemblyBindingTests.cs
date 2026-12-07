@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using AwesomeAssertions;
+using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
 
@@ -346,8 +347,63 @@ public sealed class WebAssemblyBindingTests
         env.Runtime.GetGlobal("compileErrorShape").AsString.Should().Be("true:true:CompileError");
     }
 
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#dom-webassembly-validate", "validate")]
+    public async Task Module_that_uses_exception_handling_validates_and_runs()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(ExceptionHandlingModuleBytes())}}]);
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            let uncaught;
+            try { instance.exports.throwUncaught(); } catch (e) { uncaught = e; }
+            globalThis.answer = [
+                WebAssembly.validate(bytes),
+                instance.exports.rethrowAndCatch(41),
+                uncaught instanceof WebAssembly.RuntimeError
+            ].join();
+            globalThis.instantiated = null;
+            WebAssembly.instantiate(bytes).then(
+                function (result) { globalThis.instantiated = result.instance.exports.rethrowAndCatch(1); },
+                function (error) { globalThis.instantiated = String(error); });
+        """);
+
+        await FetchTests.PumpUntil(env.Runtime, () => !env.Runtime.GetGlobal("instantiated").IsNull);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,42,true");
+        env.Runtime.GetGlobal("instantiated").AsNumber.Should().Be(2);
+    }
+
+    private const string WasmJsApi = "wasm-js-api";
+
     private static string ByteList(byte[] bytes) =>
         string.Join(",", bytes.Select(b => "0x" + b.ToString("x2")));
+
+    // (module
+    //   (tag $e (param i32))
+    //   (func (export "rethrowAndCatch") (param i32) (result i32)
+    //     (block $outer (result i32)
+    //       (try_table (catch $e $outer)
+    //         (block $inner (result exnref)
+    //           (try_table (catch_all_ref $inner)
+    //             (throw $e (local.get 0)))
+    //           (unreachable))
+    //         (throw_ref))
+    //       (unreachable))
+    //     (i32.const 1)
+    //     (i32.add))
+    //   (func (export "throwUncaught")
+    //     (throw $e (i32.const 7))))
+    private static byte[] ExceptionHandlingModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x0d,0x03,0x60,0x01,0x7f,0x00,0x60,
+        0x01,0x7f,0x01,0x7f,0x60,0x00,0x00,0x03,0x03,0x02,0x01,0x02,0x0d,0x03,0x01,0x00,
+        0x00,0x07,0x23,0x02,0x0f,0x72,0x65,0x74,0x68,0x72,0x6f,0x77,0x41,0x6e,0x64,0x43,
+        0x61,0x74,0x63,0x68,0x00,0x00,0x0d,0x74,0x68,0x72,0x6f,0x77,0x55,0x6e,0x63,0x61,
+        0x75,0x67,0x68,0x74,0x00,0x01,0x0a,0x28,0x02,0x1f,0x00,0x02,0x7f,0x1f,0x40,0x01,
+        0x00,0x00,0x00,0x02,0x69,0x1f,0x40,0x01,0x03,0x00,0x20,0x00,0x08,0x00,0x0b,0x00,
+        0x0b,0x0a,0x0b,0x00,0x0b,0x41,0x01,0x6a,0x0b,0x06,0x00,0x41,0x07,0x08,0x00,0x0b,
+    ];
 
     private static byte[] ImportedFunctionModuleBytes() =>
     [

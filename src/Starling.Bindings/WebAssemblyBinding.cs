@@ -49,6 +49,7 @@ public static class WebAssemblyBinding
             .WithRelaxedSIMD(enable: true, deterministic: true)
             .WithBulkMemory(true)
             .WithMultiValue(true)
+            .WithExceptions(true)
             .WithMaximumStackSize(WasmtimeMaximumStackSize);
     }
 

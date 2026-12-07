@@ -39,7 +39,7 @@
     <!-- Crypto: pure-managed TLS support (consumed from M2 onward) -->
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.5.0" />
 
-    <PackageVersion Include="Wasmtime" Version="44.0.0" />
+    <PackageVersion Include="Wasmtime" Version="50.0.1" />
 
     <!-- Aspire orchestration + observability (Starling.AppHost + Starling.ServiceDefaults). -->
     <!-- YARP hosting integration: serves the repo-root sites/ directory at stable
