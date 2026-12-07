@@ -145,6 +145,9 @@ public sealed class ComputedStyle
     ];
 
     private static readonly CssLength ZeroWidth = new(0, CssLengthUnit.Px);
+    private static readonly CssLength ThinWidth = new(1, CssLengthUnit.Px);
+    private static readonly CssLength MediumWidth = new(3, CssLengthUnit.Px);
+    private static readonly CssLength ThickWidth = new(5, CssLengthUnit.Px);
 
     // CSS Backgrounds 3 §3.3, CSS UI 4 §3.2, CSS Multicol 1 §4.2: a line
     // width computes to 0 when its style is none or hidden.
@@ -156,15 +159,22 @@ public sealed class ComputedStyle
             {
                 values[(int)width] = ZeroWidth;
             }
+            else if (values[(int)width] is CssKeyword keyword)
+            {
+                values[(int)width] = keyword.Name switch
+                {
+                    "thin" => ThinWidth,
+                    "medium" => MediumWidth,
+                    "thick" => ThickWidth,
+                    _ => keyword,
+                };
+            }
         }
 
         // CSS Multicol 1 §4.2 uses the border-width snapping algorithm from CSS Values 4 §6.
         var rule = values[(int)PropertyId.ColumnRuleWidth];
         var ruleWidth = rule switch
         {
-            CssKeyword { Name: "thin" } => 1,
-            CssKeyword { Name: "medium" } => 3,
-            CssKeyword { Name: "thick" } => 5,
             CssLength { Unit: CssLengthUnit.Px } length => length.Value,
             _ => 0,
         };

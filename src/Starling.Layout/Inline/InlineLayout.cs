@@ -165,6 +165,7 @@ internal sealed partial class InlineLayout
         LineVerticalExtent savedVerticalExtent = default;
         var savedLineCount = 0;
         var savedFragmentCount = 0;
+        var savedEdgeCount = 0;
 
         for (var runIndex = 0; runIndex < runs.Count; runIndex++)
         {
@@ -177,6 +178,7 @@ internal sealed partial class InlineLayout
                     savedVerticalExtent = line.VerticalExtent;
                     savedLineCount = lines.Count;
                     savedFragmentCount = fragments.Count;
+                    savedEdgeCount = endEdges.Count;
                 }
 
                 if (oof.Begin && outOfFlowDepth == 1)
@@ -208,12 +210,10 @@ internal sealed partial class InlineLayout
                     lines.RemoveRange(savedLineCount, lines.Count - savedLineCount);
                     line.VerticalExtent = savedVerticalExtent;
 
-                    // Moving the open words to the next line would drag the
-                    // out-of-flow box's fragments with them.
-                    if (fragments.Count > savedFragmentCount)
-                    {
-                        openWords = null;
-                    }
+                    // The positioned box keeps its own fragments. Words on
+                    // either side still belong to the same in-flow line.
+                    fragments.RemoveRange(savedFragmentCount, fragments.Count - savedFragmentCount);
+                    endEdges.RemoveRange(savedEdgeCount, endEdges.Count - savedEdgeCount);
                 }
 
                 continue;
@@ -2605,15 +2605,20 @@ internal sealed partial class InlineLayout
 
     private static bool HasCollapsedSpaceBefore(List<(TextBox Owner, int Index)> fragments, double x, double y)
     {
-        if (fragments.Count == 0)
+        for (var i = fragments.Count - 1; i >= 0; i--)
         {
-            return false;
+            var (owner, index) = fragments[i];
+            var last = owner.Fragments[index];
+            if (last.Y != y || Math.Abs(last.X + last.Width - x) >= 0.01)
+            {
+                return false;
+            }
+            if (last.Text.Length != 0 || last.Width != 0)
+            {
+                return IsWhitespaceText(last.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces;
+            }
         }
-
-        var (owner, index) = fragments[^1];
-        var last = owner.Fragments[index];
-        return last.Y == y && Math.Abs(last.X + last.Width - x) < 0.01
-            && IsWhitespaceText(last.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces;
+        return false;
     }
 
     private double FollowingUnbrokenAdvance(List<InlineRun> runs, int first, ComputedStyle? containerStyle, double spare, double space)
