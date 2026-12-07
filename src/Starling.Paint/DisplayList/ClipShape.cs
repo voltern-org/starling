@@ -257,6 +257,8 @@ public abstract record ClipShape
             CssEllipseShape ellipse => EllipseShape(ellipse, bx, by, bw, bh),
             CssInsetShape inset => InsetShape(inset, bx, by, bw, bh),
             CssPolygonShape polygon => PolygonShape(polygon, bx, by, bw, bh),
+            CssCommandShape commands => Svg.SvgRenderer.PathDataRegion(
+                commands.ResolvePath(bw, bh, Resolve).Data, commands.Rule == CssFillRule.EvenOdd, Matrix3x2.CreateTranslation((float)bx, (float)by)),
             CssPathShape path => Svg.SvgRenderer.PathDataRegion(
                 path.Data, path.FillRule == CssFillRule.EvenOdd, Matrix3x2.CreateTranslation((float)bx, (float)by)),
             _ => null,

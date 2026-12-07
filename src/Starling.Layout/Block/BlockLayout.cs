@@ -590,7 +590,8 @@ internal sealed partial class BlockLayout
             child.Frame.Width + child.Margin.Horizontal,
             child.Frame.Height + child.Margin.Vertical,
             floats.X,
-            floats.X + containerWidth);
+            floats.X + containerWidth,
+            child);
         child.Frame = child.Frame with
         {
             X = placement.X - floats.X + child.Margin.Left,

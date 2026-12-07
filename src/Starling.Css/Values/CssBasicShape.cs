@@ -6,7 +6,7 @@ using Starling.Css.Cssom;
 namespace Starling.Css.Values;
 
 // CSS Shapes 1 §4 / CSS Masking 1 §1 — basic-shape value types.
-// Used by clip-path (and shape-outside, shape-inside in the future).
+// Used by clip-path and shape-outside.
 
 /// <summary>
 /// Geometry-box keyword that can accompany a basic shape, or stand alone as
@@ -346,7 +346,12 @@ public sealed record CssClipPath : CssValue
             return "url(\"#" + UrlFragmentId + "\")";
         }
 
-        var box = GeometryBox switch
+        return SerializeShapeAndBox(Shape, GeometryBox);
+    }
+
+    internal static string SerializeShapeAndBox(CssBasicShape? shape, CssGeometryBox geometryBox)
+    {
+        var box = geometryBox switch
         {
             CssGeometryBox.MarginBox => "margin-box",
             CssGeometryBox.BorderBox => "border-box",
@@ -357,9 +362,9 @@ public sealed record CssClipPath : CssValue
             CssGeometryBox.ViewBox => "view-box",
             _ => null,
         };
-        return Shape is null ? box ?? "none"
-            : box is null ? Shape.ToString()
-            : Shape + " " + box;
+        return shape is null ? box ?? "none"
+            : box is null ? shape.ToString()
+            : shape + " " + box;
     }
 
     /// <summary>
@@ -395,6 +400,17 @@ public sealed record CssClipPath : CssValue
         var shape = CssBasicShapeInterpolation.Interpolate(start.Shape, end.Shape, progress);
         return shape is null ? null : start with { Shape = shape };
     }
+}
+
+/// <summary>A basic shape, a reference box, or both for <c>shape-outside</c>.</summary>
+public sealed record CssShapeOutside(CssBasicShape? Shape, CssGeometryBox GeometryBox) : CssValue
+{
+    internal CssShapeOutside MapLengths(Func<CssLengthPercentage, CssLengthPercentage> map)
+        => Shape is { } shape && shape.MapLengths(map) is { } mapped && !ReferenceEquals(shape, mapped)
+            ? this with { Shape = mapped }
+            : this;
+
+    public override string ToString() => CssClipPath.SerializeShapeAndBox(Shape, GeometryBox);
 }
 
 /// <summary>
@@ -479,6 +495,33 @@ public static class CssBasicShapeParser
         return null;
     }
 
+    internal static CssShapeOutside? TryParseShapeOutside(IReadOnlyList<CssValue> values)
+    {
+        CssBasicShape? shape = null;
+        var box = CssGeometryBox.None;
+        foreach (var value in values)
+        {
+            if (shape is null && value is CssFunctionValue function
+                && TryParseShapeFunction(function) is { } parsed)
+            {
+                shape = parsed;
+            }
+            else if (box == CssGeometryBox.None && value is CssKeyword keyword
+                && GeometryBoxKeywords.TryGetValue(keyword.Name, out var parsedBox)
+                && parsedBox is CssGeometryBox.MarginBox or CssGeometryBox.BorderBox
+                    or CssGeometryBox.PaddingBox or CssGeometryBox.ContentBox)
+            {
+                box = parsedBox;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return shape is null && box == CssGeometryBox.None ? null : new CssShapeOutside(shape, box);
+    }
+
     private static CssBasicShape? TryParseShapeFunction(CssFunctionValue fn)
         => fn.Name switch
         {
@@ -487,6 +530,7 @@ public static class CssBasicShapeParser
             "inset" => TryParseInset(FlattenArgs(fn.Arguments)),
             "polygon" => TryParsePolygon(fn.Arguments), // polygon keeps comma groups
             "path" => TryParsePath(fn.Arguments),
+            "shape" => CssCommandShape.Parse(fn.Arguments),
             "rect" => TryParseRect(FlattenArgs(fn.Arguments)),
             "xywh" => TryParseXywh(FlattenArgs(fn.Arguments)),
             _ => null,
@@ -898,6 +942,24 @@ public static class CssBasicShapeParser
         // top→0%, bottom→100%).
         CssLengthPercentage? x = null, y = null;
 
+        if (flat.Count - i == 4
+            && flat[i] is CssKeyword first && flat[i + 2] is CssKeyword second
+            && TryParseLengthPercentage(flat[i + 1], out var firstOffset)
+            && TryParseLengthPercentage(flat[i + 3], out var secondOffset))
+        {
+            if (first.Name is "left" or "right" && second.Name is "top" or "bottom")
+            {
+                i += 4;
+                return new CssShapePosition(FromEdge(first.Name, firstOffset), FromEdge(second.Name, secondOffset));
+            }
+
+            if (first.Name is "top" or "bottom" && second.Name is "left" or "right")
+            {
+                i += 4;
+                return new CssShapePosition(FromEdge(second.Name, secondOffset), FromEdge(first.Name, firstOffset));
+            }
+        }
+
         while (i < flat.Count && (x is null || y is null))
         {
             var v = flat[i];
@@ -951,6 +1013,9 @@ public static class CssBasicShapeParser
 
         var cx = CssLengthPercentage.FromPercentage(50);
         return new CssShapePosition(x ?? cx, y ?? cx);
+
+        static CssLengthPercentage FromEdge(string edge, CssLengthPercentage offset)
+            => edge is "right" or "bottom" ? HundredMinus(offset) : offset;
     }
 
     private static CssLengthPercentage? MapPositionKeyword(string name)

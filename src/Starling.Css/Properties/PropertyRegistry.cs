@@ -1326,6 +1326,18 @@ public static partial class PropertyRegistry
                 }
                 break;
 
+            case "shape-outside":
+                if (CssBasicShapeParser.TryParseShapeOutside(values) is { } shapeOutside)
+                {
+                    yield return new PropertyDeclaration(PropertyId.ShapeOutside, shapeOutside, important);
+                }
+                else if (values.Count == 1 && (values[0] is CssKeyword { Name: "none" }
+                    or CssUrl or CssFunctionValue || IsCssWideKeyword(values[0])))
+                {
+                    yield return new PropertyDeclaration(PropertyId.ShapeOutside, values[0], important);
+                }
+                break;
+
             // CSS Masking 1 §7 — clip-path: none | <basic-shape> || <geometry-box> | url()
             case "clip-path":
                 {
@@ -1391,7 +1403,7 @@ public static partial class PropertyRegistry
             // CSS Box Model 3 §4: padding longhands must be non-negative.
             PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft
                 or PropertyId.PaddingInlineStart or PropertyId.PaddingInlineEnd
-                or PropertyId.PaddingBlockStart or PropertyId.PaddingBlockEnd
+                or PropertyId.PaddingBlockStart or PropertyId.PaddingBlockEnd or PropertyId.ShapeMargin
                 => !IsNegativeLengthValue(value),
             _ => true,
         };

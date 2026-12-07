@@ -8,8 +8,10 @@ namespace Starling.Layout.Block;
 /// </summary>
 internal sealed class FloatContext
 {
-    private readonly List<Rect> _left = [];
-    private readonly List<Rect> _right = [];
+    private readonly List<PlacedFloat> _left = [];
+    private readonly List<PlacedFloat> _right = [];
+
+    private readonly record struct PlacedFloat(Rect Box, FloatShape? Shape);
 
     // Insertion order across both sides, so a relayout can remove the floats
     // a box placed (see Rollback).
@@ -22,6 +24,10 @@ internal sealed class FloatContext
 
     public int Count => _order.Count;
 
+    public bool HasShapes => _shapeCount > 0;
+
+    private int _shapeCount;
+
     /// <summary>
     /// The edges of the space left between the floats over the band
     /// [<paramref name="top"/>, <paramref name="top"/> + <paramref name="height"/>),
@@ -30,25 +36,92 @@ internal sealed class FloatContext
     /// <paramref name="top"/>.
     /// </summary>
     public (double Left, double Right) EdgesAt(double top, double height, double left, double right)
+        => GetEdges(top, height, left, right, wrap: false);
+
+    public (double Left, double Right) LineEdgesAt(double top, double height, double left, double right)
+        => GetEdges(top, height, left, right, wrap: true);
+
+    private (double Left, double Right) GetEdges(double top, double height, double left, double right, bool wrap)
     {
         var bottom = top + Math.Max(height, 0.01);
         foreach (var f in _left)
         {
-            if (f.Y < bottom && f.Bottom > top && f.Height > 0)
+            if (EdgeAt(f, leftSide: true) is { } edge)
             {
-                left = Math.Max(left, f.Right);
+                left = Math.Max(left, edge);
             }
         }
 
         foreach (var f in _right)
         {
-            if (f.Y < bottom && f.Bottom > top && f.Height > 0)
+            if (EdgeAt(f, leftSide: false) is { } edge)
             {
-                right = Math.Min(right, f.X);
+                right = Math.Min(right, edge);
             }
         }
 
         return (left, right);
+
+        double? EdgeAt(PlacedFloat f, bool leftSide)
+        {
+            if (!Intersects(f.Box.Y, f.Box.Bottom, top, bottom))
+            {
+                return null;
+            }
+
+            if (wrap && f.Shape is { } shape)
+            {
+                return shape.EdgeAt(top, bottom, leftSide);
+            }
+
+            return leftSide ? f.Box.Right : f.Box.X;
+        }
+    }
+
+    private static bool Intersects(double start, double end, double top, double bottom)
+        => start < bottom && end > top && end > start;
+
+    /// <summary>Finds the next block offset to try for an empty line
+    /// that does not fit at <paramref name="top"/>.</summary>
+    public double? NextLineOffset(double top, double height, double firstTop)
+    {
+        var bottom = top + Math.Max(height, 0.01);
+        double? next = null;
+        foreach (var f in _left)
+        {
+            Consider(f);
+        }
+
+        foreach (var f in _right)
+        {
+            Consider(f);
+        }
+
+        return next;
+
+        void Consider(PlacedFloat f)
+        {
+            var start = f.Shape?.Top ?? f.Box.Y;
+            var end = f.Shape?.Bottom ?? f.Box.Bottom;
+            if (!Intersects(start, end, top, bottom))
+            {
+                return;
+            }
+
+            var candidate = end;
+            if (f.Shape is not null)
+            {
+                // A shape can widen the line before its bottom. Bound retry
+                // work for very tall floats while retaining the end offset.
+                var step = Math.Max(1, (end - firstTop) / 4096);
+                candidate = Math.Min(end, top + step);
+            }
+
+            if (next is null || candidate < next)
+            {
+                next = candidate;
+            }
+        }
     }
 
     /// <summary>True when a float's margin box reaches below <paramref name="y"/>.</summary>
@@ -56,7 +129,7 @@ internal sealed class FloatContext
     {
         foreach (var f in _left)
         {
-            if (f.Bottom > y)
+            if (f.Box.Bottom > y)
             {
                 return true;
             }
@@ -64,7 +137,7 @@ internal sealed class FloatContext
 
         foreach (var f in _right)
         {
-            if (f.Bottom > y)
+            if (f.Box.Bottom > y)
             {
                 return true;
             }
@@ -108,19 +181,19 @@ internal sealed class FloatContext
         double? next = null;
         foreach (var f in _left)
         {
-            Consider(f);
+            Consider(f.Box);
         }
 
         foreach (var f in _right)
         {
-            Consider(f);
+            Consider(f.Box);
         }
 
         return next;
 
         void Consider(Rect f)
         {
-            if (f.Y < bottom && f.Bottom > y && f.Height > 0 && (next is null || f.Bottom < next))
+            if (Intersects(f.Y, f.Bottom, y, bottom) && (next is null || f.Bottom < next))
             {
                 next = f.Bottom;
             }
@@ -132,7 +205,7 @@ internal sealed class FloatContext
     /// below <paramref name="top"/>, as far to its side as it goes within the
     /// containing block's edges, and returns its margin box.
     /// </summary>
-    public Rect Place(bool left, double top, double width, double height, double containerLeft, double containerRight)
+    public Rect Place(bool left, double top, double width, double height, double containerLeft, double containerRight, Box.Box child)
     {
         top = Math.Max(top, _lastTop);
         var y = FitY(top, width, height, containerLeft, containerRight);
@@ -140,7 +213,13 @@ internal sealed class FloatContext
         // no lower than this one, so none narrows the band further down.
         var (l, r) = EdgesAt(y, 0, containerLeft, containerRight);
         var rect = new Rect(left ? l : r - width, y, width, height);
-        (left ? _left : _right).Add(rect);
+        var shape = FloatShape.Create(child, rect, containerRight - containerLeft);
+        if (shape is not null)
+        {
+            _shapeCount++;
+        }
+
+        (left ? _left : _right).Add(new PlacedFloat(rect, shape));
         _order.Add(left);
         _lastTops.Push(_lastTop);
         _lastTop = y;
@@ -158,7 +237,7 @@ internal sealed class FloatContext
         {
             foreach (var f in _left)
             {
-                y = Math.Max(y, f.Bottom);
+                y = Math.Max(y, f.Box.Bottom);
             }
         }
 
@@ -166,7 +245,7 @@ internal sealed class FloatContext
         {
             foreach (var f in _right)
             {
-                y = Math.Max(y, f.Bottom);
+                y = Math.Max(y, f.Box.Bottom);
             }
         }
 
@@ -186,6 +265,11 @@ internal sealed class FloatContext
             var left = _order[^1];
             _order.RemoveAt(_order.Count - 1);
             var list = left ? _left : _right;
+            if (list[^1].Shape is not null)
+            {
+                _shapeCount--;
+            }
+
             list.RemoveAt(list.Count - 1);
             _lastTop = _lastTops.Pop();
         }

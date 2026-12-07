@@ -8,7 +8,6 @@ namespace Starling.Css.Spec.Tests.CssShapes1;
 /// <summary>
 /// Property + cascade conformance for
 /// <see href="https://www.w3.org/TR/css-shapes-1/">CSS Shapes Module Level 1</see>.
-/// Parse + cascade level only — float-area shaping is not yet implemented.
 /// </summary>
 [TestClass]
 [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/")]
@@ -31,17 +30,26 @@ public sealed class ShapesTests
 
     [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#shape-outside-property", section: "2.1")]
     [SpecFact]
-    public void Shape_outside_parses_basic_shape_function()
-    {
-        // circle()/inset()/polygon() are <basic-shape> functions (§3).
-        ValueOf("shape-outside: circle(50%)", PropertyId.ShapeOutside).Should().BeOfType<CssFunctionValue>()
-            .Which.Name.Should().Be("circle");
-    }
+    public void Shape_outside_serializes_basic_shape()
+        => ValueOf("shape-outside: circle(50%)", PropertyId.ShapeOutside).ToString()
+            .Should().Be("circle(50% at 50% 50%)");
 
     [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#shape-outside-property", section: "2.1")]
     [SpecFact]
-    public void Shape_outside_parses_shape_box_keyword()
-        => ValueOf("shape-outside: margin-box", PropertyId.ShapeOutside).Should().Be(new CssKeyword("margin-box"));
+    public void Shape_outside_serializes_shape_box_keyword()
+        => ValueOf("shape-outside: margin-box", PropertyId.ShapeOutside).ToString().Should().Be("margin-box");
+
+    [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#shape-outside-property", section: "2.1")]
+    [SpecFact]
+    public void Shape_outside_resolves_lengths_and_serializes_shape_before_box()
+    {
+        const string expected = "circle(20px at 10px 40px) padding-box";
+        var context = CssResolutionContext.Default with { FontSizePx = 10 };
+        var boxFirst = ValueOf("shape-outside: padding-box circle(2em at left 1em top 4em)", PropertyId.ShapeOutside);
+        var shapeFirst = ValueOf("shape-outside: circle(2em at top 4em left 1em) padding-box", PropertyId.ShapeOutside);
+        CssCalcResolver.Resolve(boxFirst, context).ToString().Should().Be(expected);
+        CssCalcResolver.Resolve(shapeFirst, context).ToString().Should().Be(expected);
+    }
 
     [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#shape-margin-property", section: "2.2")]
     [SpecFact]

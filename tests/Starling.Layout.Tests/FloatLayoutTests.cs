@@ -391,6 +391,28 @@ public sealed class FloatLayoutTests
         }
     }
 
+    [TestMethod]
+    [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#relation-to-box-model", section: "2")]
+    [DataRow("span", DisplayName = "Inline block")]
+    [DataRow("img", DisplayName = "Replaced inline")]
+    public void A_tall_inline_moves_short_content_away_from_a_float_shape(string tag)
+    {
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), images: new ImageOfSize(30, 30));
+        var root = engine.LayoutDocument(HtmlParser.Parse($$"""
+            <body style="margin:0; font-size:10px; line-height:10px"><div style="width:200px">
+              <div style="float:left; width:100px; height:100px; shape-outside:inset(12px 60px 0 0)"></div>
+              <span id="short" style="display:inline-block; vertical-align:top; width:20px; height:5px"></span><{{tag}} id="tall" src="x.png"
+                style="display:inline-block; vertical-align:top; width:30px; height:30px"></{{tag}}>
+            </div></body>
+            """), new Size(400, 600));
+
+        var shortBox = FindById(root, "short")!;
+        var tallBox = FindById(root, "tall")!;
+        shortBox.Frame.X.Should().BeApproximately(40, 0.01);
+        tallBox.Frame.X.Should().BeApproximately(60, 0.01);
+        tallBox.Frame.Y.Should().BeApproximately(shortBox.Frame.Y, 0.01);
+    }
+
     private static Box.Box? FindById(Box.Box root, string id)
     {
         if (root.Element?.GetAttribute("id") == id)

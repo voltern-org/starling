@@ -47,6 +47,29 @@ public sealed class CssText3InlineTests
     // ---- white-space ------------------------------------------------------
 
     [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#white-space-phase-2", section: "4.1.2")]
+    [DataRow("normal", false, false, false, DisplayName = "Collapsed spaces without floats")]
+    [DataRow("normal", true, false, false, DisplayName = "Collapsed spaces beside a right float")]
+    [DataRow("pre-wrap", true, false, false, DisplayName = "Hanging spaces on the last line")]
+    [DataRow("pre-wrap", true, true, true, DisplayName = "Preserved spaces before a forced break")]
+    [DataRow("pre", true, false, true, DisplayName = "Preserved spaces in pre")]
+    [DataRow("break-spaces", true, false, true, DisplayName = "Preserved spaces in break-spaces")]
+    public void Right_alignment_accounts_for_the_white_space_mode_at_line_end(
+        string mode, bool shapedFloat, bool forcedBreak, bool spaceContributes)
+    {
+        const string Float = """<div style="float:right; width:100px; height:50px; shape-outside:inset(0 0 0 40px)"></div>""";
+        var root = Layout($$"""
+            <body style="margin:0">
+              <div style="width:200px;text-align:right">{{(shapedFloat ? Float : "")}}<span style="white-space:{{mode}}">X </span>{{(forcedBreak ? "<br>" : "")}}</div>
+            </body>
+            """, new Size(400, 600));
+
+        var fragments = Fragments(root);
+        var final = spaceContributes ? fragments.Last(f => f.Text == " ") : fragments.Single(f => f.Text == "X");
+        (final.X + final.Width).Should().BeApproximately(shapedFloat ? 140 : 200, 0.01);
+    }
+
+    [TestMethod]
     public void WhiteSpace_normal_collapses_runs_and_newlines_onto_one_line()
     {
         var root = Layout(

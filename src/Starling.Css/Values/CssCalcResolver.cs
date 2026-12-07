@@ -24,12 +24,16 @@ public static class CssCalcResolver
             CssValueList list => new CssValueList(ResolveEach(list.Values, ctx)),
             CssFunctionValue fn => new CssFunctionValue(fn.Name, ResolveEach(fn.Arguments, ctx)),
             CssClipPath clip => ResolveClipPath(clip, ctx),
+            CssShapeOutside shape => ResolveShapeOutside(shape, ctx),
             _ => value,
         };
 
     // Separate from Resolve so the lambda's closure is allocated only for clip paths.
     private static CssClipPath ResolveClipPath(CssClipPath clip, CssResolutionContext ctx)
         => clip.MapLengths(lp => Resolve(lp, ctx));
+
+    private static CssShapeOutside ResolveShapeOutside(CssShapeOutside shape, CssResolutionContext ctx)
+        => shape.MapLengths(lp => Resolve(lp, ctx));
 
     /// <summary>
     /// Resolves the lengths of <paramref name="value"/> to px and keeps
@@ -104,17 +108,19 @@ public static class CssCalcResolver
 
                 return false;
             case CssClipPath clip:
-                return ClipPathUsesUnit(clip, matches);
+                return clip.Shape is { } clipShape && ShapeUsesUnit(clipShape, matches);
+            case CssShapeOutside { Shape: { } shape }:
+                return ShapeUsesUnit(shape, matches);
             default:
                 return false;
         }
     }
 
-    // Separate from UsesUnit so the lambda's closure is allocated only for clip paths.
-    private static bool ClipPathUsesUnit(CssClipPath clip, Func<CssLengthUnit, bool> matches)
+    // Separate from UsesUnit so non-shape values allocate no closure.
+    private static bool ShapeUsesUnit(CssBasicShape shape, Func<CssLengthUnit, bool> matches)
     {
         var uses = false;
-        clip.MapLengths(lp =>
+        shape.MapLengths(lp =>
         {
             uses |= lp.Length is { } l ? matches(l.Unit) : lp.Calc is { } c && UsesUnit(c.Expression, matches);
             return lp;
