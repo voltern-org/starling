@@ -1,6 +1,9 @@
+using Starling.Css.Cascade;
+using Starling.Dom;
 using AwesomeAssertions;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.PropertiesValues;
 using Starling.Css.Values;
 using Starling.Spec;
 
@@ -45,6 +48,19 @@ public sealed class TextDecorationTests
     {
         Single("text-decoration: line-through;", PropertyId.TextDecorationLine).Should().Be(new CssKeyword("line-through"));
         Single("text-decoration: overline;", PropertyId.TextDecorationLine).Should().Be(new CssKeyword("overline"));
+    }
+
+    [TestMethod]
+    [Spec("css-text-decor-3", "https://www.w3.org/TR/css-text-decor-3/#text-decoration-property", section: "2.5")]
+    public void Shorthand_keeps_all_the_decoration_lines_in_the_cascade()
+    {
+        var document = new Document();
+        var element = document.CreateElement("span");
+        document.AppendChild(element);
+        element.SetAttribute("style", "text-decoration-line: none; text-decoration: underline overline line-through;");
+        var style = new StyleEngine(new CustomPropertyRegistry()).Compute(element);
+
+        style.DecorationLines.Should().Be(TextDecorationLine.Underline | TextDecorationLine.Overline | TextDecorationLine.LineThrough);
     }
 
     // ---- longhand parsing (CSS Text Decoration 3 §2) ----

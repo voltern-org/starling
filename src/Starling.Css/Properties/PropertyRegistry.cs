@@ -146,6 +146,7 @@ public static partial class PropertyRegistry
         PropertyId.MarkerMid,
         PropertyId.MarkerEnd,
         PropertyId.ClipRule,
+        PropertyId.CaptionSide,
         PropertyId.BorderSpacing,
         PropertyId.BorderCollapse,
     ]);
@@ -549,6 +550,7 @@ public static partial class PropertyRegistry
             PropertyId.VectorEffect => new CssKeyword("none"),
             PropertyId.MarkerStart or PropertyId.MarkerMid or PropertyId.MarkerEnd => new CssKeyword("none"),
 
+            PropertyId.CaptionSide => new CssKeyword("top"),
             PropertyId.TableLayout => new CssKeyword("auto"),
             PropertyId.BorderSpacing => CssLength.Zero,
             PropertyId.BorderCollapse => new CssKeyword("separate"),
@@ -2110,13 +2112,14 @@ public static partial class PropertyRegistry
 
     private static IEnumerable<PropertyDeclaration> ExpandTextDecoration(List<CssValue> values, bool important)
     {
+        List<CssValue>? lines = null;
         foreach (var v in values)
         {
             if (v is CssKeyword k)
             {
                 if (k.Name is "none" or "underline" or "overline" or "line-through" or "blink")
                 {
-                    yield return new PropertyDeclaration(PropertyId.TextDecorationLine, v, important);
+                    (lines ??= []).Add(v);
                 }
                 else if (k.Name is "solid" or "double" or "dotted" or "dashed" or "wavy")
                 {
@@ -2128,7 +2131,7 @@ public static partial class PropertyRegistry
                 }
                 else
                 {
-                    yield return new PropertyDeclaration(PropertyId.TextDecorationLine, v, important);
+                    (lines ??= []).Add(v);
                 }
             }
             else if (IsColorLike(v))
@@ -2139,6 +2142,12 @@ public static partial class PropertyRegistry
             {
                 yield return new PropertyDeclaration(PropertyId.TextDecorationThickness, v, important);
             }
+        }
+
+        if (lines is { } decorations)
+        {
+            yield return new PropertyDeclaration(PropertyId.TextDecorationLine,
+                decorations.Count == 1 ? decorations[0] : new CssValueList(decorations), important);
         }
     }
 

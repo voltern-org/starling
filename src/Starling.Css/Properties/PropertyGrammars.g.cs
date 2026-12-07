@@ -119,6 +119,7 @@ internal static class PropertyGrammars
         ["break-after"] = "auto | avoid | always | all | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region",
         ["break-before"] = "auto | avoid | always | all | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region",
         ["break-inside"] = "auto | avoid | avoid-page | avoid-column | avoid-region",
+        ["caption-side"] = "top | bottom",
         ["caret-color"] = "auto | <color> [auto | <color>]?",
         ["clear"] = "inline-start | inline-end | block-start | block-end | left | right | top | bottom | both-inline | both-block | both | none",
         ["clip-path"] = "<clip-source> | [ <basic-shape> || <geometry-box> ] | none",

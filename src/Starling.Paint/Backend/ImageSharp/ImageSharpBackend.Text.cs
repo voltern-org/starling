@@ -4,6 +4,7 @@ using System.Numerics;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
+using Starling.Css.Values;
 using Starling.Layout.Text;
 
 namespace Starling.Paint.Backend;
@@ -21,12 +22,12 @@ internal sealed partial class ImageSharpBackend
     /// in the coordinates <paramref name="toDevice"/> maps to the canvas's device pixels.
     /// </summary>
     private void DrawTextRun(DrawingCanvas canvas, string text, ShapedRun? shaped, FontSpec spec, float size,
-        double x, double baselineY, Matrix4x4 toDevice, Color color)
+        double x, double baselineY, Matrix4x4 toDevice, Color color, GlyphFitX? fit = null, double offsetX = 0)
     {
         var run = shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
             : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size));
-        if (TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color))
+        if (TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
         {
             return;
         }
@@ -35,13 +36,15 @@ internal sealed partial class ImageSharpBackend
         // glyph cache reuses an outline built at one sub-pixel position at every other, so it is cleared before
         // each run to keep the run's pixels independent of what was drawn before it.
         _textCache.Clear();
-        canvas.DrawText(run.TextBlock, new PointF((float)x, (float)baselineY), -1, Brushes.Solid(color), null);
+        canvas.DrawText(run.TextBlock, new PointF((float)(x + offsetX), (float)baselineY), -1, Brushes.Solid(color), null);
     }
 
     private bool TryDrawGlyphMasks(DrawingCanvas canvas, ImageSharpShapedRun run, double x, double baselineY,
-        Matrix4x4 toDevice, Color color)
+        Matrix4x4 toDevice, Color color, GlyphFitX? fit, double offsetX)
     {
-        if (toDevice.M12 != 0 || toDevice.M21 != 0 || !(toDevice.M11 > 0) || toDevice.M11 != toDevice.M22)
+        if (Math.Abs(toDevice.M12) > GlyphFitX.ZeroTolerance * toDevice.M11
+            || Math.Abs(toDevice.M21) > GlyphFitX.ZeroTolerance * toDevice.M11
+            || !(toDevice.M11 > 0) || toDevice.M11 != toDevice.M22)
         {
             return false;
         }
@@ -69,7 +72,13 @@ internal sealed partial class ImageSharpBackend
             for (var i = 0; i < glyphs.Length; i++)
             {
                 var glyph = glyphs[i];
-                var (pixelX, phaseX) = Snap(((x + glyph.X) * scale) + toDevice.M41);
+                var glyphX = x + glyph.X;
+                if (fit is { } grid)
+                {
+                    glyphX += grid.Correction(glyphX);
+                }
+
+                var (pixelX, phaseX) = Snap(((glyphX + offsetX) * scale) + toDevice.M41);
                 var (pixelY, phaseY) = Snap(((baselineY + glyph.Y) * scale) + toDevice.M42);
                 keys[i] = new GlyphRasterKey(run.Faces[glyph.Face], glyph.GlyphId, scale, phaseX, phaseY);
                 origins[i] = (pixelX, pixelY);
@@ -120,6 +129,25 @@ internal sealed partial class ImageSharpBackend
             ArrayPool<GlyphRasterKey>.Shared.Return(keys, clearArray: true);
             ArrayPool<GlyphMask>.Shared.Return(masks, clearArray: true);
             ArrayPool<(int X, int Y)>.Shared.Return(origins);
+        }
+    }
+
+    // Offscreen glyph masks use the foreground's device grid. A layer can
+    // have a different raster scale and its origin can lie between pixels.
+    private readonly record struct GlyphFitX(double Scale, double Origin)
+    {
+        // Whole turns can leave a sine residue in the computed transform.
+        public const double ZeroTolerance = 1e-14;
+
+        public static GlyphFitX? ForTranslation(Matrix2D matrix, float scale, double cssOffset = 0)
+            => matrix.A == 1 && matrix.D == 1 && Math.Abs(matrix.B) < ZeroTolerance && Math.Abs(matrix.C) < ZeroTolerance
+                ? new GlyphFitX(scale, (float)(matrix.E * scale) + cssOffset * scale)
+                : null;
+
+        public double Correction(double x)
+        {
+            var device = x * Scale + Origin;
+            return (Math.Floor(device + 0.5) - device) / Scale;
         }
     }
 

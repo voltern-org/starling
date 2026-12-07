@@ -54,6 +54,13 @@ internal sealed partial class BlockLayout
 
     public void Layout(Box.Box root)
     {
+        if (IsFloat(root.Style))
+        {
+            LayoutFloatBox(root, _viewport.Width, _viewport.Height);
+            PlaceFloat(root, new FloatSpace(new FloatContext(_viewport.Width), 0, 0), _viewport.Width, 0);
+            return;
+        }
+
         ResolveBoxModel(root, _viewport.Width);
         var contentWidth = _viewport.Width - root.Margin.Horizontal - root.Border.Horizontal - root.Padding.Horizontal;
         // The root's containing block is the viewport (CSS 2.1 §10.1). When the
@@ -271,7 +278,7 @@ internal sealed partial class BlockLayout
         children ??= parent.Children;
         var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));
         var isRoot = outer is null || !IsBlockFlowWithoutFormattingContext(parent);
-        var floats = isRoot ? new FloatSpace(new FloatContext(), 0, 0) : outer!.Value;
+        var floats = isRoot ? new FloatSpace(new FloatContext(containerWidth), 0, 0) : outer!.Value;
         end = Math.Min(end, children.Count);
         for (var i = first; i < end; i++)
         {
@@ -579,10 +586,8 @@ internal sealed partial class BlockLayout
         // (css-contain-2 §3.2). Replaced boxes and text fields keep their
         // intrinsic widths.
         var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight) ?? IntrinsicSizes.ContainedWidth(child) ?? FloatFitContentWidth(child, containerWidth));
-        var childContentHeight = LayoutContents(child, width, explicitHeight, measure: false, reuseHeight: false, floats: null);
-        var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure: false, reuseHeight: false);
-        CenterButtonContent(child, resolvedHeight, childContentHeight);
-        child.Frame = new Rect(0, 0, width + child.Padding.Horizontal + child.Border.Horizontal, resolvedHeight + child.Padding.Vertical + child.Border.Vertical);
+        var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure: false, reuseHeight: false, floats: null);
+        child.Frame = new Rect(0, 0, width + child.Padding.Horizontal + child.Border.Horizontal, height);
 
         // Floats have no reuse key — this re-laid the box wholesale, so the
         // scroll-extent caches up the chain are stale (and a float scroller
@@ -890,7 +895,7 @@ internal sealed partial class BlockLayout
     /// <paramref name="width"/>, sets the margins it passes to its parent's
     /// flow and returns its border-box height.
     /// </summary>
-    private double LayoutAtWidth(Box.Box child, double width, double? explicitHeight, double? containerHeight, bool measure, bool reuseHeight, FloatSpace? floats)
+    internal double LayoutAtWidth(Box.Box child, double width, double? explicitHeight, double? containerHeight, bool measure, bool reuseHeight, FloatSpace? floats)
     {
         // Flex container: hand off to the flex formatting context. Flex sizes
         // its items inside the container's content box; the result replaces
@@ -901,6 +906,11 @@ internal sealed partial class BlockLayout
             childContentHeight = Math.Max(childContentHeight, _inline.PlaceOutsideMarker(child, marker, parentX, parentY));
         }
 
+        // The specified table height is a minimum for its rows (CSS 2.2 §17.5.3).
+        if (explicitHeight is { } specified && Table.TableLayout.IsTable(child))
+        {
+            explicitHeight = Math.Max(specified, childContentHeight);
+        }
         var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure, reuseHeight);
         if (!measure)
         {
@@ -924,47 +934,83 @@ internal sealed partial class BlockLayout
     /// CSS 2.2 §9.5: places a block formatting context root or a block-level
     /// replaced box at the first position at or below its hypothetical top
     /// or <paramref name="borderTop"/> where its border box fits between the floats.
-    /// An auto width shrinks to the space there. As in Chrome, the box's
-    /// margins keep it from the containing block's edges, not from the
-    /// floats.
+    /// An auto width can shrink to the space between the floats.
     /// </summary>
     private void LayoutBesideFloats(
         Box.Box child, double containerWidth, double? containerHeight, ref BlockFlow flow, bool measure, bool reuseHeight, FloatSpace floats, double hypotheticalTop, double? borderTop)
     {
         var context = floats.Context;
         var explicitHeight = child is ImageBox ? null : ClampedHeight(child, containerHeight);
+        var transferredWidth = TransferredWidth(child, explicitHeight);
+        var rtl = child.Parent?.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+        var leftAuto = IsAutoMargin(child.Style, PropertyId.MarginLeft);
+        var rightAuto = IsAutoMargin(child.Style, PropertyId.MarginRight);
+        var stretch = child.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" or "stretch" or "-moz-available" or "-webkit-fill-available" };
+        var margin = child.Margin;
+        var edges = child.Border.Horizontal + child.Padding.Horizontal;
         var top = borderTop ?? hypotheticalTop;
-        double left = 0, right = containerWidth, width = 0, height = 0, band = 0;
-        var laid = false;
-        for (var attempt = 0; attempt < 100; attempt++)
+        double x, width, height;
+        var band = 0d;
+        while (true)
         {
-            var (l, r) = context.EdgesAt(floats.Y + top, band, floats.X, floats.X + containerWidth);
-            var free = l <= floats.X && r >= floats.X + containerWidth;
-            left = Math.Max(l - floats.X, child.Margin.Left);
-            right = Math.Min(r - floats.X, containerWidth - child.Margin.Right);
-            var edges = child.Border.Horizontal + child.Padding.Horizontal;
+            var y = floats.Y + top;
+            var (leftEdge, rightEdge) = context.BlockEdgesAt(y, band);
+            var l = leftEdge - floats.X;
+            var r = rightEdge - floats.X;
+            var narrowed = l > margin.Left || r < containerWidth - margin.Right;
+            // Floats constrain this formatting context. A nested block may
+            // use its negative margin to reach the context's available space.
+            var bandLeft = Math.Max(l, -floats.X);
+            var bandRight = Math.Min(r, context.InlineSize - floats.X);
+            var left = Math.Max(narrowed ? bandLeft : l, margin.Left);
+            var right = Math.Min(narrowed ? bandRight : r, containerWidth - margin.Right);
+            var insideLeft = Math.Max(0, l);
+            var insideRight = Math.Min(containerWidth, r);
+            if (narrowed && stretch && -margin.Horizontal <= insideRight - insideLeft)
+            {
+                // The auto width can shrink to the slot inside the containing
+                // block without making its margin box narrower than zero.
+                left = Math.Max(left, insideLeft);
+                right = Math.Min(right, insideRight);
+            }
+
+            var available = Math.Max(0, right - left - edges);
+            double content;
             if (child is ImageBox image)
             {
                 var (w, h) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
-                width = w + edges;
+                content = w;
                 height = h + image.Padding.Vertical + image.Border.Vertical;
                 SetCollapsedMargins(image, separatesBottom: true);
             }
             else
             {
-                var content = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight), Math.Max(0, right - left - edges));
-                width = content + edges;
-                laid = free || (right > left && width <= right - left + 0.01);
-                if (laid)
+                content = ContentWidth(child, containerWidth, transferredWidth, available);
+                height = 0;
+            }
+
+            width = content + edges;
+            var footprint = Table.TableLayout.IsTable(child) ? Tables.WidthIncludingCaptions(child, content) : width;
+            var slack = right - left - footprint;
+            x = slack > 0 && leftAuto && rightAuto ? left + slack / 2
+                : rtl || (slack > 0 && leftAuto) ? right - footprint
+                : left;
+
+            // A trailing positive margin can extend past the container. A
+            // border box still needs room beside the float's margin box.
+            var overlaps = x < l - 0.01 || x + footprint > r + 0.01;
+            var overflowed = narrowed && (rtl
+                ? x < Math.Max(l, Math.Min(0, margin.Left)) - 0.01
+                : x + footprint > Math.Min(r, containerWidth - Math.Min(0, margin.Right)) + 0.01);
+            var minimumWidthFits = !narrowed || !stretch || -margin.Horizontal <= bandRight - bandLeft;
+            if ((!overlaps && !overflowed && minimumWidthFits) || context.NextBottom(y, y + Math.Max(band, 0.01)) is not { } next)
+            {
+                if (child is not ImageBox)
                 {
                     height = LayoutAtWidth(child, content, explicitHeight, containerHeight, measure, reuseHeight, floats: null);
                 }
-            }
 
-            if (free || (right > left && width <= right - left + 0.01))
-            {
-                // The box fits where it starts; it must fit over its height too.
-                if (free || height <= band + 0.01 || context.EdgesAt(floats.Y + top, height, floats.X, floats.X + containerWidth) == (l, r))
+                if (height <= band + 0.01 || context.BlockEdgesAt(y, height) == (leftEdge, rightEdge))
                 {
                     break;
                 }
@@ -973,23 +1019,12 @@ internal sealed partial class BlockLayout
                 continue;
             }
 
-            if (context.NextBottom(floats.Y + top, floats.Y + top + Math.Max(band, 0.01)) is not { } next)
-            {
-                break;
-            }
-
             top = next - floats.Y;
-        }
-
-        if (child is not ImageBox && !laid)
-        {
-            var content = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight), Math.Max(0, right - left - child.Border.Horizontal - child.Padding.Horizontal));
-            width = content + child.Border.Horizontal + child.Padding.Horizontal;
-            height = LayoutAtWidth(child, content, explicitHeight, containerHeight, measure, reuseHeight, floats: null);
+            band = 0;
         }
 
         flow.Place(child, width, height, borderTop is not null || top != hypotheticalTop ? top : null);
-        child.Frame = child.Frame with { X = left };
+        child.Frame = child.Frame with { X = x };
     }
 
     /// <summary>Combines <paramref name="child"/>'s own margins with the child
@@ -1509,7 +1544,7 @@ internal sealed partial class BlockLayout
     /// The content-box <c>height</c> of <paramref name="box"/> clamped by
     /// <c>min-height</c> and <c>max-height</c>, or null when it is auto.
     /// </summary>
-    private double? ClampedHeight(Box.Box box, double? containerHeight)
+    internal double? ClampedHeight(Box.Box box, double? containerHeight)
         => ContentBoxSize(box, ResolveHeight(box.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true), horizontal: false) is { } height
             ? ClampHeight(box, height, containerHeight)
             : null;

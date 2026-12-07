@@ -114,6 +114,35 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         return (min + spacing, Math.Max(min, max) + spacing);
     }
 
+    internal double WidthIncludingCaptions(Box.Box table, double contentWidth)
+    {
+        var width = contentWidth + table.Padding.Horizontal + table.Border.Horizontal;
+        foreach (var caption in GetStructure(table).Captions)
+        {
+            block.ResolveBoxModel(caption, contentWidth);
+            var edges = caption.Margin.Horizontal + caption.Border.Horizontal + caption.Padding.Horizontal;
+            width = Math.Max(width, block.ContentWidth(caption, contentWidth) + edges);
+        }
+
+        return width;
+    }
+
+    private static bool BelowGrid(Box.Box caption) => caption.Style?.Get(PropertyId.CaptionSide) is CssKeyword { Name: "bottom" };
+
+    internal static Rect GridBorderBox(Box.Box table, Rect bounds)
+    {
+        foreach (var child in table.Children)
+        {
+            if (TableBoxes.Display(child) == "table-caption" && !BlockLayout.IsOutOfFlow(child.Style))
+            {
+                var extent = child.Frame.Height + child.Margin.Vertical;
+                bounds = bounds with { Y = bounds.Y + (BelowGrid(child) ? 0 : extent), Height = bounds.Height - extent };
+            }
+        }
+
+        return bounds with { Height = Math.Max(0, bounds.Height) };
+    }
+
     /// <summary>
     /// Lays out the captions and the grid of <paramref name="table"/> at the
     /// content-box <paramref name="width"/> and returns the content height.
@@ -135,17 +164,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         }
 
         var gridWidth = count > 0 ? x[count] - hs : 0;
-        var y = 0d;
-        foreach (var caption in structure.Captions)
-        {
-            block.ResolveBoxModel(caption, width);
-            var edges = caption.Padding.Horizontal + caption.Border.Horizontal;
-            var outer = Math.Max(0, width - caption.Margin.Horizontal);
-            var height = block.LayoutItem(caption, Math.Max(0, outer - edges), null, subgrid: default, measure)
-                + caption.Padding.Vertical + caption.Border.Vertical;
-            caption.Frame = new Rect(caption.Margin.Left, y + caption.Margin.Top, outer, height);
-            y += height + caption.Margin.Vertical;
-        }
+        var y = LayoutCaptions(below: false, 0);
 
         if (structure.Groups.Any(g => g.Rows.Count > 0))
         {
@@ -183,7 +202,29 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
 
         PlaceColumns(table, x, hs, gridTop, Math.Max(0, y - vs - gridTop), count, rightToLeft);
         table.TableBorders = structure.Borders?.Segments(structure, x, gridTop);
-        return y;
+        return LayoutCaptions(below: true, y);
+
+        double LayoutCaptions(bool below, double cursor)
+        {
+            foreach (var caption in structure.Captions)
+            {
+                if (BelowGrid(caption) != below)
+                {
+                    continue;
+                }
+
+                block.ResolveBoxModel(caption, width);
+                var content = block.ContentWidth(caption, width);
+                var height = block.LayoutAtWidth(caption, content, block.ClampedHeight(caption, null), null, measure, reuseHeight: false, floats: null);
+                // Captions sit outside the grid's padding and border.
+                var offset = below ? table.Padding.Bottom + table.Border.Bottom : -table.Padding.Top - table.Border.Top;
+                caption.Frame = new Rect(caption.Margin.Left - table.Border.Left - table.Padding.Left,
+                    cursor + caption.Margin.Top + offset, content + caption.Padding.Horizontal + caption.Border.Horizontal, height);
+                cursor += height + caption.Margin.Vertical;
+            }
+
+            return cursor;
+        }
     }
 
     /// <summary>

@@ -1143,9 +1143,14 @@ public sealed partial class DisplayListBuilder
 
             var bounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
 
+            if (Starling.Layout.Table.TableLayout.IsTable(box))
+            {
+                bounds = Starling.Layout.Table.TableLayout.GridBorderBox(box, bounds);
+            }
+
             // CSS Backgrounds 3 §5 — the four corner radii (clamped to the box
             // per §5.1 so overlapping radii never exceed the box dimensions).
-            var radii = ReadCornerRadii(style, box.Frame.Width, box.Frame.Height);
+            var radii = ReadCornerRadii(style, bounds.Width, bounds.Height);
 
             // Filter Effects 2 §6 — backdrop-filter. The filtered backdrop patch
             // paints first, beneath everything the element itself paints; the
@@ -1195,7 +1200,7 @@ public sealed partial class DisplayListBuilder
             }
 
             // Borders. Painter renders one stroke per side that has a non-zero width.
-            EmitBorderOrImage(box, frameX, frameY, activeList, current, cull, style, radii, images);
+            EmitBorderOrImage(box, bounds, activeList, current, cull, style, radii, images);
 
             // CSS UI 4 §3 — outline: a ring painted OUTSIDE the border edge,
             // taking no layout space. Emitted here, before any descendant
@@ -2238,16 +2243,16 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    private static void EmitBorderOrImage(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
+    private static void EmitBorderOrImage(Box box, Rect bounds, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
     {
         if (box.TableBorders is not null)
         {
             return;
         }
 
-        if (!TryEmitBorderImage(style, new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Border, list, current, cull, images))
+        if (!TryEmitBorderImage(style, bounds, box.Border, list, current, cull, images))
         {
-            EmitBorders(new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Border, list, current, cull, style, radii);
+            EmitBorders(bounds, box.Border, list, current, cull, style, radii);
         }
     }
 

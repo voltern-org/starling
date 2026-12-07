@@ -47,6 +47,39 @@ public sealed class CssText3InlineTests
     // ---- white-space ------------------------------------------------------
 
     [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#valdef-white-space-pre", section: "3")]
+    public void Preformatted_text_overflows_its_line_beside_a_float_without_retrying()
+    {
+        var root = Layout("""
+            <body style="margin:0;font:16px/20px sans-serif">
+              <div style="float:left;width:40px;height:40px"></div>
+              <div style="white-space:pre;width:70px">abcdefgh</div>
+            </body>
+            """, new Size(400, 600));
+
+        var word = Fragments(root).Single(static f => f.Text == "abcdefgh");
+        word.X.Should().BeApproximately(40, 0.01);
+        word.Y.Should().BeApproximately(0, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#line-box", section: "9.4.2")]
+    [DataRow("<div style='position:absolute'></div><div style='float:left; width:40px; height:20px'></div>", DisplayName = "Out-of-flow siblings")]
+    [DataRow("<div style='height:0'></div>", DisplayName = "In-flow block between lines")]
+    public void An_empty_line_after_a_trailing_br_does_not_separate_blocks(string siblings)
+    {
+        var root = Layout($"""
+            <body style="margin:0;font:15px/20px serif"><div>A<br>{siblings}B</div></body>
+            """, new Size(400, 200));
+        var outer = root.Children.Single().Children.Single();
+        var first = outer.Children.OfType<AnonymousBlockBox>().First();
+        var second = outer.Children.OfType<AnonymousBlockBox>().Last();
+
+        first.Frame.Height.Should().BeApproximately(20, 0.01);
+        second.Frame.Y.Should().BeApproximately(first.Frame.Bottom, 0.01);
+    }
+
+    [TestMethod]
     [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#white-space-phase-2", section: "4.1.2")]
     [DataRow("normal", false, false, false, DisplayName = "Collapsed spaces without floats")]
     [DataRow("normal", true, false, false, DisplayName = "Collapsed spaces beside a right float")]

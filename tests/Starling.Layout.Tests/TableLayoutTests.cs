@@ -19,6 +19,45 @@ public sealed class TableLayoutTests
     private static BlockBox Layout(string html)
         => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
 
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#caption-position", section: "17.4.1")]
+    public void Bottom_caption_and_grid_fit_together_beside_a_float()
+    {
+        var root = Layout("""
+            <body style="margin:0;width:200px"><div style="float:left;width:100px;height:40px"></div>
+              <table style="border-spacing:0;caption-side:bottom">
+                <caption id="caption" style="width:150px;height:30px">Caption</caption>
+                <tr><td id="cell" style="width:80px;height:20px;padding:0"></td></tr>
+              </table></body>
+            """);
+        BorderBox(root, "cell").Should().Be(new Rect(0, 40, 80, 20));
+        BorderBox(root, "caption").Should().Be(new Rect(0, 60, 150, 30));
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#height-layout", section: "17.5.3")]
+    public void Floated_table_height_contains_its_rows()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div id="table" style="float:left;display:table;width:50px;height:10px">
+              <div style="width:200px;height:100px"></div>
+            </div></body>
+            """);
+        BorderBox(root, "table").Should().Be(new Rect(0, 0, 200, 100));
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#model", section: "17.4")]
+    public void Caption_uses_its_specified_width_in_an_empty_table()
+    {
+        var root = Layout("""
+            <body style="margin:0"><table><caption id="caption" style="width:200px;text-align:left">
+              <span style="float:left;width:50px;height:20px"></span>caption
+            </caption></table></body>
+            """);
+        BorderBox(root, "caption").Width.Should().Be(200);
+    }
+
     [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#table-layout", section: "17.5")]
     [SpecFact]
     public void Right_to_left_tables_place_cells_and_columns_from_the_right_edge()

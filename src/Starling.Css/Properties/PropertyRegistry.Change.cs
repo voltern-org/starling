@@ -71,7 +71,7 @@ public static partial class PropertyRegistry
         or PropertyId.LetterSpacing or PropertyId.TextWrap or PropertyId.WordBreak or PropertyId.OverflowWrap
         or PropertyId.Hyphens or PropertyId.TabSize or PropertyId.LineBreak or PropertyId.AnchorName
         or PropertyId.PositionAnchor or PropertyId.PositionArea or PropertyId.AnchorScope or PropertyId.LineClamp
-        or PropertyId.BoxOrient or PropertyId.FontOpticalSizing or PropertyId.TableLayout or PropertyId.BorderSpacing or PropertyId.BorderCollapse
+        or PropertyId.BoxOrient or PropertyId.FontOpticalSizing or PropertyId.TableLayout or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.BorderCollapse
         or PropertyId.BoxDecorationBreak or PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle
             => PropertyChange.Layout,
         PropertyId.ZIndex or PropertyId.BorderTopStyle or PropertyId.BorderRightStyle or PropertyId.BorderBottomStyle

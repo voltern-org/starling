@@ -794,6 +794,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
         pendingImageSources.Add(maskLayer);
         var toLayer = PageToLayer(bounds, px, py, window);
+        var glyphGrid = GlyphFitX.ForTranslation(current, scale);
         maskLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
         {
             c.Save(new DrawingOptions { Transform = toLayer });
@@ -803,7 +804,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     c.Fill(new BackgroundLayerBrush(tiled.Image, tiled.Tiling, BackgroundTiles, _resampler), ToRectPath(bounds));
                     break;
                 case MaskSource.Glyphs glyphs:
-                    DrawGlyphCoverage(c, glyphs.Runs, toLayer);
+                    DrawGlyphCoverage(c, glyphs.Runs, toLayer, glyphGrid);
                     break;
             }
 
@@ -842,7 +843,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
 
     /// <summary>Draws <paramref name="runs"/> in opaque white, positioned in page CSS px.</summary>
-    private void DrawGlyphCoverage(DrawingCanvas canvas, IReadOnlyList<ClipGlyphRun> runs, Matrix4x4 toDevice)
+    private void DrawGlyphCoverage(DrawingCanvas canvas, IReadOnlyList<ClipGlyphRun> runs, Matrix4x4 toDevice, GlyphFitX? fit)
     {
         foreach (var run in runs)
         {
@@ -851,7 +852,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 continue;
             }
 
-            DrawTextRun(canvas, run.Text, run.Shaped, run.Font, (float)run.FontSize, run.X, run.BaselineY, toDevice, Color.White);
+            DrawTextRun(canvas, run.Text, run.Shaped, run.Font, (float)run.FontSize, run.X, run.BaselineY, toDevice, Color.White, fit);
         }
     }
 
@@ -965,7 +966,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 DrawBoxShadow(canvas, shadow, scale, transforms.Peek(), pendingImageSources);
                 break;
             case DrawText text:
-                DrawText(canvas, text, ToCanvasMatrix(transforms.Peek(), scale));
+                DrawText(canvas, text, transforms.Peek(), scale);
                 break;
             case DrawTextShadow shadow:
                 DrawTextShadow(canvas, shadow, transforms.Peek(), scale, target, pendingImageSources);
@@ -1305,15 +1306,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             r.BottomRightX * scale, r.BottomRightY * scale,
             r.BottomLeftX * scale, r.BottomLeftY * scale);
 
-    private void DrawText(DrawingCanvas canvas, DrawText text, Matrix4x4 toDevice)
+    private void DrawText(DrawingCanvas canvas, DrawText text, Matrix2D current, float scale)
     {
         if (string.IsNullOrEmpty(text.Text))
         {
             return;
         }
 
-        DrawTextRun(canvas, text.Text, text.Shaped, text.Font, (float)text.FontSize, text.X, text.BaselineY, toDevice,
-            ToColor(text.Color));
+        DrawTextRun(canvas, text.Text, text.Shaped, text.Font, (float)text.FontSize, text.X, text.BaselineY, ToCanvasMatrix(current, scale),
+            ToColor(text.Color), GlyphFitX.ForTranslation(current, scale));
     }
 
     // ---- CSS Text Decoration 3 (wp:M5-css-15) ----
@@ -1450,11 +1451,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         var originX = (float)(s.X + s.OffsetX);
         var originY = (float)(s.BaselineY + s.OffsetY);
+        var toDevice = ToCanvasMatrix(current, scale);
 
         if (s.Blur <= 0)
         {
             // Sharp shadow: just an offset copy of the text in the shadow color.
-            DrawTextRun(canvas, s.Text, s.Shaped, s.Font, size, originX, originY, ToCanvasMatrix(current, scale), color);
+            DrawTextRun(canvas, s.Text, s.Shaped, s.Font, size, s.X, originY, toDevice, color,
+                GlyphFitX.ForTranslation(current, scale), offsetX: s.OffsetX);
             return;
         }
 
@@ -1495,7 +1498,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         {
             var toLayer = Matrix4x4.CreateScale(1f / reduction);
             c.Save(new DrawingOptions { Transform = toLayer });
-            DrawTextRun(c, s.Text, s.Shaped, s.Font, size, pad, pad + ascent, toLayer, color);
+            DrawTextRun(c, s.Text, s.Shaped, s.Font, size, pad, pad + ascent, toLayer, color,
+                GlyphFitX.ForTranslation(current, scale, cssOffset: s.X - pad));
             c.Restore();
         }));
         LayerBlur.Blur(glyphLayer, (float)s.Blur / reduction, BlurEdge.Transparent);

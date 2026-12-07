@@ -16,9 +16,9 @@ internal sealed partial class BlockLayout
         {
             var mode = (box.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "vertical-lr";
             var axes = VerticalFloatAxes(mode);
-            _inline.Layout(box, 0, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(), 0, 0, axes));
+            _inline.Layout(box, 0, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(0), 0, 0, axes));
             var minimum = IntrinsicSizes.ContentExtent(box);
-            _inline.Layout(box, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(), 0, 0, axes));
+            _inline.Layout(box, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(IntrinsicSizes.ProbeWidth), 0, 0, axes));
             return (minimum, IntrinsicSizes.ContentExtent(box));
         }
 
@@ -67,7 +67,7 @@ internal sealed partial class BlockLayout
         var mode = (box.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "vertical-lr";
         if (box.Kind == BoxKind.AnonymousBlock)
         {
-            var floats = new FloatSpace(new FloatContext(), 0, 0, VerticalFloatAxes(mode));
+            var floats = new FloatSpace(new FloatContext(inlineSize), 0, 0, VerticalFloatAxes(mode));
             var natural = _inline.Layout(box, inlineSize, measure, verticalLines: true, blockSize ?? availableBlockSize, floats);
             var fromBottom = (box.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ floats.Axes.InlineReversed;
             var extent = Math.Max(natural, floats.Context.MaxFloatBottom());
@@ -197,7 +197,7 @@ internal sealed partial class BlockLayout
         double MeasureSet(int first, int end, double inlineSize)
         {
             var widthBasis = blockSize ?? availableBlockSize;
-            var floats = outer ?? new FloatSpace(new FloatContext(), 0, 0, axes);
+            var floats = outer ?? new FloatSpace(new FloatContext(inlineSize), 0, 0, axes);
             var collapseWithChildren = columns is null && IsBlockFlowWithoutFormattingContext(parent)
                 && parent.Parent?.Style?.Get(PropertyId.WritingMode) is CssKeyword parentMode && parentMode.Name == mode;
             var atStart = true;
@@ -356,9 +356,9 @@ internal sealed partial class BlockLayout
         (double Min, double Max) InlineIntrinsicSizes()
         {
             var axes = VerticalFloatAxes(mode.Name);
-            _inline.Layout(child, 0, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(), 0, 0, axes));
+            _inline.Layout(child, 0, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(0), 0, 0, axes));
             var minimum = IntrinsicSizes.ContentExtent(child);
-            _inline.Layout(child, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(), 0, 0, axes));
+            _inline.Layout(child, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(IntrinsicSizes.ProbeWidth), 0, 0, axes));
             return (minimum, IntrinsicSizes.ContentExtent(child));
         }
 
@@ -370,7 +370,7 @@ internal sealed partial class BlockLayout
             }
 
             var axes = VerticalFloatAxes(mode.Name);
-            var floats = new FloatSpace(new FloatContext(), 0, 0, axes);
+            var floats = new FloatSpace(new FloatContext(height.Value), 0, 0, axes);
             var natural = _inline.Layout(child, height.Value, measure, verticalLines: true, contentWidth ?? blockSize, floats);
             var fromBottom = (child.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }) ^ axes.InlineReversed;
             var extent = Math.Max(natural, floats.Context.MaxFloatBottom());

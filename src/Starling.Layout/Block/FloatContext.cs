@@ -6,8 +6,10 @@ namespace Starling.Layout.Block;
 /// Blocks inside the root that do not establish a context of their own share
 /// it through a <see cref="FloatSpace"/>.
 /// </summary>
-internal sealed class FloatContext
+internal sealed class FloatContext(double inlineSize)
 {
+    public double InlineSize { get; } = inlineSize;
+
     private readonly List<PlacedFloat> _left = [];
     private readonly List<PlacedFloat> _right = [];
 
@@ -41,7 +43,10 @@ internal sealed class FloatContext
     public (double Left, double Right) LineEdgesAt(double top, double height, double left, double right)
         => GetEdges(top, height, left, right, wrap: true);
 
-    private (double Left, double Right) GetEdges(double top, double height, double left, double right, bool wrap)
+    public (double Left, double Right) BlockEdgesAt(double top, double height)
+        => GetEdges(top, height, double.NegativeInfinity, double.PositiveInfinity, wrap: false, ignoreEmptyWidth: true);
+
+    private (double Left, double Right) GetEdges(double top, double height, double left, double right, bool wrap, bool ignoreEmptyWidth = false)
     {
         var bottom = top + Math.Max(height, 0.01);
         foreach (var f in _left)
@@ -64,7 +69,9 @@ internal sealed class FloatContext
 
         double? EdgeAt(PlacedFloat f, bool leftSide)
         {
-            if (!Intersects(f.Box.Y, f.Box.Bottom, top, bottom))
+            var crossesBand = Intersects(f.Box.Y, f.Box.Bottom, top, bottom)
+                || (wrap && f.Shape is null && CrossesZeroHeightFloat(f.Box, top, height));
+            if (!crossesBand || (ignoreEmptyWidth && f.Box.Width <= 0))
             {
                 return null;
             }
@@ -80,6 +87,11 @@ internal sealed class FloatContext
 
     private static bool Intersects(double start, double end, double top, double bottom)
         => start < bottom && end > top && end > start;
+
+    // Chromium wraps a rectangular line around a zero-height margin box
+    // strictly inside its band. Placement and clearance use ordinary box edges.
+    private static bool CrossesZeroHeightFloat(Rect box, double top, double height)
+        => box.Height == 0 && top < box.Y && box.Y < top + height;
 
     /// <summary>Finds the next block offset to try for an empty line
     /// that does not fit at <paramref name="top"/>.</summary>
@@ -103,7 +115,7 @@ internal sealed class FloatContext
         {
             var start = f.Shape?.Top ?? f.Box.Y;
             var end = f.Shape?.Bottom ?? f.Box.Bottom;
-            if (!Intersects(start, end, top, bottom))
+            if (!Intersects(start, end, top, bottom) && !(f.Shape is null && CrossesZeroHeightFloat(f.Box, top, height)))
             {
                 return;
             }
@@ -146,33 +158,6 @@ internal sealed class FloatContext
         return false;
     }
 
-    /// <summary>
-    /// The first y at or below <paramref name="top"/> where a box
-    /// <paramref name="width"/> wide fits between the floats for
-    /// <paramref name="height"/>, or where no float narrows the containing
-    /// block. A box wider than the containing block fits only there.
-    /// </summary>
-    public double FitY(double top, double width, double height, double left, double right)
-    {
-        var y = top;
-        while (true)
-        {
-            var (l, r) = EdgesAt(y, height, left, right);
-            if (r - l + 0.01 >= width || (l <= left && r >= right))
-            {
-                return y;
-            }
-
-            var next = NextBottom(y, y + Math.Max(height, 0.01));
-            if (next is not { } n)
-            {
-                return y;
-            }
-
-            y = n;
-        }
-    }
-
     /// <summary>The lowest float bottom below <paramref name="y"/> of the
     /// floats that intersect [<paramref name="y"/>, <paramref name="bottom"/>),
     /// or null when none does.</summary>
@@ -207,12 +192,28 @@ internal sealed class FloatContext
     /// </summary>
     public Rect Place(bool left, double top, double width, double height, double containerLeft, double containerRight, Box.Box child, FloatShapeAxes axes)
     {
-        top = Math.Max(top, _lastTop);
-        var y = FitY(top, width, height, containerLeft, containerRight);
-        // Only the start of the float's band has to fit: earlier floats start
-        // no lower than this one, so none narrows the band further down.
-        var (l, r) = EdgesAt(y, 0, containerLeft, containerRight);
-        var rect = new Rect(left ? l : r - width, y, width, height);
+        var y = Math.Max(top, _lastTop);
+        var oversized = width > containerRight - containerLeft;
+        // An oversized float can extend beyond the opposite container edge.
+        // Rule 3 still prevents it from intersecting floats on that side.
+        var outsideLeft = !left && oversized ? containerRight - width : containerLeft;
+        var outsideRight = left && oversized ? containerLeft + width : containerRight;
+        Rect rect;
+        while (true)
+        {
+            var (l, r) = EdgesAt(y, 0, outsideLeft, outsideRight);
+            var bottom = y + 0.01;
+            // Rule 7 prevents an oversized float from protruding beside any
+            // earlier float on its own side, even outside the container.
+            var blockedOnSameSide = oversized && HasFloatAt(left, y, bottom);
+            if ((!blockedOnSameSide && r - l + 0.01 >= width) || NextBottom(y, bottom) is not { } next)
+            {
+                rect = new Rect(left ? l : r - width, y, width, height);
+                break;
+            }
+
+            y = next;
+        }
         var shape = FloatShape.Create(child, rect, containerRight - containerLeft, axes);
         if (shape is not null)
         {
@@ -224,6 +225,19 @@ internal sealed class FloatContext
         _lastTops.Push(_lastTop);
         _lastTop = y;
         return rect;
+    }
+
+    private bool HasFloatAt(bool left, double top, double bottom)
+    {
+        foreach (var f in left ? _left : _right)
+        {
+            if (Intersects(f.Box.Y, f.Box.Bottom, top, bottom))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

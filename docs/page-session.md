@@ -37,6 +37,7 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 - The first available font is the first matched face whose `unicode-range` holds the space. A code point that face lacks comes from the later faces in the family list, then from an installed font that has it.
 - A request of 600 or heavier draws a face lighter than 600 with synthetic bold. Italic or oblique text with only upright faces gets a synthetic slant. `font-synthesis` turns either off.
 - With an explicit CSS line height, the text baseline depends on the font’s ascent and descent. The font’s line gap contributes to `line-height: normal`.
+- CPU paint aligns the horizontal origins of upright glyphs to device pixels, including after translation. Layout retains fractional text advances.
 - Synthetic bold adds 1/31 em to each glyph's advance, in layout and in paint. Starling does not synthesize small caps.
 - The engine downloads only the faces that the page's text matches. It finds them with a cascade over the loaded style sheets, before layout. When script inserts text, reading `document.fonts.ready` checks which faces the text needs. The promise waits for those loads to finish. A face that nothing matched stays `unloaded` in `document.fonts`.
 - The engine waits for every needed face before it draws, whatever `font-display` says.
@@ -385,6 +386,8 @@ List markers follow CSS Lists 3 §3 and use Chrome's geometry. Any `display: lis
 A box with `content-visibility: hidden` paints its background and border. Its descendants retain geometry for script queries and are excluded from painting and hit testing. Size containment applies where the box supports it.
 
 In horizontal, vertical and sideways writing modes, `shape-outside` wraps inline content around a float’s reference box, circle, ellipse, inset rectangle, polygon or path. Circle and ellipse centers accept keyword pairs in either order, such as `at center right`. The default reference box is the margin box. `shape-margin` expands the shape up to the margin box edges. Float placement and clearance use the full margin box. Paths can contain straight segments and Bézier curves. `shape()` supports absolute moves, lines, curves and closed contours. Image shapes and paths with elliptical arc commands use rectangular float wrapping.
+
+A rectangular float with zero outer height shortens a line when its position falls strictly between the line’s top and bottom edges. A float inside unbreakable text can move below the line when the text needs its full width. A block that establishes a formatting context can shrink beside floats or move below them. Table captions participate in that fit. `caption-side: top` and `bottom` place a caption above or below the grid.
 
 In a horizontal multicolumn container, `column-count`, `column-width`, and `column-gap` set the column geometry. With a fixed height, `column-fill: auto` fills each column in order. A spanning block ends the current set of columns. Column rules paint between occupied columns. The `break-before` and `break-after` properties control breaks between blocks. The inherited `orphans` and `widows` properties limit breaks between lines.
 

@@ -382,4 +382,5 @@ public enum PropertyId
     BreakInside,
     Orphans,
     Widows,
+    CaptionSide,
 }

@@ -341,6 +341,7 @@ public sealed class PropertyGrammarTests
         ("stroke-opacity", "0.5", "red"),
         ("stroke-width", "2px", "red"),
         ("tab-size", "4", "-4"),
+        ("caption-side", "bottom", "middle"),
         ("table-layout", "fixed", "static"),
         ("text-align", "center", "middle"),
         ("text-align-last", "center", "middle"),

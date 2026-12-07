@@ -129,7 +129,7 @@ internal sealed partial class InlineLayout
         var lines = new List<LineSpan>();
         var aligned = new List<AlignedItem>();
         var staticBoxes = new List<Box.Box>();
-        var line = new LineState(lines, floats ?? new Block.FloatSpace(new Block.FloatContext(), 0, 0),
+        var line = new LineState(lines, floats ?? new Block.FloatSpace(new Block.FloatContext(availableWidth), 0, 0),
             availableWidth, lineHeight, strutBaseline, container.Style, verticalLines, runs.Exists(static run => run is FloatRun), aligned, fragments, placedImages, placedAtomics, staticBoxes);
         line.FitEdges(0);
         _lineStates.Push(line);
@@ -159,13 +159,15 @@ internal sealed partial class InlineLayout
         // Line state saved while an out-of-flow box lays out its content.
         var outOfFlowDepth = 0;
         var hasInFlow = false;
+        var afterTrailingBreak = false;
         (double X, double Y, double LineHeight, bool FirstLine, double PendingStartEdge, UnbreakableWords? OpenWords) savedLine = default;
         LineVerticalExtent savedVerticalExtent = default;
         var savedLineCount = 0;
         var savedFragmentCount = 0;
 
-        foreach (var run in runs)
+        for (var runIndex = 0; runIndex < runs.Count; runIndex++)
         {
+            var run = runs[runIndex];
             if (run is OutOfFlowRun oof)
             {
                 if (oof.Begin && outOfFlowDepth++ == 0)
@@ -205,7 +207,7 @@ internal sealed partial class InlineLayout
             {
                 if (outOfFlowDepth == 0)
                 {
-                    PlaceFloat(floated.Box, ref cursorX, cursorY, currentLineHeight, fragments);
+                    PlaceFloat(floated.Box, ref cursorX, cursorY, currentLineHeight, fragments, runs, runIndex + 1, openWords is not null);
                 }
 
                 continue;
@@ -225,6 +227,11 @@ internal sealed partial class InlineLayout
 
                     var metrics = ResolveInlineBoxMetrics(edge.Box, availableWidth);
                     var start = metrics.Padding.Left + metrics.Border.Left;
+                    if (outOfFlowDepth == 0 && start != 0)
+                    {
+                        afterTrailingBreak = false;
+                    }
+
                     cursorX += start;
                     pendingStartEdge += start;
                     if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
@@ -247,9 +254,17 @@ internal sealed partial class InlineLayout
                     }
 
                     var end = metrics.Padding.Right + metrics.Border.Right;
-                    if (outOfFlowDepth == 0 && InlineBoxFragments.Clones(edge.Box))
+                    if (outOfFlowDepth == 0)
                     {
-                        line.CloseClone(metrics.Padding.Left + metrics.Border.Left, end);
+                        if (end != 0)
+                        {
+                            afterTrailingBreak = false;
+                        }
+
+                        if (InlineBoxFragments.Clones(edge.Box))
+                        {
+                            line.CloseClone(metrics.Padding.Left + metrics.Border.Left, end);
+                        }
                     }
 
                     cursorX += end;
@@ -262,8 +277,11 @@ internal sealed partial class InlineLayout
 
             // CSS 2.1 §9.4.2: collapsible white space alone leaves the line
             // empty, so it stays zero-height.
-            hasInFlow |= outOfFlowDepth == 0
-                && (run is not TextRun textRun || HasLineContent(textRun, container.Style));
+            if (outOfFlowDepth == 0 && (run is not TextRun textRun || HasLineContent(textRun, container.Style)))
+            {
+                hasInFlow = true;
+                afterTrailingBreak = run is LineBreakRun;
+            }
             switch (run)
             {
                 case TextRun text:
@@ -316,14 +334,16 @@ internal sealed partial class InlineLayout
             }
         }
 
-        lines.Add(new LineSpan(cursorY, currentLineHeight, line.Left, line.Right));
-        line.PlacePendingFloats(cursorY + line.UsedHeight(currentLineHeight));
+        // CSS 2.2 §9.4.2: the empty line opened by a terminal br has no height.
+        var finalLineHeight = afterTrailingBreak && !ReservesEmptyTextLine(container.Element) ? 0 : currentLineHeight;
+        lines.Add(new LineSpan(cursorY, finalLineHeight, line.Left, line.Right));
+        line.PlacePendingFloats(cursorY + line.UsedHeight(finalLineHeight));
         _lineStates.Pop();
         var growth = AlignLinesVertically(lines, aligned, fragments, staticBoxes, strutBaseline);
 
         // A line holding only out-of-flow content is zero-height.
         var contentHeight = hasInFlow
-            ? cursorY + currentLineHeight + growth
+            ? cursorY + finalLineHeight + growth
             : ReservesEmptyTextLine(container.Element) ? lineHeight : 0;
         if (floats is null)
         {
@@ -523,7 +543,7 @@ internal sealed partial class InlineLayout
             // In collapsing modes (white-space: normal/nowrap/pre-line) a
             // collapsed space that would lead a line contributes nothing
             // visible, so drop it (CSS Text 3 §4.1.1 trimming).
-            if (!ws.PreserveSpaces && atLineStart)
+            if (!ws.PreserveSpaces && (atLineStart || HasCollapsedSpaceBefore(fragments, cursorX, cursorY)))
             {
                 return;
             }
@@ -583,7 +603,11 @@ internal sealed partial class InlineLayout
         // available width exactly in theory, but float accumulation can push the
         // final word a hair over and trigger a spurious wrap. Allow a fraction
         // of a pixel of slack so exact-fit content stays on one line.
-        var overflows = ws.Wrap && (!expanded || cursorX + width > LineRight + WrapTolerance);
+        // A nowrap group can move as a unit when it meets a float. Text
+        // that preserves spaces keeps its existing break and overflow rules.
+        var retryNowrap = !ws.Wrap && ws.CollapseSpaces && line.HasFloats;
+        var mayWrapGroup = ws.Wrap || (retryNowrap && WhiteSpaceMode.Resolve(line.ContainerStyle).Wrap);
+        var overflows = (mayWrapGroup || (retryNowrap && line.Narrowed)) && (!expanded || cursorX + width > LineRight + WrapTolerance);
 
         // A word that meets the previous one with no space between them, as
         // across adjacent inline boxes, starts a line only where a break
@@ -596,11 +620,11 @@ internal sealed partial class InlineLayout
         if (joinedTo is { } words && overflows)
         {
             if (TryMoveWordsToNextLine(words, width, lineHeight, lineOrigin,
-                fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight))
+                fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, mayWrapGroup, retry: retryNowrap))
             {
                 firstLine = false;
             }
-            else if (breakMode != BreakMode.None && contentX > lineOrigin)
+            else if (ws.Wrap && breakMode != BreakMode.None && contentX > lineOrigin)
             {
                 // Emergency wrapping applies when no ordinary opportunity fits.
                 BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
@@ -609,7 +633,7 @@ internal sealed partial class InlineLayout
                 joinedTo = null;
             }
         }
-        else if (joinedTo is null && overflows && contentX > lineOrigin)
+        else if (joinedTo is null && mayWrapGroup && overflows && contentX > lineOrigin)
         {
             // Soft-wrap: move to a new line before this word.
             BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
@@ -628,7 +652,7 @@ internal sealed partial class InlineLayout
 
         // A token wider than an empty line can use an emergency opportunity.
         var lineHasContent = cursorX - pendingStartEdge > LineLeft + 0.0001;
-        if (ws.Wrap && !lineHasContent)
+        if ((ws.Wrap || retryNowrap) && !lineHasContent)
         {
             FitLine(width, ref cursorX, ref cursorY);
         }
@@ -658,8 +682,8 @@ internal sealed partial class InlineLayout
     /// Breaks the line before <paramref name="words"/> and moves their
     /// fragments, and the end edges of inline boxes that closed after them,
     /// onto the new line, so a word <paramref name="nextWidth"/> wide that is
-    /// joined to them can follow. Returns false, changing nothing, when the
-    /// words already start the line; they then overflow it together.
+    /// joined to them can follow. A nowrap group at the line start can also
+    /// retry the current line below a float.
     /// </summary>
     private bool TryMoveWordsToNextLine(
         UnbreakableWords words,
@@ -670,21 +694,41 @@ internal sealed partial class InlineLayout
         List<(InlineBox Box, int FragmentCount)> endEdges,
         ref double cursorX,
         ref double cursorY,
-        ref double currentLineHeight)
+        ref double currentLineHeight,
+        bool mayWrap = true,
+        bool retry = false)
     {
         var (firstOwner, firstIndex) = fragments[words.FirstFragment];
         var first = firstOwner.Fragments[firstIndex];
         var start = first.X - words.LeadingEdge;
-        if (first.Y != cursorY || start <= lineOrigin + 0.0001)
+        if (first.Y != cursorY)
         {
             return false;
         }
 
         var movedWidth = cursorX - start;
         var oldY = cursorY;
-        BreakLine(ref cursorY, ref currentLineHeight, Math.Max(lineHeight, words.LineHeight));
-        cursorX = LineLeft + movedWidth;
+        var startsLater = start > lineOrigin + 0.0001;
+        if (startsLater)
+        {
+            if (!mayWrap)
+            {
+                return false;
+            }
+
+            BreakLine(ref cursorY, ref currentLineHeight, Math.Max(lineHeight, words.LineHeight), floatsBefore: words.FirstFragment);
+            cursorX = LineLeft + movedWidth;
+        }
+        else if (!retry)
+        {
+            return false;
+        }
+
         FitLine(nextWidth, ref cursorX, ref cursorY);
+        if (cursorY == oldY && !startsLater)
+        {
+            return false;
+        }
 
         var dx = cursorX - movedWidth - start;
         var dy = cursorY - oldY;
@@ -2161,7 +2205,7 @@ internal sealed partial class InlineLayout
 
         /// <summary>Floats that did not fit on the current line. They go
         /// below it (CSS 2.2 §9.5.1).</summary>
-        public List<Box.Box> PendingFloats { get; } = [];
+        public List<(Box.Box Box, int FragmentCount)> PendingFloats { get; } = [];
 
         public void FitEdges(double y, double? height = null)
         {
@@ -2248,9 +2292,11 @@ internal sealed partial class InlineLayout
             VerticalExtent = extent;
         }
 
+        public bool HasFloats => hasInlineFloats || Floats.Context.Count > 0;
+
         public double UsedHeight(double height, AlignedItem? additional = null)
         {
-            if (!hasInlineFloats && Floats.Context.Count == 0)
+            if (!HasFloats)
             {
                 return height;
             }
@@ -2271,14 +2317,16 @@ internal sealed partial class InlineLayout
         public double? NextFitOffset(double y, double firstY)
             => Floats.Context.NextLineOffset(Floats.Y + y, _bandHeight, Floats.Y + firstY);
 
-        public void PlacePendingFloats(double top)
+        public void PlacePendingFloats(double top, int before = int.MaxValue)
         {
-            foreach (var box in PendingFloats)
+            var count = 0;
+            while (count < PendingFloats.Count && PendingFloats[count].FragmentCount <= before)
             {
-                Block.BlockLayout.PlaceFloat(box, Floats, Width, top);
+                Block.BlockLayout.PlaceFloat(PendingFloats[count].Box, Floats, Width, top);
+                count++;
             }
 
-            PendingFloats.Clear();
+            PendingFloats.RemoveRange(0, count);
         }
     }
 
@@ -2319,7 +2367,10 @@ internal sealed partial class InlineLayout
         ref double cursorX,
         double cursorY,
         double currentLineHeight,
-        List<(TextBox Owner, int Index)> fragments)
+        List<(TextBox Owner, int Index)> fragments,
+        List<InlineRun> runs,
+        int nextRun,
+        bool inUnbrokenText)
     {
         if (FloatLayout is null)
         {
@@ -2336,19 +2387,27 @@ internal sealed partial class InlineLayout
             FloatLayout.LayoutFloatBox(box, line.Width, _percentageHeightBasis);
         }
         var used = cursorX - line.Left;
+        var lastSpace = 0d;
         // A space that ends the line hangs, so it takes no room from the float.
         if (fragments.Count > 0 && fragments[^1] is var (lastOwner, lastIndex)
             && lastOwner.Fragments[lastIndex] is { } last && last.Y == cursorY
             && string.IsNullOrWhiteSpace(last.Text) && !WhiteSpaceMode.Resolve(lastOwner.Style).BreakSpaces
             && Math.Abs(last.X + last.Width - cursorX) < 0.01)
         {
-            used -= last.Width;
+            lastSpace = last.Width;
+            used -= lastSpace;
         }
 
-        if (line.PendingFloats.Count > 0
-            || (used > 0.0001 && used + Block.BlockLayout.FloatInlineFootprint(box, line.VerticalLines) > line.Right - line.Left + 0.01))
+        var spare = line.Right - line.Left - used - Block.BlockLayout.FloatInlineFootprint(box, line.VerticalLines);
+        var mustDefer = line.PendingFloats.Count > 0 || (used > 0.0001 && spare < -0.01);
+        if (!mustDefer && used > 0.0001 && inUnbrokenText && !WhiteSpaceMode.Resolve(box.Parent?.Style ?? line.ContainerStyle).Wrap)
         {
-            line.PendingFloats.Add(box);
+            mustDefer = FollowingUnbrokenAdvance(runs, nextRun, line.ContainerStyle, spare, lastSpace) > spare + WrapTolerance;
+        }
+
+        if (mustDefer)
+        {
+            line.PendingFloats.Add((box, fragments.Count));
             return;
         }
 
@@ -2356,6 +2415,79 @@ internal sealed partial class InlineLayout
         Block.BlockLayout.PlaceFloat(box, line.Floats, line.Width, cursorY);
         line.FitEdges(cursorY, line.UsedHeight(currentLineHeight));
         line.ShiftContent(cursorY, line.Left - oldLeft, ref cursorX);
+    }
+
+    private static bool HasCollapsedSpaceBefore(List<(TextBox Owner, int Index)> fragments, double x, double y)
+    {
+        if (fragments.Count == 0)
+        {
+            return false;
+        }
+
+        var (owner, index) = fragments[^1];
+        var last = owner.Fragments[index];
+        return last.Y == y && Math.Abs(last.X + last.Width - x) < 0.01
+            && IsWhitespaceText(last.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces;
+    }
+
+    private double FollowingUnbrokenAdvance(List<InlineRun> runs, int first, ComputedStyle? containerStyle, double spare, double space)
+    {
+        var width = 0d;
+        for (var i = first; i < runs.Count; i++)
+        {
+            if (runs[i] is FloatRun || (runs[i] is InlineBoxEdgeRun { Box: var edge } && !IsWordBreakOpportunity(edge)))
+            {
+                continue;
+            }
+
+            if (runs[i] is not TextRun run)
+            {
+                break;
+            }
+
+            var style = run.Style ?? containerStyle;
+            var ws = WhiteSpaceMode.Resolve(style);
+            if (ws.Wrap)
+            {
+                break;
+            }
+
+            var fontSize = ResolveFontSize(style);
+            var spec = ResolveFontSpec(style);
+            var segments = SegmentTokens(run, style, ws, ResolveTabSize(style, fontSize, spec), fontSize, spec, LineBreakRules.CharacterWrappingFor(style));
+            if (segments.Length == 0)
+            {
+                continue;
+            }
+
+            var letterSpacing = ResolveSpacing(style, PropertyId.LetterSpacing, fontSize);
+            var wordSpacing = ResolveSpacing(style, PropertyId.WordSpacing, fontSize);
+            foreach (var token in segments[0])
+            {
+                if (token.IsSpace)
+                {
+                    var advance = token.Advance + (token.IsTab ? 0 : wordSpacing * token.SpaceCount);
+                    space = ws.CollapseSpaces ? (space > 0 ? space : advance) : space + advance;
+                }
+                else
+                {
+                    width += space + token.Advance + letterSpacing * token.LetterCount;
+                    if (width > spare + WrapTolerance)
+                    {
+                        return width;
+                    }
+
+                    space = 0;
+                }
+            }
+
+            if (segments.Length > 1)
+            {
+                break;
+            }
+        }
+
+        return width;
     }
 
     /// <summary>What an inline-level box's <c>vertical-align</c> aligns it to.</summary>
@@ -2379,14 +2511,14 @@ internal sealed partial class InlineLayout
     private readonly record struct AlignedItem(Box.Box Box, int Line, double Height, LineAnchor Anchor, double Offset, double MarginTop);
 
     /// <summary>Closes the current line and starts the next one.</summary>
-    private void BreakLine(ref double cursorY, ref double currentLineHeight, double nextLineHeight, bool forced = false)
+    private void BreakLine(ref double cursorY, ref double currentLineHeight, double nextLineHeight, bool forced = false, int floatsBefore = int.MaxValue)
     {
         var line = _lineStates.Peek();
         var growth = line.UsedHeight(currentLineHeight) - currentLineHeight;
         line.Lines.Add(new LineSpan(cursorY, currentLineHeight, line.Left, line.Right, growth, forced));
         cursorY += currentLineHeight + growth;
         currentLineHeight = nextLineHeight;
-        line.PlacePendingFloats(cursorY);
+        line.PlacePendingFloats(cursorY, floatsBefore);
         line.FitEdges(cursorY, nextLineHeight);
         line.StartLine();
     }

@@ -187,6 +187,116 @@ public sealed class ImageSharpBackendTests
     }
 
     [TestMethod]
+    [DataRow(1f)]
+    [DataRow(2f)]
+    public void Upright_text_fits_horizontal_glyph_origins_to_device_pixels(float scale)
+    {
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var expected = Render(12);
+        using var actual = Render(12.2);
+        using var scrolled = Render(12.2, left: 4);
+
+        BitmapPixels.CountNonWhite(expected).Should().BeGreaterThan(0);
+        BitmapPixels.PixelsEqual(actual, expected).Should().BeTrue();
+        var scroll = (int)(4 * scale);
+        for (var y = 0; y < scrolled.Height; y++)
+        {
+            for (var x = 0; x < scrolled.Width - scroll; x++)
+            {
+                scrolled.GetPixel(x, y).Should().Be(expected.GetPixel(x + scroll, y));
+            }
+        }
+
+        RenderedBitmap Render(double x, double left = 0)
+        {
+            var list = new PaintList();
+            list.Add(new DrawText
+            {
+                Text = "I",
+                X = x,
+                BaselineY = 30,
+                FontSize = 24,
+                Color = new CssColor(0, 0, 0, 255),
+                Font = FontSpec.Default,
+            });
+            return backend.Render(list, new LayoutRect(left, 0, 80, 50), scale);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(1f)]
+    [DataRow(2f)]
+    public void Sharp_text_shadow_keeps_its_fractional_offset_from_the_fitted_glyph(float scale)
+    {
+        const double offset = 0.6;
+        var actualList = new PaintList();
+        actualList.Add(new DrawTextShadow
+        {
+            Text = "I",
+            X = 12.2,
+            BaselineY = 30,
+            FontSize = 24,
+            Color = new CssColor(0, 0, 0, 255),
+            OffsetX = offset,
+            OffsetY = 0,
+            Blur = 0,
+            Font = FontSpec.Default,
+        });
+        var expectedList = new PaintList();
+        var shadow = (DrawTextShadow)actualList.Items.Single();
+        expectedList.Add(shadow with { X = 12 });
+        var integralList = new PaintList();
+        integralList.Add(shadow with { X = 12, OffsetX = 1 });
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var actual = backend.Render(actualList, new LayoutSize(80, 50), scale);
+        using var expected = backend.Render(expectedList, new LayoutSize(80, 50), scale);
+        using var integral = backend.Render(integralList, new LayoutSize(80, 50), scale);
+
+        BitmapPixels.CountNonWhite(expected).Should().BeGreaterThan(0);
+        BitmapPixels.PixelsEqual(actual, expected).Should().BeTrue();
+        BitmapPixels.PixelsEqual(actual, integral).Should().BeFalse();
+    }
+
+    [TestMethod]
+    [DataRow(1f)]
+    [DataRow(2f)]
+    public void Background_text_mask_uses_the_same_horizontal_glyph_grid_as_foreground(float scale)
+    {
+        const double x = 12.2;
+        var box = new LayoutRect(2, 0, 76, 50);
+        var black = new CssColor(0, 0, 0, 255);
+        var foreground = new PaintList();
+        foreground.Add(new DrawText
+        {
+            Text = "I",
+            X = x,
+            BaselineY = 30,
+            FontSize = 24,
+            Color = black,
+            Font = FontSpec.Default,
+        });
+        var mask = new PaintList();
+        var run = new ClipGlyphRun("I", x, 30, 24, FontSpec.Default, null);
+        mask.Add(new PushMask(box, CornerRadii.None, new MaskSource.Glyphs([run]), MaskModeKind.Alpha));
+        mask.Add(new FillRect(box, black, FillRectPixelAlignment.Preserve));
+        mask.Add(PopMask.Instance);
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var expected = backend.Render(foreground, new LayoutSize(80, 50), scale);
+        using var actual = backend.Render(mask, new LayoutSize(80, 50), scale);
+
+        BitmapPixels.CountNonWhite(expected).Should().BeGreaterThan(0);
+        var maxDifference = 0;
+        for (var i = 0; i < actual.Rgba.Length; i++)
+        {
+            maxDifference = Math.Max(maxDifference, Math.Abs(actual.Rgba[i] - expected.Rgba[i]));
+        }
+
+        maxDifference.Should().BeLessThanOrEqualTo(2, "offscreen compositing can round glyph coverage by a color level");
+    }
+
+    [TestMethod]
     public void Text_pixels_do_not_depend_on_which_runs_were_drawn_before()
     {
         static DrawText Hello(double x, double baselineY) => new()

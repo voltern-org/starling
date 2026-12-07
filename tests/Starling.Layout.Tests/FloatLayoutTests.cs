@@ -25,6 +25,33 @@ public sealed class FloatLayoutTests
         => NewEngine().LayoutDocument(HtmlParser.Parse(html), viewport);
 
     [TestMethod]
+    [DataRow(20, 0, DisplayName = "Zero height at the line top")]
+    [DataRow(30, 100, DisplayName = "Zero height inside the line")]
+    [DataRow(40, 10, DisplayName = "Zero height at the line bottom")]
+    public void Cleared_zero_height_float_wraps_only_a_line_that_straddles_it(int clearTo, int secondLineX)
+    {
+        var root = Layout($$"""
+            <body style="margin:0"><div style="width:500px;line-height:20px">
+              <div style="float:left;width:10px;height:{{clearTo}}px"></div>
+              <div style="clear:left;float:left;width:100px;height:0"></div>
+              <span style="display:inline-block;vertical-align:bottom;width:300px;height:20px"></span>
+              <span id="second" style="display:inline-block;vertical-align:bottom;width:300px;height:20px"></span>
+            </div></body>
+            """, new Size(600, 400));
+        FindById(root, "second")!.Frame.Should().Be(new Rect(secondLineX, 20, 300, 20));
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#float-width", section: "10.3.5")]
+    public void Floating_root_shrinks_and_aligns_to_the_viewport()
+    {
+        var root = Layout("""
+            <html style="float:right"><body style="margin:0"><div style="width:120px;height:15px"></div></body></html>
+            """, new Size(800, 600));
+        root.Frame.Should().Be(new Rect(680, 0, 120, 15));
+    }
+
+    [TestMethod]
     public void Two_left_floats_sit_side_by_side_on_the_same_line()
     {
         // body has 8px UA margin → body content origin (8, 8). Two 60px floats
@@ -463,6 +490,89 @@ public sealed class FloatLayoutTests
         FindById(root, "floated")!.Frame.Should().Be(new Rect(20, 0, 60, 60));
         FindById(root, "wrapped")!.Frame.Should().Be(new Rect(20, 40, 30, 150));
         FindById(root, "cleared")!.Frame.X.Should().BeApproximately(80, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#floats", section: "9.5")]
+    [DataRow("float:left;width:50px;height:50px", "width:50px;margin-right:1px", 50d, 0d, 50d, DisplayName = "Trailing margin can overflow beside a float")]
+    [DataRow("float:right;width:75px;height:50px", "width:75px;margin-left:-50px", -50d, 0d, 75d, DisplayName = "Negative start margin expands the opportunity")]
+    [DataRow("float:left;width:75px;height:50px", "margin-right:-50px", 75d, 0d, 75d, DisplayName = "Negative end margin expands auto width")]
+    [DataRow("float:left;width:25px;height:50px", "margin-right:-25px", 25d, 0d, 75d, DisplayName = "Auto width fits within the containing block")]
+    [DataRow("float:right;width:25px;height:50px", "width:40px;margin-left:auto", 35d, 0d, 40d, DisplayName = "Auto margin aligns beside a right float")]
+    [DataRow("float:right;width:25px;height:50px;margin-top:20px", "width:90px", 0d, 70d, 90d, DisplayName = "A taller border box must clear the float")]
+    public void A_formatting_context_fits_its_border_box_beside_rectangular_floats(
+        string floatStyle, string blockStyle, double x, double y, double width)
+    {
+        var root = Layout($$"""
+            <body style="margin:0"><div style="width:100px;margin-left:50px">
+              <div style="{{floatStyle}}"></div>
+              <div id="item" style="overflow:hidden;height:50px;{{blockStyle}}"></div>
+            </div></body>
+            """, new Size(400, 600));
+
+        FindById(root, "item")!.Frame.Should().Be(new Rect(x, y, width, 50));
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#float-position", section: "9.5.1")]
+    [DataRow("right", "left", 100, 475, DisplayName = "Oversized left float meets earlier right float")]
+    [DataRow("left", "right", 100, 475, DisplayName = "Oversized right float meets earlier left float")]
+    [DataRow("left", "left", 100, 425, DisplayName = "Oversized left float has an earlier float to its left")]
+    [DataRow("right", "right", 100, 425, DisplayName = "Oversized right float has an earlier float to its right")]
+    public void Oversized_floats_respect_adjacent_floats_outside_their_containing_block(
+        string earlierSide, string placedSide, int inset, int width)
+    {
+        var root = Layout($$"""
+            <body style="margin:0"><div style="display:flow-root;width:500px">
+              <div style="float:{{earlierSide}};width:50px;height:100px"></div>
+              <div style="margin-{{earlierSide}}:{{inset}}px">
+                <div id="item" style="float:{{placedSide}};width:{{width}}px;height:10px"></div>
+              </div>
+            </div></body>
+            """, new Size(600, 600));
+
+        FindById(root, "item")!.Frame.Y.Should().BeApproximately(100, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#float-position", section: "9.5.1")]
+    [DataRow(48, 20, DisplayName = "The whole unbroken line displaces the float")]
+    [DataRow(160, 0, DisplayName = "The whole unbroken line fits beside the float")]
+    public void A_float_inside_nowrap_accounts_for_following_text(int width, int floatTop)
+    {
+        var root = Layout($$"""
+            <body style="margin:0"><div id="line" style="{{Text}};width:{{width}}px;white-space:nowrap">one
+              <span id="item" style="float:right;width:20px;height:20px"></span>
+              two three</div></body>
+            """, new Size(400, 600));
+
+        FindById(root, "item")!.Frame.Y.Should().BeApproximately(floatTop, 0.01);
+        var words = Words(FindById(root, "line")!);
+        words.Select(static word => word.Y).Should().OnlyContain(static y => y == 0);
+        var one = words.Single(static word => word.Text == "one");
+        var two = words.Single(static word => word.Text == "two");
+        (two.X - one.X - one.Width).Should().BeApproximately(4.48, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#float-position", section: "9.5.1")]
+    public void A_deferred_float_follows_the_unbroken_words_that_move_to_the_next_line()
+    {
+        var root = Layout($$"""
+            <body style="margin:0"><div id="line" style="{{Text}};width:75px">
+              <nobr>one two <span id="item" style="float:left;width:75px;height:20px"></span>three four</nobr>
+            </div></body>
+            """, new Size(400, 600));
+        var wrapped = Layout($$"""
+            <body style="margin:0"><div id="line" style="{{Text}};width:75px">zero
+              <nobr>one two <span id="item" style="float:left;width:75px;height:20px"></span>three four</nobr>
+            </div></body>
+            """, new Size(400, 600));
+
+        FindById(root, "item")!.Frame.Y.Should().BeApproximately(20, 0.01);
+        FindById(wrapped, "item")!.Frame.Y.Should().BeApproximately(40, 0.01);
+        Words(FindById(wrapped, "line")!).Where(static word => word.Text != "zero")
+            .Should().OnlyContain(static word => word.Y == 20);
     }
 
     private static Box.Box? FindById(Box.Box root, string id)
