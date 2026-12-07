@@ -17,7 +17,12 @@ public static class CertificateVerifier
         X509Certificate2Collection? presentedIntermediates,
         string hostname,
         RootCertificates roots,
-        DateTimeOffset? validationTime = null)
+        DateTimeOffset? validationTime = null) =>
+        VerifyWithFallback(leaf, presentedIntermediates, hostname, roots, null, validationTime);
+
+    internal static bool VerifyWithFallback(
+        X509Certificate2 leaf, X509Certificate2Collection? presentedIntermediates, string hostname,
+        RootCertificates roots, Func<RootCertificates>? combinedTrust, DateTimeOffset? validationTime = null)
     {
         ArgumentNullException.ThrowIfNull(leaf);
         ArgumentNullException.ThrowIfNull(roots);
@@ -50,6 +55,16 @@ public static class CertificateVerifier
             policy.ExtraStore.AddRange(presentedIntermediates);
         }
 
+        var accepted = chain.Build(leaf);
+        if (accepted || combinedTrust is null)
+        {
+            return accepted;
+        }
+
+        // Private CAs and alternate chains can require an OS anchor. Keep
+        // the same intermediates, validation flags and time on the retry.
+        policy.CustomTrustStore.Clear();
+        policy.CustomTrustStore.AddRange(combinedTrust().Certificates);
         return chain.Build(leaf);
     }
 

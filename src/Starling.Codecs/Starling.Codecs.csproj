@@ -14,7 +14,7 @@
     <InternalsVisibleTo Include="Starling.Codecs.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <!-- One tiny sample per platform-decoded format; ImageDecodeSupport decodes each once to learn what this host supports. -->
+    <!-- Sample images for platform formats without a registered ImageIO decoder. -->
     <EmbeddedResource Include="Probes\*" LogicalName="Starling.Codecs.Probes.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>

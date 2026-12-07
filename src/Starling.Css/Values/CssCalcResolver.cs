@@ -16,6 +16,7 @@ public static class CssCalcResolver
         => value switch
         {
             CssCalc calc => NodeToValue(ResolveNode(calc.Expression, ctx)),
+            CssLength { Unit: CssLengthUnit.Px } len => len,
             CssLength len => new CssLength(ToPx(len.Value, len.Unit, ctx), CssLengthUnit.Px),
             CssPercentage pct => ctx.HasPercentageBasis
                 ? new CssLength(pct.Value / 100.0 * ctx.PercentageBasisPx, CssLengthUnit.Px)

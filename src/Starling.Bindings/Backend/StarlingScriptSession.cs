@@ -1196,6 +1196,40 @@ internal sealed class StarlingScriptSession : IScriptSession
     /// inject for structured data) and module scripts must not be fed to the classic parser.</summary>
     internal static bool IsClassicJavascriptType(Element script) => ScriptElementType.KindOf(script) == ScriptElementKind.Classic;
 
+    public Task WaitForPumpAsync(TimeSpan interval, CancellationToken ct)
+    {
+        var wakes = new List<Task> { Task.Delay(interval, ct) };
+        var scripts = WhenInsertedScriptsSettle();
+        if (!scripts.IsCompleted)
+        {
+            wakes.Add(scripts);
+        }
+
+        AddJobSignals(wakes);
+        return Task.WhenAny(wakes);
+    }
+
+    private void AddJobSignals(List<Task> wakes)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        wakes.Add(_runtime.Realm.Microtasks.WhenJobQueued());
+        // PumpFrameWindow services an inserted script before its child frames.
+        // A queued child job cannot wake this pump until that script is ready.
+        if (_parent is not null && _dynamicRunner.HasPending)
+        {
+            return;
+        }
+
+        foreach (var frame in _frames)
+        {
+            frame.AddJobSignals(wakes);
+        }
+    }
+
     public Task WhenInsertedScriptsSettle()
     {
         if (_frames.Count == 0)

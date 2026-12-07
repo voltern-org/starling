@@ -35,6 +35,10 @@ internal sealed class FontFaceHandle : IFontFaceCandidate
             return new FontCollection().Add(stream);
         });
 
+    /// <summary>A family whose font data the registry already decoded.</summary>
+    public static FontFaceHandle FromFamily(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, FontFamily family) =>
+        new(traits, unicodeRange, () => family);
+
     /// <summary>A single-face font file.</summary>
     public static FontFaceHandle FromFile(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, string path) =>
         new(traits, unicodeRange, () => new FontCollection().Add(path));

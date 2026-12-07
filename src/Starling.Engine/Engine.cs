@@ -39,6 +39,7 @@ public sealed partial class StarlingEngine
     private readonly ILogger _log;
     private readonly Painter _painter;
     private readonly Func<StarlingHttpClient> _httpFactory;
+    private readonly StarlingHttpClientOptions? _pageHttpOptions;
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
     private readonly BroadcastChannelHub _broadcastChannels = new();
@@ -139,20 +140,26 @@ public sealed partial class StarlingEngine
         _log = _loggerFactory.CreateLogger<StarlingEngine>();
         _jsConsoleLog = _loggerFactory.CreateLogger("Starling.engine.js");
         _painter = painter ?? new Painter(loggerFactory: _loggerFactory);
-        // Default factory: share one CookieJar across every client this engine
-        // creates (main document fetch + per-session XHR/fetch + images/fonts) so
-        // Set-Cookie from one request is carried to the next. Real sites gate
-        // content on session cookies set during a token/auth handshake (e.g.
-        // McMaster's tokenauthorization.aspx → ProdPageWebPart.aspx), which 403s
-        // without the cookie. Also forward logger so net spans/logs surface.
-        var sharedCookies = new Starling.Net.Http.Cookies.CookieJar();
-        var sharedBlobUrls = new BlobUrlStore();
-        _httpFactory = httpFactory ?? (() => new StarlingHttpClient(new StarlingHttpClientOptions
+        if (httpFactory is not null)
         {
-            CookieJar = sharedCookies,
-            BlobUrls = sharedBlobUrls,
-            LoggerFactory = _loggerFactory,
-        }));
+            _httpFactory = httpFactory;
+        }
+        else
+        {
+            _pageHttpOptions = new StarlingHttpClientOptions
+            {
+                CookieJar = new Starling.Net.Http.Cookies.CookieJar(),
+                BlobUrls = new BlobUrlStore(),
+                LoggerFactory = _loggerFactory,
+            };
+            _httpFactory = () => new StarlingHttpClient(_pageHttpOptions);
+        }
+    }
+
+    internal StarlingEngine(ILoggerFactory loggerFactory, Painter? painter, StarlingHttpClientOptions pageHttpOptions)
+        : this(loggerFactory, painter, () => new StarlingHttpClient(pageHttpOptions))
+    {
+        _pageHttpOptions = pageHttpOptions;
     }
 
     /// <summary>
@@ -294,8 +301,8 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_resources"))
         {
             await Task.WhenAll(
-                images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
-                FetchSheetsThenFontsAsync()
+                FetchSheetsThenFontsAsync(),
+                images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
             ).ConfigureAwait(false);
         }
         if (roz.Checkpoint(RenderStage.FetchedResources) is { } fetchErr)
@@ -862,7 +869,9 @@ public sealed partial class StarlingEngine
                 // A frame's document loads into a window, so frames need a session too. A live page without any of
                 // these starts its realm later, when it first needs one.
                 var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc);
-                var interactive = onFirstPaint is not null && hasScripts;
+                // Keep the navigation callback out of the layout hooks that outlive this load.
+                var isSnapshot = onFirstPaint is null;
+                var interactive = !isSnapshot && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, ct)
                     : scripts.FetchAllAsync(doc, ct);
@@ -895,8 +904,8 @@ public sealed partial class StarlingEngine
                     {
                         await Task.WhenAll(
                             scriptsFetch,
-                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
-                            FetchSheetsThenFontsAsync()
+                            FetchSheetsThenFontsAsync(),
+                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
                         ).ConfigureAwait(false);
                         StarlingEngineLog.PhaseDone(_log, "subresources", pageSw.ElapsedMilliseconds);
                         StarlingEngineLog.PhaseDone(_log, "scripts_fetched", pageSw.ElapsedMilliseconds);
@@ -986,9 +995,21 @@ public sealed partial class StarlingEngine
                         }
                         else
                         {
-                            (root, style) = _painter.LayoutDocumentWithStyle(
-                                doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
-                                options.PreferredColorScheme, options.DeviceScaleFactor, ct, scrollState);
+                            if (isSnapshot && scriptLayout is not null)
+                            {
+                                // Finish the snapshot with the layout that served script geometry reads.
+                                // This pass checks late fonts, images, sheet changes and DOM mutations.
+                                (root, style, _) = _painter.LayoutDocumentForScript(
+                                    scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
+                                    options.PreferredColorScheme, options.DeviceScaleFactor, scrollState, ct);
+                                scriptLayout = null;
+                            }
+                            else
+                            {
+                                (root, style) = _painter.LayoutDocumentWithStyle(
+                                    doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
+                                    options.PreferredColorScheme, options.DeviceScaleFactor, ct, scrollState);
+                            }
                             staticLayoutInputs = LayoutInputs.Current(doc, images, webFonts, style);
                         }
                         return new LaidOutPage(
@@ -1750,7 +1771,8 @@ public sealed partial class StarlingEngine
         CanvasHost canvasHost, ImageFetcher.LiveImages images, long? lateStartFrameMs, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "begin_scripts");
-        var http = _httpFactory();
+        // A host can supply a separate script-client factory or a document client with other credentials.
+        var http = _pageHttpOptions is null ? _httpFactory() : scriptFetcher.CreateRequestScope(_pageHttpOptions) ?? _httpFactory();
 
         // Stand up the JS backend. The session owns the realm, the simulated
         // loop, the dynamic-script runner, and the src/inject hooks; the engine
@@ -2026,7 +2048,8 @@ public sealed partial class StarlingEngine
         s.Session.FireLoad();
         clock.LoadFired();
         var tFireLoad = sw.ElapsedMilliseconds;
-        await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct).ConfigureAwait(false);
+        await using var requestedFonts = fonts;
+        await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct, requestedFonts).ConfigureAwait(false);
 
         // Faces of @font-face rules that script added load once text uses
         // them; each load lets script settle its promises and may reveal text
@@ -2217,7 +2240,8 @@ public sealed partial class StarlingEngine
     /// report idle. <paramref name="clock"/> bounds how far they move the
     /// simulated clock before the page is handed to the live phase.
     /// </summary>
-    private async Task PumpToQuiescenceAsync(ScriptSession s, SettleClock clock, bool awaitLinks, CancellationToken ct)
+    private async Task PumpToQuiescenceAsync(ScriptSession s, SettleClock clock, bool awaitLinks, CancellationToken ct,
+        UsedFontFaceLoads? fontsToWarm = null)
     {
         var iters = 0;
 
@@ -2261,7 +2285,10 @@ public sealed partial class StarlingEngine
                 // racing ahead, so page timeouts do not fire before the response.
                 if (clock.WaitAdvanceMs(s.Session.ClockMilliseconds) >= 0)
                 {
-                    await Task.Delay(20, ct).ConfigureAwait(false);
+                    fontsToWarm?.WarmWhileWaiting(ct);
+                    fontsToWarm = null;
+                    await s.Session.WaitForPumpAsync(TimeSpan.FromMilliseconds(20), ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
                     continue;
                 }
             }
@@ -2273,9 +2300,10 @@ public sealed partial class StarlingEngine
 
             if (clock.WaitsFor(s.Session) || s.Images.HasPendingWork)
             {
-                // An inserted script's fetch wakes the loop as soon as it lands.
-                var scripts = s.Session.WhenInsertedScriptsSettle();
-                await (scripts.IsCompleted ? Task.Delay(20, ct) : Task.WhenAny(scripts, Task.Delay(20, ct))).ConfigureAwait(false);
+                fontsToWarm?.WarmWhileWaiting(ct);
+                fontsToWarm = null;
+                // A single request can queue a job while another request stays open.
+                await s.Session.WaitForPumpAsync(TimeSpan.FromMilliseconds(20), ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 continue;
             }

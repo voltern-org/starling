@@ -251,6 +251,15 @@ public interface IScriptSession : IDisposable
     /// <see cref="PumpFrame"/> runs those scripts and fires <c>load</c> or <c>error</c>.</summary>
     Task WhenInsertedScriptsSettle();
 
+    /// <summary>Waits until the next pump can process a newly queued job or
+    /// script, or until the host must service its clock.</summary>
+    Task WaitForPumpAsync(TimeSpan interval, CancellationToken ct)
+    {
+        var scripts = WhenInsertedScriptsSettle();
+        var tick = Task.Delay(interval, ct);
+        return scripts.IsCompleted ? tick : Task.WhenAny(scripts, tick);
+    }
+
     /// <summary>Completes when the frame document fetches in flight now, at any frame
     /// depth, have finished. Each completion is then a task on the page's event loop.</summary>
     Task WhenFrameFetchesSettle();

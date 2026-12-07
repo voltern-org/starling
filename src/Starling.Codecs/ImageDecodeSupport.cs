@@ -7,9 +7,8 @@ namespace Starling.Codecs;
 /// <summary>
 /// The raster image formats <see cref="NativeImageDecoder"/> decodes on this
 /// host. GIF, BMP and ICO decode in managed code everywhere. PNG, JPEG, WebP
-/// and AVIF use the platform codec, so the first use decodes a tiny sample of
-/// each through it once: an AVIF sample fails on macOS before 13, on Windows
-/// without the AV1 Video Extension and on Linux without <c>libavif16</c>.
+/// and AVIF use the platform codec. ImageIO reports its registered decoders.
+/// A sample decode checks each remaining platform format.
 /// </summary>
 /// <remarks>SVG is not a raster format and is never listed here.</remarks>
 public static class ImageDecodeSupport
@@ -77,6 +76,18 @@ public static class ImageDecodeSupport
 
         if (backend is not null)
         {
+            if (backend is Mac.ImageIODecoder)
+            {
+                try
+                {
+                    Mac.ImageIODecoder.AddSupportedFormats(formats);
+                }
+                catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+                {
+                    // Fall back to the sample checks when the platform query is unavailable.
+                }
+            }
+
             foreach (var (format, sample) in new[]
             {
                 (ImageFormat.Png, "probe.png"),
@@ -85,7 +96,7 @@ public static class ImageDecodeSupport
                 (ImageFormat.Avif, "probe.avif"),
             })
             {
-                if (Decodes(backend, sample))
+                if (!formats.Contains(format) && Decodes(backend, sample))
                 {
                     formats.Add(format);
                 }

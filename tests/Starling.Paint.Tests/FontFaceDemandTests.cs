@@ -57,6 +57,17 @@ public sealed class FontFaceDemandTests
         Needed(faces, [new(spec, new HashSet<int> { ' ', 'a', 0xE000 })]).Should().Equal(true);
     }
 
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-style-matching", "5.2")]
+    public void Remaining_code_points_reach_the_last_web_family_before_system_fallback()
+    {
+        var latin = new UnicodeRangeSet([(0x0000, 0x00FF)]);
+        Face[] faces = [new("Text", 400, latin), new("Icons", 400, null), new("Unused", 400, null)];
+        var spec = ImageSharpFontLookupTests.Spec(["Text", "Open Sans", "'ICONS'", "sans-serif"]);
+
+        Needed(faces, [new(spec, new HashSet<int> { 'a', 0xE000 })]).Should().Equal(true, true, false);
+    }
+
     private static bool[] Needed(Face[] faces, FontUse[] uses) =>
         FontFaceDemand.Needed(faces, static f => f.Family, static f => f.Range, uses);
 

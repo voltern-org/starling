@@ -20,6 +20,49 @@ namespace Starling.Codecs.Mac;
 /// </remarks>
 internal sealed partial class ImageIODecoder : IImageDecoder
 {
+    internal static unsafe void AddSupportedFormats(HashSet<ImageFormat> formats)
+    {
+        var types = CGImageSourceCopyTypeIdentifiers();
+        if (types == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            // Each identifier we recognize fits in this buffer, including the terminating zero.
+            const int capacity = 32;
+            const uint utf8 = 0x08000100;
+            byte* identifier = stackalloc byte[capacity];
+            var count = CFArrayGetCount(types);
+            for (nint i = 0; i < count; i++)
+            {
+                var type = CFArrayGetValueAtIndex(types, i);
+                if (CFStringGetCString(type, identifier, capacity, utf8) == 0)
+                {
+                    continue;
+                }
+
+                var format = Marshal.PtrToStringUTF8((nint)identifier) switch
+                {
+                    "public.png" => ImageFormat.Png,
+                    "public.jpeg" => ImageFormat.Jpeg,
+                    "org.webmproject.webp" => ImageFormat.Webp,
+                    "public.avif" => ImageFormat.Avif,
+                    _ => ImageFormat.Unknown,
+                };
+                if (format != ImageFormat.Unknown)
+                {
+                    formats.Add(format);
+                }
+            }
+        }
+        finally
+        {
+            CFRelease(types);
+        }
+    }
+
     public unsafe DecodedImage Decode(ReadOnlySpan<byte> bytes)
     {
         nint data = 0;
@@ -316,6 +359,18 @@ internal sealed partial class ImageIODecoder : IImageDecoder
 
     [LibraryImport(CoreFoundation)]
     private static partial void CFRelease(nint cf);
+
+    [LibraryImport(ImageIO)]
+    private static partial nint CGImageSourceCopyTypeIdentifiers();
+
+    [LibraryImport(CoreFoundation)]
+    private static partial nint CFArrayGetCount(nint array);
+
+    [LibraryImport(CoreFoundation)]
+    private static partial nint CFArrayGetValueAtIndex(nint array, nint index);
+
+    [LibraryImport(CoreFoundation)]
+    private static unsafe partial byte CFStringGetCString(nint value, byte* buffer, nint capacity, uint encoding);
 
     [LibraryImport(ImageIO)]
     private static partial nint CGImageSourceCreateWithData(nint data, nint options);

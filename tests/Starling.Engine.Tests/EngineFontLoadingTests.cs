@@ -336,6 +336,53 @@ public sealed class EngineFontLoadingTests
         (await session.NeedsRenderAsync(deadline.Token)).Should().BeTrue("the arrived face changes the text's layout");
     }
 
+    [TestMethod]
+    public async Task Removing_a_font_rule_while_its_bytes_load_leaves_the_face_unloaded()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/data", () => ImageRouteServer.Response(200, "text/plain", "ok"u8.ToArray()));
+        server.Hold("/data");
+        server.Hold("/face.ttf");
+        server.Page("/page", """
+            <style id=sheet>@font-face { font-family: Late; src: url(/face.ttf) }</style>
+            <p id=out>waiting</p><span id=text></span>
+            <script>
+              addEventListener('load', () => {
+                var text = document.getElementById('text');
+                text.style.fontFamily = 'Late';
+                text.textContent = 'needed';
+                text.getBoundingClientRect();
+                var face = [...document.fonts][0];
+                fetch('/data').then(() => {
+                  document.getElementById('sheet').remove();
+                  document.getElementById('out').textContent = face.status + ':' + document.fonts.size;
+                });
+              });
+            </script>
+            """);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var load = new StarlingEngine().LayoutPageAsync(server.Origin + "/page", DefaultOptions, stop.Token);
+        try
+        {
+            await Task.WhenAll(server.Requested("/data"), server.Requested("/face.ttf")).WaitAsync(stop.Token);
+            server.Release("/data");
+            var result = await load;
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            using var page = result.Value;
+            page.Document.GetElementById("out")!.TextContent.Should().Be("unloaded:0");
+            await server.Aborted("/face.ttf").WaitAsync(stop.Token);
+            server.Hits("/face.ttf").Should().Be(1);
+        }
+        finally
+        {
+            stop.Cancel();
+            server.Release("/data");
+            server.Release("/face.ttf");
+            await ((Task)load).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
     private static async Task<string> AdvanceUntilDoneAsync(PageSession session)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));

@@ -307,6 +307,24 @@ public sealed class ImageSharpFontLookupTests
     }
 
     [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-matching-algorithm")]
+    public void Earlier_subset_supplies_glyphs_missing_from_the_primary_face()
+    {
+        using var registry = new FontFaceRegistry();
+        registry.TryAdd(Face("Greek", new UnicodeRangeSet([(0x0370, 0x03FF)])), BundledOpenSansBytes())
+            .Should().BeTrue();
+        var font = Resolve(Spec(["Greek", "Geist"]), registry);
+
+        // Geist covers Latin and lacks Greek capital gamma. The Greek subset
+        // precedes Geist but cannot be primary because it omits the space.
+        var text = new TextBlock("AΓ", ImageSharpFontLookup.BaselineTextOptions(font));
+        var glyphs = text.Measure(-1).GetGlyphMetrics().Span;
+        glyphs.Length.Should().Be(2);
+        glyphs[0].Font.Family.Name.Should().Be("Geist");
+        glyphs[1].Font.Family.Name.Should().Be("Open Sans");
+    }
+
+    [SpecFact]
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#first-available-font")]
     public void Subset_face_that_covers_basic_latin_is_the_primary_font()
     {

@@ -64,10 +64,23 @@ public static class FontFaceDemand
         var installedScratch = new List<FontFaceHandle>();
         foreach (var use in uses)
         {
-            HashSet<int>? uncovered = use.CodePoints is null ? null : [.. use.CodePoints];
-            foreach (var name in use.Spec.Families)
+            // An installed family matters only when it can cover text ahead of a web face.
+            var families = use.Spec.Families;
+            var lastWebFamily = families.Count - 1;
+            while (lastWebFamily >= 0 && !byFamily.ContainsKey(FontFamilyKey.Normalize(families[lastWebFamily])))
             {
-                var key = FontFamilyKey.Normalize(name);
+                lastWebFamily--;
+            }
+
+            if (lastWebFamily < 0)
+            {
+                continue;
+            }
+
+            HashSet<int>? uncovered = use.CodePoints is null ? null : [.. use.CodePoints];
+            for (var familyIndex = 0; familyIndex <= lastWebFamily; familyIndex++)
+            {
+                var key = FontFamilyKey.Normalize(families[familyIndex]);
                 if (!byFamily.TryGetValue(key, out var candidates))
                 {
                     if (FontSelector.InstalledMatch(key, use.Spec.Selection, installedScratch) is not { } installed)

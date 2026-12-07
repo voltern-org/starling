@@ -28,7 +28,7 @@ Starling decodes GIF, BMP, ICO and CUR in managed code on every OS. PNG, JPEG, W
 
 Linux loads each library on first use: `libpng16.so.16`, `libturbojpeg.so.0`, `libwebp.so.7` and `libavif.so.16`. On Debian 13, install `libpng16-16t64`, `libturbojpeg0`, `libwebp7` and `libavif16`. Ubuntu 24.04 names the JPEG package `libturbojpeg` and the AVIF package `libavif16`. A system that has only `libjpeg.so` cannot decode JPEG images. The build needs none of these libraries.
 
-On first use, `ImageDecodeSupport` decodes a tiny sample of each platform format to learn what this host decodes. A missing library or extension removes only its format. Image requests name only those formats in `Accept`, and `<picture>` skips a `<source type>` the host cannot decode. Codec tests for a format the host lacks report inconclusive.
+On first use, `ImageDecodeSupport` reads the registered ImageIO decoders on macOS. It checks each remaining platform format by decoding a sample. Windows and Linux use the sample check for all platform formats. Image requests name supported formats in `Accept`, and `<picture>` skips a `<source type>` the host cannot decode. Codec tests for a format the host lacks report inconclusive.
 
 Tests use MSTest on Microsoft Testing Platform. See [tests](../tests/README.md) for targeted runs and optional corpora, and [benchmarks](../bench/README.md) for performance checks. Missing upstream corpora can produce inconclusive tests, so a passing run does not establish full coverage.
 

@@ -40,6 +40,45 @@ public class CertificateVerifierTests
             .Should().BeFalse();
     }
 
+    [TestMethod]
+    public void Bundled_chain_verifies_without_loading_the_operating_system_roots()
+    {
+        var (root, leaf) = BuildChain("CN=Test Root", "leaf.example");
+        var roots = RootsOf(root);
+        var combined = new Lazy<RootCertificates>(() => roots);
+
+        CertificateVerifier.VerifyWithFallback(leaf, null, "leaf.example", roots, () => combined.Value)
+            .Should().BeTrue();
+        combined.IsValueCreated.Should().BeFalse();
+    }
+
+    [TestMethod]
+    [DataRow("intranet.example", true)]
+    [DataRow("elsewhere.example", false)]
+    public void A_root_only_in_the_combined_store_still_requires_a_valid_hostname(string host, bool accepted)
+    {
+        var (enterprise, leaf) = BuildChain("CN=Enterprise Root", "intranet.example");
+        var (publicRoot, _) = BuildChain("CN=Public Root", "unrelated.example");
+        var bundled = RootsOf(publicRoot);
+        var combined = RootsOf(enterprise);
+
+        CertificateVerifier.VerifyWithFallback(leaf, null, host, bundled, () => combined)
+            .Should().Be(accepted);
+    }
+
+    [TestMethod]
+    public void Combined_store_rejects_an_expired_enterprise_leaf()
+    {
+        var (enterprise, leaf) = BuildChain("CN=Enterprise Root", "intranet.example");
+        var (publicRoot, _) = BuildChain("CN=Public Root", "unrelated.example");
+        var bundled = RootsOf(publicRoot);
+        var combined = RootsOf(enterprise);
+
+        CertificateVerifier.VerifyWithFallback(leaf, null, "intranet.example", bundled, () => combined,
+                new DateTimeOffset(leaf.NotAfter.ToUniversalTime()).AddDays(1))
+            .Should().BeFalse();
+    }
+
     private static RootCertificates RootsOf(X509Certificate2 root)
     {
         var pem = Encoding.ASCII.GetBytes(root.ExportCertificatePem());

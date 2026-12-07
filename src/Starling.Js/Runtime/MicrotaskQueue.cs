@@ -46,6 +46,7 @@ public sealed class MicrotaskQueue
     private readonly Queue<Action> _queue = new();
     private Action<Action>? _hostScheduler;
     private bool _draining;
+    private TaskCompletionSource? _jobQueued;
 
     /// <summary>Invoked when a microtask job throws an unhandled exception.
     /// Defaults to rethrow so test failures surface fast; <see cref="JsRuntime"/>
@@ -70,6 +71,17 @@ public sealed class MicrotaskQueue
         }
     }
 
+    /// <summary>Completes when the internal queue holds a job. A host scheduler
+    /// owns its own queue and wake-up signal.</summary>
+    public Task WhenJobQueued()
+    {
+        lock (_lock)
+        {
+            return _queue.Count > 0 ? Task.CompletedTask
+                : (_jobQueued ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+    }
+
     /// <summary>Enqueue a job. Delegates to the host scheduler if one was
     /// installed; otherwise pushes to the internal queue. Per §9.4.1 the
     /// job runs at the next clean point on the JS event-loop spine.</summary>
@@ -77,17 +89,21 @@ public sealed class MicrotaskQueue
     {
         ArgumentNullException.ThrowIfNull(job);
         Action<Action>? scheduler;
+        TaskCompletionSource? waiter = null;
         lock (_lock)
         {
             scheduler = _hostScheduler;
             if (scheduler is null)
             {
                 _queue.Enqueue(job);
+                waiter = _jobQueued;
+                _jobQueued = null;
             }
         }
 
         if (scheduler is null)
         {
+            waiter?.TrySetResult();
             Enqueued?.Invoke();
             return;
         }

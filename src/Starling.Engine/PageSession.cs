@@ -53,18 +53,18 @@ public sealed partial class PageSession : IAsyncDisposable
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
         var cookies = new CookieJar();
         var blobUrls = new BlobUrlStore();
-        StarlingHttpClient NewClient() => new(new StarlingHttpClientOptions
+        var httpOptions = new StarlingHttpClientOptions
         {
             CookieJar = cookies,
             BlobUrls = blobUrls,
             LoggerFactory = _diagnostics,
             Languages = _options.Languages,
-        });
-        _http = NewClient();
+        };
+        _http = new StarlingHttpClient(httpOptions);
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
         _options = _options with { Keepalive = _keepalive };
         _painter = new Painter(loggerFactory: _diagnostics);
-        _engine = new StarlingEngine(_diagnostics, _painter, NewClient);
+        _engine = new StarlingEngine(_diagnostics, _painter, httpOptions);
         _input = new PageInput(RequirePage, HitTarget, () =>
         {
             RelayoutIfNeeded();

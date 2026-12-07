@@ -473,7 +473,7 @@ public sealed class Painter
         // The layout measurer is disposed when this pass ends, but the style
         // engine keeps computing styles for script reads, so the metrics come
         // from the cached measurer for the same fonts.
-        style.FontMetrics = GetOrCreateFontMetrics(webFonts);
+        style.FontMetrics = MeasurementsFor(webFonts).Metrics;
         var measurer = PaintBackendSelector.CreateMeasurer(_fonts, webFonts);
         try
         {
@@ -521,7 +521,7 @@ public sealed class Painter
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(images);
 
-        var fontMetrics = GetOrCreateFontMetrics(webFonts);
+        var fontMetrics = MeasurementsFor(webFonts).Metrics;
         StyleEngine style;
         using (StarlingTelemetry.Span("paint", "style_cascade"))
         {
@@ -540,7 +540,7 @@ public sealed class Painter
             session = new Starling.Layout.Incremental.LayoutSession(style, images, _loggerFactory) { ScrollState = scrollState };
         }
 
-        var measurer = GetOrCreateIncrementalMeasurer(webFonts);
+        var measurer = MeasurementsFor(webFonts).Measurer;
         Starling.Layout.Box.BlockBox root;
         using (StarlingTelemetry.Span("paint", "layout"))
         {
@@ -639,7 +639,7 @@ public sealed class Painter
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(document);
 
-        var measurer = GetOrCreateIncrementalMeasurer(webFonts);
+        var measurer = MeasurementsFor(webFonts).Measurer;
         using (StarlingTelemetry.Span("paint", "layout.incremental"))
         {
             return session.Layout(document, viewport, measurer, nowMs, ct);
@@ -662,65 +662,47 @@ public sealed class Painter
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(document);
 
-        var measurer = GetOrCreateIncrementalMeasurer(webFonts);
+        var measurer = MeasurementsFor(webFonts).Measurer;
         using (StarlingTelemetry.Span("paint", "layout.frame"))
         {
             return session.LayoutFrame(document, viewport, measurer, nowMs, ct);
         }
     }
 
-    // Measurer cache for the incremental relayout path. Building an
-    // ImageSharp measurer parses the whole font collection (bundled + system
-    // + web fonts) — about 4 ms, which the live loop paid on EVERY animation
-    // tick when each relayout created a fresh measurer. The fonts only change
-    // when the page registers a new @font-face, so the cache keys on the
-    // registry and its version.
-    private Starling.Layout.Text.ITextMeasurer? _incrementalMeasurer;
-    private FontFaceRegistry? _incrementalMeasurerFonts;
-    private int _incrementalMeasurerVersion;
-    private readonly object _measurerGate = new();
+    // Style engines can keep reading measured lengths after a new font loads.
+    // Each provider uses the selector and measurements for its original version.
+    // A long-lived painter must not keep a closed page's registry alive.
+    private readonly ConditionalWeakTable<FontFaceRegistry, FontMeasurements> _pageMeasurements = new();
+    private FontMeasurements? _installedMeasurements;
+    private readonly Lock _measurerGate = new();
 
-    // One provider per font set and version, so its measured metrics carry over
-    // between layouts and style engines built for the same fonts compare equal.
-    private MeasuredFontMetricsProvider? _fontMetrics;
-    private FontFaceRegistry? _fontMetricsFonts;
-    private int _fontMetricsVersion;
+    private sealed record FontMeasurements(
+        int Version, Starling.Layout.Text.ITextMeasurer Measurer, MeasuredFontMetricsProvider Metrics);
 
-    private MeasuredFontMetricsProvider GetOrCreateFontMetrics(FontFaceRegistry? webFonts)
+    private FontMeasurements MeasurementsFor(FontFaceRegistry? webFonts)
     {
-        var version = webFonts?.Version ?? 0;
         lock (_measurerGate)
         {
-            if (_fontMetrics is null
-                || !ReferenceEquals(_fontMetricsFonts, webFonts)
-                || _fontMetricsVersion != version)
+            if (webFonts is null)
             {
-                _fontMetrics = new MeasuredFontMetricsProvider(() => GetOrCreateIncrementalMeasurer(webFonts));
-                _fontMetricsFonts = webFonts;
-                _fontMetricsVersion = version;
+                return _installedMeasurements ??= CreateMeasurements(null);
             }
 
-            return _fontMetrics;
+            if (_pageMeasurements.TryGetValue(webFonts, out var cached) && cached.Version == webFonts.Version)
+            {
+                return cached;
+            }
+
+            var current = CreateMeasurements(webFonts);
+            _pageMeasurements.AddOrUpdate(webFonts, current);
+            return current;
         }
     }
 
-    private Starling.Layout.Text.ITextMeasurer GetOrCreateIncrementalMeasurer(FontFaceRegistry? webFonts)
+    private FontMeasurements CreateMeasurements(FontFaceRegistry? webFonts)
     {
-        var version = webFonts?.Version ?? 0;
-        lock (_measurerGate)
-        {
-            if (_incrementalMeasurer is null
-                || !ReferenceEquals(_incrementalMeasurerFonts, webFonts)
-                || _incrementalMeasurerVersion != version)
-            {
-                (_incrementalMeasurer as IDisposable)?.Dispose();
-                _incrementalMeasurer = PaintBackendSelector.CreateMeasurer(_fonts, webFonts);
-                _incrementalMeasurerFonts = webFonts;
-                _incrementalMeasurerVersion = version;
-            }
-
-            return _incrementalMeasurer;
-        }
+        var measurer = PaintBackendSelector.CreateMeasurer(_fonts, webFonts);
+        return new FontMeasurements(webFonts?.Version ?? 0, measurer, new MeasuredFontMetricsProvider(measurer));
     }
 
     /// <summary>Build only the cascade — no layout, no display list. Used by

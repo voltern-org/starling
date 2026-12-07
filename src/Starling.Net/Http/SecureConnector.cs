@@ -50,6 +50,11 @@ internal sealed class SecureConnector
         var port = context.DnsEndPoint.Port;
         var isHttps = context.InitialRequestMessage.RequestUri is { Scheme: "https" };
 
+        if (isHttps)
+        {
+            RootCertificates.PreloadBundle();
+        }
+
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
@@ -136,7 +141,8 @@ internal sealed class SecureConnector
             }
         }
 
-        return CertificateVerifier.Verify(AsCertificate2(cert), intermediates, host, RootCertificates.SystemTrust);
+        return CertificateVerifier.VerifyWithFallback(
+            AsCertificate2(cert), intermediates, host, RootCertificates.Default, static () => RootCertificates.SystemTrust);
     }
 
     private static X509Certificate2 AsCertificate2(X509Certificate cert) =>

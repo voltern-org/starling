@@ -78,6 +78,9 @@ internal sealed class ScriptFetcher : IDisposable
         _ownsHttp = false;
     }
 
+    // Parser scripts and the realm share the document's pool. The realm owns its outstanding requests.
+    internal StarlingHttpClient? CreateRequestScope(StarlingHttpClientOptions options) => _sharedHttp?.CreateRequestScope(options);
+
     /// <summary>The prepared scripts in document order.</summary>
     public IReadOnlyList<ParserScript> Scripts => _scripts;
 

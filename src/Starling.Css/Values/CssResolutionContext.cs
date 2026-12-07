@@ -27,6 +27,24 @@ public sealed record CssResolutionContext(
     double PercentageBasisPx,
     WritingMode WritingMode = WritingMode.HorizontalTb)
 {
+    internal FontMetricLength LineHeight { get; init; } = new(LineHeightPx);
+    public double LineHeightPx { get => LineHeight.Value; init => LineHeight = new(value); }
+
+    internal FontMetricLength RootLineHeight { get; init; } = new(RootLineHeightPx);
+    public double RootLineHeightPx { get => RootLineHeight.Value; init => RootLineHeight = new(value); }
+
+    internal FontMetricLength XHeight { get; init; } = new(XHeightPx);
+    public double XHeightPx { get => XHeight.Value; init => XHeight = new(value); }
+
+    internal FontMetricLength CapHeight { get; init; } = new(CapHeightPx);
+    public double CapHeightPx { get => CapHeight.Value; init => CapHeight = new(value); }
+
+    internal FontMetricLength ZeroAdvance { get; init; } = new(ZeroAdvancePx);
+    public double ZeroAdvancePx { get => ZeroAdvance.Value; init => ZeroAdvance = new(value); }
+
+    internal FontMetricLength IcAdvance { get; init; } = new(IcAdvancePx);
+    public double IcAdvancePx { get => IcAdvance.Value; init => IcAdvance = new(value); }
+
     /// <summary>Default desktop-ish context for tests and headless rendering.
     /// <see cref="PercentageBasisPx"/> defaults to <see cref="double.NaN"/>, which
     /// tells the resolver to keep percentages symbolic (they get resolved at
@@ -61,6 +79,43 @@ public sealed record CssResolutionContext(
     public double ContainerInlinePx => WritingMode.IsHorizontal() ? ContainerWidthPx : ContainerHeightPx;
 
     public double ContainerBlockPx => WritingMode.IsHorizontal() ? ContainerHeightPx : ContainerWidthPx;
+}
+
+// Carries a fixed length or a specific metric from the font set that computed the style.
+// Relative units read the value; inheriting a line height only copies it.
+internal readonly struct FontMetricLength : IEquatable<FontMetricLength>
+{
+    private readonly double _pixels;
+    private readonly Lazy<FontMetrics>? _metrics;
+    private readonly CssLengthUnit _unit;
+
+    public FontMetricLength(double pixels) => _pixels = pixels;
+
+    public FontMetricLength(FontMetrics? measured, Lazy<FontMetrics>? deferred, CssLengthUnit unit)
+    {
+        _metrics = deferred;
+        _unit = unit;
+        _pixels = measured is null ? 0 : Read(measured, unit);
+    }
+
+    public double Value => _metrics is null ? _pixels : Read(_metrics.Value, _unit);
+
+    private static double Read(FontMetrics metrics, CssLengthUnit unit) => unit switch
+    {
+        CssLengthUnit.Ex => metrics.XHeightPx,
+        CssLengthUnit.Cap => metrics.CapHeightPx,
+        CssLengthUnit.Ch => metrics.ZeroAdvancePx,
+        CssLengthUnit.Ic => metrics.IcAdvancePx,
+        CssLengthUnit.Lh => metrics.NormalLineHeightPx,
+        _ => throw new InvalidOperationException(),
+    };
+
+    public bool Equals(FontMetricLength other)
+        => (_metrics is not null && ReferenceEquals(_metrics, other._metrics) && _unit == other._unit)
+            || Value.Equals(other.Value);
+
+    public override bool Equals(object? obj) => obj is FontMetricLength other && Equals(other);
+    public override int GetHashCode() => Value.GetHashCode();
 }
 
 public enum WritingMode

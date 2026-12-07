@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AwesomeAssertions;
+using Starling.Net;
 
 namespace Starling.Engine.Tests;
 
@@ -58,6 +59,40 @@ public sealed class EngineConnectionReuseTests
         {
             try { if (File.Exists(tempPng)) { File.Delete(tempPng); } } catch { /* best-effort */ }
         }
+    }
+
+    [TestMethod]
+    public async Task Script_fetch_reuses_the_document_connection()
+    {
+        var routes = new Dictionary<string, (string ContentType, string Body)>
+        {
+            ["/page"] = ("text/html", "<script>fetch('/value').then(r => r.text()).then(s => document.title = s)</script>"),
+            ["/value"] = ("text/plain", "received"),
+        };
+        using var server = new KeepAliveHttpServer(routes);
+        var engine = new StarlingEngine();
+        var result = await engine.LayoutPageAsync($"http://127.0.0.1:{server.Port}/page", new RenderOptions(new ViewportSize(800, 600)));
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        using var page = result.Value;
+        page.Title.Should().Be("received");
+        server.RequestsServed.Should().Be(2);
+        server.ConnectionsAccepted.Should().Be(1);
+    }
+
+    [TestMethod]
+    public async Task Custom_script_client_keeps_its_identity_with_a_supplied_document_client()
+    {
+        using var server = new KeepAliveHttpServer(new()
+        {
+            ["/page"] = ("text/html", "<script>document.title = navigator.userAgent</script>"),
+        });
+        using var document = new StarlingHttpClient(new StarlingHttpClientOptions { UserAgent = "document-agent" });
+        var engine = new StarlingEngine(httpFactory: () => new StarlingHttpClient(new StarlingHttpClientOptions { UserAgent = "script-agent" }));
+        var result = await engine.LayoutPageAsync($"http://127.0.0.1:{server.Port}/page",
+            new RenderOptions(new ViewportSize(800, 600)), sharedHttp: document);
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        using var page = result.Value;
+        page.Title.Should().Be("script-agent");
     }
 
     /// <summary>
