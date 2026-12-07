@@ -18,7 +18,7 @@ namespace Starling.Layout.Block;
 /// <em>parent's content-box</em> coordinate space. To get a document-space
 /// position, the painter walks the tree adding parent content origins.
 /// </remarks>
-internal sealed class BlockLayout
+internal sealed partial class BlockLayout
 {
     private readonly ITextMeasurer _measurer;
     private readonly Size _viewport;
@@ -239,6 +239,12 @@ internal sealed class BlockLayout
         if (parent is not InlineBox && Inline.InlineLayout.IsTextarea(parent.Element))
         {
             return _inline.LayoutBlockTextarea(parent, containerWidth);
+        }
+
+        if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode
+            && containerHeight is { } inlineSize && parent.Children.TrueForAll(child => child is BlockBox or ImageBox && !IsFloat(child.Style)))
+        {
+            return LayoutVerticalBlocks(parent, containerWidth, inlineSize, mode.Name, measure, reuseHeight);
         }
 
         var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));

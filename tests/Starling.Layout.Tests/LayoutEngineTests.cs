@@ -59,6 +59,23 @@ public sealed class LayoutEngineTests
     }
 
     [TestMethod]
+    [Spec("css-writing-modes-3", "https://www.w3.org/TR/css-writing-modes-3/#block-flow")]
+    [DataRow("vertical-rl", 30, 10)]
+    [DataRow("vertical-lr", 0, 20)]
+    public void Vertical_block_children_progress_across_the_block_axis(string mode, int firstX, int secondX)
+    {
+        var root = Layout($"""
+            <body><section style="width:50px;height:100px;writing-mode:{mode}">
+              <div style="width:20px"></div><div style="width:20px"></div>
+            </section></body>
+            """, new Size(800, 600));
+
+        var blocks = FindBox(root, "section")!.Children.Where(child => child.Element?.LocalName == "div").ToArray();
+        blocks[0].Frame.Should().Be(new Rect(firstX, 0, 20, 100));
+        blocks[1].Frame.Should().Be(new Rect(secondX, 0, 20, 100));
+    }
+
+    [TestMethod]
     public void Inline_text_runs_get_wrapped_into_anonymous_block()
     {
         var root = Layout("<body><p>some words here</p></body>", new Size(800, 600));
