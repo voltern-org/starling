@@ -19,15 +19,9 @@ namespace Starling.Bindings;
 /// </summary>
 public static unsafe class WebAssemblyBinding
 {
-    private const int WasmExecutionStackSize = 16 * 1024 * 1024;
-    private const int WasmtimeMaximumStackSize = 2 * 1024 * 1024;
-
     private static readonly Lazy<WasmEngine> SharedEngine = new(static () => new WasmEngine(CreateEngineConfig()));
     private static readonly ConditionalWeakTable<JsObject, WasmFunctionReference> WasmFunctionReferences = new();
     private const string TableFunctionName = "wasm table function";
-
-    [ThreadStatic]
-    private static bool t_onWasmExecutionStack;
 
     private static WasmConfig CreateEngineConfig()
     {
@@ -39,7 +33,7 @@ public static unsafe class WebAssemblyBinding
             .WithBulkMemory(true)
             .WithMultiValue(true)
             .WithExceptions(true)
-            .WithMaximumStackSize(WasmtimeMaximumStackSize);
+            .WithMaximumStackSize(WasmExecutionStack.MaximumWasmStackSize);
     }
 
     public static void Install(JsRuntime runtime)
@@ -535,10 +529,35 @@ public static unsafe class WebAssemblyBinding
             WasmtimeNative.wasmtime_linker_new(WasmtimeNative.EngineHandle(SharedEngine.Value)));
         RegisterImports(state, realm, linker, module, importObject, linkErrorProto);
 
+        var instance = WasmExecutionStack.Run(realm, () =>
+            Instantiate(state, linker, module, linkErrorProto, runtimeErrorProto));
+        state.SyncMemoryObjectsFromWasm();
+        var exports = BuildExports(state, realm, memoryProto, tableProto, module, instance);
+        return new WasmInstanceObject(instanceProto, exports);
+    }
+
+    // Instantiation runs the start function, so it enters the store like an export call.
+    private static WasmtimeInstance Instantiate(
+        WasmRealmState state,
+        WasmtimeLinkerHandle linker,
+        WasmtimeModuleHandle module,
+        JsObject linkErrorProto,
+        JsObject runtimeErrorProto)
+    {
         WasmtimeInstance instance;
         IntPtr trap;
-        var error = WasmtimeNative.wasmtime_linker_instantiate(
-            linker.DangerousGetHandle(), state.Context, module.DangerousGetHandle(), &instance, &trap);
+        IntPtr error;
+        state.EnterWasmCall();
+        try
+        {
+            error = WasmtimeNative.wasmtime_linker_instantiate(
+                linker.DangerousGetHandle(), state.Context, module.DangerousGetHandle(), &instance, &trap);
+        }
+        finally
+        {
+            state.ExitWasmCall();
+        }
+
         GC.KeepAlive(linker);
         GC.KeepAlive(module);
         if (TakeFailureMessage(error, trap) is { } failure)
@@ -553,9 +572,7 @@ public static unsafe class WebAssemblyBinding
             throw new JsThrow(NewWasmError(trap != IntPtr.Zero ? runtimeErrorProto : linkErrorProto, failure));
         }
 
-        state.SyncMemoryObjectsFromWasm();
-        var exports = BuildExports(state, realm, memoryProto, tableProto, module, instance);
-        return new WasmInstanceObject(instanceProto, exports);
+        return instance;
     }
 
     // Deletes both. Wasmtime reports a failed call through one or the other.
@@ -826,44 +843,8 @@ public static unsafe class WebAssemblyBinding
         return fn;
     }
 
-    private static JsValue InvokeWasmFunction(WasmFunctionReference function, JsValue[] args)
-    {
-        var realm = function.Owner.Realm;
-        if (t_onWasmExecutionStack)
-        {
-            if (NeedsFreshReentrantWasmStack(function.Name))
-            {
-                return InvokeOnWasmExecutionStack(realm, () => InvokeWasmFunctionCore(function, args));
-            }
-
-            return InvokeWasmFunctionCore(function, args);
-        }
-
-        return InvokeOnWasmExecutionStack(realm, () => InvokeWasmFunctionCore(function, args));
-    }
-
-    private static bool NeedsFreshReentrantWasmStack(string exportName) =>
-        StringComparer.Ordinal.Equals(exportName, "mono_wasm_write_managed_pointer_unsafe")
-        || StringComparer.Ordinal.Equals(exportName, "mono_wasm_copy_managed_pointer");
-
-    // The JS that called the export waits while the export runs on a thread
-    // with a larger stack, which runs script in its place.
-    private static T InvokeOnWasmExecutionStack<T>(JsRealm realm, Func<T> action)
-    {
-        var runtime = realm.OwnerRuntime ?? throw new InvalidOperationException("A WebAssembly export ran in a realm without a runtime.");
-        return runtime.RunOnDedicatedThread(() =>
-        {
-            t_onWasmExecutionStack = true;
-            try
-            {
-                return action();
-            }
-            finally
-            {
-                t_onWasmExecutionStack = false;
-            }
-        }, WasmExecutionStackSize, "Starling Wasmtime invocation");
-    }
+    private static JsValue InvokeWasmFunction(WasmFunctionReference function, JsValue[] args) =>
+        WasmExecutionStack.Run(function.Owner.Realm, () => InvokeWasmFunctionCore(function, args));
 
     // [WASM-JS-API] "call an Exported Function".
     private static JsValue InvokeWasmFunctionCore(WasmFunctionReference function, JsValue[] args)
@@ -887,12 +868,20 @@ public static unsafe class WebAssemblyBinding
         var native = function.Function;
         IntPtr error;
         IntPtr trap;
-        fixed (WasmtimeVal* parameterPointer = &MemoryMarshal.GetArrayDataReference(parameters))
-        fixed (WasmtimeVal* resultPointer = &MemoryMarshal.GetArrayDataReference(results))
+        state.EnterWasmCall();
+        try
         {
-            error = WasmtimeNative.wasmtime_func_call(
-                state.Context, &native, parameterPointer, (nuint)parameters.Length,
-                resultPointer, (nuint)results.Length, &trap);
+            fixed (WasmtimeVal* parameterPointer = &MemoryMarshal.GetArrayDataReference(parameters))
+            fixed (WasmtimeVal* resultPointer = &MemoryMarshal.GetArrayDataReference(results))
+            {
+                error = WasmtimeNative.wasmtime_func_call(
+                    state.Context, &native, parameterPointer, (nuint)parameters.Length,
+                    resultPointer, (nuint)results.Length, &trap);
+            }
+        }
+        finally
+        {
+            state.ExitWasmCall();
         }
 
         var failure = TakeFailureMessage(error, trap);

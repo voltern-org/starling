@@ -34,6 +34,8 @@ internal sealed unsafe class WasmRealmState
     private WasmFunction? _takeException;
     private WasmExnRoot? _takenException;
     private ExceptionDispatchInfo? _hostFault;
+    private int _wasmCallDepth;
+    private int _wasmCallThreadId;
 
     public WasmRealmState(
         Lazy<WasmEngine> engine,
@@ -62,6 +64,31 @@ internal sealed unsafe class WasmRealmState
     /// <summary>The store's context. This state holds the store, so the pointer stays
     /// valid while the state lives.</summary>
     public IntPtr Context => WasmtimeNative.Context(Store);
+
+    /// <summary>Starts a native call that can run this store's wasm. Pair it with
+    /// <see cref="ExitWasmCall"/>. Wasmtime sets the store's stack limit at the outermost
+    /// such call, from this thread's stack, so nested calls must stay on this thread.</summary>
+    /// <exception cref="JsThrow">A RangeError: this thread has too little stack left.</exception>
+    /// <exception cref="InvalidOperationException">The store has a call active on another thread.</exception>
+    public void EnterWasmCall()
+    {
+        var thread = Environment.CurrentManagedThreadId;
+        var outermost = _wasmCallDepth == 0;
+        if (!outermost && _wasmCallThreadId != thread)
+        {
+            throw new InvalidOperationException("A WebAssembly store was entered from a second thread during a call.");
+        }
+
+        if (!WasmExecutionStack.HasRoomForCall(outermost))
+        {
+            throw new JsThrow(Realm.NewRangeError("Maximum call stack size exceeded"));
+        }
+
+        _wasmCallThreadId = thread;
+        _wasmCallDepth++;
+    }
+
+    public void ExitWasmCall() => _wasmCallDepth--;
 
     /// <summary>[WASM-JS-API] "get the JavaScript exception tag": allocated in the store on first use.</summary>
     public WasmJsTagObject JsTag
