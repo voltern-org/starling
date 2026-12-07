@@ -27,19 +27,25 @@ internal static class WebAssemblyExceptionBinding
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Tag", tagProto);
             return JsValue.Object(new WasmUserTagObject(prototype, parameters));
         }, isConstructor: true);
-        WireConstructor(wasm, tagCtor, tagProto, "Tag");
+        WebAssemblyBinding.WireConstructor(tagCtor, tagProto, "Tag");
+        wasm.DefineOwnProperty("Tag",
+            PropertyDescriptor.Data(JsValue.Object(tagCtor), writable: true, enumerable: false, configurable: true));
 
         var exceptionCtor = new JsNativeFunction(realm, "Exception", 2, (newTarget, args) =>
         {
             IdlInterfaces.RequireNew(realm, newTarget, "WebAssembly.Exception");
             IdlMarshal.RequireArguments(realm, args, 2, null, "WebAssembly.Exception");
             var tag = ToTag(realm, args[0]);
-            var payload = ToAnySequence(realm, args[1]);
+            var payload = IdlMarshal.ToSequence(realm, args[1], item => item);
             var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 2), "ExceptionOptions");
 
             // The option is read for its side effects only. The spec lets the stack
             // stay undefined even when traceStack is true.
             IdlMarshal.DictionaryMember(realm, options, "traceStack");
+
+            // Web IDL reads new.target's prototype after converting the arguments
+            // and before the constructor steps.
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Exception", exceptionProto);
 
             if (tag is not WasmUserTagObject userTag)
             {
@@ -47,10 +53,11 @@ internal static class WebAssemblyExceptionBinding
             }
 
             var values = ToPayload(realm, userTag, payload);
-            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Exception", exceptionProto);
             return JsValue.Object(new WasmExceptionObject(prototype, userTag, values));
         }, isConstructor: true);
-        WireConstructor(wasm, exceptionCtor, exceptionProto, "Exception");
+        WebAssemblyBinding.WireConstructor(exceptionCtor, exceptionProto, "Exception");
+        wasm.DefineOwnProperty("Exception",
+            PropertyDescriptor.Data(JsValue.Object(exceptionCtor), writable: true, enumerable: false, configurable: true));
 
         EventTargetBinding.DefineMethod(realm, exceptionProto, "getArg", (thisV, args) =>
         {
@@ -87,28 +94,11 @@ internal static class WebAssemblyExceptionBinding
         EventTargetBinding.DefineAccessor(realm, wasm, "JSTag", (_, _) => JsValue.Object(jsTag));
     }
 
-    private static void WireConstructor(JsObject wasm, JsNativeFunction ctor, JsObject proto, string name)
-    {
-        ctor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
-        proto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
-        wasm.DefineOwnProperty(name,
-            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
-    }
-
-    // TagType is a dictionary whose required "parameters" member is a sequence<ValueType>.
     private static ImmutableArray<WasmTagValueType> ToTagParameters(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "TagType");
         var parameters = IdlMarshal.RequiredMember(realm, dictionary, "TagType", "parameters");
-        var builder = ImmutableArray.CreateBuilder<WasmTagValueType>();
-        foreach (var item in ToAnySequence(realm, parameters))
-        {
-            builder.Add(ToValueType(realm, IdlMarshal.ToDomString(realm, item)));
-        }
-
-        return builder.ToImmutable();
+        return [.. IdlMarshal.ToSequence(realm, parameters, item => ToValueType(realm, IdlMarshal.ToDomString(realm, item)))];
     }
 
     private static WasmTagValueType ToValueType(JsRealm realm, string name) => name switch
@@ -122,24 +112,6 @@ internal static class WebAssemblyExceptionBinding
         "anyfunc" => WasmTagValueType.FuncRef,
         _ => throw new JsThrow(realm.NewTypeError($"'{name}' is not a valid WebAssembly value type")),
     };
-
-    private static List<JsValue> ToAnySequence(JsRealm realm, JsValue value)
-    {
-        if (!value.IsObject)
-        {
-            throw new JsThrow(realm.NewTypeError("The value is not a sequence."));
-        }
-
-        var items = new List<JsValue>();
-        var vm = realm.ActiveVm;
-        var iterator = AbstractOperations.GetIterator(realm, vm, value);
-        while (AbstractOperations.IteratorStep(realm, vm, ref iterator) is { } step)
-        {
-            items.Add(AbstractOperations.IteratorValue(vm, step));
-        }
-
-        return items;
-    }
 
     private static WasmTagObject ToTag(JsRealm realm, JsValue value) =>
         value.IsObject && value.AsObject is WasmTagObject tag

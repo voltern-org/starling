@@ -99,6 +99,40 @@ public sealed class WebAssemblyExceptionBindingTests
     }
 
     [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#create-sequence-from-iterable", "3.2.20")]
+    public void Tag_constructor_rejects_a_bad_parameter_before_reading_the_next()
+    {
+        Eval("""
+            const log = [];
+            const parameters = (function* () { yield 'bogus'; log.push('resumed'); yield 'i32'; })();
+            let error;
+            try { new WebAssembly.Tag({ parameters }); } catch (e) { error = e.constructor.name; }
+            result = [error, log.length].join();
+            """).Should().Be("TypeError,0");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#dom-exception-exception", "Exceptions")]
+    public void Exception_constructor_reads_new_target_prototype_after_arguments_and_before_payload_coercion()
+    {
+        Eval("""
+            const log = [];
+            const target = new Proxy(function () {}, {
+                get(t, key) { if (key === 'prototype') { log.push('prototype'); } return t[key]; }
+            });
+            const payload = (function* () { log.push('payload'); yield { valueOf() { log.push('v'); return 1; } }; })();
+            const options = { get traceStack() { log.push('traceStack'); return false; } };
+            const tag = new WebAssembly.Tag({ parameters: ['i32'] });
+            Reflect.construct(WebAssembly.Exception, [tag, payload, options], target);
+            const valid = log.join(' ');
+            log.length = 0;
+            let error;
+            try { Reflect.construct(WebAssembly.Exception, [WebAssembly.JSTag, [1]], target); } catch (e) { error = e.constructor.name; }
+            result = valid + '|' + log.join(' ') + ' ' + error;
+            """).Should().Be("payload traceStack prototype v|prototype TypeError");
+    }
+
+    [SpecFact]
     [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#towebassemblyvalue", "ToWebAssemblyValue")]
     public void Payload_is_coerced_once_to_each_parameter_type()
     {

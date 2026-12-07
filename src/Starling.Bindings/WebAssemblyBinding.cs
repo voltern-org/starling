@@ -310,13 +310,13 @@ public static class WebAssemblyBinding
             PropertyDescriptor.Data(JsValue.Object(wasm), writable: true, enumerable: false, configurable: true));
     }
 
-    /// <summary>True when <paramref name="value"/> is a JS function that wraps a wasm function.</summary>
+    // Wrappers that Table.get creates count, as do export wrappers.
     internal static bool IsExportedFunction(JsObject value) => WasmFunctionReferences.TryGetValue(value, out _);
 
     private static JsValue Arg(JsValue[] args, int index)
         => index < args.Length ? args[index] : JsValue.Undefined;
 
-    private static void WireConstructor(JsObject ctor, JsObject proto, string name)
+    internal static void WireConstructor(JsObject ctor, JsObject proto, string name)
     {
         ctor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));

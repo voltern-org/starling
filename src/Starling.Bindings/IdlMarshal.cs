@@ -250,6 +250,26 @@ internal static class IdlMarshal
             : throw new JsThrow(realm.NewTypeError("The value is not a finite float."));
     }
 
+    /// <summary>Web IDL §3.2.20 sequence&lt;T&gt;: converts each item as the iterator yields it,
+    /// so a conversion error stops iteration before the next item is read.</summary>
+    internal static List<T> ToSequence<T>(JsRealm realm, JsValue value, Func<JsValue, T> convert)
+    {
+        if (!value.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("The value is not a sequence."));
+        }
+
+        var vm = realm.ActiveVm;
+        var list = new List<T>();
+        var iterator = AbstractOperations.GetIterator(realm, vm, value);
+        while (AbstractOperations.IteratorStep(realm, vm, ref iterator) is { } step)
+        {
+            list.Add(convert(AbstractOperations.IteratorValue(vm, step)));
+        }
+
+        return list;
+    }
+
     /// <summary>Web IDL §3.2.17: the object that holds the members of a
     /// dictionary, or null for null and undefined, which give a dictionary with
     /// no member.</summary>

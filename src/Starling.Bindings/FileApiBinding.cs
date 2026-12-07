@@ -549,7 +549,7 @@ internal static partial class FileApiBindings
         {
             var formats = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "ClipboardUnsanitizedFormats");
             var unsanitized = IdlMarshal.DictionaryMember(realm, formats, "unsanitized");
-            var requested = unsanitized.IsUndefined ? [] : ToSequence(realm, unsanitized, item => IdlMarshal.ToDomString(realm, item));
+            var requested = unsanitized.IsUndefined ? [] : IdlMarshal.ToSequence(realm, unsanitized, item => IdlMarshal.ToDomString(realm, item));
 
             // Starling keeps clipboard data as written and offers no unsanitized formats.
             if (requested.Count > 0)
@@ -574,7 +574,7 @@ internal static partial class FileApiBindings
     private static partial JsValue ClipboardWrite(JsRealm realm, WindowClipboard self, JsValue[] args) =>
         PromiseFor(realm, promise =>
         {
-            var items = ToSequence(realm, args[0], item => IdlMarshal.ToInterface<ScriptClipboardItem>(realm, item, "ClipboardItem"));
+            var items = IdlMarshal.ToSequence(realm, args[0], item => IdlMarshal.ToInterface<ScriptClipboardItem>(realm, item, "ClipboardItem"));
             FileApiBinding.QueueTask(realm, () =>
             {
                 if (!self.MayWrite)
@@ -637,25 +637,6 @@ internal static partial class FileApiBindings
             self.Store.Write(entries);
             StreamPromises.Resolve(realm, promise, JsValue.Undefined);
         }, _ => StreamPromises.Reject(realm, promise, DomExceptionBinding.Make(realm, "NotAllowedError", "A clipboard item's data was rejected.")));
-    }
-
-    // Web IDL sequence<T>: iterate the value's @@iterator.
-    private static List<T> ToSequence<T>(JsRealm realm, JsValue value, Func<JsValue, T> convert)
-    {
-        if (!value.IsObject)
-        {
-            throw new JsThrow(realm.NewTypeError("The value is not a sequence."));
-        }
-
-        var vm = realm.ActiveVm;
-        var list = new List<T>();
-        var iterator = AbstractOperations.GetIterator(realm, vm, value);
-        while (AbstractOperations.IteratorStep(realm, vm, ref iterator) is { } step)
-        {
-            list.Add(convert(AbstractOperations.IteratorValue(vm, step)));
-        }
-
-        return list;
     }
 
     // A promise-returning operation: a thrown error rejects the promise.
