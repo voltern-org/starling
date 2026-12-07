@@ -296,6 +296,21 @@ public sealed class CssText3InlineTests
             "a larger tab-size pushes the post-tab content further right");
     }
 
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#text-align-property")]
+    [DataRow("start", true, DisplayName = "An RTL line starts on the right")]
+    [DataRow("end", false, DisplayName = "An RTL line ends on the left")]
+    [DataRow("right", true, DisplayName = "Physical right is independent of direction")]
+    [DataRow("left", false, DisplayName = "Physical left is independent of direction")]
+    public void Logical_alignment_uses_the_inherited_paragraph_direction(string alignment, bool alignRight)
+    {
+        var root = Layout($"<body dir='rtl'><div style='width:100px;text-align:{alignment}'>abc</div></body>",
+            new Size(200, 100));
+        var word = Fragments(root).Single(fragment => fragment.Text == "abc");
+
+        (alignRight ? word.X + word.Width : word.X).Should().BeApproximately(alignRight ? 100 : 0, 0.01);
+    }
+
     // ---- overflow-wrap / word-break --------------------------------------
 
     [TestMethod]
@@ -316,6 +331,25 @@ public sealed class CssText3InlineTests
             new Size(40, 600));
 
         LineCount(Fragments(root)).Should().BeGreaterThan(1);
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#valdef-line-break-anywhere")]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#valdef-word-break-break-all")]
+    [DataRow("word-break:break-all", "A AAA", 20, "A A|AA", DisplayName = "Use remaining line space for part of a word")]
+    [DataRow("word-break:break-all", "AAA B", 20, "AA|A B", DisplayName = "Keep the last letter with its first preserved space")]
+    [DataRow("line-break:anywhere", "AB).C", 13, "AB|).|C", DisplayName = "Permit breaks next to trailing punctuation")]
+    [DataRow("line-break:anywhere", "A<span>BCD</span>", 20, "ABC|D", DisplayName = "Fill a line through an inline boundary")]
+    [DataRow("line-break:anywhere", "AAA B", 20, "AAA| B", DisplayName = "Permit a break before the first preserved space")]
+    [DataRow("line-break:anywhere", "A\u0301B", 8, "A\u0301|B", DisplayName = "Keep a combining mark with its letter")]
+    public void Character_wrapping_uses_the_available_line_space(string style, string content, int width, string expected)
+    {
+        var root = Layout($"<div style='font-size:10px;width:{width}px;{style};white-space:break-spaces'>{content}</div>",
+            new Size(200, 200));
+
+        var lines = Fragments(root).GroupBy(fragment => fragment.Y)
+            .Select(line => string.Concat(line.Select(fragment => fragment.Text)));
+        lines.Should().Equal(expected.Split('|'));
     }
 
     [TestMethod]

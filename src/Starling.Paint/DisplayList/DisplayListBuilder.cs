@@ -1460,27 +1460,34 @@ public sealed partial class DisplayListBuilder
                 return;
             }
 
-            var style = EffectiveStyle(textBox, styleOverride);
-            var fontSize = style?.Get(PropertyId.FontSize) switch
+            var baseStyle = EffectiveStyle(textBox, styleOverride);
+            for (var start = 0; start < textBox.Fragments.Count;)
             {
-                CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
-                _ => 16d,
-            };
-            var spec = FontSpec.FromStyle(style);
-            foreach (var frag in textBox.Fragments)
-            {
-                if (frag.Text.Length == 0 || string.IsNullOrWhiteSpace(frag.Text))
+                var style = FragmentStyle(textBox, start, baseStyle, out var end);
+                var fontSize = style?.Get(PropertyId.FontSize) switch
                 {
-                    continue;
+                    CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),
+                    _ => 16d,
+                };
+                var spec = FontSpec.FromStyle(style);
+                for (var index = start; index < end; index++)
+                {
+                    var frag = textBox.Fragments[index];
+                    if (frag.Text.Length == 0 || string.IsNullOrWhiteSpace(frag.Text))
+                    {
+                        continue;
+                    }
+
+                    glyphs.Add(new ClipGlyphRun(
+                        frag.Text,
+                        frameX + frag.X,
+                        frameY + frag.Y + frag.Baseline,
+                        fontSize,
+                        spec,
+                        frag.Shaped));
                 }
 
-                glyphs.Add(new ClipGlyphRun(
-                    frag.Text,
-                    frameX + frag.X,
-                    frameY + frag.Y + frag.Baseline,
-                    fontSize,
-                    spec,
-                    frag.Shaped));
+                start = end;
             }
             return; // Text boxes have no children.
         }
@@ -2525,7 +2532,60 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        var style = EffectiveStyle(text, styleOverride);
+        var holder = text.IsControlValue ? text.Parent : null;
+        if (holder is not null)
+        {
+            list.Add(new PushClip(new Rect(x - text.Frame.X, y - text.Frame.Y,
+                Math.Max(0, holder.Frame.Width - holder.Border.Horizontal - holder.Padding.Horizontal),
+                Math.Max(0, holder.Frame.Height - holder.Border.Vertical - holder.Padding.Vertical))));
+            if (Editing?.ControlScroll is { } scrolled && ReferenceEquals(scrolled.Value, text))
+            {
+                x -= scrolled.ScrollX;
+            }
+        }
+
+        var baseStyle = EffectiveStyle(text, styleOverride);
+        for (var start = 0; start < text.Fragments.Count;)
+        {
+            var style = FragmentStyle(text, start, baseStyle, out var end);
+            EmitStyledTextFragments(text, start, end, style, x, y, list, current, cull, styleOverride);
+            start = end;
+        }
+
+        if (Editing?.Caret is { } caret && ReferenceEquals(caret.Owner, text))
+        {
+            EmitCaret(caret, x, y, list, current, cull);
+        }
+
+        if (holder is not null)
+        {
+            list.Add(PopClip.Instance);
+        }
+    }
+
+    // A DOM text node keeps one box for selection and hit testing. Its initial
+    // letter can use a different style for a contiguous range of fragments.
+    private static ComputedStyle? FragmentStyle(TextBox text, int start, ComputedStyle? baseStyle, out int end)
+    {
+        if (text.FirstLetter is { } letter && start < letter.End)
+        {
+            if (start < letter.Start)
+            {
+                end = letter.Start;
+                return baseStyle;
+            }
+
+            end = letter.End;
+            return letter.Style;
+        }
+
+        end = text.Fragments.Count;
+        return baseStyle;
+    }
+
+    private void EmitStyledTextFragments(TextBox text, int start, int end, ComputedStyle? style, double x, double y,
+        DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    {
         var color = style?.GetColor(PropertyId.Color) ?? CssColor.Black;
         // HTML placeholder text renders muted (the UA ::placeholder default —
         // a mid gray) rather than in the element's own color. The box-tree
@@ -2542,23 +2602,10 @@ public sealed partial class DisplayListBuilder
         };
         var spec = FontSpec.FromStyle(style);
 
-        // CSS Text Decoration 3 — resolve the decoration + shadow style once per
-        // text box; both apply uniformly to every fragment in the run.
+        // CSS Text Decoration 3 — each styled run shares a decoration and shadow.
         var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);
         var shadow = ResolveTextShadow(style);
         var marks = EditingMarks(text);
-        var holder = text.IsControlValue ? text.Parent : null;
-        if (holder is not null)
-        {
-            list.Add(new PushClip(new Rect(x - text.Frame.X, y - text.Frame.Y,
-                Math.Max(0, holder.Frame.Width - holder.Border.Horizontal - holder.Padding.Horizontal),
-                Math.Max(0, holder.Frame.Height - holder.Border.Vertical - holder.Padding.Vertical))));
-            if (Editing?.ControlScroll is { } scrolled && ReferenceEquals(scrolled.Value, text))
-            {
-                x -= scrolled.ScrollX;
-            }
-        }
-
         // Everything a fragment draws lies within its line box and glyph box grown by one font size
         // and its shadows, so a fragment whose grown box misses the cull rect draws nothing. Skipping it
         // here keeps a frame of a long text run from building items for every line.
@@ -2568,7 +2615,7 @@ public sealed partial class DisplayListBuilder
             reach = Math.Max(reach, fontSize + Math.Max(Math.Abs(layer.OffsetX), Math.Abs(layer.OffsetY)) + Math.Max(0, layer.Blur));
         }
 
-        for (var index = 0; index < text.Fragments.Count; index++)
+        for (var index = start; index < end; index++)
         {
             var frag = text.Fragments[index];
             if (frag.Text.Length == 0)
@@ -2645,16 +2692,6 @@ public sealed partial class DisplayListBuilder
                 EmitGlyphs(frag, glyphColor, glyphShadow);
                 list.Add(PopClip.Instance);
             }
-        }
-
-        if (Editing?.Caret is { } caret && ReferenceEquals(caret.Owner, text))
-        {
-            EmitCaret(caret, x, y, list, current, cull);
-        }
-
-        if (holder is not null)
-        {
-            list.Add(PopClip.Instance);
         }
 
         void EmitGlyphs(TextFragment frag, CssColor color, CssTextShadow shadow)

@@ -1016,6 +1016,11 @@ public sealed class LayoutSession
     {
         if (_elementMap.TryGetValue(element, out var box))
         {
+            if (box.FirstLetterRule is not null)
+            {
+                return true;
+            }
+
             foreach (var child in box.Children)
             {
                 if (child.GeneratedFor is not null || (child.Kind == BoxKind.AnonymousBlock && child.Children.Any(c => c.GeneratedFor is not null)))
@@ -1524,7 +1529,7 @@ public sealed class LayoutSession
     {
         using var _ = StarlingTelemetry.Span("layout", "incremental.verify");
         var reference = new BoxTreeBuilder(_style, _images, nowMs).Build(document, new CascadeCache());
-        var block = new BlockLayout(measurer, viewport, abort, incremental: false);
+        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules, abort, incremental: false);
         block.Layout(reference);
         // Same sticky mode as the produced tree: with a store attached, sticky
         // frames stay natural on both sides (the reference pass re-records
@@ -1573,7 +1578,7 @@ public sealed class LayoutSession
     {
         GeometryVersion++;
         var root = _root!;
-        var block = new BlockLayout(measurer, viewport, abort, incremental) { RelaidScrollerSink = scrollSink };
+        var block = new BlockLayout(measurer, viewport, _style.HasFirstLetterRules, abort, incremental) { RelaidScrollerSink = scrollSink };
         block.Layout(root);
         var positioning = new PositionLayout(block, viewport, ScrollState);
         positioning.LayoutPositioned(root);

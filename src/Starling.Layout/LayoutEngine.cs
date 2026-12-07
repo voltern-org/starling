@@ -139,7 +139,7 @@ public sealed class LayoutEngine
             holder.Children[holder.Children.IndexOf(run)] = next;
         }
 
-        var inline = new Inline.InlineLayout(_measurer);
+        var inline = new Inline.InlineLayout(_measurer, hasFirstLetterRules: false);
         var textarea = Inline.InlineLayout.IsTextarea(element);
         var sizesToContent = Inline.InlineLayout.SizesToContent(control);
         var height = control.TextControlHeight;
@@ -249,7 +249,7 @@ public sealed class LayoutEngine
         BlockLayout block;
         using (StarlingTelemetry.Span("layout", "block"))
         {
-            block = new BlockLayout(_measurer, viewport, _abort);
+            block = new BlockLayout(_measurer, viewport, _style.HasFirstLetterRules, _abort);
             block.Layout(root);
         }
 

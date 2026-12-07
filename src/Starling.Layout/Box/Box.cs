@@ -60,6 +60,8 @@ public abstract class Box
     /// <summary>The pseudo-element this box was generated for, or null for an element or anonymous box.</summary>
     internal Css.Selectors.PseudoElement? GeneratedFor { get; set; }
 
+    internal Inline.FirstLetterRule? FirstLetterRule { get; set; }
+
     /// <summary>
     /// True for a <c>position: fixed</c> box whose containing block is the
     /// viewport, so paint and hit testing move it with the scroll position.
@@ -365,6 +367,9 @@ public sealed class TextBox : Box
     /// <summary>The DOM text node this run renders, or null for generated text
     /// such as markers, pseudo-element content and form-control labels.</summary>
     public Starling.Dom.Text? TextNode { get; init; }
+
+    /// <summary>The fragments styled by ::first-letter within this DOM text run.</summary>
+    public (int Start, int End, ComputedStyle Style)? FirstLetter { get; internal set; }
 
     /// <summary>
     /// Populated by the inline formatting context: one entry per line fragment
