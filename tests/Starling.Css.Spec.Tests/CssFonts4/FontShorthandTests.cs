@@ -28,6 +28,24 @@ public sealed class FontShorthandTests
     // shorthand produces zero declarations today).
 
     [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-kerning-prop")]
+    public void Font_kerning_is_inherited_and_the_font_shorthand_resets_it()
+    {
+        PropertyRegistry.TryGetPropertyId("font-kerning", out var kerning).Should().BeTrue();
+        PropertyRegistry.Inherits(kerning).Should().BeTrue();
+        Expand("font-kerning:none").Should().ContainSingle()
+            .Which.Should().Be(new PropertyDeclaration(kerning, new CssKeyword("none"), false));
+        Expand("font-kerning:auto none").Should().BeEmpty();
+
+        foreach (var font in new[] { "16px sans-serif", "caption" })
+        {
+            var declarations = Expand($"font: {font}");
+            declarations.Should().Contain(d => d.Id == kerning && d.Value == new CssKeyword("auto"));
+            declarations.Should().Contain(d => d.Id == PropertyId.FontFeatureSettings && d.Value == new CssKeyword("normal"));
+        }
+    }
+
+    [SpecFact]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#font-prop")]
     public void Shorthand_italic_bold_16px_1_5_sans_serif_expands_all_longhands()
     {

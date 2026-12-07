@@ -49,6 +49,8 @@ public sealed record FontSpec(
 {
     public static readonly FontSpec Default = new(["sans-serif"], FontSelection.Default, Array.Empty<FontVariation>());
 
+    public bool DisableKerning { get; init; }
+
     public bool Equals(FontSpec? other)
     {
         if (other is null)
@@ -61,7 +63,7 @@ public sealed record FontSpec(
             return true;
         }
 
-        if (Selection != other.Selection || Synthesis != other.Synthesis)
+        if (Selection != other.Selection || Synthesis != other.Synthesis || DisableKerning != other.DisableKerning)
         {
             return false;
         }
@@ -100,6 +102,7 @@ public sealed record FontSpec(
         var hash = new HashCode();
         hash.Add(Selection);
         hash.Add(Synthesis);
+        hash.Add(DisableKerning);
         hash.Add(Families.Count);
         hash.Add(Variations.Count);
         if (Families.Count > 0)
@@ -130,7 +133,35 @@ public sealed record FontSpec(
     private static readonly ConditionalWeakTable<ComputedStyle, FontSpec> s_byStyle = new();
 
     private static FontSpec Build(ComputedStyle style) =>
-        new(ExtractFamilies(style), ExtractSelection(style), ExtractVariations(style), ExtractSynthesis(style));
+        new(ExtractFamilies(style), ExtractSelection(style), ExtractVariations(style), ExtractSynthesis(style))
+        {
+            DisableKerning = ResolveKerningDisabled(style),
+        };
+
+    private static bool ResolveKerningDisabled(ComputedStyle style)
+    {
+        var disabled = style.Get(PropertyId.FontKerning) is CssKeyword { Name: "none" };
+        var features = style.Get(PropertyId.FontFeatureSettings);
+        if (features is CssString { Value: "kern" })
+        {
+            return false;
+        }
+        if (features is CssValueList list)
+        {
+            // Feature settings override font-kerning, with the last explicit
+            // value winning when a tag appears more than once.
+            var values = list.Values;
+            for (var i = values.Count - 1; i >= 0; i--)
+            {
+                if (values[i] is CssString { Value: "kern" })
+                {
+                    return i + 1 < values.Count && values[i + 1] is
+                        CssKeyword { Name: "off" } or CssNumber { Value: 0 };
+                }
+            }
+        }
+        return disabled;
+    }
 
     private static FontSynthesis ExtractSynthesis(ComputedStyle style)
     {

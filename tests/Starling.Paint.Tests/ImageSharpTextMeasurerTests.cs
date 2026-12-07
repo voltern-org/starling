@@ -162,6 +162,35 @@ public sealed class ImageSharpTextMeasurerTests
             "the shape-result cache must hand the same ShapedRun back for an identical (text, size, spec) — otherwise repeated tokens on a page re-shape via SixLabors every call");
     }
 
+    [TestMethod]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-kerning-prop")]
+    public void Kerning_inherits_and_feature_settings_override_it_during_layout()
+    {
+        using var measurer = new ImageSharpTextMeasurer();
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), measurer).LayoutDocument(
+            HtmlParser.Parse("""
+                <body style="font:48px 'Open Sans'; font-kerning:none">
+                  <div><span id="inherited">AVAV</span></div>
+                  <div><span id="enabled" style="font-feature-settings:'kern' off, 'kern'">AVAV</span></div>
+                  <div><span id="disabled" style="font-kerning:normal;font-feature-settings:'kern' on, 'kern' 0">AVAV</span></div>
+                  <div><span id="reset" style="font:48px 'Open Sans'">AVAV</span></div>
+                </body>
+                """),
+            new Starling.Layout.Size(800, 600));
+
+        var inherited = TextWidth(Find(root, "inherited")!);
+        var enabled = TextWidth(Find(root, "enabled")!);
+        inherited.Should().BeGreaterThan(enabled);
+        TextWidth(Find(root, "disabled")!).Should().BeApproximately(inherited, 0.001);
+        TextWidth(Find(root, "reset")!).Should().BeApproximately(enabled, 0.001);
+
+        static Starling.Layout.Box.Box? Find(Starling.Layout.Box.Box box, string id)
+            => box.Element?.GetAttribute("id") == id ? box : box.Children.Select(child => Find(child, id)).FirstOrDefault(found => found is not null);
+
+        static double TextWidth(Starling.Layout.Box.Box box)
+            => box.Children.OfType<Starling.Layout.Box.TextBox>().Single().Fragments.Single().Width;
+    }
+
     /// <summary>
     /// Regression: <c>ImageSharpTextMeasurer.Shape</c> originally returned
     /// <c>Glyphs = Array.Empty()</c> as a "let the paint backend re-shape"

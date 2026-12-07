@@ -26,7 +26,7 @@ internal sealed partial class ImageSharpBackend
     {
         var run = shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
-            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size));
+            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning);
         if (TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
         {
             return;

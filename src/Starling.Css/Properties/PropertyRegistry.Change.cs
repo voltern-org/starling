@@ -44,7 +44,7 @@ public static partial class PropertyRegistry
         or PropertyId.PaddingLeft or PropertyId.BoxSizing or PropertyId.OverflowClipMargin or PropertyId.FieldSizing
         or PropertyId.BorderTopWidth or PropertyId.BorderRightWidth or PropertyId.BorderBottomWidth
         or PropertyId.BorderLeftWidth or PropertyId.FontFamily or PropertyId.FontSize or PropertyId.FontStretch
-        or PropertyId.FontStyle or PropertyId.FontVariationSettings or PropertyId.FontFeatureSettings
+        or PropertyId.FontStyle or PropertyId.FontVariationSettings or PropertyId.FontFeatureSettings or PropertyId.FontKerning
         or PropertyId.SizeAdjust or PropertyId.FontWeight or PropertyId.LineHeight or PropertyId.TextAlign
         or PropertyId.Direction or PropertyId.FlexDirection or PropertyId.FlexWrap or PropertyId.FlexGrow
         or PropertyId.FlexShrink or PropertyId.FlexBasis or PropertyId.Order or PropertyId.JustifyContent

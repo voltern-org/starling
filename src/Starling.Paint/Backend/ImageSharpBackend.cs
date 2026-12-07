@@ -1469,7 +1469,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var em = font.FontMetrics.UnitsPerEm > 0 ? size / (float)font.FontMetrics.UnitsPerEm : size / 1000f;
         var ascent = Math.Abs(font.FontMetrics.HorizontalMetrics.Ascender) * em;
         var descent = Math.Abs(font.FontMetrics.HorizontalMetrics.Descender) * em;
-        var advance = TextMeasurer.MeasureAdvance(s.Text, ImageSharpFontLookup.BaselineTextOptions(font));
+        var advance = TextMeasurer.MeasureAdvance(s.Text, ImageSharpFontLookup.BaselineTextOptions(font, s.Font.DisableKerning));
         var pad = MathF.Ceiling((float)s.Blur * 3) + 2;
         var layerWidth = Math.Ceiling(advance.Width) + 2d * pad;
         var layerHeight = Math.Ceiling(ascent + descent) + 2d * pad;

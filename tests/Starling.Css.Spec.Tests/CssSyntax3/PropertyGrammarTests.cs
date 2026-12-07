@@ -174,6 +174,7 @@ public sealed class PropertyGrammarTests
         ("font", "12px serif", "12px"),
         ("font-family", "serif", "10px"),
         ("font-feature-settings", "\"liga\" 0", "liga"),
+        ("font-kerning", "normal", "manual"),
         ("font-optical-sizing", "none", "manual"),
         ("font-synthesis", "style", "weight weight"),
         ("font-synthesis-weight", "none", "bold"),

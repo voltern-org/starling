@@ -96,7 +96,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
             return hit;
         }
 
-        var shaped = ShapeRun(text, GetFont(size, spec));
+        var shaped = ShapeRun(text, GetFont(size, spec), spec.DisableKerning);
         _shapeCache[key] = shaped;
         return shaped;
     }
@@ -105,9 +105,9 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     /// Lays out <paramref name="text"/> in <paramref name="font"/> once and keeps both the layout pen positions
     /// and the glyph ids and origins paint draws, so paint never lays the text out again.
     /// </summary>
-    internal static ImageSharpShapedRun ShapeRun(string text, Font font)
+    internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning)
     {
-        var textBlock = new TextBlock(text, ImageSharpFontLookup.BaselineTextOptions(font));
+        var textBlock = new TextBlock(text, ImageSharpFontLookup.BaselineTextOptions(font, disableKerning));
         var measured = textBlock.Measure(-1);
         var metrics = measured.GetGlyphMetrics().Span;
 
@@ -140,7 +140,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
             paintGlyphs.Add(new PaintGlyph(i, gm.GlyphId, face, gm.Bounds.X - offset.X, gm.Bounds.Y - offset.Y));
         }
 
-        return new ImageSharpShapedRun(text, font, textBlock, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins);
+        return new ImageSharpShapedRun(text, font, textBlock, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning);
     }
 
     // Layout reports each glyph's ink box, and the ink box sits a fixed offset from the glyph origin that a
@@ -299,6 +299,7 @@ internal readonly record struct PaintGlyph(int GlyphIndex, ushort GlyphId, int F
 internal sealed class ImageSharpShapedRun : ShapedRun
 {
     private TextBlock? _textBlock;
+    private readonly bool _disableKerning;
 
     /// <summary>
     /// Initializes an ImageSharp-backed shaped run. A null
@@ -306,13 +307,14 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     /// first use.
     /// </summary>
     public ImageSharpShapedRun(string text, Font font, TextBlock? textBlock, ShapedGlyph[] glyphs, double advance,
-        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins)
+        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning = false)
         : base(glyphs, advance)
     {
         Origins = origins;
         Text = text;
         Font = font;
         _textBlock = textBlock;
+        _disableKerning = disableKerning;
         Faces = faces;
         PaintGlyphs = paintGlyphs;
     }
@@ -346,7 +348,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     private TextBlock CreateTextBlock()
     {
-        var block = new TextBlock(Text, ImageSharpFontLookup.BaselineTextOptions(Font));
+        var block = new TextBlock(Text, ImageSharpFontLookup.BaselineTextOptions(Font, _disableKerning));
         return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
     }
 
@@ -398,6 +400,6 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
         // Layout slices every word of a run and keeps only the fragments of its
         // last pass, so the text block is shaped only when paint falls back to it.
-        return new ImageSharpShapedRun(sliceText, Font, textBlock: null, glyphs, advance, Faces, paintGlyphs, origins);
+        return new ImageSharpShapedRun(sliceText, Font, textBlock: null, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning);
     }
 }

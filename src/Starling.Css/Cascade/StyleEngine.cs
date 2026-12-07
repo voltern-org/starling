@@ -1907,7 +1907,7 @@ public sealed class StyleEngine
     private static readonly PropertyId[] MarkerProperties =
     [
         PropertyId.Color, PropertyId.FontFamily, PropertyId.FontSize, PropertyId.FontStyle, PropertyId.FontWeight,
-        PropertyId.FontStretch, PropertyId.FontFeatureSettings, PropertyId.WhiteSpace, PropertyId.Content,
+        PropertyId.FontStretch, PropertyId.FontFeatureSettings, PropertyId.FontKerning, PropertyId.WhiteSpace, PropertyId.Content,
         PropertyId.Direction, PropertyId.UnicodeBidi,
     ];
 

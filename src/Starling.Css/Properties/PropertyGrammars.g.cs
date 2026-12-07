@@ -172,6 +172,7 @@ internal static class PropertyGrammars
         ["font"] = "[ [ <'font-style'> || <font-variant-css2> || <'font-weight'> || <font-width-css3> ]? <'font-size'> [ / <'line-height'> ]? <'font-family'># ] | <system-font-family-name>",
         ["font-family"] = "[ <font-family-name> | <generic-font-family> ]#",
         ["font-feature-settings"] = "normal | <feature-tag-value>#",
+        ["font-kerning"] = "auto | normal | none",
         ["font-optical-sizing"] = "auto | none",
         ["font-size"] = "<absolute-size> | <relative-size> | <length-percentage [0,∞]> | math",
         ["font-stretch"] = "normal | <percentage [0,∞]> | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded",

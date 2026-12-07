@@ -28,13 +28,20 @@ internal static class ImageSharpFontLookup
     /// its family list, then from an installed font chosen per code point by
     /// <see cref="SystemFallback"/>.
     /// </summary>
-    public static TextOptions BaselineTextOptions(Font font)
-        => new(font)
+    public static TextOptions BaselineTextOptions(Font font, bool disableKerning = false)
+    {
+        var options = new TextOptions(font)
         {
             TextBaseline = TextBaseline.Alphabetic,
             FontFallbackResolver = FallbackFor(font),
             Tracking = SyntheticBoldTracking(font),
         };
+        if (disableKerning)
+        {
+            options.KerningMode = KerningMode.None;
+        }
+        return options;
+    }
 
     /// <summary>The extra advance per glyph, in em, that synthetic bold adds
     /// to <paramref name="font"/>; zero when the font is not emboldened.</summary>

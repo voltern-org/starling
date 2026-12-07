@@ -386,4 +386,5 @@ public enum PropertyId
 
     TextWrapMode,
     TextWrapStyle,
+    FontKerning,
 }

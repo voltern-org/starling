@@ -89,6 +89,7 @@ public static partial class PropertyRegistry
         PropertyId.FontStyle,
         PropertyId.FontVariationSettings,
         PropertyId.FontFeatureSettings,
+        PropertyId.FontKerning,
         PropertyId.FontOpticalSizing,
         PropertyId.FontSynthesisWeight,
         PropertyId.FontSynthesisStyle,
@@ -342,7 +343,7 @@ public static partial class PropertyRegistry
             PropertyId.FontStretch => new CssKeyword("normal"),
             PropertyId.FontStyle => new CssKeyword("normal"),
             PropertyId.FontVariationSettings => new CssKeyword("normal"),
-            PropertyId.FontOpticalSizing => new CssKeyword("auto"),
+            PropertyId.FontOpticalSizing or PropertyId.FontKerning => new CssKeyword("auto"),
             PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle => new CssKeyword("auto"),
             // CSS Fonts 4 §6.11 (font-feature-settings) / §9.5 (size-adjust).
             PropertyId.FontFeatureSettings => new CssKeyword("normal"),
@@ -1525,6 +1526,8 @@ public static partial class PropertyRegistry
             yield return new PropertyDeclaration(PropertyId.FontSize, new CssKeyword("medium"), important);
             yield return new PropertyDeclaration(PropertyId.LineHeight, new CssKeyword("normal"), important);
             yield return new PropertyDeclaration(PropertyId.FontFamily, new CssKeyword("sans-serif"), important);
+            yield return new PropertyDeclaration(PropertyId.FontKerning, InitialValue(PropertyId.FontKerning), important);
+            yield return new PropertyDeclaration(PropertyId.FontFeatureSettings, InitialValue(PropertyId.FontFeatureSettings), important);
             yield break;
         }
 
@@ -1575,6 +1578,8 @@ public static partial class PropertyRegistry
         yield return new PropertyDeclaration(PropertyId.LineHeight, lineHeight ?? new CssKeyword("normal"), important);
         yield return new PropertyDeclaration(PropertyId.FontFamily,
             familyValues.Count == 1 ? familyValues[0] : new CssValueList(familyValues), important);
+        yield return new PropertyDeclaration(PropertyId.FontKerning, InitialValue(PropertyId.FontKerning), important);
+        yield return new PropertyDeclaration(PropertyId.FontFeatureSettings, InitialValue(PropertyId.FontFeatureSettings), important);
     }
 
     private static bool IsFontSizeValue(CssValue v)
@@ -2640,7 +2645,7 @@ public static partial class PropertyRegistry
         // CSS Masking 1: -webkit-mask is an alias for mask.
         ["-webkit-mask"] = [PropertyId.MaskImage, PropertyId.MaskMode, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat, PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskComposite],
         ["font-synthesis"] = [PropertyId.FontSynthesisWeight, PropertyId.FontSynthesisStyle],
-        ["font"] = [PropertyId.FontStyle, PropertyId.FontWeight, PropertyId.FontStretch, PropertyId.FontSize, PropertyId.LineHeight, PropertyId.FontFamily],
+        ["font"] = [PropertyId.FontStyle, PropertyId.FontWeight, PropertyId.FontStretch, PropertyId.FontSize, PropertyId.LineHeight, PropertyId.FontFamily, PropertyId.FontKerning, PropertyId.FontFeatureSettings],
         ["scroll-timeline"] = [PropertyId.ScrollTimelineName, PropertyId.ScrollTimelineAxis],
         ["view-timeline"] = [PropertyId.ViewTimelineName, PropertyId.ViewTimelineAxis],
         ["columns"] = [PropertyId.ColumnWidth, PropertyId.ColumnCount],
