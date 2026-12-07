@@ -200,6 +200,7 @@ public static class WebAssemblyBinding
         InstallWasmErrorConstructor(realm, wasm, "CompileError", compileErrorProto);
         InstallWasmErrorConstructor(realm, wasm, "LinkError", linkErrorProto);
         InstallWasmErrorConstructor(realm, wasm, "RuntimeError", runtimeErrorProto);
+        WebAssemblyExceptionBinding.Install(realm, wasm);
 
         EventTargetBinding.DefineMethod(realm, wasm, "compile", (_, args) =>
         {
@@ -308,6 +309,9 @@ public static class WebAssemblyBinding
         realm.GlobalObject.DefineOwnProperty("WebAssembly",
             PropertyDescriptor.Data(JsValue.Object(wasm), writable: true, enumerable: false, configurable: true));
     }
+
+    /// <summary>True when <paramref name="value"/> is a JS function that wraps a wasm function.</summary>
+    internal static bool IsExportedFunction(JsObject value) => WasmFunctionReferences.TryGetValue(value, out _);
 
     private static JsValue Arg(JsValue[] args, int index)
         => index < args.Length ? args[index] : JsValue.Undefined;

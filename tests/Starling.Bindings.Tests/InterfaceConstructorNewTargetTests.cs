@@ -82,6 +82,8 @@ public sealed class InterfaceConstructorNewTargetTests
         ("WebAssembly.Memory", "{ initial: 1 }"),
         ("WebAssembly.Module", WasmModuleBytes),
         ("WebAssembly.Table", "{ element: 'anyfunc', initial: 1 }"),
+        ("WebAssembly.Tag", "{ parameters: ['i32'] }"),
+        ("WebAssembly.Exception", "new WebAssembly.Tag({ parameters: [] }), []"),
     ];
 
     public static IEnumerable<object[]> ConstructibleInterfaces =>
