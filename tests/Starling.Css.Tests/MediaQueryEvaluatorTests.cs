@@ -46,6 +46,28 @@ public sealed class MediaQueryEvaluatorTests
         MediaQueryEvaluator.Evaluate(list, new MediaContext(ViewportWidthPx: 399)).Should().BeFalse();
     }
 
+    [Spec("mediaqueries-5", "https://www.w3.org/TR/mediaqueries-5/#mq-range-context")]
+    [TestMethod]
+    [DataRow("(399px < width)", true)]
+    [DataRow("(400px < width)", false)]
+    [DataRow("(400px <= width)", true)]
+    [DataRow("(401px <= width)", false)]
+    [DataRow("(401px > width)", true)]
+    [DataRow("(400px > width)", false)]
+    [DataRow("(400px >= width)", true)]
+    [DataRow("(399px >= width)", false)]
+    [DataRow("(400px = width)", true)]
+    [DataRow("(401px = width)", false)]
+    [DataRow("(401px > width >= 400px)", true)]
+    [DataRow("(401px > width > 400px)", false)]
+    [DataRow("(399px < width > 399px)", false)]
+    [DataRow("(400px = width <= 401px)", false)]
+    public void Value_first_range_matches_only_inside_its_bounds(string condition, bool matches)
+    {
+        MediaQueryEvaluator.Evaluate(Parse(condition), new MediaContext(ViewportWidthPx: 400))
+            .Should().Be(matches);
+    }
+
     [TestMethod]
     public void Range_syntax_double_bounds_match()
     {

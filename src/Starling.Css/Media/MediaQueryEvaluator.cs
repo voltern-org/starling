@@ -121,8 +121,8 @@ public static class MediaQueryEvaluator
         var name = r.Name.ToLowerInvariant();
         if (r.Op1 != RangeOp.None && r.V1 is not null)
         {
-            // For the LHS form, the comparison is `value op name`, equivalent to `name reverse(op) value`.
-            // The parser stores the value in V1 with the operator as written. We re-flip when V2 is also present.
+            // A single comparison is normalized to feature-first. In a chain
+            // the first operator still compares the left value to the feature.
             var op = r.V2 is null ? r.Op1 : ReverseOp(r.Op1);
             if (!CompareNumeric(name, r.V1, ctx, op))
             {
@@ -139,7 +139,7 @@ public static class MediaQueryEvaluator
         return true;
     }
 
-    private static RangeOp ReverseOp(RangeOp op) => op switch
+    internal static RangeOp ReverseOp(RangeOp op) => op switch
     {
         RangeOp.Less => RangeOp.Greater,
         RangeOp.LessOrEqual => RangeOp.GreaterOrEqual,
