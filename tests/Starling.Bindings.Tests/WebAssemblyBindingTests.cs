@@ -221,7 +221,7 @@ public sealed class WebAssemblyBindingTests
 
     [SpecFact]
     [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#create-a-host-function", "create a host function")]
-    public void Value_thrown_by_an_import_reaches_the_caller_unchanged_on_every_path()
+    public void Value_thrown_by_an_import_reaches_export_table_and_start_callers_unchanged()
     {
         var env = FetchTests.NewEnv("https://example.test/");
         FetchTests.Eval(env.Runtime, $$"""
@@ -251,6 +251,21 @@ public sealed class WebAssemblyBindingTests
         """);
 
         env.Runtime.GetGlobal("answer").AsString.Should().Be("true,true,true,42,true,true,7");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#run-a-host-function", "run a host function")]
+    public void Multi_value_import_that_returns_a_non_object_throws_TypeError_to_the_caller()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const pair = new WebAssembly.Module(new Uint8Array([{{ByteList(ImportedPairModuleBytes())}}]));
+            let caught;
+            try { new WebAssembly.Instance(pair, { env: { pair: () => 5 } }).exports.call(); } catch (e) { caught = e; }
+            globalThis.answer = String(caught instanceof TypeError);
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
     }
 
     [SpecFact]
@@ -404,19 +419,14 @@ public sealed class WebAssemblyBindingTests
 
     [SpecFact]
     [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#dom-webassembly-validate", "validate")]
+    [Spec("wasm-core", "https://webassembly.github.io/spec/core/exec/instructions.html#control-instructions", "try_table")]
     public async Task Module_that_uses_exception_handling_validates_and_runs()
     {
         var env = FetchTests.NewEnv("https://example.test/");
         FetchTests.Eval(env.Runtime, $$"""
             const bytes = new Uint8Array([{{ByteList(ExceptionHandlingModuleBytes())}}]);
             const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
-            let uncaught;
-            try { instance.exports.throwUncaught(); } catch (e) { uncaught = e; }
-            globalThis.answer = [
-                WebAssembly.validate(bytes),
-                instance.exports.rethrowAndCatch(41),
-                uncaught instanceof WebAssembly.RuntimeError
-            ].join();
+            globalThis.answer = [WebAssembly.validate(bytes), instance.exports.rethrowAndCatch(41)].join();
             globalThis.instantiated = null;
             WebAssembly.instantiate(bytes).then(
                 function (result) { globalThis.instantiated = result.instance.exports.rethrowAndCatch(1); },
@@ -425,8 +435,25 @@ public sealed class WebAssemblyBindingTests
 
         await FetchTests.PumpUntil(env.Runtime, () => !env.Runtime.GetGlobal("instantiated").IsNull);
 
-        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,42,true");
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,42");
         env.Runtime.GetGlobal("instantiated").AsNumber.Should().Be(2);
+    }
+
+    // The JS API says an uncaught wasm exception reaches script as a WebAssembly.Exception.
+    // Wasmtime.Dotnet exposes no exception object, so Starling raises a RuntimeError instead.
+    [TestMethod]
+    public void Uncaught_wasm_exception_reaches_script_as_a_RuntimeError()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const bytes = new Uint8Array([{{ByteList(ExceptionHandlingModuleBytes())}}]);
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            let uncaught;
+            try { instance.exports.throwUncaught(); } catch (e) { uncaught = e; }
+            globalThis.answer = String(uncaught instanceof WebAssembly.RuntimeError);
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true");
     }
 
     private const string WasmJsApi = "wasm-js-api";
@@ -502,6 +529,17 @@ public sealed class WebAssemblyBindingTests
         0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x04,0x01,0x60,0x00,0x00,0x02,0x09,
         0x01,0x03,0x65,0x6e,0x76,0x01,0x66,0x00,0x00,0x03,0x02,0x01,0x00,0x08,0x01,0x01,
         0x0a,0x06,0x01,0x04,0x00,0x10,0x00,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "pair" (func $pair (result i32 i32)))
+    //   (func (export "call") (result i32 i32) (call $pair)))
+    private static byte[] ImportedPairModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x06,0x01,0x60,0x00,0x02,0x7f,0x7f,
+        0x02,0x0c,0x01,0x03,0x65,0x6e,0x76,0x04,0x70,0x61,0x69,0x72,0x00,0x00,0x03,0x02,
+        0x01,0x00,0x07,0x08,0x01,0x04,0x63,0x61,0x6c,0x6c,0x00,0x01,0x0a,0x06,0x01,0x04,
+        0x00,0x10,0x00,0x0b,
     ];
 
     private static byte[] ImportedMemoryModuleBytes() =>
