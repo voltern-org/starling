@@ -5,7 +5,6 @@ using System.Net.WebSockets;
 using Starling.Common;
 using Starling.Common.Diagnostics;
 using Starling.Net.Http;
-using Starling.Net.Tls;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Net;
@@ -16,7 +15,7 @@ public sealed partial class StarlingHttpClient
 
     /// <summary>
     /// Opens a WebSocket connection with the browser policy of
-    /// <see cref="SendAsync"/>: certificates chain to the bundled roots, the jar
+    /// <see cref="SendAsync"/>: the platform validates server certificates, the jar
     /// supplies and stores cookies, and the request carries this client's
     /// User-Agent and the given <c>Origin</c>. Redirects fail the handshake.
     /// Disposing this client aborts every connection it opened.
@@ -70,8 +69,7 @@ public sealed partial class StarlingHttpClient
 
         if (secure)
         {
-            RootCertificates.PreloadSystemTrust();
-            options.RemoteCertificateValidationCallback = (_, cert, chain, _) => SecureConnector.Verify(host, cert, chain);
+            options.RemoteCertificateValidationCallback = (_, cert, _, errors) => SecureConnector.Verify(host, cert, errors);
         }
 
         using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -134,11 +132,6 @@ public sealed partial class StarlingHttpClient
         if (string.IsNullOrEmpty(url.Host))
         {
             return Result<HttpStreamResponse, NetworkError>.Err(NetworkError.BadUrl);
-        }
-
-        if (url.IsHttps)
-        {
-            RootCertificates.PreloadSystemTrust();
         }
 
         AddUserAgentHeaders(request);

@@ -23,7 +23,7 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 ## Native dependencies
 
 - Confine new engine `[LibraryImport]` and `[DllImport]` declarations to `Starling.Codecs`, which owns platform image decoding.
-- Keep other engine modules free of direct P/Invoke. `Starling.Net` uses .NET HTTP and crypto APIs, with certificate trust checked against the bundled roots.
+- Keep other engine modules free of direct P/Invoke. `Starling.Net` uses .NET HTTP and crypto APIs, with server certificates validated with platform trust.
 - `Starling.Paint` reaches native graphics code only through the ImageSharp WebGPU package, which loads wgpu-native for the opt-in backend. It is not a precedent for new interop.
 - Keep the engine independent of Aspire and telemetry-daemon host plumbing.
 

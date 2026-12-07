@@ -12,18 +12,14 @@ namespace Starling.Net.Http;
 
 /// <summary>
 /// Opens the TCP + TLS connections behind a <see cref="System.Net.Http.HttpClient"/>.
-/// Wired in as <see cref="SocketsHttpHandler.ConnectCallback"/> so we keep three
-/// things the browser needs that the default connect path hides: our bundled
-/// trust anchors (the OS store is not the authority), the verified leaf
-/// certificate surfaced to the shell lock UI, and per-phase (dns / tcp / tls)
-/// telemetry spans.
+/// Records the verified leaf certificate and DNS, TCP and TLS timing for the shell.
 /// </summary>
 internal sealed class SecureConnector
 {
     private readonly List<SslApplicationProtocol> _alpn;
     // Latest verified leaf per origin ("host:port"). A connection is only
     // recorded after its chain validated, so a present entry always describes a
-    // certificate that passed CertificateVerifier. Reused across the origin's
+    // certificate accepted by the platform and hostname checks. Reused across the origin's
     // pooled connections, which all present the same certificate.
     private readonly ConcurrentDictionary<string, CertificateSummary> _certificates = new(StringComparer.Ordinal);
 
@@ -82,7 +78,8 @@ internal sealed class SecureConnector
                 TargetHost = host,
                 EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12,
                 ApplicationProtocols = _alpn,
-                RemoteCertificateValidationCallback = (_, cert, chain, _) => Verify(host, cert, chain),
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                RemoteCertificateValidationCallback = (_, cert, _, errors) => Verify(host, cert, errors),
             };
 
             var secureStart = Stopwatch.GetTimestamp();
@@ -119,25 +116,10 @@ internal sealed class SecureConnector
         }
     }
 
-    internal static bool Verify(string host, X509Certificate? cert, X509Chain? chain)
-    {
-        if (cert is null)
-        {
-            return false;
-        }
-
-        X509Certificate2Collection? intermediates = null;
-        if (chain is { ChainElements.Count: > 0 })
-        {
-            intermediates = new X509Certificate2Collection();
-            foreach (var element in chain.ChainElements)
-            {
-                intermediates.Add(element.Certificate);
-            }
-        }
-
-        return CertificateVerifier.Verify(AsCertificate2(cert), intermediates, host, RootCertificates.SystemTrust);
-    }
+    internal static bool Verify(string host, X509Certificate? cert, SslPolicyErrors errors) =>
+        errors == SslPolicyErrors.None &&
+        cert is X509Certificate2 leaf &&
+        leaf.MatchesHostname(host, allowWildcards: true, allowCommonName: false);
 
     private static X509Certificate2 AsCertificate2(X509Certificate cert) =>
         cert as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(cert.Export(X509ContentType.Cert));

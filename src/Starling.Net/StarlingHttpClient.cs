@@ -7,7 +7,6 @@ using Starling.Common;
 using Starling.Common.Diagnostics;
 using Starling.Net.Http;
 using Starling.Net.Http.Cookies;
-using Starling.Net.Tls;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Net;
@@ -28,7 +27,7 @@ internal static partial class StarlingHttpClientLog
 ///   (<see cref="SocketsHttpHandler.AllowAutoRedirect"/> is false).</item>
 ///   <item>Cookies come from our <see cref="CookieJar"/>, not
 ///   <see cref="System.Net.CookieContainer"/> (which lacks PSL / prefix rules).</item>
-///   <item>Server certificates chain to our bundled trust anchors via
+///   <item>Server certificates use platform trust via
 ///   <see cref="SecureConnector"/>, and the verified leaf is surfaced on the
 ///   response for the shell lock UI.</item>
 /// </list>
@@ -145,11 +144,6 @@ public sealed partial class StarlingHttpClient : IDisposable
         if (port is < 1 or > 65535)
         {
             return Result<HttpResponse, NetworkError>.Err(NetworkError.BadUrl);
-        }
-
-        if (url.IsHttps)
-        {
-            RootCertificates.PreloadSystemTrust();
         }
 
         AddUserAgentHeaders(request);
