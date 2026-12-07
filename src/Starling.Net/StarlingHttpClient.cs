@@ -64,6 +64,7 @@ public sealed partial class StarlingHttpClient : IDisposable
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(60),
             EnableMultipleHttp2Connections = true,
             ConnectCallback = _connector.ConnectAsync,
+            PlaintextStreamFilter = Http10PersistenceStream.Filter,
         };
 
         _http = CreateClient(_handler, ownsHandler: true);
@@ -379,7 +380,13 @@ public sealed partial class StarlingHttpClient : IDisposable
         // Set-Cookie), which the fetch/XHR bindings depend on.
         foreach (var header in message.Headers.NonValidated)
         {
-            foreach (var value in header.Value)
+            IEnumerable<string> values = header.Value;
+            if (header.Key.Equals("Connection", StringComparison.OrdinalIgnoreCase))
+            {
+                values = Http10PersistenceStream.ServerConnectionOptions(values);
+            }
+
+            foreach (var value in values)
             {
                 headers.Add(header.Key, value);
             }

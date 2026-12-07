@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AwesomeAssertions;
+using Starling.Spec;
 using StarlingUrlParser = global::Starling.Url.UrlParser;
 
 namespace Starling.Net.Tests.Http;
@@ -144,6 +145,76 @@ public class StarlingHttpClientTests
     }
 
     [TestMethod]
+    [Spec("RFC9112", "https://www.rfc-editor.org/rfc/rfc9112#section-9.3", "9.3 Persistence")]
+    public async Task Consecutive_GETs_to_an_HTTP_1_0_server_that_closes_each_connection_both_succeed()
+    {
+        using var server = Http10Server.Start();
+        using var client = new StarlingHttpClient();
+
+        var first = await client.GetAsync($"http://127.0.0.1:{server.Port}/a", CancellationToken.None);
+        var second = await client.GetAsync($"http://127.0.0.1:{server.Port}/b", CancellationToken.None);
+
+        first.IsOk.Should().BeTrue($"got {(first.IsOk ? "Ok" : first.Error.ToString())}");
+        second.IsOk.Should().BeTrue($"got {(second.IsOk ? "Ok" : second.Error.ToString())}");
+        Encoding.ASCII.GetString(first.Value.Body.Span).Should().Be("/a");
+        Encoding.ASCII.GetString(second.Value.Body.Span).Should().Be("/b");
+        second.Value.Headers.GetAll("Connection").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [Spec("RFC9112", "https://www.rfc-editor.org/rfc/rfc9112#section-9.3", "9.3 Persistence")]
+    public async Task Concurrent_GETs_to_an_HTTP_1_0_server_that_closes_each_connection_all_succeed()
+    {
+        using var server = Http10Server.Start();
+        using var client = new StarlingHttpClient();
+
+        for (var round = 0; round < 5; round++)
+        {
+            var paths = Enumerable.Range(0, 40).Select(i => $"/{round}-{i}").ToArray();
+            var results = await Task.WhenAll(paths.Select(path => client.GetAsync($"http://127.0.0.1:{server.Port}{path}", CancellationToken.None)));
+
+            results.Select(r => r.IsOk ? Encoding.ASCII.GetString(r.Value.Body.Span) : r.Error.ToString()).Should().Equal(paths);
+        }
+    }
+
+    [TestMethod]
+    [Spec("RFC9112", "https://www.rfc-editor.org/rfc/rfc9112#section-9.3", "9.3 Persistence")]
+    public async Task Consecutive_GETs_share_an_HTTP_1_0_keep_alive_connection()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var server = Task.Run(async () =>
+        {
+            using var socket = await listener.AcceptSocketAsync();
+            listener.Stop();
+            var buffer = new byte[8192];
+            int received;
+            while ((received = await socket.ReceiveAsync(buffer)) > 0)
+            {
+                var path = Encoding.ASCII.GetString(buffer, 0, received).Split(' ')[1];
+                await socket.SendAsync(Encoding.ASCII.GetBytes("HTTP/1.0 200 OK\r\nConnection: keep-alive\r\n"));
+                await Task.Delay(20);
+                await socket.SendAsync(Encoding.ASCII.GetBytes($"Content-Length: {path.Length}\r\n\r\n{path}"));
+            }
+        });
+
+        using (var client = new StarlingHttpClient())
+        {
+            var first = await client.GetAsync($"http://127.0.0.1:{port}/a", CancellationToken.None);
+            var second = await client.GetAsync($"http://127.0.0.1:{port}/b", CancellationToken.None);
+
+            first.IsOk.Should().BeTrue($"got {(first.IsOk ? "Ok" : first.Error.ToString())}");
+            second.IsOk.Should().BeTrue($"got {(second.IsOk ? "Ok" : second.Error.ToString())}");
+            Encoding.ASCII.GetString(first.Value.Body.Span).Should().Be("/a");
+            Encoding.ASCII.GetString(second.Value.Body.Span).Should().Be("/b");
+            second.Value.Headers.GetAll("Connection").Should().Equal("keep-alive");
+        }
+
+        await server.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [TestMethod]
     public async Task Returns_UnsupportedScheme_for_file_url()
     {
         using var client = new StarlingHttpClient();
@@ -242,6 +313,80 @@ internal sealed class StubHttpServer : IDisposable
             }
         }
         return false;
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _listener.Stop();
+        try { _accept.Wait(TimeSpan.FromSeconds(2)); } catch { }
+        _cts.Dispose();
+    }
+}
+
+/// <summary>
+/// Answers one request per connection with an HTTP/1.0 response that has no
+/// <c>Connection</c> header, so the connection is not persistent. The socket
+/// stays open, and a second request on it gets a reset with no response.
+/// </summary>
+internal sealed class Http10Server : IDisposable
+{
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly Task _accept;
+
+    public int Port { get; }
+
+    private Http10Server(TcpListener listener)
+    {
+        _listener = listener;
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        _accept = Task.Run(AcceptLoop);
+    }
+
+    public static Http10Server Start()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return new Http10Server(listener);
+    }
+
+    private async Task AcceptLoop()
+    {
+        try
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                var socket = await _listener.AcceptSocketAsync(_cts.Token);
+                _ = Task.Run(() => ServeAsync(socket));
+            }
+        }
+        catch (OperationCanceledException) { /* shutting down */ }
+        catch (ObjectDisposedException) { /* listener closed */ }
+        catch (SocketException) { /* listener closed */ }
+    }
+
+    private async Task ServeAsync(Socket socket)
+    {
+        using (socket)
+        {
+            try
+            {
+                var buffer = new byte[8192];
+                var received = await socket.ReceiveAsync(buffer, _cts.Token);
+                var requestLine = Encoding.ASCII.GetString(buffer, 0, received);
+                var path = requestLine.Split(' ')[1];
+                var response = $"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {path.Length}\r\n\r\n{path}";
+                await socket.SendAsync(Encoding.ASCII.GetBytes(response), _cts.Token);
+
+                if (await socket.ReceiveAsync(buffer, _cts.Token) > 0)
+                {
+                    socket.LingerState = new LingerOption(true, 0);
+                }
+            }
+            catch (OperationCanceledException) { /* shutting down */ }
+            catch (SocketException) { /* peer disconnected */ }
+        }
     }
 
     public void Dispose()
