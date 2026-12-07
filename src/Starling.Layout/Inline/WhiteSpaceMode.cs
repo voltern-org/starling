@@ -26,6 +26,19 @@ internal readonly record struct WhiteSpaceMode
     public static bool IsOtherSpaceSeparator(char c)
         => c is '\u1680' or (>= '\u2000' and <= '\u200A') or '\u202F' or '\u205F' or '\u3000';
 
+    public static bool IsTrimmableSpace(string text)
+    {
+        foreach (var c in text)
+        {
+            if (c is not (' ' or '\t' or '\u1680'))
+            {
+                return false;
+            }
+        }
+
+        return text.Length > 0;
+    }
+
     public static WhiteSpaceMode Resolve(ComputedStyle? style)
     {
         var collapse = (style?.Get(PropertyId.WhiteSpaceCollapse) as CssKeyword)?.Name switch

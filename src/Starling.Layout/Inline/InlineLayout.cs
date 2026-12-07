@@ -355,6 +355,7 @@ internal sealed partial class InlineLayout
         line.PlacePendingFloats(cursorY + line.UsedHeight(finalLineHeight));
         _lineStates.Pop();
         var growth = AlignLinesVertically(lines, aligned, fragments, staticBoxes, strutBaseline);
+        TrimLineEndSpaces(lines, fragments, placedImages, placedAtomics, line.Floats.Axes);
 
         // A line holding only out-of-flow content is zero-height.
         var contentHeight = hasInFlow
@@ -2073,6 +2074,59 @@ internal sealed partial class InlineLayout
     {
         owner.Fragments.Add(fragment);
         fragments.Add((owner, owner.Fragments.Count - 1));
+    }
+
+    private static void TrimLineEndSpaces(
+        List<LineSpan> lines,
+        List<(TextBox Owner, int Index)> fragments,
+        List<ImageBox> placedImages,
+        List<InlineBox> placedAtomics,
+        Block.FloatShapeAxes axes)
+    {
+        var trailing = new List<(TextBox Owner, int Index, int Line)>();
+        var contentEnd = new double[lines.Count];
+        foreach (var (owner, index) in fragments)
+        {
+            var fragment = owner.Fragments[index];
+            var line = LineAt(lines, fragment.Y);
+            if (WhiteSpaceMode.IsTrimmableSpace(fragment.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces)
+            {
+                trailing.Add((owner, index, line));
+            }
+            else
+            {
+                contentEnd[line] = Math.Max(contentEnd[line], fragment.X + fragment.Width);
+            }
+        }
+
+        if (trailing.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var image in placedImages)
+        {
+            SetEnd(image);
+        }
+        foreach (var atomic in placedAtomics)
+        {
+            SetEnd(atomic);
+        }
+
+        foreach (var (owner, index, line) in trailing)
+        {
+            var fragment = owner.Fragments[index];
+            if (fragment.X >= contentEnd[line])
+            {
+                owner.Fragments[index] = fragment with { Width = 0, Shaped = null };
+            }
+        }
+
+        void SetEnd(Box.Box box)
+        {
+            var line = LineAt(lines, box.Frame.Y - BlockStartMargin(box.Margin, axes));
+            contentEnd[line] = Math.Max(contentEnd[line], box.Frame.Right);
+        }
     }
 
     private static void AlignLines(

@@ -181,7 +181,7 @@ public static class InlineBoxFragments
     private static void AddToLine(List<LineExtent> lines, TextFragment fragment, bool collapses)
     {
         var right = fragment.X + fragment.Width;
-        var trimmedRight = fragment.Text.Length == 0 || (collapses && IsCollapsibleText(fragment.Text)) ? double.NegativeInfinity : right;
+        var trimmedRight = fragment.Text.Length == 0 || (collapses && WhiteSpaceMode.IsTrimmableSpace(fragment.Text)) ? double.NegativeInfinity : right;
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
@@ -200,16 +200,4 @@ public static class InlineBoxFragments
         lines.Add(new LineExtent(fragment.ColumnIndex, fragment.Y, fragment.Y + fragment.Baseline, fragment.X, right, trimmedRight));
     }
 
-    private static bool IsCollapsibleText(string text)
-    {
-        foreach (var c in text)
-        {
-            if (c is not (' ' or '\t' or '\u1680'))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 }
