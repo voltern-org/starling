@@ -863,11 +863,17 @@ internal sealed partial class InlineLayout
             yield break;
         }
 
-        // Shape the whole segment once; slice words from it when 1:1.
-        // Collapsed spaces have their own advance below. A shaper can omit
-        // trailing spaces, so exclude them from the glyph-to-character check.
+        // Collapsed spaces get a separate advance below. Exclude edge spaces
+        // so omitted trailing glyphs and kerning against a leading space do
+        // not change the shaping of the adjacent word.
+        var content = segment.AsSpan();
+        if (ws.CollapseSpaces)
+        {
+            content = content.TrimStart(" \t");
+        }
+        var startOffset = segment.Length - content.Length;
         var shapingText = ws.CollapseSpaces
-            ? segment[..segment.AsSpan().TrimEnd(" \t").Length]
+            ? segment.Substring(startOffset, content.TrimEnd(" \t").Length)
             : segment;
         var whole = _measurer.Shape(shapingText, fontSize, spec);
         var canSlice = whole.Glyphs.Length == shapingText.Length;
@@ -938,7 +944,7 @@ internal sealed partial class InlineLayout
             }
 
             var word = segment[wordStart..i];
-            var wordShaped = canSlice ? whole.Slice(wordStart, i) : _measurer.Shape(word, fontSize, spec);
+            var wordShaped = canSlice ? whole.Slice(wordStart - startOffset, i - startOffset) : _measurer.Shape(word, fontSize, spec);
             yield return new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0, LetterCount: CountLetters(word));
         }
     }
