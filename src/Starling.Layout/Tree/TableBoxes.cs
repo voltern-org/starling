@@ -213,7 +213,7 @@ internal static class TableBoxes
         return new BlockBox(style, element: null);
     }
 
-    private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r\f");
+    private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r");
 
     private static bool IsOutOfFlow(Box.Box box) => Block.BlockLayout.IsOutOfFlow(box.Style);
 

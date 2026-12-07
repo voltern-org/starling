@@ -14,6 +14,8 @@ namespace Starling.Layout.Inline;
 /// </summary>
 public static class TextTransforms
 {
+    private static readonly System.Buffers.SearchValues<char> LineControls = System.Buffers.SearchValues.Create("\r\v\f\u0085");
+
     /// <summary>
     /// <paramref name="text"/> as <paramref name="style"/>'s <c>text-transform</c>
     /// renders it. When <paramref name="sourceIndex"/> is given, it is cleared
@@ -23,6 +25,25 @@ public static class TextTransforms
     public static string Apply(string text, ComputedStyle? style, List<int>? sourceIndex = null)
     {
         ArgumentNullException.ThrowIfNull(text);
+        // CSS Text 3 §4: DOM carriage returns act as spaces. The other
+        // line-control characters need visible symbols before shaping.
+        if (text.AsSpan().IndexOfAny(LineControls) >= 0)
+        {
+            text = string.Create(text.Length, text, static (output, source) =>
+            {
+                for (var i = 0; i < source.Length; i++)
+                {
+                    output[i] = source[i] switch
+                    {
+                        '\r' => ' ',
+                        '\v' => '\u240B',
+                        '\f' => '\u240C',
+                        '\u0085' => '\u2424',
+                        _ => source[i],
+                    };
+                }
+            });
+        }
         sourceIndex?.Clear();
         var kind = style?.Get(PropertyId.TextTransform) is CssKeyword { Name: var name } ? name : null;
         if (kind is not ("uppercase" or "lowercase" or "capitalize"))

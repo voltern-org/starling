@@ -1270,7 +1270,7 @@ internal sealed class BoxTreeBuilder
         newChildren.Add(bucket);
     }
 
-    private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r\f");
+    private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r");
 
     private static bool IsCollapsibleWhitespaceOnly(List<Box.Box> children)
     {

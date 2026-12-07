@@ -598,7 +598,7 @@ internal sealed partial class InlineLayout
 
         return (starts, ends);
 
-        static bool IsCollapsible(char c) => c is ' ' or '\t' or '\n' or '\r' or '\f';
+        static bool IsCollapsible(char c) => c is ' ' or '\t' or '\n' or '\r';
     }
 
     private static void ScaleOffsets(int[] offsets, int from, int to)

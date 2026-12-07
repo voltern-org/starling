@@ -3466,7 +3466,7 @@ internal sealed partial class InlineLayout
             : text.ContainsAnyExcept(CollapsibleWhiteSpace);
     }
 
-    private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r\f");
+    private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r");
     private static readonly SearchValues<char> CollapsibleSpaces = SearchValues.Create(" \t");
 
     private abstract record InlineRun;
@@ -3640,7 +3640,7 @@ internal sealed partial class InlineLayout
         var prevSpace = false;
         foreach (var c in text)
         {
-            if (c is ' ' or '\t' or '\n' or '\r' or '\f')
+            if (c is ' ' or '\t' or '\n' or '\r')
             {
                 if (!prevSpace)
                 {
