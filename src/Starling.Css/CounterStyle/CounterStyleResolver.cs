@@ -432,6 +432,13 @@ public sealed class CounterStyleResolver
                 return Square;
             case "decimal":
                 return value.ToString(CultureInfo.InvariantCulture);
+            case "cjk-decimal":
+                return value < 0 ? RenderCore("decimal", value, depth + 1)
+                    : LocalizedDecimal(value, default, "〇一二三四五六七八九");
+            case "cjk-heavenly-stem":
+                return FixedOrdinal(value, "甲乙丙丁戊己庚辛壬癸", depth);
+            case "cjk-earthly-branch":
+                return FixedOrdinal(value, "子丑寅卯辰巳午未申酉戌亥", depth);
             case "decimal-leading-zero":
                 return DecimalLeadingZero(value);
             case "lower-roman":
@@ -462,7 +469,8 @@ public sealed class CounterStyleResolver
 
     private static string PredefinedSuffix(string styleName) => styleName.Trim().ToLowerInvariant() switch
     {
-        "hiragana" or "katakana" or "hiragana-iroha" or "katakana-iroha" => "、",
+        "hiragana" or "katakana" or "hiragana-iroha" or "katakana-iroha"
+            or "cjk-decimal" or "cjk-heavenly-stem" or "cjk-earthly-branch" => "、",
         _ => ". ",
     };
 
@@ -477,20 +485,26 @@ public sealed class CounterStyleResolver
 
     // CSS Counter Styles 3 §6.1 uses consecutive decimal digits for these
     // scripts. Widen before taking the magnitude to support int.MinValue.
-    private static string LocalizedDecimal(int value, char zero)
+    private static string LocalizedDecimal(int value, char zero, string? symbols = null)
     {
         var magnitude = Math.Abs((long)value);
         Span<char> digits = stackalloc char[10];
         var start = digits.Length;
         do
         {
-            digits[--start] = (char)(zero + magnitude % 10);
+            var digit = (int)(magnitude % 10);
+            digits[--start] = symbols is null ? (char)(zero + digit) : symbols[digit];
             magnitude /= 10;
         }
         while (magnitude != 0);
 
         return new string(digits[start..]);
     }
+
+    private string FixedOrdinal(int value, string symbols, int depth)
+        => value >= 1 && value <= symbols.Length
+            ? symbols[value - 1].ToString()
+            : RenderCore("cjk-decimal", value, depth + 1);
 
     private static string DecimalLeadingZero(int n)
     {
