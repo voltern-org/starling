@@ -9,8 +9,7 @@ namespace Starling.Common.Image;
 /// <remarks>
 /// This is the paint/output contract seam: it lets callers (the engine, the
 /// headless CLI, golden tests) consume a render without naming the backend's
-/// concrete bitmap type. PNG encoding happens via ImageSharp from
-/// <see cref="Rgba"/>.
+/// concrete bitmap type.
 /// <para>
 /// Implements <see cref="IDisposable"/> as a no-op so callers can use a
 /// uniform <c>using</c> shape; the buffer is a plain managed array and needs

@@ -9,8 +9,6 @@ using Starling.Layout;
 using Starling.Css.Cssom;
 using Starling.Css.Properties;
 using Starling.Spec;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 
 namespace Starling.Engine.Tests;
 
@@ -696,8 +694,8 @@ public sealed class CssomCascadeTests
 
     private static (byte Red, byte Green, byte Blue) PngPixel(string path, int x, int y)
     {
-        using var image = Image.Load<Rgba32>(path);
-        var pixel = image[x, y];
+        using var image = PngComparison.Load(path);
+        var pixel = image.GetPixel(x, y);
         return (pixel.R, pixel.G, pixel.B);
     }
 }

@@ -17,16 +17,7 @@
     <ProjectReference Include="..\Starling.Dom\Starling.Dom.csproj" />
     <ProjectReference Include="..\Starling.Css\Starling.Css.csproj" />
   </ItemGroup>
-  <!-- ImageSharp.Drawing 3.0 is the sole paint backend after the Skia/Graphite
-       native shim was removed. The repo-root sixlabors.lic is scoped to this
-       assembly name, so renaming the assembly breaks Release builds. The
-       WebGPU package supplies the compute-shader raster target (WebGPURenderTarget). -->
-  <ItemGroup>
-    <PackageReference Include="SixLabors.ImageSharp" />
-    <PackageReference Include="SixLabors.Fonts" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" />
-  </ItemGroup>
+  <Import Project="PaintDependencies.props" />
   <ItemGroup>
     <!-- Bundled fonts. EmbeddedResource (not None+CopyToOutputDirectory) so the
          font ships inside Starling.Paint.dll and survives single-file publish

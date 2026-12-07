@@ -1,6 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Starling.Html;
 using Starling.Spec;
 namespace Starling.Engine.Tests;
@@ -53,23 +51,7 @@ public class EngineRenderTests
 
         try
         {
-            // Write a 30x20 solid green PNG; the engine should decode it via
-            // ImageSharp and paint those pixels into the output.
-            using (var swatch = new Image<Rgba32>(30, 20))
-            {
-                swatch.ProcessPixelRows(rows =>
-                {
-                    for (var y = 0; y < rows.Height; y++)
-                    {
-                        var row = rows.GetRowSpan(y);
-                        for (var x = 0; x < row.Length; x++)
-                        {
-                            row[x] = new Rgba32(0, 128, 0);
-                        }
-                    }
-                });
-                swatch.SaveAsPng(imagePath);
-            }
+            PngComparison.WriteSolid(imagePath, 30, 20, (0, 128, 0, 255));
             File.WriteAllText(fixture,
                 "<!doctype html><body><p>before<img src=\"swatch.png\">after</p></body>");
 
@@ -80,8 +62,8 @@ public class EngineRenderTests
                 output);
 
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
-            using var rendered = Image.Load<Rgba32>(output);
-            CountExact(rendered, new Rgba32(0, 128, 0)).Should().BeGreaterThanOrEqualTo(
+            using var rendered = PngComparison.Load(output);
+            PngComparison.CountExact(rendered, (0, 128, 0, 255)).Should().BeGreaterThanOrEqualTo(
                 300, "the 30x20 green PNG (600 px) should land in the output");
         }
         finally
@@ -114,14 +96,8 @@ public class EngineRenderTests
 
         try
         {
-            using (var swatch = new Image<Rgba32>(30, 20, new Rgba32(0, 128, 0)))
-            {
-                swatch.SaveAsPng(Path.Combine(dir, "img", "swatch.png"));
-            }
-            using (var clear = new Image<Rgba32>(30, 20, new Rgba32(0, 0, 0, 0)))
-            {
-                clear.SaveAsPng(Path.Combine(dir, "img", "clear.png"));
-            }
+            PngComparison.WriteSolid(Path.Combine(dir, "img", "swatch.png"), 30, 20, (0, 128, 0, 255));
+            PngComparison.WriteSolid(Path.Combine(dir, "img", "clear.png"), 30, 20, (0, 0, 0, 0));
             File.WriteAllText(fixture, $"<!doctype html><body style=\"margin:0\">{body}</body>");
 
             var engine = new StarlingEngine();
@@ -131,8 +107,8 @@ public class EngineRenderTests
                 output);
 
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
-            using var rendered = Image.Load<Rgba32>(output);
-            var green = CountExact(rendered, new Rgba32(0, 128, 0));
+            using var rendered = PngComparison.Load(output);
+            var green = PngComparison.CountExact(rendered, (0, 128, 0, 255));
             if (expectGreen)
             {
                 green.Should().Be(600, "the 30x20 background image fills the element");
@@ -162,10 +138,7 @@ public class EngineRenderTests
 
         try
         {
-            using (var poster = new Image<Rgba32>(30, 20, new Rgba32(0, 128, 0)))
-            {
-                poster.SaveAsPng(Path.Combine(dir, "poster.png"));
-            }
+            PngComparison.WriteSolid(Path.Combine(dir, "poster.png"), 30, 20, (0, 128, 0, 255));
             File.WriteAllText(fixture,
                 "<!doctype html><body><video poster=\"poster.png\" src=\"clip.mp4\"></video></body>");
 
@@ -176,8 +149,8 @@ public class EngineRenderTests
                 output);
 
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
-            using var rendered = Image.Load<Rgba32>(output);
-            CountExact(rendered, new Rgba32(0, 128, 0)).Should().Be(
+            using var rendered = PngComparison.Load(output);
+            PngComparison.CountExact(rendered, (0, 128, 0, 255)).Should().Be(
                 600, "the 30x20 poster is the video's natural size and paints unscaled");
         }
         finally
@@ -229,8 +202,8 @@ public class EngineRenderTests
                 output);
 
             result.IsOk.Should().BeTrue($"Render should succeed; got: {(result.IsErr ? result.Error.Message : "")}");
-            using var image = Image.Load<Rgba32>(output);
-            CountExact(image, new Rgba32(0, 128, 0)).Should().BeGreaterThan(1_000);
+            using var image = PngComparison.Load(output);
+            PngComparison.CountExact(image, (0, 128, 0, 255)).Should().BeGreaterThan(1_000);
             result.Value.DisplayText.Should().Be("Styled box");
         }
         finally
@@ -252,25 +225,5 @@ public class EngineRenderTests
     {
         var doc = HtmlParser.Parse("<body>  Hello,   world. \n\t Next line. </body>");
         StarlingEngine.ExtractDisplayText(doc).Should().Be("Hello, world. Next line.");
-    }
-
-    private static int CountExact(Image<Rgba32> image, Rgba32 color)
-    {
-        var count = 0;
-        image.ProcessPixelRows(rows =>
-        {
-            for (var y = 0; y < rows.Height; y++)
-            {
-                var row = rows.GetRowSpan(y);
-                foreach (var px in row)
-                {
-                    if (px.Equals(color))
-                    {
-                        count++;
-                    }
-                }
-            }
-        });
-        return count;
     }
 }

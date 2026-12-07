@@ -1,7 +1,5 @@
 using AwesomeAssertions;
 using AwesomeAssertions.Execution;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Starling.Layout.Box;
 using Starling.Spec;
 
@@ -203,8 +201,7 @@ public class SrcsetTests
 
     private static void WritePng(string path, int width, int height)
     {
-        using var image = new Image<Rgba32>(width, height, new Rgba32(0, 128, 0));
-        image.SaveAsPng(path);
+        PngComparison.WriteSolid(path, width, height, (0, 128, 0, 255));
     }
 
     private static (double Width, double Height) SizeOf(Box root, string id)

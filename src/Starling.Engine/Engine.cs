@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using SixLabors.ImageSharp;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
@@ -520,9 +519,7 @@ public sealed partial class StarlingEngine
                 using (StarlingTelemetry.Span("engine", "save_png"))
                 {
                     EnsureOutputDirectory(outputPath);
-                    using var image = Image.WrapMemory<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-                        bitmap.Rgba.AsMemory(), bitmap.Width, bitmap.Height);
-                    image.SaveAsPng(outputPath);
+                    bitmap.SaveAsPng(outputPath);
                 }
             }
             catch (IOException ex)
@@ -1559,8 +1556,7 @@ public sealed partial class StarlingEngine
     /// to <paramref name="nowMs"/> and repaints the current live DOM, but when
     /// <paramref name="fullPage"/> is set it renders at the full laid-out document
     /// height (clamped) rather than the window viewport, so the whole scroll
-    /// extent lands in the image. The PNG encode reuses the same ImageSharp wrap
-    /// as <see cref="RenderAsync"/>.
+    /// extent lands in the image.
     /// </summary>
     public RenderOutcome CaptureToPng(
         LaidOutPage page, string outputPath, long nowMs = 0, bool fullPage = true)
@@ -1590,9 +1586,7 @@ public sealed partial class StarlingEngine
                 scrollState: fullPage ? null : page.ScrollState);
 
         EnsureOutputDirectory(outputPath);
-        using var image = Image.WrapMemory<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-            bitmap.Rgba.AsMemory(), bitmap.Width, bitmap.Height);
-        image.SaveAsPng(outputPath);
+        bitmap.SaveAsPng(outputPath);
 
         return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty) { HttpStatus = page.HttpStatus };
     }

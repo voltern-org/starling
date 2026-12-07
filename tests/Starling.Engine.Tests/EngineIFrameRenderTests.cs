@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using Starling.Common.Image;
 namespace Starling.Engine.Tests;
 
 /// <summary>
@@ -31,8 +28,8 @@ public class EngineIFrameRenderTests
                 output);
 
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
-            using var image = Image.Load<Rgba32>(output);
-            AssertChildFillsFrame((x, y) => image[x, y]);
+            using var image = PngComparison.Load(output);
+            AssertChildFillsFrame(image.GetPixel);
         }
         finally
         {
@@ -55,7 +52,7 @@ public class EngineIFrameRenderTests
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
             using var page = result.Value;
             using var bitmap = engine.RenderFrame(page, 0);
-            AssertChildFillsFrame((x, y) => PixelAt(bitmap, x, y));
+            AssertChildFillsFrame(bitmap.GetPixel);
         }
         finally
         {
@@ -63,9 +60,9 @@ public class EngineIFrameRenderTests
         }
     }
 
-    private static void AssertChildFillsFrame(Func<int, int, Rgba32> pixel)
+    private static void AssertChildFillsFrame(Func<int, int, (byte R, byte G, byte B, byte A)> pixel)
     {
-        var childBackground = new Rgba32(0xfd, 0xe6, 0x8a);
+        (byte R, byte G, byte B, byte A) childBackground = (0xfd, 0xe6, 0x8a, 255);
         // The frame box spans x 0..400, y 0..200 (body margin 0, no border).
         pixel(390, 190).Should().Be(childBackground, "the child body background fills the frame viewport");
         pixel(5, 195).Should().Be(childBackground);
@@ -87,12 +84,6 @@ public class EngineIFrameRenderTests
         }
 
         hasHeadingInk.Should().BeTrue("the child heading paints inside the frame");
-    }
-
-    private static Rgba32 PixelAt(RenderedBitmap bitmap, int x, int y)
-    {
-        var i = ((y * bitmap.Width) + x) * 4;
-        return new Rgba32(bitmap.Rgba[i], bitmap.Rgba[i + 1], bitmap.Rgba[i + 2], bitmap.Rgba[i + 3]);
     }
 
     private static string CreateFixture()

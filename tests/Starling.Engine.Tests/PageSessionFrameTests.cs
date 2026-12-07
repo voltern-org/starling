@@ -98,9 +98,7 @@ public sealed class PageSessionFrameTests
 
     private static void WritePng(string path, int size, (byte R, byte G, byte B, byte A) color)
     {
-        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-            size, size, new SixLabors.ImageSharp.PixelFormats.Rgba32(color.R, color.G, color.B, color.A));
-        SixLabors.ImageSharp.ImageExtensions.SaveAsPng(image, path);
+        PngComparison.WriteSolid(path, size, size, color);
     }
 
     private const string ResolutionPage = """

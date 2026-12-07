@@ -2,8 +2,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Starling.Net;
 using StarlingUrlParser = global::Starling.Url.UrlParser;
 namespace Starling.Engine.Tests;
@@ -14,8 +12,8 @@ public class EngineHttpTests
     public static IEnumerable<object[]> SnapshotCases()
     {
         yield return [new HttpSnapshotCase("paragraph", "<body><p>Snapshot one.</p></body>", null, "Snapshot one.")];
-        yield return [new HttpSnapshotCase("author style", "<head><style>.box{background-color:#008000;width:90px;height:35px}</style></head><body><div class=box>green</div></body>", new Rgba32(0, 128, 0), "green")];
-        yield return [new HttpSnapshotCase("inline background", "<body><div style=\"background-color:#0000ff;width:80px;height:30px\">blue</div></body>", new Rgba32(0, 0, 255), "blue")];
+        yield return [new HttpSnapshotCase("author style", "<head><style>.box{background-color:#008000;width:90px;height:35px}</style></head><body><div class=box>green</div></body>", (0, 128, 0, 255), "green")];
+        yield return [new HttpSnapshotCase("inline background", "<body><div style=\"background-color:#0000ff;width:80px;height:30px\">blue</div></body>", (0, 0, 255, 255), "blue")];
         yield return [new HttpSnapshotCase("heading list", "<body><h1>Docs</h1><ul><li>Install</li><li>Run</li></ul></body>", null, "Docs Install Run")];
         yield return [new HttpSnapshotCase("centered text", "<body><p style=\"text-align:center;width:160px\">centered</p></body>", null, "centered")];
     }
@@ -50,8 +48,8 @@ public class EngineHttpTests
             File.Exists(output).Should().BeTrue();
             new FileInfo(output).Length.Should().BeGreaterThan(100);
             result.Value.DisplayText.Should().Be("Hello over HTTP.");
-            using var image = Image.Load<Rgba32>(output);
-            CountExact(image, new Rgba32(0, 128, 0)).Should().BeGreaterThan(1_000);
+            using var image = PngComparison.Load(output);
+            PngComparison.CountExact(image, (0, 128, 0, 255)).Should().BeGreaterThan(1_000);
         }
         finally
         {
@@ -93,8 +91,8 @@ public class EngineHttpTests
 
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
             result.Value.DisplayText.Should().Be("Redirected.");
-            using var image = Image.Load<Rgba32>(output);
-            CountExact(image, new Rgba32(0, 128, 0)).Should().BeGreaterThan(1_000);
+            using var image = PngComparison.Load(output);
+            PngComparison.CountExact(image, (0, 128, 0, 255)).Should().BeGreaterThan(1_000);
         }
         finally
         {
@@ -151,8 +149,8 @@ public class EngineHttpTests
 
             if (snapshot.RequiredColor is { } color)
             {
-                using var image = Image.Load<Rgba32>(output);
-                CountExact(image, color).Should().BeGreaterThan(500);
+                using var image = PngComparison.Load(output);
+                PngComparison.CountExact(image, color).Should().BeGreaterThan(500);
             }
         }
         finally
@@ -466,32 +464,12 @@ public class EngineHttpTests
         Buffer.BlockCopy(body, 0, combined, head.Length, body.Length);
         return combined;
     }
-
-    private static int CountExact(Image<Rgba32> image, Rgba32 color)
-    {
-        var count = 0;
-        image.ProcessPixelRows(rows =>
-        {
-            for (var y = 0; y < rows.Height; y++)
-            {
-                var row = rows.GetRowSpan(y);
-                foreach (var px in row)
-                {
-                    if (px.Equals(color))
-                    {
-                        count++;
-                    }
-                }
-            }
-        });
-        return count;
-    }
 }
 
 public sealed record HttpSnapshotCase(
     string Name,
     string Html,
-    Rgba32? RequiredColor,
+    (byte R, byte G, byte B, byte A)? RequiredColor,
     string ExpectedText)
 {
     public override string ToString() => Name;

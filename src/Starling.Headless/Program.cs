@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.ImageSharp;
 using Starling.Engine;
 using Starling.Headless.Browse;
 using Starling.Headless.Browse.Terminal;
@@ -8,6 +7,7 @@ using Starling.Html.Tokenizer;
 using Starling.Mcp;
 using Starling.Mcp.Telemetry;
 using Starling.Net;
+using Starling.Paint;
 using Starling.Telemetry;
 
 namespace Starling.Headless;
@@ -451,9 +451,7 @@ internal static class Program
                                     Directory.CreateDirectory(dir);
                                 }
 
-                                using var image = Image.LoadPixelData<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-                                    bitmap.Rgba, bitmap.Width, bitmap.Height);
-                                image.SaveAsPng(path);
+                                bitmap.SaveAsPng(path);
                                 width = bitmap.Width; height = bitmap.Height;
                                 Console.WriteLine($"rendered {path} ({bitmap.Width}x{bitmap.Height}) @ t={nowMs}ms");
                             }

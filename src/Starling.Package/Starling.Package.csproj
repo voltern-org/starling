@@ -23,14 +23,11 @@
          dependencies. Starling.Engine's other module references come with it. -->
     <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" PrivateAssets="all" />
   </ItemGroup>
+  <Import Project="../Starling.Paint/PaintDependencies.props" />
   <ItemGroup>
     <!-- Package dependencies of the bundled modules. A private project reference
          does not flow its packages into the package dependencies, so list them
          here. Keep this list in step with the modules' own references. -->
-    <PackageReference Include="SixLabors.ImageSharp" />
-    <PackageReference Include="SixLabors.Fonts" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" />
     <PackageReference Include="Wasmtime" />
     <PackageReference Include="AngleSharp" />
   </ItemGroup>

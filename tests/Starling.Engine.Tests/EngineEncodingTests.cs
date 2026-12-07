@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
 using Starling.Common.Encoding;
 namespace Starling.Engine.Tests;
 

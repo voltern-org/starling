@@ -1,29 +1,21 @@
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using Starling.Common.Image;
+using Starling.Paint;
 
 namespace Starling.Engine.Tests;
 
-/// <summary>
-/// Test helpers that lift ImageSharp PNGs into raw RGBA byte buffers
-/// and dispatch to <see cref="Starling.Common.Image.Ssim"/>. Kept here
-/// because Starling.Common deliberately has no image-library dependency
-/// (see the SSIM source for why).
-/// </summary>
 internal static class PngComparison
 {
     public static double Ssim(string actualPng, string goldenPng)
     {
-        using var actual = Image.Load<Rgba32>(actualPng);
-        using var golden = Image.Load<Rgba32>(goldenPng);
+        using var actual = Load(actualPng);
+        using var golden = Load(goldenPng);
         if (actual.Width != golden.Width || actual.Height != golden.Height)
         {
             throw new InvalidOperationException(
                 $"SSIM dimension mismatch: actual {actual.Width}x{actual.Height} vs golden {golden.Width}x{golden.Height}.");
         }
 
-        var aBytes = ToRgba(actual);
-        var bBytes = ToRgba(golden);
-        return Starling.Common.Image.Ssim.ComputeRgba(aBytes, bBytes, actual.Width, actual.Height);
+        return Starling.Common.Image.Ssim.ComputeRgba(actual.Rgba, golden.Rgba, actual.Width, actual.Height);
     }
 
     public static bool BytesEqual(string a, string b)
@@ -33,10 +25,37 @@ internal static class PngComparison
         return ba.AsSpan().SequenceEqual(bb);
     }
 
-    private static byte[] ToRgba(Image<Rgba32> image)
+    public static RenderedBitmap Load(string path)
     {
-        var pixels = new byte[image.Width * image.Height * 4];
-        image.CopyPixelDataTo(pixels);
-        return pixels;
+        using var image = RasterImageDecoder.Decode(File.ReadAllBytes(path));
+        return new RenderedBitmap(image.Width, image.Height, image.Pixels.ToArray());
+    }
+
+    public static void WriteSolid(string path, int width, int height, (byte R, byte G, byte B, byte A) color)
+    {
+        var pixels = new byte[checked(width * height * 4)];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = color;
+        }
+
+        using var bitmap = new RenderedBitmap(width, height, pixels);
+        bitmap.SaveAsPng(path);
+    }
+
+    public static int CountExact(RenderedBitmap image, (byte R, byte G, byte B, byte A) color)
+    {
+        var count = 0;
+        for (var y = 0; y < image.Height; y++)
+        {
+            for (var x = 0; x < image.Width; x++)
+            {
+                if (image.GetPixel(x, y) == color)
+                {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 }
