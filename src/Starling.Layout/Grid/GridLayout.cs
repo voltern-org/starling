@@ -438,6 +438,16 @@ internal sealed class GridLayout
             }
         }
 
+        if (container.ColumnRows is { } breaks)
+        {
+            breaks.Starts.Clear();
+            breaks.Items.Clear();
+            if (rowGap == 0 && rowY.Length > 1)
+            {
+                RecordColumnBreaks(breaks, rowY, items, placements);
+            }
+        }
+
         // --- Final placement --------------------------------------------------
         for (var i = 0; i < n; i++)
         {
@@ -582,6 +592,34 @@ internal sealed class GridLayout
             }
 
             return new AxisSpec { Start = Start, Span = Math.Min(Span, limit - Math.Max(0, Start)) };
+        }
+    }
+
+    // CSS Grid 2 §12: break between rows while keeping spanning items intact.
+    private static void RecordColumnBreaks(ColumnRows breaks, double[] rowY, List<Box.Box> items, ItemPlacement[] placements)
+    {
+        var lastSpannedRow = new int[rowY.Length];
+        foreach (var cell in placements)
+        {
+            lastSpannedRow[cell.Row] = Math.Max(lastSpannedRow[cell.Row], cell.Row + cell.RowSpan - 1);
+        }
+
+        var groups = new int[rowY.Length];
+        var through = -1;
+        for (var row = 0; row < rowY.Length; row++)
+        {
+            if (row > through)
+            {
+                breaks.Starts.Add(rowY[row]);
+            }
+
+            groups[row] = breaks.Starts.Count - 1;
+            through = Math.Max(through, lastSpannedRow[row]);
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            breaks.Items[items[i]] = groups[placements[i].Row];
         }
     }
 

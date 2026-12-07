@@ -143,12 +143,12 @@ public static class InlineBoxFragments
         => box.Style?.Get(PropertyId.BoxDecorationBreak) is CssKeyword { Name: "clone" };
 
     private static bool IsFlowInline(InlineBox box) =>
-        box.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" } && !Block.BlockLayout.IsOutOfFlow(box.Style);
+        box.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" } && box.Frame.Height == 0 && !Block.BlockLayout.IsOutOfFlow(box.Style);
 
     /// <summary>One line's share of the box. <see cref="InkRight"/> excludes
     /// white space; it is <see cref="double.NegativeInfinity"/> when the line
     /// has none.</summary>
-    private record struct LineExtent(double Y, double BaselineY, double Left, double Right, double InkRight);
+    private record struct LineExtent(int ColumnIndex, double Y, double BaselineY, double Left, double Right, double InkRight);
 
     private static void CollectLineExtents(Box.Box box, List<LineExtent> lines)
     {
@@ -184,7 +184,7 @@ public static class InlineBoxFragments
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
-            if (line.Y.Equals(fragment.Y))
+            if (line.Y.Equals(fragment.Y) && line.ColumnIndex == fragment.ColumnIndex)
             {
                 lines[i] = line with
                 {
@@ -196,6 +196,6 @@ public static class InlineBoxFragments
             }
         }
 
-        lines.Add(new LineExtent(fragment.Y, fragment.Y + fragment.Baseline, fragment.X, fragment.X + fragment.Width, inkRight));
+        lines.Add(new LineExtent(fragment.ColumnIndex, fragment.Y, fragment.Y + fragment.Baseline, fragment.X, fragment.X + fragment.Width, inkRight));
     }
 }

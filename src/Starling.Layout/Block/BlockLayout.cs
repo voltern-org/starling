@@ -145,6 +145,7 @@ internal sealed partial class BlockLayout
         // route back through the flex formatting context so the inner row lays
         // out as a row. (Normal block flow reaches this via LayoutBlock; items
         // bypass that path, so the dispatch must be repeated here.)
+        item.ColumnRuleSets = null;
         if (IsFlexContainer(item.Style))
         {
             var flex = new Starling.Layout.Flex.FlexLayout(this, _viewport);
@@ -233,6 +234,7 @@ internal sealed partial class BlockLayout
     /// </summary>
     private double LayoutChildren(Box.Box parent, double containerWidth, double? containerHeight, bool measure, bool reuseHeight, FloatSpace? outer)
     {
+        parent.ColumnRuleSets = null;
         if (parent is not InlineBox && Inline.InlineLayout.IsSingleLineInput(parent.Element))
         {
             return _inline.LayoutBlockTextControl(parent, containerWidth);
@@ -243,18 +245,38 @@ internal sealed partial class BlockLayout
             return _inline.LayoutBlockTextarea(parent, containerWidth);
         }
 
-        if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode
-            && containerHeight is { } inlineSize && parent.Children.TrueForAll(child => child is BlockBox or AnonymousBlockBox or ImageBox && !IsFloat(child.Style)))
+        if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode)
         {
-            LayoutVerticalBlocks(parent, containerWidth, inlineSize, containerWidth, mode.Name, measure);
-            return inlineSize;
+            if (containerHeight is { } inlineSize && parent.Children.TrueForAll(
+                child => child is BlockBox or AnonymousBlockBox or ImageBox && !IsFloat(child.Style)))
+            {
+                LayoutVerticalBlocks(parent, containerWidth, inlineSize, containerWidth, mode.Name, measure);
+                return inlineSize;
+            }
+
+            return LayoutBlockChildren(parent, containerWidth, containerHeight, measure, reuseHeight, outer);
         }
 
+        if (ColumnLayout.Resolve(parent.Style, containerWidth, _viewport) is { } columns)
+        {
+            return LayoutColumns(parent, columns, containerWidth, containerHeight, measure, reuseHeight);
+        }
+
+        return LayoutBlockChildren(parent, containerWidth, containerHeight, measure, reuseHeight, outer);
+    }
+
+    private double LayoutBlockChildren(Box.Box parent, double containerWidth, double? containerHeight, bool measure, bool reuseHeight, FloatSpace? outer,
+        int first = 0, int end = int.MaxValue, List<Box.Box>? children = null)
+    {
+        children ??= parent.Children;
         var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));
         var isRoot = outer is null || !IsBlockFlowWithoutFormattingContext(parent);
         var floats = isRoot ? new FloatSpace(new FloatContext(), 0, 0) : outer!.Value;
-        foreach (var child in parent.Children)
+        end = Math.Min(end, children.Count);
+        for (var i = first; i < end; i++)
         {
+            var child = children[i];
+            child.BlockFragments = null;
             // Host abort (Stop button, navigation supersede). One check per
             // child keeps the cancellation latency bounded — a deeply nested
             // subtree pays at every level — without polluting the per-property
@@ -1142,7 +1164,11 @@ internal sealed partial class BlockLayout
             ResolveLength(style, PropertyId.PaddingLeft, basis, viewport) ?? 0);
 
     internal void ResolveBoxModel(Box.Box box, double containerWidth)
+        => (box.Margin, box.Padding, box.Border) = ResolveBoxEdges(box, containerWidth);
+
+    private (Edges Margin, Edges Padding, Edges Border) ResolveBoxEdges(Box.Box box, double containerWidth)
     {
+        var style = box.Style;
         // CSS 2.1 §8.3/§8.4: percentage margins and padding on ALL FOUR sides
         // resolve against the containing block's WIDTH — including the
         // vertical ones. (That's what makes the `padding-bottom: %`
@@ -1150,15 +1176,15 @@ internal sealed partial class BlockLayout
         // `padding-bottom: 33.33%` of the column width, not of the viewport
         // height.)
         var basis = IntrinsicSizes.PercentageBasis(containerWidth);
-        box.Margin = new Edges(
-            ResolveLength(box.Style, PropertyId.MarginTop, basis, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.MarginRight, basis, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.MarginBottom, basis, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.MarginLeft, basis, _viewport) ?? 0);
+        var margin = new Edges(
+            ResolveLength(style, PropertyId.MarginTop, basis, _viewport) ?? 0,
+            ResolveLength(style, PropertyId.MarginRight, basis, _viewport) ?? 0,
+            ResolveLength(style, PropertyId.MarginBottom, basis, _viewport) ?? 0,
+            ResolveLength(style, PropertyId.MarginLeft, basis, _viewport) ?? 0);
 
-        box.Padding = ResolvePadding(box.Style, basis, _viewport);
+        var padding = ResolvePadding(style, basis, _viewport);
 
-        box.Border = ResolveBoxBorder(box);
+        return (margin, padding, ResolveBoxBorder(box));
     }
 
     internal double ContentWidth(Box.Box box, double containerWidth, double? transferredWidth = null, double? availableWidth = null)
@@ -1349,6 +1375,10 @@ internal sealed partial class BlockLayout
         {
             min = new Starling.Layout.Flex.FlexLayout(this, _viewport).MinContentWidth(box);
         }
+        else if (ColumnIntrinsicWidth(box, minimum: true) is { } columns)
+        {
+            min = columns;
+        }
         else
         {
             LayoutItem(box, 0d, null, subgrid: default, measure: true);
@@ -1387,6 +1417,12 @@ internal sealed partial class BlockLayout
         if (!box.SubtreeDirty && box.CachedMaxContentWidth is { } cached)
         {
             return cached;
+        }
+
+        if (ColumnIntrinsicWidth(box, minimum: false) is { } columns)
+        {
+            box.CachedMaxContentWidth = columns;
+            return columns;
         }
 
         LayoutItem(box, IntrinsicSizes.ProbeWidth, null, subgrid: default, measure: true);
@@ -1433,6 +1469,7 @@ internal sealed partial class BlockLayout
     /// </summary>
     private double LayoutContents(Box.Box box, double width, double? height, bool measure, bool reuseHeight, FloatSpace? floats)
     {
+        box.ColumnRuleSets = null;
         if (IsFlexContainer(box.Style))
         {
             return new Starling.Layout.Flex.FlexLayout(this, _viewport).Layout(box, width, height);

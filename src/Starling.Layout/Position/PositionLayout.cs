@@ -698,7 +698,7 @@ internal sealed class PositionLayout
     /// <c>will-change</c> naming one of these properties (css-will-change-1 §2).
     /// Non-atomic inline boxes do not take transforms or containment.
     /// </summary>
-    private static bool ContainsFixedDescendants(Box.Box box)
+    internal static bool ContainsFixedDescendants(Box.Box box)
     {
         if (box.Kind is BoxKind.Text or BoxKind.AnonymousBlock || box.Element is null || box.Style is not { } style)
         {

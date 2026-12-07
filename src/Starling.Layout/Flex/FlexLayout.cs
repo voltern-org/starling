@@ -57,6 +57,8 @@ internal sealed class FlexLayout
     /// for column direction and as the cross basis for row direction.</param>
     public double Layout(Box.Box container, double containerWidth, double? explicitHeight)
     {
+        container.FirstFlexLineBreak = ColumnLayout.Break.Allowed;
+        container.LastFlexLineBreak = ColumnLayout.Break.Allowed;
         // A percentage gap is cyclic under a max-content probe and resolves
         // against zero (css-sizing-3 §5.2.1).
         var props = FlexParser.ParseContainer(
@@ -281,12 +283,66 @@ internal sealed class FlexLayout
 
         // ---- step 6: position each line's items at the line's final cross
         // size and offset.
+        var columnRows = container.ColumnRows;
+        var breaksBetweenItems = !props.Axes.MainIsHorizontal && !props.Axes.MainIsReversed && props.Wrap == FlexWrap.NoWrap;
+        if (columnRows is not null)
+        {
+            columnRows.Starts.Clear();
+            columnRows.Items.Clear();
+            columnRows.Boundaries.Clear();
+            if (!props.Axes.MainIsHorizontal || props.Axes.CrossIsReversed || props.Wrap != FlexWrap.Wrap || betweenCross != 0)
+            {
+                columnRows = null;
+            }
+        }
+
+        var precedingBreak = ColumnLayout.Break.Allowed;
         var crossCursor = leadingCross;
         var totalCross = props.CrossGap * Math.Max(0, lines.Count - 1);
         for (var li = 0; li < lines.Count; li++)
         {
             var (start, count) = lines[li];
             PositionLine(items, start, count, props, lineCross[li], crossCursor, lineJustifyMain[li], crossSize);
+            // CSS Flexbox §10 propagates the outside breaks of the first
+            // and last row to their flex container.
+            if (columnRows is not null || props.Axes.MainIsHorizontal && (li == 0 || li + 1 == lines.Count))
+            {
+                var before = precedingBreak;
+                precedingBreak = ColumnLayout.Break.Allowed;
+                for (var i = start; i < start + count; i++)
+                {
+                    var item = items[i].Box;
+                    var itemBefore = ColumnLayout.BreakValue(item, PropertyId.BreakBefore);
+                    var itemAfter = ColumnLayout.BreakValue(item, PropertyId.BreakAfter);
+                    if (itemBefore > before)
+                    {
+                        before = itemBefore;
+                    }
+
+                    if (itemAfter > precedingBreak)
+                    {
+                        precedingBreak = itemAfter;
+                    }
+
+                    if (columnRows is not null)
+                    {
+                        columnRows.Items[item] = li;
+                    }
+                }
+
+                columnRows?.Starts.Add(crossCursor);
+                columnRows?.Boundaries.Add(before);
+                if (li == 0)
+                {
+                    container.FirstFlexLineBreak = before;
+                }
+
+                if (li + 1 == lines.Count)
+                {
+                    container.LastFlexLineBreak = precedingBreak;
+                }
+            }
+
             crossCursor += lineCross[li] + betweenCross;
             totalCross += lineCross[li];
         }
@@ -303,6 +359,31 @@ internal sealed class FlexLayout
                     ? f with { Y = extent - f.Y - f.Height }
                     : f with { X = extent - f.X - f.Width };
             }
+        }
+
+        if (breaksBetweenItems)
+        {
+            precedingBreak = ColumnLayout.Break.Allowed;
+            for (var i = 0; i < items.Length; i++)
+            {
+                var item = items[i].Box;
+                var before = ColumnLayout.BreakValue(item, PropertyId.BreakBefore);
+                var boundary = before > precedingBreak ? before : precedingBreak;
+                precedingBreak = ColumnLayout.BreakValue(item, PropertyId.BreakAfter);
+                if (i == 0)
+                {
+                    container.FirstFlexLineBreak = boundary;
+                }
+
+                if (container.ColumnRows is { } itemRows)
+                {
+                    itemRows.Starts.Add(item.Frame.Y);
+                    itemRows.Boundaries.Add(boundary);
+                    itemRows.Items[item] = i;
+                }
+            }
+
+            container.LastFlexLineBreak = precedingBreak;
         }
 
         // Row: consumed content height is the stacked line cross sizes,

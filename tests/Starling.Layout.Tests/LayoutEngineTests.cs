@@ -106,6 +106,340 @@ public sealed class LayoutEngineTests
     }
 
     [TestMethod]
+    [Spec("css-grid-1", "https://www.w3.org/TR/css-grid-1/#pagination")]
+    public void Empty_grid_spans_the_columns_at_its_specified_height()
+    {
+        var root = Layout("""
+            <section style="columns:2;column-gap:0;width:100px;height:100px">
+              <div style="display:grid;height:200px"></div>
+            </section>
+            """, new Size(800, 600));
+
+        var grid = FindBox(root, "div")!;
+        grid.Frame.Should().Be(new Rect(0, 0, 100, 100));
+        grid.BlockFragments.Should().Equal(
+            new BlockFragment(new Rect(0, 0, 50, 100), true, false, 0, BlockFragmentAxis.TopToBottom),
+            new BlockFragment(new Rect(50, 0, 50, 100), false, true, 100, BlockFragmentAxis.TopToBottom));
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#pagination")]
+    public void Empty_flex_boxes_use_the_remaining_space_in_the_current_column()
+    {
+        var root = Layout("""
+            <section style="columns:4;column-gap:0;width:100px;height:100px">
+              <div style="display:flex;width:9px;border:3px solid;padding:5px;height:134px"></div>
+              <div style="display:flex;width:9px;border:3px solid;padding:5px;height:234px"></div>
+            </section>
+            """, new Size(800, 600));
+
+        var boxes = FindBox(root, "section")!.Children.Where(child => child.Element?.LocalName == "div").ToArray();
+        boxes[0].Frame.Should().Be(new Rect(0, 0, 50, 100));
+        boxes[0].BlockFragments.Should().Equal(
+            new BlockFragment(new Rect(0, 0, 25, 100), true, false, 0, BlockFragmentAxis.TopToBottom),
+            new BlockFragment(new Rect(25, 0, 25, 50), false, true, 100, BlockFragmentAxis.TopToBottom));
+        boxes[1].Frame.Should().Be(new Rect(25, 0, 75, 100));
+        boxes[1].BlockFragments.Should().Equal(
+            new BlockFragment(new Rect(0, 50, 25, 50), true, false, 0, BlockFragmentAxis.TopToBottom),
+            new BlockFragment(new Rect(25, 0, 25, 100), false, false, 50, BlockFragmentAxis.TopToBottom),
+            new BlockFragment(new Rect(50, 0, 25, 100), false, true, 150, BlockFragmentAxis.TopToBottom));
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#pagination")]
+    public void Flex_items_in_one_row_continue_side_by_side_across_columns()
+    {
+        var root = Layout("""
+            <section style="columns:2;column-gap:10px;width:110px;height:100px">
+              <div style="display:flex;height:200px">
+                <article style="width:20px;height:200px"></article>
+                <aside style="width:30px;height:200px"></aside>
+              </div>
+            </section>
+            """, new Size(800, 600));
+
+        var article = FindBox(root, "article")!;
+        var aside = FindBox(root, "aside")!;
+        article.Frame.Should().Be(new Rect(0, 0, 80, 100));
+        aside.Frame.Should().Be(new Rect(20, 0, 90, 100));
+        article.BlockFragments.Should().Equal(
+            new BlockFragment(new Rect(0, 0, 20, 100), true, false, 0, BlockFragmentAxis.TopToBottom),
+            new BlockFragment(new Rect(60, 0, 20, 100), false, true, 100, BlockFragmentAxis.TopToBottom));
+        aside.BlockFragments.Should().Equal(
+            new BlockFragment(new Rect(0, 0, 30, 100), true, false, 0, BlockFragmentAxis.TopToBottom),
+            new BlockFragment(new Rect(60, 0, 30, 100), false, true, 100, BlockFragmentAxis.TopToBottom));
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#pagination")]
+    public void Visible_overflow_of_a_flex_item_can_continue_with_its_flex_container()
+    {
+        var root = Layout("""
+            <section style="columns:2;column-gap:0;width:100px;height:100px">
+              <div style="display:flex;height:200px">
+                <article style="width:50px;height:10px">
+                  <header style="height:10px"></header><aside style="height:190px"></aside>
+                </article>
+              </div>
+            </section>
+            """, new Size(800, 600));
+
+        var article = FindBox(root, "article")!;
+        var overflow = FindBox(article, "aside")!;
+        article.Frame.Should().Be(new Rect(0, 0, 50, 10));
+        overflow.Frame.Should().Be(new Rect(0, 0, 100, 100));
+        overflow.BlockFragments.Should().Equal(
+            new BlockFragment(new Rect(0, 10, 50, 90), true, false, 0, BlockFragmentAxis.TopToBottom),
+            new BlockFragment(new Rect(50, 0, 50, 100), false, true, 90, BlockFragmentAxis.TopToBottom));
+    }
+
+    [TestMethod]
+    [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#filling-columns")]
+    [DataRow("column-count:2", 60, new double[] { 0, 0, 0, 50, 50 }, new double[] { 0, 20, 40, 0, 20 })]
+    [DataRow("column-width:35px; direction:rtl", 60, new double[] { 50, 50, 50, 0, 0 }, new double[] { 0, 20, 40, 0, 20 })]
+    [DataRow("columns:2; height:40px; column-fill:auto", 40, new double[] { 0, 0, 50, 50, 100 }, new double[] { 0, 20, 0, 20, 0 })]
+    public void Multicolumn_flow_places_blocks_within_each_column(
+        string columns, int containerHeight, double[] expectedX, double[] expectedY)
+    {
+        var root = Layout($"""
+            <body><section style="width:90px; column-gap:10px; {columns}">
+              <div style="height:20px"></div><div style="height:20px"></div><div style="height:20px"></div>
+              <div style="height:20px"></div><div style="height:20px"></div>
+            </section></body>
+            """, new Size(800, 600));
+
+        var container = FindBox(root, "section")!;
+        container.Frame.Height.Should().Be(containerHeight);
+        var children = container.Children.Where(child => child.Element?.LocalName == "div").ToList();
+        children.Select(child => child.Frame.X).Should().Equal(expectedX);
+        children.Select(child => child.Frame.Y).Should().Equal(expectedY);
+        children.Select(child => child.Frame.Width).Should().OnlyContain(width => width == 40);
+    }
+
+    [TestMethod]
+    [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#filling-columns")]
+    [DataRow(2, 20, new double[] { 0, 0, 50, 50 }, new double[] { 0, 10, 0, 10 })]
+    [DataRow(4, 10, new double[] { 0, 25, 50, 75 }, new double[] { 0, 0, 0, 0 })]
+    public void Multicolumn_text_fragments_and_inline_borders_follow_their_lines(
+        int count, int expectedHeight, double[] expectedX, double[] expectedY)
+    {
+        var root = Layout($"""
+            <body><section style="width:100px; column-count:{count}; column-gap:0; orphans:1; widows:1; font:10px/10px monospace">
+            <span>a<br>b<br>c<br>d</span></section></body>
+            """, new Size(800, 600));
+        var container = FindBox(root, "section")!;
+        var span = (InlineBox)FindBox(container, "span")!;
+        var text = FlattenTextBoxes(span).SelectMany(box => box.Fragments).ToList();
+
+        container.Frame.Height.Should().Be(expectedHeight);
+        text.Select(fragment => fragment.X).Should().Equal(expectedX);
+        text.Select(fragment => fragment.Y).Should().Equal(expectedY);
+        var borders = new List<Inline.InlineBoxFragment>();
+        Inline.InlineBoxFragments.Collect(span, span.Metrics!, borders);
+        borders.Select(fragment => fragment.BorderBox.X).Should().Equal(expectedX);
+    }
+
+    [TestMethod]
+    [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#the-multi-column-model")]
+    [DataRow("", 20, new double[] { 0, 0, 50, 50 })]
+    [DataRow("break-inside:avoid-column", 40, new double[] { 0, 0, 0, 0 })]
+    public void Nested_block_lines_balance_across_columns_unless_their_ancestor_avoids_a_break(
+        string wrapperStyle, int expectedHeight, double[] expectedX)
+    {
+        var root = Layout($"""
+            <body><section style="width:100px;columns:2;column-gap:0;font:10px/10px monospace">
+            <article style="{wrapperStyle}"><div>A<br>B<br>C<br>D</div></article></section></body>
+            """, new Size(800, 600));
+        var container = FindBox(root, "section")!;
+        var text = FlattenTextBoxes(container).SelectMany(box => box.Fragments)
+            .Where(fragment => !string.IsNullOrWhiteSpace(fragment.Text));
+
+        container.Frame.Height.Should().Be(expectedHeight);
+        text.Select(fragment => fragment.X).Should().Equal(expectedX);
+    }
+
+    [TestMethod]
+    [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#widows-orphans")]
+    [DataRow("orphans:3;widows:1", "A<br>B<br>C<br>D", new double[] { 0, 0, 0, 50 })]
+    [DataRow("orphans:1;widows:3", "A<br>B<br>C<br>D", new double[] { 0, 50, 50, 50 })]
+    [DataRow("", "A<br>B<br>C<br>D<br>E<br>F<br>G", new double[] { 0, 0, 0, 50, 50, 100, 100 })]
+    public void Column_breaks_preserve_the_minimum_lines_on_each_side(string limits, string lines, double[] positions)
+    {
+        var root = Layout($"""
+            <body style="{limits}"><section style="width:200px;columns:4;column-gap:0;font:10px/10px monospace">{lines}</section></body>
+            """, new Size(800, 600));
+        var container = FindBox(root, "section")!;
+        var runs = FlattenTextBoxes(container).SelectMany(text => text.Fragments);
+
+        container.Frame.Height.Should().Be(30);
+        runs.Select(run => run.X).Should().Equal(positions);
+    }
+
+    [TestMethod]
+    [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#the-multi-column-model")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#pagination")]
+    public void Grid_rows_break_between_columns_and_keep_row_spans_together()
+    {
+        var root = Layout("""
+            <section style="width:200px;columns:2;column-gap:0">
+              <article style="display:grid;grid-template-columns:50px 50px;grid-template-rows:10px 20px 30px">
+                <div style="grid-area:1 / 1 / 3 / 2"></div><div style="grid-area:1 / 2"></div>
+                <div style="grid-area:2 / 2"></div><div style="grid-area:3 / 1"></div><div style="grid-area:3 / 2"></div>
+              </article>
+            </section>
+            """, new Size(800, 600));
+        var container = FindBox(root, "section")!;
+        var grid = FindBox(container, "article")!;
+
+        container.Frame.Height.Should().Be(30);
+        grid.Children.Select(box => box.Frame.X).Should().Equal(0, 50, 50, 100, 150);
+        grid.Children.Select(box => box.Frame.Y).Should().Equal(0, 0, 10, 0, 0);
+        grid.Children[0].Frame.Height.Should().Be(30);
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#pagination")]
+    [DataRow("break-after:column", "")]
+    [DataRow("", "break-before:column")]
+    public void Breaks_on_flex_items_move_the_entire_line_to_the_next_column(string firstBreak, string secondBreak)
+    {
+        var root = Layout($"""
+            <section style="width:100px;height:100px;columns:2;column-gap:0;column-fill:auto">
+              <article style="display:flex;flex-wrap:wrap">
+                <div style="width:25px;height:10px;{firstBreak}"></div><div style="width:25px;height:10px"></div>
+                <div style="width:25px;height:10px"></div><div style="width:25px;height:10px;{secondBreak}"></div>
+              </article>
+            </section>
+            """, new Size(800, 600));
+        var flex = FindBox(root, "article")!;
+
+        flex.Children.Select(box => box.Frame.X).Should().Equal(0, 25, 50, 75);
+        flex.Children.Select(box => box.Frame.Y).Should().Equal(0, 0, 0, 0);
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#pagination")]
+    [DataRow("break-after:column", "")]
+    [DataRow("", "break-before:column")]
+    public void Breaks_on_the_outermost_flex_lines_propagate_to_the_container(string firstBreak, string lastBreak)
+    {
+        var root = Layout($"""
+            <section style="width:100px;height:100px;columns:2;column-gap:0;column-fill:auto">
+              <article style="display:flex;flex-wrap:wrap">
+                <header style="display:flex;flex-wrap:wrap"><div style="width:50px;height:10px;{firstBreak}"></div></header>
+                <footer style="display:flex;flex-wrap:wrap"><div style="width:50px;height:10px;{lastBreak}"></div></footer>
+              </article>
+            </section>
+            """, new Size(800, 600));
+
+        var second = FindBox(root, "footer")!;
+        second.Frame.X.Should().Be(50);
+        second.Frame.Y.Should().Be(0);
+    }
+
+    [TestMethod]
+    [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#column-span")]
+    [DataRow("balance", 40, new double[] { 0, 60, 0, 0, 60 }, new double[] { 0, 0, 10, 30, 30 })]
+    [DataRow("auto", 50, new double[] { 0, 60, 0, 0, 0 }, new double[] { 0, 0, 10, 30, 40 })]
+    public void Spanning_blocks_fill_the_container_and_end_the_previous_column_set(
+        string fill, int expectedHeight, double[] expectedX, double[] expectedY)
+    {
+        var root = Layout($"""
+            <body><section style="width:110px;column-count:2;column-gap:10px;column-fill:{fill}">
+            <div style="height:10px"></div><div style="height:10px"></div>
+            <header style="height:20px;column-span:all"></header>
+            <div style="height:10px"></div><div style="height:10px"></div>
+            </section></body>
+            """, new Size(800, 600));
+        var container = FindBox(root, "section")!;
+        var blocks = container.Children.Where(child => child.Element is not null).ToList();
+        blocks.Select(child => child.Frame.X).Should().Equal(expectedX);
+        blocks.Select(child => child.Frame.Y).Should().Equal(expectedY);
+        blocks.Select(child => child.Frame.Width).Should().Equal(50, 50, 110, 50, 50);
+        container.Frame.Height.Should().Be(expectedHeight);
+    }
+
+    [TestMethod]
+    [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#column-span")]
+    [DataRow("vertical-rl", false, 20)]
+    [DataRow("vertical-lr", true, 10)]
+    public void Vertical_spanners_end_the_preceding_columns_and_use_the_full_inline_size(string mode, bool nested, int expectedX)
+    {
+        var wrapper = nested ? "<article>" : "";
+        var close = nested ? "</article>" : "";
+        var root = Layout($"""
+            <section style="height:100px;width:50px;writing-mode:{mode};columns:2;column-gap:0">
+              {wrapper}<div style="width:10px"></div><div style="width:10px"></div>
+              <header style="column-span:all;block-size:20px"></header><div style="width:10px"></div>{close}
+            </section>
+            """, new Size(800, 600));
+        var container = FindBox(root, "section")!;
+        var spanner = FindBox(container, "header")!;
+        var wrapperX = nested ? FindBox(container, "article")!.Frame.X : 0;
+
+        (spanner.Frame.X + wrapperX).Should().Be(expectedX);
+        spanner.Frame.Y.Should().Be(0);
+        spanner.Frame.Width.Should().Be(20);
+        spanner.Frame.Height.Should().Be(100);
+    }
+
+    [TestMethod]
+    [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#column-span")]
+    [DataRow("opacity:0.5", 110)]
+    [DataRow("transform:scale(1)", 50)]
+    [DataRow("filter:contrast(100%)", 50)]
+    [DataRow("display:flow-root", 50)]
+    public void Nested_spanners_reach_the_nearest_multicolumn_formatting_context(string wrapperStyle, int spanWidth)
+    {
+        var root = Layout($"""
+            <body><section style="columns:2;column-gap:10px;width:110px;">
+            <article style="{wrapperStyle}"><div style="height:10px"></div>
+            <header style="height:20px;column-span:all"></header><div style="height:10px"></div></article></section></body>
+            """, new Size(800, 600));
+        var wrapper = FindBox(root, "article")!;
+        var span = FindBox(wrapper, "header")!;
+
+        span.Frame.Width.Should().Be(spanWidth);
+        span.Frame.Y.Should().Be(10);
+        wrapper.Frame.Height.Should().Be(40);
+    }
+
+    [TestMethod]
+    [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#break-between")]
+    [DataRow("break-after:avoid-column", "", 40, new double[] { 0, 0, 50 }, new double[] { 0, 20, 0 })]
+    [DataRow("", "break-before:avoid", 40, new double[] { 0, 0, 50 }, new double[] { 0, 20, 0 })]
+    [DataRow("break-after:avoid-column", "break-before:column", 20, new double[] { 0, 50, 100 }, new double[] { 0, 0, 0 })]
+    public void Column_balancing_respects_forced_and_avoided_breaks(
+        string firstBreak, string secondBreak, int expectedHeight, double[] expectedX, double[] expectedY)
+    {
+        var root = Layout($"""
+            <body><section style="columns:3;width:150px;column-gap:0">
+            <div style="height:20px;{firstBreak}"></div><div style="height:20px;{secondBreak}"></div>
+            <div style="height:20px;break-before:column"></div></section></body>
+            """, new Size(800, 600));
+        var container = FindBox(root, "section")!;
+        var blocks = container.Children.Where(child => child.Element is not null).ToList();
+
+        container.Frame.Height.Should().Be(expectedHeight);
+        blocks.Select(child => child.Frame.X).Should().Equal(expectedX);
+        blocks.Select(child => child.Frame.Y).Should().Equal(expectedY);
+    }
+
+    [TestMethod]
+    [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#forced-breaks")]
+    public void A_forced_break_starts_a_new_column_before_the_previous_column_is_full()
+    {
+        var root = Layout("""
+            <body><section style="width:100px;columns:2;column-gap:0;height:100px;column-fill:auto">
+            <div style="height:10px;break-after:column"></div><div style="height:10px"></div></section></body>
+            """, new Size(800, 600));
+        var container = FindBox(root, "section")!;
+        var blocks = container.Children.Where(child => child.Element is not null).ToList();
+        blocks.Select(child => child.Frame.X).Should().Equal(0, 50);
+        blocks.Select(child => child.Frame.Y).Should().Equal(0, 0);
+    }
+
+    [TestMethod]
     public void Inline_text_runs_get_wrapped_into_anonymous_block()
     {
         var root = Layout("<body><p>some words here</p></body>", new Size(800, 600));

@@ -8,7 +8,6 @@ namespace Starling.Css.Spec.Tests.CssMulticol1;
 /// <summary>
 /// Property + cascade conformance for
 /// <see href="https://www.w3.org/TR/css-multicol-1/">CSS Multi-column Layout Module Level 1</see>.
-/// Parse + cascade level only — actual column fragmentation is not yet implemented.
 /// </summary>
 [TestClass]
 [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/")]

@@ -2442,7 +2442,7 @@ public sealed class StyleEngine
 
         customProperties = CustomPropertyCascade.ComputeRegistered(
             customProperties, inheritedCustomProperties, CustomPropertyRegistrations, lengthContext, element.OwnerDocument?.BaseUrl);
-        var style = new ComputedStyle(values, customProperties)
+        var style = new ComputedStyle(values, customProperties, _mediaContext.Resolution)
         {
             RootFontSizePx = rootFontPx,
             RootLineHeight = rootLineHeightPx,

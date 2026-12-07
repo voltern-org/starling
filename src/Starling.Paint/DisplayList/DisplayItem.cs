@@ -4,6 +4,7 @@ using Starling.Css.Properties;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Layout;
+using Starling.Layout.Box;
 using Starling.Layout.Text;
 
 namespace Starling.Paint.DisplayList;
@@ -296,6 +297,27 @@ public readonly record struct CornerRadii(
             var vertical = ResolveAxis(y, height);
             return horizontal <= 0 || vertical <= 0 ? default : (horizontal, vertical);
         }
+    }
+
+    public static CornerRadii FromBlockFragment(ComputedStyle style, BlockFragment fragment)
+    {
+        var bounds = fragment.BorderBox;
+        var radii = FromStyle(style, bounds.Width, bounds.Height);
+        if (radii.IsZero || style.Get(PropertyId.BoxDecorationBreak) is CssKeyword { Name: "clone" })
+        {
+            return radii;
+        }
+
+        var edges = fragment.SliceEdges(new Edges(1, 1, 1, 1));
+        var topLeft = edges.Top != 0 && edges.Left != 0;
+        var topRight = edges.Top != 0 && edges.Right != 0;
+        var bottomLeft = edges.Bottom != 0 && edges.Left != 0;
+        var bottomRight = edges.Bottom != 0 && edges.Right != 0;
+        return new CornerRadii(
+            topLeft ? radii.TopLeftX : 0, topLeft ? radii.TopLeftY : 0,
+            topRight ? radii.TopRightX : 0, topRight ? radii.TopRightY : 0,
+            bottomRight ? radii.BottomRightX : 0, bottomRight ? radii.BottomRightY : 0,
+            bottomLeft ? radii.BottomLeftX : 0, bottomLeft ? radii.BottomLeftY : 0);
     }
 
     private static double SafeRatio(double available, double requested)

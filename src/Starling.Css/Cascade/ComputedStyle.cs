@@ -11,6 +11,7 @@ public sealed class ComputedStyle
     // Indexed by PropertyId and holding every property. Thousands of styles
     // stay alive for a whole layout pass, so this is an array, not a map.
     private readonly CssValue[] _values;
+    private readonly double _resolution;
 
     // An animation frame's few values over a style's array, which the frame
     // shares rather than copies: a frame samples every animated element.
@@ -36,7 +37,7 @@ public sealed class ComputedStyle
     internal ComputedStyle(
         IReadOnlyDictionary<PropertyId, CssValue> values,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
-        : this(ToArray(values), customProperties)
+        : this(ToArray(values), customProperties, resolution: 1)
     {
     }
 
@@ -44,17 +45,21 @@ public sealed class ComputedStyle
     /// and becomes the style's own storage.</summary>
     internal ComputedStyle(
         CssValue[] values,
-        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        double resolution)
     {
-        ZeroAbsentLineWidths(values);
+        _resolution = resolution > 0 && double.IsFinite(resolution) ? resolution : 1;
+        ComputeLineWidths(values);
         _values = values;
         CustomProperties = customProperties;
     }
 
     private ComputedStyle(
         (CssValue[] Values, FrameValue[]? Frame) storage,
-        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        double resolution)
     {
+        _resolution = resolution;
         _values = storage.Values;
         _frame = storage.Frame;
         CustomProperties = customProperties;
@@ -112,7 +117,7 @@ public sealed class ComputedStyle
             merged[(int)id] = value;
         }
 
-        ZeroAbsentLineWidths(merged);
+        ComputeLineWidths(merged);
         return (merged, null);
     }
 
@@ -143,13 +148,32 @@ public sealed class ComputedStyle
 
     // CSS Backgrounds 3 §3.3, CSS UI 4 §3.2, CSS Multicol 1 §4.2: a line
     // width computes to 0 when its style is none or hidden.
-    private static void ZeroAbsentLineWidths(CssValue[] values)
+    private void ComputeLineWidths(CssValue[] values)
     {
         foreach (var (width, style) in LineWidths)
         {
             if (values[(int)style] is CssKeyword { Name: "none" or "hidden" } && values[(int)width] is not null)
             {
                 values[(int)width] = ZeroWidth;
+            }
+        }
+
+        // CSS Multicol 1 §4.2 uses the border-width snapping algorithm from CSS Values 4 §6.
+        var rule = values[(int)PropertyId.ColumnRuleWidth];
+        var ruleWidth = rule switch
+        {
+            CssKeyword { Name: "thin" } => 1,
+            CssKeyword { Name: "medium" } => 3,
+            CssKeyword { Name: "thick" } => 5,
+            CssLength { Unit: CssLengthUnit.Px } length => length.Value,
+            _ => 0,
+        };
+        if (ruleWidth > 0)
+        {
+            var snapped = Math.Max(1, Math.Floor(ruleWidth * _resolution)) / _resolution;
+            if (rule is not CssLength || ruleWidth != snapped)
+            {
+                values[(int)PropertyId.ColumnRuleWidth] = new CssLength(snapped, CssLengthUnit.Px);
             }
         }
     }
@@ -388,7 +412,7 @@ public sealed class ComputedStyle
             return this;
         }
 
-        return new ComputedStyle(Merge(overrides), CustomProperties)
+        return new ComputedStyle(Merge(overrides), CustomProperties, _resolution)
         {
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -424,7 +448,7 @@ public sealed class ComputedStyle
         CssResolutionContext fontSizeContext,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
     {
-        return new ComputedStyle(Merge(overrides), customProperties)
+        return new ComputedStyle(Merge(overrides), customProperties, _resolution)
         {
             RootFontSizePx = RootFontSizePx,
             RootLineHeight = RootLineHeight,
@@ -460,7 +484,7 @@ public sealed class ComputedStyle
                 : PropertyRegistry.InitialValue(id);
         }
 
-        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx, RootLineHeight = RootLineHeight, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
+        return new ComputedStyle(values, CustomProperties, _resolution) { RootFontSizePx = RootFontSizePx, RootLineHeight = RootLineHeight, LengthContext = LengthContext, FontSizeContext = FontSizeContext };
     }
 
     /// <summary>Layout-time used-value resolution. Resolves any remaining

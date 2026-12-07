@@ -375,4 +375,11 @@ public enum PropertyId
     // CSS Overscroll Behavior 1: flow-relative axes.
     OverscrollBehaviorInline,
     OverscrollBehaviorBlock,
+
+    // CSS Fragmentation 3: break opportunities between and inside boxes.
+    BreakBefore,
+    BreakAfter,
+    BreakInside,
+    Orphans,
+    Widows,
 }

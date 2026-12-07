@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
@@ -61,6 +63,59 @@ public static class OverflowClipShape
         }
 
         return (edge.ToRect(), Inset(radii, left, top, right, bottom, edge.Margin));
+    }
+
+    /// <summary>
+    /// The union of the fragment overflow clips in the space of the specified
+    /// border-box origin. Returns null for a box without block fragments.
+    /// </summary>
+    public static ClipShape? ForFragments(Box box, ComputedStyle style, double frameX, double frameY)
+    {
+        if (box.BlockFragments is not { } fragments)
+        {
+            return null;
+        }
+
+        var edge = OverflowClipEdge.Of(box, style, frameX, frameY);
+        var reference = edge?.Reference ?? OverflowClipBox.PaddingBox;
+        var clipMargin = edge?.Margin ?? 0;
+        var margin = new Edges(clipMargin, clipMargin, clipMargin, clipMargin);
+        var clone = style.Get(PropertyId.BoxDecorationBreak) is CssKeyword { Name: "clone" };
+        var parts = new List<ClipShape>(fragments.Count);
+        foreach (var fragment in fragments)
+        {
+            var bounds = fragment.BorderBox.Translate(frameX, frameY);
+            var border = clone ? box.Border : fragment.SliceEdges(box.Border);
+            var padding = clone ? box.Padding : fragment.SliceEdges(box.Padding);
+            var outset = fragment.SliceEdges(margin);
+            var insets = reference switch
+            {
+                OverflowClipBox.BorderBox => Edges.Zero,
+                OverflowClipBox.ContentBox => new Edges(border.Top + padding.Top, border.Right + padding.Right,
+                    border.Bottom + padding.Bottom, border.Left + padding.Left),
+                _ => border,
+            };
+            var left = edge is { ClipsX: false } ? -OverflowClipEdge.Unbounded : bounds.X + insets.Left - outset.Left;
+            var right = edge is { ClipsX: false } ? OverflowClipEdge.Unbounded : bounds.Right - insets.Right + outset.Right;
+            var top = edge is { ClipsY: false } ? -OverflowClipEdge.Unbounded : bounds.Y + insets.Top - outset.Top;
+            var bottom = edge is { ClipsY: false } ? OverflowClipEdge.Unbounded : bounds.Bottom - insets.Bottom + outset.Bottom;
+
+            if (right > left && bottom > top)
+            {
+                var radii = edge is { ClipsX: false } or { ClipsY: false }
+                    ? CornerRadii.None
+                    : Inset(CornerRadii.FromBlockFragment(style, fragment),
+                        insets.Left, insets.Top, insets.Right, insets.Bottom, clipMargin);
+                parts.Add(new ClipShape.RoundedBox(new Rect(left, top, right - left, bottom - top), radii));
+            }
+        }
+
+        return parts.Count switch
+        {
+            0 => ClipShape.Empty.Instance,
+            1 => parts[0],
+            _ => new ClipShape.Union(parts),
+        };
     }
 
     /// <summary>

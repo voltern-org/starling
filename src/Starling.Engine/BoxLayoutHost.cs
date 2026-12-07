@@ -658,7 +658,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var map = _geometry.ToViewport(box);
         for (var i = 0; i < _fragmentScratch.Count; i++)
         {
-            var r = EdgeRect(box, _fragmentScratch[i], edge, first: i == 0, last: i == _fragmentScratch.Count - 1);
+            var r = EdgeRect(box, _fragmentScratch[i], edge, i, _fragmentScratch.Count);
             quads.Add(new GeometryQuad(
                 MapPoint(map, target, r.X, r.Y),
                 MapPoint(map, target, r.Right, r.Y),
@@ -686,7 +686,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     // A fragment's border box moved to another edge. The inline-start edge
     // belongs to the first fragment and the inline-end edge to the last.
-    private static Rect EdgeRect(Box box, Rect border, QuadBox edge, bool first, bool last)
+    private static Rect EdgeRect(Box box, Rect border, QuadBox edge, int fragmentIndex, int fragmentCount)
     {
         if (box is TextBox || edge is QuadBox.Border or QuadBox.Unknown)
         {
@@ -700,8 +700,19 @@ internal sealed class BoxLayoutHost : ILayoutHost
             _ => (box.Border.Left + box.Padding.Left, box.Border.Top + box.Padding.Top,
                 box.Border.Right + box.Padding.Right, box.Border.Bottom + box.Padding.Bottom),
         };
-        left = first ? left : 0;
-        right = last ? right : 0;
+        if (box.BlockFragments is { } fragments)
+        {
+            var clone = box.Style?.Get(PropertyId.BoxDecorationBreak) is CssKeyword { Name: "clone" };
+            if (!clone)
+            {
+                (top, right, bottom, left) = fragments[fragmentIndex].SliceEdges(new Edges(top, right, bottom, left));
+            }
+        }
+        else
+        {
+            left = fragmentIndex == 0 ? left : 0;
+            right = fragmentIndex == fragmentCount - 1 ? right : 0;
+        }
         return new Rect(border.X + left, border.Y + top, Math.Max(0, border.Width - left - right), Math.Max(0, border.Height - top - bottom));
     }
 
@@ -824,7 +835,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         if (_fragmentScratch.Count > 0)
         {
-            var r = EdgeRect(box, _fragmentScratch[0], edge, first: true, last: _fragmentScratch.Count == 1);
+            var r = EdgeRect(box, _fragmentScratch[0], edge, 0, _fragmentScratch.Count);
             originX = r.X;
             originY = r.Y;
         }

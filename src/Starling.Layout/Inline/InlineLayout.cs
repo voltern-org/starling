@@ -359,6 +359,17 @@ internal sealed partial class InlineLayout
             }
         }
 
+        if (container is AnonymousBlockBox { ColumnLineStarts: { } starts })
+        {
+            foreach (var span in lines)
+            {
+                if (span.Top < contentHeight)
+                {
+                    starts.Add(span.Top);
+                }
+            }
+        }
+
         fragments.Clear();
         _fragmentLists.Push(fragments);
         return contentHeight;

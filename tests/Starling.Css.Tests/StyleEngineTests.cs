@@ -13,6 +13,26 @@ namespace Starling.Css.Tests;
 public sealed class StyleEngineTests
 {
     [SpecFact]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#snap-a-length-as-a-border-width")]
+    [DataRow("0.3px", 1d, "1px")]
+    [DataRow("1.9px", 1d, "1px")]
+    [DataRow("1.9px", 2d, "1.5px")]
+    [DataRow("medium", 1d, "3px")]
+    public void Column_rule_width_snaps_to_device_pixels(string specified, double resolution, string computed)
+    {
+        var doc = new Document();
+        var div = doc.CreateElement("div");
+        doc.AppendChild(div);
+        var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false)
+        {
+            MediaContext = new Media.MediaContext(Resolution: resolution),
+        };
+        engine.AddStyleSheet(CssParser.ParseStyleSheet($"div {{ column-rule: {specified} solid }}"));
+
+        engine.Compute(div).GetPropertyValue("column-rule-width").Should().Be(computed);
+    }
+
+    [SpecFact]
     [Spec("css-backgrounds", "https://drafts.csswg.org/css-backgrounds/#border-width", "3.3")]
     public void A_line_width_computes_to_zero_when_its_style_draws_no_line()
     {

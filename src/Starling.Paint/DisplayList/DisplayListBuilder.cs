@@ -606,7 +606,10 @@ public sealed partial class DisplayListBuilder
 
         ClipFrame Clone(ClipFrame? frame) => ReferenceEquals(frame, boundary)
             ? root
-            : new ClipFrame(frame!.Box, Clone(frame.Parent), frame.Bounds, frame.Radii, frame.ScrollX, frame.ScrollY, frame.CullBefore);
+            : new ClipFrame(frame!.Box, Clone(frame.Parent), frame.Bounds, frame.Radii, frame.ScrollX, frame.ScrollY, frame.CullBefore)
+            {
+                FragmentClip = frame.FragmentClip,
+            };
     }
 
     /// <summary>
@@ -949,12 +952,15 @@ public sealed partial class DisplayListBuilder
             return state with { OriginX = contentX, OriginY = contentY };
         }
 
-        var (shape, shapeRadii) = OverflowClipShape.Of(box, style, frameX, frameY);
+        var fragmentClip = OverflowClipShape.ForFragments(box, style, frameX, frameY);
+        var (shape, shapeRadii) = fragmentClip is null
+            ? OverflowClipShape.Of(box, style, frameX, frameY)
+            : (fragmentClip.BoundingBox, CornerRadii.None);
         var clipRect = TransformedAabb(shape, state.Current);
         var cull = state.Cull is { } c ? IntersectRect(c, clipRect) : clipRect;
         Rect? clipBounds = null;
         var clipRadii = CornerRadii.None;
-        if (shape.Width > 0 && shape.Height > 0)
+        if (fragmentClip is null && shape.Width > 0 && shape.Height > 0)
         {
             clipBounds = shape;
             clipRadii = shapeRadii;
@@ -971,7 +977,10 @@ public sealed partial class DisplayListBuilder
             }
         }
 
-        var clips = new ClipFrame(box, state.Clips, clipBounds, clipRadii, scroll.X, scroll.Y, state.Cull);
+        var clips = new ClipFrame(box, state.Clips, clipBounds, clipRadii, scroll.X, scroll.Y, state.Cull)
+        {
+            FragmentClip = fragmentClip,
+        };
         return new PaintState(contentX, contentY, current, cull, clips);
     }
 
@@ -1004,7 +1013,11 @@ public sealed partial class DisplayListBuilder
                 list.Add(PopTransform.Instance);
             }
 
-            if (frame.Bounds is not null)
+            if (frame.FragmentClip is not null)
+            {
+                list.Add(PopClipPath.Instance);
+            }
+            else if (frame.Bounds is not null)
             {
                 list.Add(PopClip.Instance);
             }
@@ -1018,7 +1031,11 @@ public sealed partial class DisplayListBuilder
 
         foreach (var frame in opening)
         {
-            if (frame.Bounds is { } bounds)
+            if (frame.FragmentClip is { } fragmentClip)
+            {
+                list.Add(new PushClipPath(fragmentClip));
+            }
+            else if (frame.Bounds is { } bounds)
             {
                 list.Add(new PushClip(bounds, frame.Radii));
             }
@@ -1052,6 +1069,8 @@ public sealed partial class DisplayListBuilder
         public Rect? Bounds { get; } = bounds;
 
         public CornerRadii Radii { get; } = radii;
+
+        public ClipShape? FragmentClip { get; init; }
 
         public double ScrollX { get; } = scrollX;
 
@@ -1116,6 +1135,12 @@ public sealed partial class DisplayListBuilder
     {
         if (paintsBox && EffectiveStyle(box, styleOverride) is { } style)
         {
+            if (box.BlockFragments is { } fragments)
+            {
+                EmitBlockFragmentDecorations(box, fragments, list, activeList, frameX, frameY, current, cull, style, styleOverride, images);
+                return;
+            }
+
             var bounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
 
             // CSS Backgrounds 3 §5 — the four corner radii (clamped to the box
@@ -1137,7 +1162,7 @@ public sealed partial class DisplayListBuilder
             // When the box is masked, shadows still paint on the MAIN list (they
             // are not part of the masked group per CSS Masking 1 §5).
             // Per CSS Masking 1 §7.2 box-shadow also paints OUTSIDE clip-path.
-            EmitBoxShadows(box, bounds, radii, list, current, cull, style);
+            EmitBoxShadows(bounds, radii, list, current, cull, style, null, Edges.Zero);
 
             // Compositing 1 §3.4.3 — blended background layers blend only
             // with the layers and color below them, as an isolated group.
@@ -1158,7 +1183,16 @@ public sealed partial class DisplayListBuilder
 
             // CSS Backgrounds 3 §6 — inset box-shadow layers paint ABOVE
             // the background (color + images) and BELOW the border stroke.
-            EmitInsetBoxShadows(box, bounds, radii, activeList, current, cull, style);
+            EmitInsetBoxShadows(box, bounds, radii, activeList, current, cull, style, null);
+
+            if (box.ColumnRuleSets is { } rules)
+            {
+                // Column boxes scroll and clip with the multicol container's contents.
+                var content = ContentState(box, frameX, frameY, new PaintState(frameX, frameY, current, cull, null), styleOverride);
+                SwitchClips(activeList, null, content.Clips);
+                EmitColumnRules(rules, style, content.OriginX, content.OriginY, activeList, content.Current, content.Cull);
+                SwitchClips(activeList, content.Clips, null);
+            }
 
             // Borders. Painter renders one stroke per side that has a non-zero width.
             EmitBorderOrImage(box, frameX, frameY, activeList, current, cull, style, radii, images);
@@ -1167,7 +1201,7 @@ public sealed partial class DisplayListBuilder
             // taking no layout space. Emitted here, before any descendant
             // overflow PushClip bracket opens, so the element's own overflow
             // clip never crops its outline (ancestor clips still apply).
-            EmitOutline(box, frameX, frameY, activeList, current, cull, style, radii);
+            EmitOutline(bounds, activeList, current, cull, style, radii);
 
             // HTML form-control chrome — checkbox check mark, radio dot,
             // select chevron. Painted above background/border and below
@@ -1186,6 +1220,78 @@ public sealed partial class DisplayListBuilder
         {
             EmitInlineBoxDecorations(box, inlineMetrics, frameX, frameY, activeList, current, cull, inlineStyle, images);
         }
+    }
+
+    private void EmitBlockFragmentDecorations(Box box, IReadOnlyList<BlockFragment> fragments,
+        DisplayList list, DisplayList activeList, double frameX, double frameY, Matrix2D current, Rect? cull,
+        ComputedStyle style, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var clone = style.Get(PropertyId.BoxDecorationBreak) is CssKeyword { Name: "clone" };
+        var last = fragments[^1];
+        var inlineColumns = last.Axis == BlockFragmentAxis.TopToBottom;
+        var unbrokenSize = last.BlockOffset + (inlineColumns ? last.BorderBox.Height : last.BorderBox.Width);
+        var text = TextClipFor(box, style, frameX + box.Border.Left + box.Padding.Left,
+            frameY + box.Border.Top + box.Padding.Top, styleOverride);
+
+        foreach (var fragment in fragments)
+        {
+            var local = fragment.BorderBox;
+            var bounds = new Rect(frameX + local.X, frameY + local.Y, local.Width, local.Height);
+            var radii = CornerRadii.FromBlockFragment(style, fragment);
+            var border = clone ? box.Border : fragment.SliceEdges(box.Border);
+            var slice = clone ? bounds : fragment.Axis switch
+            {
+                BlockFragmentAxis.LeftToRight => bounds with { X = bounds.X - fragment.BlockOffset, Width = unbrokenSize },
+                BlockFragmentAxis.RightToLeft => bounds with { X = bounds.Right + fragment.BlockOffset - unbrokenSize, Width = unbrokenSize },
+                _ => bounds with { Y = bounds.Y - fragment.BlockOffset, Height = unbrokenSize },
+            };
+            var boxes = new BackgroundBoxes(slice, box.Border, box.Padding, radii);
+            var sliceRadii = clone ? radii : ReadCornerRadii(style, slice.Width, slice.Height);
+            var openEdges = new Edges(1, 1, 1, 1);
+            var wholeEdges = clone ? openEdges : fragment.SliceEdges(openEdges);
+
+            EmitBackdropFilter(bounds, radii, list, current, cull, style);
+            EmitBoxShadows(slice, sliceRadii, list, current, cull, style, clone ? null : bounds, wholeEdges);
+
+            var backgroundStart = activeList.Items.Count;
+            if (!ReferenceEquals(box, _canvasDonor))
+            {
+                EmitBackground(box, style, boxes, bounds, activeList, current, cull, images, text);
+            }
+
+            if (HasBlendedLayer(style.Get(PropertyId.BackgroundBlendMode)))
+            {
+                WrapInBlendGroup(activeList, backgroundStart, bounds, BlendMode.Normal);
+            }
+
+            EmitInsetBoxShadows(box, slice, sliceRadii, activeList, current, cull, style, clone ? null : bounds);
+
+            if (TryLayoutBorderImage(style, slice, box.Border, images) is { } borderImage)
+            {
+                var clip = ClipDecorationAtBreaks(borderImage.Bounds, bounds, wholeEdges);
+                if (borderImage.Regions.Count > 0 && clip.Width > 0 && clip.Height > 0)
+                {
+                    activeList.Add(new PushClip(clip));
+                    Emit(activeList, borderImage, clip, current, cull);
+                    activeList.Add(PopClip.Instance);
+                }
+            }
+            else
+            {
+                EmitBorders(bounds, border, activeList, current, cull, style, radii);
+            }
+
+            EmitOutline(bounds, activeList, current, cull, style, radii);
+        }
+    }
+
+    private static Rect ClipDecorationAtBreaks(Rect decoration, Rect fragment, Edges wholeEdges)
+    {
+        var left = wholeEdges.Left == 0 ? Math.Max(decoration.X, fragment.X) : decoration.X;
+        var top = wholeEdges.Top == 0 ? Math.Max(decoration.Y, fragment.Y) : decoration.Y;
+        var right = wholeEdges.Right == 0 ? Math.Min(decoration.Right, fragment.Right) : decoration.Right;
+        var bottom = wholeEdges.Bottom == 0 ? Math.Min(decoration.Bottom, fragment.Bottom) : decoration.Bottom;
+        return new Rect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
     }
 
     /// <summary>Paints the shape or image of a list marker whose box is
@@ -1905,7 +2011,8 @@ public sealed partial class DisplayListBuilder
     /// they paint later, above the background, via
     /// <see cref="EmitInsetBoxShadows"/>.
     /// </summary>
-    private static void EmitBoxShadows(Box box, Rect bounds, CornerRadii radii, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    private static void EmitBoxShadows(Rect bounds, CornerRadii radii, DisplayList list, Matrix2D current, Rect? cull,
+        ComputedStyle style, Rect? fragment, Edges wholeEdges)
     {
         var raw = style.Get(PropertyId.BoxShadow);
         if (raw is null or CssKeyword { Name: "none" })
@@ -1948,7 +2055,22 @@ public sealed partial class DisplayListBuilder
                 bounds.Width + 2 * pad,
                 bounds.Height + 2 * pad);
 
-            Emit(list, new DrawBoxShadow(bounds, radii, offsetX, offsetY, blur, spread, color, layer.Inset), shadowAabb, current, cull);
+            var clip = fragment is { } piece ? ClipDecorationAtBreaks(shadowAabb, piece, wholeEdges) : shadowAabb;
+            if (clip.Width <= 0 || clip.Height <= 0)
+            {
+                continue;
+            }
+
+            if (clip != shadowAabb)
+            {
+                list.Add(new PushClip(clip));
+            }
+
+            Emit(list, new DrawBoxShadow(bounds, radii, offsetX, offsetY, blur, spread, color, layer.Inset), clip, current, cull);
+            if (clip != shadowAabb)
+            {
+                list.Add(PopClip.Instance);
+            }
         }
     }
 
@@ -1967,7 +2089,8 @@ public sealed partial class DisplayListBuilder
     /// outer pass) — both passes early-out before parsing for the common
     /// shadow-less box.
     /// </summary>
-    private static void EmitInsetBoxShadows(Box box, Rect bounds, CornerRadii radii, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    private static void EmitInsetBoxShadows(Box box, Rect bounds, CornerRadii radii, DisplayList list, Matrix2D current,
+        Rect? cull, ComputedStyle style, Rect? fragment)
     {
         var raw = style.Get(PropertyId.BoxShadow);
         if (raw is null or CssKeyword { Name: "none" })
@@ -2026,7 +2149,17 @@ public sealed partial class DisplayListBuilder
             }
 
             // Inner shadows never escape the padding box, so its rect is the AABB.
-            Emit(list, new DrawBoxShadow(padding, innerRadii, offsetX, offsetY, blur, spread, color, Inset: true), padding, current, cull);
+            if (fragment is { } clip)
+            {
+                list.Add(new PushClip(clip));
+            }
+
+            Emit(list, new DrawBoxShadow(padding, innerRadii, offsetX, offsetY, blur, spread, color, Inset: true),
+                fragment is { } piece ? IntersectRect(padding, piece) : padding, current, cull);
+            if (fragment is not null)
+            {
+                list.Add(PopClip.Instance);
+            }
         }
     }
 
@@ -2070,6 +2203,41 @@ public sealed partial class DisplayListBuilder
         }
     }
 
+    private static void EmitColumnRules(List<Layout.Block.ColumnRuleSet> rules, ComputedStyle style, double x, double y,
+        DisplayList list, Matrix2D current, Rect? cull)
+    {
+        var stroke = ReadBorderSideStyle(style, PropertyId.ColumnRuleStyle);
+        var width = style.Get(PropertyId.ColumnRuleWidth) is CssLength length ? Layout.Block.BlockLayout.ToPx(length) : 0;
+        var color = style.GetColor(PropertyId.ColumnRuleColor);
+        if (stroke == BorderSideStyle.None || width <= 0 || color.A == 0)
+        {
+            return;
+        }
+
+        foreach (var set in rules)
+        {
+            for (var i = 0; i < set.RuleCount; i++)
+            {
+                var edge = set.FirstCenter + set.Step * i - width / 2;
+                var bounds = set.Horizontal
+                    ? new Rect(x + set.Start, y + edge, set.Length, width)
+                    : new Rect(x + edge, y + set.Start, width, set.Length);
+                if (stroke == BorderSideStyle.Solid)
+                {
+                    Emit(list, new FillRect(bounds, color, FillRectPixelAlignment.Preserve), bounds, current, cull);
+                }
+                else
+                {
+                    Emit(list, new DrawBorderSides(bounds, CornerRadii.None,
+                        set.Horizontal ? width : 0, 0, 0, set.Horizontal ? 0 : width,
+                        color, color, color, color,
+                        set.Horizontal ? stroke : BorderSideStyle.None, BorderSideStyle.None, BorderSideStyle.None, set.Horizontal ? BorderSideStyle.None : stroke),
+                        bounds, current, cull);
+                }
+            }
+        }
+    }
+
     private static void EmitBorderOrImage(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
     {
         if (box.TableBorders is not null)
@@ -2079,16 +2247,17 @@ public sealed partial class DisplayListBuilder
 
         if (!TryEmitBorderImage(style, new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Border, list, current, cull, images))
         {
-            EmitBorders(box, x, y, list, current, cull, style, radii);
+            EmitBorders(new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Border, list, current, cull, style, radii);
         }
     }
 
-    private static void EmitBorders(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii)
+    private static void EmitBorders(Rect bounds, Edges border, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii)
     {
-        var top = box.Border.Top;
-        var right = box.Border.Right;
-        var bottom = box.Border.Bottom;
-        var left = box.Border.Left;
+        var (x, y, width, height) = bounds;
+        var top = border.Top;
+        var right = border.Right;
+        var bottom = border.Bottom;
+        var left = border.Left;
 
         // CSS UI 4 §7.1: a control with native appearance keeps its CSS
         // border box, and Chrome's native frame draws an inset or outset
@@ -2124,7 +2293,7 @@ public sealed partial class DisplayListBuilder
             || (bottom > 0 && bottomStyle is not (BorderSideStyle.Solid or BorderSideStyle.None))
             || (left > 0 && leftStyle is not (BorderSideStyle.Solid or BorderSideStyle.None)))
         {
-            var borderBox = new Rect(x, y, box.Frame.Width, box.Frame.Height);
+            var borderBox = bounds;
             Emit(list, new DrawBorderSides(
                 borderBox, radii,
                 topStyle == BorderSideStyle.None ? 0 : top,
@@ -2156,30 +2325,30 @@ public sealed partial class DisplayListBuilder
             // Centre-line rounded rect: inset by half the border width so a
             // pen of `top` width straddles the border-box edge symmetrically.
             var half = top / 2d;
-            var inner = new Rect(x + half, y + half, box.Frame.Width - top, box.Frame.Height - top);
+            var inner = new Rect(x + half, y + half, width - top, height - top);
             var innerRadii = ShrinkRadii(radii, half);
-            var ringBounds = new Rect(x, y, box.Frame.Width, box.Frame.Height);
+            var ringBounds = bounds;
             Emit(list, new StrokeRoundedRect(inner, innerRadii, topColor, top), ringBounds, current, cull);
             return;
         }
 
         {
-            var b = new Rect(x, y, box.Frame.Width, top);
+            var b = new Rect(x, y, width, top);
             Emit(list, new FillRect(b, topColor, FillRectPixelAlignment.Preserve), b, current, cull);
         }
         if (right > 0 && rightColor.A > 0)
         {
-            var b = new Rect(x + box.Frame.Width - right, y, right, box.Frame.Height);
+            var b = new Rect(x + width - right, y, right, height);
             Emit(list, new FillRect(b, rightColor, FillRectPixelAlignment.Preserve), b, current, cull);
         }
         if (bottom > 0 && bottomColor.A > 0)
         {
-            var b = new Rect(x, y + box.Frame.Height - bottom, box.Frame.Width, bottom);
+            var b = new Rect(x, y + height - bottom, width, bottom);
             Emit(list, new FillRect(b, bottomColor, FillRectPixelAlignment.Preserve), b, current, cull);
         }
         if (left > 0 && leftColor.A > 0)
         {
-            var b = new Rect(x, y, left, box.Frame.Height);
+            var b = new Rect(x, y, left, height);
             Emit(list, new FillRect(b, leftColor, FillRectPixelAlignment.Preserve), b, current, cull);
         }
     }
@@ -2227,7 +2396,7 @@ public sealed partial class DisplayListBuilder
     /// follows the element's border-radius expanded by the offset (a square
     /// corner stays square).
     /// </summary>
-    private static void EmitOutline(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii)
+    private static void EmitOutline(Rect bounds, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii)
     {
         if (style.Get(PropertyId.OutlineStyle) is not CssKeyword styleKeyword)
         {
@@ -2263,8 +2432,7 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        var w = box.Frame.Width;
-        var h = box.Frame.Height;
+        var (x, y, w, h) = bounds;
         var offset = style.Get(PropertyId.OutlineOffset) is CssLength len
             ? Starling.Layout.Block.BlockLayout.ToPx(len)
             : 0d;
@@ -2508,9 +2676,9 @@ public sealed partial class DisplayListBuilder
             if (clone)
             {
                 var radii = ReadCornerRadii(style, rect.Width, rect.Height);
-                EmitBoxShadows(box, rect, radii, list, current, cull, style);
+                EmitBoxShadows(rect, radii, list, current, cull, style, null, Edges.Zero);
                 EmitBackground(box, style, new BackgroundBoxes(rect, border, metrics.Padding, radii), rect, list, current, cull, images, text);
-                EmitInsetBoxShadows(box, rect, radii, list, current, cull, style);
+                EmitInsetBoxShadows(box, rect, radii, list, current, cull, style, null);
             }
             else
             {

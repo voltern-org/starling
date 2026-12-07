@@ -37,6 +37,59 @@ public sealed class OutlineAndBorderStyleTests
         return new DisplayListBuilder().Build(root);
     }
 
+    [TestMethod]
+    [Starling.Spec.Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules")]
+    public void Column_rules_fill_the_gap_only_between_occupied_columns_and_stop_at_a_spanner()
+    {
+        var list = BuildList("""
+            <body style="margin:0"><section style="width:110px;columns:2;column-gap:10px;column-rule:4px solid green">
+            <div style="height:12px"></div><div style="height:12px"></div>
+            <header style="column-span:all;height:8px"></header><div style="height:12px"></div></section></body>
+            """, new LayoutSize(120, 50));
+        using var bitmap = Render(list, 120, 50);
+
+        bitmap.GetPixel(55, 5).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(52, 5).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+        bitmap.GetPixel(55, 16).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+        bitmap.GetPixel(55, 25).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules")]
+    public void Vertical_columns_paint_horizontal_rules_across_the_block_size()
+    {
+        var list = BuildList("""
+            <body style="margin:0"><section style="width:40px;height:110px;columns:2;column-gap:10px;writing-mode:vertical-rl;column-rule:4px solid blue">
+            <div style="width:12px"></div><div style="width:12px"></div></section></body>
+            """, new LayoutSize(60, 120));
+        using var bitmap = Render(list, 60, 120);
+
+        bitmap.GetPixel(1, 55).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
+        bitmap.GetPixel(38, 55).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
+        bitmap.GetPixel(38, 52).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#break-decoration")]
+    public void Sliced_grid_paints_borders_at_outer_edges_of_its_column_fragments()
+    {
+        var list = BuildList("""
+            <body style="margin:0">
+              <section style="width:110px;height:100px;columns:2;column-fill:auto;column-gap:10px;background:red">
+                <div style="display:grid;height:150px;background:green;border-block:4px solid blue"></div>
+              </section>
+            </body>
+            """, new LayoutSize(110, 100));
+        using var bitmap = Render(list, 110, 100);
+
+        bitmap.GetPixel(25, 1).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
+        bitmap.GetPixel(25, 98).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(55, 1).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+        bitmap.GetPixel(85, 1).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(85, 56).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
+        bitmap.GetPixel(85, 60).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+    }
+
     private static RenderedBitmap Render(PaintList list, int w, int h)
     {
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);

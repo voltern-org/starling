@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Layout.Box;
+
+namespace Starling.Layout.Block;
+
+internal static class BlockFragmentation
+{
+    // Child frames use the content origin. A fragment offset uses the original border origin.
+    internal static void ProjectChildren(Box.Box box, IReadOnlyList<BlockFragment> parts)
+    {
+        if (box.Children.Count == 0)
+        {
+            return;
+        }
+
+        var axis = parts[0].Axis;
+        var verticalWriting = axis != BlockFragmentAxis.TopToBottom;
+        var originalSize = parts[^1].BlockOffset + BlockSize(parts[^1].BorderBox);
+        var originX = box.Border.Left + box.Padding.Left;
+        var originY = box.Border.Top + box.Padding.Top;
+        Project(box, originX, originY, originX, originY);
+
+        double BlockSize(Rect rect) => verticalWriting ? rect.Width : rect.Height;
+
+        void Project(Box.Box parent, double sourceX, double sourceY, double targetX, double targetY)
+        {
+            foreach (var child in parent.Children)
+            {
+                var source = child.Frame.Translate(sourceX, sourceY);
+                var start = axis switch
+                {
+                    BlockFragmentAxis.TopToBottom => source.Y,
+                    BlockFragmentAxis.LeftToRight => source.X,
+                    _ => originalSize - source.Right,
+                };
+                var end = start + (verticalWriting ? source.Width : source.Height);
+                var firstIndex = FragmentAt(start);
+                var left = double.PositiveInfinity;
+                var right = double.NegativeInfinity;
+                var top = double.PositiveInfinity;
+                var bottom = double.NegativeInfinity;
+                List<BlockFragment>? slices = null;
+                for (var i = firstIndex; i < parts.Count; i++)
+                {
+                    var part = parts[i];
+                    var from = i == firstIndex ? start : part.BlockOffset;
+                    var to = part.IsLast ? end : Math.Min(end, part.BlockOffset + BlockSize(part.BorderBox));
+                    var bounds = part.BorderBox;
+                    var within = axis == BlockFragmentAxis.RightToLeft
+                        ? bounds.Width - (to - part.BlockOffset)
+                        : from - part.BlockOffset;
+                    var rect = verticalWriting
+                        ? new Rect(bounds.X + within, bounds.Y + source.Y, to - from, source.Height)
+                        : new Rect(bounds.X + source.X, bounds.Y + within, source.Width, to - from);
+                    left = Math.Min(left, rect.X);
+                    right = Math.Max(right, rect.Right);
+                    top = Math.Min(top, rect.Y);
+                    bottom = Math.Max(bottom, rect.Bottom);
+                    if (i != firstIndex || to < end)
+                    {
+                        (slices ??= []).Add(new BlockFragment(rect, i == firstIndex, to >= end, from - start, axis));
+                    }
+
+                    if (to >= end)
+                    {
+                        break;
+                    }
+                }
+
+                if (slices is not null)
+                {
+                    for (var i = 0; i < slices.Count; i++)
+                    {
+                        slices[i] = slices[i] with { BorderBox = slices[i].BorderBox.Translate(-left, -top) };
+                    }
+                }
+
+                child.Frame = new Rect(left - targetX, top - targetY, right - left, bottom - top);
+                child.BlockFragments = slices;
+                child.LaidConstraint = null;
+                child.ItemLaidConstraint = null;
+                if (child.Children.Count > 0)
+                {
+                    var dx = child.Border.Left + child.Padding.Left;
+                    var dy = child.Border.Top + child.Padding.Top;
+                    Project(child, source.X + dx, source.Y + dy, left + dx, top + dy);
+                }
+            }
+        }
+
+        int FragmentAt(double offset)
+        {
+            var lo = 0;
+            var hi = parts.Count - 1;
+            while (lo < hi)
+            {
+                var mid = lo + (hi - lo + 1) / 2;
+                if (parts[mid].BlockOffset > offset)
+                {
+                    hi = mid - 1;
+                }
+                else
+                {
+                    lo = mid;
+                }
+            }
+
+            return lo;
+        }
+    }
+}

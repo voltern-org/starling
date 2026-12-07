@@ -37,6 +37,10 @@ public abstract class Box
 
     public Rect Frame { get; internal set; }
 
+    /// <summary>Border boxes in flow order, relative to the top-left corner of <see cref="Frame"/>.</summary>
+    /// <remarks>Null for a box that has no block fragmentation.</remarks>
+    public IReadOnlyList<BlockFragment>? BlockFragments { get; internal set; }
+
     /// <summary>CSS Containment 2 §4 skips the contents of a hidden principal
     /// box when layout containment applies to that box.</summary>
     internal bool SkipsContents(ComputedStyle? style)
@@ -76,6 +80,13 @@ public abstract class Box
     /// <summary>Collapsed border fragments in this box's content coordinates.
     /// A null value uses the normal border painting path.</summary>
     internal Table.TableBorderSegment[]? TableBorders { get; set; }
+
+    // Occupied column gaps in each row, relative to the container content box.
+    internal List<Block.ColumnRuleSet>? ColumnRuleSets { get; set; }
+
+    internal Block.ColumnRows? ColumnRows { get; set; }
+    internal Block.ColumnLayout.Break FirstFlexLineBreak { get; set; }
+    internal Block.ColumnLayout.Break LastFlexLineBreak { get; set; }
 
     /// <summary>
     /// Why this box establishes a stacking context, populated during the
@@ -360,6 +371,9 @@ public sealed class BlockBox : Box
 
 public sealed class AnonymousBlockBox : Box
 {
+    // Present while a multicolumn container measures the lines it can break between.
+    internal List<double>? ColumnLineStarts { get; set; }
+
     public AnonymousBlockBox(ComputedStyle? parentStyle) : base(BoxKind.AnonymousBlock, parentStyle, element: null) { }
 }
 
@@ -516,4 +530,19 @@ public readonly record struct TextFragment(
     Text.ShapedRun? Shaped = null)
 {
     public bool Sideways { get; init; }
+    internal int ColumnIndex { get; init; }
 }
+
+/// <summary>The border box and slice position of a block continuation.</summary>
+public readonly record struct BlockFragment(Rect BorderBox, bool IsFirst, bool IsLast, double BlockOffset,
+    BlockFragmentAxis Axis)
+{
+    public Edges SliceEdges(Edges edges) => Axis switch
+    {
+        BlockFragmentAxis.LeftToRight => edges with { Left = IsFirst ? edges.Left : 0, Right = IsLast ? edges.Right : 0 },
+        BlockFragmentAxis.RightToLeft => edges with { Right = IsFirst ? edges.Right : 0, Left = IsLast ? edges.Left : 0 },
+        _ => edges with { Top = IsFirst ? edges.Top : 0, Bottom = IsLast ? edges.Bottom : 0 },
+    };
+}
+
+public enum BlockFragmentAxis { TopToBottom, LeftToRight, RightToLeft }

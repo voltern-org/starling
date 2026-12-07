@@ -22,6 +22,50 @@ public sealed class BoxHitTesterTests
         => new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(HtmlParser.Parse(html), viewport);
 
     [TestMethod]
+    [Spec("css-multicol-1", "https://www.w3.org/TR/css-multicol-1/#column-gaps")]
+    public void Hit_testing_follows_column_fragments_across_the_gap()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+              <div id="columns" style="columns:2;column-gap:20px;width:120px;height:50px">
+                <div id="item" style="display:grid;height:100px"></div>
+              </div>
+            </body>
+            """, new Size(200, 200));
+
+        string? Hit(double x) => BoxHitTester.HitTest(root, x, 25, 0, 0, null).Box?.Element?.GetAttribute("id");
+
+        Hit(25).Should().Be("item");
+        Hit(95).Should().Be("item");
+        Hit(60).Should().Be("columns");
+    }
+
+    [TestMethod]
+    [Spec("css-break-3", "https://www.w3.org/TR/css-break-3/#fragmentation-model")]
+    public void Vertical_columns_place_block_children_in_their_parent_continuations()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+              <div id="columns" style="writing-mode:vertical-rl;columns:3;column-fill:auto;column-gap:0;width:60px;height:90px">
+                <div style="width:150px;overflow:clip">
+                  <div id="first" style="width:60px"></div>
+                  <div id="second" style="width:60px"></div>
+                  <div id="third" style="width:30px"></div>
+                  <div id="overflow" style="width:30px"></div>
+                </div>
+              </div>
+            </body>
+            """, new Size(200, 200));
+
+        string? Hit(double x, double y) => BoxHitTester.HitTest(root, x, y, 0, 0, null).Box?.Element?.GetAttribute("id");
+
+        Hit(45, 15).Should().Be("first");
+        Hit(45, 45).Should().Be("second");
+        Hit(45, 75).Should().Be("third");
+        Hit(15, 75).Should().Be("columns");
+    }
+
+    [TestMethod]
     [DataRow("li { position: relative; margin-top: -6px; background: #eee } li:nth-child(odd) { z-index: 1 }")]
     [DataRow("ul { position: relative; z-index: 0 } li:nth-child(3n) { position: relative; z-index: -1; margin: -4px 0 }")]
     [DataRow("ul { border-radius: 30px; overflow: hidden; height: 150px }")]

@@ -94,6 +94,8 @@ public static partial class PropertyRegistry
         PropertyId.FontSynthesisStyle,
         PropertyId.FontWeight,
         PropertyId.LineHeight,
+        PropertyId.Orphans,
+        PropertyId.Widows,
         PropertyId.TextAlign,
         PropertyId.TextAlignLast,
         PropertyId.TextDecoration,
@@ -404,6 +406,8 @@ public static partial class PropertyRegistry
             PropertyId.ColumnRuleColor => new CssKeyword("currentColor"),
             PropertyId.ColumnSpan => new CssKeyword("none"),
             PropertyId.ColumnFill => new CssKeyword("balance"),
+            PropertyId.BreakBefore or PropertyId.BreakAfter or PropertyId.BreakInside => new CssKeyword("auto"),
+            PropertyId.Orphans or PropertyId.Widows => new CssNumber(2),
 
             // Sizing
             PropertyId.AspectRatio => new CssKeyword("auto"),

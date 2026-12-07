@@ -53,7 +53,8 @@ public static partial class PropertyRegistry
         or PropertyId.GridTemplateAreas or PropertyId.GridAutoColumns or PropertyId.GridAutoRows
         or PropertyId.GridAutoFlow or PropertyId.GridColumnStart or PropertyId.GridColumnEnd
         or PropertyId.GridRowStart or PropertyId.GridRowEnd or PropertyId.RowGap or PropertyId.ColumnGap
-        or PropertyId.ColumnFill or PropertyId.AspectRatio or PropertyId.ContainIntrinsicWidth
+        or PropertyId.Orphans or PropertyId.Widows
+        or PropertyId.ColumnFill or PropertyId.BreakBefore or PropertyId.BreakAfter or PropertyId.BreakInside or PropertyId.AspectRatio or PropertyId.ContainIntrinsicWidth
         or PropertyId.ContainIntrinsicHeight or PropertyId.ContainIntrinsicInlineSize
         or PropertyId.ContainIntrinsicBlockSize or PropertyId.ShapeOutside or PropertyId.ShapeMargin
         or PropertyId.ShapeImageThreshold or PropertyId.Container or PropertyId.ContainerName

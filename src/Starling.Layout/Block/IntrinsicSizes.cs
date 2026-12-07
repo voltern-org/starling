@@ -323,12 +323,13 @@ internal static class IntrinsicSizes
     /// directly. Out-of-flow boxes contribute nothing (CSS Sizing 3 §5). An
     /// inline-size-contained box reports its contained width instead.
     /// </summary>
-    internal static double ContentExtent(Box.Box box) => ContainedWidth(box) ?? box.TextControlWidth ?? Walk(box, inInline: false);
+    internal static double ContentExtent(Box.Box box, List<Box.Box>? children = null)
+        => ContainedWidth(box) ?? box.TextControlWidth ?? Walk(box, inInline: false, children);
 
     // inInline: below a non-atomic inline box. Inline layout flattens a block
     // there into the surrounding line (block-in-inline) and never gives it a
     // frame, so its content is rooted at the formatting context like text.
-    private static double Walk(Box.Box box, bool inInline)
+    private static double Walk(Box.Box box, bool inInline, List<Box.Box>? children = null)
     {
         // Text fragments carry coordinates rooted at their inline formatting
         // context (the nearest block container), so descending into a block
@@ -339,7 +340,7 @@ internal static class IntrinsicSizes
         // they are sized to the probe width and would report it back.
         double max = 0;
         var flex = !inInline && box.Kind != BoxKind.AnonymousBlock && BlockLayout.IsFlexContainer(box.Style);
-        foreach (var child in box.Children)
+        foreach (var child in children ?? box.Children)
         {
             if (child is not TextBox && BlockLayout.IsOutOfFlow(child.Style))
             {

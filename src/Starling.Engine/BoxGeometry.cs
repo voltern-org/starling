@@ -82,7 +82,7 @@ internal sealed class BoxGeometry(ScrollStateStore? scrollState, Func<Box, Starl
     /// <summary>
     /// Appends the border box of each fragment of <paramref name="box"/>,
     /// relative to its border-box origin: one per line for a
-    /// <c>display: inline</c> box, else the frame. An inline box with no
+    /// <c>display: inline</c> box, else one per block fragment or the frame. An inline box with no
     /// rendered content appends one empty rect at its frame origin.
     /// </summary>
     public static void AppendFragments(Box box, List<Rect> fragments)
@@ -94,6 +94,16 @@ internal sealed class BoxGeometry(ScrollStateStore? scrollState, Func<Box, Starl
             if (fragments.Count == count)
             {
                 fragments.Add(default);
+            }
+
+            return;
+        }
+
+        if (box.BlockFragments is { } blockFragments)
+        {
+            foreach (var fragment in blockFragments)
+            {
+                fragments.Add(fragment.BorderBox);
             }
 
             return;

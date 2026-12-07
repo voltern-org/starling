@@ -62,6 +62,30 @@ public sealed class EngineClientRectTests
 
     [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getclientrects", "7")]
+    public async Task Client_rects_follow_an_empty_grid_through_columns()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body { margin: 0 }</style>
+            <div id=columns style="width:100px; height:100px; columns:2; column-gap:0">
+              <div id=grid style="display:grid; height:200px"></div>
+            </div>
+            <script>
+            function rects() {
+                const pieces = $('grid').getClientRects(), values = [];
+                for (let i = 0; i < pieces.length; i++) values.push(r(pieces[i]));
+                return values.join('/');
+            }
+            const fragmented = rects();
+            $('columns').style.columnCount = 'auto';
+            document.title = fragmented + ';' + rects();
+            </script>
+            """, width: 400, height: 300);
+
+        title.Should().Be("0,0,50,100/50,0,50,100;0,0,100,200");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getclientrects", "7")]
     public async Task Inline_element_reports_one_rect_per_line_fragment()
     {
         var title = await TitleAfterLoadAsync("""

@@ -500,6 +500,21 @@ public static class BoxHitTester
             }
         }
 
+        if (style is not null && box.BlockFragments is { } fragments)
+        {
+            foreach (var fragment in fragments)
+            {
+                var bounds = fragment.BorderBox.Translate(frameX, frameY);
+                if (Contains(bounds, query.X, query.Y)
+                    && ClipShape.ContainsRounded(bounds, CornerRadii.FromBlockFragment(style, fragment), query.X, query.Y))
+                {
+                    return box;
+                }
+            }
+
+            return null;
+        }
+
         var border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
         if (box.Kind is BoxKind.Inline || style is null)
         {
@@ -529,7 +544,10 @@ public static class BoxHitTester
     /// <see cref="Parent"/> is the chain that applies to <see cref="Box"/>.
     /// </summary>
     /// <see cref="Border"/> rounded by <see cref="Radii"/> is the box's own clip.
-    internal sealed record HitFrame(Box Box, Rect Clip, Rect Border, CornerRadii Radii, double ScrollX, double ScrollY, HitFrame? Parent);
+    internal sealed record HitFrame(Box Box, Rect Clip, Rect Border, CornerRadii Radii, double ScrollX, double ScrollY, HitFrame? Parent)
+    {
+        public ClipShape? FragmentClip { get; init; }
+    }
 
     /// <summary>True when the point is inside every clip of the chain,
     /// including their rounded corners (CSS Overflow 3 §2.4).</summary>
@@ -542,7 +560,8 @@ public static class BoxHitTester
 
         for (var f = frame; f is not null; f = f.Parent)
         {
-            if (!f.Radii.IsZero && !ClipShape.ContainsRounded(f.Border, f.Radii, x, y))
+            if (f.FragmentClip is { } shape ? !shape.Contains(x, y)
+                : !f.Radii.IsZero && !ClipShape.ContainsRounded(f.Border, f.Radii, x, y))
             {
                 return false;
             }
@@ -596,7 +615,8 @@ public static class BoxHitTester
         var (scrollX, scrollY) = frame.ScrollOffsets is { } scrollOffsets && box.Element is { } el && BoxCoordinates.ScrollsOverflow(style)
             ? scrollOffsets(el)
             : (0, 0);
-        return new HitState(contentX - scrollX, contentY - scrollY, new HitFrame(box, clip, border, radii, scrollX, scrollY, clips));
+        var fragmentClip = OverflowClipShape.ForFragments(box, style, frameX, frameY);
+        return new HitState(contentX - scrollX, contentY - scrollY, new HitFrame(box, clip, border, radii, scrollX, scrollY, clips) { FragmentClip = fragmentClip });
     }
 
     /// <summary>
