@@ -464,7 +464,9 @@ public sealed class TransitionEngine
     {
         _ when keyword.Name.Equals("all", StringComparison.Ordinal) => true,
         AnimatedProperty.Custom custom => keyword.Ident.Equals(custom.Name, StringComparison.Ordinal),
-        _ => keyword.Name.Equals(property.Name, StringComparison.Ordinal),
+        AnimatedProperty.Standard standard => keyword.Name.Equals(property.Name, StringComparison.Ordinal)
+            || (PropertyRegistry.TryGetLonghands(keyword.Name, out var longhands) && longhands.Contains(standard.Id)),
+        _ => false,
     };
 
     private static CssValue? LayerValue(CssValue? value, int index)

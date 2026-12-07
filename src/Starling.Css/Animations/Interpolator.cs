@@ -70,6 +70,12 @@ public static class Interpolator
     /// </summary>
     public static CssValue Interpolate(PropertyId property, CssValue from, CssValue to, double progress)
     {
+        if (property is PropertyId.MaxHeight or PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
+            or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius)
+        {
+            return InterpolateDimensions(from, to, progress, pair: property != PropertyId.MaxHeight);
+        }
+
         if (progress <= 0)
         {
             return from;
@@ -242,6 +248,54 @@ public static class Interpolator
         return false;
     }
 
+    // CSS Sizing 3 and CSS Backgrounds 3: these non-negative dimensions
+    // interpolate as length-percentages, including overshooting easing curves.
+    private static CssValue InterpolateDimensions(CssValue from, CssValue to, double progress, bool pair)
+    {
+        if (progress == 0 || ReferenceEquals(from, to))
+        {
+            return from;
+        }
+        if (progress == 1)
+        {
+            return to;
+        }
+
+        var (fromX, fromY) = Axes(from);
+        var (toX, toY) = Axes(to);
+        var x = Blend(fromX, toX, progress);
+        if (x is null)
+        {
+            return Discrete(from, to, progress);
+        }
+        if (!pair || (ReferenceEquals(fromX, fromY) && ReferenceEquals(toX, toY)))
+        {
+            return x;
+        }
+
+        var y = Blend(fromY, toY, progress);
+        return y is null ? Discrete(from, to, progress) : x == y ? x : new CssValueList([x, y]);
+
+        static (CssValue, CssValue) Axes(CssValue value) =>
+            value is CssValueList { Values: [var horizontal, var vertical] } ? (horizontal, vertical) : (value, value);
+
+        static CssValue? Blend(CssValue from, CssValue to, double progress)
+        {
+            if (!CssBasicShapeParser.TryParseLengthPercentage(from, out var a)
+                || !CssBasicShapeParser.TryParseLengthPercentage(to, out var b))
+            {
+                return null;
+            }
+
+            var sample = CssBasicShapeInterpolation.Lerp(a, b, progress);
+            if (sample.Length is { } length)
+            {
+                return length.Value < 0 ? CssLength.Zero : length;
+            }
+            return sample.IsPercentage ? new CssPercentage(Math.Max(0, sample.Percentage)) : sample.Calc;
+        }
+    }
+
     /// <summary>The per-channel sum of two colors, clamped (CSS Values 4 §5.2).</summary>
     internal static CssColor AddColors(CssColor x, CssColor y) => new(
         (byte)Math.Min(255, x.R + y.R),
@@ -272,7 +326,9 @@ public static class Interpolator
         PropertyId.BackgroundColor => true,
         PropertyId.BorderTopColor or PropertyId.BorderRightColor
             or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor => true,
-        PropertyId.Width or PropertyId.Height => true,
+        PropertyId.Width or PropertyId.Height or PropertyId.MaxHeight => true,
+        PropertyId.BorderTopLeftRadius or PropertyId.BorderTopRightRadius
+            or PropertyId.BorderBottomRightRadius or PropertyId.BorderBottomLeftRadius => true,
         PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left => true,
         PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft => true,
         PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft => true,

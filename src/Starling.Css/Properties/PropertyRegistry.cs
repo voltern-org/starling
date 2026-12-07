@@ -680,7 +680,7 @@ public static partial class PropertyRegistry
 
                 break;
             case "border-radius":
-                foreach (var item in Box(PropertyId.BorderTopLeftRadius, PropertyId.BorderTopRightRadius, PropertyId.BorderBottomRightRadius, PropertyId.BorderBottomLeftRadius, values, important))
+                foreach (var item in ExpandCorners(values, important))
                 {
                     yield return item;
                 }
@@ -1427,18 +1427,40 @@ public static partial class PropertyRegistry
         List<CssValue> values,
         bool important)
     {
-        CssValue[] actual = values.Count switch
-        {
-            1 => [values[0], values[0], values[0], values[0]],
-            2 => [values[0], values[1], values[0], values[1]],
-            3 => [values[0], values[1], values[2], values[1]],
-            _ => [values[0], values[1], values[2], values[3]],
-        };
+        var actual = FourValues(values);
 
         yield return new PropertyDeclaration(top, actual[0], important);
         yield return new PropertyDeclaration(right, actual[1], important);
         yield return new PropertyDeclaration(bottom, actual[2], important);
         yield return new PropertyDeclaration(left, actual[3], important);
+    }
+
+    private static CssValue[] FourValues(List<CssValue> values) => values.Count switch
+    {
+        1 => [values[0], values[0], values[0], values[0]],
+        2 => [values[0], values[1], values[0], values[1]],
+        3 => [values[0], values[1], values[2], values[1]],
+        _ => [values[0], values[1], values[2], values[3]],
+    };
+
+    private static IEnumerable<PropertyDeclaration> ExpandCorners(List<CssValue> values, bool important)
+    {
+        var slash = values.FindIndex(static value => value is CssKeyword { Name: "/" });
+        var horizontal = slash < 0 ? values : values[..slash];
+        var vertical = slash < 0 ? horizontal : values[(slash + 1)..];
+        if (horizontal.Count is < 1 or > 4 || vertical.Count is < 1 or > 4)
+        {
+            yield break;
+        }
+
+        var x = FourValues(horizontal);
+        var y = slash < 0 ? x : FourValues(vertical);
+        var corners = ShorthandLonghands["border-radius"];
+        for (var i = 0; i < corners.Length; i++)
+        {
+            var radius = x[i] == y[i] ? x[i] : new CssValueList([x[i], y[i]]);
+            yield return new PropertyDeclaration(corners[i], radius, important);
+        }
     }
 
     private static IEnumerable<PropertyDeclaration> TwoValue(

@@ -38,6 +38,19 @@ public sealed class BorderRadiusTests
 
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#border-radius", section: "5")]
     [SpecFact]
+    public void Elliptical_radii_expand_each_axis_clockwise()
+    {
+        var declarations = Expand("border-radius: 10px 20px / 25% 40% 50%;");
+        var topLeft = Longhand(declarations, PropertyId.BorderTopLeftRadius).Should().BeOfType<CssValueList>().Subject;
+        topLeft.Values.Should().Equal(new CssLength(10, CssLengthUnit.Px), new CssPercentage(25));
+        var bottomRight = Longhand(declarations, PropertyId.BorderBottomRightRadius).Should().BeOfType<CssValueList>().Subject;
+        bottomRight.Values.Should().Equal(new CssLength(10, CssLengthUnit.Px), new CssPercentage(50));
+        var bottomLeft = Longhand(declarations, PropertyId.BorderBottomLeftRadius).Should().BeOfType<CssValueList>().Subject;
+        bottomLeft.Values.Should().Equal(new CssLength(20, CssLengthUnit.Px), new CssPercentage(40));
+    }
+
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#border-radius", section: "5")]
+    [SpecFact]
     public void Four_values_map_to_corners_clockwise_from_top_left()
     {
         // border-radius: 1px 2px 3px 4px → TL TR BR BL.

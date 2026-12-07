@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Css.Animations;
 using Starling.Css.Properties;
+using Starling.Spec;
 using Starling.Css.Values;
 using Starling.Dom;
 namespace Starling.Css.Tests;
@@ -26,6 +27,48 @@ public sealed class TransitionEngineSpecTests
             PropertyId.TransitionTimingFunction => timing ?? new CssKeyword("linear"),
             _ => null,
         };
+    }
+
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#propdef-max-height")]
+    [SpecFact]
+    public void Maximum_height_transitions_between_lengths_and_leaves_none_discrete()
+    {
+        var engine = new TransitionEngine();
+        var element = new Element("div");
+        engine.OnValueChanged(element, PropertyId.MaxHeight, CssLength.Zero, new CssLength(80, CssLengthUnit.Px), Props());
+        engine.Tick(50);
+        engine.GetEffective(element, PropertyId.MaxHeight).Should().Be(new CssLength(20, CssLengthUnit.Px));
+        engine.OnValueChanged(element, PropertyId.MaxHeight, new CssLength(80, CssLengthUnit.Px), new CssKeyword("none"), Props());
+        engine.GetEffective(element, PropertyId.MaxHeight).Should().BeNull();
+    }
+
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#propdef-max-height")]
+    [SpecFact]
+    public void Maximum_height_blends_lengths_with_percentages_and_clamps_negative_samples()
+    {
+        var sample = Interpolator.Interpolate(PropertyId.MaxHeight, new CssLength(40, CssLengthUnit.Px), new CssPercentage(20), 0.5);
+        var calc = sample.Should().BeOfType<CssCalc>().Subject;
+        calc.Resolve(CssResolutionContext.Default with { PercentageBasisPx = 200 }).Should().Be(new CssLength(40, CssLengthUnit.Px));
+        Interpolator.Interpolate(PropertyId.MaxHeight, new CssLength(10, CssLengthUnit.Px), new CssLength(30, CssLengthUnit.Px), -1)
+            .Should().Be(CssLength.Zero);
+    }
+
+    [Spec("css-backgrounds-3", "https://drafts.csswg.org/css-backgrounds-3/#border-radius")]
+    [TestMethod]
+    [DataRow(PropertyId.BorderTopLeftRadius)]
+    [DataRow(PropertyId.BorderTopRightRadius)]
+    [DataRow(PropertyId.BorderBottomRightRadius)]
+    [DataRow(PropertyId.BorderBottomLeftRadius)]
+    public void The_radius_shorthand_transitions_both_axes_of_each_corner(PropertyId corner)
+    {
+        var engine = new TransitionEngine();
+        var element = new Element("div");
+        var start = new CssLength(20, CssLengthUnit.Px);
+        var end = new CssValueList([new CssLength(10, CssLengthUnit.Px), new CssLength(30, CssLengthUnit.Px)]);
+        engine.OnValueChanged(element, corner, start, end, Props(property: new CssKeyword("border-radius")));
+        engine.Tick(100);
+        var sample = engine.GetEffective(element, corner).Should().BeOfType<CssValueList>().Subject;
+        sample.Values.Should().Equal(new CssLength(15, CssLengthUnit.Px), new CssLength(25, CssLengthUnit.Px));
     }
 
     // CSS Transitions 1 §3 — "If the combined duration is zero, no
