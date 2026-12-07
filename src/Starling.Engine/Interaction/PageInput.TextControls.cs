@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
 using Starling.Dom.Editing;
+using Starling.Layout.Box;
 
 namespace Starling.Engine;
 
 // Pointer and caret scrolling for text controls, from the lines layout gave the control.
 public sealed partial class PageInput
 {
-    private const double TextControlCaretWidth = 1d;
-
     // The text control offset under a viewport point, from the lines layout gave it and its scroll, or
     // null for a control without lines.
     private (int Offset, CaretAffinity Affinity)? TextControlPositionAt(Element control, double x, double y)
@@ -49,7 +48,7 @@ public sealed partial class PageInput
         var collapsed = control.SelectionStart == control.SelectionEnd;
         var focus = control.SelectionDirection == "backward" ? control.SelectionStart : control.SelectionEnd;
         var affinity = collapsed ? HtmlFormControls.SelectionAffinity(control) : CaretAffinity.Downstream;
-        var (x, y) = geometry.ScrollToShow(focus, affinity, TextControlCaretWidth);
+        var (x, y) = geometry.ScrollToShow(focus, affinity, TextControlLayout.CaretWidth);
         if ((x, y) != geometry.Scroll)
         {
             _page().ScrollState.Write(control, x, y);

@@ -904,7 +904,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 }
 
                 var rectPath = fill.PixelAlignment == FillRectPixelAlignment.SnapToDevicePixels
-                    ? ToSnappedLayoutRectPath(fill.Bounds, scale)
+                    ? ToSnappedLayoutRectPath(fill.Bounds, scale, transforms.Peek())
                     : ToRectPath(fill.Bounds);
 
                 canvas.Fill(Brushes.Solid(ToColor(fill.Color)), rectPath);
@@ -1829,21 +1829,27 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private static RectangleF ToRectF(LayoutRect r)
         => new((float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
 
-    private static RectangleF ToSnappedLayoutRectF(LayoutRect r, float scale)
-    {
-        var s = scale > 0 ? scale : 1f;
-        var x0 = (float)(Math.Round(r.X * s) / s);
-        var y0 = (float)(Math.Round(r.Y * s) / s);
-        var x1 = (float)(Math.Round((r.X + r.Width) * s) / s);
-        var y1 = (float)(Math.Round((r.Y + r.Height) * s) / s);
-        return new RectangleF(x0, y0, x1 - x0, y1 - y0);
-    }
-
     private static RectanglePolygon ToRectPath(LayoutRect r)
         => new(ToRectF(r));
 
-    private static RectanglePolygon ToSnappedLayoutRectPath(LayoutRect r, float scale)
-        => new(ToSnappedLayoutRectF(r, scale));
+    private static RectanglePolygon ToSnappedLayoutRectPath(LayoutRect rect, float scale, Matrix2D transform)
+    {
+        if (transform.B != 0 || transform.C != 0 || transform.A == 0 || transform.D == 0)
+        {
+            return ToRectPath(rect);
+        }
+
+        // Snap in device space, then map the edges back to the canvas's local space.
+        var ratio = scale > 0 ? scale : 1f;
+        double Snap(double edge, double stretch, double offset)
+            => (Math.Round((edge * stretch + offset) * ratio) / ratio - offset) / stretch;
+
+        var x = Snap(rect.X, transform.A, transform.E);
+        var y = Snap(rect.Y, transform.D, transform.F);
+        var right = Snap(rect.Right, transform.A, transform.E);
+        var bottom = Snap(rect.Bottom, transform.D, transform.F);
+        return new RectanglePolygon((float)x, (float)y, (float)(right - x), (float)(bottom - y));
+    }
 
     private static Color ToColor(CssColor c)
         => Color.FromPixel(new Rgba32(c.R, c.G, c.B, c.A));

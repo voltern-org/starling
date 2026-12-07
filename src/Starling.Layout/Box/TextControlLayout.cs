@@ -7,6 +7,9 @@ namespace Starling.Layout.Box;
 /// the value offsets each fragment of the run covers.</summary>
 public sealed class TextControlLayout
 {
+    /// <summary>Width of the insertion caret in CSS pixels.</summary>
+    public const double CaretWidth = 1d;
+
     private readonly IReadOnlyList<int> _fragmentStarts;
     private readonly IReadOnlyList<int> _fragmentEnds;
 

@@ -2566,7 +2566,15 @@ public sealed partial class DisplayListBuilder
         var holder = text.IsControlValue ? text.Parent : null;
         if (holder is not null)
         {
-            list.Add(new PushClip(new Rect(x - text.Frame.X, y - text.Frame.Y,
+            var control = holder;
+            while (control.Element is null && control.Parent is { } parent && control.Kind == BoxKind.AnonymousBlock)
+            {
+                control = parent;
+            }
+            // The value moves with the scroll container. Its viewport stays attached to the control.
+            var scroll = control.Element is { } element && _scrollOffsets is not null
+                ? _scrollOffsets(element) : default;
+            list.Add(new PushClip(new Rect(x - text.Frame.X + scroll.X, y - text.Frame.Y + scroll.Y,
                 Math.Max(0, holder.Frame.Width - holder.Border.Horizontal - holder.Padding.Horizontal),
                 Math.Max(0, holder.Frame.Height - holder.Border.Vertical - holder.Padding.Vertical))));
             if (Editing?.ControlScroll is { } scrolled && ReferenceEquals(scrolled.Value, text))

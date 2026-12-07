@@ -474,7 +474,8 @@ internal static class ScrollOverflowMeasurer
             var fragments = text.IsControlValue && !ValueScrollsInControl(text) ? [] : text.Fragments;
             foreach (var f in fragments)
             {
-                var fr = f.X + f.Width;
+                // The insertion caret follows the last glyph and must fit at the maximum offset.
+                var fr = f.X + f.Width + (text.IsControlValue ? TextControlLayout.CaretWidth : 0);
                 var fb = f.Y + f.Height;
                 if (fr > right)
                 {

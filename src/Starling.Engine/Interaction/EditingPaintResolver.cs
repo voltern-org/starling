@@ -16,7 +16,7 @@ namespace Starling.Engine;
 /// and fragment extents the painter marks.</summary>
 internal sealed class EditingPaintResolver
 {
-    private const double CaretWidth = 1d;
+    private const double CaretWidth = TextControlLayout.CaretWidth;
 
     // [Spec] CSS Pseudo 4 §3.6 leaves the default highlight colors to the user agent.
     private static readonly SelectionStyle DefaultSelection = new(new CssColor(30, 144, 255, 102), null, null);
