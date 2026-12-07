@@ -22,6 +22,31 @@ public sealed class FlexAlignmentTests
     private static BlockBox Layout(string html, Size viewport)
         => NewEngine().LayoutDocument(HtmlParser.Parse(html), viewport);
 
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#flex-direction-property")]
+    [DataRow("horizontal-tb", "rtl", "row", 80, 0, 53, 0)]
+    [DataRow("horizontal-tb", "rtl", "row-reverse", 0, 0, 27, 0)]
+    [DataRow("horizontal-tb", "rtl", "column", 80, 0, 80, 15)]
+    [DataRow("vertical-rl", "ltr", "row", 80, 0, 80, 17)]
+    [DataRow("vertical-rl", "rtl", "row", 80, 70, 80, 53)]
+    [DataRow("vertical-rl", "ltr", "column", 80, 0, 55, 0)]
+    [DataRow("vertical-lr", "rtl", "column-reverse", 80, 70, 55, 70)]
+    [DataRow("sideways-lr", "ltr", "row", 0, 70, 0, 53)]
+    public void Flex_items_follow_the_containers_main_and_cross_axes(
+        string writingMode, string direction, string flexDirection,
+        int firstX, int firstY, int secondX, int secondY)
+    {
+        var root = Layout($"""
+            <body style="direction:{direction}"><div style="display:flex; writing-mode:{writingMode};
+                        flex-direction:{flexDirection}; align-items:flex-start; width:100px; height:80px; gap:5px 7px">
+              <div id="a" style="width:20px; height:10px"></div><div id="b" style="width:20px; height:10px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        ById(root, "a").Frame.Should().Be(new Rect(firstX, firstY, 20, 10));
+        ById(root, "b").Frame.Should().Be(new Rect(secondX, secondY, 20, 10));
+    }
+
     // ---------- align-self ----------
 
     [TestMethod]
