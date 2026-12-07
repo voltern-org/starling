@@ -103,6 +103,7 @@ internal sealed partial class InlineLayout
         // as a single unit with their own frame + box model.
         var runs = new List<InlineRun>();
         Flatten(container, runs);
+        ApplyFirstLetter(container, runs);
 
         // No content. Editable text fields (text-family <input>, <textarea>)
         // still reserve one empty line box so an empty field keeps a text
@@ -258,8 +259,14 @@ internal sealed partial class InlineLayout
             switch (run)
             {
                 case TextRun text:
+                    var firstFragment = text.Owner.Fragments.Count;
                     LayoutText(text, container.Style, baseline,
                         fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, ref openWords, indent);
+                    if (text.IsFirstLetter && text.Style is { } letterStyle)
+                    {
+                        text.Owner.FirstLetter = (firstFragment, text.Owner.Fragments.Count, letterStyle);
+                    }
+
                     break;
                 case ImageRun image:
                     LayoutImage(image.Box, availableWidth, lineHeight,
@@ -2936,7 +2943,12 @@ internal sealed partial class InlineLayout
             indices.Sort();
             for (var i = indices.Count - 1; i >= 0; i--)
             {
-                owner.Fragments.RemoveAt(indices[i]);
+                var index = indices[i];
+                owner.Fragments.RemoveAt(index);
+                if (owner.FirstLetter is { } letter && index < letter.End)
+                {
+                    owner.FirstLetter = (index < letter.Start ? letter.Start - 1 : letter.Start, letter.End - 1, letter.Style);
+                }
             }
         }
 
@@ -3018,7 +3030,7 @@ internal sealed partial class InlineLayout
     private static readonly SearchValues<char> CollapsibleSpaces = SearchValues.Create(" \t");
 
     private abstract record InlineRun;
-    private sealed record TextRun(string Text, ComputedStyle? Style, TextBox Owner) : InlineRun;
+    private sealed record TextRun(string Text, ComputedStyle? Style, TextBox Owner, bool IsFirstLetter) : InlineRun;
     private sealed record ImageRun(ImageBox Box) : InlineRun;
     private sealed record AtomicRun(InlineBox Box) : InlineRun;
     private sealed record LineBreakRun : InlineRun
@@ -3067,7 +3079,8 @@ internal sealed partial class InlineLayout
             {
                 case TextBox tb:
                     tb.Fragments.Clear();
-                    runs.Add(new TextRun(tb.Text, tb.Style, tb));
+                    tb.FirstLetter = null;
+                    runs.Add(new TextRun(tb.Text, tb.Style, tb, IsFirstLetter: false));
                     break;
                 case ImageBox img:
                     runs.Add(new ImageRun(img));

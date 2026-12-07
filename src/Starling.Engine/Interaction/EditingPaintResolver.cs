@@ -284,7 +284,7 @@ internal sealed class EditingPaintResolver
         }
 
         SelectionStyle resolved;
-        if (_style.HasAuthorPseudoElementRule(element, PseudoElement.Selection))
+        if (_style.HasPseudoElementRule(element, PseudoElement.Selection, authorOnly: true))
         {
             var pseudo = _style.ComputePseudoElement(element, PseudoElement.Selection, _style.Compute(element))!;
             resolved = new SelectionStyle(pseudo.GetColor(PropertyId.BackgroundColor), pseudo.GetColor(PropertyId.Color), pseudo);

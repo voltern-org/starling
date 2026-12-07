@@ -102,7 +102,7 @@ internal sealed partial class SelectorDependencies
 
     /// <summary>Whether a rule targets a pseudo-element, whose style can
     /// change while its originating element's style does not.</summary>
-    public bool UsesPseudoElements => _pseudoElements;
+    public bool UsesPseudoElements => _pseudoElements != 0;
 
     public bool UsesFormValidity => _usesFormValidity;
 

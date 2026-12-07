@@ -1853,15 +1853,16 @@ public sealed class StyleEngine
         PropertyId.Direction, PropertyId.UnicodeBidi,
     ];
 
-    /// <summary>
-    /// Whether an author rule targets <paramref name="pseudo"/> of
-    /// <paramref name="element"/>. A highlight pseudo-element such as
-    /// <c>::selection</c> that no author rule styles keeps the user agent's
-    /// default highlight.
-    /// </summary>
-    public bool HasAuthorPseudoElementRule(Element element, PseudoElement pseudo)
+    /// <summary>Whether a matching rule targets the pseudo-element in the
+    /// requested origins, including the element's shadow tree.</summary>
+    public bool HasPseudoElementRule(Element element, PseudoElement pseudo, bool authorOnly)
     {
         ArgumentNullException.ThrowIfNull(element);
+        if (!Dependencies.TargetsPseudoElement(pseudo))
+        {
+            return false;
+        }
+
         var b = InteractionContext ?? SelectorMatchContext.Default;
         var context = new SelectorMatchContext
         {
@@ -1874,7 +1875,7 @@ public sealed class StyleEngine
             VisitedHrefs = b.VisitedHrefs,
             PseudoElement = pseudo,
         };
-        return HasMatchingPseudoRule(element, pseudo, element.GetRootNode(default) as ShadowRoot, context, contentOnly: false, authorOnly: true);
+        return HasMatchingPseudoRule(element, pseudo, element.GetRootNode(default) as ShadowRoot, context, contentOnly: false, authorOnly);
     }
 
     private bool HasMatchingPseudoContentDeclaration(

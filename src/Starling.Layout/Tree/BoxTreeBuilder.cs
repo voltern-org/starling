@@ -134,6 +134,7 @@ internal sealed class BoxTreeBuilder
             _elementMap[root] = rootBox;
         }
 
+        SetFirstLetterRule(rootBox, root, DisplayKeyword(rootStyle));
         rootBox.Hints = StackingContextResolver.Resolve(rootBox, rootStyle, isRoot: true);
         _counters = new CounterScopes();
         ApplyCounters(root, rootStyle, DisplayKeyword(rootStyle));
@@ -433,6 +434,7 @@ internal sealed class BoxTreeBuilder
         Box.Box box = IsInlineLevelBox(display, elementStyle, blockifyChildren)
             ? new InlineBox(elementStyle, element)
             : new BlockBox(elementStyle, element);
+        SetFirstLetterRule(box, element, display);
         box.Hints = StackingContextResolver.Resolve(box, elementStyle);
         if (_elementMap is not null)
         {
@@ -464,6 +466,15 @@ internal sealed class BoxTreeBuilder
         if (string.Equals(element.LocalName, "input", StringComparison.OrdinalIgnoreCase))
         {
             AppendInputLabel(element, elementStyle, box);
+        }
+    }
+
+    private void SetFirstLetterRule(Box.Box box, Element element, string display)
+    {
+        if (display is "block" or "flow-root" or "list-item" or "inline-block" or "table-cell" or "table-caption"
+            && _style.HasPseudoElementRule(element, PseudoElement.FirstLetter, authorOnly: false))
+        {
+            box.FirstLetterRule = new Inline.FirstLetterRule(_style, element);
         }
     }
 

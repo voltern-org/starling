@@ -68,7 +68,7 @@ internal sealed partial class SelectorDependencies
     private static readonly SelectorMatchContext s_staticContext = new();
     private bool _nestedHas;
     private bool _hasSiblings;
-    private bool _pseudoElements;
+    private uint _pseudoElements;
 
     /// <summary>One <c>:has()</c> and the compound that holds it, which every
     /// anchor matches.</summary>
@@ -96,6 +96,8 @@ internal sealed partial class SelectorDependencies
     /// <summary>Whether a selector uses <c>::part()</c>.</summary>
     public bool UsesParts { get; private set; }
 
+    public bool TargetsPseudoElement(PseudoElement pseudo) => (_pseudoElements & (1u << (int)pseudo)) != 0;
+
     /// <summary>Whether a selector uses <c>::slotted()</c>.</summary>
     public bool UsesSlotted { get; private set; }
 
@@ -115,7 +117,10 @@ internal sealed partial class SelectorDependencies
     {
         foreach (var complex in selectors.Selectors)
         {
-            _pseudoElements |= complex.TargetPseudoElement is not null;
+            if (complex.TargetPseudoElement is { } pseudo)
+            {
+                _pseudoElements |= 1u << (int)pseudo;
+            }
         }
 
         Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true);

@@ -1016,6 +1016,11 @@ public sealed class LayoutSession
     {
         if (_elementMap.TryGetValue(element, out var box))
         {
+            if (box.FirstLetterRule is not null)
+            {
+                return true;
+            }
+
             foreach (var child in box.Children)
             {
                 if (child.GeneratedFor is not null || (child.Kind == BoxKind.AnonymousBlock && child.Children.Any(c => c.GeneratedFor is not null)))
@@ -1027,7 +1032,7 @@ public sealed class LayoutSession
 
         foreach (var pseudo in s_boxPseudoElements)
         {
-            if (_style.HasAuthorPseudoElementRule(element, pseudo))
+            if (_style.HasPseudoElementRule(element, pseudo, authorOnly: true))
             {
                 return true;
             }
