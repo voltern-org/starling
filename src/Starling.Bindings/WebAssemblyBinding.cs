@@ -25,9 +25,9 @@ using WasmWasmtimeException = Wasmtime.WasmtimeException;
 namespace Starling.Bindings;
 
 /// <summary>
-/// Minimal WebAssembly JavaScript API backed by Wasmtime.NET. This first slice is
-/// enough for self-contained numeric modules and gives Blazor WASM a real
-/// <c>WebAssembly</c> object to probe before the next browser-runtime gaps.
+/// The WebAssembly JavaScript API, backed by Wasmtime.NET with exception handling on.
+/// A module imports and exports functions, memories and tables. It cannot import or
+/// export a global or a tag.
 /// </summary>
 public static class WebAssemblyBinding
 {

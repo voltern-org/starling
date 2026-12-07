@@ -190,6 +190,19 @@ public sealed class WebAssemblyExceptionBindingTests
             """).Should().Be("1,,,TypeError");
     }
 
+    [PendingFact("A module cannot import a tag yet: Wasmtime.Dotnet has no tag object to define in a linker.")]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#read-the-imports", "read the imports")]
+    public void Module_can_import_a_tag()
+    {
+        Eval($$"""
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(TagImportModuleBytes)}}]));
+            const tag = new WebAssembly.Tag({ parameters: ['i32'] });
+            let outcome = 'instantiated';
+            try { new WebAssembly.Instance(module, { env: { t: tag } }); } catch (e) { outcome = e.constructor.name; }
+            result = outcome;
+            """).Should().Be("instantiated");
+    }
+
     private static string Eval(string source)
     {
         var env = FetchTests.NewEnv("https://example.test/");
@@ -199,6 +212,13 @@ public sealed class WebAssemblyExceptionBindingTests
 
     private static string ByteList(byte[] bytes) =>
         string.Join(",", bytes.Select(b => "0x" + b.ToString("x2")));
+
+    // (module (import "env" "t" (tag (param i32))))
+    private static readonly byte[] TagImportModuleBytes =
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x05,0x01,0x60,0x01,0x7f,0x00,0x02,
+        0x0a,0x01,0x03,0x65,0x6e,0x76,0x01,0x74,0x04,0x00,0x00,
+    ];
 
     // (module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))
     private static readonly byte[] AddModuleBytes =
