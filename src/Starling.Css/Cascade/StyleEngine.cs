@@ -28,7 +28,7 @@ public sealed class StyleEngine
 
     // Every registered sheet, in add order. The name registries (@keyframes,
     // @counter-style, @property) read all of them.
-    private readonly List<StyleSheet> _sheets = [];
+    private readonly List<(StyleSheet Sheet, LayerOrder Layers)> _sheets = [];
 
     // Sheets with no scope root: user agent and user sheets, which apply in
     // every tree, and author sheets of the document tree.
@@ -549,6 +549,12 @@ public sealed class StyleEngine
             {
                 _mediaContext = value;
                 _mediaMatches = new(ReferenceEqualityComparer.Instance);
+                _counterStyles = null;
+                _registeredProperties = null;
+                if (_sheetIndexes.Values.Any(static index => index.HasMediaKeyframes))
+                {
+                    RebuildKeyframes();
+                }
             }
         }
     }
@@ -623,10 +629,9 @@ public sealed class StyleEngine
 
     private void Register(StyleSheet sheet, LayerOrder layerOrder)
     {
-        _sheets.Add(sheet);
-        RegisterLayers(sheet.Rules, layerOrder, currentPath: null);
+        _sheets.Add((sheet, layerOrder));
         var index = IndexFor(sheet, _loggerFactory);
-        foreach (var layerPath in index.AnonymousLayers)
+        foreach (var layerPath in index.LayerPaths)
         {
             layerOrder.RegisterLayer(layerPath);
         }
@@ -635,7 +640,10 @@ public sealed class StyleEngine
         _dependencies = null;
         _structuralRebuildSensitive |= index.UsesHasOrEmpty;
         _referencedAttributes.UnionWith(index.ReferencedAttributes);
-        RegisterKeyframesFromSheet(sheet);
+        if (index.Keyframes.Count > 0)
+        {
+            RebuildKeyframes();
+        }
         _counterStyles = null;
         _registeredProperties = null;
     }
@@ -643,17 +651,36 @@ public sealed class StyleEngine
     public void RemoveStyleSheet(StyleSheet sheet)
     {
         ArgumentNullException.ThrowIfNull(sheet);
-        _sheets.Remove(sheet);
-        _documentSheets.Remove(sheet);
+        _sheets.RemoveAll(entry => ReferenceEquals(entry.Sheet, sheet));
+        _documentSheets.RemoveAll(existing => ReferenceEquals(existing, sheet));
         foreach (var shadowScope in _shadowScopes.Values)
         {
-            shadowScope.Sheets.Remove(sheet);
+            shadowScope.Sheets.RemoveAll(existing => ReferenceEquals(existing, sheet));
         }
 
-        _sheetIndexes.Remove(sheet);
+        if (_sheetIndexes.Remove(sheet, out var index) && index.LayerPaths.Count > 0)
+        {
+            foreach (var layers in _layerOrders.Values)
+            {
+                layers.Clear();
+            }
+
+            foreach (var scope in _shadowScopes.Values)
+            {
+                scope.Layers.Clear();
+            }
+
+            foreach (var (remaining, layers) in _sheets)
+            {
+                foreach (var path in _sheetIndexes[remaining].LayerPaths)
+                {
+                    layers.RegisterLayer(path);
+                }
+            }
+        }
         _dependencies = null;
         _structuralRebuildSensitive = _sheetIndexes.Values.Any(index => index.UsesHasOrEmpty);
-        UnregisterKeyframesFromSheet(sheet);
+        RebuildKeyframes();
         _counterStyles = null;
         _registeredProperties = null;
     }
@@ -663,7 +690,7 @@ public sealed class StyleEngine
     /// before it adds the current author sheets again after a CSSOM edit.</summary>
     public void ClearAuthorStyleSheets()
     {
-        var kept = _sheets.Where(s => s.Origin != StyleOrigin.Author).ToList();
+        var kept = _documentSheets.Where(s => s.Origin != StyleOrigin.Author).ToList();
         _sheets.Clear();
         _documentSheets.Clear();
         _shadowScopes.Clear();
@@ -686,28 +713,14 @@ public sealed class StyleEngine
     }
 
     private CounterStyleResolver BuildCounterStyles()
-        // CSS Counter Styles 3 §3: later @counter-style definitions of a name
-        // win. Collect across all sheets in add order so the resolver's
-        // last-wins map matches the cascade.
-        => new(_sheets.SelectMany(sheet => EffectiveAtRules.Of(sheet, _mediaContext))
-            .Select(static rule => CounterStyleParser.TryParse(rule, out var style) ? style : null)
-            .OfType<CounterStyleRule>());
+        => new(ActiveDefinitions(static index => index.CounterStyles));
 
     private PropertyRegistrations BuildRegisteredProperties()
     {
-        // CSS Properties and Values API 1 §2: a later @property of the same name
-        // wins. Collect across all sheets in add order into a last-wins map.
         var map = new Dictionary<string, PropertiesValues.RegisteredProperty>();
-        foreach (var sheet in _sheets)
+        foreach (var registered in ActiveDefinitions(static index => index.RegisteredProperties))
         {
-            foreach (var rule in EffectiveAtRules.Of(sheet, _mediaContext))
-            {
-                if (rule.Name.Equals("property", StringComparison.Ordinal)
-                    && PropertiesValues.PropertyDefinitionParser.TryParse(rule, out var registered) && registered is not null)
-                {
-                    map[registered.Name] = registered;
-                }
-            }
+            map[registered.Name] = registered;
         }
 
         // §3.1: a script registration hides any @property rule of its name.
@@ -727,29 +740,33 @@ public sealed class StyleEngine
         return new PropertyRegistrations(map, cascade, script.Version);
     }
 
-    private void RegisterKeyframesFromSheet(StyleSheet sheet)
+    private void RebuildKeyframes()
     {
-        foreach (var rule in EffectiveAtRules.Of(sheet, _mediaContext))
+        AnimationEngine.ClearKeyframes();
+        foreach (var keyframes in ActiveDefinitions(static index => index.Keyframes))
         {
-            if (KeyframesParser.TryParse(rule, out var keyframes) && keyframes is not null)
-            {
-                AnimationEngine.RegisterKeyframes(keyframes);
-            }
+            AnimationEngine.RegisterKeyframes(keyframes);
         }
     }
 
-    private void UnregisterKeyframesFromSheet(StyleSheet sheet)
+    // A global definition uses origin, layer, and source order. Enclosing
+    // @media and @supports rules apply, while element conditions do not.
+    private IEnumerable<T> ActiveDefinitions<T>(Func<SheetIndex, List<NameDefinition<T>>> definitions)
     {
-        // After removing this sheet, rebuild the keyframes registry from the
-        // remaining sheets so that names defined elsewhere survive and names
-        // unique to the removed sheet are dropped. Last-wins ordering matches
-        // the original add order, just like CSSOM removeRule semantics.
-        AnimationEngine.ClearKeyframes();
-        foreach (var remaining in _sheets)
-        {
-            RegisterKeyframesFromSheet(remaining);
-        }
+        var active = from entry in _sheets
+                     from definition in definitions(_sheetIndexes[entry.Sheet])
+                     where ConditionsMatch(definition.Conditions, element: null)
+                     orderby entry.Sheet.Origin, new DefinitionLayer(definition.LayerPath, entry.Layers.GetIndex(definition.LayerPath))
+                     select definition.Value;
+        return active;
     }
+
+    private readonly record struct DefinitionLayer(string? Path, int Index) : IComparable<DefinitionLayer>
+    {
+        public int CompareTo(DefinitionLayer other) => LayerOrder.Compare(Path, Index, other.Path, other.Index);
+    }
+
+    private sealed record NameDefinition<T>(T Value, string? LayerPath, IReadOnlyList<RuleCondition> Conditions);
 
     /// <summary>True if any selector in <paramref name="index"/> uses
     /// <c>:has()</c> or <c>:empty</c> (recursing into <c>:is()</c>/<c>:where()</c>/
@@ -920,9 +937,11 @@ public sealed class StyleEngine
 
         public List<SelectorList> SelectorLists { get; } = [];
 
-        /// <summary>The anonymous <c>@layer</c> paths, in the order an engine
-        /// adding the sheet must register them.</summary>
-        public List<string> AnonymousLayers { get; } = [];
+        public List<string> LayerPaths { get; } = [];
+        public List<NameDefinition<KeyframesRule>> Keyframes { get; } = [];
+        public List<NameDefinition<CounterStyleRule>> CounterStyles { get; } = [];
+        public List<NameDefinition<PropertiesValues.RegisteredProperty>> RegisteredProperties { get; } = [];
+        public bool HasMediaKeyframes { get; set; }
 
         public bool UsesHasOrEmpty { get; set; }
 
@@ -1197,8 +1216,12 @@ public sealed class StyleEngine
                     break;
                 case AtRule atRule when atRule.Name.Equals("layer", StringComparison.OrdinalIgnoreCase):
                     var layerNames = ParseLayerNamesFromPrelude(atRule.Prelude);
-                    if (atRule.Rules.Count == 0 && atRule.Declarations.Count == 0)
+                    if (!atRule.HasBlock)
                     {
+                        foreach (var name in layerNames)
+                        {
+                            index.LayerPaths.Add(Combine(currentLayerPath, name));
+                        }
                         break;
                     }
 
@@ -1208,13 +1231,13 @@ public sealed class StyleEngine
                         layerPath = Combine(
                             currentLayerPath,
                             "__anon" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(atRule).ToString());
-                        index.AnonymousLayers.Add(layerPath);
                     }
                     else
                     {
                         layerPath = Combine(currentLayerPath, layerNames[0]);
                     }
 
+                    index.LayerPaths.Add(layerPath);
                     IndexRules(
                         index,
                         atRule.Rules,
@@ -1249,6 +1272,21 @@ public sealed class StyleEngine
                         conditions,
                         inner,
                         ref sourceOrder);
+                    break;
+                case AtRule at when selectors.Nesting is null || ReferenceEquals(selectors.Nesting, s_whereScope):
+                    if (KeyframesParser.TryParse(at, out var keyframes) && keyframes is not null)
+                    {
+                        index.Keyframes.Add(new(keyframes, currentLayerPath, conditions));
+                        index.HasMediaKeyframes |= conditions.Any(static condition => condition.Kind == RuleConditionKind.Media);
+                    }
+                    else if (CounterStyleParser.TryParse(at, out var counter) && counter is not null)
+                    {
+                        index.CounterStyles.Add(new(counter, currentLayerPath, conditions));
+                    }
+                    else if (PropertiesValues.PropertyDefinitionParser.TryParse(at, out var property) && property is not null)
+                    {
+                        index.RegisteredProperties.Add(new(property, currentLayerPath, conditions));
+                    }
                     break;
             }
         }
@@ -2858,43 +2896,6 @@ public sealed class StyleEngine
         _ => parentFontPx,
     };
 
-    private static void RegisterLayers(IReadOnlyList<CssRule> rules, LayerOrder layerOrder, string? currentPath)
-    {
-        foreach (var rule in rules)
-        {
-            if (rule is AtRule at && at.Name.Equals("layer", StringComparison.OrdinalIgnoreCase))
-            {
-                var paths = ParseLayerNamesFromPrelude(at.Prelude);
-                if (at.Rules.Count == 0 && at.Declarations.Count == 0)
-                {
-                    // Statement form: `@layer a, b, c;` — just registers names.
-                    foreach (var p in paths)
-                    {
-                        layerOrder.RegisterLayer(Combine(currentPath, p));
-                    }
-                }
-                else if (paths.Count == 0)
-                {
-                    // Anonymous block — register an anonymous layer for ordering, recurse.
-                    var anon = "__anon" + Guid.NewGuid().ToString("N");
-                    var path = Combine(currentPath, anon);
-                    layerOrder.RegisterLayer(path);
-                    RegisterLayers(at.Rules, layerOrder, path);
-                }
-                else
-                {
-                    var path = Combine(currentPath, paths[0]);
-                    layerOrder.RegisterLayer(path);
-                    RegisterLayers(at.Rules, layerOrder, path);
-                }
-            }
-            else if (rule is AtRule { Name: "media" or "supports" } container)
-            {
-                RegisterLayers(container.Rules, layerOrder, currentPath);
-            }
-        }
-    }
-
     private static List<string> ParseLayerNamesFromPrelude(IReadOnlyList<CssComponentValue> prelude)
     {
         var result = new List<string>();
@@ -3135,7 +3136,7 @@ public sealed class StyleEngine
             _ => null,
         };
 
-    private bool ConditionsMatch(IReadOnlyList<RuleCondition> conditions, Element element)
+    private bool ConditionsMatch(IReadOnlyList<RuleCondition> conditions, Element? element)
     {
         foreach (var condition in conditions)
         {
@@ -3160,7 +3161,7 @@ public sealed class StyleEngine
 
                     break;
                 case RuleConditionKind.Container:
-                    if (!ContainerQueryMatches(condition, element))
+                    if (element is not null && !ContainerQueryMatches(condition, element))
                     {
                         return false;
                     }

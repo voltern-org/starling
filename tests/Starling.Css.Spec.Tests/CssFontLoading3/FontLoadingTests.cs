@@ -207,14 +207,14 @@ public sealed class FontLoadingTests
         var (document, _) = NewDocument(css);
         var narrow = MediaContext.Default with { ViewportWidthPx = 320 };
 
-        document.Fonts.Entries.Select(f => f.Family).Should().Equal("A", "Wide", "Grid", "Layered");
+        document.Fonts.Entries.Select(f => f.Family).Should().Equal("A", "Wide", "Grid", "Layered", "Contained");
         FontFaceParser.ParseAll(CssParser.ParseStyleSheet(css), MediaContext.Default).Select(r => r.FamilyName)
-            .Should().Equal("A", "Wide", "Grid", "Layered");
+            .Should().Equal("A", "Wide", "Grid", "Layered", "Contained");
 
         document.Fonts.Media = narrow;
-        document.Fonts.Entries.Select(f => f.Family).Should().Equal("A", "Narrow", "Grid", "Layered");
+        document.Fonts.Entries.Select(f => f.Family).Should().Equal("A", "Narrow", "Grid", "Layered", "Contained");
         FontFaceParser.ParseAll(CssParser.ParseStyleSheet(css), narrow).Select(r => r.FamilyName)
-            .Should().Equal("A", "Narrow", "Grid", "Layered");
+            .Should().Equal("A", "Narrow", "Grid", "Layered", "Contained");
     }
 
     [Spec(Spec, Draft + "#font-face-set-status", section: "3.1")]
