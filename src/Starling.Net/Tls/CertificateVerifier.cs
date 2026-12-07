@@ -3,12 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 namespace Starling.Net.Tls;
 
 /// <summary>
-/// Server-certificate verification against the bundled trust anchors. Chains the
-/// presented leaf to a root in <see cref="RootCertificates"/> (the OS trust store
-/// is not consulted unless folded in via <see cref="RootCertificates.SystemTrust"/>),
-/// enforces the validity window and path constraints via <see cref="X509Chain"/>,
-/// and matches the requested host against the leaf's subject alternative names.
-/// Starling fails closed: a rejected chain aborts the connection.
+/// Validates against explicitly supplied roots and summarizes peer certificates.
 /// </summary>
 public static class CertificateVerifier
 {
@@ -35,7 +30,7 @@ public static class CertificateVerifier
 
         using var chain = new X509Chain();
         var policy = chain.ChainPolicy;
-        // Chain to our bundled anchors only — the OS trust store is not consulted.
+        // Use only the anchors supplied by the caller.
         policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         policy.CustomTrustStore.AddRange(roots.Certificates);
         // Live OCSP/CRL would add blocking network I/O on the handshake path.
@@ -55,7 +50,7 @@ public static class CertificateVerifier
 
     /// <summary>
     /// Build a display summary of the leaf certificate for the shell lock UI.
-    /// Intended to be called after <see cref="Verify"/> has accepted the chain.
+    /// Call after the TLS handshake has accepted the peer.
     /// </summary>
     public static CertificateSummary Summarize(X509Certificate2 leaf)
     {

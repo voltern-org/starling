@@ -11,7 +11,7 @@ namespace Starling.Net.Http;
 /// Starling fails closed on certificate errors: an invalid chain aborts the
 /// connection before any response is produced, so a populated
 /// <see cref="Certificate"/> always means a chain that validated against the
-/// bundled root store. There is no "proceed anyway" path in v1.
+/// platform trust policy. There is no "proceed anyway" path in v1.
 /// </remarks>
 public sealed record ConnectionSecurity(
     string Protocol,
