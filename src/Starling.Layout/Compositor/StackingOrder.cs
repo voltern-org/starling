@@ -16,6 +16,9 @@ public enum PaintStepKind
 
     /// <summary>A stacking context: the box and all its descendants, painted as one unit.</summary>
     StackingContext,
+
+    /// <summary>A table's collapsed borders after the block backgrounds in its grid.</summary>
+    CollapsedTableBorders,
 }
 
 /// <summary>One step of a stacking context's paint order. <c>State</c> is the
@@ -172,6 +175,11 @@ public static class StackingOrder
             foreach (var child in children)
             {
                 Place(child, childState, layer, itemsStack);
+            }
+
+            if (parent.TableBorders is { Length: > 0 })
+            {
+                layer.Blocks.Add(new PaintStep<TState>(PaintStepKind.CollapsedTableBorders, parent, childState));
             }
         }
 

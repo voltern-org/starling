@@ -57,6 +57,10 @@ public abstract class Box
         };
     }
 
+    /// <summary>Resolved collapsed borders in table content coordinates. An
+    /// empty list on a cell means its table paints the shared grid lines.</summary>
+    internal Table.TableBorderSegment[]? TableBorders { get; set; }
+
     /// <summary>
     /// Why this box establishes a stacking context, populated during the
     /// box-tree build pass by <see cref="StackingContextResolver"/>. Paint order

@@ -428,6 +428,11 @@ public static class BoxHitTester
                     continue;
                 }
 
+                if (kind is PaintStepKind.CollapsedTableBorders)
+                {
+                    continue;
+                }
+
                 Box? hit;
                 if (kind is PaintStepKind.StackingContext)
                 {

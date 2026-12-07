@@ -62,6 +62,23 @@ public sealed class PaintOrderTests
     }
 
     [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#border-conflict-resolution", section: "17.6.2.1")]
+    public void Collapsed_border_winners_paint_at_the_grid_lines()
+    {
+        using var bitmap = new Painter().RenderDocument(HtmlParser.Parse("""
+            <body style="margin:0"><table style="border-collapse:collapse;border:6px solid green"><tr>
+              <td style="width:20px;height:12px;padding:0;border:2px solid red;border-right:8px solid blue"></td>
+              <td style="width:30px;padding:0;border:2px solid red"></td>
+            </tr></table></body>
+            """), new LayoutSize(100, 60));
+
+        bitmap.GetPixel(4, 10).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(32, 10).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
+        bitmap.GetPixel(65, 10).Should().Be(((byte)0, (byte)128, (byte)0, (byte)255));
+        bitmap.GetPixel(70, 10).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+    }
+
+    [TestMethod]
     [Spec("css2", "https://www.w3.org/TR/CSS22/zindex.html", section: "E.2")]
     [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-control", section: "3")]
     public void Z_index_box_inside_an_overflow_clip_stays_clipped()

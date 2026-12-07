@@ -1131,6 +1131,13 @@ internal sealed partial class BlockLayout
         return value is not CssKeyword k || k.Name != "auto";
     }
 
+    internal static Edges ResolveBoxBorder(Box.Box box, Size? viewport)
+        => Table.TableLayout.UsesCollapsedBorders(box.Style) ? Table.TableLayout.CollapsedOuterEdges(box, viewport) : new Edges(
+            ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, viewport),
+            ResolveBorderWidth(box.Style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle, viewport),
+            ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle, viewport),
+            ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, viewport));
+
     internal static Edges ResolvePadding(ComputedStyle? style, double? basis, Size? viewport)
         => Table.TableLayout.UsesCollapsedBorders(style) ? Edges.Zero : new Edges(
             ResolveLength(style, PropertyId.PaddingTop, basis, viewport) ?? 0,
@@ -1155,11 +1162,7 @@ internal sealed partial class BlockLayout
 
         box.Padding = ResolvePadding(box.Style, basis, _viewport);
 
-        box.Border = new Edges(
-            ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, _viewport),
-            ResolveBorderWidth(box.Style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle, _viewport),
-            ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle, _viewport),
-            ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, _viewport));
+        box.Border = ResolveBoxBorder(box, _viewport);
     }
 
     internal double ContentWidth(Box.Box box, double containerWidth, double? transferredWidth = null, double? availableWidth = null)

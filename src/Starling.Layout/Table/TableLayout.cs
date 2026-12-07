@@ -30,7 +30,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
 
     private sealed record Cell(Box.Box Box, int Column, int Span)
     {
-        public HiddenSides Hidden { get; set; }
+        public Edges? CollapsedEdges { get; set; }
     }
 
     private sealed record Row(Box.Box Box, List<Cell> Cells);
@@ -41,7 +41,10 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
 
     /// <summary>Row groups in display order: the header first and the footer
     /// last (CSS 2.1 §17.2).</summary>
-    private sealed record Structure(List<Box.Box> Captions, List<Group> Groups, int ColumnCount);
+    private sealed record Structure(List<Box.Box> Captions, List<Group> Groups, int ColumnCount)
+    {
+        public BorderGrid? Borders { get; set; }
+    }
 
     private sealed record ColumnSizes(double[] Min, double[] Max, double?[] Fixed, double?[] Percent);
 
@@ -51,7 +54,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// </summary>
     internal (double Min, double Max) ContentWidths(Box.Box table)
     {
-        var structure = Build(table);
+        var structure = Build(table, viewport);
         var hs = Spacing(table).Horizontal;
         var spacing = structure.ColumnCount > 0 ? (structure.ColumnCount + 1) * hs : 0;
         if (UsesFixedLayout(table))
@@ -93,7 +96,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// </summary>
     internal double Layout(Box.Box table, double width, bool measure)
     {
-        var structure = Build(table);
+        var structure = Build(table, viewport);
         var (hs, vs) = Spacing(table);
         var count = structure.ColumnCount;
         var available = Math.Max(0, width - ((count + 1) * hs));
@@ -146,6 +149,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         }
 
         PlaceColumns(table, x, hs, gridTop, Math.Max(0, y - vs - gridTop), count);
+        table.TableBorders = structure.Borders?.Segments(structure, x, gridTop);
         return y;
     }
 
@@ -647,16 +651,8 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     {
         var cell = entry.Box;
         block.ResolveBoxModel(cell, containerWidth);
-        if (entry.Hidden != HiddenSides.None)
-        {
-            var edges = cell.Border;
-            cell.Border = new Edges(
-                entry.Hidden.HasFlag(HiddenSides.Top) ? 0 : edges.Top,
-                entry.Hidden.HasFlag(HiddenSides.Right) ? 0 : edges.Right,
-                entry.Hidden.HasFlag(HiddenSides.Bottom) ? 0 : edges.Bottom,
-                entry.Hidden.HasFlag(HiddenSides.Left) ? 0 : edges.Left);
-        }
-
+        cell.TableBorders = entry.CollapsedEdges is null ? null : [];
+        cell.Border = entry.CollapsedEdges ?? cell.Border;
         cell.Margin = Edges.Zero;
     }
 
@@ -694,7 +690,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         _ => 0,
     };
 
-    private static Structure Build(Box.Box table)
+    private static Structure Build(Box.Box table, Size? viewport)
     {
         var captions = new List<Box.Box>();
         var header = new List<Group>();
@@ -743,7 +739,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         var structure = new Structure(captions, [.. header, .. body, .. footer], columns);
         if (UsesCollapsedBorders(table.Style))
         {
-            SuppressHiddenEdges(table, structure);
+            structure.Borders = new BorderGrid(table, structure, viewport);
         }
 
         return structure;

@@ -824,7 +824,7 @@ public sealed partial class DisplayListBuilder
                 }
                 else
                 {
-                    PaintOwnContent(step.Box, list, state, styleOverride, images);
+                    PaintOwnContent(step.Kind, step.Box, list, state, styleOverride, images);
                 }
 
                 painted = list.Items.Count > start;
@@ -846,8 +846,14 @@ public sealed partial class DisplayListBuilder
     }
 
     /// <summary>Paints a box's own decorations and text or replaced content, without its children.</summary>
-    private void PaintOwnContent(Box box, DisplayList list, PaintState state, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    private void PaintOwnContent(PaintStepKind kind, Box box, DisplayList list, PaintState state, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
+        if (kind is PaintStepKind.CollapsedTableBorders)
+        {
+            EmitCollapsedTableBorders(box, list, state, styleOverride);
+            return;
+        }
+
         var frameX = state.OriginX + box.Frame.X;
         var frameY = state.OriginY + box.Frame.Y;
         var selfVisible = IsSelfVisible(box, styleOverride);
@@ -2050,8 +2056,39 @@ public sealed partial class DisplayListBuilder
         }
     }
 
+    private static void EmitCollapsedTableBorders(Box table, DisplayList list, PaintState state, Func<Box, ComputedStyle?>? styleOverride)
+    {
+        foreach (var edge in table.TableBorders ?? [])
+        {
+            if (EffectiveStyle(edge.Owner, styleOverride) is not { } style
+                || style.Get(PropertyId.Visibility) is CssKeyword { Name: "hidden" or "collapse" })
+            {
+                continue;
+            }
+
+            var bounds = edge.Bounds with { X = state.OriginX + edge.Bounds.X, Y = state.OriginY + edge.Bounds.Y };
+            var color = style.GetColor(edge.Color);
+            var line = ReadBorderSideStyle(style, edge.Style);
+            if (line == BorderSideStyle.Solid)
+            {
+                Emit(list, new FillRect(bounds, color, FillRectPixelAlignment.Preserve), bounds, state.Current, state.Cull);
+            }
+            else
+            {
+                var border = new DrawBorderSides(bounds, CornerRadii.None, edge.Vertical ? 0 : bounds.Height, 0, 0, edge.Vertical ? bounds.Width : 0,
+                    color, color, color, color, line, BorderSideStyle.None, BorderSideStyle.None, line);
+                Emit(list, border, bounds, state.Current, state.Cull);
+            }
+        }
+    }
+
     private static void EmitBorderOrImage(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
     {
+        if (box.TableBorders is not null)
+        {
+            return;
+        }
+
         if (!TryEmitBorderImage(style, new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Border, list, current, cull, images))
         {
             EmitBorders(box, x, y, list, current, cull, style, radii);

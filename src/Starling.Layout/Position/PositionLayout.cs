@@ -742,10 +742,6 @@ internal sealed class PositionLayout
 
         box.Padding = BlockLayout.ResolvePadding(box.Style, containerWidth, _viewport);
 
-        box.Border = new Edges(
-            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, _viewport),
-            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle, _viewport),
-            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle, _viewport),
-            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, _viewport));
+        box.Border = BlockLayout.ResolveBoxBorder(box, _viewport);
     }
 }

@@ -1547,7 +1547,7 @@ internal sealed partial class InlineLayout
             ResolveLength(box.Style, PropertyId.MarginLeft, basis) ?? 0);
 
         box.Padding = Table.TableLayout.UsesCollapsedBorders(box.Style) ? Edges.Zero : ResolvePadding(box.Style, basis);
-        box.Border = ResolveBorder(box.Style);
+        box.Border = Table.TableLayout.UsesCollapsedBorders(box.Style) ? Table.TableLayout.CollapsedOuterEdges(box, _viewport) : ResolveBorder(box.Style);
     }
 
     /// <summary>

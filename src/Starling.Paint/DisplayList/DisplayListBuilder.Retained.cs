@@ -96,7 +96,7 @@ public sealed partial class DisplayListBuilder
                 // content this build culls inside a group never reaches the step's bounds.
                 open = SwitchClips(list, open, state.Clips);
                 var start = list.Items.Count;
-                PaintOwnContent(step.Box, list, state, styleOverride, images);
+                PaintOwnContent(step.Kind, step.Box, list, state, styleOverride, images);
                 painted = list.Items.Count > start;
             }
 
@@ -120,7 +120,7 @@ public sealed partial class DisplayListBuilder
         list.Ink = ink;
         try
         {
-            PaintOwnContent(step.Box, list, state, styleOverride, images);
+            PaintOwnContent(step.Kind, step.Box, list, state, styleOverride, images);
         }
         finally
         {

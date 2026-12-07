@@ -70,6 +70,22 @@ public sealed class TableLayoutTests
         BorderBox(root, "b").Should().Be(new Rect(20, 0, 30, 12));
     }
 
+    [Spec("css2", "https://www.w3.org/TR/CSS22/tables.html#collapsing-borders", section: "17.6.2")]
+    [SpecFact]
+    public void Collapsed_cells_share_the_winning_width_at_each_edge()
+    {
+        var root = Layout("""
+            <body style="margin:0"><table id="table" style="border-collapse:collapse;border:6px solid"><tr>
+              <td id="a" style="padding:0;width:20px;height:12px;border:2px solid;border-right-width:8px"></td>
+              <td id="b" style="padding:0;width:30px;border:2px solid"></td>
+            </tr></table></body>
+            """);
+
+        BorderBox(root, "table").Should().Be(new Rect(0, 0, 70, 24));
+        BorderBox(root, "a").Should().Be(new Rect(3, 3, 27, 18));
+        BorderBox(root, "b").Should().Be(new Rect(30, 3, 37, 18));
+    }
+
     [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
     [SpecFact]
     public void Auto_layout_places_cells_in_columns_separated_by_border_spacing()

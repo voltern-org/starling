@@ -2034,11 +2034,7 @@ internal sealed class GridLayout
         var basis = IntrinsicSizes.PercentageBasis(containerWidth);
         box.Padding = BlockLayout.ResolvePadding(box.Style, basis, _viewport);
 
-        box.Border = new Edges(
-            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, _viewport),
-            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle, _viewport),
-            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle, _viewport),
-            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, _viewport));
+        box.Border = BlockLayout.ResolveBoxBorder(box, _viewport);
 
         box.Margin = ResolveMargins(box, null);
     }
