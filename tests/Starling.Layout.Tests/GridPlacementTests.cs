@@ -178,6 +178,55 @@ public sealed class GridPlacementTests
     }
 
     [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#subgrids", section: "9")]
+    public void Subgrid_uses_the_parent_tracks_it_spans_on_both_axes()
+    {
+        var root = Layout("""
+            <div style="display:grid; gap:10px; grid-template:15px 25px 35px / 20px 40px 60px">
+              <div id="sub" style="grid-area:2 / 2 / 4 / 4; display:grid; grid-template:subgrid / subgrid">
+                <div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div>
+              </div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "sub")!.Frame.Should().Be(new Rect(30, 25, 110, 70));
+        ById(root, "a")!.Frame.Should().Be(new Rect(0, 0, 40, 25));
+        ById(root, "d")!.Frame.Should().Be(new Rect(50, 35, 60, 35));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#subgrids", section: "9")]
+    public void Subgrid_centers_its_gap_and_insets_its_outer_tracks()
+    {
+        var root = Layout("""
+            <div style="display:grid; grid-template-columns:40px 60px; column-gap:10px">
+              <div style="display:grid; grid-column:1 / -1; grid-template-columns:subgrid; column-gap:20px; padding:0 4px">
+                <div id="a" style="height:8px"></div><div id="b" style="height:12px"></div>
+              </div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "a")!.Frame.Should().Be(new Rect(0, 0, 31, 8));
+        ById(root, "b")!.Frame.Should().Be(new Rect(51, 0, 51, 12));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#subgrids", section: "9")]
+    public void Column_subgrid_measures_its_row_after_placing_items_side_by_side()
+    {
+        var root = Layout("""
+            <div id="grid" style="display:grid; grid-template-columns:30px 70px">
+              <div id="sub" style="display:grid; grid-column:1 / -1; grid-template-columns:subgrid; width:5px; justify-self:end">
+                <div style="height:12px"></div><div style="height:18px"></div>
+              </div>
+            </div>
+            """, new Size(300, 200));
+
+        ById(root, "grid")!.Frame.Height.Should().Be(18);
+        ById(root, "sub")!.Frame.Should().Be(new Rect(0, 0, 100, 18));
+    }
+
+    [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
     public void Auto_placement_flows_around_a_fully_definite_item()
     {

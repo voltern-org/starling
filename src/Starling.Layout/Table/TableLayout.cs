@@ -105,7 +105,7 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
             block.ResolveBoxModel(caption, width);
             var edges = caption.Padding.Horizontal + caption.Border.Horizontal;
             var outer = Math.Max(0, width - caption.Margin.Horizontal);
-            var height = block.LayoutItem(caption, Math.Max(0, outer - edges), null, measure)
+            var height = block.LayoutItem(caption, Math.Max(0, outer - edges), null, subgrid: default, measure)
                 + caption.Padding.Vertical + caption.Border.Vertical;
             caption.Frame = new Rect(caption.Margin.Left, y + caption.Margin.Top, outer, height);
             y += height + caption.Margin.Vertical;
@@ -229,7 +229,7 @@ internal sealed class TableLayout(BlockLayout block, Size viewport)
             var cellWidth = x[first + row.Cells[i].Span] - x[first] - hs;
             ResolveCellEdges(cell, available);
             var inner = Math.Max(0, cellWidth - cell.Padding.Horizontal - cell.Border.Horizontal);
-            contentHeights[i] = block.LayoutItem(cell, inner, null, measure);
+            contentHeights[i] = block.LayoutItem(cell, inner, null, subgrid: default, measure);
             var specified = BlockLayout.ContentBoxSize(
                 cell,
                 BlockLayout.ResolveHeight(cell.Style, PropertyId.Height, null, viewport, allowAuto: true),

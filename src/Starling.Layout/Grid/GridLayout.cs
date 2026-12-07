@@ -29,8 +29,8 @@ namespace Starling.Layout.Grid;
 /// <remarks>
 /// Out of scope (degrade gracefully): <c>baseline</c>
 /// alignment (falls back to <c>stretch</c>), <c>auto</c> margins, implicit
-/// tracks before line 1 (negative resolved indices clamp to 0), and
-/// <c>subgrid</c>. <c>fit-content(l)</c> is approximated as
+/// tracks before line 1 (negative resolved indices clamp to 0), and intrinsic
+/// parent track contributions from subgrid descendants. <c>fit-content(l)</c> is approximated as
 /// <c>min(max-content, l)</c> (no separate min-content floor). Outside an
 /// auto minimum in a definite grid, the min-content contribution of an item
 /// is approximated by its max-content size.
@@ -48,7 +48,7 @@ internal sealed class GridLayout
         _viewport = viewport;
     }
 
-    public double Layout(Box.Box container, double containerWidth, double? explicitHeight)
+    public double Layout(Box.Box container, double containerWidth, double? explicitHeight, SubgridTracks subgrid)
     {
         // CSS Grid §9: absolutely/fixed-positioned children are not grid items
         // — they're excluded from placement/sizing and positioned later by
@@ -102,8 +102,8 @@ internal sealed class GridLayout
                 rowDefs.Add(AutoDef());
             }
         }
-        var explicitCols = colDefs.Count;
-        var explicitRows = rowDefs.Count;
+        var explicitCols = subgrid.Columns?.Count ?? colDefs.Count;
+        var explicitRows = subgrid.Rows?.Count ?? rowDefs.Count;
 
         // --- Per-item placement specs (§8.3/§8.5) ---------------------------
         var colLineNames = ReadLineNames(columns, colRepeats, areas, isRow: false);
@@ -155,6 +155,20 @@ internal sealed class GridLayout
         numCols = Math.Max(numCols, Math.Max(1, explicitCols));
         numRows = Math.Max(numRows, Math.Max(1, explicitRows));
 
+        if (!subgrid.IsStandalone)
+        {
+            numCols = subgrid.Columns?.Count ?? numCols;
+            numRows = subgrid.Rows?.Count ?? numRows;
+            for (var i = 0; i < n; i++)
+            {
+                ref var placement = ref placements[i];
+                placement.Col = Math.Min(placement.Col, numCols - 1);
+                placement.ColSpan = Math.Min(placement.ColSpan, numCols - placement.Col);
+                placement.Row = Math.Min(placement.Row, numRows - 1);
+                placement.RowSpan = Math.Min(placement.RowSpan, numRows - placement.Row);
+            }
+        }
+
         // Full per-axis track arrays, implicit tracks taking grid-auto-* sizes.
         var colTracks = BuildTrackArray(colDefs, numCols, ImplicitDef(style, PropertyId.GridAutoColumns, availableWidth));
         var rowTracks = BuildTrackArray(rowDefs, numRows, ImplicitDef(style, PropertyId.GridAutoRows, explicitHeight));
@@ -170,10 +184,17 @@ internal sealed class GridLayout
         var jAlign = new Align[n];
         var aAlign = new Align[n];
         var fixedW = new double?[n];
+        (bool Columns, bool Rows)[]? subgridItems = null;
         var maxContentW = new double[n];
         for (var i = 0; i < n; i++)
         {
             var item = items[i];
+            var axes = SubgridAxes(item);
+            if (axes.Columns || axes.Rows)
+            {
+                (subgridItems ??= new (bool, bool)[n])[i] = axes;
+            }
+
             ResolveBoxModel(item, containerWidth);
             pad[i] = (item.Padding.Horizontal + item.Border.Horizontal,
                       item.Padding.Vertical + item.Border.Vertical);
@@ -191,6 +212,14 @@ internal sealed class GridLayout
         double[] colSizes = [], colX = [];
         void SizeColumns()
         {
+            if (subgrid.Columns is { } parentColumns)
+            {
+                var gap = style?.Get(PropertyId.ColumnGap) is CssKeyword { Name: "normal" } ? (double?)null : columnGap;
+                (colX, colSizes, _) = parentColumns.Geometry(container.Margin.Left + container.Border.Left + container.Padding.Left,
+                    container.Margin.Right + container.Border.Right + container.Padding.Right, gap);
+                return;
+            }
+
             var colContrib = new double[numCols];
             var outside = new double[n];
             for (var i = 0; i < n; i++)
@@ -236,7 +265,12 @@ internal sealed class GridLayout
             // fit-content size.
             var explicitW = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, cellW, _viewport, allowAuto: true), horizontal: true);
             var inlineAutoMargin = autoMargin[i].Left || autoMargin[i].Right;
-            if (explicitW is { } w)
+            if (subgridItems?[i].Columns == true)
+            {
+                inline[i] = availInline;
+                effJ[i] = Align.Stretch;
+            }
+            else if (explicitW is { } w)
             {
                 inline[i] = w;
                 effJ[i] = jAlign[i] == Align.Stretch ? Align.Start : jAlign[i];
@@ -251,6 +285,21 @@ internal sealed class GridLayout
                 inline[i] = Math.Min(maxContentW[i], availInline);
                 effJ[i] = NonStretch(jAlign[i]);
             }
+        }
+
+        SubgridTracks ParentTracks(int i, double[]? rowPositions, double[]? rowLengths)
+        {
+            if (subgridItems is null)
+            {
+                return default;
+            }
+
+            var p = placements[i];
+            var axes = subgridItems[i];
+            ParentTrackSpan? columns = axes.Columns ? new ParentTrackSpan(colX, colSizes, p.Col, p.ColSpan) : null;
+            ParentTrackSpan? rows = axes.Rows && rowPositions is not null && rowLengths is not null
+                ? new ParentTrackSpan(rowPositions, rowLengths, p.Row, p.RowSpan) : null;
+            return new SubgridTracks { Columns = columns, Rows = rows };
         }
 
         SizeColumns();
@@ -271,17 +320,17 @@ internal sealed class GridLayout
             // inline width. An explicit height wins; a percentage height has
             // no definite grid-area basis here so it collapses to auto.
             var explicitH = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveHeight(item.Style, PropertyId.Height, null, _viewport, allowAuto: true), horizontal: false);
-            if (explicitH is { } h)
+            if (subgridItems?[i].Rows != true && explicitH is { } h)
             {
                 blockContent[i] = h;
                 hasExplicitH[i] = true;
             }
             else
             {
-                var content = _block.LayoutItem(item, inline[i], null, measure: true);
+                var content = _block.LayoutItem(item, inline[i], null, ParentTracks(i, null, null), measure: true);
                 blockContent[i] = _block.TransferredHeight(item, inline[i], null, content) ?? content;
             }
-            effA[i] = (explicitH.HasValue || autoMargin[i].Top || autoMargin[i].Bottom) ? NonStretch(aAlign[i]) : aAlign[i];
+            effA[i] = subgridItems?[i].Rows == true ? Align.Stretch : (explicitH.HasValue || autoMargin[i].Top || autoMargin[i].Bottom) ? NonStretch(aAlign[i]) : aAlign[i];
 
             var outerH = blockContent[i] + pad[i].V + item.Margin.Vertical;
             if (!emptyRows)
@@ -290,29 +339,40 @@ internal sealed class GridLayout
             }
         }
 
-        var stretchRows = IsStretchContent(style, PropertyId.AlignContent);
-        var rowSizes = SizeTracks(rowTracks, rowContrib, autoMinContrib: null, explicitHeight, rowGap, stretchRows);
-        if (!emptyRows && NeedsMinimumContributions(rowTracks, rowContrib, rowSizes, explicitHeight, rowGap))
+        double[] rowY, rowSizes;
+        double totalHeight;
+        if (subgrid.Rows is { } parentRows)
         {
-            var rowMin = new double[numRows];
-            for (var i = 0; i < n; i++)
+            var gap = style?.Get(PropertyId.RowGap) is CssKeyword { Name: "normal" } ? (double?)null : rowGap;
+            (rowY, rowSizes, totalHeight) = parentRows.Geometry(container.Margin.Top + container.Border.Top + container.Padding.Top,
+                container.Margin.Bottom + container.Border.Bottom + container.Padding.Bottom, gap);
+        }
+        else
+        {
+            var stretchRows = IsStretchContent(style, PropertyId.AlignContent);
+            rowSizes = SizeTracks(rowTracks, rowContrib, autoMinContrib: null, explicitHeight, rowGap, stretchRows);
+            if (!emptyRows && NeedsMinimumContributions(rowTracks, rowContrib, rowSizes, explicitHeight, rowGap))
             {
-                var minHeight = MinimumContentHeight(items[i], blockContent[i], hasExplicitH[i]);
-                DistributeContribution(rowMin, rowTracks, placements[i].Row, placements[i].RowSpan, minHeight + pad[i].V + items[i].Margin.Vertical, rowGap);
+                var rowMin = new double[numRows];
+                for (var i = 0; i < n; i++)
+                {
+                    var minHeight = MinimumContentHeight(items[i], blockContent[i], hasExplicitH[i]);
+                    DistributeContribution(rowMin, rowTracks, placements[i].Row, placements[i].RowSpan, minHeight + pad[i].V + items[i].Margin.Vertical, rowGap);
+                }
+
+                rowSizes = SizeTracks(rowTracks, rowContrib, rowMin, explicitHeight, rowGap, stretchRows);
             }
 
-            rowSizes = SizeTracks(rowTracks, rowContrib, rowMin, explicitHeight, rowGap, stretchRows);
-        }
+            rowY = TrackPositions(rowSizes, rowTracks, rowGap, out totalHeight);
+            if (explicitHeight is null && style?.Get(PropertyId.RowGap) is CssPercentage)
+            {
+                // Then it resolves against the content box the rows produced.
+                rowGap = ResolveGap(style, PropertyId.RowGap, totalHeight);
+                rowY = TrackPositions(rowSizes, rowTracks, rowGap, out _);
+            }
 
-        var rowY = TrackPositions(rowSizes, rowTracks, rowGap, out var totalHeight);
-        if (explicitHeight is null && style?.Get(PropertyId.RowGap) is CssPercentage)
-        {
-            // Then it resolves against the content box the rows produced.
-            rowGap = ResolveGap(style, PropertyId.RowGap, totalHeight);
-            rowY = TrackPositions(rowSizes, rowTracks, rowGap, out _);
+            DistributeContent(rowY, rowTracks, explicitHeight, totalHeight, Keyword(style, PropertyId.AlignContent));
         }
-
-        DistributeContent(rowY, rowTracks, explicitHeight, totalHeight, Keyword(style, PropertyId.AlignContent));
 
         // §12.1 step 3: with the rows sized, a percentage height resolves
         // against the item's grid area. Content that depends on that height,
@@ -323,7 +383,7 @@ internal sealed class GridLayout
         for (var i = 0; i < n; i++)
         {
             var p = placements[i];
-            areaHeight[i] = PercentageHeight(items[i], SpanExtent(rowY, rowSizes, p.Row, p.RowSpan));
+            areaHeight[i] = subgridItems?[i].Rows == true ? null : PercentageHeight(items[i], SpanExtent(rowY, rowSizes, p.Row, p.RowSpan));
             if (areaHeight[i] is { } h && fixedW[i] is null)
             {
                 var measured = MeasureMaxContent(items[i], h);
@@ -357,7 +417,7 @@ internal sealed class GridLayout
                 ?? (effA[i] == Align.Stretch
                     ? Math.Max(emptyRows && SpansAutoMin(rowTracks, p.Row, p.RowSpan) ? blockContent[i] : 0, cellH - pad[i].V - margin.Vertical)
                     : blockContent[i]);
-            _block.LayoutItem(item, contentW, contentH);
+            _block.LayoutItem(item, contentW, contentH, ParentTracks(i, rowY, rowSizes));
 
             var outerW = contentW + pad[i].H;
             var outerH = contentH + pad[i].V;
@@ -400,6 +460,24 @@ internal sealed class GridLayout
         public int ColSpan;
         public int Row;
         public int RowSpan;
+    }
+
+    private static (bool Columns, bool Rows) SubgridAxes(Box.Box item)
+    {
+        var style = item.Style;
+        if (!BlockLayout.IsGridContainer(style) || IntrinsicSizes.HasLayoutContainment(item)
+            || HasPaintContainment(style!.Get(PropertyId.Contain)) || item.Element?.LocalName == "fieldset")
+        {
+            return default;
+        }
+
+        return (IsSubgrid(style.Get(PropertyId.GridTemplateColumns)), IsSubgrid(style.Get(PropertyId.GridTemplateRows)));
+
+        static bool IsSubgrid(CssValue value) => value is CssKeyword { Name: "subgrid" }
+            or CssValueList { Values: [CssKeyword { Name: "subgrid" }, ..] };
+
+        static bool HasPaintContainment(CssValue value) => value is CssKeyword { Name: "paint" }
+            || value is CssValueList list && list.Values.Any(static v => v is CssKeyword { Name: "paint" });
     }
 
     private enum LineKind : byte { Auto, Line, Span }
@@ -1717,7 +1795,7 @@ internal sealed class GridLayout
             return cached;
         }
 
-        _block.LayoutItem(item, measureWidth, height, measure: true);
+        _block.LayoutItem(item, measureWidth, height, subgrid: default, measure: true);
         var width = UsedContentWidth(item);
         if (height is null)
         {
@@ -1823,7 +1901,7 @@ internal sealed class GridLayout
                 : maxContentWidth;
         }
 
-        _block.LayoutItem(item, 0d, null, measure: true);
+        _block.LayoutItem(item, 0d, null, subgrid: default, measure: true);
         return Math.Min(maxContentWidth, UsedContentWidth(item));
     }
 

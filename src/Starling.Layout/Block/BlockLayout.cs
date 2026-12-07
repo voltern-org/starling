@@ -87,7 +87,7 @@ internal sealed class BlockLayout
     /// must establish the inline formatting context directly instead of trying
     /// to block-stack its text (which silently drops it).
     /// </summary>
-    internal double LayoutItem(Box.Box item, double containerWidth, double? containerHeight, bool measure = false, bool reuseHeight = false)
+    internal double LayoutItem(Box.Box item, double containerWidth, double? containerHeight, Grid.SubgridTracks subgrid, bool measure = false, bool reuseHeight = false)
     {
         if (item.Kind == BoxKind.AnonymousBlock)
         {
@@ -123,7 +123,7 @@ internal sealed class BlockLayout
         // makes it exact — and the within-pass replay is precisely what breaks
         // the nested-flex exponential.
         var cs = new ConstraintSpace(containerWidth, containerHeight, _viewport.Width, _viewport.Height);
-        if (!item.SubtreeDirty)
+        if (subgrid.IsStandalone && !item.SubtreeDirty)
         {
             if (measure && reuseHeight && item.ItemMeasureConstraint == cs)
             {
@@ -151,7 +151,7 @@ internal sealed class BlockLayout
         else if (IsGridContainer(item.Style))
         {
             var grid = new Starling.Layout.Grid.GridLayout(this, _viewport);
-            content = grid.Layout(item, containerWidth, containerHeight);
+            content = grid.Layout(item, containerWidth, containerHeight, subgrid);
         }
         else if (Table.TableLayout.IsTable(item))
         {
@@ -171,7 +171,7 @@ internal sealed class BlockLayout
         content = IntrinsicSizes.ContainedHeight(item) ?? content;
         if (measure)
         {
-            item.ItemMeasureConstraint = cs;
+            item.ItemMeasureConstraint = subgrid.IsStandalone ? cs : null;
             item.ItemMeasuredContent = content;
             item.LaidConstraint = null;
             // This measurement REWROTE the subtree's frames (e.g. the
@@ -182,7 +182,7 @@ internal sealed class BlockLayout
         }
         else
         {
-            item.ItemLaidConstraint = cs;
+            item.ItemLaidConstraint = subgrid.IsStandalone ? cs : null;
             item.ItemLaidContent = content;
             item.LaidConstraint = null;
             // A final pass rewrites frames too — a prior measurement's stamp
@@ -1384,7 +1384,7 @@ internal sealed class BlockLayout
         }
         else
         {
-            LayoutItem(box, 0d, null, measure: true);
+            LayoutItem(box, 0d, null, subgrid: default, measure: true);
             min = IntrinsicSizes.ContentExtent(box);
         }
 
@@ -1422,7 +1422,7 @@ internal sealed class BlockLayout
             return cached;
         }
 
-        LayoutItem(box, IntrinsicSizes.ProbeWidth, null, measure: true);
+        LayoutItem(box, IntrinsicSizes.ProbeWidth, null, subgrid: default, measure: true);
         var max = IntrinsicSizes.ContentExtent(box);
         box.CachedMaxContentWidth = max;
         return max;
@@ -1473,7 +1473,7 @@ internal sealed class BlockLayout
 
         if (IsGridContainer(box.Style))
         {
-            return new Starling.Layout.Grid.GridLayout(this, _viewport).Layout(box, width, height);
+            return new Starling.Layout.Grid.GridLayout(this, _viewport).Layout(box, width, height, subgrid: default);
         }
 
         if (Table.TableLayout.IsTable(box))

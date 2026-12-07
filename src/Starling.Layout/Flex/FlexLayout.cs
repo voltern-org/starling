@@ -1013,7 +1013,7 @@ internal sealed class FlexLayout
             }
             else
             {
-                _block.LayoutItem(child, 0d, null, measure: true);
+                _block.LayoutItem(child, 0d, null, subgrid: default, measure: true);
                 min = IntrinsicSizes.ContentExtent(child);
             }
 
@@ -1022,7 +1022,7 @@ internal sealed class FlexLayout
         }
         // Column: the caller consumes only the returned content height, so a
         // clean subtree may replay it (reuseHeight) instead of re-laying.
-        return _block.LayoutItem(child, ColumnItemWidth(child, containerWidth), null, measure: true, reuseHeight: true);
+        return _block.LayoutItem(child, ColumnItemWidth(child, containerWidth), null, subgrid: default, measure: true, reuseHeight: true);
     }
 
     /// <summary>
@@ -1040,7 +1040,7 @@ internal sealed class FlexLayout
         }
         // Column direction: measure the child's natural height at its own
         // content width. Return-value-only consumer → replayable.
-        return _block.LayoutItem(child, ColumnItemWidth(child, containerWidth), null, measure: true, reuseHeight: true);
+        return _block.LayoutItem(child, ColumnItemWidth(child, containerWidth), null, subgrid: default, measure: true, reuseHeight: true);
     }
 
     // Flexbox §9.2 step 3: a column item's content height depends on the
@@ -1086,7 +1086,7 @@ internal sealed class FlexLayout
             }
 
             const double measureWidth = 1_000_000d;
-            _block.LayoutItem(box, measureWidth, null, measure: true);
+            _block.LayoutItem(box, measureWidth, null, subgrid: default, measure: true);
             var natural = IntrinsicSizes.ContentExtent(box);
             box.CachedMaxContentWidth = natural;
             return natural;
@@ -1293,7 +1293,7 @@ internal sealed class FlexLayout
             // Height-only measurement: the caller takes the consumed height and
             // never reads fragments, so a clean subtree may replay its cached
             // measured height (reuseHeight) instead of re-laying every line.
-            var content = _block.LayoutItem(child, itemMainSize, null, measure: true, reuseHeight: true);
+            var content = _block.LayoutItem(child, itemMainSize, null, subgrid: default, measure: true, reuseHeight: true);
             // §9.4 step 7 sizes the item as an in-flow block, so a preferred
             // aspect ratio transfers the used main size (css-sizing-4 §5).
             return _block.TransferredHeight(child, itemMainSize, double.IsNaN(containerCross) ? null : containerCross, content) ?? content;
@@ -1317,7 +1317,7 @@ internal sealed class FlexLayout
             if (child.SubtreeDirty || child.CachedFlexProbeWidth is not { } probed)
             {
                 const double measureWidth = 1_000_000d;
-                _block.LayoutItem(child, measureWidth, null, measure: true);
+                _block.LayoutItem(child, measureWidth, null, subgrid: default, measure: true);
                 probed = IntrinsicSizes.ContentExtent(child);
                 child.CachedFlexProbeWidth = probed;
             }
@@ -1380,7 +1380,7 @@ internal sealed class FlexLayout
         // height as their containing block — not collapse to 0. Without this
         // a flex chain like  navbar(height:60) > brand(height:100%) >
         // logo(height:100%, background-image)  renders the logo as zero.
-        _block.LayoutItem(child, Math.Max(0, contentWidth), Math.Max(0, contentHeight));
+        _block.LayoutItem(child, Math.Max(0, contentWidth), Math.Max(0, contentHeight), subgrid: default);
     }
 
     /// <summary>

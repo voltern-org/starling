@@ -472,7 +472,7 @@ internal sealed class PositionLayout
         var contentHeight = definiteHeight is { } outerHeight
             ? System.Math.Max(0, outerHeight - box.Padding.Vertical - box.Border.Vertical)
             : (double?)null;
-        var naturalHeight = _block.LayoutItem(box, contentWidth, contentHeight);
+        var naturalHeight = _block.LayoutItem(box, contentWidth, contentHeight, subgrid: default);
 
         // CSS 2.1 §10.6.5 — a replaced element (e.g. <img>) with height:auto takes
         // its height from the intrinsic ratio at the used width, NOT from the
