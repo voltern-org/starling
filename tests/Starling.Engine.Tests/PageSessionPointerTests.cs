@@ -425,7 +425,8 @@ public sealed class PageSessionPointerTests
     [DataRow(70, PageCursor.Crosshair)]
     [DataRow(90, PageCursor.NotAllowed)]
     [DataRow(110, PageCursor.Pointer)]
-    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#cursor", section: "5.1")]
+    [DataRow(130, PageCursor.Default)]
+    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#cursor", section: "5.1.1")]
     public async Task A_move_reports_the_cursor_under_the_pointer(double y, PageCursor expected)
     {
         using var files = new Pages();
@@ -437,6 +438,7 @@ public sealed class PageSessionPointerTests
             <div style="cursor:crosshair"></div>
             <div style="cursor:not-allowed"><span>child</span></div>
             <div style="cursor:url(x.cur) 2 2, pointer"></div>
+            <div><button style="margin:0;border:0;padding:0;font:16px sans-serif">label</button></div>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
@@ -447,7 +449,7 @@ public sealed class PageSessionPointerTests
     }
 
     [SpecFact]
-    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#cursor", section: "5.1")]
+    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#cursor", section: "5.1.1")]
     public async Task A_restyle_under_a_still_pointer_changes_the_cursor_on_the_next_advance()
     {
         using var files = new Pages();

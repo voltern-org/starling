@@ -894,7 +894,8 @@ public static class BoxHitTester
     /// (the default), falls back to HTML-semantic defaults:
     /// <list type="bullet">
     /// <item><c>&lt;a href&gt;</c> → <see cref="PageCursor.Pointer"/></item>
-    /// <item>text content (a <c>TextBox</c> hit) → <see cref="PageCursor.Text"/></item>
+    /// <item>a form control decides for its content: a button's label → <see cref="PageCursor.Default"/></item>
+    /// <item>other text content (a <c>TextBox</c> hit) → <see cref="PageCursor.Text"/></item>
     /// <item>everything else → <see cref="PageCursor.Default"/></item>
     /// </list>
     /// An image cursor resolves to its fallback keyword, and an unknown keyword counts as <c>auto</c>.
@@ -917,23 +918,22 @@ public static class BoxHitTester
             }
         }
 
-        // 2) Element-semantic defaults. Anchors with hrefs are pointers; a
-        //    direct text-content hit is the I-beam; otherwise the arrow.
+        // 2) Element-semantic defaults. A link is a pointer, and a form control
+        //    decides for its own content, so a button's label keeps the arrow.
+        //    Other text is the I-beam.
         if (hit.LinkAnchor is not null)
         {
             return PageCursor.Pointer;
         }
 
-        if (hit.Box is TextBox)
+        // A text box has no element of its own, so the walk starts at the nearest box that has one.
+        var owner = hit.Box;
+        while (owner.Element is null && owner.Parent is { } parent)
         {
-            return PageCursor.Text;
+            owner = parent;
         }
 
-        // Form controls in the DOM ancestor chain pick up their conventional
-        // shape (button → default arrow, input/select → text/arrow based on
-        // type). Walk a small distance up the DOM in case the textbox's
-        // immediate element is anonymous wrapper content.
-        for (var n = (DomNode?)hit.Box.Element; n is not null; n = n.ParentNode)
+        for (var n = (DomNode?)owner.Element; n is not null; n = n.ParentNode)
         {
             if (n is not DomElement el)
             {
@@ -964,7 +964,7 @@ public static class BoxHitTester
             }
         }
 
-        return PageCursor.Default;
+        return hit.Box is TextBox ? PageCursor.Text : PageCursor.Default;
     }
 
     // Null for auto and for a keyword Starling does not know. Starling loads no cursor images, so an image list
