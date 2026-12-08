@@ -418,6 +418,85 @@ public sealed class PageSessionPointerTests
         restyled.Should().BeLessThanOrEqualTo(4, "only the two items and their spans change");
     }
 
+    [TestMethod]
+    [DataRow(10, PageCursor.Pointer)]
+    [DataRow(30, PageCursor.Text)]
+    [DataRow(50, PageCursor.Default)]
+    [DataRow(70, PageCursor.Crosshair)]
+    [DataRow(90, PageCursor.NotAllowed)]
+    [DataRow(110, PageCursor.Pointer)]
+    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#cursor", section: "5.1")]
+    public async Task A_move_reports_the_cursor_under_the_pointer(double y, PageCursor expected)
+    {
+        using var files = new Pages();
+        var url = files.Write("cursor.html", """
+            <style>body{margin:0;font:16px sans-serif}div{height:20px}</style>
+            <div><a href="next.html">link</a></div>
+            <div>plain</div>
+            <div></div>
+            <div style="cursor:crosshair"></div>
+            <div style="cursor:not-allowed"><span>child</span></div>
+            <div style="cursor:url(x.cur) 2 2, pointer"></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        var state = await session.MoveAsync(5, y);
+
+        state.Cursor.Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#cursor", section: "5.1")]
+    public async Task A_restyle_under_a_still_pointer_changes_the_cursor_on_the_next_advance()
+    {
+        using var files = new Pages();
+        var url = files.Write("inspect.html", """
+            <style>body{margin:0;font:16px sans-serif}html.inspecting main *{cursor:crosshair}</style>
+            <main><section><p>Inspect me</p></section></main>
+            <script>
+            document.addEventListener('keydown', function (e) {
+              if (e.key === 'i') { document.documentElement.classList.toggle('inspecting'); }
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var before = await session.MoveAsync(5, 25);
+
+        await session.PressKeyAsync("i");
+        var inspecting = await session.AdvanceAsync();
+        await session.PressKeyAsync("i");
+        var after = await session.AdvanceAsync();
+
+        before.Cursor.Should().Be(PageCursor.Text);
+        inspecting.Cursor.Should().Be(PageCursor.Crosshair);
+        after.Cursor.Should().Be(PageCursor.Text);
+    }
+
+    [TestMethod]
+    public async Task The_cursor_is_default_without_a_page_after_a_load_and_after_a_pointer_cancel()
+    {
+        using var files = new Pages();
+        var first = files.Write("first.html", """<style>body{margin:0}div{height:50px;cursor:wait}</style><div></div>""");
+        var second = files.Write("second.html", """<style>body{margin:0}div{height:50px;cursor:help}</style><div></div>""");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var empty = await session.GetStateAsync();
+        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+        var moved = await session.MoveAsync(5, 10);
+
+        var loaded = (await session.NavigateAsync(second)).Value;
+        var settled = await session.AdvanceAsync();
+        await session.MoveAsync(5, 10);
+        var cancelled = await session.CancelPointerAsync();
+
+        empty.Cursor.Should().Be(PageCursor.Default);
+        moved.Cursor.Should().Be(PageCursor.Wait);
+        loaded.Cursor.Should().Be(PageCursor.Default);
+        settled.Cursor.Should().Be(PageCursor.Default);
+        cancelled.Cursor.Should().Be(PageCursor.Default);
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-pointer-" + Guid.NewGuid());

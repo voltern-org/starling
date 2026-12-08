@@ -35,6 +35,21 @@ public static unsafe partial class NativeExports
         }
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "starling_set_load_frame_callback")]
+    public static int SetLoadFrameCallback(
+        IntPtr session, delegate* unmanaged<IntPtr, byte*, int, int, void> callback, IntPtr context)
+    {
+        try
+        {
+            Get(session).SetLoadFrameCallback(callback is null ? null : new LoadFrameCallback(callback, context));
+            return Ok;
+        }
+        catch (Exception ex)
+        {
+            return Fail(session, NativeFailure.From(ex));
+        }
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "starling_needs_render")]
     public static int NeedsRender(IntPtr session)
     {

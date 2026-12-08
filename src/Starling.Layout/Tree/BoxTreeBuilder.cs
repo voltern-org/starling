@@ -1351,6 +1351,22 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
+        if (HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img))
+        {
+            // HTML §15.4.4: an image that may still load is a replaced element
+            // with no content. The cascade maps its width and height attributes
+            // (HTML §15.4.3).
+            var loading = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
+            loading.Hints = StackingContextResolver.Resolve(loading, style);
+            if (_elementMap is not null)
+            {
+                _elementMap[img] = loading;
+            }
+
+            parentBox.AppendChild(loading);
+            return;
+        }
+
         var label = AccessibleName(img);
         if (IsBlockLevelDisplay(DisplayKeyword(style)))
         {
@@ -1373,22 +1389,6 @@ internal sealed class BoxTreeBuilder
                 box.AppendChild(new TextBox(label, style));
             }
 
-            return;
-        }
-
-        if (HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img))
-        {
-            // HTML §15.4.4: an image that may still load is a replaced element
-            // with no content. The cascade maps its width and height attributes
-            // (HTML §15.4.3).
-            var loading = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
-            loading.Hints = StackingContextResolver.Resolve(loading, style);
-            if (_elementMap is not null)
-            {
-                _elementMap[img] = loading;
-            }
-
-            parentBox.AppendChild(loading);
             return;
         }
 

@@ -294,10 +294,13 @@ internal static class PropertyGrammar
 
             if (items[index] is LiteralNode { Literal: ',' })
             {
+                // A comma that ends a bracketed group, as in [<cursor-image>,]*, separates it from the terms that
+                // follow the group, so nothing inside the group has to follow it.
+                Func<int, bool> following = index == items.Length - 1 ? next : end => end > position + 1 && next(end);
                 if (position < input.Count
                     && input[position] is CssTokenValue { Token.Type: CssTokenType.Comma }
                     && position > start
-                    && MatchSequence(items, index + 1, start, position + 1, end => end > position + 1 && next(end)))
+                    && MatchSequence(items, index + 1, start, position + 1, following))
                 {
                     return true;
                 }

@@ -46,6 +46,7 @@ static struct {
     int32_t (*needs_render)(starling_session *);
     int32_t (*session_error_code)(starling_session *);
     int32_t (*session_error)(starling_session *, char *, size_t, size_t *);
+    int32_t (*cursor)(starling_session *, int32_t *);
 } api;
 
 static starling_session *s;
@@ -459,7 +460,7 @@ int main(int argc, char **argv) {
     LOAD(back) LOAD(forward) LOAD(reload) LOAD(stop) LOAD(can_go_back) LOAD(can_go_forward) LOAD(url) LOAD(title)
     LOAD(set_device_scale) LOAD(frame_size) LOAD(needs_render)
     LOAD(press_key_with_modifiers) LOAD(pointer_down) LOAD(pointer_up)
-    LOAD(session_error_code) LOAD(session_error)
+    LOAD(session_error_code) LOAD(session_error) LOAD(cursor)
 
     s = api.create(WIDTH, HEIGHT);
     if (!s) { fprintf(stderr, "create: %s\n", api.last_error()); return 1; }
@@ -475,6 +476,9 @@ int main(int argc, char **argv) {
     failures += !ok;
     expect_flag("no error", api.session_error_code(s), STARLING_ERROR_NONE);
     expect_code("no page", api.type_text(s, "x"), STARLING_ERROR_NO_PAGE);
+    int32_t cursor = -1;
+    check(api.cursor(s, &cursor), "cursor before load");
+    expect_flag("no cursor", cursor, STARLING_CURSOR_DEFAULT);
 
     check(api.navigate(s, argv[2]), "navigate");
     expect_code("no focus", api.type_text(s, "x"), STARLING_ERROR_NO_TEXT_FOCUS);
@@ -488,6 +492,9 @@ int main(int argc, char **argv) {
     expect_flag("small buf", api.session_error_code(s), STARLING_ERROR_BUFFER_TOO_SMALL);
     expect_text("title", api.title, "Native host test");
     expect_flag("can_go_back", api.can_go_back(s), 0);
+    check(api.pointer_move(s, 505, 386), "pointer_move link");
+    check(api.cursor(s, &cursor), "cursor");
+    expect_flag("link cursor", cursor, STARLING_CURSOR_POINTER);
     check(api.click(s, 505, 386), "click link");
     expect_text("url", api.url, "/page2.html");
     expect_text("title", api.title, "Second page");

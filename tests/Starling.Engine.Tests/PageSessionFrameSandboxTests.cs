@@ -73,9 +73,11 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(250);
+        var state = await session.AdvanceAsync(500);
 
-        loaded.Value.Title.Should().Be(
+        state.Title.Should().Be(
             "true#parent-listener#inject:ok|injectSrc:ok|injectModule:ok|click:ok|timer:ok|functionTimer:ok|parentTimer:ok|javascriptUrl:ok|write:ok");
         origins.Requests.Should().NotContain(["/beacon.js", "/injected.js"]);
     }
@@ -99,9 +101,11 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(150);
+        var state = await session.AdvanceAsync(300);
 
-        loaded.Value.Title.Should().Be("done");
+        state.Title.Should().Be("done");
         origins.Requests.Should().Contain("/nested.html").And.NotContain("/beacon.js");
     }
 

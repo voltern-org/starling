@@ -782,6 +782,43 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6")]
+    public async Task A_timer_set_by_a_load_listener_waits_for_the_session_clock()
+    {
+        using var files = new Pages();
+        var url = files.Write("intro.html", """
+            <style>
+            body{margin:0;background:#0000ff}#box{width:20px;height:20px;background:#ff0000;opacity:0}
+            .intro #box{animation:reveal 400ms linear forwards}
+            @keyframes reveal{from{opacity:0}to{opacity:1}}
+            </style>
+            <div id=layer><div id=box></div></div>
+            <script>
+            addEventListener('load', () => {
+              const layer = document.getElementById('layer');
+              layer.classList.add('intro');
+              setTimeout(() => layer.classList.remove('intro'), 900);
+            }, { once: true });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var introAfterLoad = (await session.QueryAsync("#layer.intro")).Count;
+        await session.AdvanceAsync(0);
+        await session.AdvanceAsync(600);
+        var introAfterAnimation = (await session.QueryAsync("#layer.intro")).Count;
+        using var afterAnimation = await session.RenderAsync();
+        await session.AdvanceAsync(1000);
+        var introAfterTimer = (await session.QueryAsync("#layer.intro")).Count;
+
+        introAfterLoad.Should().Be(1);
+        introAfterAnimation.Should().Be(1);
+        afterAnimation.GetPixel(10, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+        introAfterTimer.Should().Be(0);
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers", "8.6")]
     public async Task A_repeating_timer_follows_the_session_clock_whether_or_not_a_fetch_is_in_flight()
     {

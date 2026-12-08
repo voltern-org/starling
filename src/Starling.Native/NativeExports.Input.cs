@@ -72,6 +72,26 @@ public static unsafe partial class NativeExports
         }
     }
 
+    // The STARLING_CURSOR_* values in starling.h are the PageCursor values.
+    [UnmanagedCallersOnly(EntryPoint = "starling_cursor")]
+    public static int Cursor(IntPtr session, int* cursor)
+    {
+        if (cursor is null)
+        {
+            return Fail(session, "cursor is NULL.");
+        }
+
+        try
+        {
+            *cursor = (int)Get(session).Page.GetStateAsync().GetAwaiter().GetResult().Cursor;
+            return Ok;
+        }
+        catch (Exception ex)
+        {
+            return Fail(session, NativeFailure.From(ex));
+        }
+    }
+
     private static MouseButton? ReadButton(int button)
         => Enum.IsDefined((MouseButton)button) ? (MouseButton)button : null;
 

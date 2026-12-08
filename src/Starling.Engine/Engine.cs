@@ -2245,7 +2245,7 @@ public sealed partial class StarlingEngine
             {
                 if (!clock.WaitsFor(s.Session) && !s.Images.HasPendingWork)
                 {
-                    if (clock.FreeRunMs >= clock.BudgetMs)
+                    if (!clock.MayFreeRun)
                     {
                         StarlingEngineLog.PumpSettled(_log, clock.ElapsedMs, iters, clock.FreeRunMs, "clockBudget");
                         return;
@@ -2320,8 +2320,9 @@ public sealed partial class StarlingEngine
 
     /// <summary>
     /// The clock budget and wall-clock deadline that every settle pass of one load shares, from one start time.
-    /// Work that only moves the clock (timers, rAF) may advance it by <see cref="BudgetMs"/>. While host work is
-    /// pending the clock follows real time instead, so it never leads real time by more than the budget. The
+    /// Work that only moves the clock (timers, rAF) may advance it by <see cref="BudgetMs"/>, until a live page
+    /// fires <c>load</c> (see <see cref="MayFreeRun"/>). While host work is pending the clock follows real time
+    /// instead, so it never leads real time by more than the budget. The
     /// whole settle, before and after <c>load</c>, ends at the deadline however many passes it takes.
     /// </summary>
     private sealed class SettleClock
@@ -2332,6 +2333,7 @@ public sealed partial class StarlingEngine
 
         private readonly SettleMode _mode;
         private long? _loadFiredMs;
+        private long _freeRunAtLoadMs;
 
         /// <summary>How long a live page's settle waits after <c>load</c> for work that does not delay it.</summary>
         public const long BackgroundWaitMs = 2000;
@@ -2340,8 +2342,9 @@ public sealed partial class StarlingEngine
         {
             _startClockMs = startClockMs;
             _mode = mode;
-            // The budget lets static/headless snapshots capture entrance
-            // timers and animations of ~1–2 s in their final state.
+            // The budget lets snapshots capture entrance timers and animations of
+            // ~1–2 s in their final state, and lets a live page's first frame
+            // show what its scripts reveal before load.
             BudgetMs = 2000;
             if (int.TryParse(Environment.GetEnvironmentVariable("STARLING_SETTLE_CLOCK_MS"), out var budgetOverride) && budgetOverride > 0)
             {
@@ -2362,7 +2365,23 @@ public sealed partial class StarlingEngine
 
         public long ElapsedMs => _wall.ElapsedMilliseconds;
 
-        public void LoadFired() => _loadFiredMs = _wall.ElapsedMilliseconds;
+        /// <summary>True while work that only moves the clock may advance it without a host wait. A live page
+        /// stops running ahead once <c>load</c> has fired: its host then moves the clock frame by frame, so
+        /// timers and animations that <c>load</c> listeners start keep to real time. Its clock may still lead
+        /// the time since <c>load</c> by one pump step, which runs timers that are already due.</summary>
+        public bool MayFreeRun => _mode switch
+        {
+            SettleMode.LivePage when _loadFiredMs is { } loaded => FreeRunMs < BudgetMs
+                && FreeRunMs - _freeRunAtLoadMs <= _wall.ElapsedMilliseconds - loaded,
+            SettleMode.LivePage or SettleMode.Snapshot => FreeRunMs < BudgetMs,
+            _ => throw new InvalidOperationException($"Unknown settle mode {_mode}."),
+        };
+
+        public void LoadFired()
+        {
+            _loadFiredMs = _wall.ElapsedMilliseconds;
+            _freeRunAtLoadMs = FreeRunMs;
+        }
 
         /// <summary>True while <paramref name="session"/> has host work this settle waits for.</summary>
         public bool WaitsFor(IScriptSession session) => _mode switch

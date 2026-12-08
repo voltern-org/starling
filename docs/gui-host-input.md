@@ -25,7 +25,7 @@ For a new feature, first try the operation through `PageSession`. If the session
 | Extend a selection | Ready for Shift-click in page text and Shift+arrows in editable text. | Forward Shift on the button press or keystroke. | Ready |
 | Select All | Add a Ctrl/Cmd+A default for ordinary page text. Text controls and editing hosts already handle it. Reuse `Editor.SelectAll()` for the document. | Forward the shortcut when the page has keyboard focus. | Modified keys already reach the engine. |
 | Copy, cut and paste plain text across apps | Ready for page events, editing and the session clipboard. | Forward the edit shortcut and exchange text with the system clipboard. | Add session clipboard access. The key calls already exist. |
-| Show the text cursor on hover | Expose the cursor at the current pointer position through `PageSession`. `BoxHitTester.ResolveCursor` already resolves the CSS cursor. | Map the result to a native cursor, such as the I-beam. | Expose the cursor result. |
+| Show the mouse cursor on hover | Ready. `PageState.Cursor` holds the CSS cursor at the last pointer position. | Map each `PageCursor` to a native cursor, such as the I-beam for `Text`. Show the default cursor when the pointer leaves the view. | Ready. Read `starling_cursor` after each pointer call and each `starling_advance`. |
 | Compose text with an input method | Ready for composition start, update, commit and cancel. | Map the platform's text-input callbacks to the four composition operations. | Expose the composition operations. |
 
 ## Wire drag selection first

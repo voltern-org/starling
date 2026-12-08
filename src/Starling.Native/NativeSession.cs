@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common;
+using Starling.Common.Image;
 using Starling.Engine;
 
 namespace Starling.Native;
 
 /// <summary>
-/// A page session, the cancellation source of the load in flight so another thread can stop it, and the
-/// session's last failure so any thread can read it.
+/// A page session, the cancellation source of the load in flight so another thread can stop it, the
+/// session's last failure so any thread can read it, and the host's receiver of load frames.
 /// </summary>
-internal sealed class NativeSession(PageSession page)
+internal sealed unsafe class NativeSession(PageSession page)
 {
     private CancellationTokenSource? _load;
     private NativeFailure? _lastFailure;
+    private LoadFrameCallback? _loadFrame;
 
     public PageSession Page { get; } = page;
+
+    /// <summary>Null stops load frames, so a load paints none.</summary>
+    public void SetLoadFrameCallback(LoadFrameCallback? callback)
+    {
+        _loadFrame = callback;
+        Page.LoadFrame = callback is null ? null : PublishLoadFrame;
+    }
 
     public NativeFailure? LastFailure => Volatile.Read(ref _lastFailure);
 
@@ -48,4 +57,30 @@ internal sealed class NativeSession(PageSession page)
     }
 
     public void Stop() => Volatile.Read(ref _load)?.Cancel();
+
+    // Runs on an engine thread while the session call that started the load is still blocked.
+    private void PublishLoadFrame(RenderedBitmap frame)
+    {
+        using (frame)
+        {
+            if (_loadFrame is not { } callback)
+            {
+                return;
+            }
+
+            fixed (byte* rgba = frame.Rgba)
+            {
+                callback.Function(callback.Context, rgba, frame.Width, frame.Height);
+            }
+        }
+    }
+}
+
+/// <summary>A host function and the context it passes back, set together so a load never pairs one with the other's
+/// predecessor.</summary>
+internal sealed unsafe class LoadFrameCallback(delegate* unmanaged<IntPtr, byte*, int, int, void> function, IntPtr context)
+{
+    public delegate* unmanaged<IntPtr, byte*, int, int, void> Function { get; } = function;
+
+    public IntPtr Context { get; } = context;
 }

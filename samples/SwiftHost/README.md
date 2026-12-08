@@ -2,6 +2,8 @@
 
 A macOS AppKit app that shows one page drawn by the Starling engine. It calls the engine through the C interface in [starling.h](../../src/Starling.Native/starling.h).
 
+A bar sweeps along the top of the page while a load runs. It also shows when any engine call takes longer than 150 ms, such as a link click that loads a page. For a page with scripts, the app shows the first frame as soon as the engine paints it. That is often many seconds before the load ends. Input waits until the load ends.
+
 ## Run with the script
 
 From the repository root, publish the engine library, build the app and start it:
@@ -35,3 +37,19 @@ samples/SwiftHost/.build/debug/SwiftHost https://example.com/
 ```
 
 The URL is optional. Engine errors go to standard error.
+
+Set `STARLING_PLUGIN_URL` to show a second page in a 300-point sidebar on the left. The sidebar has its own engine session. When that page sets its fragment to `open=<count>:<percent-encoded address>`, the main page opens the address.
+
+Set `STARLING_PLUGIN_WASM` to the path of a WebAssembly plugin to show it in the same sidebar instead. The plugin returns draw operations and Starling paints them, with no page. [ui.wit](../WasmDirectPlugin/Plugin/wit/ui.wit) defines the contract and [WasmDirectPlugin](../WasmDirectPlugin) is an example: a list of bookmarks. When the plugin calls `open-url`, the main page opens the address. The app exits with an error when both variables are set.
+
+In both modes the main page opens only `http` and `https` addresses with a host. It ignores any other request.
+
+Build the example plugin, then run the app with it:
+
+```bash
+dotnet publish samples/WasmDirectPlugin/Plugin -c Release
+```
+
+```bash
+STARLING_PLUGIN_WASM="$PWD/samples/WasmDirectPlugin/Plugin/bin/Release/net10.0-netwasm/publish/WasmDirectPlugin.wasm" tools/run-swift-browser.sh https://example.com/
+```

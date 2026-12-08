@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import CStarling
 import Foundation
+import os
 
 struct Frame: Sendable {
     /// Device pixels.
@@ -88,6 +89,14 @@ enum LoadOutcome: Sendable {
     case loaded
     case stopped
     case failed(String)
+
+    /// Whether the page from before the load stayed.
+    var kept: Bool {
+        switch self {
+        case .loaded: false
+        case .stopped, .failed: true
+        }
+    }
 }
 
 struct StepResult: Sendable {
@@ -104,7 +113,11 @@ struct StepResult: Sendable {
 actor EngineSession {
     private let queue = DispatchSerialQueue(label: "starling.session")
     private nonisolated(unsafe) let handle: OpaquePointer
+    private let loadFrameSink: LoadFrameSink
     private var scale = 1.0
+
+    /// The first frame of each load that has scripts, delivered while `step` still runs that load.
+    nonisolated let loadFrames: AsyncStream<Frame>
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
@@ -115,11 +128,28 @@ actor EngineSession {
                 code: .other,
                 description: starling_last_error().map { String(cString: $0) } ?? "unknown engine failure")
         }
+        let (frames, continuation) = AsyncStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingNewest(1))
+        let sink = LoadFrameSink(continuation)
+        let receive: starling_load_frame_callback = { context, rgba, width, height in
+            guard let context, let rgba else {
+                return
+            }
+            Unmanaged<LoadFrameSink>.fromOpaque(context).takeUnretainedValue().receive(rgba, width, height)
+        }
+        // The session holds the sink strongly and destroys the engine session before releasing it.
+        guard starling_set_load_frame_callback(handle, receive, Unmanaged.passUnretained(sink).toOpaque()) == 0 else {
+            let failure = starling_last_error().map { String(cString: $0) } ?? "unknown engine failure"
+            starling_session_destroy(handle)
+            throw EngineError(code: .other, description: failure)
+        }
         self.handle = handle
+        loadFrameSink = sink
+        loadFrames = frames
     }
 
     deinit {
         starling_session_destroy(handle)
+        loadFrameSink.continuation.finish()
     }
 
     /// Applies the inputs in order, runs due page work and paints if the frame is stale. A failed input does not stop the rest.
@@ -218,6 +248,7 @@ actor EngineSession {
             let status = starling_set_device_scale(handle, newScale)
             if status == 0 {
                 scale = newScale
+                loadFrameSink.scale.withLock { $0 = newScale }
             }
             return status
         case .pointerDown(let point, let button, let modifiers):
@@ -261,5 +292,22 @@ actor EngineSession {
         }
         let text = readText(starling_session_error) ?? ""
         return EngineError(code: code, description: text.isEmpty ? "unknown engine failure" : text)
+    }
+}
+
+/// Copies each load frame out of the engine's buffer. The engine calls `receive` on its own thread.
+private final class LoadFrameSink: Sendable {
+    let continuation: AsyncStream<Frame>.Continuation
+    /// Device pixels per CSS pixel of the frames the engine paints.
+    let scale = OSAllocatedUnfairLock(initialState: 1.0)
+
+    init(_ continuation: AsyncStream<Frame>.Continuation) {
+        self.continuation = continuation
+    }
+
+    func receive(_ rgba: UnsafePointer<UInt8>, _ width: Int32, _ height: Int32) {
+        let pixels = Data(bytes: rgba, count: Int(width) * Int(height) * 4)
+        continuation.yield(Frame(
+            width: Int(width), height: Int(height), scale: scale.withLock { $0 }, pixels: pixels))
     }
 }

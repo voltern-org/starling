@@ -11,17 +11,24 @@ enum LoadStatus {
 final class PageView: NSView {
     private static let frameInterval = Duration.milliseconds(33)
     private static let wheelLinePixels = 40.0
+    // A step slower than this blocks input long enough for the user to notice.
+    private static let busyDelay = Duration.milliseconds(150)
 
     private let session: EngineSession
     private var pending: [Input] = []
     private var pump: Task<Void, Never>?
     private var lastReport = ""
     private var loadsInFlight = 0
+    private var stepping = false
+    private var loadFrames: Task<Void, Never>?
     // Starts equal to what the window shows, so a failed first load leaves the typed address in place.
     private var lastState = PageState.noPage
 
     var onLoadStatus: (LoadStatus) -> Void = { _ in }
     var onState: (PageState) -> Void = { _ in }
+    /// True while an engine step has run longer than `busyDelay`, false when it returns.
+    /// Covers loads that start inside the engine, such as a link click, as well as host loads.
+    var onBusy: (Bool) -> Void = { _ in }
 
     init(frame: NSRect, session: EngineSession) {
         self.session = session
@@ -34,6 +41,15 @@ final class PageView: NSView {
         layer?.backgroundColor = Theme.bg.cgColor
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        loadFrames = Task { [weak self, session] in
+            for await frame in session.loadFrames {
+                // A frame that arrives after its step returned would cover the step's own frame.
+                guard let self, stepping else {
+                    continue
+                }
+                layer?.show(frame)
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -87,10 +103,20 @@ final class PageView: NSView {
                 guard let inputs = self?.takePending() else {
                     return
                 }
+                let busy = Task { [weak self] in
+                    try? await Task.sleep(for: PageView.busyDelay)
+                    if !Task.isCancelled {
+                        self?.onBusy(true)
+                    }
+                }
+                self?.stepping = true
                 let result = await session.step(inputs)
+                busy.cancel()
                 guard let self else {
                     return
                 }
+                self.stepping = false
+                self.onBusy(false)
                 self.report(result.errors)
                 self.finishLoads(inputs.count(where: \.isLoad), outcome: result.load)
                 if let state = result.state, state != self.lastState {
@@ -98,7 +124,10 @@ final class PageView: NSView {
                     self.onState(state)
                 }
                 if let frame = result.frame {
-                    self.show(frame)
+                    self.layer?.show(frame)
+                } else if result.load?.kept == true, result.state?.url.isEmpty == true {
+                    // No page loaded, so nothing repaints over the load frame.
+                    self.layer?.contents = nil
                 }
                 try? await clock.sleep(until: started + PageView.frameInterval)
             }
@@ -264,28 +293,6 @@ final class PageView: NSView {
     /// A view point is a CSS pixel, whatever the device scale.
     private func enginePoint(_ event: NSEvent) -> CGPoint {
         convert(event.locationInWindow, from: nil)
-    }
-
-    private func show(_ frame: Frame) {
-        guard
-            let provider = CGDataProvider(data: frame.pixels as CFData),
-            let image = CGImage(
-                width: frame.width,
-                height: frame.height,
-                bitsPerComponent: 8,
-                bitsPerPixel: 32,
-                bytesPerRow: frame.width * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
-                provider: provider,
-                decode: nil,
-                shouldInterpolate: true,
-                intent: .defaultIntent)
-        else {
-            return
-        }
-        layer?.contentsScale = frame.scale
-        layer?.contents = image
     }
 }
 

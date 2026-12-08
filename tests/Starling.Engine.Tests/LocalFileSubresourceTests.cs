@@ -47,7 +47,7 @@ public sealed class LocalFileSubresourceTests
         for (var step = 0; step < 20 && (text = (await session.QueryAsync("#out")).Single().Text) == "waiting"; step++)
         {
             await session.WaitForResourceFetchesAsync();
-            await session.AdvanceAsync();
+            await session.AdvanceAsync((step + 1) * 50);
         }
 
         return text;

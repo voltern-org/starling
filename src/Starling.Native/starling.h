@@ -116,6 +116,50 @@ int32_t starling_press_key_with_modifiers(starling_session *session, const char 
 int32_t starling_pointer_down(starling_session *session, double x, double y, int32_t button, uint32_t modifiers);
 int32_t starling_pointer_up(starling_session *session, double x, double y, int32_t button, uint32_t modifiers);
 
+/* Mouse cursors, one per CSS cursor keyword. An image cursor reports the keyword that ends its list. */
+#define STARLING_CURSOR_DEFAULT       0
+#define STARLING_CURSOR_NONE          1
+#define STARLING_CURSOR_CONTEXT_MENU  2
+#define STARLING_CURSOR_HELP          3
+#define STARLING_CURSOR_POINTER       4
+#define STARLING_CURSOR_PROGRESS      5
+#define STARLING_CURSOR_WAIT          6
+#define STARLING_CURSOR_CELL          7
+#define STARLING_CURSOR_CROSSHAIR     8
+#define STARLING_CURSOR_TEXT          9
+#define STARLING_CURSOR_VERTICAL_TEXT 10
+#define STARLING_CURSOR_ALIAS         11
+#define STARLING_CURSOR_COPY          12
+#define STARLING_CURSOR_MOVE          13
+#define STARLING_CURSOR_NO_DROP       14
+#define STARLING_CURSOR_NOT_ALLOWED   15
+#define STARLING_CURSOR_GRAB          16
+#define STARLING_CURSOR_GRABBING      17
+#define STARLING_CURSOR_ALL_SCROLL    18
+#define STARLING_CURSOR_COL_RESIZE    19
+#define STARLING_CURSOR_ROW_RESIZE    20
+#define STARLING_CURSOR_N_RESIZE      21
+#define STARLING_CURSOR_E_RESIZE      22
+#define STARLING_CURSOR_S_RESIZE      23
+#define STARLING_CURSOR_W_RESIZE      24
+#define STARLING_CURSOR_NE_RESIZE     25
+#define STARLING_CURSOR_NW_RESIZE     26
+#define STARLING_CURSOR_SE_RESIZE     27
+#define STARLING_CURSOR_SW_RESIZE     28
+#define STARLING_CURSOR_EW_RESIZE     29
+#define STARLING_CURSOR_NS_RESIZE     30
+#define STARLING_CURSOR_NESW_RESIZE   31
+#define STARLING_CURSOR_NWSE_RESIZE   32
+#define STARLING_CURSOR_ZOOM_IN       33
+#define STARLING_CURSOR_ZOOM_OUT      34
+
+/*
+ * Writes the STARLING_CURSOR_* the page asks for at the last pointer position. A restyle under a still pointer
+ * shows after starling_advance. It is STARLING_CURSOR_DEFAULT before the first load and after a load until the
+ * next pointer call. Fails when cursor is NULL.
+ */
+int32_t starling_cursor(starling_session *session, int32_t *cursor);
+
 /*
  * Paints the viewport into buffer as top-down, straight-alpha RGBA, width * 4 bytes per row.
  * Always writes width and height. Returns 0, or -1 when capacity is too small or paint fails.
@@ -151,6 +195,23 @@ int32_t starling_frame_size(starling_session *session, int32_t *width, int32_t *
  */
 int32_t starling_needs_render(starling_session *session);
 
+/*
+ * Receives a frame of a load in flight: rgba holds height rows of width * 4 bytes, top-down, straight-alpha,
+ * in device pixels, and is valid only during the call. context is the value passed with the callback.
+ */
+typedef void (*starling_load_frame_callback)(void *context, const uint8_t *rgba, int32_t width, int32_t height);
+
+/*
+ * Sets the callback that receives the first frame of each load that brings in a document with scripts, or
+ * clears it when callback is NULL. A load started by navigate, back, forward, reload or the page, such as a
+ * link click, calls it once render-blocking styles, fonts and parser-blocking scripts are done, before
+ * deferred and async scripts, images and the load event. It runs on an engine thread while the call that
+ * started the load still blocks, so it must not call the session except starling_stop. When the load then
+ * fails or stops, starling_needs_render returns 1 if a page stayed loaded. Same thread rule as other calls.
+ */
+int32_t starling_set_load_frame_callback(starling_session *session, starling_load_frame_callback callback,
+                                         void *context);
+
 /* UTF-8 text of this thread's last failure, or NULL. Valid until the next failure on this thread. */
 const char *starling_last_error(void);
 
@@ -177,6 +238,46 @@ int32_t starling_session_error_code(starling_session *session);
  * sizing the buffer with capacity 0 keeps the session's code and text.
  */
 int32_t starling_session_error(starling_session *session, char *buffer, size_t capacity, size_t *length);
+
+/*
+ * One instance of a core WebAssembly module that implements the ui world of starling:plugin@0.1.0. The
+ * module returns draw operations and Starling paints them; it runs no HTML, CSS or JavaScript. Use a plugin
+ * from one thread at a time. Failures set starling_last_error only. After the module traps, every call that
+ * enters it fails; destroy the plugin and create a new one.
+ */
+typedef struct starling_plugin starling_plugin;
+
+/* Loads the module at wasm_path (UTF-8). Size in CSS pixels. Returns NULL on failure. */
+starling_plugin *starling_plugin_create(const char *wasm_path, int32_t width, int32_t height);
+
+/* NULL and a destroyed plugin are ignored. */
+void starling_plugin_destroy(starling_plugin *plugin);
+
+/* Size in CSS pixels. */
+int32_t starling_plugin_resize(starling_plugin *plugin, int32_t width, int32_t height);
+
+/* Device pixels per CSS pixel, as starling_set_device_scale. Starts at 1. */
+int32_t starling_plugin_set_device_scale(starling_plugin *plugin, double scale);
+
+/* Sends a pointer press at CSS pixel (x, y). */
+int32_t starling_plugin_pointer_down(starling_plugin *plugin, double x, double y);
+
+/*
+ * Writes the address the module last asked the host to open, as starling_url writes the URL, then forgets
+ * it. Writes the empty string when the module has asked for none since the last successful call. A call
+ * that returns -1, including one with capacity 0 that sizes the buffer, keeps the request. The module
+ * chooses the text: check it before opening it.
+ */
+int32_t starling_plugin_take_open_request(starling_plugin *plugin, char *buffer, size_t capacity, size_t *length);
+
+/* Returns 1 when a render would differ from the last one, 0 when not, or -1 on failure. */
+int32_t starling_plugin_needs_render(starling_plugin *plugin);
+
+/* Writes the size starling_plugin_render will produce, in device pixels. */
+int32_t starling_plugin_frame_size(starling_plugin *plugin, int32_t *width, int32_t *height);
+
+/* Asks the module for its draw operations and paints them, in the format of starling_render. */
+int32_t starling_plugin_render(starling_plugin *plugin, uint8_t *buffer, size_t capacity, int32_t *width, int32_t *height);
 
 #ifdef __cplusplus
 }

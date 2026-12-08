@@ -285,6 +285,13 @@ public sealed partial class PageSession : IAsyncDisposable
     /// load.</summary>
     public bool RefusePageNavigations { get; init; }
 
+    /// <summary>Receives the first frame of each load of a document with scripts, before the load returns. The frame
+    /// comes once parser-blocking scripts, style sheets and fonts are done. It comes before deferred and async scripts,
+    /// images and the load event. The receiver runs on an engine thread while the session is locked, so it must not
+    /// call the session. It owns the bitmap. When the load then fails or stops, <see cref="NeedsRenderAsync"/> is true.
+    /// Null paints no such frame. A load reads this property when it reaches its first frame.</summary>
+    public Action<RenderedBitmap>? LoadFrame { get; set; }
+
     // Load a navigation the page asked for. The page has fired navigate already.
     private Task<Result<PageState, RenderError>> FollowPageNavigationAsync(DocumentNavigationRequest request, CancellationToken ct)
     {
@@ -308,6 +315,7 @@ public sealed partial class PageSession : IAsyncDisposable
         var request = pending.CurrentEntry.Request;
         LaidOutPage? firstPaint = null;
         LaidOutPage? loaded = null;
+        var framePublished = false;
         var outgoing = _page;
         var outgoingDocument = _activeDocument;
         var outgoingUnloaded = false;
@@ -334,7 +342,17 @@ public sealed partial class PageSession : IAsyncDisposable
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
-            var result = await _engine.NavigateDocumentAsync(url, request, content, userActivation, options, _http, page => firstPaint = page, navigation.Token)
+            var result = await _engine.NavigateDocumentAsync(url, request, content, userActivation, options, _http, page =>
+                {
+                    firstPaint = page;
+                    // Paint now, before the rest of the load mutates the page. Only the pixels leave the session.
+                    if (LoadFrame is { } receive)
+                    {
+                        var frame = _engine.RenderViewport(page, (float)options.DeviceScaleFactor);
+                        framePublished = true;
+                        receive(frame);
+                    }
+                }, navigation.Token)
                 .ConfigureAwait(false);
             if (result.IsErr)
             {
@@ -384,6 +402,12 @@ public sealed partial class PageSession : IAsyncDisposable
         finally
         {
             _loadingDocument = null;
+            if (framePublished)
+            {
+                // The host shows the load's frame, which is not the frame of a page that stayed after a failed load.
+                _renderedInputs = null;
+            }
+
             if (outgoingDocument is not null && !outgoingUnloaded)
             {
                 // The load failed before a response arrived, so the outgoing page stays live. HTML "navigate": a
@@ -449,6 +473,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             HttpStatus = _page?.HttpStatus,
             Navigation = _lastNavigation,
+            Cursor = Cursor(),
         };
     }
 
@@ -717,6 +742,10 @@ public sealed record PageState(string? Url, string? Title, ViewportSize Viewport
     /// <summary>What the last navigation this call loaded did with its response, or null when the call loaded
     /// no response.</summary>
     public required NavigationResult? Navigation { get; init; }
+
+    /// <summary>The CSS cursor at the last pointer position. <see cref="PageCursor.Default"/> before the first
+    /// pointer input on the shown document and after a pointer cancel.</summary>
+    public required PageCursor Cursor { get; init; }
 }
 
 public sealed record PageElement(string TagName, string Id, string Text, string Html, string? Value);

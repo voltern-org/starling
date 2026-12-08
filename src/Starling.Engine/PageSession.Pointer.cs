@@ -18,6 +18,12 @@ public sealed partial class PageSession
 
     // Kept between hit tests of an unanimated tree while its geometry, scroll offsets and stacking styles hold.
     private readonly BoxHitTester.HitIndex _hitIndex = new();
+    private (CursorKey Key, PageCursor Cursor)? _cursor;
+
+    // What the cursor at a still pointer depends on. The laid-out inputs change with every restyle, including one
+    // that changes only cursor, so a style edit under the pointer resolves again without a move.
+    private readonly record struct CursorKey(double X, double Y, LayoutInputs? Inputs, object Root, int Geometry,
+        int Stacking, int Offsets);
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
         {
@@ -104,6 +110,27 @@ public sealed partial class PageSession
 
         _lastPointerHit = hit with { Geometry = geometry };
         return _input.Rehover(hit.X, hit.Y);
+    }
+
+    // Every call reports the cursor, so it hit tests again only when the pointer, the styles or the geometry change.
+    private PageCursor Cursor()
+    {
+        if (_page is not { } page || _lastPointerHit is not { } pointer)
+        {
+            return PageCursor.Default;
+        }
+
+        var layout = page.LayoutSessionIfAny;
+        var key = new CursorKey(pointer.X, pointer.Y, _styledInputs, page.Root, layout?.GeometryVersion ?? 0,
+            layout?.StackingVersion ?? 0, page.ScrollState.OffsetVersion);
+        if (_cursor is { } kept && kept.Key == key)
+        {
+            return kept.Cursor;
+        }
+
+        var cursor = BoxHitTester.ResolveCursor(Hit(pointer.X, pointer.Y));
+        _cursor = (key, cursor);
+        return cursor;
     }
 
     // What decides which box lies under a still pointer: the laid-out inputs, without the hover, focus and active
@@ -344,6 +371,7 @@ public sealed partial class PageSession
     {
         _hoverStyleTarget = null;
         _lastPointerHit = null;
+        _cursor = null;
         _input.Reset();
     }
 

@@ -225,7 +225,7 @@ public sealed class BoxHitTesterTests
 
         var hit = BoxHitTester.HitTest(root, space.X + (space.Width / 2), space.Y + (space.Height / 2));
 
-        BoxHitTester.ResolveCursor(hit).Should().Be("pointer");
+        BoxHitTester.ResolveCursor(hit).Should().Be(PageCursor.Pointer);
     }
 
     [TestMethod]
@@ -242,7 +242,22 @@ public sealed class BoxHitTesterTests
 
         hit.IsHit.Should().BeTrue();
         hit.LinkAnchor.Should().BeNull();
-        BoxHitTester.ResolveCursor(hit).Should().Be("text");
+        BoxHitTester.ResolveCursor(hit).Should().Be(PageCursor.Text);
+    }
+
+    [TestMethod]
+    [DataRow("url(x.cur), crosshair", PageCursor.Crosshair)]
+    [DataRow("url(x.cur) 2 2, crosshair", PageCursor.Crosshair)]
+    [DataRow("url(a.cur), url(b.cur) 1 1, zoom-in", PageCursor.ZoomIn)]
+    [DataRow("none", PageCursor.None)]
+    [DataRow("NWSE-RESIZE", PageCursor.NwseResize)]
+    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#cursor", section: "5.1")]
+    public void ResolveCursor_takes_the_keyword_that_ends_an_image_cursor_list(string cursor, PageCursor expected)
+    {
+        var root = Layout($"<body style=\"margin:0\"><div style=\"width:50px;height:50px;cursor:{cursor}\"></div></body>",
+            new Size(200, 200));
+
+        BoxHitTester.ResolveCursor(BoxHitTester.HitTest(root, 10, 10)).Should().Be(expected);
     }
 
     [TestMethod]

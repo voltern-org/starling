@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
 
+/// What the sidebar left of the page shows.
+enum Plugin {
+    /// A web page in its own engine session.
+    case page(EngineSession, url: String)
+    /// A WebAssembly module that returns draw operations.
+    case module(PluginSession)
+}
+
 /// The browser window: a toolbar, an error row that shows only after a failed load, and the page.
 @MainActor
 final class BrowserWindow {
     static let toolbarHeight: CGFloat = 58
+    static let pluginWidth: CGFloat = 300
 
     let window: NSWindow
     private let back = IconButton(icon: .back, label: "Back")
@@ -14,15 +23,33 @@ final class BrowserWindow {
     private let error = NSTextField(labelWithString: "")
     private let errorRow = NSView()
     private let page: PageView
+    private let loadingBar = LoadingBar()
+    private let sidebar: NSView?
     private var state = PageState.noPage
     private var loading = false
+    private var busy = false
     private var pageBelowToolbar = NSLayoutConstraint()
     private var pageBelowError = NSLayoutConstraint()
 
-    init(session: EngineSession, pageSize: NSSize) {
+    init(session: EngineSession, plugin: Plugin?, pageSize: NSSize) {
         page = PageView(frame: NSRect(origin: .zero, size: pageSize), session: session)
+        let sidebarFrame = NSRect(x: 0, y: 0, width: BrowserWindow.pluginWidth, height: pageSize.height)
+        var pluginPage: PageView?
+        var pluginView: PluginView?
+        switch plugin {
+        case .page(let pluginSession, _):
+            pluginPage = PageView(frame: sidebarFrame, session: pluginSession)
+            sidebar = pluginPage
+        case .module(let pluginSession):
+            pluginView = PluginView(frame: sidebarFrame, session: pluginSession)
+            sidebar = pluginView
+        case nil:
+            sidebar = nil
+        }
+        let sidebarWidth = sidebar == nil ? 0 : BrowserWindow.pluginWidth + 1
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: pageSize.width, height: pageSize.height + BrowserWindow.toolbarHeight),
+            contentRect: NSRect(
+                x: 0, y: 0, width: pageSize.width + sidebarWidth, height: pageSize.height + BrowserWindow.toolbarHeight),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false)
@@ -39,14 +66,44 @@ final class BrowserWindow {
         let content = NSView()
         let toolbar = makeToolbar()
         makeErrorRow()
+        var pageLeading = content.leadingAnchor
+        if let sidebar {
+            let divider = NSView()
+            divider.wantsLayer = true
+            divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
+            for view in [sidebar, divider] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                content.addSubview(view)
+                NSLayoutConstraint.activate([
+                    view.topAnchor.constraint(equalTo: content.topAnchor, constant: BrowserWindow.toolbarHeight),
+                    view.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                ])
+            }
+            NSLayoutConstraint.activate([
+                sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                sidebar.widthAnchor.constraint(equalToConstant: BrowserWindow.pluginWidth),
+                divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+                divider.widthAnchor.constraint(equalToConstant: 1),
+            ])
+            pageLeading = divider.trailingAnchor
+        }
         for view in [toolbar, errorRow, page] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
             NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                view.leadingAnchor.constraint(equalTo: view === toolbar ? content.leadingAnchor : pageLeading),
                 view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             ])
         }
+        // Over the page's top edge, so showing it never moves the page.
+        loadingBar.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(loadingBar)
+        NSLayoutConstraint.activate([
+            loadingBar.leadingAnchor.constraint(equalTo: page.leadingAnchor),
+            loadingBar.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+            loadingBar.topAnchor.constraint(equalTo: page.topAnchor),
+            loadingBar.heightAnchor.constraint(equalToConstant: LoadingBar.height),
+        ])
         pageBelowToolbar = page.topAnchor.constraint(equalTo: toolbar.bottomAnchor)
         pageBelowError = page.topAnchor.constraint(equalTo: errorRow.bottomAnchor)
         NSLayoutConstraint.activate([
@@ -66,9 +123,23 @@ final class BrowserWindow {
         page.onLoadStatus = { [unowned self] status in
             show(status)
         }
+        page.onBusy = { [unowned self] isBusy in
+            busy = isBusy
+            loadingBar.setActive(loading || busy)
+        }
         page.onState = { [unowned self] newState in
             state = newState
             showState()
+        }
+        pluginPage?.onState = { [unowned self] pluginState in
+            if let url = BrowserWindow.openRequest(in: pluginState.url) {
+                open(url)
+            }
+        }
+        pluginView?.onOpenRequest = { [unowned self] request in
+            if let url = BrowserWindow.webAddress(request) {
+                open(url)
+            }
         }
         back.onClick = { [unowned self] in page.goBack() }
         forward.onClick = { [unowned self] in page.goForward() }
@@ -78,6 +149,9 @@ final class BrowserWindow {
             } else {
                 page.reload()
             }
+        }
+        if case .page(_, let url) = plugin {
+            pluginPage?.load(url)
         }
     }
 
@@ -107,6 +181,7 @@ final class BrowserWindow {
             loading = false
             showError(message)
         }
+        loadingBar.setActive(loading || busy)
         reload.icon = loading ? .stop : .reload
         reload.setAccessibilityLabel(loading ? "Stop" : "Reload")
         reload.isEnabled = loading || !state.url.isEmpty
@@ -165,6 +240,33 @@ final class BrowserWindow {
             error.topAnchor.constraint(equalTo: errorRow.topAnchor, constant: 8),
             error.bottomAnchor.constraint(equalTo: errorRow.bottomAnchor, constant: -8),
         ])
+    }
+
+    /// The address a plugin asks the host to open. The plugin sets its fragment to
+    /// `open=<count>:<percent-encoded address>`, and the count makes each request a new plugin URL.
+    private static func openRequest(in pluginURL: String) -> String? {
+        guard let fragment = URL(string: pluginURL)?.fragment(percentEncoded: true),
+              fragment.hasPrefix("open="),
+              let colon = fragment.firstIndex(of: ":")
+        else {
+            return nil
+        }
+        guard let target = fragment[fragment.index(after: colon)...].removingPercentEncoding else {
+            return nil
+        }
+        return webAddress(target)
+    }
+
+    /// The address when a plugin may send the main page to it: a web address only, never a local file.
+    private static func webAddress(_ request: String) -> String? {
+        guard let parsed = URL(string: request),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              parsed.host() != nil
+        else {
+            return nil
+        }
+        return request
     }
 
     // Text without a scheme is taken as an https address. Absolute file paths become file URLs.

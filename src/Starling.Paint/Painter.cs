@@ -408,6 +408,28 @@ public sealed class Painter
     }
 
     /// <summary>
+    /// Rasterize a display list the caller built itself, with no document,
+    /// cascade or layout. <paramref name="size"/> is in CSS pixels; the bitmap
+    /// is <paramref name="scale"/> times larger and starts opaque white.
+    /// </summary>
+    public RenderedBitmap PaintDisplayList(PaintList displayList, LayoutSize size, float scale)
+    {
+        ArgumentNullException.ThrowIfNull(displayList);
+
+        try
+        {
+            using var backend = PaintBackendSelector.Create(_fonts, webFonts: null, _caches);
+
+            return backend.Render(displayList, size, scale);
+        }
+        catch (Exception ex)
+        {
+            PainterLog.RasterBackendFailed(_log, ex, PaintBackendSelector.Selected.ToString());
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Run cascade + layout without rasterizing. Returns the laid-out box tree
     /// for callers that want to walk it themselves — interactive shells (a real
     /// browser frame) consume this so taps, selection, and Cmd-F can resolve

@@ -3,9 +3,23 @@ import AppKit
 
 let pageSize = NSSize(width: 1024, height: 768)
 
+let environment = ProcessInfo.processInfo.environment
+let pluginWidth = Int(BrowserWindow.pluginWidth)
+
 let session: EngineSession
+let plugin: Plugin?
 do {
     session = try EngineSession(width: Int(pageSize.width), height: Int(pageSize.height))
+    switch (environment["STARLING_PLUGIN_URL"], environment["STARLING_PLUGIN_WASM"]) {
+    case (let url?, nil):
+        plugin = .page(try EngineSession(width: pluginWidth, height: Int(pageSize.height)), url: url)
+    case (nil, let path?):
+        plugin = .module(try PluginSession(path: path, width: pluginWidth, height: Int(pageSize.height)))
+    case (nil, nil):
+        plugin = nil
+    case (_?, _?):
+        throw EngineError(code: .other, description: "Set STARLING_PLUGIN_URL or STARLING_PLUGIN_WASM, not both.")
+    }
 } catch {
     FileHandle.standardError.write(Data("starling: \(error)\n".utf8))
     exit(1)
@@ -21,7 +35,7 @@ app.delegate = delegate
 app.setActivationPolicy(.regular)
 
 Theme.registerFonts()
-let browser = BrowserWindow(session: session, pageSize: pageSize)
+let browser = BrowserWindow(session: session, plugin: plugin, pageSize: pageSize)
 browser.window.center()
 browser.window.makeKeyAndOrderFront(nil)
 if CommandLine.arguments.count > 1 {

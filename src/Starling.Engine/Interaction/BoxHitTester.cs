@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Transforms;
@@ -887,24 +888,22 @@ public static class BoxHitTester
     }
 
     /// <summary>
-    /// Resolves the CSS <c>cursor</c> keyword for <paramref name="hit"/>.
+    /// Resolves the CSS <c>cursor</c> for <paramref name="hit"/>.
     /// Walks the box tree from the hit upward picking the first computed
     /// <c>cursor</c> that isn't <c>auto</c>; if every ancestor is <c>auto</c>
     /// (the default), falls back to HTML-semantic defaults:
     /// <list type="bullet">
-    /// <item><c>&lt;a href&gt;</c> → <c>pointer</c></item>
-    /// <item>text content (a <c>TextBox</c> hit) → <c>text</c></item>
-    /// <item>everything else → <c>default</c></item>
+    /// <item><c>&lt;a href&gt;</c> → <see cref="PageCursor.Pointer"/></item>
+    /// <item>text content (a <c>TextBox</c> hit) → <see cref="PageCursor.Text"/></item>
+    /// <item>everything else → <see cref="PageCursor.Default"/></item>
     /// </list>
-    /// Returns one of the CSS3 UI keyword strings (<c>default</c>,
-    /// <c>pointer</c>, <c>text</c>, <c>not-allowed</c>, etc.). Callers map it
-    /// to a platform cursor.
+    /// An image cursor resolves to its fallback keyword, and an unknown keyword counts as <c>auto</c>.
     /// </summary>
-    public static string ResolveCursor(HitResult hit)
+    public static PageCursor ResolveCursor(HitResult hit)
     {
         if (hit.Box is null)
         {
-            return "default";
+            return PageCursor.Default;
         }
 
         // 1) Author-supplied cursor wins. Walk up the box chain (which also
@@ -912,10 +911,9 @@ public static class BoxHitTester
         //    on the first non-auto keyword.
         for (var node = (Box?)hit.Box; node is not null; node = node.Parent)
         {
-            if (node.Style?.Get(PropertyId.Cursor) is CssKeyword kw
-                && !string.Equals(kw.Name, "auto", StringComparison.OrdinalIgnoreCase))
+            if (CursorOf(node.Style?.Get(PropertyId.Cursor)) is { } cursor)
             {
-                return kw.Name.ToLowerInvariant();
+                return cursor;
             }
         }
 
@@ -923,12 +921,12 @@ public static class BoxHitTester
         //    direct text-content hit is the I-beam; otherwise the arrow.
         if (hit.LinkAnchor is not null)
         {
-            return "pointer";
+            return PageCursor.Pointer;
         }
 
         if (hit.Box is TextBox)
         {
-            return "text";
+            return PageCursor.Text;
         }
 
         // Form controls in the DOM ancestor chain pick up their conventional
@@ -947,27 +945,75 @@ public static class BoxHitTester
                 case "a":
                     if (!string.IsNullOrEmpty(el.GetAttribute("href")))
                     {
-                        return "pointer";
+                        return PageCursor.Pointer;
                     }
 
                     break;
                 case "button":
                 case "select":
                 case "option":
-                    return "default";
+                    return PageCursor.Default;
                 case "input":
                     var type = (el.GetAttribute("type") ?? "text").ToLowerInvariant();
                     return type is "text" or "search" or "email" or "url" or "tel"
                             or "password" or "number"
-                        ? "text"
-                        : "default";
+                        ? PageCursor.Text
+                        : PageCursor.Default;
                 case "textarea":
-                    return "text";
+                    return PageCursor.Text;
             }
         }
 
-        return "default";
+        return PageCursor.Default;
     }
+
+    // Null for auto and for a keyword Starling does not know. Starling loads no cursor images, so an image list
+    // resolves to the keyword that ends it.
+    private static PageCursor? CursorOf(CssValue? value) => value switch
+    {
+        CssKeyword keyword => s_cursors.TryGetValue(keyword.Name, out var cursor) ? cursor : null,
+        CssValueList { Values: [.., var last] } => CursorOf(last),
+        _ => null,
+    };
+
+    private static readonly FrozenDictionary<string, PageCursor> s_cursors = new Dictionary<string, PageCursor>
+    {
+        ["default"] = PageCursor.Default,
+        ["none"] = PageCursor.None,
+        ["context-menu"] = PageCursor.ContextMenu,
+        ["help"] = PageCursor.Help,
+        ["pointer"] = PageCursor.Pointer,
+        ["progress"] = PageCursor.Progress,
+        ["wait"] = PageCursor.Wait,
+        ["cell"] = PageCursor.Cell,
+        ["crosshair"] = PageCursor.Crosshair,
+        ["text"] = PageCursor.Text,
+        ["vertical-text"] = PageCursor.VerticalText,
+        ["alias"] = PageCursor.Alias,
+        ["copy"] = PageCursor.Copy,
+        ["move"] = PageCursor.Move,
+        ["no-drop"] = PageCursor.NoDrop,
+        ["not-allowed"] = PageCursor.NotAllowed,
+        ["grab"] = PageCursor.Grab,
+        ["grabbing"] = PageCursor.Grabbing,
+        ["all-scroll"] = PageCursor.AllScroll,
+        ["col-resize"] = PageCursor.ColResize,
+        ["row-resize"] = PageCursor.RowResize,
+        ["n-resize"] = PageCursor.NResize,
+        ["e-resize"] = PageCursor.EResize,
+        ["s-resize"] = PageCursor.SResize,
+        ["w-resize"] = PageCursor.WResize,
+        ["ne-resize"] = PageCursor.NeResize,
+        ["nw-resize"] = PageCursor.NwResize,
+        ["se-resize"] = PageCursor.SeResize,
+        ["sw-resize"] = PageCursor.SwResize,
+        ["ew-resize"] = PageCursor.EwResize,
+        ["ns-resize"] = PageCursor.NsResize,
+        ["nesw-resize"] = PageCursor.NeswResize,
+        ["nwse-resize"] = PageCursor.NwseResize,
+        ["zoom-in"] = PageCursor.ZoomIn,
+        ["zoom-out"] = PageCursor.ZoomOut,
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Collects every non-blank text fragment in the tree with its absolute
