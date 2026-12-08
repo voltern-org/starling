@@ -2,6 +2,18 @@
 
 A macOS AppKit app that shows one page drawn by the Starling engine. It calls the engine through the C interface in [starling.h](../../src/Starling.Native/starling.h).
 
+## Run with the script
+
+From the repository root, publish the engine library, build the app and start it:
+
+```bash
+tools/run-swift-browser.sh https://example.com/
+```
+
+The URL is optional. The library goes to `artifacts/swift-browser/lib` and the release build of the app to `artifacts/swift-browser/build`. The first run takes about 90 seconds.
+
+The script republishes the library when engine source or root build settings change. It rebuilds the app when its sources or the library change. Otherwise it starts the existing app. A second run waits while another run builds.
+
 ## Build on macOS arm64
 
 Run these from the repository root.
