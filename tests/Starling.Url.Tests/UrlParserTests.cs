@@ -311,4 +311,23 @@ public class UrlParserTests
         UrlParser.Parse("x", baseUrl).IsOk.Should().BeFalse();
         UrlParser.Parse("#f", baseUrl).Value.ToString().Should().Be("mailto:a@b.test#f");
     }
+
+    [TestMethod]
+    [DataRow("data:text/html,", "")]
+    [DataRow("javascript:", "?q#f")]
+    public void A_long_opaque_path_parses_in_linear_time(string prefix, string suffix)
+    {
+        // A javascript: or data: URL carrying a whole script or page runs to tens of KB.
+        var body = new string('a', 40_000) + "\u0001é";
+        var input = prefix + body + suffix;
+        UrlParser.Parse("data:,warm-up");
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var url = UrlParser.Parse(input).Value;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        url.Path.Should().EndWith("a%01%C3%A9");
+        url.Path.Length.Should().Be(input.Length - suffix.Length - url.Scheme.Length - 1 + 7);
+        allocated.Should().BeLessThan(input.Length * 20L);
+    }
 }
