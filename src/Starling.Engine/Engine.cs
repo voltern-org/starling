@@ -2627,12 +2627,12 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// A retained document keeps its other features when no environment was supplied.</summary>
     internal Starling.Css.Media.MediaContext MediaFor(Starling.Css.Media.MediaContext? current = null, LayoutSize? viewport = null)
         => (MediaEnvironment ?? current ?? Starling.Css.Media.MediaContext.Default) with
-    {
-        ColorScheme = PreferredColorScheme,
-        Resolution = DeviceScaleFactor,
-        ViewportWidthPx = viewport?.Width ?? Viewport.Width,
-        ViewportHeightPx = viewport?.Height ?? Viewport.Height,
-    };
+        {
+            ColorScheme = PreferredColorScheme,
+            Resolution = DeviceScaleFactor,
+            ViewportWidthPx = viewport?.Width ?? Viewport.Width,
+            ViewportHeightPx = viewport?.Height ?? Viewport.Height,
+        };
 }
 
 public sealed record RenderOutcome(string OutputPath, int Width, int Height, string DisplayText)

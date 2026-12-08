@@ -117,8 +117,16 @@ internal sealed partial class TableLayout
                     // and source (cell, row, row group, column, column group, table).
                     var rank = (owner.Style?.Get(side.Style) as CssKeyword)?.Name switch
                     {
-                        "hidden" => 9, "double" => 8, "solid" => 7, "dashed" => 6, "dotted" => 5,
-                        "ridge" => 4, "outset" => 3, "groove" => 2, "inset" => 1, _ => 0,
+                        "hidden" => 9,
+                        "double" => 8,
+                        "solid" => 7,
+                        "dashed" => 6,
+                        "dotted" => 5,
+                        "ridge" => 4,
+                        "outset" => 3,
+                        "groove" => 2,
+                        "inset" => 1,
+                        _ => 0,
                     };
                     if (rank == 0)
                     {

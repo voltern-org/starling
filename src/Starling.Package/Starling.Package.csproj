@@ -8,8 +8,6 @@
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <PackageId>Starling.Engine</PackageId>
-    <!-- The engine ships the upstream composite-glyph fix before its stable Fonts release. -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU5104</WarningsNotAsErrors>
     <Description>Starling, an experimental web engine written in .NET. Load, drive and render pages from a .NET app with PageSession. CPU paint only.</Description>
     <PackageTags>browser;web-engine;html;css;javascript;headless;rendering</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>

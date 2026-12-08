@@ -143,8 +143,11 @@ public static class SupportsEvaluator
         CssParser.RemoveTrailingImportant(valueTokens);
         foreach (var value in valueTokens)
         {
-            if (value is CssTokenValue { Token.Type: CssTokenType.Semicolon or CssTokenType.RightBrace
-                    or CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.BadString or CssTokenType.BadUrl }
+            if (value is CssTokenValue
+                {
+                    Token.Type: CssTokenType.Semicolon or CssTokenType.RightBrace
+                    or CssTokenType.RightParen or CssTokenType.RightSquare or CssTokenType.BadString or CssTokenType.BadUrl
+                }
                 or CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '!' } })
             {
                 return false;
