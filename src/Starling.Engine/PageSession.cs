@@ -22,6 +22,7 @@ namespace Starling.Engine;
 /// ends after its first frame commits, stopped.
 /// Call AdvanceAsync to drive timers and animation frames. No background frame loop runs.
 /// Returned state, query results, logs and pixels are snapshots owned by the caller.
+/// A call that reads or changes the page throws <see cref="NoPageLoadedException"/> before the first page loads.
 /// </remarks>
 public sealed partial class PageSession : IAsyncDisposable
 {
@@ -89,7 +90,7 @@ public sealed partial class PageSession : IAsyncDisposable
     public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null)
     {
         _options = options ?? new RenderOptions(new ViewportSize(800, 600), 16);
-        ValidateFrame(_options.Viewport, _options.DeviceScaleFactor);
+        ValidateFrame(_options.Viewport, _options.DeviceScaleFactor, nameof(options));
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
         var cookies = new CookieJar();
         var blobUrls = new BlobUrlStore();
@@ -191,12 +192,13 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<PageState> ResizeAsync(ViewportSize viewport, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            ValidateFrame(viewport, _options.DeviceScaleFactor);
+            ValidateFrame(viewport, _options.DeviceScaleFactor, nameof(viewport));
             _options = _options with { Viewport = viewport };
             if (_page is null)
             {
                 return State();
             }
+
             Relayout();
             RequirePage().Scripting?.Resize(viewport.Width, viewport.Height);
             Relayout();
@@ -204,6 +206,11 @@ public sealed partial class PageSession : IAsyncDisposable
             return State();
         }, ct);
 
+    /// <summary>Runs the page's due timers and one animation frame at <paramref name="elapsedMs"/>, the frame time
+    /// in milliseconds since the shown document committed, not the time since the last call. Null uses the
+    /// wall-clock time since the commit.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="elapsedMs"/> is less than the last frame
+    /// time.</exception>
     public Task<PageState> AdvanceAsync(long? elapsedMs = null, CancellationToken ct = default)
         => StateAsync(() =>
         {
@@ -212,6 +219,7 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 throw new ArgumentOutOfRangeException(nameof(elapsedMs), "The frame clock cannot move backwards.");
             }
+
             _frameTimeMs = time;
             var page = RequirePage();
             var scripting = Live(page);
@@ -228,17 +236,24 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 RelayoutIfNeeded();
             }
+
             return State();
         }, ct);
 
     public Task<RenderedBitmap> RenderAsync(CancellationToken ct = default)
         => ReadAsync(PaintFrame, ct);
 
+    /// <summary>Every element that matches <paramref name="selector"/>, in tree order.</summary>
+    /// <exception cref="ArgumentException"><paramref name="selector"/> is blank or not a valid selector list.</exception>
     public Task<IReadOnlyList<PageElement>> QueryAsync(string selector, CancellationToken ct = default)
         => ReadAsync<IReadOnlyList<PageElement>>(() => Query(selector).Select(el => new PageElement(
             el.LocalName, el.Id, el.TextContent, HtmlSerializer.SerializeNode(el),
             HtmlFormControls.IsFormControl(el) ? HtmlFormControls.Value(el) : null)).ToArray(), ct);
 
+    /// <summary>The computed value of <paramref name="property"/> on the first element that matches
+    /// <paramref name="selector"/>, as CSS text.</summary>
+    /// <exception cref="ArgumentException"><paramref name="selector"/> is blank or not a valid selector list.</exception>
+    /// <exception cref="InvalidOperationException">No element matches.</exception>
     public Task<string> GetComputedStyleAsync(string selector, PropertyId property, CancellationToken ct = default)
         => ReadAsync(() =>
         {
@@ -276,11 +291,13 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError("No history entry in that direction.")));
         }
+
         if (Live(RequirePage()).TryTraverseHistory(delta))
         {
             Relayout();
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
         }
+
         var pending = _history.Fork();
         pending.Go(delta);
         return LoadAsync(pending, DocumentContent.Fetched.Instance, userActivation: true, ct);
@@ -477,6 +494,7 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 firstPaint?.Dispose();
             }
+
             if (!ReferenceEquals(loaded, firstPaint))
             {
                 loaded?.Dispose();
@@ -524,10 +542,17 @@ public sealed partial class PageSession : IAsyncDisposable
     private PageState State()
     {
         var scroll = _page?.ScrollState.Root;
-        return new PageState(_history.Current, _page is { } page ? Title(page.Document) : null,
-            _options.Viewport, scroll?.OffsetX ?? 0, scroll?.OffsetY ?? 0,
-            _history.Entries.ToArray(), _history.Index, _history.CanGoBack, _history.CanGoForward)
+        return new PageState
         {
+            Url = _history.Current,
+            Title = _page is { } page ? Title(page.Document) : null,
+            Viewport = _options.Viewport,
+            ScrollX = scroll?.OffsetX ?? 0,
+            ScrollY = scroll?.OffsetY ?? 0,
+            History = _history.Entries.ToArray(),
+            HistoryIndex = _history.Index,
+            CanGoBack = _history.CanGoBack,
+            CanGoForward = _history.CanGoForward,
             HttpStatus = _page?.HttpStatus,
             Navigation = _lastNavigation,
             Cursor = Cursor(),
@@ -553,7 +578,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
     // Every page a session loads stays live.
     private static PageScripting Live(LaidOutPage page) =>
-        page.Scripting ?? throw new InvalidOperationException("A page session page has no live context.");
+        page.Scripting ?? throw new InvalidOperationException("The loaded page has no script context.");
 
     private void RelayoutIfNeeded()
     {
@@ -750,14 +775,6 @@ public sealed partial class PageSession : IAsyncDisposable
         }
     }
 
-    private static void ValidateViewport(ViewportSize viewport)
-    {
-        if (viewport.Width <= 0 || viewport.Height <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(viewport));
-        }
-    }
-
     public async ValueTask DisposeAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
@@ -767,6 +784,7 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 return;
             }
+
             _disposed = true;
             try
             {
@@ -789,9 +807,33 @@ public sealed partial class PageSession : IAsyncDisposable
     }
 }
 
-public sealed record PageState(string? Url, string? Title, ViewportSize Viewport, double ScrollX, double ScrollY,
-    IReadOnlyList<string> History, int HistoryIndex, bool CanGoBack, bool CanGoForward)
+public sealed record PageState
 {
+    /// <summary>The current session history entry's URL, or null before the first navigation.</summary>
+    public required string? Url { get; init; }
+
+    /// <summary>The text of the shown document's first <c>title</c> element, or null when it has none or no
+    /// document is shown.</summary>
+    public required string? Title { get; init; }
+
+    public required ViewportSize Viewport { get; init; }
+
+    /// <summary>The page's horizontal scroll offset in CSS pixels.</summary>
+    public required double ScrollX { get; init; }
+
+    /// <summary>The page's vertical scroll offset in CSS pixels.</summary>
+    public required double ScrollY { get; init; }
+
+    /// <summary>The URLs of the session history entries, oldest first.</summary>
+    public required IReadOnlyList<string> History { get; init; }
+
+    /// <summary>The index of the current entry in <see cref="History"/>, or -1 before the first navigation.</summary>
+    public required int HistoryIndex { get; init; }
+
+    public required bool CanGoBack { get; init; }
+
+    public required bool CanGoForward { get; init; }
+
     /// <summary>The HTTP status of the shown document's response, or null when no document is shown or it did
     /// not come over HTTP. A document with an error status, such as 404, shows its body.</summary>
     public required int? HttpStatus { get; init; }
@@ -805,6 +847,8 @@ public sealed record PageState(string? Url, string? Title, ViewportSize Viewport
     public required PageCursor Cursor { get; init; }
 }
 
+/// <summary>A snapshot of one element. <see cref="Value"/> is the form control's current value, or null when the
+/// element is not a form control.</summary>
 public sealed record PageElement(string TagName, string Id, string Text, string Html, string? Value);
 
 /// <summary>Whether the host shows the page, which <c>document.visibilityState</c> reports.</summary>

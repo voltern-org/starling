@@ -7,14 +7,20 @@ using Starling.Common.Diagnostics;
 namespace Starling.Engine;
 
 public sealed record PageConsoleEntry(DateTimeOffset Timestamp, LogLevel Level, string Message);
+
+/// <summary>One HTTP request the page made. <see cref="Url"/> and <see cref="Method"/> are empty when the request
+/// recorded none. <see cref="StatusCode"/> is null when no response arrived, and <see cref="Error"/> is null when
+/// the request did not fail.</summary>
 public sealed record PageNetworkEntry(string Url, string Method, int? StatusCode, TimeSpan Duration, string? Error);
 
 internal sealed class PageSessionDiagnostics : ILoggerFactory
 {
+    private const string PageConsoleCategory = "Starling.engine.js";
+
     internal static readonly AsyncLocal<PageSessionDiagnostics?> Current = new();
     private readonly ILoggerFactory _forward;
     private readonly ActivityListener _listener;
-    private readonly object _sync = new();
+    private readonly Lock _sync = new();
     private readonly Queue<PageConsoleEntry> _console = new();
     private readonly Queue<PageNetworkEntry> _network = new();
     private bool _disposed;
@@ -82,11 +88,13 @@ internal sealed class PageSessionDiagnostics : ILoggerFactory
             {
                 return;
             }
+
             // Long-lived embedding sessions retain only the latest 512 entries.
             if (buffer.Count == 512)
             {
                 buffer.Dequeue();
             }
+
             buffer.Enqueue(entry);
         }
     }
@@ -97,21 +105,24 @@ internal sealed class PageSessionDiagnostics : ILoggerFactory
         {
             _disposed = true;
         }
+
         _listener.Dispose();
     }
 
     private sealed class SessionLogger(PageSessionDiagnostics owner, string category, ILogger forward) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => forward.BeginScope(state);
-        public bool IsEnabled(LogLevel level) => category == "Starling.engine.js" || forward.IsEnabled(level);
+
+        public bool IsEnabled(LogLevel level) => category == PageConsoleCategory || forward.IsEnabled(level);
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            if (category == "Starling.engine.js")
+            if (category == PageConsoleCategory)
             {
                 owner.Add(owner._console, new PageConsoleEntry(DateTimeOffset.UtcNow, logLevel, formatter(state, exception)));
             }
+
             forward.Log(logLevel, eventId, state, exception, formatter);
         }
     }

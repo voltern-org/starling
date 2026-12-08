@@ -207,6 +207,16 @@ public sealed class PageSessionFrameTests
     }
 
     [TestMethod]
+    public async Task Resize_past_the_largest_frame_names_the_viewport()
+    {
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
+
+        Func<Task> resize = () => session.ResizeAsync(new ViewportSize(100_000, 100_000));
+
+        (await resize.Should().ThrowAsync<ArgumentOutOfRangeException>()).Which.ParamName.Should().Be("viewport");
+    }
+
+    [TestMethod]
     public async Task Static_page_stays_clean_across_advances_until_a_host_change()
     {
         using var files = new Pages();

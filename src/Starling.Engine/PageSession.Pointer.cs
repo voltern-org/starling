@@ -24,10 +24,11 @@ public sealed partial class PageSession
     // that changes only cursor, so a style edit under the pointer resolves again without a move.
     private readonly record struct CursorKey(double X, double Y, LayoutInputs? Inputs, object Root, int Geometry,
         int Stacking, int Offsets);
+
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            ValidatePoint(x, y);
+            ValidatePoint(x, y, nameof(x), nameof(y));
             RequirePage().ScrollState.WriteRoot(x, y);
             return State();
         }, ct);
@@ -41,8 +42,8 @@ public sealed partial class PageSession
     public Task<PageState> ScrollAsync(double x, double y, double deltaX, double deltaY, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            ValidatePoint(x, y);
-            ValidatePoint(deltaX, deltaY);
+            ValidatePoint(x, y, nameof(x), nameof(y));
+            ValidatePoint(deltaX, deltaY, nameof(deltaX), nameof(deltaY));
             NoteMove(x, y);
             if (_input.Wheel(NewPointer(x, y, MouseButton.Primary, EventModifiers.None), deltaX, deltaY))
             {
@@ -71,7 +72,7 @@ public sealed partial class PageSession
     public Task<PageState> MoveAsync(double x, double y, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            ValidatePoint(x, y);
+            ValidatePoint(x, y, nameof(x), nameof(y));
             NoteMove(x, y);
             _input.Move(NewPointer(x, y, MouseButton.Primary, EventModifiers.None));
             RelayoutIfNeeded();
@@ -166,7 +167,7 @@ public sealed partial class PageSession
     public Task<Result<PageState, RenderError>> ClickAsync(double x, double y, CancellationToken ct = default)
         => NavigatingAsync(() =>
         {
-            ValidatePoint(x, y);
+            ValidatePoint(x, y, nameof(x), nameof(y));
             return ClickAtAsync(NewPointer(x, y, MouseButton.Primary, EventModifiers.None));
         }, ct);
 
@@ -178,7 +179,7 @@ public sealed partial class PageSession
     /// </summary>
     /// <exception cref="InvalidOperationException">No element matches.</exception>
     public Task<Result<PageState, RenderError>> ClickAsync(string selector, CancellationToken ct = default)
-        => NavigatingAsync(() => ClickElementAsync(selector, First(selector), offset: null, ct), ct);
+        => NavigatingAsync(() => ClickElementAsync(selector, First(selector), offset: null), ct);
 
     /// <summary>
     /// Clicks the first element that matches <paramref name="selector"/> at (<paramref name="offsetX"/>,
@@ -190,8 +191,8 @@ public sealed partial class PageSession
     public Task<Result<PageState, RenderError>> ClickAsync(string selector, double offsetX, double offsetY, CancellationToken ct = default)
         => NavigatingAsync(() =>
         {
-            ValidatePoint(offsetX, offsetY);
-            return ClickElementAsync(selector, First(selector), (offsetX, offsetY), ct);
+            ValidatePoint(offsetX, offsetY, nameof(offsetX), nameof(offsetY));
+            return ClickElementAsync(selector, First(selector), (offsetX, offsetY));
         }, ct);
 
     /// <summary>
@@ -204,7 +205,7 @@ public sealed partial class PageSession
         bool alt = false, bool meta = false, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            ValidatePoint(x, y);
+            ValidatePoint(x, y, nameof(x), nameof(y));
             NoteMove(x, y);
             _input.Press(NewPointer(x, y, button, Modifiers(shift, ctrl, alt, meta)));
             RelayoutIfNeeded();
@@ -222,7 +223,7 @@ public sealed partial class PageSession
         bool ctrl = false, bool alt = false, bool meta = false, CancellationToken ct = default)
         => NavigatingAsync(() =>
         {
-            ValidatePoint(x, y);
+            ValidatePoint(x, y, nameof(x), nameof(y));
             NoteMove(x, y);
             _input.Release(NewPointer(x, y, button, Modifiers(shift, ctrl, alt, meta)));
             RelayoutIfNeeded();
@@ -238,8 +239,7 @@ public sealed partial class PageSession
     }
 
     // Clicks element at offset from its border box's top-left corner, or at the centre of its visible part.
-    private async Task<Result<PageState, RenderError>> ClickElementAsync(string selector, Element element, (double X, double Y)? offset,
-        CancellationToken ct)
+    private async Task<Result<PageState, RenderError>> ClickElementAsync(string selector, Element element, (double X, double Y)? offset)
     {
         if (ScrollIntoView(element, offset) is not { } point)
         {
@@ -384,7 +384,7 @@ public sealed partial class PageSession
 
     private BoxHitTester.HitResult Hit(double x, double y)
     {
-        ValidatePoint(x, y);
+        ValidatePoint(x, y, nameof(x), nameof(y));
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
         BoxHitTester.HitIndex? index = null;

@@ -34,6 +34,16 @@ public sealed class PageSessionPointerTests
         state.Title.Should().Be("pointercancel pointerout pointerleave lostpointercapture buttons=0");
     }
 
+    [TestMethod]
+    public async Task Non_finite_wheel_delta_names_the_delta()
+    {
+        await using var session = new PageSession();
+
+        Func<Task> scroll = () => session.ScrollAsync(10, 10, double.NaN, 0);
+
+        (await scroll.Should().ThrowAsync<ArgumentOutOfRangeException>()).Which.ParamName.Should().Be("deltaX");
+    }
+
     [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#interface-document", "4.5 get the parent")]
     public async Task Host_input_events_reach_window_listeners_in_capture_and_bubble()

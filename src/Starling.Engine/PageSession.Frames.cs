@@ -43,7 +43,7 @@ public sealed partial class PageSession
     public Task<PageState> SetDeviceScaleAsync(double scale, CancellationToken ct = default)
         => StateAsync(() =>
         {
-            ValidateFrame(_options.Viewport, scale);
+            ValidateFrame(_options.Viewport, scale, nameof(scale));
             _options = _options with { DeviceScaleFactor = scale };
             _retainedFrame = null;
             if (_page is null)
@@ -100,8 +100,7 @@ public sealed partial class PageSession
         RenderedBitmap frame;
         byte[]? pixels = null;
 
-        if (_retainedFrame is { } retained && ChangedRects(page, retained, inputs, damage, pickerBounds) is { } regions
-            && KeepPaintOrder(retained, inputs, damage!) && RepaintRegions(retained.Pixels))
+        if (_retainedFrame is { } retained && RepaintChangedRegions(retained))
         {
             pixels = retained.Pixels;
             frame = new RenderedBitmap(retained.Width, retained.Height, pixels.ToArray());
@@ -142,8 +141,11 @@ public sealed partial class PageSession
         }
 
         _retainedFrame = new RetainedFrame(inputs, page.Root, page.DisplayListVersion,
-            inputs.Editing.Selection.Control is { } control ? ControlScrollX(control) : 0, frame.Width, frame.Height, pixels)
+            inputs.Editing.Selection.Control is { } control ? ControlScrollX(control.Element) : 0)
         {
+            Width = frame.Width,
+            Height = frame.Height,
+            Pixels = pixels,
             PickerBounds = pickerBounds,
         };
 
@@ -151,40 +153,52 @@ public sealed partial class PageSession
         _renderedInputs = inputs;
         return frame;
 
-        // A region the painter cannot repaint alone leaves the pixels partly repainted, and the full
-        // paint that follows replaces them all.
-        bool RepaintRegions(byte[] target)
+        // Repaints in the retained pixels only what changed, when the changes allow it. A region the painter
+        // cannot repaint alone leaves the pixels partly repainted, and the full paint that follows replaces them all.
+        bool RepaintChangedRegions(RetainedFrame retained)
         {
+            if (damage is null || ChangedRects(page, retained, inputs, damage, pickerBounds) is not { } regions)
+            {
+                return false;
+            }
+
+            KeepPaintOrder(retained, inputs, damage);
             if (regions.Count == 0)
             {
                 return true;
             }
 
-            var left = regions.Min(r => r.X);
-            var top = regions.Min(r => r.Y);
-            var bounds = new Starling.Layout.Rect(left, top, regions.Max(r => r.X + r.Width) - left, regions.Max(r => r.Y + r.Height) - top);
+            double left = double.PositiveInfinity, top = double.PositiveInfinity;
+            double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+            foreach (var region in regions)
+            {
+                left = Math.Min(left, region.X);
+                top = Math.Min(top, region.Y);
+                right = Math.Max(right, region.X + region.Width);
+                bottom = Math.Max(bottom, region.Y + region.Height);
+            }
+
+            var bounds = new Starling.Layout.Rect(left, top, right - left, bottom - top);
             return _painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay, target, bounds);
+                paintStyle, editing, _displayList, overlay, retained.Pixels, bounds);
         }
     }
 
     // Marks in the paint order each box that took a new style since the retained frame, and drops the
-    // order when a scroll moved the boxes it recorded or a control's text changed. True, so it runs inside the region path's test.
-    private bool KeepPaintOrder(RetainedFrame retained, FrameInputs inputs, IReadOnlyList<Starling.Layout.Incremental.PaintDamage> damage)
+    // order when a scroll moved the boxes it recorded or a control's text changed.
+    private void KeepPaintOrder(RetainedFrame retained, FrameInputs inputs, IReadOnlyList<Starling.Layout.Incremental.PaintDamage> damage)
     {
         // A control's text changes without a restyle.
         if (inputs.ScrollVersion != retained.Inputs.ScrollVersion || inputs.Editing != retained.Inputs.Editing || _repaintControls.Count > 0)
         {
             _displayList.ForgetPaintOrder();
-            return true;
+            return;
         }
 
         foreach (var (box, before) in damage)
         {
             _displayList.Restyled(box, before);
         }
-
-        return true;
     }
 
     // The page rects covering every pixel that changed since the retained frame, when only text
@@ -193,10 +207,10 @@ public sealed partial class PageSession
     // and new selection, and a box that took a new paint style repaints its subtree. Null when
     // anything else that paints changed too.
     private List<Starling.Layout.Rect>? ChangedRects(LaidOutPage page, RetainedFrame retained, FrameInputs inputs,
-        IReadOnlyList<Starling.Layout.Incremental.PaintDamage>? damage, Starling.Layout.Rect? pickerBounds)
+        IReadOnlyList<Starling.Layout.Incremental.PaintDamage> damage, Starling.Layout.Rect? pickerBounds)
     {
         var before = retained.Inputs;
-        if (damage is null || !ReferenceEquals(retained.Root, page.Root) || _styledInputs != inputs.Layout
+        if (!ReferenceEquals(retained.Root, page.Root) || _styledInputs != inputs.Layout
             || inputs.Layout != (before.Layout with
             {
                 DomVersion = inputs.Layout.DomVersion,
@@ -209,21 +223,23 @@ public sealed partial class PageSession
         }
 
         var controls = _repaintControls;
-        Element? selected = null;
+        (ControlSelection Before, ControlSelection After)? selected = null;
         if (inputs.Editing != before.Editing)
         {
             if (inputs.Editing.Selection.Document != before.Editing.Selection.Document
                 || inputs.Editing.HasFocus != before.Editing.HasFocus
-                || inputs.Editing.Selection.Control is not { } control
-                || !ReferenceEquals(control, before.Editing.Selection.Control))
+                || inputs.Editing.Selection.Control is not { } after
+                || before.Editing.Selection.Control is not { } previous
+                || !ReferenceEquals(after.Element, previous.Element))
             {
                 return null;
             }
 
+            var control = after.Element;
             if (!controls.Contains(control) && inputs.Editing.Composition == before.Editing.Composition
                 && inputs.ScrollVersion == before.ScrollVersion && ControlScrollX(control) == retained.TextScrollX)
             {
-                selected = control;
+                selected = (previous, after);
             }
 
             controls.Add(control);
@@ -296,6 +312,7 @@ public sealed partial class PageSession
         {
             return rects;
         }
+
         var found = 0;
         var pending = new Stack<Starling.Layout.Box.Box>();
         pending.Push(page.Root);
@@ -304,8 +321,8 @@ public sealed partial class PageSession
             if (box.Element is { } element && controls.Contains(element))
             {
                 found++;
-                foreach (var local in ReferenceEquals(element, selected)
-                    ? SelectionLines(page, box, element, before.Editing.Selection, inputs.Editing.Selection)
+                foreach (var local in selected is { } lines && ReferenceEquals(element, lines.After.Element)
+                    ? SelectionLines(page, box, lines.Before, lines.After)
                     : [WholeBox(box)])
                 {
                     var rect = geometry.ToViewport(box, local);
@@ -468,12 +485,12 @@ public sealed partial class PageSession
 
     // The full-width bands, in the control's border-box space, of the lines the old and the new
     // selection cover: the highlight and the caret change only there. Overlapping bands merge.
-    private static Starling.Layout.Rect[] SelectionLines(LaidOutPage page, Starling.Layout.Box.Box box, Element control,
-        EditingSelection before, EditingSelection after)
+    private static Starling.Layout.Rect[] SelectionLines(LaidOutPage page, Starling.Layout.Box.Box box,
+        ControlSelection before, ControlSelection after)
     {
         // Glyphs and their shadows reach past the line box: by up to a font size, as paint culls them.
         var run = box.TextControl?.Text.Style;
-        if (TextControlGeometry.Find(box, control, page.ScrollState) is not { } geometry
+        if (TextControlGeometry.Find(box, after.Element, page.ScrollState) is not { } geometry
             || run?.Get(Starling.Css.Properties.PropertyId.FontSize) is not Starling.Css.Values.CssLength { Unit: Starling.Css.Values.CssLengthUnit.Px } fontSize
             || run.Get(Starling.Css.Properties.PropertyId.TextShadow) is Starling.Css.Values.CssTextShadow { Layers.Count: > 0 })
         {
@@ -482,8 +499,8 @@ public sealed partial class PageSession
 
         var reach = RepaintReach + fontSize.Value;
 
-        var old = Band(before.ControlStart, before.ControlEnd);
-        var now = Band(after.ControlStart, after.ControlEnd);
+        var old = Band(before.Start, before.End);
+        var now = Band(after.Start, after.End);
         return old.Top <= now.Bottom && now.Top <= old.Bottom
             ? [Rect(Math.Min(old.Top, now.Top), Math.Max(old.Bottom, now.Bottom))]
             : [Rect(old.Top, old.Bottom), Rect(now.Top, now.Bottom)];
@@ -517,8 +534,14 @@ public sealed partial class PageSession
     // The pixels of the last frame, with what it painted from. The frame owns no shared buffer:
     // callers may change the bitmap a render returns.
     private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, int DisplayListVersion,
-        double TextScrollX, int Width, int Height, byte[] Pixels)
+        double TextScrollX)
     {
+        public required int Width { get; init; }
+
+        public required int Height { get; init; }
+
+        public required byte[] Pixels { get; init; }
+
         /// <summary>The page rect the frame painted a select picker over, or null.</summary>
         public required Starling.Layout.Rect? PickerBounds { get; init; }
     }
@@ -677,20 +700,25 @@ public sealed partial class PageSession
             ScriptAnimationVersion = page.Style.AnimationEngine.ScriptChangeVersion,
         };
 
-    private static void ValidateFrame(ViewportSize viewport, double scale)
+    // paramName names the caller's argument that set the rejected value.
+    private static void ValidateFrame(ViewportSize viewport, double scale, string paramName)
     {
-        ValidateViewport(viewport);
+        if (viewport.Width <= 0 || viewport.Height <= 0)
+        {
+            throw new ArgumentOutOfRangeException(paramName);
+        }
+
         var deviceScale = (float)scale;
         if (!float.IsFinite(deviceScale) || deviceScale <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(scale), scale, "The device scale must be finite and positive.");
+            throw new ArgumentOutOfRangeException(paramName, scale, "The device scale must be finite and positive.");
         }
 
         var width = Math.Ceiling(viewport.Width * (double)deviceScale);
         var height = Math.Ceiling(viewport.Height * (double)deviceScale);
         if (width * height * 4 > Array.MaxLength)
         {
-            throw new ArgumentOutOfRangeException(nameof(scale), scale,
+            throw new ArgumentOutOfRangeException(paramName, scale,
                 $"A {viewport.Width}x{viewport.Height} viewport at this scale exceeds the largest frame buffer.");
         }
     }
@@ -709,20 +737,19 @@ public sealed partial class PageSession
 
     /// <summary>The document selection and, while a text control has focus, the control's own selection
     /// with the visual line its caret is on.</summary>
-    private readonly record struct EditingSelection(SelectionInputs Document, Element? Control, int ControlStart, int ControlEnd)
+    private readonly record struct EditingSelection(SelectionInputs Document, ControlSelection? Control)
     {
-        public CaretAffinity ControlAffinity { get; init; }
-
-        public bool Collapsed => Control is null ? Document.Collapsed : ControlStart == ControlEnd;
+        public bool Collapsed => Control is { } control ? control.Start == control.End : Document.Collapsed;
 
         public static EditingSelection Of(Document document)
-            => document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
-                ? new EditingSelection(SelectionInputs.Of(document.Selection), focused, focused.SelectionStart, focused.SelectionEnd)
-                {
-                    ControlAffinity = HtmlFormControls.SelectionAffinity(focused),
-                }
-                : new EditingSelection(SelectionInputs.Of(document.Selection), null, 0, 0);
+            => new(SelectionInputs.Of(document.Selection),
+                document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
+                    ? new ControlSelection(focused, focused.SelectionStart, focused.SelectionEnd, HtmlFormControls.SelectionAffinity(focused))
+                    : null);
     }
+
+    // A focused text control's own selection.
+    private readonly record struct ControlSelection(Element Element, int Start, int End, CaretAffinity Affinity);
 
     // Live range edits move the selection without a selection method, so the boundaries are compared too.
     private readonly record struct SelectionInputs(int Version, Node? Start, int StartOffset, Node? End, int EndOffset)

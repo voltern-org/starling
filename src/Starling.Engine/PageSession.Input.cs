@@ -41,6 +41,7 @@ public sealed partial class PageSession
                 var receiver = _input.PressKey(character, shift);
                 missing ??= NoTextControl(document, receiver);
             }
+
             // Key handlers may have changed the page, so lay out before reporting the failure.
             RelayoutIfNeeded();
             return missing is null ? State() : throw missing;
@@ -117,11 +118,17 @@ public sealed partial class PageSession
 
     private void Dispatch(EventTarget target, Event evt) => _input.Dispatch(target, evt);
 
-    private static void ValidatePoint(double x, double y)
+    // xName and yName name the caller's arguments that hold the coordinates.
+    private static void ValidatePoint(double x, double y, string xName, string yName)
     {
-        if (!double.IsFinite(x) || !double.IsFinite(y))
+        if (!double.IsFinite(x))
         {
-            throw new ArgumentOutOfRangeException(nameof(x), "Coordinates must be finite.");
+            throw new ArgumentOutOfRangeException(xName, x, "Coordinates must be finite.");
+        }
+
+        if (!double.IsFinite(y))
+        {
+            throw new ArgumentOutOfRangeException(yName, y, "Coordinates must be finite.");
         }
     }
 }
