@@ -20,8 +20,8 @@ typedef struct starling_session starling_session;
 starling_session *starling_session_create(int32_t width, int32_t height);
 
 /*
- * Cancels a navigate, back, forward or reload in flight as starling_stop does, waits for any active call,
- * then frees the session. NULL and a destroyed session are ignored.
+ * Cancels a navigate, back, forward or reload in flight, which then returns -1 with STARLING_ERROR_STOPPED,
+ * waits for any active call, then frees the session. NULL and a destroyed session are ignored.
  */
 void starling_session_destroy(starling_session *session);
 
@@ -34,9 +34,12 @@ int32_t starling_forward(starling_session *session);
 int32_t starling_reload(starling_session *session);
 
 /*
- * Cancels the navigate, back, forward or reload in flight, which then returns -1 with
- * STARLING_ERROR_STOPPED. Does nothing when none is in flight. The previous page stays loaded.
- * Safe from any thread at any time, including during and after starling_session_destroy: a stop on a
+ * Stops the navigate, back, forward or reload in flight, as HTML "stop loading a navigable" does. Before the
+ * load's first frame (starling_set_load_frame_callback), the load returns -1 with STARLING_ERROR_STOPPED and
+ * the previous page stays loaded. After it, the load returns 0 with the new page loaded and stopped: its
+ * fetches are cancelled, and it fires no DOMContentLoaded that had not fired, no load and no pageshow.
+ * A stop after the first frame does not end a script that is running; starling_session_destroy does.
+ * Does nothing when no load is in flight. Safe from any thread at any time, including during and after starling_session_destroy: a stop on a
  * session being destroyed or already destroyed does nothing. Session handles are never reused, so a late
  * stop cannot reach another session.
  */
@@ -207,7 +210,7 @@ typedef void (*starling_load_frame_callback)(void *context, const uint8_t *rgba,
  * link click, calls it once render-blocking styles, fonts and parser-blocking scripts are done, before
  * deferred and async scripts, images and the load event. It runs on an engine thread while the call that
  * started the load still blocks, so it must not call the session except starling_stop. When the load then
- * fails or stops, starling_needs_render returns 1 if a page stayed loaded. Same thread rule as other calls.
+ * fails, starling_needs_render returns 1 if a page stayed loaded. Same thread rule as other calls.
  */
 int32_t starling_set_load_frame_callback(starling_session *session, starling_load_frame_callback callback,
                                          void *context);
@@ -218,7 +221,7 @@ const char *starling_last_error(void);
 /* Why a session call failed, from starling_session_error_code. */
 #define STARLING_ERROR_NONE 0             /* No call on this session has failed. */
 #define STARLING_ERROR_OTHER 1            /* Any failure not listed below. */
-#define STARLING_ERROR_STOPPED 2          /* starling_stop cancelled the load. */
+#define STARLING_ERROR_STOPPED 2          /* starling_stop cancelled the load before its first frame. */
 #define STARLING_ERROR_NO_PAGE 3          /* The call needs a page and none has loaded. */
 #define STARLING_ERROR_NO_TEXT_FOCUS 4    /* starling_type_text sent its key events but found no focused text control. */
 #define STARLING_ERROR_BUFFER_TOO_SMALL 5 /* The buffer passed to starling_url, starling_title or starling_render was too small. */

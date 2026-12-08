@@ -65,6 +65,10 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     // The body of an image document's own response, which its img element would otherwise fetch again.
     private (StarlingUrl Url, byte[] Body)? _documentResponse;
     private readonly CancellationTokenSource _lifetime = new();
+
+    // The live loads a document stop cancels, under the lifetime. Cancelled scopes are not disposed, because a
+    // fetch still registering on its token would fail.
+    private CancellationTokenSource _liveScope;
     private readonly ConcurrentQueue<string> _missedCssUrls = new();
     private readonly ConcurrentDictionary<string, byte> _requestedCssUrls = new(StringComparer.Ordinal);
     private volatile bool _disposed;
@@ -81,6 +85,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         _ownsHttp = true;
         _limits = limits;
         _fetchSlots = new SemaphoreSlim(limits.MaxConcurrentFetches, limits.MaxConcurrentFetches);
+        _liveScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     }
 
     /// <summary>The frames whose documents this fetcher keeps resources and paints for.</summary>
@@ -109,6 +114,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         _frames = frames;
         _limits = limits;
         _fetchSlots = new SemaphoreSlim(limits.MaxConcurrentFetches, limits.MaxConcurrentFetches);
+        _liveScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     }
 
     /// <summary>The decoded pixels the page may hold: this fetcher's images and

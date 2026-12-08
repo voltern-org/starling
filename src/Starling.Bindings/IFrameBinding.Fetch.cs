@@ -33,6 +33,29 @@ public static partial class IFrameBinding
         return fetch;
     }
 
+    /// <summary>HTML "abort a document and its descendants" for the frames of <paramref name="document"/> still
+    /// loading their documents: each load stops without a <c>load</c> event.</summary>
+    internal static void AbortFrameFetches(Document document)
+    {
+        lock (FrameFetchLock)
+        {
+            var aborted = new List<(Element Frame, CancellationTokenSource Fetch)>();
+            foreach (var (frame, fetch) in FrameFetches)
+            {
+                if (ReferenceEquals(frame.OwnerDocument, document))
+                {
+                    aborted.Add((frame, fetch));
+                }
+            }
+
+            foreach (var (frame, fetch) in aborted)
+            {
+                FrameFetches.Remove(frame);
+                fetch.Cancel();
+            }
+        }
+    }
+
     private static void AbortFrameFetch(Element frame)
     {
         lock (FrameFetchLock)

@@ -189,6 +189,12 @@ public interface IScriptSession : IDisposable
     /// DOMContentLoaded, complete before <c>load</c>.</summary>
     void SetDocumentReadiness(DocumentReadyState readiness);
 
+    /// <summary>HTML "abort a document and its descendants", for the fetches the session owns: page script's
+    /// <c>fetch()</c> and XMLHttpRequest calls, inserted scripts, and frame documents, here and in every frame.
+    /// An XMLHttpRequest fires <c>abort</c> and a <c>fetch()</c> rejects; the rest fire nothing. Later fetches
+    /// work. Module graph fetches and <c>keepalive</c> requests are not cancelled.</summary>
+    void AbortDocumentFetches();
+
     /// <summary>Fire <c>load</c> on the window.</summary>
     void FireLoad();
 

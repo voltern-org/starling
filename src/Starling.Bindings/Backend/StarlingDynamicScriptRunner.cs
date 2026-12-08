@@ -37,6 +37,10 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ModuleLoader _modules;
     private readonly CancellationToken _lifetime;
 
+    // The script fetches a document stop cancels. Cancelled scopes are not disposed, because a fetch still
+    // registering on its token would fail.
+    private CancellationTokenSource _fetchScope;
+
     // HTML "list of scripts that will execute in order as soon as possible".
     private readonly Queue<PreparedScript> _inOrder = new();
 
@@ -84,6 +88,16 @@ internal sealed class StarlingDynamicScriptRunner
         _startModule = startModule;
         _modules = modules;
         _lifetime = lifetime;
+        _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+    }
+
+    /// <summary>HTML "abort a document": cancels the fetches of inserted scripts in flight. A cancelled script
+    /// fires no event and never runs. Later inserted scripts fetch as before.</summary>
+    public void CancelFetches()
+    {
+        var cancelled = _fetchScope;
+        _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime);
+        cancelled.Cancel();
     }
 
     /// <summary>True while a prepared script has not run yet, whether its
@@ -490,7 +504,7 @@ internal sealed class StarlingDynamicScriptRunner
     {
         try
         {
-            return _fetch(url, cors, Metadata(script), CspFor(script), DocumentReferrers.ForElement(script), _localFiles(), _lifetime);
+            return _fetch(url, cors, Metadata(script), CspFor(script), DocumentReferrers.ForElement(script), _localFiles(), _fetchScope.Token);
         }
         catch (OperationCanceledException)
         {

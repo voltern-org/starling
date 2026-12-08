@@ -184,6 +184,20 @@ internal sealed partial class ImageFetcher
             }
         }
 
+        /// <summary>HTML "abort a document": cancels the image loads in flight, and the scheduled updates whose
+        /// fetches HTML would already have started. They fire no event and no longer delay <c>load</c>. Lazy images
+        /// and later updates load as before.</summary>
+        public void CancelInFlight()
+        {
+            var cancelled = _owner._liveScope;
+            _owner._liveScope = CancellationTokenSource.CreateLinkedTokenSource(_owner._lifetime.Token);
+            cancelled.Cancel();
+            _scheduled.Clear();
+            _scheduledSet.Clear();
+            _inFlight.Clear();
+            _cssInFlight.Clear();
+        }
+
         /// <summary>Stops scheduling and completing loads for the document.</summary>
         public void Detach()
         {
@@ -209,7 +223,7 @@ internal sealed partial class ImageFetcher
                     var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _document.BaseUrl : _document.BaseUrl;
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
-                        _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._client.ReferrerPolicy.Value, _owner._lifetime.Token)));
+                        _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._client.ReferrerPolicy.Value, _owner._liveScope.Token)));
                     }
                 }
             }
@@ -318,7 +332,7 @@ internal sealed partial class ImageFetcher
         }
 
         private void Start(ImageUpdate.Fetch fetch) =>
-            _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._lifetime.Token), fetch.Density));
+            _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._liveScope.Token), fetch.Density));
 
         /// <summary>Completes when the fetches in flight now have finished, whatever their outcome.</summary>
         public Task WhenFetchesSettle()

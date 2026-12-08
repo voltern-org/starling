@@ -186,6 +186,18 @@ public static class FetchBinding
         });
 
         var pending = TrackFetch(runtime);
+        // HTML "abort a document" cancels the fetch and errors a body still arriving. A keepalive request
+        // outlives the document, so a stop leaves it.
+        IDisposable? stop = null;
+        if (keepalive is null)
+        {
+            stop = ScriptFetchStops.Register(runtime, () =>
+            {
+                cts.Cancel();
+                responseBody?.Abort(realm.NewTypeError("Failed to fetch"));
+            });
+        }
+
         async Task RunAsync()
         {
             Result<NetworkResponse, FetchFailure> result;
@@ -214,6 +226,7 @@ public static class FetchBinding
             {
                 if (settled)
                 {
+                    stop?.Dispose();
                     if (result.IsOk)
                     {
                         _ = result.Value.DisposeAsync().AsTask();
@@ -231,6 +244,7 @@ public static class FetchBinding
                     }
 
                     abortAlgorithm?.Remove();
+                    stop?.Dispose();
                     StreamPromises.Reject(realm, promise, realm.NewTypeError("Failed to fetch"));
                     return;
                 }
@@ -247,12 +261,17 @@ public static class FetchBinding
                 };
                 if (network.Body is { } body)
                 {
-                    responseBody = FetchBodies.FromNetwork(runtime, network, body, () => abortAlgorithm?.Remove());
+                    responseBody = FetchBodies.FromNetwork(runtime, network, body, () =>
+                    {
+                        abortAlgorithm?.Remove();
+                        stop?.Dispose();
+                    });
                     FetchBodies.Set(response, responseBody.Body);
                 }
                 else
                 {
                     abortAlgorithm?.Remove();
+                    stop?.Dispose();
                     _ = network.DisposeAsync().AsTask();
                 }
 

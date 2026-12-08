@@ -53,7 +53,8 @@ public sealed partial class StarlingEngine
 
     // A file document has no fetch timing: its page clock starts at zero when the
     // session opens, so local pages run on a deterministic timeline.
-    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, FetchedDocument fetched)
+    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, FetchedDocument fetched,
+        DocumentStop? stop = null)
     {
         var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory(SessionHistory.DefaultMaxEntries);
         if (history.Current is null)
@@ -69,6 +70,7 @@ public sealed partial class StarlingEngine
             _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing })
         {
             RequestNavigation = options.NavigationRequested,
+            StopLoading = stop is null ? null : stop.StopFromPage,
             Keepalive = options.Keepalive?.NewGroup(),
             Creator = fetched.Creator,
         };
@@ -788,7 +790,9 @@ public sealed partial class StarlingEngine
             // Relative resource URLs resolve against the post-redirect URL.
             var u = fetched.FinalUrl;
             HtmlBackendSelector.EnsureInstalled();
-            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
+            // Only a live page's load can stop and keep its document.
+            var stop = onFirstPaint is null ? null : options.Stop ?? new DocumentStop();
+            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched, stop);
             // The page's layout and script hooks capture options for the page's life, and the load hooks capture the
             // outgoing page.
             options = options.WithoutLoadHooks();
@@ -826,6 +830,9 @@ public sealed partial class StarlingEngine
             // idempotently once the deferred phase finishes (or on the way out).
             var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting, ct);
             var scriptsDisposed = false;
+            // A stop ends the load but not the page: it must not cancel ct, which also interrupts running script.
+            using var loadTail = stop is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct, stop.LoadStopped);
+            var tail = loadTail?.Token ?? ct;
             void DisposeScripts()
             {
                 if (scriptsDisposed)
@@ -858,7 +865,7 @@ public sealed partial class StarlingEngine
                 {
                     var sheetsFetch = stylesheets.FetchAllAsync(doc, ct);
                     var scriptsFetch = interactive
-                        ? scripts.FetchBlockingAsync(doc, ct)
+                        ? scripts.FetchBlockingAsync(doc, tail)
                         : scripts.FetchAllAsync(doc, ct);
 
                     async Task FetchSheetsThenFontsAsync()
@@ -1005,6 +1012,26 @@ public sealed partial class StarlingEngine
                         var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
+                        var loadStop = stop!;
+                        loadStop.Attach(
+                            () =>
+                            {
+                                session.Session.AbortDocumentFetches();
+                                session.Links.CancelInFlight();
+                                session.Images.CancelInFlight();
+                            },
+                            () =>
+                            {
+                                // A stop after load leaves the readiness as it is.
+                                if (doc.ReadyState == DocumentReadyState.Complete)
+                                {
+                                    return;
+                                }
+
+                                // HTML "abort a parser": the readiness passes through interactive to complete.
+                                session.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
+                                session.Session.SetDocumentReadiness(DocumentReadyState.Complete);
+                            });
                         try
                         {
                             using (var critSpan = StarlingTelemetry.Span("engine", "run_scripts.critical"))
@@ -1012,7 +1039,7 @@ public sealed partial class StarlingEngine
                                 Activity.Current?.SetTag("script.count", scripts.Scripts.Count);
                                 Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scripts));
                                 var critSw = System.Diagnostics.Stopwatch.StartNew();
-                                await RunParserBlockingScriptsAsync(session, ct).ConfigureAwait(false);
+                                await RunParserBlockingScriptsAsync(session, ct, tail).ConfigureAwait(false);
                                 critSw.Stop();
                                 StarlingEngineLog.CriticalScriptsDone(_log, critSw.ElapsedMilliseconds,
                                     scripts.Scripts.Count, ModuleScriptCount(scripts),
@@ -1043,28 +1070,41 @@ public sealed partial class StarlingEngine
                             var sheetsAtPaint = stylesheets.LoadedCount;
                             onFirstPaint(page1);
 
-                            // Parsing finishes after first paint: deferred and module
-                            // scripts, DOMContentLoaded (which starts parser frame
-                            // loads) and async scripts. DOMContentLoaded does not wait
-                            // for images; load does.
-                            using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                            var stopped = false;
+                            try
                             {
-                                await FinishParsingAsync(session, ct).ConfigureAwait(false);
+                                // Parsing finishes after first paint: deferred and module
+                                // scripts, DOMContentLoaded (which starts parser frame
+                                // loads) and async scripts. DOMContentLoaded does not wait
+                                // for images; load does.
+                                using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                                {
+                                    await FinishParsingAsync(session, tail).ConfigureAwait(false);
+                                }
+
+                                NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), progressiveHost);
+
+                                var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
+                                await images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, tail).ConfigureAwait(false);
+                                await images
+                                    .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, tail)
+                                    .ConfigureAwait(false);
+                                StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
+
+                                using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
+                                {
+                                    await SettleAndFireLoadAsync(session, SettleMode.LivePage, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, progressiveHost), tail).ConfigureAwait(false);
+                                }
+                            }
+                            catch (OperationCanceledException) when (loadStop.IsLoadStopped && !ct.IsCancellationRequested)
+                            {
+                                // HTML "abort a document": the stopped load keeps its document. "The end" does not
+                                // continue, so DOMContentLoaded (if it had not fired), load and pageshow never fire.
+                                loadStop.Apply();
+                                stopped = true;
                             }
 
-                            NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), progressiveHost);
-
-                            var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
-                            await images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct).ConfigureAwait(false);
-                            await images
-                                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
-                                .ConfigureAwait(false);
-                            StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
-
-                            using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
-                            {
-                                await SettleAndFireLoadAsync(session, SettleMode.LivePage, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, progressiveHost), ct).ConfigureAwait(false);
-                            }
+                            loadStop.LoadEnded();
 
                             // Keep the realm LIVE past load: instead of tearing the
                             // session down, hand it to the returned page as a
@@ -1101,7 +1141,11 @@ public sealed partial class StarlingEngine
                             // successor. Relayout transfers page1's shared resources
                             // to it and marks page1 inert, so the caller can dispose
                             // page1 safely.
-                            await FetchInjectedAndBackgroundsAsync(fetchSheets: false).ConfigureAwait(false);
+                            if (!stopped)
+                            {
+                                await FetchInjectedAndBackgroundsAsync(fetchSheets: false).ConfigureAwait(false);
+                            }
+
                             var (root2, style2) = _painter.LayoutDocumentWithStyle(
                                 doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
                                 options.MediaFor(viewport), ct, scrollState);
@@ -1175,7 +1219,7 @@ public sealed partial class StarlingEngine
                     return Result<LaidOutPage, RenderError>.Ok(page);
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 // The ScriptFetcher is never owned by the page; always dispose it.
                 DisposeScripts();
@@ -1187,6 +1231,13 @@ public sealed partial class StarlingEngine
                     stylesheets.Dispose();
                     webFonts.Dispose();
                 }
+
+                // A wait on the stop's linked token reports the caller's token when the caller cancelled.
+                if (ex is OperationCanceledException)
+                {
+                    ct.ThrowIfCancellationRequested();
+                }
+
                 throw;
             }
         }
@@ -1627,7 +1678,7 @@ public sealed partial class StarlingEngine
         var session = BeginParserScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, ct);
         try
         {
-            await RunParserBlockingScriptsAsync(session, ct).ConfigureAwait(false);
+            await RunParserBlockingScriptsAsync(session, ct, CancellationToken.None).ConfigureAwait(false);
             await FinishParsingAsync(session, ct).ConfigureAwait(false);
             await SettleAndFireLoadAsync(session, SettleMode.Snapshot, fonts, ct).ConfigureAwait(false);
         }
@@ -1858,17 +1909,24 @@ public sealed partial class StarlingEngine
     /// The parser-blocking scripts in document order, then readiness <c>interactive</c> (HTML §13.2.7 "the end"
     /// step 2). Their fetches have finished; the other scripts' fetches may still run.
     /// </summary>
-    private async Task RunParserBlockingScriptsAsync(ScriptSession s, CancellationToken ct)
+    // stopped is cancelled when a stop aborts the parser: no further script runs, and the stop has already set
+    // the readiness.
+    private async Task RunParserBlockingScriptsAsync(ScriptSession s, CancellationToken ct, CancellationToken stopped)
     {
         var markup = Html.DynamicMarkupInsertion.For(s.Document);
         foreach (var script in s.Fetcher.Scripts)
         {
+            if (stopped.IsCancellationRequested)
+            {
+                return;
+            }
+
             if (script.Disposition == ScriptDisposition.None && script.Loaded.Result is { } loaded)
             {
                 ExecuteScript(s, loaded, ct);
                 // [HTML] A script that this one wrote blocks the parser until its
                 // fetch completes. The event loop runs tasks meanwhile.
-                while (markup.IsPageParserBlocked)
+                while (markup.IsPageParserBlocked && !stopped.IsCancellationRequested)
                 {
                     ct.ThrowIfCancellationRequested();
                     if (!s.Session.PumpOnce())
@@ -1880,14 +1938,17 @@ public sealed partial class StarlingEngine
             }
         }
 
-        s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
+        if (!stopped.IsCancellationRequested)
+        {
+            s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
+        }
     }
 
     /// <summary>
     /// HTML §13.2.7 "the end" steps 5 and 6, then the wait for the async scripts: the deferred classic scripts and
     /// non-async module scripts in document order, each once its fetch finishes; then <c>DOMContentLoaded</c>;
     /// then every async script as it becomes ready. An async script that is ready while a deferred script is
-    /// still loading runs in that gap.
+    /// still loading runs in that gap. Once <c>ct</c> is cancelled, no further step runs.
     /// </summary>
     private async Task FinishParsingAsync(ScriptSession s, CancellationToken ct)
     {
@@ -1924,6 +1985,7 @@ public sealed partial class StarlingEngine
             await ExecuteLoadedAsync(s, await script.Loaded.ConfigureAwait(false), ct).ConfigureAwait(false);
         }
 
+        ct.ThrowIfCancellationRequested();
         s.Session.FireDomContentLoaded();
         HtmlFocus.RunAutofocus(s.Document);
 
@@ -2020,6 +2082,7 @@ public sealed partial class StarlingEngine
 
         // load event after subresources have settled, then one more drain pass
         // for listeners that schedule further work.
+        ct.ThrowIfCancellationRequested();
         s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
         s.Session.FireLoad();
         clock.LoadFired();
@@ -2230,7 +2293,7 @@ public sealed partial class StarlingEngine
             // dynamic scripts do: a chunk loader's watchdog timer must not win
             // against the network. Without awaitLinks only the loads that
             // already finished complete, and the rest stay in the background.
-            if (awaitLinks ? await s.Links.DrainAsync().ConfigureAwait(false) : s.Links.CompleteFinished())
+            if (awaitLinks ? await s.Links.DrainAsync(ct).ConfigureAwait(false) : s.Links.CompleteFinished())
             {
                 continue;
             }
@@ -2586,6 +2649,10 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
 
+    /// <summary>The stop of the top-level document a live load opens, which the host can request. Null makes
+    /// the load create its own.</summary>
+    internal DocumentStop? Stop { get; init; }
+
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }
 
@@ -2638,7 +2705,7 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <summary>These options without the hooks that belong to one top-level document load, for state that
     /// outlives the load, such as the document's frames. A hook captures the load, and through it the outgoing
     /// page.</summary>
-    internal RenderOptions WithoutLoadHooks() => this with { HistoryForDocument = null, NavigationRequested = null };
+    internal RenderOptions WithoutLoadHooks() => this with { HistoryForDocument = null, NavigationRequested = null, Stop = null };
 
     internal Starling.Css.Media.MediaContext MediaFor(LayoutSize viewport) => MediaFor(viewport: viewport, current: null);
 

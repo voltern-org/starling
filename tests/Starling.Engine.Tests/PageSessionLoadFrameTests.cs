@@ -46,7 +46,7 @@ public sealed class PageSessionLoadFrameTests
     }
 
     [TestMethod]
-    public async Task A_load_stopped_after_its_first_frame_leaves_the_previous_page_to_repaint()
+    public async Task A_load_cancelled_after_its_first_frame_leaves_the_previous_page_to_repaint()
     {
         using var server = await StartServerAsync();
         var frames = Channel.CreateUnbounded<RenderedBitmap>();
@@ -64,15 +64,15 @@ public sealed class PageSessionLoadFrameTests
             earlier.Dispose();
         }
 
-        using var stop = new CancellationTokenSource();
-        var load = session.NavigateAsync(server.Origin + "/new", stop.Token);
+        using var cancel = new CancellationTokenSource();
+        var load = session.NavigateAsync(server.Origin + "/new", cancel.Token);
         using (await frames.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)))
         {
         }
 
-        stop.Cancel();
-        Func<Task> stopped = () => load;
-        await stopped.Should().ThrowAsync<OperationCanceledException>();
+        cancel.Cancel();
+        Func<Task> cancelled = () => load;
+        await cancelled.Should().ThrowAsync<OperationCanceledException>();
 
         (await session.NeedsRenderAsync()).Should().BeTrue();
         using var after = await session.RenderAsync();

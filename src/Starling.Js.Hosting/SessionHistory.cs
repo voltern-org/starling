@@ -338,6 +338,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// host cannot load another document for the window.</summary>
     public Action<DocumentNavigationRequest>? RequestNavigation { get; init; }
 
+    /// <summary>HTML "stop loading a navigable" for the window's navigable, which <c>window.stop()</c> runs on
+    /// the script thread. Null when nothing stops the window's loads.</summary>
+    public Action? StopLoading { get; init; }
+
     /// <summary>The document's fetch group for keepalive requests, which outlive the document. Null when no
     /// browsing session hosts the window, so keepalive requests end with the document.</summary>
     public KeepaliveGroup? Keepalive { get; init; }

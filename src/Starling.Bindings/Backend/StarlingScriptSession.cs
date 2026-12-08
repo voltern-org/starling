@@ -869,6 +869,22 @@ internal sealed class StarlingScriptSession : IScriptSession
         _runtime.WithActiveVm(() => _document.UpdateReadiness(readiness));
     }
 
+    public void AbortDocumentFetches()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        ScriptFetchStops.CancelAll(_runtime);
+        _dynamicRunner.CancelFetches();
+        IFrameBinding.AbortFrameFetches(_document);
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.AbortDocumentFetches();
+        }
+    }
+
     public void FireLoad()
     {
         var performance = PerformanceBinding.For(_runtime.Realm);

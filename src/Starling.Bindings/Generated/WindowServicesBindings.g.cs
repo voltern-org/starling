@@ -459,6 +459,12 @@ internal static partial class WindowServicesBindings
         });
         IdlInterfaces.Getter(realm, prototype, "closed", thisValue =>
             JsValue.Boolean(implementation.Closed));
+        IdlInterfaces.Operation(realm, prototype, "stop", 0, (thisValue, args) =>
+        {
+            var self = implementation;
+            self.Stop();
+            return JsValue.Undefined;
+        });
         IdlInterfaces.Operation(realm, prototype, "blur", 0, (thisValue, args) =>
         {
             var self = implementation;

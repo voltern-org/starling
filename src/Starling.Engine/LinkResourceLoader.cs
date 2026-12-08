@@ -66,7 +66,12 @@ internal sealed class LinkResourceLoader
     private readonly IScriptSession _session;
     // Ends with the navigation or with the page, whichever comes first.
     private readonly CancellationTokenSource _lifetime;
-    private readonly CancellationToken _ct;
+
+    // The fetches a document stop cancels, under the lifetime. Cancelled scopes are not disposed, because a
+    // fetch still registering on its token would fail.
+    private CancellationTokenSource _fetchScope;
+
+    private CancellationToken FetchToken => _fetchScope.Token;
     // Guarded by _pending: the live pump and an off-thread script continuation
     // can both reach the DOM hooks.
     private readonly List<Request> _pending = [];
@@ -94,7 +99,7 @@ internal sealed class LinkResourceLoader
         _client = client;
         _session = session;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _ct = _lifetime.Token;
+        _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     }
 
     /// <summary>Queues the links the parser inserted, so they fire their events.</summary>
@@ -128,8 +133,9 @@ internal sealed class LinkResourceLoader
     }
 
     /// <summary>Waits for every queued fetch, then completes them in request
-    /// order. Returns false when nothing was queued.</summary>
-    public async Task<bool> DrainAsync()
+    /// order. Returns false when nothing was queued. A cancelled wait drops the
+    /// fetches it took from the queue without completing them.</summary>
+    public async Task<bool> DrainAsync(CancellationToken ct)
     {
         StartImports();
         Request[] batch;
@@ -149,20 +155,42 @@ internal sealed class LinkResourceLoader
 
         foreach (var request in batch)
         {
-            await request.Fetch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            _ct.ThrowIfCancellationRequested();
+            await request.Fetch.WaitAsync(ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ct.ThrowIfCancellationRequested();
+            _lifetime.Token.ThrowIfCancellationRequested();
             Complete(request);
         }
 
         foreach (var import in imports)
         {
-            await ((Task)import.Fetch).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            _ct.ThrowIfCancellationRequested();
+            await ((Task)import.Fetch).WaitAsync(ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ct.ThrowIfCancellationRequested();
+            _lifetime.Token.ThrowIfCancellationRequested();
             CompleteImport(import);
         }
 
         FireStyleEvents();
         return true;
+    }
+
+    /// <summary>HTML "abort a document": cancels the loads in flight. They fire no event, and later loads
+    /// start as before.</summary>
+    public void CancelInFlight()
+    {
+        var cancelled = _fetchScope;
+        _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        cancelled.Cancel();
+        lock (_pending)
+        {
+            _pending.Clear();
+            _current.Clear();
+            foreach (var import in _imports)
+            {
+                import.Cancel.Cancel();
+            }
+
+            _imports.Clear();
+        }
     }
 
     /// <summary>Aborts the fetches in flight. The page that owned them is gone.</summary>
@@ -370,7 +398,7 @@ internal sealed class LinkResourceLoader
             // HTML §4.6.7.17: the link's load waits for its critical
             // subresources, the imported sheets. A failed import does not fail
             // the link, as CSSOM gives it no effect on the importing sheet.
-            var cancel = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            var cancel = CancellationTokenSource.CreateLinkedTokenSource(FetchToken);
             var sheetFetch = LoadLinkSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link), link, cancel.Token);
             return new Request(link, sheetFetch, () =>
             {
@@ -413,7 +441,7 @@ internal sealed class LinkResourceLoader
         var moduleFetch = _scripts.FetchSourceAsync(
             url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous,
             SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
-            Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, _ct);
+            Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, FetchToken);
         return new Request(link, moduleFetch, () =>
             moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is { HasJavaScriptMimeType: true } fetched && _session.PreloadModule(url, fetched.Text), null);
     }
@@ -431,10 +459,10 @@ internal sealed class LinkResourceLoader
 
         var fetch = asValue.ToLowerInvariant() switch
         {
-            "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, _ct)),
+            "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, FetchToken)),
             "script" => Succeeded(_scripts.FetchSourceAsync(url, SubresourceFetch.ModeOf(link),
                 SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp,
-                Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, _ct)),
+                Js.Hosting.DocumentReferrers.ForElement(link), _client.LocalFiles, FetchToken)),
             var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link), link),
         };
         return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result, null);
@@ -471,7 +499,7 @@ internal sealed class LinkResourceLoader
         }
 
         var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, url, SubresourceFetch.ClientFor(_client, link), cors, "*/*",
-            SubresourceFetch.MetadataOf(link, PreloadDestination(destination)), _ct).ConfigureAwait(false);
+            SubresourceFetch.MetadataOf(link, PreloadDestination(destination)), FetchToken).ConfigureAwait(false);
         return fetched.IsOk;
     }
 
@@ -509,7 +537,7 @@ internal sealed class LinkResourceLoader
             }
 
             _requestedImports.Add(rule, rule);
-            var cancel = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            var cancel = CancellationTokenSource.CreateLinkedTokenSource(FetchToken);
             var load = new ImportLoad(sheet, _stylesheets.Imports.LoadRuleAsync(rule, chain, cancel.Token), cancel);
             lock (_pending)
             {

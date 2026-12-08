@@ -477,6 +477,18 @@ internal static partial class WebXhrBindings
         }
 
         var pending = FetchBinding.TrackFetch(runtime);
+        // HTML "abort a document" cancels the fetch, and [XHR] "handle errors" turns the aborted network error
+        // into the request error steps for abort.
+        var stoppedByDocument = false;
+        var stop = ScriptFetchStops.Register(runtime, () =>
+        {
+            if (ReferenceEquals(x.Cts, cts))
+            {
+                stoppedByDocument = true;
+                x.StopTimeout();
+                cts.Cancel();
+            }
+        });
         _ = Task.Run(async () =>
         {
             using var pendingFetch = pending;
@@ -500,18 +512,19 @@ internal static partial class WebXhrBindings
 
             WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
             {
+                stop.Dispose();
                 if (request.Aborted || !ReferenceEquals(x.Cts, cts))
                 {
                     return;
                 }
 
-                // Only abort and the timeout cancel the token, and abort returned above.
+                // Only abort, a document stop and the timeout cancel the token, and abort returned above.
                 // A timeout after the whole body arrived does not fail the request.
                 x.StopTimeout();
                 if (result.IsErr && cts.IsCancellationRequested)
                 {
                     x.Cts = null;
-                    RequestError(realm, x, "timeout");
+                    RequestError(realm, x, stoppedByDocument ? "abort" : "timeout");
                     return;
                 }
 

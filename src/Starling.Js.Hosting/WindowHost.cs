@@ -47,6 +47,9 @@ public sealed class WindowHost
         }
     }
 
+    /// <summary>HTML window.stop(): stop loading the window's navigable.</summary>
+    public void Stop() => _state.StopLoading?.Invoke();
+
     /// <summary>HTML: the blur() method steps are to do nothing.</summary>
     public void Blur()
     {

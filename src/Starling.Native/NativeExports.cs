@@ -52,7 +52,7 @@ public static unsafe partial class NativeExports
         try
         {
             // Once the session leaves the table no stop can reach its load, so end it here.
-            native.Stop();
+            native.Abandon();
             native.Page.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
         catch (Exception ex)

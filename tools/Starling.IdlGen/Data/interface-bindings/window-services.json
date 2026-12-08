@@ -26,7 +26,7 @@
       "members": ["scrollX", "scrollY", "pageXOffset", "pageYOffset", "screen", "visualViewport", "matchMedia", "moveTo", "moveBy", "resizeTo", "resizeBy", "screenX", "screenLeft", "screenY", "screenTop", "outerWidth", "outerHeight"] },
     { "interface": "Window", "implementation": "DocumentAddress", "members": ["origin", "isSecureContext"] },
     { "interface": "Window", "implementation": "WindowHost",
-      "members": ["navigator", "clientInformation", "locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar", "status", "close", "closed", "blur", "originAgentCluster", "crossOriginIsolated", "captureEvents", "releaseEvents", "external", "alert", "confirm", "prompt", "print", "trustedTypes"] }
+      "members": ["navigator", "clientInformation", "locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar", "status", "close", "closed", "stop", "blur", "originAgentCluster", "crossOriginIsolated", "captureEvents", "releaseEvents", "external", "alert", "confirm", "prompt", "print", "trustedTypes"] }
   ],
   "implementedAs": {
     "Window.pageXOffset": "ScrollX", "Window.pageYOffset": "ScrollY", "Window.screenLeft": "ScreenX", "Window.screenTop": "ScreenY"

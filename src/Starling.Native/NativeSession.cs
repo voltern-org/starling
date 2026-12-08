@@ -6,14 +6,22 @@ using Starling.Engine;
 namespace Starling.Native;
 
 /// <summary>
-/// A page session, the cancellation source of the load in flight so another thread can stop it, the
-/// session's last failure so any thread can read it, and the host's receiver of load frames.
+/// A page session, the load in flight so another thread can stop it, the session's last failure so any thread can
+/// read it, and the host's receiver of load frames.
 /// </summary>
 internal sealed unsafe class NativeSession(PageSession page)
 {
-    private CancellationTokenSource? _load;
+    private NativeLoad? _load;
     private NativeFailure? _lastFailure;
     private LoadFrameCallback? _loadFrame;
+
+    // Not disposed: a stop on another thread may still be cancelling it, and it owns no timer or wait handle.
+    private sealed class NativeLoad
+    {
+        public CancellationTokenSource Abandon { get; } = new();
+
+        public volatile bool Stopped;
+    }
 
     public PageSession Page { get; } = page;
 
@@ -28,35 +36,54 @@ internal sealed unsafe class NativeSession(PageSession page)
 
     public void Record(NativeFailure failure) => Volatile.Write(ref _lastFailure, failure);
 
-    /// <summary>Runs a load and returns null, or the failure, which is <see cref="NativeErrorCode.Stopped"/> after <see cref="Stop"/>.</summary>
+    /// <summary>Runs a load and returns null, or the failure, which is <see cref="NativeErrorCode.Stopped"/> after
+    /// <see cref="Stop"/> or <see cref="Abandon"/>.</summary>
     public NativeFailure? Load(
         Func<PageSession, CancellationToken, Task<Result<PageState, RenderError>>> load)
     {
-        // Not disposed: a stop on another thread may still be cancelling it, and it owns no timer or wait handle.
-        var source = new CancellationTokenSource();
-        Volatile.Write(ref _load, source);
+        var current = new NativeLoad();
+        Volatile.Write(ref _load, current);
         try
         {
-            var result = load(Page, source.Token).GetAwaiter().GetResult();
+            var result = load(Page, current.Abandon.Token).GetAwaiter().GetResult();
             if (result.IsOk)
             {
                 return null;
             }
 
-            var code = source.IsCancellationRequested ? NativeErrorCode.Stopped : NativeErrorCode.Other;
+            var code = Ended(current) ? NativeErrorCode.Stopped : NativeErrorCode.Other;
             return new NativeFailure(code, result.Error.Message);
         }
-        catch (Exception ex) when (source.IsCancellationRequested)
+        catch (Exception ex) when (Ended(current))
         {
             return new NativeFailure(NativeErrorCode.Stopped, ex.GetBaseException().Message);
         }
         finally
         {
-            Interlocked.CompareExchange(ref _load, null, source);
+            Interlocked.CompareExchange(ref _load, null, current);
         }
     }
 
-    public void Stop() => Volatile.Read(ref _load)?.Cancel();
+    private static bool Ended(NativeLoad load) => load.Stopped || load.Abandon.IsCancellationRequested;
+
+    /// <summary>HTML "stop loading a navigable": see <see cref="PageSession.Stop"/>. A load that has not reached the
+    /// page session yet is abandoned.</summary>
+    public void Stop()
+    {
+        if (Volatile.Read(ref _load) is not { } current)
+        {
+            return;
+        }
+
+        current.Stopped = true;
+        if (!Page.Stop())
+        {
+            current.Abandon.Cancel();
+        }
+    }
+
+    /// <summary>Cancels the load in flight, at any stage. The previous page stays.</summary>
+    public void Abandon() => Volatile.Read(ref _load)?.Abandon.Cancel();
 
     // Runs on an engine thread while the session call that started the load is still blocked.
     private void PublishLoadFrame(RenderedBitmap frame)

@@ -18,7 +18,8 @@ namespace Starling.Engine;
 
 /// <summary>Owns one live page. Operations are serialized and need no UI dispatcher.</summary>
 /// <remarks>
-/// Navigation commits after load settles. Failed or cancelled loads keep the old page.
+/// Navigation commits after load settles. Failed or cancelled loads keep the old page. A load that <see cref="Stop"/>
+/// ends after its first frame commits, stopped.
 /// Call AdvanceAsync to drive timers and animation frames. No background frame loop runs.
 /// Returned state, query results, logs and pixels are snapshots owned by the caller.
 /// </remarks>
@@ -43,6 +44,44 @@ public sealed partial class PageSession : IAsyncDisposable
     private long _frameTimeMs;
     // What the current call's last navigation did with its response; null until a call loads one.
     private NavigationResult? _lastNavigation;
+    private readonly Lock _stopLock = new();
+    // The load that Stop ends; null when none is in progress. Read and written under _stopLock.
+    private LoadInProgress? _loading;
+
+    private sealed class LoadInProgress(CancellationTokenSource navigation, DocumentStop document)
+    {
+        public CancellationTokenSource Navigation { get; } = navigation;
+        public DocumentStop Document { get; } = document;
+        public bool FirstFrameShown { get; set; }
+    }
+
+    /// <summary>HTML "stop loading a navigable" for the load in progress; safe from any thread. Before the load's
+    /// first frame, the load throws <see cref="OperationCanceledException"/> and the previous page stays. After it,
+    /// the load returns at once with the new page, stopped: the page's fetches are cancelled, and it fires no
+    /// <c>DOMContentLoaded</c> that had not fired, no <c>load</c> and no <c>pageshow</c>.</summary>
+    /// <returns>False when no load was in progress, so the stop did nothing. A call that waits for the session to
+    /// start its load is not yet in progress.</returns>
+    public bool Stop()
+    {
+        lock (_stopLock)
+        {
+            if (_loading is null)
+            {
+                return false;
+            }
+
+            if (_loading.FirstFrameShown)
+            {
+                _loading.Document.Request();
+            }
+            else
+            {
+                _loading.Navigation.Cancel();
+            }
+
+            return true;
+        }
+    }
 
     /// <summary>Creates a session with no page loaded.</summary>
     /// <param name="options">The viewport and render settings, or null for an 800 by 600 viewport.</param>
@@ -288,7 +327,8 @@ public sealed partial class PageSession : IAsyncDisposable
     /// <summary>Receives the first frame of each load of a document with scripts, before the load returns. The frame
     /// comes once parser-blocking scripts, style sheets and fonts are done. It comes before deferred and async scripts,
     /// images and the load event. The receiver runs on an engine thread while the session is locked, so it must not
-    /// call the session. It owns the bitmap. When the load then fails or stops, <see cref="NeedsRenderAsync"/> is true.
+    /// call the session. It owns the bitmap. When the load then fails or its token is cancelled,
+    /// <see cref="NeedsRenderAsync"/> is true.
     /// Null paints no such frame. A load reads this property when it reaches its first frame.</summary>
     public Action<RenderedBitmap>? LoadFrame { get; set; }
 
@@ -321,6 +361,12 @@ public sealed partial class PageSession : IAsyncDisposable
         var outgoingUnloaded = false;
         var document = new object();
         using var navigation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var loading = new LoadInProgress(navigation, new DocumentStop());
+        lock (_stopLock)
+        {
+            _loading = loading;
+        }
+
         // HTML "checking if unloading is canceled": beforeunload fires first. There is no prompt to stay.
         // From then on the outgoing page cannot start another navigation.
         _activeDocument = null;
@@ -339,12 +385,18 @@ public sealed partial class PageSession : IAsyncDisposable
                     return pending;
                 },
                 NavigationRequested = NavigationRequestsOf(document),
+                Stop = loading.Document,
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
             var result = await _engine.NavigateDocumentAsync(url, request, content, userActivation, options, _http, page =>
                 {
                     firstPaint = page;
+                    lock (_stopLock)
+                    {
+                        loading.FirstFrameShown = true;
+                    }
+
                     // Paint now, before the rest of the load mutates the page. Only the pixels leave the session.
                     if (LoadFrame is { } receive)
                     {
@@ -401,6 +453,11 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         finally
         {
+            lock (_stopLock)
+            {
+                _loading = null;
+            }
+
             _loadingDocument = null;
             if (framePublished)
             {
