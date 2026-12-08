@@ -14,6 +14,9 @@
     <ApplicationId>dev.starling.mauibrowser</ApplicationId>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
+    <PublishAot>true</PublishAot>
+    <!-- Report each trim and AOT warning at its call site, not one summary per assembly. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -31,5 +34,31 @@
     <PackageReference Include="Wasmtime" GeneratePathProperty="true" />
     <NativeReference Include="$(PkgWasmtime)/runtimes/osx-arm64/native/libwasmtime.dylib" Kind="Dynamic" />
   </ItemGroup>
+
+  <!--
+    Mac Catalyst falls back to iOS package assets. Native AOT links their static libraries,
+    and the Mac Catalyst linker rejects iOS objects. These come from the opt-in WebGPU
+    backend (wgpu-native and SDL), which the sample does not use.
+  -->
+  <Target Name="ExcludeIosStaticLibraries" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.Extension)' == '.a' And $([System.String]::new('%(NativeCopyLocalItems.Identity)').Contains('/runtimes/ios'))" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Silk.NET binds SDL statically on Mac TFMs. Turn that path off so Native AOT compiles no SDL calls. -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="SILK_NET_SDL_SDL_ENABLE_PINVOKE_OVERRIDE_0" Value="false" Trim="true" />
+  </ItemGroup>
+
+  <!--
+    The SDK still makes the linker require every __Internal P/Invoke it finds before compilation,
+    including the SDL calls the switch removed. No SDL library ships with the app.
+  -->
+  <Target Name="ExcludeSdlNativeSymbols" AfterTargets="_LoadLinkerOutput">
+    <ItemGroup>
+      <_ProcessedReferenceNativeSymbol Remove="@(_ProcessedReferenceNativeSymbol)" Condition="$([System.String]::new('%(Identity)').StartsWith('_SDL_'))" />
+    </ItemGroup>
+  </Target>
 
 </Project>
