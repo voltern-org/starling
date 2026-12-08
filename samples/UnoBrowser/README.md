@@ -12,6 +12,29 @@ dotnet run -c Release
 
 A Debug build adds the Uno Studio toolbar in the top left corner. It sits over the back and forward buttons. Drag it aside.
 
+## Run with the script
+
+From the repository root, build and start a Release build on CoreCLR:
+
+```bash
+tools/run-uno-browser.sh
+```
+
+Publish and start a Native AOT build instead:
+
+```bash
+tools/run-uno-browser.sh --aot
+```
+
+| Mode | Output | First build |
+|---|---|---|
+| Default | `artifacts/uno-browser/coreclr/Starling.UnoBrowser` | About 1 minute |
+| `--aot` | `artifacts/uno-browser/aot/Starling.UnoBrowser` | About 2 minutes |
+
+The script rebuilds when the sample, shared browser input, engine source or root build settings change. Otherwise it starts the existing app. A second run waits while another run builds.
+
+Uno's macOS and Windows runtime assemblies report trim and AOT warnings. The project keeps those two summary warnings, IL2104 and IL3053, from failing the publish.
+
 ## Limits
 
 - Pages render at one device pixel per CSS pixel.

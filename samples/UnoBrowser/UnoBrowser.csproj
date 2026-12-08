@@ -12,6 +12,12 @@
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
     <UnoFeatures>SkiaRenderer</UnoFeatures>
+    <!--
+      PublishAot is passed only to the Native AOT publish in tools/run-uno-browser.sh. Set here, it would
+      also apply its runtime switches to dotnet run. Uno's macOS and Windows runtime assemblies report trim
+      and AOT warnings that the app cannot fix.
+    -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2104;IL3053</WarningsNotAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
