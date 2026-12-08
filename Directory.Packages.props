@@ -77,6 +77,9 @@
          Controls reference under central package management. -->
     <PackageVersion Include="Microsoft.Maui.Controls" Version="11.0.0" />
 
+    <!-- Goo browser sample (samples/GooBrowser). -->
+    <PackageVersion Include="Goo" Version="0.32.13" />
+
     <!-- Analyzers (PrivateAssets in Directory.Build.props) -->
     <PackageVersion Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="9.0.0" />
     <PackageVersion Include="Roslynator.Analyzers" Version="4.13.1" />

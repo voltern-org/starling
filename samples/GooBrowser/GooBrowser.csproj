@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Starling.Samples.GooBrowser</RootNamespace>
+    <AssemblyName>Starling.GooBrowser</AssemblyName>
+    <!-- Goo loads MoltenVK from the app folder. A build without a runtime identifier leaves it under runtimes/. -->
+    <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Goo" />
+    <Compile Include="../BrowserInput/BrowserInputQueue.cs" Link="BrowserInputQueue.cs" />
+    <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

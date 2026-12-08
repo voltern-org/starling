@@ -367,6 +367,16 @@ Source: <https://github.com/unoplatform/uno>
 
 License: Apache-2.0.
 
+## Goo
+
+Package: `Goo` and the native libraries it brings in, such as MoltenVK, SDL and
+HarfBuzz. Only `samples/GooBrowser` uses it.
+
+Source: <https://github.com/obselate/goo>
+
+License: MIT. The package's `THIRD-PARTY-NOTICES.md` lists the licenses of its
+native libraries.
+
 ## Open Sans
 
 Path: `src/Starling.Paint/Resources/Fonts/OpenSans-Regular.ttf`
