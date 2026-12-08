@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using SixLabors.Fonts;
@@ -25,20 +26,91 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 {
     private readonly FontResolver _fonts;
     private readonly FontSelector _selector;
-    // Per-measurer shape cache. SixLabors.Fonts applies
-    // kerning and contextual shaping within the text passed to one Shape call;
-    // separate Starling layout runs are shaped independently, so no adjustment
-    // can cross those boundaries. With the font collection and text options
-    // fixed for this measurer, the same (text, size, spec) produces the same
-    // origin-relative glyph advances. Layout and paint treat the cached run as
-    // read-only, so the same instance can back many TextFragments.
-    // Article-class pages repeat common tokens ("the", " ", ",", digits)
-    // hundreds of times; without the cache, those repeated runs and fallback
-    // per-word shapes would re-enter SixLabors.Fonts each time.
-    private readonly ConcurrentDictionary<ShapeCacheKey, ShapedRun> _shapeCache = new();
+    // SixLabors.Fonts applies kerning and contextual shaping within the text
+    // passed to one Shape call; separate Starling layout runs are shaped
+    // independently, so no adjustment can cross those boundaries. With the font
+    // collection and text options fixed for this measurer, the same
+    // (text, size, spec) produces the same origin-relative glyph advances.
+    // Layout and paint treat the cached run as read-only, so the same instance
+    // can back many TextFragments. Article-class pages repeat common tokens
+    // ("the", " ", ",", digits) hundreds of times; without the cache, those
+    // repeated runs and fallback per-word shapes would re-enter SixLabors.Fonts
+    // each time.
+    private readonly ShapeCache _shapeCache = new();
     private bool _disposed;
 
     private readonly record struct ShapeCacheKey(string Text, float Size, FontSpec Spec);
+
+    // A painter keeps one measurer for the life of a page, and editing a text
+    // node shapes a new string on every keystroke, so the cache keeps only the
+    // runs used recently. A hit in the previous generation moves the run to the
+    // current one. When the current generation fills, the previous one is
+    // dropped, which holds the cache under twice the generation budget.
+    private sealed class ShapeCache
+    {
+        // Weight tracks retained memory: a cached run costs about as much as
+        // EntryWeight characters, plus the glyph arrays for its own characters.
+        private const int EntryWeight = 12;
+        private const int GenerationBudget = 256 * 1024;
+
+        private readonly Lock _gate = new();
+        private Dictionary<ShapeCacheKey, ShapedRun> _current = [];
+        private Dictionary<ShapeCacheKey, ShapedRun> _previous = [];
+        private int _currentWeight;
+
+        public bool TryGet(ShapeCacheKey key, [MaybeNullWhen(false)] out ShapedRun run)
+        {
+            lock (_gate)
+            {
+                if (_current.TryGetValue(key, out run))
+                {
+                    return true;
+                }
+
+                if (!_previous.Remove(key, out run))
+                {
+                    return false;
+                }
+
+                AddCurrent(key, run);
+                return true;
+            }
+        }
+
+        public void Add(ShapeCacheKey key, ShapedRun run)
+        {
+            lock (_gate)
+            {
+                AddCurrent(key, run);
+            }
+        }
+
+        public void Clear()
+        {
+            lock (_gate)
+            {
+                _current = [];
+                _previous = [];
+                _currentWeight = 0;
+            }
+        }
+
+        private void AddCurrent(ShapeCacheKey key, ShapedRun run)
+        {
+            if (!_current.TryAdd(key, run))
+            {
+                return;
+            }
+
+            _currentWeight += key.Text.Length + EntryWeight;
+            if (_currentWeight >= GenerationBudget)
+            {
+                _previous = _current;
+                _current = [];
+                _currentWeight = 0;
+            }
+        }
+    }
 
     public ImageSharpTextMeasurer(FontResolver? fonts = null, FontFaceRegistry? webFonts = null)
     {
@@ -88,19 +160,20 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
         var size = (float)fontSize;
         var key = new ShapeCacheKey(text, size, spec);
-        if (_shapeCache.TryGetValue(key, out var hit))
+        if (_shapeCache.TryGet(key, out var hit))
         {
             return hit;
         }
 
         var shaped = ShapeRun(text, GetFont(size, spec), spec.DisableKerning);
-        _shapeCache[key] = shaped;
+        _shapeCache.Add(key, shaped);
         return shaped;
     }
 
     /// <summary>
     /// Lays out <paramref name="text"/> in <paramref name="font"/> once and keeps both the layout pen positions
-    /// and the glyph ids and origins paint draws, so paint never lays the text out again.
+    /// and the glyph ids and origins paint draws, so glyph-mask paint never lays the text out again. The run
+    /// does not keep the SixLabors text block, which costs several times the glyph data.
     /// </summary>
     internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning)
     {
@@ -139,7 +212,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             paintGlyphs.Add(new PaintGlyph(i, gm.GlyphId, face, gm.Bounds.X - offset.X, gm.Bounds.Y - offset.Y));
         }
 
-        return new ImageSharpShapedRun(text, font, textBlock, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning)
+        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning)
         {
             GlyphsInSourceOrder = inSourceOrder,
         };
@@ -332,27 +405,21 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 internal readonly record struct PaintGlyph(int GlyphIndex, ushort GlyphId, int Face, float X, float Y);
 
 /// <summary>
-/// ImageSharp-backed shaped run that carries the prepared SixLabors text block
-/// and the positioned glyphs through layout into paint.
+/// ImageSharp-backed shaped run that carries the positioned glyphs through
+/// layout into paint.
 /// </summary>
 internal sealed class ImageSharpShapedRun : ShapedRun
 {
     private TextBlock? _textBlock;
     private readonly bool _disableKerning;
 
-    /// <summary>
-    /// Initializes an ImageSharp-backed shaped run. A null
-    /// <paramref name="textBlock"/> is shaped from <paramref name="text"/> on
-    /// first use.
-    /// </summary>
-    public ImageSharpShapedRun(string text, Font font, TextBlock? textBlock, ShapedGlyph[] glyphs, double advance,
+    public ImageSharpShapedRun(string text, Font font, ShapedGlyph[] glyphs, double advance,
         Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning = false)
         : base(glyphs, advance)
     {
         Origins = origins;
         Text = text;
         Font = font;
-        _textBlock = textBlock;
         _disableKerning = disableKerning;
         Faces = faces;
         PaintGlyphs = paintGlyphs;
@@ -381,7 +448,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     public PaintGlyph[] PaintGlyphs { get; }
 
     /// <summary>
-    /// The prepared SixLabors text block, for a draw the glyph raster cache cannot serve.
+    /// The SixLabors text block for a draw the glyph raster cache cannot serve, shaped on first use.
     /// </summary>
     public TextBlock TextBlock => Volatile.Read(ref _textBlock) ?? CreateTextBlock();
 
@@ -391,7 +458,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
         return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
     }
 
-    /// <summary>The cached TextBlock can be reused when the draw size matches the
+    /// <summary>The run can be drawn as shaped when the draw size matches the
     /// font this run was shaped with.</summary>
     public override bool CanReuseAtSize(double fontSize) => Font.Size == fontSize;
 
@@ -437,8 +504,6 @@ internal sealed class ImageSharpShapedRun : ShapedRun
             }
         }
 
-        // Layout slices every word of a run and keeps only the fragments of its
-        // last pass, so the text block is shaped only when paint falls back to it.
-        return new ImageSharpShapedRun(sliceText, Font, textBlock: null, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning);
+        return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning);
     }
 }

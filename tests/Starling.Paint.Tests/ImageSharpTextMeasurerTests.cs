@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using AwesomeAssertions;
 using SixLabors.Fonts;
 using Starling.Css.Cascade;
@@ -38,7 +39,7 @@ public sealed class ImageSharpTextMeasurerTests
             new ShapedGlyph(1, 0, 0), new ShapedGlyph(2, 4, 0),
             new ShapedGlyph(3, 8, 0), new ShapedGlyph(4, 12, 0),
         };
-        var run = new ImageSharpShapedRun("ab", font, new TextBlock("ab", new TextOptions(font)), glyphs, 16d, [font], [], []);
+        var run = new ImageSharpShapedRun("ab", font, glyphs, 16d, [font], [], []);
 
         var act = () => run.Slice(0, 4);
         act.Should().NotThrow("glyph-index slicing must clamp to the character string for non-1:1 runs");
@@ -93,6 +94,31 @@ public sealed class ImageSharpTextMeasurerTests
         sansSerif.Should().NotBeApproximately(openSans, 0.5,
             "CSS sans-serif must resolve to a system family on hosts that have one — the regression collapsed it back to bundled OpenSans");
     }
+
+    [TestMethod]
+    public void A_shape_is_released_after_much_more_text_is_shaped()
+    {
+        using var measurer = new ImageSharpTextMeasurer();
+        var early = ShapeEarlyRun(measurer);
+
+        // Editing a long text node shapes a new string on every keystroke.
+        var filler = new string('m', 95);
+        for (var i = 0; i < 10_000; i++)
+        {
+            measurer.Shape(i.ToString("D5", CultureInfo.InvariantCulture) + filler, FontSize, FontSpec.Default);
+        }
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        early.IsAlive.Should().BeFalse("a long-lived measurer must not keep every string it has shaped");
+        GC.KeepAlive(measurer);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ShapeEarlyRun(ImageSharpTextMeasurer measurer)
+        => new(measurer.Shape("shaped first", FontSize, FontSpec.Default));
 
     [TestMethod]
     public void Empty_string_measures_zero()
