@@ -6,15 +6,21 @@ A bar sweeps along the top of the page while a load runs. It also shows when any
 
 ## Run with the script
 
-From the repository root, publish the engine library, build the app and start it:
+From the repository root, publish the engine library and the bookmark plugin, build the app and start it:
 
 ```bash
 tools/run-swift-browser.sh https://example.com/
 ```
 
-The URL is optional. The library goes to `artifacts/swift-browser/lib` and the release build of the app to `artifacts/swift-browser/build`. The first run takes about 90 seconds.
+The URL is optional. The sidebar shows the [WasmDirectPlugin](../WasmDirectPlugin) bookmarks unless `STARLING_PLUGIN_URL` or `STARLING_PLUGIN_WASM` is set. To run with no sidebar, set `STARLING_PLUGIN_WASM` to the empty string:
 
-The script republishes the library when engine source or root build settings change. It rebuilds the app when its sources or the library change. Otherwise it starts the existing app. A second run waits while another run builds.
+```bash
+STARLING_PLUGIN_WASM= tools/run-swift-browser.sh https://example.com/
+```
+
+The library goes to `artifacts/swift-browser/lib` and the release build of the app to `artifacts/swift-browser/build`. The first run takes about 90 seconds.
+
+The script republishes the library when engine source or root build settings change. It republishes the plugin when its project changes, and rebuilds the app when its sources or the library change. Otherwise it starts the existing app. A second run waits while another run builds.
 
 ## Build on macOS arm64
 
@@ -44,12 +50,12 @@ Set `STARLING_PLUGIN_WASM` to the path of a WebAssembly plugin to show it in the
 
 In both modes the main page opens only `http` and `https` addresses with a host. It ignores any other request.
 
-Build the example plugin, then run the app with it:
+To run the app you built yourself with the example plugin, publish the plugin first:
 
 ```bash
 dotnet publish samples/WasmDirectPlugin/Plugin -c Release
 ```
 
 ```bash
-STARLING_PLUGIN_WASM="$PWD/samples/WasmDirectPlugin/Plugin/bin/Release/net10.0-netwasm/publish/WasmDirectPlugin.wasm" tools/run-swift-browser.sh https://example.com/
+STARLING_PLUGIN_WASM="$PWD/samples/WasmDirectPlugin/Plugin/bin/Release/net10.0-netwasm/publish/WasmDirectPlugin.wasm" samples/SwiftHost/.build/debug/SwiftHost https://example.com/
 ```

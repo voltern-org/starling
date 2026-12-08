@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # tools/run-swift-browser.sh — run the Swift AppKit sample on macOS arm64.
-# Publishes the engine library and builds the app first when either is missing or older than its sources.
+# Publishes the engine library, the bookmark plugin and the app first when any is missing or older than its sources.
+# The sidebar shows the bookmark plugin unless STARLING_PLUGIN_URL or STARLING_PLUGIN_WASM is set.
+# Set STARLING_PLUGIN_WASM to the empty string for no sidebar.
 #
 # Usage: tools/run-swift-browser.sh [url]
 #   Engine library (Native AOT)  artifacts/swift-browser/lib
+#   Bookmark plugin              samples/WasmDirectPlugin/Plugin/bin/Release/net10.0-netwasm/publish/WasmDirectPlugin.wasm
 #   App (Swift release build)    artifacts/swift-browser/build/release/SwiftHost
 set -euo pipefail
 
@@ -20,6 +23,9 @@ build="$out/build"
 exe="$build/release/SwiftHost"
 lib_stamp="$out/.lib-built"
 app_stamp="$out/.app-built"
+plugin_project="$root/samples/WasmDirectPlugin/Plugin"
+plugin_wasm="$plugin_project/bin/Release/net10.0-netwasm/publish/WasmDirectPlugin.wasm"
+plugin_stamp="$out/.plugin-built"
 # Outside the folders a build deletes.
 lock="$root/artifacts/swift-browser.lock"
 
@@ -84,6 +90,23 @@ if [[ ! -x "$exe" ]] || newer_than "$app_stamp" "$package/Sources" "$package/Pac
     STARLING_LIB_DIR="$lib" swift build -c release --package-path "$package" --scratch-path "$build"
     mv "$started" "$app_stamp"
 fi
+
+default_plugin=false
+if [[ -z "${STARLING_PLUGIN_URL+set}" && -z "${STARLING_PLUGIN_WASM+set}" ]]; then
+    default_plugin=true
+fi
+if $default_plugin && { [[ ! -f "$plugin_wasm" ]] || newer_than "$plugin_stamp" "$plugin_project"; }; then
+    started="$(mktemp)"
+    echo "Publishing the bookmark plugin..."
+    dotnet publish "$plugin_project" -c Release
+    mv "$started" "$plugin_stamp"
+fi
 release_lock
+
+if $default_plugin; then
+    export STARLING_PLUGIN_WASM="$plugin_wasm"
+elif [[ -z "${STARLING_PLUGIN_WASM-unset}" ]]; then
+    unset STARLING_PLUGIN_WASM
+fi
 
 exec "$exe" "$@"
