@@ -1191,6 +1191,15 @@ public ref partial struct JsParser
         {
             if (Match(JsTokenKind.Dot))
             {
+                // §13.3 — `MemberExpression . PrivateIdentifier` is a MemberExpression.
+                if (_current.Kind == JsTokenKind.PrivateIdentifier)
+                {
+                    var pt = Advance();
+                    node = new MemberExpression(node,
+                        new PrivateNameExpression(PrivateNameOf(pt), pt.Start, pt.End),
+                        Computed: false, Optional: false, node.Start, pt.End);
+                    continue;
+                }
                 var prop = ExpectIdentifierName("expected property name after '.'");
                 node = new MemberExpression(node,
                     new Identifier(Name(prop), prop.Start, prop.End),

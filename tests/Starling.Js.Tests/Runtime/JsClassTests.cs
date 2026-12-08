@@ -515,6 +515,22 @@ public class JsClassTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#prod-MemberExpression", "13.3")]
+    public void New_constructs_a_private_member_with_and_without_arguments()
+    {
+        Eval(@"
+            class Box { constructor(v) { this.v = v === undefined ? 5 : v; } }
+            class C {
+                #ctor = Box;
+                withArgs() { return new this.#ctor(37).v; }
+                bare() { return (new this.#ctor).v; }
+            }
+            var c = new C();
+            c.withArgs() + c.bare();
+        ").AsNumber.Should().Be(42);
+    }
+
+    [TestMethod]
     public void Private_name_visible_to_direct_eval()
     {
         // §19.2.1.1 — a direct eval inherits the enclosing class's private
