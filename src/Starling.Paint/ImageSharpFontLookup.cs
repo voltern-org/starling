@@ -70,6 +70,11 @@ internal static class ImageSharpFontLookup
     {
         try
         {
+            if (OperatingSystem.IsMacCatalyst())
+            {
+                return new SystemFontFallback(null, MacCatalystFonts.LoadFallbackFamilies());
+            }
+
             return new SystemFontFallback(SystemFonts.FallbackResolver, [.. SystemFonts.Families]);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

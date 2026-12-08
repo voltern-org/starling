@@ -8,18 +8,15 @@ using SixLabors.Fonts.Unicode;
 namespace Starling.Paint;
 
 /// <summary>
-/// Per-code-point fallback to an installed font. It asks the operating
-/// system's font matcher and accepts the answer only when SixLabors.Fonts can
-/// load that face and it maps the code point. The system can name a face in
-/// an outline format SixLabors.Fonts cannot read (macOS PingFang has no
-/// <c>loca</c> table); only then does it search the installed families.
+/// Per-code-point fallback to an installed font. If no native matcher is
+/// available, or its chosen face is unreadable, search the installed families.
 /// </summary>
 internal sealed class SystemFontFallback : IFontFallbackResolver
 {
     private static readonly Tag[] s_bitmapTables = [Tag.Parse("sbix"), Tag.Parse("CBDT")];
     private static readonly Tag[] s_colorTables = [Tag.Parse("COLR"), Tag.Parse("SVG ")];
 
-    private readonly IFontFallbackResolver _system;
+    private readonly IFontFallbackResolver? _system;
     private readonly IReadOnlyList<FontFamily> _installed;
     private readonly ConcurrentDictionary<(int CodePoint, FontStyle Style), FontFamily?> _resolved = new();
 
@@ -28,7 +25,7 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
     private readonly Lock _hitsLock = new();
     private FontFamily[] _hits = [];
 
-    public SystemFontFallback(IFontFallbackResolver system, IReadOnlyList<FontFamily> installed)
+    public SystemFontFallback(IFontFallbackResolver? system, IReadOnlyList<FontFamily> installed)
     {
         _system = system;
         _installed = installed;
@@ -58,20 +55,21 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
 
     private FontFamily? Search(CodePoint codePoint, FontFamily requested, FontStyle style, CultureInfo? culture)
     {
-        if (!_system.TryResolve(codePoint, requested, style, culture, out var matched))
+        if (_system is not null)
         {
-            return null;
-        }
-
-        switch (Check(matched, codePoint, style))
-        {
-            case Coverage.Drawable:
-                return Remember(matched);
-            case Coverage.BitmapOnly:
-                // Another installed face rarely has the glyph, and a full
-                // search loads every font. A missing-glyph box is better than
-                // drawing nothing.
+            if (!_system.TryResolve(codePoint, requested, style, culture, out var matched))
+            {
                 return null;
+            }
+
+            switch (Check(matched, codePoint, style))
+            {
+                case Coverage.Drawable:
+                    return Remember(matched);
+                case Coverage.BitmapOnly:
+                    // A full search would load every font for an unsupported emoji.
+                    return null;
+            }
         }
 
         foreach (var hit in Volatile.Read(ref _hits))
@@ -113,13 +111,18 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
 
     private Coverage Check(FontFamily family, CodePoint codePoint, FontStyle requested)
     {
-        if (!TryPickStyle(family, requested, out var style) || !LoadableFontFaces.CanLoad(family, style))
+        if (!TryPickStyle(family, requested, out var style) || !family.TryGetMetrics(style, out var metrics))
         {
             return Coverage.Unusable;
         }
 
         try
         {
+            if ((_system is null && !FontCmapCoverage.MayContain(metrics, codePoint.Value)) || !LoadableFontFaces.CanLoad(metrics))
+            {
+                return Coverage.Unusable;
+            }
+
             var font = family.CreateFont(16f, style);
             if (!font.TryGetGlyphId(codePoint, out _))
             {

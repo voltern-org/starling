@@ -334,6 +334,53 @@ public sealed class ImageSharpFontLookupTests
         Resolve(Spec(["Probe", "Geist"]), registry).Family.Name.Should().Contain("Open Sans");
     }
 
+    [TestMethod]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-matching-algorithm", section: "5")]
+    public void Installed_families_supply_missing_glyphs_without_a_native_matcher()
+    {
+        var geist = Resolve(Spec(["Geist"]));
+        var openSans = Resolve(Spec(["Open Sans"]));
+        var options = new TextOptions(geist)
+        {
+            FontFallbackResolver = new SystemFontFallback(null, [geist.Family, openSans.Family]),
+        };
+        var glyphs = new TextBlock("AΓ", options).Measure(-1).GetGlyphMetrics().Span;
+
+        glyphs.Length.Should().Be(2);
+        glyphs[0].Font.Family.Should().Be(geist.Family);
+        glyphs[1].Font.Family.Should().Be(openSans.Family);
+        glyphs[1].GlyphId.Should().NotBe(0);
+    }
+
+    [TestMethod]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-matching-algorithm", section: "5")]
+    public void Mac_Catalyst_font_files_cover_Arabic_and_simplified_Chinese()
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsMacCatalyst())
+        {
+            Assert.Inconclusive("Requires the Mac system fonts.");
+        }
+
+        var font = Resolve(Spec(["Open Sans"]));
+        var options = new TextOptions(font)
+        {
+            FontFallbackResolver = new SystemFontFallback(null, MacCatalystFonts.LoadFallbackFamilies()),
+        };
+        foreach (var text in new[]
+        {
+            "هذا النطاق مُخصص للاستخدام في أمثلة التوثيق دون الحاجة إلى إذن. هذه ليست خدمة، يُرجى تجنب الاعتماد عليها لأغراض الاختبار والمراقبة.",
+            "该域名仅用于文档示例，无需获得许可。这并非一项服务，请勿将其用于测试和监控目的。",
+        })
+        {
+            var glyphs = new TextBlock(text, options).Measure(-1).GetGlyphMetrics().Span;
+            glyphs.Length.Should().BeGreaterThan(0);
+            foreach (var glyph in glyphs)
+            {
+                glyph.GlyphId.Should().NotBe(0, $"the font must cover U+{glyph.CodePoint.Value:X4}");
+            }
+        }
+    }
+
     /// <summary>
     /// Mirrors Google Fonts' document order — non-Latin subsets first, the Latin
     /// subset last. ASCII must shape to real glyphs from the Latin face.

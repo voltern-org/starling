@@ -21,7 +21,7 @@ namespace Starling.Paint;
 /// re-entry so misuse trips loudly instead of returning stale measurements.
 /// </para>
 /// </summary>
-public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
+public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDisposable
 {
     private readonly FontResolver _fonts;
     private readonly FontSelector _selector;
@@ -74,11 +74,8 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     /// <see cref="ImageSharpShapedRun.PaintGlyphs"/>, which hold the font's glyph ids.
     /// </para>
     /// <para>
-    /// When the metrics count matches <c>text.Length</c> (the ASCII / 1:1
-    /// case) the slice optimisation in <c>InlineLayout</c> re-engages.
-    /// For ligatures, surrogate pairs, or combining marks the counts differ
-    /// and InlineLayout falls back to per-word shaping — still cached here
-    /// by (word, size, spec), so the regression cost is bounded.
+    /// Inline layout slices runs with one glyph per UTF-16 code unit in source order.
+    /// For complex or reordered runs, it uses the cached shape of each word.
     /// </para>
     /// </summary>
     public ShapedRun Shape(string text, double fontSize, FontSpec spec)
@@ -116,9 +113,11 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
         var faces = new List<Font>(1) { font };
         var origins = new float[metrics.Length];
         var pen = 0f;
+        var inSourceOrder = true;
         for (var i = 0; i < metrics.Length; i++)
         {
             var gm = metrics[i];
+            inSourceOrder &= gm.StringIndex == i;
             glyphs[i] = new ShapedGlyph((uint)gm.CodePoint.Value, pen, 0f);
             pen += gm.Advance.Width;
             var offset = GlyphInkOffset(gm.Font, gm.GlyphId);
@@ -140,7 +139,47 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
             paintGlyphs.Add(new PaintGlyph(i, gm.GlyphId, face, gm.Bounds.X - offset.X, gm.Bounds.Y - offset.Y));
         }
 
-        return new ImageSharpShapedRun(text, font, textBlock, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning);
+        return new ImageSharpShapedRun(text, font, textBlock, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning)
+        {
+            GlyphsInSourceOrder = inSourceOrder,
+        };
+    }
+
+    int[] IBidiTextMeasurer.GetRightToLeftOrder(string[] fragments)
+    {
+        var text = string.Concat(fragments);
+        var owners = new int[text.Length];
+        var order = new int[fragments.Length];
+        var firstGlyph = new int[fragments.Length];
+        Array.Fill(firstGlyph, int.MaxValue);
+        var start = 0;
+        for (var i = 0; i < fragments.Length; i++)
+        {
+            order[i] = i;
+            owners.AsSpan(start, fragments[i].Length).Fill(i);
+            start += fragments[i].Length;
+        }
+
+        // The Unicode bidi algorithm uses the characters and paragraph direction.
+        // Layout retains the widths measured with each fragment's CSS font.
+        var options = new TextOptions(GetFont(16, FontSpec.Default)) { TextDirection = TextDirection.RightToLeft };
+        var glyphs = new TextBlock(text, options).Measure(-1).GetGlyphMetrics().Span;
+        for (var i = 0; i < glyphs.Length; i++)
+        {
+            var owner = owners[glyphs[i].StringIndex];
+            firstGlyph[owner] = Math.Min(firstGlyph[owner], i);
+        }
+
+        // The shaper can omit trailing spaces. They hang at the left of an RTL line.
+        for (var i = fragments.Length - 1; i >= 0 && string.IsNullOrWhiteSpace(fragments[i]); i--)
+        {
+            if (firstGlyph[i] == int.MaxValue)
+            {
+                firstGlyph[i] = -i - 1;
+            }
+        }
+        Array.Sort(firstGlyph, order);
+        return order;
     }
 
     // Layout reports each glyph's ink box, and the ink box sits a fixed offset from the glyph origin that a

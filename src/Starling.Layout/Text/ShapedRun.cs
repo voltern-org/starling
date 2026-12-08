@@ -50,6 +50,9 @@ public abstract class ShapedRun
     /// </summary>
     public double Advance { get; }
 
+    /// <summary>Whether the glyphs follow their source characters in logical order.</summary>
+    internal bool GlyphsInSourceOrder { get; init; } = true;
+
     /// <summary>
     /// Whether the paint backend can reuse this run's pre-shaped data to draw at
     /// <paramref name="fontSize"/> without re-shaping. The backend asks the run
@@ -69,8 +72,7 @@ public abstract class ShapedRun
     /// <para>
     /// Assumes a 1:1 glyph-to-character mapping. The caller is responsible for
     /// detecting non-1:1 cases (combining marks, surrogate pairs, ligatures,
-    /// complex script reshaping) and falling back to a per-slice shape call —
-    /// the simplest check is <c>Glyphs.Length == text.Length</c> on the source.
+    /// complex script reshaping) and reordered glyphs before slicing by character index.
     /// </para>
     /// </summary>
     /// <param name="startGlyph">Inclusive start glyph index into <see cref="Glyphs"/>.</param>

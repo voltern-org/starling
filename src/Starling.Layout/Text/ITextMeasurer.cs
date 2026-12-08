@@ -341,6 +341,12 @@ public interface ITextMeasurer
     object FontEnvironment => this;
 }
 
+/// <summary>Resolves the visual order of text fragments in a right-to-left line.</summary>
+internal interface IBidiTextMeasurer
+{
+    int[] GetRightToLeftOrder(string[] fragments);
+}
+
 /// <summary>
 /// A font's OS/2 <c>xAvgCharWidth</c> and the width of its <c>head</c>
 /// bounding box, both scaled to CSS px.
