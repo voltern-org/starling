@@ -13,17 +13,30 @@ dotnet build -t:Run -c Release
 
 Use Release. A Debug build of a Mac Catalyst app paints a page frame about 50 times slower.
 
-## Run the Native AOT build
+## Run with the script
 
-The project publishes with Native AOT. From the repository root:
+From the repository root, build and start a Release build on CoreCLR:
 
 ```bash
 tools/run-maui-browser.sh
 ```
 
-The script publishes the app to `artifacts/maui-browser/Starling.app` and starts it. It publishes again only when a file in `samples/MauiBrowser`, `src` or the root build settings is newer than the last publish. A publish takes about three minutes.
+Publish and start a Native AOT build instead:
 
-The build excludes the iOS static libraries of the opt-in WebGPU backend and turns off Silk.NET's static SDL binding. Mac Catalyst would otherwise link those iOS libraries and fail. To drop the SDL symbols, the project edits `_ProcessedReferenceNativeSymbol`, a private item of the Mac Catalyst SDK. An SDK update can break this.
+```bash
+tools/run-maui-browser.sh --aot
+```
+
+| Mode | Output | First build |
+|---|---|---|
+| Default | `artifacts/maui-browser/coreclr/Starling.app` | About 75 seconds |
+| `--aot` | `artifacts/maui-browser/aot/Starling.app` | About 3 minutes |
+
+The script builds again only when a file in `samples/MauiBrowser`, `src` or the root build settings is newer than the mode's last build. Otherwise it starts the existing app. A second run waits while another run builds.
+
+## Native AOT
+
+The Native AOT publish excludes the iOS static libraries of the opt-in WebGPU backend and turns off Silk.NET's static SDL binding. Mac Catalyst would otherwise link those iOS libraries and fail. To drop the SDL symbols, the project edits `_ProcessedReferenceNativeSymbol`, a private item of the Mac Catalyst SDK. An SDK update can break this.
 
 ## Limits
 

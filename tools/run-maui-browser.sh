@@ -1,21 +1,36 @@
 #!/usr/bin/env bash
-# tools/run-maui-browser.sh — run the Native AOT build of the MAUI browser sample
-# on Mac Catalyst. Publishes it first when it is missing or older than its sources.
+# tools/run-maui-browser.sh — run the MAUI browser sample on Mac Catalyst.
+# Builds it first when it is missing or older than its sources.
 #
-# Usage: tools/run-maui-browser.sh
+# Usage: tools/run-maui-browser.sh [--aot]
+#   (default)  Release build on CoreCLR, into artifacts/maui-browser/coreclr
+#   --aot      Native AOT publish, into artifacts/maui-browser/aot
 set -euo pipefail
+
+aot=false
+for arg in "$@"; do
+    case "$arg" in
+        --aot) aot=true ;;
+        *) echo "Usage: $0 [--aot]" >&2; exit 2 ;;
+    esac
+done
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 project="$root/samples/MauiBrowser/MauiBrowser.csproj"
-out="$root/artifacts/maui-browser"
+if $aot; then
+    out="$root/artifacts/maui-browser/aot"
+else
+    out="$root/artifacts/maui-browser/coreclr"
+fi
 app="$out/Starling.app"
 exe="$app/Contents/MacOS/Starling.MauiBrowser"
-stamp="$out/.published"
-# Outside $out, which a publish deletes.
+stamp="$out/.built"
+# Outside $out, which a build deletes. Both modes share one lock because they
+# share the project's obj folder.
 lock="$root/artifacts/maui-browser.lock"
 
-# Hold the lock from the staleness check through the publish, so a second run
-# neither deletes a publish in progress nor starts a duplicate one.
+# Hold the lock from the staleness check through the build, so a second run
+# neither deletes a build in progress nor starts a duplicate one.
 acquire_lock() {
     mkdir -p "$root/artifacts"
     local waiting=false holder
@@ -28,7 +43,7 @@ acquire_lock() {
             continue
         fi
         if ! $waiting; then
-            echo "Waiting for another run to finish publishing..."
+            echo "Waiting for another run to finish building..."
             waiting=true
         fi
         sleep 1
@@ -43,7 +58,7 @@ release_lock() {
     trap - EXIT
 }
 
-# Any build input newer than the last successful publish makes it stale.
+# Any build input newer than the last successful build makes it stale.
 stale() {
     [[ -x "$exe" && -f "$stamp" ]] || return 0
     local changed
@@ -61,17 +76,22 @@ stale() {
 
 acquire_lock
 if stale; then
-    echo "Publishing the MAUI browser sample with Native AOT..."
-    # Mark the start so edits made during the publish still count as newer.
+    # Mark the start so edits made during the build still count as newer.
     started="$(mktemp)"
-    # A plain build writes a CoreCLR bundle to the project's bin folder.
-    # Publish into a fresh folder so no files from that bundle remain.
+    # Build into a fresh folder so no files from an earlier bundle remain.
     rm -rf "$out"
-    dotnet publish "$project" -c Release \
-        -p:CreatePackage=false \
-        -p:OutputPath="$out/" \
-        -p:AppendTargetFrameworkToOutputPath=false \
+    output=(
+        -p:OutputPath="$out/"
+        -p:AppendTargetFrameworkToOutputPath=false
         -p:AppendRuntimeIdentifierToOutputPath=false
+    )
+    if $aot; then
+        echo "Publishing the MAUI browser sample with Native AOT..."
+        dotnet publish "$project" -c Release -p:CreatePackage=false "${output[@]}"
+    else
+        echo "Building the MAUI browser sample..."
+        dotnet build "$project" -c Release "${output[@]}"
+    fi
     mv "$started" "$stamp"
 fi
 release_lock
