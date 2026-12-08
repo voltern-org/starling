@@ -116,6 +116,22 @@ public sealed class CoreWebApiTests
     }
 
     [TestMethod]
+    [Spec.Spec("encoding", "https://encoding.spec.whatwg.org/#names-and-labels")]
+    public void Decoder_accepts_legacy_labels_and_decodes_with_their_encoding()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            const ascii = new TextDecoder(' ASCII ');
+            const cyrillic = new TextDecoder('koi8-r');
+            let replacement = '';
+            try { new TextDecoder('iso-2022-kr'); } catch (err) { replacement = err.name; }
+            globalThis.result = [ascii.encoding, ascii.decode(new Uint8Array([0x41, 0x80, 0xe9])),
+                cyrillic.encoding, cyrillic.decode(new Uint8Array([0xc4, 0xc1])), replacement].join(':');
+            """);
+        env.Runtime.GetGlobal("result").AsString.Should().Be("windows-1252:A€é:koi8-r:да:RangeError");
+    }
+
+    [TestMethod]
     [Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-buffer-source-types")]
     public void Codec_views_distinguish_fixed_shared_detached_and_growable_storage()
     {

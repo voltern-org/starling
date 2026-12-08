@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
 using System.Text.Unicode;
+using Starling.Common.Encoding;
 
 namespace Starling.Common;
 
@@ -27,21 +28,40 @@ public sealed class TextDecoder
     private Decoder? _decoder;
     private bool _bomSeen;
 
+    static TextDecoder()
+    {
+        // The legacy encodings come from the code pages provider.
+        System.Text.Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+
     public TextDecoder(string label, bool fatal, bool ignoreBom)
     {
-        Encoding = label.Trim().ToLowerInvariant() switch
+        // The replacement encoding has no decoder.
+        var canonical = WhatwgEncodingLabels.TryGetCanonicalName(label);
+        if (canonical is null or WhatwgEncodingLabels.Canonical.Replacement)
         {
-            "" or "unicode-1-1-utf-8" or "unicode11utf8" or "unicode20utf8" or "utf-8" or "utf8" or "x-unicode20utf8" => "utf-8",
-            "utf-16" or "utf-16le" => "utf-16le",
-            "utf-16be" => "utf-16be",
-            _ => throw new ArgumentOutOfRangeException(nameof(label), "Unsupported TextDecoder encoding"),
-        };
-        _codec = Encoding switch
+            throw new ArgumentOutOfRangeException(nameof(label), "Unsupported TextDecoder encoding");
+        }
+
+        Encoding = canonical.ToLowerInvariant();
+        try
         {
-            "utf-16le" => new UnicodeEncoding(false, false, fatal),
-            "utf-16be" => new UnicodeEncoding(true, false, fatal),
-            _ => new UTF8Encoding(false, fatal),
-        };
+            _codec = Encoding switch
+            {
+                "utf-16le" => new UnicodeEncoding(false, false, fatal),
+                "utf-16be" => new UnicodeEncoding(true, false, fatal),
+                "utf-8" => new UTF8Encoding(false, fatal),
+                _ => System.Text.Encoding.GetEncoding(
+                    canonical,
+                    EncoderFallback.ReplacementFallback,
+                    fatal ? DecoderFallback.ExceptionFallback : DecoderFallback.ReplacementFallback),
+            };
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(label), "Unsupported TextDecoder encoding");
+        }
+
         Fatal = fatal;
         IgnoreBOM = ignoreBom;
     }
