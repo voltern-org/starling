@@ -12,6 +12,11 @@
 	<array>
 		<string>arm64</string>
 	</array>
+	<!-- MauiUIApplicationDelegate exports the background fetch selector, and UIKit logs a warning at launch unless this mode is declared. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
