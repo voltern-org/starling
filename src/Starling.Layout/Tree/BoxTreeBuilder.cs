@@ -412,7 +412,7 @@ internal sealed class BoxTreeBuilder
         switch (ReplacedTag(element))
         {
             case "img":
-                BuildImage(element, elementStyle, parentBox);
+                BuildImage(element, elementStyle, display, parentBox, blockifyChildren);
                 return;
             case "svg":
                 BuildSvg(element, elementStyle, parentBox, cache);
@@ -1343,7 +1343,7 @@ internal sealed class BoxTreeBuilder
     /// "missing image" rendering: nothing if alt="" was explicitly authored,
     /// otherwise show the alternative text.
     /// </summary>
-    private void BuildImage(Element img, ComputedStyle style, Box.Box parentBox)
+    private void BuildImage(Element img, ComputedStyle style, string display, Box.Box parentBox, bool blockifyChildren)
     {
         if (_images.TryResolve(img, out var resolved))
         {
@@ -1368,15 +1368,12 @@ internal sealed class BoxTreeBuilder
         }
 
         var label = AccessibleName(img);
-        if (IsBlockLevelDisplay(DisplayKeyword(style)))
+        if (IsBlockLevelDisplay(display))
         {
-            // HTML §15.4.4: a block-level image that did not load keeps a box
-            // holding its alt text, sized by its width and height attributes
-            // where CSS leaves an axis auto (HTML §15.4.3).
-            var overrides = new Dictionary<PropertyId, CssValue>();
-            AddDimensionAttribute(img, "width", PropertyId.Width, style, overrides);
-            AddDimensionAttribute(img, "height", PropertyId.Height, style, overrides);
-            var box = new BlockBox(style.WithOverrides(overrides), img);
+            // HTML §15.4.2: a block-level image that did not load keeps a box
+            // holding its alt text. The cascade maps its width and height
+            // attributes (HTML §15.4.3).
+            var box = new BlockBox(style, img);
             box.Hints = StackingContextResolver.Resolve(box, style);
             if (_elementMap is not null)
             {
@@ -1392,20 +1389,41 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
+        if (!img.HasAttribute("alt")
+            && ParseDimensionAttribute(img.GetAttribute("width")) is not null
+            && ParseDimensionAttribute(img.GetAttribute("height")) is not null)
+        {
+            // HTML §15.4.2: an image with no alt attribute that already has
+            // natural dimensions is a replaced element with no content.
+            var empty = new ImageBox(style, img, 0, 0, source: null, NaturalDimensions.None);
+            empty.Hints = StackingContextResolver.Resolve(empty, style);
+            if (_elementMap is not null)
+            {
+                _elementMap[img] = empty;
+            }
+
+            parentBox.AppendChild(empty);
+            return;
+        }
+
         if (string.IsNullOrEmpty(label))
         {
             return;
         }
 
-        parentBox.AppendChild(new TextBox(label, style));
-
-        static void AddDimensionAttribute(Element img, string attribute, PropertyId property, ComputedStyle style, Dictionary<PropertyId, CssValue> overrides)
+        // HTML §15.4.2: an image that represents text is a non-replaced
+        // phrasing element whose content is the text.
+        Box.Box textBox = IsInlineLevelBox(display, style, blockifyChildren)
+            ? new InlineBox(style, img)
+            : new BlockBox(style, img);
+        textBox.Hints = StackingContextResolver.Resolve(textBox, style);
+        if (_elementMap is not null)
         {
-            if (style.Get(property) is CssKeyword { Name: "auto" } && ParseDimensionAttribute(img.GetAttribute(attribute)) is { } px)
-            {
-                overrides[property] = new CssLength(px, CssLengthUnit.Px);
-            }
+            _elementMap[img] = textBox;
         }
+
+        parentBox.AppendChild(textBox);
+        textBox.AppendChild(new TextBox(label, style));
     }
 
     /// <summary>

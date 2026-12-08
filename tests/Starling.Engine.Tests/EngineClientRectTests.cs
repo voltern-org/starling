@@ -38,6 +38,27 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#images-3", "15.4.2")]
+    public async Task A_broken_inline_img_with_alt_has_the_rect_of_its_text()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0;font:16px/20px sans-serif}</style>
+            <div style="width:400px"><img id=e src="missing.png" width="1280" height="900" alt="alt text" style="max-width:100%;height:auto"></div>
+            <div><span id=s>alt text</span></div>
+            <script>
+            addEventListener('load', () => {
+                const e = $('e').getBoundingClientRect(), s = $('s').getBoundingClientRect();
+                const hit = document.elementFromPoint(e.left + e.width / 2, e.top + e.height / 2);
+                document.title = (e.width > 0 && f(e.width) === f(s.width) && f(e.height) === f(s.height))
+                    + ' ' + $('e').getClientRects().length + ' ' + (hit && hit.id);
+            });
+            </script>
+            """, width: 800, height: 600);
+
+        title.Should().Be("true 1 e");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getclientrects", "7")]
     public async Task Client_rects_inside_a_scrolled_container_subtract_its_offset_and_are_not_clipped()
     {

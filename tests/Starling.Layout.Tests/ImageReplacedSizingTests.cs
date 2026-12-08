@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Layout.Inline;
 using Starling.Layout.Tree;
 using Starling.Spec;
 using Starling.Css.PropertiesValues;
@@ -573,6 +574,64 @@ public sealed class ImageReplacedSizingTests
         var image = FindBox(root, b => b.Element?.LocalName == "img")!;
         (image.Frame.Width, image.Frame.Height).Should().Be((width, height));
         FindBox(root, b => b.Element?.Id == "p")!.Frame.Height.Should().Be(height);
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#attributes-for-embedded-content-and-images", section: "15.4.3")]
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5.1")]
+    [DataRow("alt=\"broken image alt\" style=\"display:block; max-width:100%; height:auto\"")]
+    [DataRow("style=\"display:block; max-width:100%; height:auto\"")]
+    [DataRow("alt=\"\" style=\"display:block; max-width:100%; height:auto\"")]
+    [DataRow("alt=\"broken image alt\" style=\"display:block; width:100%; height:auto\"")]
+    public void Block_level_broken_img_with_auto_height_keeps_its_attribute_ratio(string attributes)
+    {
+        // Chrome: author height:auto overrides the height attribute, so the
+        // 1280 / 900 ratio sets the height of the 400px wide box.
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
+            HtmlParser.Parse($"""<body style="margin:0"><div style="width:400px"><img src="nope.png" width="1280" height="900" {attributes}></div></body>"""),
+            new Size(800, 600));
+
+        var image = FindBox(root, b => b.Element?.LocalName == "img")!;
+        (image.Frame.Width, image.Frame.Height).Should().Be((400d, 281.25d));
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#images-3", section: "15.4.2")]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#inline-width", section: "10.3.1")]
+    public void Inline_broken_img_with_alt_is_an_inline_box_around_its_text()
+    {
+        // Chrome: the box is the alt text's inline box; the width and height
+        // attributes and max-width do not size it.
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
+            HtmlParser.Parse("""<body style="margin:0; font:16px/20px sans-serif"><div style="width:400px"><img src="nope.png" width="1280" height="900" alt="alt text" style="max-width:100%; height:auto"></div><div><span>alt text</span></div></body>"""),
+            new Size(800, 600));
+
+        var image = FindBox(root, b => b.Element?.LocalName == "img");
+        var span = (InlineBox)FindBox(root, b => b.Element?.LocalName == "span")!;
+        image.Should().BeOfType<InlineBox>();
+        var spanRect = BorderBoxes(span).Single();
+        spanRect.Width.Should().BePositive();
+        BorderBoxes((InlineBox)image!).Single().Should().Be(spanRect);
+
+        static List<Rect> BorderBoxes(InlineBox box)
+        {
+            var rects = new List<Rect>();
+            InlineBoxFragments.IsFragmented(box, out var metrics).Should().BeTrue();
+            InlineBoxFragments.CollectBorderBoxes(box, metrics!, rects);
+            return rects;
+        }
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#images-3", section: "15.4.2")]
+    public void Inline_broken_img_without_alt_keeps_a_box_sized_by_its_attributes()
+    {
+        var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(
+            HtmlParser.Parse("""<body style="margin:0"><div><img src="nope.png" width="80" height="30" title="title"></div></body>"""),
+            new Size(800, 600));
+
+        var image = FindBox(root, b => b.Element?.LocalName == "img")!;
+        (image.Frame.Width, image.Frame.Height).Should().Be((80d, 30d));
     }
 
     [TestMethod]
