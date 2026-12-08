@@ -11,6 +11,37 @@ out="$root/artifacts/maui-browser"
 app="$out/Starling.app"
 exe="$app/Contents/MacOS/Starling.MauiBrowser"
 stamp="$out/.published"
+# Outside $out, which a publish deletes.
+lock="$root/artifacts/maui-browser.lock"
+
+# Hold the lock from the staleness check through the publish, so a second run
+# neither deletes a publish in progress nor starts a duplicate one.
+acquire_lock() {
+    mkdir -p "$root/artifacts"
+    local waiting=false holder
+    until mkdir "$lock" 2>/dev/null; do
+        holder="$(cat "$lock/pid" 2>/dev/null || true)"
+        # The holder writes its pid just after mkdir, so an empty pid is not yet stale.
+        if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+            # A run that died left the lock. Rename it first so only one run removes it.
+            mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"
+            continue
+        fi
+        if ! $waiting; then
+            echo "Waiting for another run to finish publishing..."
+            waiting=true
+        fi
+        sleep 1
+    done
+    echo $$ > "$lock/pid"
+    trap release_lock EXIT
+    trap 'exit 130' INT TERM
+}
+
+release_lock() {
+    rm -rf "$lock"
+    trap - EXIT
+}
 
 # Any build input newer than the last successful publish makes it stale.
 stale() {
@@ -24,10 +55,11 @@ stale() {
     changed="$(find \
         "$root/Directory.Build.props" "$root/Directory.Packages.props" \
         "$root/global.json" "$root/nuget.config" "$root/sixlabors.lic" \
-        -newer "$stamp" -print -quit 2>/dev/null)"
+        -newer "$stamp" -print -quit 2>/dev/null || true)"
     [[ -n "$changed" ]]
 }
 
+acquire_lock
 if stale; then
     echo "Publishing the MAUI browser sample with Native AOT..."
     # Mark the start so edits made during the publish still count as newer.
@@ -42,5 +74,6 @@ if stale; then
         -p:AppendRuntimeIdentifierToOutputPath=false
     mv "$started" "$stamp"
 fi
+release_lock
 
 exec "$exe"
