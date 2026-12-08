@@ -36,6 +36,8 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 - Each `@font-face` rule is one face, with its own weight, stretch and style ranges, `unicode-range` and `font-display`. Five rules for one family at five weights are five faces.
 - Installed families are matched on the weight, width and slope that each face's OS/2, `head` and `fvar` tables declare. A request for weight 300 gets Helvetica Neue Light, not Regular.
 - The first available font is the first matched face whose `unicode-range` holds the space. A code point that face lacks comes from the later faces in the family list, then from an installed font that has it.
+- On Mac Catalyst, Starling finds fallback fonts in `/System/Library/Fonts`, including its `Supplemental` directory.
+- In a right-to-left paragraph, layout places the words on each text-only line in visual order. Latin words within an Arabic sentence retain their left-to-right order.
 - A request of 600 or heavier draws a face lighter than 600 with synthetic bold. Italic or oblique text with only upright faces gets a synthetic slant. `font-synthesis` turns either off.
 - With an explicit CSS line height, the text baseline depends on the font’s ascent and descent. The font’s line gap contributes to `line-height: normal`.
 - CPU paint aligns the horizontal origins of upright glyphs to device pixels, including after translation. Layout retains fractional text advances.

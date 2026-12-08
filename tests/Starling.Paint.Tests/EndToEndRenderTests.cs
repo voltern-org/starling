@@ -133,27 +133,49 @@ public sealed class EndToEndRenderTests
             "rendering the same text with sans-serif and monospace should differ at the pixel level");
     }
 
-    // Open Sans has no CJK glyphs. Without per-glyph fallback every ideograph
-    // draws the same missing-glyph box, so two different strings of equal
-    // length rasterize identically.
     [TestMethod]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-matching-algorithm", section: "5")]
-    public void Glyphs_missing_from_the_font_fall_back_to_a_system_font()
+    [DataRow("日本語", "中文字", DisplayName = "CJK ideographs")]
+    [DataRow("هذا", "دون", DisplayName = "Arabic letters")]
+    public void Glyphs_missing_from_the_font_fall_back_to_a_system_font(string first, string second)
     {
-        if (!HostHasFontCovering('日') || !HostHasFontCovering('中'))
+        // Mac Catalyst has fonts for both scripts even when SixLabors reports no system families.
+        if (!OperatingSystem.IsMacCatalyst() && (!HostHasFontCovering(first[0]) || !HostHasFontCovering(second[0])))
         {
-            Assert.Inconclusive("no installed font covers CJK ideographs on this host");
+            Assert.Inconclusive("no installed font covers this script on this host");
             return;
         }
 
         var painter = new Painter();
-        using var japanese = painter.RenderDocument(
-            HtmlParser.Parse("<body><p style=\"font-family:'Open Sans'\">日本語</p></body>"), new LayoutSize(200, 60));
-        using var chinese = painter.RenderDocument(
-            HtmlParser.Parse("<body><p style=\"font-family:'Open Sans'\">中文字</p></body>"), new LayoutSize(200, 60));
+        using var firstImage = painter.RenderDocument(
+            HtmlParser.Parse($"<body><p style=\"font-family:'Open Sans'\">{first}</p></body>"), new LayoutSize(200, 60));
+        using var secondImage = painter.RenderDocument(
+            HtmlParser.Parse($"<body><p style=\"font-family:'Open Sans'\">{second}</p></body>"), new LayoutSize(200, 60));
 
-        BitmapPixels.PixelsEqual(japanese, chinese).Should().BeFalse(
-            "different ideographs must draw different glyphs, not identical missing-glyph boxes");
+        BitmapPixels.PixelsEqual(firstImage, secondImage).Should().BeFalse(
+            "different words of equal length must paint distinct glyphs");
+    }
+
+    [TestMethod]
+    [Spec("css-writing-modes-3", "https://www.w3.org/TR/css-writing-modes-3/#bidi-algo", section: "2.4")]
+    [DataRow("هذا النطاق دون إذن", "إذن دون النطاق هذا")]
+    [DataRow("هذا example domain دون إذن", "إذن دون example domain هذا")]
+    [DataRow("هذا النطاق\nدون إذن", "النطاق هذا\nإذن دون")]
+    public void Rtl_paragraph_paints_words_in_visual_order(string logical, string visual)
+    {
+        var document = HtmlParser.Parse($"<p dir='rtl' style='text-align:center;white-space:pre-line'>{logical}</p>");
+        var root = new Painter().LayoutDocument(document, new LayoutSize(600, 80));
+        var words = new DisplayListBuilder().Build(root).Items.OfType<DrawText>()
+            .Where(draw => !string.IsNullOrWhiteSpace(draw.Text)).OrderBy(draw => draw.BaselineY).ThenBy(draw => draw.X).ToArray();
+
+        var lines = words.GroupBy(word => word.BaselineY).Select(line => string.Join(' ', line.Select(word => word.Text)));
+        lines.Should().Equal(visual.Split('\n'));
+        using var measurer = new ImageSharpTextMeasurer();
+        foreach (var word in words)
+        {
+            var expected = measurer.Shape(word.Text, word.FontSize, word.Font);
+            word.Shaped!.Glyphs.Select(g => g.GlyphId).Should().Equal(expected.Glyphs.Select(g => g.GlyphId));
+        }
     }
 
     // Open Sans has no bold face, so a bold run must still ask the fallback

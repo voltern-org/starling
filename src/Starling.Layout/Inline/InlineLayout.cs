@@ -948,7 +948,7 @@ internal sealed partial class InlineLayout
             ? segment.Substring(startOffset, content.TrimEnd(" \t").Length)
             : segment;
         var whole = _measurer.Shape(shapingText, fontSize, spec);
-        var canSlice = whole.Glyphs.Length == shapingText.Length;
+        var canSlice = whole.GlyphsInSourceOrder && whole.Glyphs.Length == shapingText.Length;
 
         var i = 0;
         while (i < segment.Length)
@@ -2217,7 +2217,7 @@ internal sealed partial class InlineLayout
         }
     }
 
-    private static void AlignLines(
+    private void AlignLines(
         ComputedStyle? style,
         List<LineSpan> lineSpans,
         List<(TextBox Owner, int Index)> fragments,
@@ -2236,7 +2236,7 @@ internal sealed partial class InlineLayout
         }
 
         var lastAlign = (style?.Get(PropertyId.TextAlignLast) as CssKeyword)?.Name ?? "auto";
-        if ((align is not ("center" or "right" or "justify") && lastAlign is "auto" && !(rtl && placedImages.Count + placedAtomics.Count > 1)) ||
+        if ((align is not ("center" or "right" or "justify") && lastAlign is "auto" && !rtl) ||
             (fragments.Count == 0 && placedImages.Count == 0 && placedAtomics.Count == 0))
         {
             return;
@@ -2301,6 +2301,10 @@ internal sealed partial class InlineLayout
                     _ => lastAlign,
                 };
             }
+            if (rtl && line.Texts.Count > 1 && line.Images.Count + line.Atomics.Count == 0 && _measurer is IBidiTextMeasurer bidi)
+            {
+                ReorderRightToLeftText(line.Texts, bidi, line.RightEdge);
+            }
             if (lineAlign == "justify" && lineRight > line.RightEdge)
             {
                 JustifyWords(line.Texts, line.Images, line.Atomics, lineSpans[index].Left, line.RightEdge, lineRight - line.RightEdge);
@@ -2333,6 +2337,35 @@ internal sealed partial class InlineLayout
             {
                 atomic.Frame = atomic.Frame with { X = (reverse ? edges - atomic.Frame.Right + atomic.Margin.Left - atomic.Margin.Right : atomic.Frame.X) + offset };
             }
+        }
+    }
+
+    private static void ReorderRightToLeftText(List<(TextBox Owner, int Index)> texts, IBidiTextMeasurer bidi, double rightEdge)
+    {
+        var contents = new string[texts.Count];
+        var advances = new double[texts.Count];
+        var (first, firstIndex) = texts[0];
+        var start = first.Fragments[firstIndex].X;
+        var end = start;
+        for (var i = 0; i < texts.Count; i++)
+        {
+            var (owner, index) = texts[i];
+            var fragment = owner.Fragments[index];
+            contents[i] = fragment.Text;
+            if (i > 0)
+            {
+                advances[i - 1] += fragment.X - end;
+            }
+            advances[i] = fragment.Width;
+            end = fragment.X + fragment.Width;
+        }
+
+        var x = start - Math.Max(0, end - rightEdge);
+        foreach (var i in bidi.GetRightToLeftOrder(contents))
+        {
+            var (owner, index) = texts[i];
+            owner.Fragments[index] = owner.Fragments[index] with { X = x };
+            x += advances[i];
         }
     }
 
