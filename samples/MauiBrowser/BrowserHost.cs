@@ -31,7 +31,8 @@ internal sealed class BrowserHost : IAsyncDisposable
     private readonly CancellationTokenSource _life = new();
     private readonly List<PageInput> _input = [];
     private PageSession? _session;
-    private ViewportSize _viewport;
+    private Surface _surface = new(default, 1);
+    private Surface _applied;
     private CancellationTokenSource? _navigation;
     private Task? _frames;
     private bool _hasPage;
@@ -57,14 +58,23 @@ internal sealed class BrowserHost : IAsyncDisposable
     public void Stop() => _navigation?.Cancel();
 
     /// <summary>Sets the viewport in CSS pixels. Sizes below one pixel are ignored.</summary>
-    public async Task ResizeAsync(double width, double height)
+    public Task ResizeAsync(double width, double height)
     {
         var size = new ViewportSize((int)Math.Floor(width), (int)Math.Floor(height));
-        if (size.Width < 1 || size.Height < 1 || size == _viewport)
+        return size.Width < 1 || size.Height < 1 ? Task.CompletedTask : ShowOnAsync(_surface with { Viewport = size });
+    }
+
+    /// <summary>Sets device pixels per CSS pixel. Scales that are not finite and positive are ignored.</summary>
+    public Task SetScaleAsync(double scale)
+        => double.IsFinite(scale) && scale > 0 ? ShowOnAsync(_surface with { Scale = scale }) : Task.CompletedTask;
+
+    private async Task ShowOnAsync(Surface surface)
+    {
+        if (surface == _surface)
         {
             return;
         }
-        _viewport = size;
+        _surface = surface;
         if (!_hasPage || _resizing)
         {
             return;
@@ -72,15 +82,10 @@ internal sealed class BrowserHost : IAsyncDisposable
         _resizing = true;
         try
         {
-            // Window drags produce many sizes. Lay out only the latest one.
-            PageState state;
-            do
+            if (await ApplySurfaceAsync() is { } state)
             {
-                var target = _viewport;
-                state = await Run(s => s.ResizeAsync(target, _life.Token));
+                await PublishAsync(state);
             }
-            while (state.Viewport != _viewport);
-            await PublishAsync(state);
         }
         catch (OperationCanceledException) when (_life.IsCancellationRequested)
         {
@@ -93,6 +98,26 @@ internal sealed class BrowserHost : IAsyncDisposable
         {
             _resizing = false;
         }
+    }
+
+    // Window drags produce many sizes. Each pass applies only the latest surface.
+    private async Task<PageState?> ApplySurfaceAsync()
+    {
+        PageState? state = null;
+        while (_applied != _surface)
+        {
+            var target = _surface;
+            if (target.Scale != _applied.Scale)
+            {
+                state = await Run(s => s.SetDeviceScaleAsync(target.Scale, _life.Token));
+            }
+            if (target.Viewport != _applied.Viewport)
+            {
+                state = await Run(s => s.ResizeAsync(target.Viewport, _life.Token));
+            }
+            _applied = target;
+        }
+        return state;
     }
 
     public void Send(PageInput input)
@@ -168,7 +193,7 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     private async Task LoadAsync(Func<PageSession, CancellationToken, Task<Result<PageState, RenderError>>> load)
     {
-        if (_viewport.Width < 1)
+        if (_surface.Viewport.Width < 1)
         {
             return;
         }
@@ -178,7 +203,11 @@ internal sealed class BrowserHost : IAsyncDisposable
         StatusChanged?.Invoke(this, new LoadStatus.Loading());
         try
         {
-            _session ??= new PageSession(new RenderOptions(_viewport, 16));
+            if (_session is null)
+            {
+                _applied = _surface;
+                _session = new PageSession(new RenderOptions(_applied.Viewport, 16) { DeviceScaleFactor = _applied.Scale });
+            }
             var result = await Run(s => load(s, navigation.Token));
             navigation.Token.ThrowIfCancellationRequested();
             if (result.IsErr)
@@ -188,11 +217,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             }
             var state = result.Value;
             _hasPage = true;
-            if (state.Viewport != _viewport)
-            {
-                var size = _viewport;
-                state = await Run(s => s.ResizeAsync(size, _life.Token));
-            }
+            state = await ApplySurfaceAsync() ?? state;
             StatusChanged?.Invoke(this, new LoadStatus.Idle());
             await PublishAsync(state);
             _frames ??= FrameLoopAsync(_life.Token);
@@ -252,6 +277,8 @@ internal sealed class BrowserHost : IAsyncDisposable
             StatusChanged?.Invoke(this, new LoadStatus.Failed(ex.Message));
         }
     }
+
+    private readonly record struct Surface(ViewportSize Viewport, double Scale);
 
     private Task<T> Run<T>(Func<PageSession, Task<T>> work)
     {

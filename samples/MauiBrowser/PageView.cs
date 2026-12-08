@@ -8,9 +8,14 @@ internal sealed class PageView : View
 {
     public event EventHandler<PageInput>? Input;
 
+    /// <summary>Raised with the device pixels per CSS pixel of the display that shows the view.</summary>
+    public event EventHandler<double>? ScaleChanged;
+
     public void Present(RenderedBitmap frame) => Handler?.Invoke(nameof(Present), frame);
 
     internal void Raise(PageInput input) => Input?.Invoke(this, input);
+
+    internal void RaiseScale(double scale) => ScaleChanged?.Invoke(this, scale);
 }
 
 /// <summary>One user input on the page surface. Coordinates are in CSS pixels from the viewport origin.</summary>

@@ -28,5 +28,4 @@ The build excludes the iOS static libraries of the opt-in WebGPU backend and tur
 ## Limits
 
 - Wasmtime has no Mac Catalyst native library. The project bundles the macOS arm64 `libwasmtime.dylib`, so the app runs on Apple silicon only.
-- Pages render at one device pixel per CSS pixel. Retina displays scale them up.
 - The host advances and paints the whole page on a timer. While frames stay the same, it slows to one frame a second.

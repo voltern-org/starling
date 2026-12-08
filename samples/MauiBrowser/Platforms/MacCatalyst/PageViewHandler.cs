@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using CoreAnimation;
 using CoreGraphics;
 using Foundation;
 using Microsoft.Maui.Handlers;
@@ -29,11 +28,13 @@ internal sealed class PageViewHandler() : ViewHandler<PageView, PageSurface>(Map
     {
         base.ConnectHandler(platformView);
         platformView.Input = input => VirtualView?.Raise(input);
+        platformView.ScaleChanged = scale => VirtualView?.RaiseScale(scale);
     }
 
     protected override void DisconnectHandler(PageSurface platformView)
     {
         platformView.Input = null;
+        platformView.ScaleChanged = null;
         base.DisconnectHandler(platformView);
     }
 }
@@ -46,10 +47,12 @@ internal sealed class PageSurface : UIView
 
     public Action<PageInput>? Input { get; set; }
 
+    public Action<double>? ScaleChanged { get; set; }
+
     public PageSurface()
     {
-        Layer.ContentsGravity = CALayer.GravityResize;
-        Layer.MagnificationFilter = CALayer.FilterLinear;
+        // A frame is as large as the view in whole CSS pixels. Stretching it over a leftover fraction would blur it.
+        ContentMode = UIViewContentMode.TopLeft;
 
         var tap = new UITapGestureRecognizer(t =>
         {
@@ -75,6 +78,30 @@ internal sealed class PageSurface : UIView
     }
 
     public override bool CanBecomeFirstResponder => true;
+
+    public override void MovedToWindow()
+    {
+        base.MovedToWindow();
+        ReportScale();
+    }
+
+    public override void TraitCollectionDidChange(UITraitCollection? previousTraitCollection)
+    {
+        base.TraitCollectionDidChange(previousTraitCollection);
+        ReportScale();
+    }
+
+    private void ReportScale()
+    {
+        if (Window is null)
+        {
+            return;
+        }
+        var scale = TraitCollection.DisplayScale;
+        // The layer maps one frame pixel to one device pixel only at the frame's scale.
+        ContentScaleFactor = scale;
+        ScaleChanged?.Invoke(scale);
+    }
 
     public void Present(RenderedBitmap frame)
     {
