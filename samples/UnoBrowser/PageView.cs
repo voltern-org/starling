@@ -44,11 +44,33 @@ internal sealed partial class PageView : UserControl
         PointerWheelChanged += OnPointerWheelChanged;
         KeyDown += OnKeyDown;
         CharacterReceived += OnCharacterReceived;
+        Loaded += (_, _) =>
+        {
+            XamlRoot!.Changed += OnXamlRootChanged;
+            ReportScale();
+        };
+        Unloaded += (_, _) => XamlRoot?.Changed -= OnXamlRootChanged;
     }
 
     public event EventHandler<BrowserInput>? Input;
 
+    /// <summary>Raised with the device pixels per CSS pixel of the display that shows the view.</summary>
+    public event EventHandler<double>? ScaleChanged;
+
     public void Present(RenderedBitmap frame) => _surface.Present(frame);
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => ReportScale();
+
+    private void ReportScale()
+    {
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        if (scale == _surface.DisplayScale)
+        {
+            return;
+        }
+        _surface.DisplayScale = scale;
+        ScaleChanged?.Invoke(this, scale);
+    }
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
@@ -178,6 +200,9 @@ internal sealed partial class PageView : UserControl
     {
         private SKImage? _image;
 
+        /// <summary>Device pixels per CSS pixel that frames are rendered at.</summary>
+        public double DisplayScale { get; set; } = 1;
+
         public void Present(RenderedBitmap frame)
         {
             ArgumentNullException.ThrowIfNull(frame);
@@ -195,7 +220,10 @@ internal sealed partial class PageView : UserControl
                 return;
             }
 
-            canvas.DrawImage(image, SKRect.Create((float)area.Width, (float)area.Height), Linear);
+            // A frame covers the view in whole CSS pixels at the display's scale. Drawn at its CSS size, each
+            // frame pixel lands on one device pixel; stretched over the area, it would be resampled and blur.
+            var scale = (float)DisplayScale;
+            canvas.DrawImage(image, SKRect.Create(image.Width / scale, image.Height / scale), Linear);
         }
 
         // The frame owns a fresh buffer that nothing else writes, so the image borrows it pinned instead of copying.

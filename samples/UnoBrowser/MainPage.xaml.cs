@@ -40,6 +40,7 @@ public sealed partial class MainPage : Page
             _ = _host.NavigateAsync(url);
         };
         _page.SizeChanged += (_, _) => _ = _host.ResizeAsync(_page.ActualWidth, _page.ActualHeight);
+        _page.ScaleChanged += (_, scale) => _ = _host.SetScaleAsync(scale);
         _page.Input += (_, input) => _host.Send(input);
 
         _host.StateChanged += (_, state) => Show(state);

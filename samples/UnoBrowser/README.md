@@ -37,7 +37,6 @@ Uno's macOS and Windows runtime assemblies report trim and AOT warnings. The pro
 
 ## Limits
 
-- Pages render at one device pixel per CSS pixel.
 - The host advances and paints the whole page on a timer. While frames stay the same, it slows to one frame a second.
 
 ## Agent tools
