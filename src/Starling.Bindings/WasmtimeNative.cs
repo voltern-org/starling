@@ -634,6 +634,9 @@ internal struct WasmtimeMemory
 
     [FieldOffset(16)]
     private uint _private2;
+
+    /// <summary>Equal for two handles to the same memory, however each was obtained.</summary>
+    public readonly (ulong, uint, uint) Identity => (StoreId, _private1, _private2);
 }
 
 /// <summary><c>wasmtime_instance_t</c>.</summary>

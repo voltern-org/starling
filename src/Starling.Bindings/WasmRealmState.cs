@@ -22,7 +22,7 @@ internal sealed unsafe class WasmRealmState
     private const int FirstCachePrune = 64;
 
     private readonly Lazy<WasmStore> _store;
-    private readonly List<WasmMemoryObject> _memories = [];
+    private readonly Dictionary<(ulong, uint, uint), WasmMemoryObject> _memories = [];
     private readonly List<WeakReference<WasmTagObject>> _tags = [];
     private readonly Dictionary<uint, WeakReference<WasmExceptionObject>> _exceptions = [];
 
@@ -109,17 +109,22 @@ internal sealed unsafe class WasmRealmState
         }
     }
 
-    public void RegisterMemory(WasmMemoryObject memory)
+    /// <summary>[WASM-JS-API] the Memory object cache: the script object for a memory
+    /// address, made by <paramref name="create"/> the first time.</summary>
+    public WasmMemoryObject MemoryObject(WasmtimeMemory memory, Func<WasmMemoryObject> create)
     {
-        if (!_memories.Contains(memory))
+        if (!_memories.TryGetValue(memory.Identity, out var cached))
         {
-            _memories.Add(memory);
+            cached = create();
+            _memories.Add(memory.Identity, cached);
         }
+
+        return cached;
     }
 
     public void SyncMemoryObjectsFromWasm()
     {
-        foreach (var memory in _memories)
+        foreach (var memory in _memories.Values)
         {
             memory.SyncFromWasm();
         }

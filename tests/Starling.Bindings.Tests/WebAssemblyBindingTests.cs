@@ -40,6 +40,65 @@ public sealed class WebAssemblyBindingTests
     }
 
     [TestMethod]
+    [Spec("wasm-js-api", "https://webassembly.github.io/spec/js-api/#dom-module-imports")]
+    public void Module_imports_and_exports_describe_every_kind()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        // (module
+        //   (import "env" "f" (func)) (import "env" "mem" (memory 1))
+        //   (import "env" "tab" (table 1 funcref)) (import "env" "g" (global i32))
+        //   (global i32 (i32.const 0))
+        //   (export "f" (func 0)) (export "m" (memory 0)) (export "t" (table 0)) (export "g" (global 1)))
+        FetchTests.Eval(env.Runtime, """
+            const bytes = new Uint8Array([
+                0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+                0x01,0x04,0x01,0x60,0x00,0x00,
+                0x02,0x29,0x04,
+                0x03,0x65,0x6e,0x76,0x01,0x66,0x00,0x00,
+                0x03,0x65,0x6e,0x76,0x03,0x6d,0x65,0x6d,0x02,0x00,0x01,
+                0x03,0x65,0x6e,0x76,0x03,0x74,0x61,0x62,0x01,0x70,0x00,0x01,
+                0x03,0x65,0x6e,0x76,0x01,0x67,0x03,0x7f,0x00,
+                0x06,0x06,0x01,0x7f,0x00,0x41,0x00,0x0b,
+                0x07,0x11,0x04,0x01,0x66,0x00,0x00,0x01,0x6d,0x02,0x00,0x01,0x74,0x01,0x00,0x01,0x67,0x03,0x01
+            ]);
+            const module = new WebAssembly.Module(bytes);
+            const show = list => list.map(d => Object.keys(d).map(k => d[k]).join('/')).join(',');
+            let notModule = '';
+            try { WebAssembly.Module.imports({}); } catch (err) { notModule = err.name; }
+            globalThis.result = [show(WebAssembly.Module.imports(module)), show(WebAssembly.Module.exports(module)),
+                Array.isArray(WebAssembly.Module.exports(module)), notModule].join(' | ');
+        """);
+
+        env.Runtime.GetGlobal("result").AsString.Should().Be(
+            "env/f/function,env/mem/memory,env/tab/table,env/g/global | f/function,m/memory,t/table,g/global | true | TypeError");
+    }
+
+    [TestMethod]
+    [Spec("wasm-js-api", "https://webassembly.github.io/spec/js-api/#create-a-memory-object")]
+    public void A_memory_has_one_object_under_every_export_name_and_after_import()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        // own:      (module (memory 1) (export "a" (memory 0)) (export "b" (memory 0)))
+        // reexport: (module (import "env" "mem" (memory 1)) (export "out" (memory 0)))
+        FetchTests.Eval(env.Runtime, """
+            const own = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([
+                0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+                0x05,0x03,0x01,0x00,0x01,
+                0x07,0x09,0x02,0x01,0x61,0x02,0x00,0x01,0x62,0x02,0x00]))).exports;
+            const reexport = new WebAssembly.Module(new Uint8Array([
+                0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+                0x02,0x0c,0x01,0x03,0x65,0x6e,0x76,0x03,0x6d,0x65,0x6d,0x02,0x00,0x01,
+                0x07,0x07,0x01,0x03,0x6f,0x75,0x74,0x02,0x00]));
+            const made = new WebAssembly.Memory({ initial: 1 });
+            globalThis.result = [own.a === own.b,
+                new WebAssembly.Instance(reexport, { env: { mem: made } }).exports.out === made,
+                new WebAssembly.Instance(reexport, { env: { mem: own.a } }).exports.out === own.b].join(',');
+        """);
+
+        env.Runtime.GetGlobal("result").AsString.Should().Be("true,true,true");
+    }
+
+    [TestMethod]
     public void Module_and_instance_constructors_work()
     {
         var env = FetchTests.NewEnv("https://example.test/");

@@ -68,6 +68,10 @@ public static unsafe class WebAssemblyBinding
             return JsValue.Object(new WasmModuleObject(prototype, module));
         }, isConstructor: true);
         WireConstructor(moduleCtor, moduleProto, "Module");
+        EventTargetBinding.DefineMethod(realm, moduleCtor, "imports", (_, args) =>
+            JsValue.Object(DescribeImports(realm, RequireModule(realm, Arg(args, 0)))), length: 1);
+        EventTargetBinding.DefineMethod(realm, moduleCtor, "exports", (_, args) =>
+            JsValue.Object(DescribeExports(realm, RequireModule(realm, Arg(args, 0)))), length: 1);
         IdlInterfaces.DefineClassString(moduleProto, "WebAssembly.Module");
 
         var instanceCtor = new JsNativeFunction(realm, "Instance", 1, (newTarget, args) =>
@@ -104,9 +108,7 @@ public static unsafe class WebAssemblyBinding
             var memory = NewMemory(
                 state, (ulong)initial, maximum.IsUndefined ? null : (ulong)ToNonNegativeInt(realm, maximum, "maximum"));
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Memory", memoryProto);
-            var wrapper = new WasmMemoryObject(prototype, state, memory);
-            state.RegisterMemory(wrapper);
-            return JsValue.Object(wrapper);
+            return JsValue.Object(state.MemoryObject(memory, () => new WasmMemoryObject(prototype, state, memory)));
         }, isConstructor: true);
         WireConstructor(memoryCtor, memoryProto, "Memory");
         IdlInterfaces.DefineClassString(memoryProto, "WebAssembly.Memory");
@@ -592,6 +594,77 @@ public static unsafe class WebAssemblyBinding
         return message;
     }
 
+    // [WASM-JS-API] Module.imports(moduleObject).
+    private static JsArray DescribeImports(JsRealm realm, WasmtimeModuleHandle module)
+    {
+        var descriptors = new List<JsValue>();
+        WasmPointerVec imports;
+        WasmtimeNative.wasmtime_module_imports(module.DangerousGetHandle(), &imports);
+        try
+        {
+            for (nuint i = 0; i < imports.Size; i++)
+            {
+                var importType = imports.Data[i];
+                var descriptor = new JsObject(realm.ObjectPrototype);
+                DefineDescriptorMember(
+                    descriptor, "module", WasmtimeNative.ReadName(WasmtimeNative.wasm_importtype_module(importType)));
+                DefineDescriptorMember(
+                    descriptor, "name", WasmtimeNative.ReadName(WasmtimeNative.wasm_importtype_name(importType)));
+                DefineDescriptorMember(descriptor, "kind", KindName(WasmtimeNative.wasm_importtype_type(importType)));
+                descriptors.Add(JsValue.Object(descriptor));
+            }
+        }
+        finally
+        {
+            WasmtimeNative.wasm_importtype_vec_delete(&imports);
+            GC.KeepAlive(module);
+        }
+
+        return new JsArray(realm, [.. descriptors]);
+    }
+
+    // [WASM-JS-API] Module.exports(moduleObject).
+    private static JsArray DescribeExports(JsRealm realm, WasmtimeModuleHandle module)
+    {
+        var descriptors = new List<JsValue>();
+        WasmPointerVec exports;
+        WasmtimeNative.wasmtime_module_exports(module.DangerousGetHandle(), &exports);
+        try
+        {
+            for (nuint i = 0; i < exports.Size; i++)
+            {
+                var exportType = exports.Data[i];
+                var descriptor = new JsObject(realm.ObjectPrototype);
+                DefineDescriptorMember(
+                    descriptor, "name", WasmtimeNative.ReadName(WasmtimeNative.wasm_exporttype_name(exportType)));
+                DefineDescriptorMember(descriptor, "kind", KindName(WasmtimeNative.wasm_exporttype_type(exportType)));
+                descriptors.Add(JsValue.Object(descriptor));
+            }
+        }
+        finally
+        {
+            WasmtimeNative.wasm_exporttype_vec_delete(&exports);
+            GC.KeepAlive(module);
+        }
+
+        return new JsArray(realm, [.. descriptors]);
+    }
+
+    private static void DefineDescriptorMember(JsObject descriptor, string name, string value) =>
+        descriptor.DefineOwnProperty(name,
+            PropertyDescriptor.Data(JsValue.String(value), writable: true, enumerable: true, configurable: true));
+
+    // [WASM-JS-API] "string value of the extern type".
+    private static string KindName(IntPtr externType) => WasmtimeNative.wasm_externtype_kind(externType) switch
+    {
+        WasmtimeNative.ExternTypeFunc => "function",
+        WasmtimeNative.ExternTypeGlobal => "global",
+        WasmtimeNative.ExternTypeTable => "table",
+        WasmtimeNative.ExternTypeMemory => "memory",
+        WasmtimeNative.ExternTypeTag => "tag",
+        var kind => throw new InvalidOperationException($"Unknown WebAssembly extern kind {kind}."),
+    };
+
     // [WASM-JS-API] "read the imports".
     private static void RegisterImports(
         WasmRealmState state,
@@ -803,9 +876,8 @@ public static unsafe class WebAssemblyBinding
                 var function = item.Func;
                 return JsValue.Object(state.FunctionObject(function, () => NewExportedFunction(state, function, name, signature)));
             case WasmtimeNative.ExternKindMemory:
-                var memory = new WasmMemoryObject(memoryProto, state, item.Memory);
-                state.RegisterMemory(memory);
-                return JsValue.Object(memory);
+                var memory = item.Memory;
+                return JsValue.Object(state.MemoryObject(memory, () => new WasmMemoryObject(memoryProto, state, memory)));
             case WasmtimeNative.ExternKindTable:
                 return JsValue.Object(new WasmTableObject(tableProto, state, item.Table));
             case WasmtimeNative.ExternKindTag:
