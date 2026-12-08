@@ -85,6 +85,51 @@ struct PageState: Sendable, Equatable {
     static let noPage = PageState(url: "", title: "", canGoBack: false, canGoForward: false)
 }
 
+/// The cursor the page asks for, folded to the cursors the host can show apart.
+enum PageCursor: Sendable, Equatable {
+    case arrow
+    case hidden
+    case pointer
+    case text
+    case verticalText
+    case crosshair
+    case grab
+    case grabbing
+    case notAllowed
+    case copy
+    case alias
+    case contextMenu
+    case columnResize
+    case rowResize
+    case resizeUp
+    case resizeDown
+    case resizeLeft
+    case resizeRight
+
+    fileprivate init(_ code: Int32) {
+        self = switch code {
+        case STARLING_CURSOR_NONE: .hidden
+        case STARLING_CURSOR_POINTER: .pointer
+        case STARLING_CURSOR_TEXT: .text
+        case STARLING_CURSOR_VERTICAL_TEXT: .verticalText
+        case STARLING_CURSOR_CROSSHAIR: .crosshair
+        case STARLING_CURSOR_GRAB: .grab
+        case STARLING_CURSOR_GRABBING: .grabbing
+        case STARLING_CURSOR_NOT_ALLOWED, STARLING_CURSOR_NO_DROP: .notAllowed
+        case STARLING_CURSOR_COPY: .copy
+        case STARLING_CURSOR_ALIAS: .alias
+        case STARLING_CURSOR_CONTEXT_MENU: .contextMenu
+        case STARLING_CURSOR_COL_RESIZE, STARLING_CURSOR_EW_RESIZE: .columnResize
+        case STARLING_CURSOR_ROW_RESIZE, STARLING_CURSOR_NS_RESIZE: .rowResize
+        case STARLING_CURSOR_N_RESIZE: .resizeUp
+        case STARLING_CURSOR_S_RESIZE: .resizeDown
+        case STARLING_CURSOR_W_RESIZE: .resizeLeft
+        case STARLING_CURSOR_E_RESIZE: .resizeRight
+        default: .arrow
+        }
+    }
+}
+
 enum LoadOutcome: Sendable {
     case loaded
     case stopped
@@ -104,6 +149,8 @@ struct StepResult: Sendable {
     let frame: Frame?
     /// Nil when the engine could not report it.
     let state: PageState?
+    /// The cursor at the last pointer position. Nil when the engine could not report it.
+    let cursor: PageCursor?
     /// The outcome of the last load in the step. Nil when the step had no load.
     let load: LoadOutcome?
     let errors: [EngineError]
@@ -174,6 +221,14 @@ actor EngineSession {
                 errors.append(EngineError(code: failure.code, description: "advance: \(failure)"))
             }
         }
+        var cursor: PageCursor?
+        var cursorCode: Int32 = 0
+        if starling_cursor(handle, &cursorCode) == 0 {
+            cursor = PageCursor(cursorCode)
+        } else {
+            let failure = lastFailure()
+            errors.append(EngineError(code: failure.code, description: "cursor: \(failure)"))
+        }
         var state: PageState?
         var frame: Frame?
         do throws(EngineError) {
@@ -186,7 +241,7 @@ actor EngineSession {
         } catch {
             errors.append(error)
         }
-        return StepResult(frame: frame, state: state, load: load, errors: errors)
+        return StepResult(frame: frame, state: state, cursor: cursor, load: load, errors: errors)
     }
 
     /// Cancels the load in flight. The engine allows this call from another thread while a load blocks.

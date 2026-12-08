@@ -2,7 +2,7 @@
 
 A macOS AppKit app that shows one page drawn by the Starling engine. It calls the engine through the C interface in [starling.h](../../src/Starling.Native/starling.h).
 
-A bar sweeps along the top of the page while a load runs. It also shows when any engine call takes longer than 150 ms, such as a link click that loads a page. For a page with scripts, the app shows the first frame as soon as the engine paints it. That is often many seconds before the load ends. Input waits until the load ends.
+A bar sweeps along the top of the page while a load runs. It also shows when any engine call takes longer than 150 ms, such as a link click that loads a page. For a page with scripts, the app shows the first frame as soon as the engine paints it. That is often many seconds before the load ends. Input waits until the load ends. The mouse pointer takes the shape the page asks for, such as a hand over a link.
 
 ## Run with the script
 

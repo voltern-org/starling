@@ -23,6 +23,7 @@ final class PageView: NSView {
     private var loadFrames: Task<Void, Never>?
     // Starts equal to what the window shows, so a failed first load leaves the typed address in place.
     private var lastState = PageState.noPage
+    private var cursor = PageCursor.arrow
 
     var onLoadStatus: (LoadStatus) -> Void = { _ in }
     var onState: (PageState) -> Void = { _ in }
@@ -123,6 +124,11 @@ final class PageView: NSView {
                     self.lastState = state
                     self.onState(state)
                 }
+                if let cursor = result.cursor, cursor != self.cursor {
+                    self.cursor = cursor
+                    // AppKit applies a cursor rect only while the pointer is inside it and the window is key.
+                    self.window?.invalidateCursorRects(for: self)
+                }
                 if let frame = result.frame {
                     self.layer?.show(frame)
                 } else if result.load?.kept == true, result.state?.url.isEmpty == true {
@@ -181,6 +187,10 @@ final class PageView: NSView {
         if width > 0, height > 0 {
             enqueue(.resize(width: width, height: height))
         }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(visibleRect, cursor: PageView.appKitCursor(cursor))
     }
 
     override func viewDidMoveToWindow() {
@@ -279,6 +289,33 @@ final class PageView: NSView {
     private static let appKitShortcuts: Set<String> = ["q", "w"]
 
     private static let middleButtonNumber = 2
+
+    // An empty image hides the pointer without NSCursor.hide(), which needs a matching unhide().
+    private static let hiddenCursor = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
+
+    /// macOS 14 has no zoom, diagonal-resize, move or busy cursor, so the engine's other cursors show the arrow.
+    private static func appKitCursor(_ cursor: PageCursor) -> NSCursor {
+        switch cursor {
+        case .arrow: .arrow
+        case .hidden: hiddenCursor
+        case .pointer: .pointingHand
+        case .text: .iBeam
+        case .verticalText: .iBeamCursorForVerticalLayout
+        case .crosshair: .crosshair
+        case .grab: .openHand
+        case .grabbing: .closedHand
+        case .notAllowed: .operationNotAllowed
+        case .copy: .dragCopy
+        case .alias: .dragLink
+        case .contextMenu: .contextualMenu
+        case .columnResize: .resizeLeftRight
+        case .rowResize: .resizeUpDown
+        case .resizeUp: .resizeUp
+        case .resizeDown: .resizeDown
+        case .resizeLeft: .resizeLeft
+        case .resizeRight: .resizeRight
+        }
+    }
 
     private static let domKeyNames: [UInt16: String] = [
         36: "Enter", 76: "Enter", 48: "Tab", 51: "Backspace", 117: "Delete",
