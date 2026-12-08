@@ -9,6 +9,32 @@ namespace Starling.Engine.Tests;
 public sealed class PageSessionPointerTests
 {
     [SpecFact]
+    [Spec("pointerevents3", "https://www.w3.org/TR/pointerevents3/#suppressing-a-pointer-event-stream", "4.1.3.3")]
+    public async Task Cancelling_a_captured_press_releases_it_without_clicking()
+    {
+        using var files = new Pages();
+        var url = files.Write("cancel.html", """
+            <style>body{margin:0}button{width:100px;height:40px}</style><button id=b>press</button>
+            <script>
+            const b = document.getElementById('b'), log = [];
+            b.onpointerdown = e => b.setPointerCapture(e.pointerId);
+            for (const type of ['pointercancel','pointerout','pointerleave','lostpointercapture','click']) {
+              b.addEventListener(type, () => log.push(type));
+            }
+            document.onpointermove = e => document.title = log.join(' ') + ' buttons=' + e.buttons;
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.MouseDownAsync(10, 10, MouseButton.Primary);
+        await session.CancelPointerAsync();
+        await session.CancelPointerAsync();
+
+        var state = await session.MoveAsync(15, 10);
+        state.Title.Should().Be("pointercancel pointerout pointerleave lostpointercapture buttons=0");
+    }
+
+    [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#interface-document", "4.5 get the parent")]
     public async Task Host_input_events_reach_window_listeners_in_capture_and_bubble()
     {

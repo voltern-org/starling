@@ -72,6 +72,17 @@ public sealed partial class PageSession
             return State();
         }, ct);
 
+    /// <summary>Ends an interrupted mouse gesture, releasing pointer capture without activating its target.</summary>
+    public Task<PageState> CancelPointerAsync(CancellationToken ct = default)
+        => StateAsync(() =>
+        {
+            _ = RequirePage();
+            _input.CancelPointer();
+            _lastPointerHit = null;
+            RelayoutIfNeeded();
+            return State();
+        }, ct);
+
     // A move, press, release or wheel turn leaves the pointer here, hit tested against the current geometry. A later
     // frame hit tests it again once that geometry changes.
     private void NoteMove(double x, double y) => _lastPointerHit = (x, y, PointerGeometry());

@@ -110,7 +110,8 @@ int32_t starling_press_key_with_modifiers(starling_session *session, const char 
  * held, and starling_pointer_move reports it in buttons, until up for the same button. Up dispatches mouseup,
  * then click when the button is primary and up lands on the element that received the primary down. A click
  * can follow a link, which loads before up returns; starling_stop does not cancel that load. Fail on an unknown
- * button or a modifier bit outside STARLING_MODIFIER_*. Same thread rule as every session call. Neither selects text.
+ * button or a modifier bit outside STARLING_MODIFIER_*. Same thread rule as every session call.
+ * A primary press can start a text selection. Moving the pointer while the button is held extends it.
  */
 int32_t starling_pointer_down(starling_session *session, double x, double y, int32_t button, uint32_t modifiers);
 int32_t starling_pointer_up(starling_session *session, double x, double y, int32_t button, uint32_t modifiers);

@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" />
+    <Compile Include="../BrowserInput/BrowserInputQueue.cs" Link="BrowserInputQueue.cs" />
     <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
   </ItemGroup>
 

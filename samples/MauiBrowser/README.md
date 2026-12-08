@@ -32,7 +32,7 @@ tools/run-maui-browser.sh --aot
 | Default | `artifacts/maui-browser/coreclr/Starling.app` | About 75 seconds |
 | `--aot` | `artifacts/maui-browser/aot/Starling.app` | About 3 minutes |
 
-The script builds again only when a file in `samples/MauiBrowser`, `src` or the root build settings is newer than the mode's last build. Otherwise it starts the existing app. A second run waits while another run builds.
+The script rebuilds when the sample, shared browser input, engine source or root build settings change. Otherwise it starts the existing app. A second run waits while another run builds.
 
 ## Native AOT
 

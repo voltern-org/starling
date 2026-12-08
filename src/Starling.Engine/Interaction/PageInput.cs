@@ -378,6 +378,44 @@ public sealed partial class PageInput
         return click;
     }
 
+    internal void CancelPointer()
+    {
+        _pickerPress = PickerPress.None;
+        if (_heldButtons == 0)
+        {
+            return;
+        }
+
+        var capture = _page().Document.PointerCapture;
+        ProcessPendingPointerCapture();
+        var target = capture.CaptureTarget ?? Hovered;
+        if (target is not null && _pointerPosition is { } at)
+        {
+            var pointer = new PointerInput(at.X, at.Y, MouseButton.Primary, EventModifiers.None);
+            var init = new EventInit(Bubbles: true, Composed: true);
+            Dispatch(target, PointerOf(pointer, "pointercancel", -1, 0, init, null, 0, NoMovement, pressure: 0.5f));
+            Dispatch(target, PointerOf(pointer, "pointerout", -1, 0, BoundaryInit, null, 0, NoMovement));
+            foreach (var element in ExclusiveAncestors(target, null))
+            {
+                Dispatch(element, PointerOf(pointer, "pointerleave", -1, 0, default, null, 0, NoMovement));
+            }
+        }
+
+        _heldButtons = 0;
+        _preventMouseEvents = false;
+        _drag = null;
+        _pressTargets.Clear();
+        _clickRun = null;
+        ActiveElement = null;
+        capture.SetButtonsActive(false);
+        capture.ReleaseImplicitly();
+        ProcessPendingPointerCapture();
+        _pointerPosition = null;
+        Hovered = null;
+        _hoveredAncestors.Clear();
+        _hoverChanged(null);
+    }
+
     private PointerEvent? ReleaseOnPage(PointerInput pointer)
     {
         var document = _page().Document;
@@ -639,7 +677,7 @@ public sealed partial class PageInput
     // [Pointer Events] the mouse is pointer 1. Without pressure hardware, pressure
     // is 0.5 while a button is held.
     private PointerEvent PointerOf(PointerInput pointer, string type, short button, int buttons, EventInit init,
-        EventTarget? related, int detail, (double X, double Y) movement, IReadOnlyList<PointerEvent>? coalesced = null)
+        EventTarget? related, int detail, (double X, double Y) movement, IReadOnlyList<PointerEvent>? coalesced = null, float? pressure = null)
         => new(type, init)
         {
             ClientX = pointer.X,
@@ -657,7 +695,7 @@ public sealed partial class PageInput
             PointerId = PointerEvent.MousePointerId,
             PointerType = "mouse",
             IsPrimary = true,
-            Pressure = buttons == 0 ? 0 : 0.5f,
+            Pressure = pressure ?? (buttons == 0 ? 0 : 0.5f),
             CoalescedEvents = coalesced ?? [],
         };
 

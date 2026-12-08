@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Host pointer selection</title>
+<style>
+  body { margin: 32px; font: 24px/1.5 monospace; }
+  p { margin: 16px 0; }
+  ::selection { background: #185abc; color: white; }
+</style>
+<p id="first">First paragraph of selectable text.</p>
+<p id="second">Second paragraph of selectable text.</p>
+<button id="check">Check selection</button>
+<pre id="result"></pre>
+<script>
+  const first = document.getElementById('first');
+  const second = document.getElementById('second');
+  const check = document.getElementById('check');
+  const result = document.getElementById('result');
+  let drag, extended = false, clicks = 0;
+  document.addEventListener('mouseup', event => {
+    const s = getSelection();
+    if (event.target !== second || s.anchorNode !== first.firstChild ||
+        s.focusNode !== second.firstChild) return;
+    if (event.shiftKey && drag) {
+      extended = s.anchorOffset === drag.anchor && s.focusOffset > drag.focus;
+    } else if (!event.shiftKey) {
+      drag = { anchor: s.anchorOffset, focus: s.focusOffset };
+    }
+  });
+  document.addEventListener('click', event => {
+    if (event.target !== check) clicks++;
+  });
+  check.onclick = () => {
+    result.textContent = [
+      'Cross-paragraph drag: ' + (drag ? 'PASS' : 'FAIL'),
+      'Shift-click extension: ' + (extended ? 'PASS' : 'FAIL'),
+      'One click per release: ' + (clicks === 2 ? 'PASS' : 'FAIL')
+    ].join('\n');
+  };
+</script>

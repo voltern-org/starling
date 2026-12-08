@@ -3,6 +3,7 @@ using CoreGraphics;
 using Foundation;
 using Microsoft.Maui.Handlers;
 using Starling.Common.Image;
+using Starling.Dom.Events;
 using UIKit;
 
 namespace Starling.Samples.MauiBrowser;
@@ -43,9 +44,10 @@ internal sealed class PageViewHandler() : ViewHandler<PageView, PageSurface>(Map
 internal sealed class PageSurface : UIView
 {
     private CGPoint _pointer;
+    private UITouch? _pressedTouch;
     private readonly CGColorSpace _srgb = CGColorSpace.CreateSrgb() ?? throw new InvalidOperationException("sRGB is unavailable.");
 
-    public Action<PageInput>? Input { get; set; }
+    public Action<BrowserInput>? Input { get; set; }
 
     public Action<double>? ScaleChanged { get; set; }
 
@@ -54,18 +56,13 @@ internal sealed class PageSurface : UIView
         // A frame is as large as the view in whole CSS pixels. Stretching it over a leftover fraction would blur it.
         ContentMode = UIViewContentMode.TopLeft;
 
-        var tap = new UITapGestureRecognizer(t =>
-        {
-            BecomeFirstResponder();
-            var p = t.LocationInView(this);
-            Input?.Invoke(new PageInput.Click(p.X, p.Y));
-        });
-        AddGestureRecognizer(tap);
-
         AddGestureRecognizer(new UIHoverGestureRecognizer(h =>
         {
-            _pointer = h.LocationInView(this);
-            Input?.Invoke(new PageInput.Move(_pointer.X, _pointer.Y));
+            if (_pressedTouch is null)
+            {
+                _pointer = h.LocationInView(this);
+                Input?.Invoke(new BrowserInput.Move(_pointer.X, _pointer.Y));
+            }
         }));
 
         // No touches: the recognizer fires only for trackpad and wheel scrolling, not for drags.
@@ -78,6 +75,56 @@ internal sealed class PageSurface : UIView
     }
 
     public override bool CanBecomeFirstResponder => true;
+
+    // UIKit sends the entire touch sequence to the view where it began, including a release outside it.
+    public override void TouchesBegan(NSSet touches, UIEvent? evt)
+    {
+        if (_pressedTouch is null && touches.AnyObject is UITouch touch &&
+            (touch.Type != UITouchType.IndirectPointer || evt?.ButtonMask.HasFlag(UIEventButtonMask.Primary) == true))
+        {
+            _pressedTouch = touch;
+            BecomeFirstResponder();
+            _pointer = touch.LocationInView(this);
+            Input?.Invoke(new BrowserInput.Press(_pointer.X, _pointer.Y, Modifiers(evt)));
+        }
+    }
+
+    public override void TouchesMoved(NSSet touches, UIEvent? evt)
+    {
+        if (_pressedTouch is { } touch && touches.Contains(touch))
+        {
+            _pointer = touch.LocationInView(this);
+            Input?.Invoke(new BrowserInput.Move(_pointer.X, _pointer.Y));
+        }
+    }
+
+    public override void TouchesEnded(NSSet touches, UIEvent? evt)
+    {
+        if (_pressedTouch is { } touch && touches.Contains(touch))
+        {
+            _pressedTouch = null;
+            _pointer = touch.LocationInView(this);
+            Input?.Invoke(new BrowserInput.Release(_pointer.X, _pointer.Y, Modifiers(evt)));
+        }
+    }
+
+    public override void TouchesCancelled(NSSet touches, UIEvent? evt)
+    {
+        if (_pressedTouch is { } touch && touches.Contains(touch))
+        {
+            _pressedTouch = null;
+            Input?.Invoke(new BrowserInput.Cancel());
+        }
+    }
+
+    private static EventModifiers Modifiers(UIEvent? evt)
+    {
+        var flags = evt?.ModifierFlags ?? 0;
+        return (flags.HasFlag(UIKeyModifierFlags.Shift) ? EventModifiers.Shift : 0)
+             | (flags.HasFlag(UIKeyModifierFlags.Control) ? EventModifiers.Control : 0)
+             | (flags.HasFlag(UIKeyModifierFlags.Alternate) ? EventModifiers.Alt : 0)
+             | (flags.HasFlag(UIKeyModifierFlags.Command) ? EventModifiers.Meta : 0);
+    }
 
     public override void MovedToWindow()
     {
@@ -123,7 +170,7 @@ internal sealed class PageSurface : UIView
         pan.SetTranslation(CGPoint.Empty, this);
         if (moved.X != 0 || moved.Y != 0)
         {
-            Input?.Invoke(new PageInput.Scroll(at.X, at.Y, -moved.X, -moved.Y));
+            Input?.Invoke(new BrowserInput.Scroll(at.X, at.Y, -moved.X, -moved.Y));
         }
     }
 
@@ -135,7 +182,7 @@ internal sealed class PageSurface : UIView
             if (press.Key is { } key && ToDomKey(key) is { } value)
             {
                 var flags = key.ModifierFlags;
-                Input?.Invoke(new PageInput.Key(value,
+                Input?.Invoke(new BrowserInput.Key(value,
                     flags.HasFlag(UIKeyModifierFlags.Shift),
                     flags.HasFlag(UIKeyModifierFlags.Control),
                     flags.HasFlag(UIKeyModifierFlags.Alternate)));

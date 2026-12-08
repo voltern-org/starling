@@ -63,7 +63,7 @@ stale() {
     [[ -x "$exe" && -f "$stamp" ]] || return 0
     local changed
     changed="$(find \
-        "$root/samples/MauiBrowser" "$root/src" \
+        "$root/samples/MauiBrowser" "$root/samples/BrowserInput" "$root/src" \
         \( -name bin -o -name obj \) -prune -o \
         -type f -newer "$stamp" -print -quit)"
     [[ -n "$changed" ]] && return 0

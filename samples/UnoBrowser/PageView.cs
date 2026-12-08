@@ -4,6 +4,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Input;
 using SkiaSharp;
 using Starling.Common.Image;
+using Starling.Dom.Events;
 using Uno.WinUI.Graphics2DSK;
 using Windows.Foundation;
 using Windows.System;
@@ -22,6 +23,8 @@ internal sealed partial class PageView : UserControl
 
     private readonly Surface _surface = new() { IsHitTestVisible = false };
 
+    private uint? _pressedPointer;
+
     public PageView()
     {
         // Pointer events did not reach a bare SKCanvasElement, so a transparent panel takes them.
@@ -33,29 +36,72 @@ internal sealed partial class PageView : UserControl
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
 
-        Tapped += OnTapped;
+        PointerPressed += OnPointerPressed;
+        PointerReleased += OnPointerReleased;
+        PointerCanceled += OnPointerCanceled;
+        PointerCaptureLost += OnPointerCanceled;
         PointerMoved += OnPointerMoved;
         PointerWheelChanged += OnPointerWheelChanged;
         KeyDown += OnKeyDown;
         CharacterReceived += OnCharacterReceived;
     }
 
-    public event EventHandler<PageInput>? Input;
+    public event EventHandler<BrowserInput>? Input;
 
     public void Present(RenderedBitmap frame) => _surface.Present(frame);
 
-    private void OnTapped(object sender, TappedRoutedEventArgs e)
+    private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        var point = e.GetCurrentPoint(this);
+        if (_pressedPointer is not null || !point.Properties.IsLeftButtonPressed || !CapturePointer(e.Pointer))
+        {
+            return;
+        }
+
+        _pressedPointer = e.Pointer.PointerId;
         Focus(FocusState.Pointer);
-        var p = e.GetPosition(this);
-        Input?.Invoke(this, new PageInput.Click(p.X, p.Y));
+        Input?.Invoke(this, new BrowserInput.Press(point.Position.X, point.Position.Y, Modifiers(e.KeyModifiers)));
         e.Handled = true;
     }
 
+    private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(this);
+        if (_pressedPointer != e.Pointer.PointerId || point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        _pressedPointer = null;
+        Input?.Invoke(this, new BrowserInput.Release(point.Position.X, point.Position.Y, Modifiers(e.KeyModifiers)));
+        ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnPointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (_pressedPointer == e.Pointer.PointerId)
+        {
+            _pressedPointer = null;
+            Input?.Invoke(this, new BrowserInput.Cancel());
+            e.Handled = true;
+        }
+    }
+
+    private static EventModifiers Modifiers(VirtualKeyModifiers keys) =>
+        (keys.HasFlag(VirtualKeyModifiers.Shift) ? EventModifiers.Shift : 0)
+        | (keys.HasFlag(VirtualKeyModifiers.Control) ? EventModifiers.Control : 0)
+        | (keys.HasFlag(VirtualKeyModifiers.Menu) ? EventModifiers.Alt : 0)
+        | (keys.HasFlag(VirtualKeyModifiers.Windows) ? EventModifiers.Meta : 0);
+
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_pressedPointer is not null && _pressedPointer != e.Pointer.PointerId)
+        {
+            return;
+        }
         var p = e.GetCurrentPoint(this).Position;
-        Input?.Invoke(this, new PageInput.Move(p.X, p.Y));
+        Input?.Invoke(this, new BrowserInput.Move(p.X, p.Y));
         e.Handled = true;
     }
 
@@ -72,8 +118,8 @@ internal sealed partial class PageView : UserControl
         // A vertical delta is positive when the wheel moves away from the user, which scrolls content up.
         // A horizontal delta is positive when the wheel tilts right, which already matches the page's sign.
         var input = point.Properties.IsHorizontalMouseWheel
-            ? new PageInput.Scroll(point.Position.X, point.Position.Y, delta, 0)
-            : new PageInput.Scroll(point.Position.X, point.Position.Y, 0, -delta);
+            ? new BrowserInput.Scroll(point.Position.X, point.Position.Y, delta, 0)
+            : new BrowserInput.Scroll(point.Position.X, point.Position.Y, 0, -delta);
         Input?.Invoke(this, input);
     }
 
@@ -123,7 +169,7 @@ internal sealed partial class PageView : UserControl
     }
 
     private void Send(string key) =>
-        Input?.Invoke(this, new PageInput.Key(key, IsDown(VirtualKey.Shift), IsDown(VirtualKey.Control), IsDown(VirtualKey.Menu)));
+        Input?.Invoke(this, new BrowserInput.Key(key, IsDown(VirtualKey.Shift), IsDown(VirtualKey.Control), IsDown(VirtualKey.Menu)));
 
     private static bool IsDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Diagnostics;
 using Starling.Common;
 using Starling.Common.Image;
 using Starling.Engine;
@@ -29,14 +28,13 @@ internal sealed class BrowserHost : IAsyncDisposable
     private static readonly TimeSpan IdleFrameInterval = TimeSpan.FromSeconds(1);
 
     private readonly CancellationTokenSource _life = new();
-    private readonly List<PageInput> _input = [];
+    private BrowserInputQueue? _input;
     private PageSession? _session;
     private Surface _surface = new(default, 1);
     private Surface _applied;
     private CancellationTokenSource? _navigation;
     private Task? _frames;
     private bool _hasPage;
-    private bool _pumping;
     private bool _resizing;
     private byte[]? _shown;
     private TimeSpan _frameInterval = ActiveFrameInterval;
@@ -120,76 +118,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         return state;
     }
 
-    public void Send(PageInput input)
-    {
-        if (!_hasPage)
-        {
-            return;
-        }
-        // Moves and scrolls arrive faster than the engine handles them, so merge them while queued.
-        var last = _input.Count > 0 ? _input[^1] : null;
-        switch (input, last)
-        {
-            case (PageInput.Move, PageInput.Move):
-                _input[^1] = input;
-                break;
-            case (PageInput.Scroll next, PageInput.Scroll queued):
-                _input[^1] = queued with { DeltaX = queued.DeltaX + next.DeltaX, DeltaY = queued.DeltaY + next.DeltaY };
-                break;
-            default:
-                _input.Add(input);
-                break;
-        }
-        if (!_pumping)
-        {
-            _ = PumpInputAsync();
-        }
-    }
-
-    private async Task PumpInputAsync()
-    {
-        _pumping = true;
-        try
-        {
-            while (_input.Count > 0)
-            {
-                var input = _input[0];
-                _input.RemoveAt(0);
-                var ct = _life.Token;
-                var result = await Run(s => input switch
-                {
-                    PageInput.Click c => s.ClickAsync(c.X, c.Y, ct),
-                    PageInput.Move m => Ok(s.MoveAsync(m.X, m.Y, ct)),
-                    PageInput.Scroll w => Ok(s.ScrollAsync(w.X, w.Y, w.DeltaX, w.DeltaY, ct)),
-                    PageInput.Key k => Ok(s.PressKeyAsync(k.Value, k.Shift, k.Ctrl, k.Alt, ct: ct)),
-                    _ => throw new UnreachableException(),
-                });
-                if (result.IsErr)
-                {
-                    StatusChanged?.Invoke(this, new LoadStatus.Failed(result.Error.Message));
-                }
-                else
-                {
-                    await PublishAsync(result.Value);
-                }
-            }
-        }
-        catch (OperationCanceledException) when (_life.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _input.Clear();
-            StatusChanged?.Invoke(this, new LoadStatus.Failed(ex.Message));
-        }
-        finally
-        {
-            _pumping = false;
-        }
-    }
-
-    private static async Task<Result<PageState, RenderError>> Ok(Task<PageState> state)
-        => Result<PageState, RenderError>.Ok(await state.ConfigureAwait(false));
+    public void Send(BrowserInput input) => _input?.Send(input);
 
     private async Task LoadAsync(Func<PageSession, CancellationToken, Task<Result<PageState, RenderError>>> load)
     {
@@ -216,6 +145,8 @@ internal sealed class BrowserHost : IAsyncDisposable
                 return;
             }
             var state = result.Value;
+            _input ??= new BrowserInputQueue(_session, PublishAsync,
+                message => StatusChanged?.Invoke(this, new LoadStatus.Failed(message)), _life.Token);
             _hasPage = true;
             state = await ApplySurfaceAsync() ?? state;
             StatusChanged?.Invoke(this, new LoadStatus.Idle());
@@ -289,6 +220,10 @@ internal sealed class BrowserHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _life.CancelAsync();
+        if (_input is not null)
+        {
+            await _input.Drained;
+        }
         if (_frames is { } frames)
         {
             await frames;
