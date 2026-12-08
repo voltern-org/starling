@@ -119,7 +119,7 @@ public sealed class TextControlCommandSessionTests
         try
         {
             await using var session = new PageSession();
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
             await steps(session);
             return (await session.QueryAsync("#log")).Single().Text + " => " + (await session.QueryAsync("#field")).Single().Value;
         }

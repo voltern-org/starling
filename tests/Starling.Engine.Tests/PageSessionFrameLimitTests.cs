@@ -35,7 +35,7 @@ public sealed class PageSessionFrameLimitTests
         var before = GC.GetTotalMemory(forceFullCollection: true);
         var clock = Stopwatch.StartNew();
 
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         await session.WaitForResourceFetchesAsync();
         await session.AdvanceAsync(16);
         await session.RenderAsync();
@@ -73,7 +73,7 @@ public sealed class PageSessionFrameLimitTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         long time = 0;
         var peak = (Windows: 0, Painted: 0);
         long settled = 0;
@@ -123,7 +123,7 @@ public sealed class PageSessionFrameLimitTests
                 """);
         });
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync($"http://127.0.0.1:{server.Port}/")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync($"http://127.0.0.1:{server.Port}/")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("button");
         await session.AdvanceAsync(16);
@@ -161,11 +161,11 @@ public sealed class PageSessionFrameLimitTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#self");
         var afterSelf = await Attribute(session, "data-doc");
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         await session.ClickAsync("#deny");
         await session.WaitForResourceFetchesAsync();
         await session.AdvanceAsync(16);

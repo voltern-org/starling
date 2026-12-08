@@ -223,12 +223,13 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// for the supplied viewport and device scale (device pixels per CSS pixel) and record the
     /// <see href="https://html.spec.whatwg.org/multipage/images.html#density-corrected-intrinsic-width-and-height">
     /// density-corrected intrinsic dimensions</see>: the bitmap's size divided by the
-    /// candidate's pixel density.
+    /// candidate's pixel density. <paramref name="waitForFetches"/> waits for the fetches, so a load that
+    /// shares the page with its host records the results in its own turn; null awaits them.
     /// </summary>
     public async Task FetchAllAsync(
         Document document,
         double viewportWidthCssPx, double fontSizeCssPx, double deviceScale,
-        CancellationToken ct)
+        CancellationToken ct, Func<Task, Task>? waitForFetches = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         StarlingUrl baseUrl = document.BaseUrl;
@@ -298,7 +299,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
         // Task.WhenAll observes every task so a cancellation can't leave an
         // unobserved faulted task behind, matching the old sequential loop.
-        await Task.WhenAll(pending.Select(static p => (Task)p.Task).Append(frames)).ConfigureAwait(false);
+        var fetches = Task.WhenAll(pending.Select(static p => (Task)p.Task).Append(frames));
+        await (waitForFetches?.Invoke(fetches) ?? fetches).ConfigureAwait(false);
 
         foreach (var (img, density, task) in pending)
         {
@@ -329,13 +331,14 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// references in image-valued declarations and prefetch each one so paint
     /// can resolve the URL synchronously when emitting display items. The CSS
     /// url() value is also indexed verbatim so the paint pipeline's lookup
-    /// matches without the caller needing to re-resolve URLs.
+    /// matches without the caller needing to re-resolve URLs. <paramref name="waitForFetches"/> is as for
+    /// <see cref="FetchAllAsync(Document, double, double, double, CancellationToken, Func{Task, Task}?)"/>.
     /// </summary>
     public async Task FetchBackgroundsAsync(
         Document? document,
         IEnumerable<(Starling.Css.Parser.StyleSheet Sheet, StarlingUrl? BaseUrl)> stylesheets,
         double deviceScale,
-        CancellationToken ct)
+        CancellationToken ct, Func<Task, Task>? waitForFetches = null)
     {
         ArgumentNullException.ThrowIfNull(stylesheets);
         var documentBaseUrl = document?.BaseUrl;
@@ -408,7 +411,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             return;
         }
 
-        await Task.WhenAll(pending.Select(static p => p.Task)).ConfigureAwait(false);
+        var fetches = Task.WhenAll(pending.Select(static p => p.Task));
+        await (waitForFetches?.Invoke(fetches) ?? fetches).ConfigureAwait(false);
 
         foreach (var (raw, task) in pending)
         {

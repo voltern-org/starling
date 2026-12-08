@@ -58,7 +58,7 @@ public sealed class PageSessionFrameOriginTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title!.Split('|').Should().Equal(
             "contentDocument:null", "document:SecurityError", "secret:SecurityError", "set:SecurityError",
@@ -91,7 +91,7 @@ public sealed class PageSessionFrameOriginTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title!.Split('|').Should().Equal(
             "document:SecurityError", "secret:SecurityError", "topDocument:SecurityError", "frameElement:null",
@@ -117,7 +117,7 @@ public sealed class PageSessionFrameOriginTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("child,2,true,true,true");
     }
@@ -154,7 +154,7 @@ public sealed class PageSessionFrameOriginTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be(
             $"right,{origins.A},true,SecurityError;true;true any,{origins.A},true,SecurityError;true;true");
@@ -178,7 +178,7 @@ public sealed class PageSessionFrameOriginTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("SecurityError");
     }
@@ -207,7 +207,7 @@ public sealed class PageSessionFrameOriginTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("/same-a.html /unknown.html");
     }

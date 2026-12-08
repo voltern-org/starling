@@ -23,7 +23,7 @@ public sealed class PageLifecycleTests
             + $"addEventListener('unload', () => log('unload'));</script><a href=/b {LinkStyle}>next</a>");
         site.Html("/b", "<title></title><script>document.title = sessionStorage.log</script>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         var result = await session.ClickAsync("a");
 
@@ -39,7 +39,7 @@ public sealed class PageLifecycleTests
             + "document.title = document.visibilityState;"
             + "document.addEventListener('visibilitychange', e => document.title += ',' + document.visibilityState + ':' + document.hidden + ':' + e.bubbles)</script>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/"));
+        await session.NavigateLoadedAsync(site.Url("/"));
 
         await session.SetVisibilityAsync(PageVisibility.Hidden);
         await session.SetVisibilityAsync(PageVisibility.Hidden);
@@ -57,7 +57,7 @@ public sealed class PageLifecycleTests
         await using var session = new PageSession();
 
         await session.SetVisibilityAsync(PageVisibility.Hidden);
-        var loaded = await session.NavigateAsync(site.Url("/"));
+        var loaded = await session.NavigateLoadedAsync(site.Url("/"));
 
         loaded.Value.Title.Should().Be("hidden:true");
     }
@@ -72,7 +72,7 @@ public sealed class PageLifecycleTests
         site.Html("/b", "<title>B</title>");
         site.Respond("/beacon", "204 No Content", null, "");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         (await session.ClickAsync("a")).Value.Title.Should().Be("B");
         await session.WaitForResourceFetchesAsync();
@@ -107,7 +107,7 @@ public sealed class PageLifecycleTests
 
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/"))).Value.Title.Should().Be("true,true,true,true,true,true");
+        (await session.NavigateLoadedAsync(site.Url("/"))).Value.Title.Should().Be("true,true,true,true,true,true");
         await session.WaitForResourceFetchesAsync();
 
         site.Request("/params").Header("Content-Type").Should().Be("application/x-www-form-urlencoded;charset=UTF-8");
@@ -136,7 +136,7 @@ public sealed class PageLifecycleTests
             + "document.title = r.join()</script>");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/"))).Value.Title.Should().Be("TypeError,TypeError,TypeError,false");
+        (await session.NavigateLoadedAsync(site.Url("/"))).Value.Title.Should().Be("TypeError,TypeError,TypeError,false");
         await session.WaitForResourceFetchesAsync();
 
         site.RequestCount("/big").Should().Be(0);
@@ -153,7 +153,7 @@ public sealed class PageLifecycleTests
         site.Html("/b", "<title>B</title>");
         site.Respond("/k", "204 No Content", null, "");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         (await session.ClickAsync("a")).Value.Title.Should().Be("B");
         await session.WaitForResourceFetchesAsync();
@@ -171,7 +171,7 @@ public sealed class PageLifecycleTests
             + "fetch('/big', { method: 'POST', body: 'x'.repeat(65537), keepalive: true }).then(() => document.title = 'sent', e => document.title = e.name)</script>");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/"))).Value.Title.Should().Be("TypeError");
+        (await session.NavigateLoadedAsync(site.Url("/"))).Value.Title.Should().Be("TypeError");
 
         site.RequestCount("/big").Should().Be(0);
     }

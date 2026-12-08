@@ -22,7 +22,7 @@ public sealed class PageSessionWindowHostTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(600, 400), 16));
-        (await session.NavigateAsync(url)).Value.Title.Should().Be("true");
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("true");
 
         (await session.ResizeAsync(new ViewportSize(400, 400))).Title.Should().Be("vv:400 change:false");
         (await session.ResizeAsync(new ViewportSize(450, 300))).Title.Should().Be("vv:400 change:false vv:450");
@@ -43,7 +43,7 @@ public sealed class PageSessionWindowHostTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).Value.Title.Should().Be("loaded false");
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("loaded false");
 
         (await session.SetDeviceScaleAsync(2)).Title.Should().Be("true");
         (await session.SetDeviceScaleAsync(1)).Title.Should().Be("true false");
@@ -69,8 +69,8 @@ public sealed class PageSessionWindowHostTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        (await session.NavigateAsync(url)).Value.Title.Should().Be("null,null");
-        (await session.ReloadAsync()).Value.Title.Should().Be("kept,null");
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("null,null");
+        (await session.ReloadLoadedAsync()).Value.Title.Should().Be("kept,null");
     }
 
     [SpecFact]
@@ -94,7 +94,7 @@ public sealed class PageSessionWindowHostTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        (await session.NavigateAsync(url)).Value.Title.Should().Be("1,null,false");
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("1,null,false");
     }
 
     [SpecFact]
@@ -111,7 +111,7 @@ public sealed class PageSessionWindowHostTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).Value.Title.Should().Be("false,false");
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("false,false");
 
         (await session.ClickAsync(10, 10)).Value.Title.Should().Be("true,true");
     }
@@ -134,7 +134,7 @@ public sealed class PageSessionWindowHostTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.ClickAsync(10, 10)).Value.Title.Should().Be("pointerdown:true");
     }
@@ -152,7 +152,7 @@ public sealed class PageSessionWindowHostTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.PressKeyAsync("a")).Title.Should().Be("true,true");
     }
@@ -174,7 +174,7 @@ public sealed class PageSessionWindowHostTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        (await session.NavigateAsync(url)).Value.Title.Should().Be("false,false");
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("false,false");
     }
 
     private sealed class Pages : IDisposable

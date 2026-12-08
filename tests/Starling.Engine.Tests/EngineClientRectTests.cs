@@ -365,7 +365,7 @@ public sealed class EngineClientRectTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         (await session.GetStateAsync()).Title.Should().Be("host:false script:false");
 
@@ -407,7 +407,7 @@ public sealed class EngineClientRectTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(16);
 
         // part (45..85) is cut to clip's 5..55 box; hidden sits below clip's
@@ -741,7 +741,7 @@ public sealed class EngineClientRectTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(100);
 
         (await session.GetStateAsync()).Title.Should().Be(
@@ -855,7 +855,7 @@ public sealed class EngineClientRectTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(16);
         (await session.GetStateAsync()).Title.Should().Be("away:false:1000 sw=350");
 
@@ -891,7 +891,7 @@ public sealed class EngineClientRectTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
-        var loaded = await session.NavigateAsync(url);
+        var loaded = await session.NavigateLoadedAsync(url);
         loaded.IsOk.Should().BeTrue();
         loaded.Value.Title.Should().Be("BODY inner scaled BODY BODY pad BODY round BODY child");
 
@@ -931,7 +931,7 @@ public sealed class EngineClientRectTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(16);
 
         // The target starts 30px below the 100px scrollport. A 40px bottom
@@ -964,7 +964,7 @@ public sealed class EngineClientRectTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 100), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(250, 80);
         await session.AdvanceAsync(16);
         await session.AdvanceAsync(400);
@@ -993,12 +993,51 @@ public sealed class EngineClientRectTests
         return -1;
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#images-3", "15.4.2")]
+    public async Task An_image_that_fails_after_load_has_the_rect_of_its_alt_text_in_its_error_handler()
+    {
+        using var files = new Pages();
+        var url = files.Write("page.html", "<script>" + Script + "</script>" + """
+            <style>body{margin:0;font:16px/20px sans-serif}</style>
+            <div id=box style="width:400px"></div>
+            <div><span id=s>alt text</span></div>
+            <script>
+            addEventListener('load', () => setTimeout(() => {
+                const e = new Image(1280, 900);
+                e.alt = 'alt text';
+                e.style.cssText = 'max-width:100%;height:auto';
+                e.onerror = () => {
+                    const b = e.getBoundingClientRect(), t = $('s').getBoundingClientRect();
+                    document.title = f(b.width) + 'x' + f(b.height) + ' ' + f(t.width) + 'x' + f(t.height);
+                };
+                $('box').append(e);
+                // Lays the page out while the image is still loading, so the error must lay it out again.
+                e.getBoundingClientRect();
+                e.src = 'missing.png';
+            }));
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        var state = await session.AdvanceAsync();
+        for (var deadline = DateTime.UtcNow.AddSeconds(10); string.IsNullOrEmpty(state.Title) && DateTime.UtcNow < deadline;)
+        {
+            await Task.Delay(5);
+            state = await session.AdvanceAsync();
+        }
+
+        var sizes = state.Title!.Split(' ');
+        sizes[0].Should().Be(sizes[1]);
+    }
+
     private static async Task<string?> TitleAfterLoadAsync(string body, int width, int height)
     {
         using var files = new Pages();
         var url = files.Write("page.html", "<script>" + Script + "</script>" + body);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(width, height), 16));
-        var loaded = await session.NavigateAsync(url);
+        var loaded = await session.NavigateLoadedAsync(url);
         loaded.IsOk.Should().BeTrue();
         return loaded.Value.Title;
     }

@@ -31,7 +31,7 @@ public sealed class EnvironmentChangeTests
             </script>
             """ + body);
         var session = new PageSession(new RenderOptions(new ViewportSize(width, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return (server, session);
     }
 
@@ -142,7 +142,7 @@ public sealed class EnvironmentChangeTests
         server.Svg("/blue.svg", 4, 4, "rgb(0,0,255)");
         server.Page("/plain", """<img srcset="/red.svg 1x, /blue.svg 2x">""");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/plain")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/plain")).IsOk.Should().BeTrue();
 
         await session.SetDeviceScaleAsync(2);
         await session.WaitForResourceFetchesAsync();
@@ -167,7 +167,7 @@ public sealed class EnvironmentChangeTests
             <div id=box></div>
             """ + script);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         var before = await PixelAsync(session, 10, 10);
 
         await session.SetDeviceScaleAsync(2);

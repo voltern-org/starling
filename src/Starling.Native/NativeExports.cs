@@ -106,6 +106,10 @@ public static unsafe partial class NativeExports
     public static int CanGoForward(IntPtr session)
         => ReadState(session, static (state, _, _, _) => state.CanGoForward ? 1 : 0, null, 0, null);
 
+    [UnmanagedCallersOnly(EntryPoint = "starling_loading")]
+    public static int Loading(IntPtr session)
+        => ReadState(session, static (state, _, _, _) => state.Loading ? 1 : 0, null, 0, null);
+
     [UnmanagedCallersOnly(EntryPoint = "starling_url")]
     public static int Url(IntPtr session, byte* buffer, nuint capacity, nuint* length)
         => ReadState(session, static (state, b, c, l) => WriteText(state.Url ?? "", b, c, l), buffer, capacity, length);

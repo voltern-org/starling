@@ -76,6 +76,7 @@ public class InlineSvgBench
             throw new InvalidOperationException("The bench page did not load.");
         }
 
+        await session.WhenLoadedAsync();
         return session;
     }
 

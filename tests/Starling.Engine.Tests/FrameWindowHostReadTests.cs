@@ -16,7 +16,7 @@ public sealed class FrameWindowHostReadTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<iframe srcdoc='<p id=inner>frame</p>'></iframe><script>;</script>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await session.AdvanceAsync();
         var laidOut = await session.PageAsync();
         var frame = IFrameBinding.TryGetContext(laidOut.Document.GetElementsByTagName("iframe")[0])!;

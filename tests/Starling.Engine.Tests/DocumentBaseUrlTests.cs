@@ -70,7 +70,7 @@ public sealed class DocumentBaseUrlTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(origin + "/app/deep/route/index.html")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(origin + "/app/deep/route/index.html")).IsOk.Should().BeTrue();
         await session.WaitForResourceFetchesAsync();
         await session.AdvanceAsync();
 
@@ -102,7 +102,7 @@ public sealed class DocumentBaseUrlTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        var loaded = (await session.NavigateAsync(origin + "/app/deep/index.html")).Value;
+        var loaded = (await session.NavigateLoadedAsync(origin + "/app/deep/index.html")).Value;
 
         loaded.Url.Should().Be(origin + "/assets/next.html");
         loaded.Title.Should().Be("next");
@@ -124,7 +124,7 @@ public sealed class DocumentBaseUrlTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        var loaded = (await session.NavigateAsync(origin + "/app/deep/index.html")).Value;
+        var loaded = (await session.NavigateLoadedAsync(origin + "/app/deep/index.html")).Value;
 
         loaded.Url.Should().Be(origin + "/assets/submit.html?q=1");
         loaded.Title.Should().Be("submitted");
@@ -145,7 +145,7 @@ public sealed class DocumentBaseUrlTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        var loaded = (await session.NavigateAsync(origin + "/app/deep/index.html")).Value;
+        var loaded = (await session.NavigateLoadedAsync(origin + "/app/deep/index.html")).Value;
 
         loaded.Url.Should().Be(origin + "/assets/next.html");
     }
@@ -185,7 +185,7 @@ public sealed class DocumentBaseUrlTests
         using var server = await SnapshotHttpServer.StartAsync(site.Directory);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync($"http://127.0.0.1:{server.Port}/app/deep/index.html")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync($"http://127.0.0.1:{server.Port}/app/deep/index.html")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be(
             "/app/deep/x.html /other/x.html /other/sub/x.html /other/sub/x.html /changed/x.html /third/x.html /third/x.html /third/x.html");
@@ -211,7 +211,7 @@ public sealed class DocumentBaseUrlTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        var loaded = (await session.NavigateAsync(origin + "/index.html")).Value;
+        var loaded = (await session.NavigateLoadedAsync(origin + "/index.html")).Value;
 
         loaded.Url.Should().Be(origin + "/index.html");
         loaded.Title.Should().Be("start");
@@ -233,7 +233,7 @@ public sealed class DocumentBaseUrlTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        var loaded = (await session.NavigateAsync(origin + "/index.html")).Value;
+        var loaded = (await session.NavigateLoadedAsync(origin + "/index.html")).Value;
 
         loaded.Url.Should().Be(origin + "/next.html");
     }
@@ -257,7 +257,7 @@ public sealed class DocumentBaseUrlTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        var loaded = (await session.NavigateAsync(origin + "/index.html")).Value;
+        var loaded = (await session.NavigateLoadedAsync(origin + "/index.html")).Value;
 
         loaded.Url.Should().Be(origin + "/next.html?");
     }
@@ -284,7 +284,7 @@ public sealed class DocumentBaseUrlTests
         using var server = await SnapshotHttpServer.StartAsync(site.Directory);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync($"http://127.0.0.1:{server.Port}/app/deep/index.html")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync($"http://127.0.0.1:{server.Port}/app/deep/index.html")).IsOk.Should().BeTrue();
         await session.WaitForResourceFetchesAsync();
         await session.AdvanceAsync();
 

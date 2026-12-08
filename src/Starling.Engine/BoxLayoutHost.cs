@@ -82,9 +82,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // layout was made.
     private Func<BlockBox, bool>? _relayoutValues;
     private int _laidOutOutsideValues;
-    // The animation state the held layout sampled; null before a page adopts the host.
-    private Func<AnimationInputs>? _animationInputs;
-    private AnimationInputs _laidOutAnimations;
+    // The inputs besides the DOM that the held layout read; null before a page adopts the host.
+    private Func<HeldLayoutInputs>? _heldInputs;
+    private HeldLayoutInputs _laidOutInputs;
     // Counts the layouts the host has held, for GeometryVersion.
     private int _layoutGeneration;
     private bool _laidOut;
@@ -293,12 +293,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
     internal void EnsureLaidOut() => EnsureFresh("font-loading");
 
     internal void AdoptLayout(BlockBox root, StyleEngine style,
-        Func<string?, (BlockBox Root, StyleEngine Style)> relayout, Func<AnimationInputs> animationInputs,
+        Func<string?, (BlockBox Root, StyleEngine Style)> relayout, Func<HeldLayoutInputs> heldInputs,
         Func<BlockBox, bool>? relayoutValues = null)
     {
         _relayoutValues = relayoutValues;
-        _animationInputs = animationInputs;
-        _laidOutAnimations = animationInputs();
+        _heldInputs = heldInputs;
+        _laidOutInputs = heldInputs();
         // Live sessions replace the load-time callback, which captured the
         // original viewport and navigation cancellation token.
         _relayout = relayout;
@@ -336,7 +336,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
         if (_relayoutValues is not null && _root is not null && _document is not null && _laidOut
             && _document.LayoutVersionOutsideControlValues == _laidOutOutsideValues
-            && (_animationInputs is null || _animationInputs() == _laidOutAnimations)
+            && (_heldInputs is null || _heldInputs() == _laidOutInputs)
             && _relayoutValues(_root))
         {
             // The boxes stay the same objects, so the index holds.
@@ -362,9 +362,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _laidOut = true;
         _cascadeReadyVersion = _laidOutVersion;
         _layoutGeneration++;
-        if (_animationInputs is not null)
+        if (_heldInputs is not null)
         {
-            _laidOutAnimations = _animationInputs();
+            _laidOutInputs = _heldInputs();
         }
     }
 
@@ -1169,7 +1169,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _relayout is null
         || (_laidOut
             && (_document is null || _document.LayoutInvalidationVersion == _laidOutVersion)
-            && (_animationInputs is null || _animationInputs() == _laidOutAnimations));
+            && (_heldInputs is null || _heldInputs() == _laidOutInputs));
 
     public bool TryGetBoxSizes(Element element, out BoxSizes sizes)
     {

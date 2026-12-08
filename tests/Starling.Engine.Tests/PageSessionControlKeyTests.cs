@@ -36,7 +36,7 @@ public sealed class PageSessionControlKeyTests
     private static async Task<PageSession> Open(Pages files, string body, string focus)
     {
         var session = new PageSession();
-        (await session.NavigateAsync(files.Write("keys.html", body + Log))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(files.Write("keys.html", body + Log))).IsOk.Should().BeTrue();
         await session.FocusAsync(focus);
         return session;
     }

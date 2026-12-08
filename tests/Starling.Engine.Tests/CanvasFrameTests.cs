@@ -36,7 +36,7 @@ public sealed class CanvasFrameTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         using (var frame = await session.RenderAsync())
         {
@@ -87,7 +87,7 @@ public sealed class CanvasFrameTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(240, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("#out")).Single().Text.Should()
             .Be("#008000|#008000|#008000|#000000|40px serif|30px serif|12px serif|20px serif|false|inherit|true");
@@ -123,7 +123,7 @@ public sealed class CanvasFrameTests
             """);
         using var server = await SnapshotHttpServer.StartAsync(files.Directory);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
-        (await session.NavigateAsync($"http://127.0.0.1:{server.Port}/images.html")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync($"http://127.0.0.1:{server.Port}/images.html")).IsOk.Should().BeTrue();
         await session.ClickAsync(20, 20);
 
         (await session.QueryAsync("#out")).Single().Text.Should().Be("InvalidStateError|255|255|none");

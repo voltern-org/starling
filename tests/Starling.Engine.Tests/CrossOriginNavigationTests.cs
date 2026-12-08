@@ -125,7 +125,7 @@ public sealed class CrossOriginNavigationTests
 
     private static async Task<PageState> Run(PageSession session, string url)
     {
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var state = await session.AdvanceAsync();
         for (var i = 0; i < 4; i++)
         {

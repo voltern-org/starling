@@ -59,7 +59,7 @@ public sealed class FrameTargetTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         var state = await SettleAsync(session);
 
         (state.Url, state.Title).Should().Be((parent, "f:/linked.html g:/posted.html"));
@@ -77,7 +77,7 @@ public sealed class FrameTargetTests
         var parent = origins.OnA("/parent.html", Messages + """<title>parent</title><iframe name="m" src="/middle.html"></iframe>""");
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         var state = await SettleAsync(session);
 
         (state.Url, state.Title).Should().Be((parent, "m:/replaced.html"));
@@ -98,7 +98,7 @@ public sealed class FrameTargetTests
         var parent = origins.OnA("/parent.html", $"""<title>parent</title><iframe {sandbox} src="/inner.html"></iframe>""");
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         var state = await SettleAsync(session);
 
         state.Url.Should().Be(navigates ? landed : parent);
@@ -119,7 +119,7 @@ public sealed class FrameTargetTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         await SettleAsync(session);
 
         (origins.RefererHeaders["/moved.html"], origins.SecFetchSiteHeaders["/moved.html"])
@@ -149,7 +149,7 @@ public sealed class FrameTargetTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         var state = await SettleAsync(session);
 
         state.Title.Should().Be("first:b renamed:b second:kept");
@@ -172,7 +172,7 @@ public sealed class FrameTargetTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         var state = await SettleAsync(session);
 
         state.Title.Should().Be("load:false");
@@ -204,7 +204,7 @@ public sealed class FrameTargetTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         var state = await SettleAsync(session);
 
         state.Title.Should().Be("cross:next same:navigate same:next");
@@ -228,7 +228,7 @@ public sealed class FrameTargetTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         var state = await SettleAsync(session);
 
         state.Title.Should().Be("load:false:");

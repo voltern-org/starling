@@ -67,6 +67,7 @@ internal static class PageOpenBench
             measuring = i >= Warmup;
             var clock = Stopwatch.StartNew();
             var result = await session.NavigateAsync(url).ConfigureAwait(false);
+            await session.WhenLoadedAsync().ConfigureAwait(false);
             if (result.IsOk && upgrade)
             {
                 result = await session.NavigateAsync("javascript:void 0").ConfigureAwait(false);

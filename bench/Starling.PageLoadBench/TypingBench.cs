@@ -59,6 +59,7 @@ internal static class TypingBench
             return;
         }
 
+        await session.WhenLoadedAsync().ConfigureAwait(false);
         await session.FocusAsync(selector).ConfigureAwait(false);
         (await session.RenderAsync().ConfigureAwait(false)).Dispose();
         await TimeAsync(session, name, "type", () => session.TypeTextAsync("x"), render: true).ConfigureAwait(false);

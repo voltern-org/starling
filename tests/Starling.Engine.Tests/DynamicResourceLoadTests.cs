@@ -68,7 +68,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
@@ -106,7 +106,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
@@ -139,7 +139,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
 
@@ -165,7 +165,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         server.Hits("/bg.svg").Should().Be(0);
         server.Hits("/rule.svg").Should().Be(0);
 
@@ -209,7 +209,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
 
@@ -235,7 +235,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         var fetches = session.WaitForResourceFetchesAsync();
@@ -271,7 +271,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         var seen = new List<string>();
         using (var first = await session.RenderAsync())
         {
@@ -327,7 +327,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
 
@@ -359,7 +359,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
@@ -395,7 +395,7 @@ public sealed class DynamicResourceLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.AdvanceAsync();
         using (var before = await session.RenderAsync())
         {
@@ -427,7 +427,7 @@ public sealed class DynamicResourceLoadTests
             <script>window.onload = function () { log.push('window'); document.getElementById('out').textContent = log.join(' '); };</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should()
             .Be("plain:load good:load bad:error nested:error cycle:load window");
@@ -464,7 +464,7 @@ public sealed class DynamicResourceLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();

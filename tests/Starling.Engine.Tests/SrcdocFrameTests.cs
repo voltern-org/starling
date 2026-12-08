@@ -44,7 +44,7 @@ public sealed class SrcdocFrameTests
             """);
         await using var session = NewSession();
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be($"{origins.A},parent|child|{origins.A}");
     }
@@ -73,7 +73,7 @@ public sealed class SrcdocFrameTests
             """);
         await using var session = NewSession();
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("contentDocument:null null,SecurityError");
     }
@@ -100,7 +100,7 @@ public sealed class SrcdocFrameTests
             """);
         await using var session = NewSession();
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Url.Should().Be(parent);
         loaded.Value.Title.Should().Be("form-frame,SecurityError");
@@ -131,7 +131,7 @@ public sealed class SrcdocFrameTests
             """, "Content-Security-Policy: script-src 'nonce-n1'; frame-src 'none'; child-src 'none'; require-trusted-types-for 'script'\r\nX-Frame-Options: DENY\r\n");
         await using var session = NewSession();
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("nonced,TypeError");
     }
@@ -148,7 +148,7 @@ public sealed class SrcdocFrameTests
             """, "Referrer-Policy: no-referrer\r\n");
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         await session.AdvanceAsync();
 
         (await session.QueryAsync("title")).Single().Text.Should().Be("fetched");
@@ -172,7 +172,7 @@ public sealed class SrcdocFrameTests
             """);
         await using var session = NewSession();
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be($"about:srcdoc|about:srcdoc|{parent}|CSS1Compat");
     }
@@ -198,7 +198,7 @@ public sealed class SrcdocFrameTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         await session.WaitForResourceFetchesAsync();
         await session.AdvanceAsync();
         await session.WaitForResourceFetchesAsync();
@@ -226,7 +226,7 @@ public sealed class SrcdocFrameTests
             var parent = origins.OnA("/parent.html", Messages + $$"""<iframe srcdoc="{{Srcdoc(child)}}"></iframe>""");
             await using var session = NewSession();
 
-            await session.NavigateAsync(parent);
+            await session.NavigateLoadedAsync(parent);
             await session.AdvanceAsync();
 
             (await session.QueryAsync("title")).Single().Text.Should().Be("fetch:TypeError");

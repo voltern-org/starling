@@ -125,7 +125,7 @@ final class BrowserWindow {
         }
         page.onBusy = { [unowned self] isBusy in
             busy = isBusy
-            loadingBar.setActive(loading || busy)
+            showLoadControls()
         }
         page.onState = { [unowned self] newState in
             state = newState
@@ -144,7 +144,7 @@ final class BrowserWindow {
         back.onClick = { [unowned self] in page.goBack() }
         forward.onClick = { [unowned self] in page.goForward() }
         reload.onClick = { [unowned self] in
-            if loading {
+            if pageLoading {
                 page.stop()
             } else {
                 page.reload()
@@ -181,16 +181,23 @@ final class BrowserWindow {
             loading = false
             showError(message)
         }
-        loadingBar.setActive(loading || busy)
-        reload.icon = loading ? .stop : .reload
-        reload.setAccessibilityLabel(loading ? "Stop" : "Reload")
-        reload.isEnabled = loading || !state.url.isEmpty
+        showLoadControls()
+    }
+
+    /// True while a load call runs or the shown page has not fired load.
+    private var pageLoading: Bool { loading || state.loading }
+
+    private func showLoadControls() {
+        loadingBar.setActive(pageLoading || busy)
+        reload.icon = pageLoading ? .stop : .reload
+        reload.setAccessibilityLabel(pageLoading ? "Stop" : "Reload")
+        reload.isEnabled = pageLoading || !state.url.isEmpty
     }
 
     private func showState() {
         back.isEnabled = state.canGoBack
         forward.isEnabled = state.canGoForward
-        reload.isEnabled = loading || !state.url.isEmpty
+        showLoadControls()
         // During a load the bar keeps the address the user asked for.
         if !loading {
             address.setURL(state.url)

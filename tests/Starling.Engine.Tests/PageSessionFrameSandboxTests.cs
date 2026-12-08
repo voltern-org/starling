@@ -73,7 +73,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(250);
         var state = await session.AdvanceAsync(500);
 
@@ -101,7 +101,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(150);
         var state = await session.AdvanceAsync(300);
 
@@ -159,7 +159,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         var (mine, child) = (loaded.Value.Title!.Split('#')[0], loaded.Value.Title.Split('#')[1]);
         mine.Split('|').Should().Equal("contentDocument:null", "document:SecurityError", "blankContentDocument:null");
@@ -185,7 +185,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("true");
     }
@@ -213,7 +213,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("/allowed.html:2 /blocked.html:0");
         origins.Requests.Should().NotContain(path => path.StartsWith("/submitted", StringComparison.Ordinal));
@@ -242,7 +242,7 @@ public sealed class PageSessionFrameSandboxTests
         var parent = origins.OnA("/parent.html", Messages + $"<iframe sandbox=\"{sandbox}\" src=\"/child.html\"></iframe>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var state = (await session.NavigateAsync(parent)).Value;
+        var state = (await session.NavigateLoadedAsync(parent)).Value;
 
         if (navigates)
         {
@@ -274,7 +274,7 @@ public sealed class PageSessionFrameSandboxTests
         var parent = origins.OnA("/parent.html", Messages + "<iframe sandbox=\"allow-scripts allow-same-origin\" src=\"/middle.html\"></iframe>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var state = (await session.NavigateAsync(parent)).Value;
+        var state = (await session.NavigateLoadedAsync(parent)).Value;
 
         state.Title.Should().Be("SecurityError");
         state.Url.Should().Be(parent);
@@ -300,7 +300,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var before = (await session.NavigateAsync(parent)).Value;
+        var before = (await session.NavigateLoadedAsync(parent)).Value;
         await session.ClickAsync("button");
         var after = await session.GetStateAsync();
 
@@ -329,7 +329,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("SecurityError");
     }
@@ -359,7 +359,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("blank:null inner:null");
         origins.Requests.Should().Contain("/scripted.html").And.NotContain("/beacon.js");
@@ -386,7 +386,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("true,");
     }
@@ -409,7 +409,7 @@ public sealed class PageSessionFrameSandboxTests
         var parent = origins.OnA("/parent.html", Messages + "<iframe sandbox=\"allow-scripts\" src=\"/child.html\"></iframe>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("null:SecurityError");
     }
@@ -431,7 +431,7 @@ public sealed class PageSessionFrameSandboxTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("parent:allow-scripts allow-same-origin");
     }

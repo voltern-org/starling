@@ -33,7 +33,7 @@ public sealed class PageSessionFrameRenderTests
             });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         using var before = await session.RenderAsync();
         before.GetPixel(10, 10).Should().Be(Blue);
 
@@ -54,7 +54,7 @@ public sealed class PageSessionFrameRenderTests
             <object data="/blocked.html" type="text/html"><span></span></object>
             """, "Content-Security-Policy: object-src 'none'; frame-src 'self'\r\n");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         using var frame = await session.RenderAsync();
 
         frame.GetPixel(10, 10).Should().Be(Red);
@@ -76,7 +76,7 @@ public sealed class PageSessionFrameRenderTests
             <object type="text/html" data="missing.html"><span></span></object>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         using var frame = await session.RenderAsync();
         frame.GetPixel(39, 15).Should().Be(Blue);
@@ -94,7 +94,7 @@ public sealed class PageSessionFrameRenderTests
             """);
         var parent = origins.OnA("/parent.html", Parent + """<iframe src="/child.html"></iframe>""");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         using var frame = await session.RenderAsync();
 
@@ -111,7 +111,7 @@ public sealed class PageSessionFrameRenderTests
         origins.OnB("/child.html", "<style>body { margin: 0; background: blue }</style>");
         var parent = origins.OnA("/parent.html", Parent + $"""<iframe src="{origins.B}/child.html"></iframe>""");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         using var frame = await session.RenderAsync();
 
@@ -131,7 +131,7 @@ public sealed class PageSessionFrameRenderTests
             """);
         var parent = origins.OnA("/parent.html", Parent + """<iframe src="/child.html"></iframe>""");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         using var before = await session.RenderAsync();
         await session.ClickAsync(150, 25);
         (await session.RenderAsync()).Dispose();
@@ -162,7 +162,7 @@ public sealed class PageSessionFrameRenderTests
             """);
         var parent = origins.OnA("/parent.html", Parent + """<iframe src="/child.html" width="40"></iframe>""");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         using var frame = await session.RenderAsync();
 
@@ -179,7 +179,7 @@ public sealed class PageSessionFrameRenderTests
             """);
         var parent = origins.OnA("/parent.html", Parent + """<iframe src="/child.html"></iframe>""");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16) { DeviceScaleFactor = 2 });
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         using var frame = await session.RenderAsync();
 
@@ -198,7 +198,7 @@ public sealed class PageSessionFrameRenderTests
             <iframe src="/child.html" style="height: 0"></iframe>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         using var frame = await session.RenderAsync();
 

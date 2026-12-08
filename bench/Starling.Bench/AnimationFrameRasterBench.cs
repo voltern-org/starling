@@ -63,6 +63,7 @@ public class AnimationFrameRasterBench
             throw new InvalidOperationException("The bench page did not load.");
         }
 
+        _session.WhenLoadedAsync().GetAwaiter().GetResult();
         _clock = 0;
         Frame();
     }

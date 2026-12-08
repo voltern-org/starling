@@ -56,7 +56,7 @@ public sealed class PageSessionScriptOrderTests
             """);
         await using var session = new PageSession();
 
-        var loaded = await session.NavigateAsync(page);
+        var loaded = await session.NavigateLoadedAsync(page);
 
         loaded.IsOk.Should().BeTrue();
         loaded.Value.Title.Should().Be(
@@ -83,7 +83,7 @@ public sealed class PageSessionScriptOrderTests
             """);
         await using var session = new PageSession();
 
-        var navigation = session.NavigateAsync(page);
+        var navigation = session.NavigateLoadedAsync(page);
         var finished = await Task.WhenAny(navigation, Task.Delay(TimeSpan.FromSeconds(20)));
         release.TrySetResult();
 
@@ -123,7 +123,7 @@ public sealed class PageSessionScriptOrderTests
             """);
         await using var session = new PageSession();
 
-        var loaded = await session.NavigateAsync(page);
+        var loaded = await session.NavigateLoadedAsync(page);
 
         loaded.Value.Title.Should().Be(
             "empty-type padded-type x-javascript javascript1.5 jscript livescript x-ecmascript language empty-language "
@@ -144,7 +144,7 @@ public sealed class PageSessionScriptOrderTests
             """);
         await using var session = new PageSession();
 
-        var navigation = session.NavigateAsync(page);
+        var navigation = session.NavigateLoadedAsync(page);
         var finished = await Task.WhenAny(navigation, Task.Delay(TimeSpan.FromSeconds(20)));
         release.TrySetResult();
 
@@ -165,7 +165,7 @@ public sealed class PageSessionScriptOrderTests
             """);
         await using var session = new PageSession();
 
-        var loaded = await session.NavigateAsync(page);
+        var loaded = await session.NavigateLoadedAsync(page);
 
         loaded.Value.Title.Should().Be("mover:loading defer:interactive dcl:interactive load:complete");
     }

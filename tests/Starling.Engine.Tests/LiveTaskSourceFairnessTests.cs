@@ -61,7 +61,7 @@ public sealed class LiveTaskSourceFairnessTests
             : ImageRouteServer.Response(200, "text/plain", "arrived"u8.ToArray()));
         server.Page("/page", $"<title>start</title><button id=go>go</button><script>{Loops[loop]} document.getElementById('go').onclick = function () {{ {Starts[start]} }};</script>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
         // The first turn starts an image's fetch; the others run the page's loop

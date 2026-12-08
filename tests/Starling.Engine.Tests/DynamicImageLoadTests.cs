@@ -67,7 +67,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be("true|0|true|20|10|20|true|255|255");
     }
@@ -95,7 +95,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be("a,b|true|true|6");
     }
@@ -120,7 +120,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
@@ -161,7 +161,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
@@ -206,7 +206,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be(
             "corrupt:true:0:InvalidStateError empty:true:0:InvalidStateError missing:true:0:InvalidStateError");
@@ -240,7 +240,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be("good:8|bad:EncodingError|none:EncodingError");
     }
@@ -283,7 +283,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be("nocors=SecurityError cors=clean:255 corsDenied=error nocorsOpen=SecurityError");
     }
@@ -307,7 +307,7 @@ public sealed class DynamicImageLoadTests
                 """);
             await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-            (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
             (await TextAsync(session, "#out")).Should().Be("error:0");
         }
@@ -335,7 +335,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be("7x3");
     }
@@ -358,7 +358,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.AdvanceAsync();
 
         server.Hits("/near.svg").Should().Be(1);
@@ -383,7 +383,7 @@ public sealed class DynamicImageLoadTests
             <img id=far loading=lazy src="/far.svg">
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         var nearAtLoad = server.Hits("/near.svg");
         await session.AdvanceAsync();
         await session.WaitForResourceFetchesAsync();
@@ -446,7 +446,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 100), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be("narrow.svg:4|wide.svg:3");
         server.Hits("/unknown.xyz").Should().Be(0);
@@ -480,7 +480,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
 
@@ -506,11 +506,11 @@ public sealed class DynamicImageLoadTests
             """);
         server.Page("/second", "<p id=out>second</p>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/first")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/first")).IsOk.Should().BeTrue();
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
 
-        (await session.NavigateAsync(server.Origin + "/second")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/second")).IsOk.Should().BeTrue();
         server.Release("/slow.svg");
         var state = await session.AdvanceAsync();
 
@@ -541,7 +541,7 @@ public sealed class DynamicImageLoadTests
         using var server = new ConcurrencyTrackingServer(routes);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync($"http://127.0.0.1:{server.Port}/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync($"http://127.0.0.1:{server.Port}/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be("all");
         server.MaxConcurrency.Should().BeLessThanOrEqualTo(ImageLoadLimits.Default.MaxConcurrentFetches + 1,
@@ -582,7 +582,7 @@ public sealed class DynamicImageLoadTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await TextAsync(session, "#out")).Should().Be("bounce=SecurityError stay=clean");
     }
@@ -616,7 +616,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.ClickAsync(10, 10);
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -667,7 +667,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
@@ -710,7 +710,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
 
@@ -740,7 +740,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("true|true|9|x-img|9");
         server.Hits("/c.svg").Should().Be(1);
@@ -790,7 +790,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
 
         await session.ClickAsync("#out");
@@ -849,7 +849,7 @@ public sealed class DynamicImageLoadTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         await session.ClickAsync("#out");
         (await AdvanceUntilDoneAsync(session, $"done{fill}:", deadline.Token)).Should().StartWith($"done{fill}:");

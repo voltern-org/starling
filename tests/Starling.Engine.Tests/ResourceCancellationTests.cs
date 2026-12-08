@@ -27,7 +27,7 @@ public sealed class ResourceCancellationTests
         server.Page("/page", $"<p id=out>page</p><script>document.addEventListener('click', function () {{ {script} }});</script>");
         server.Page("/next", "<p id=out>next</p>");
         var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
         await server.Requested(path).WaitAsync(TimeSpan.FromSeconds(10));
@@ -47,7 +47,7 @@ public sealed class ResourceCancellationTests
         {
             await using (session)
             {
-                (await session.NavigateAsync(server.Origin + "/next")).IsOk.Should().BeTrue();
+                (await session.NavigateLoadedAsync(server.Origin + "/next")).IsOk.Should().BeTrue();
 
                 await server.Aborted(path).WaitAsync(TimeSpan.FromSeconds(10));
                 (await session.QueryAsync("#out")).Single().Text.Should().Be("next");
@@ -82,7 +82,7 @@ public sealed class ResourceCancellationTests
             + " if (s) { s.remove(); return; }"
             + " s = document.createElement('style'); s.textContent = '@import url(/held-import.css);'; document.head.appendChild(s); });</script>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
         await server.Requested("/held-import.css").WaitAsync(TimeSpan.FromSeconds(10));
@@ -134,7 +134,7 @@ public sealed class ResourceCancellationTests
             + $" if (l) {{ {change} return; }}"
             + $" l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '{href}'; document.head.appendChild(l); }});</script>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
         await server.Requested(held).WaitAsync(TimeSpan.FromSeconds(10));

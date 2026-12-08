@@ -30,7 +30,7 @@ public sealed class XhrDocumentTests
         site.Html("/", "<title></title><iframe src=/doc.xml onload=\"var d = frames[0].document; "
             + "document.title = d.characterSet + ':' + d.documentElement.textContent\"></iframe>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/"));
+        await session.NavigateLoadedAsync(site.Url("/"));
 
         (await SettleAsync(session)).Title.Should().Be(expected);
     }
@@ -44,7 +44,7 @@ public sealed class XhrDocumentTests
             Encoding.Unicode.GetBytes("<?xml version=\"1.0\" encoding=\"utf-16\"?><r id=\"r\">é中</r>"));
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/doc.xml"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/doc.xml"))).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("r")).Single().Text.Should().Be("é中");
     }
@@ -63,7 +63,7 @@ public sealed class XhrDocumentTests
             + " r.push(attempt(() => y.overrideMimeType('text/xml')));"
             + " show(r) })</script>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/"));
+        await session.NavigateLoadedAsync(site.Url("/"));
 
         (await SettleAsync(session)).Title.Should().Be("\"\"|blob|InvalidStateError|arraybuffer|InvalidStateError");
     }
@@ -89,7 +89,7 @@ public sealed class XhrDocumentTests
             + ".then(x => { r.push(x.responseXML.documentElement.localName); return get('/t', y => y.responseType = 'text') })"
             + ".then(x => { r.push(attempt(() => x.responseXML)); show(r) })</script>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/"));
+        await session.NavigateLoadedAsync(site.Url("/"));
 
         (await SettleAsync(session)).Title.Should().Be(
             "feed|urn:f|application/xml|true|true|true|null|<a><b></a>|null|H|text/html|p|undefined|InvalidStateError|null|a|InvalidStateError");
@@ -109,7 +109,7 @@ public sealed class XhrDocumentTests
             + ".then(x => { r.push(x.status, x.response); show(r) })</script>");
         site.Respond("/missing", "404 Not Found", "application/json", "not json");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/"));
+        await session.NavigateLoadedAsync(site.Url("/"));
 
         (await SettleAsync(session)).Title.Should().Be("true|image/png|3|true|InvalidStateError|application/x-thing|404|null");
     }
@@ -130,7 +130,7 @@ public sealed class XhrDocumentTests
             + ".then(x => { r.push(x.responseText); return get('/x') })"
             + ".then(x => { r.push(x.responseText, x.responseXML.characterSet); show(r) })</script>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/"));
+        await session.NavigateLoadedAsync(site.Url("/"));
 
         (await SettleAsync(session)).Title.Should().Be(
             "café|caf�|café|<?xml version=\"1.0\" encoding=\"windows-1252\"?><a>é</a>|windows-1252");

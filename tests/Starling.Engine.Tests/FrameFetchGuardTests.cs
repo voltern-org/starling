@@ -55,7 +55,7 @@ public sealed class FrameFetchGuardTests
                 </script>
                 """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return await SettleAsync(session);
     }
 
@@ -202,7 +202,7 @@ public sealed class FrameFetchGuardTests
             + $" if (f) {{ {change} return; }}"
             + " f = document.createElement('iframe'); f.src = '/held'; document.body.appendChild(f); });</script>");
         var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
         await server.Requested("/held").WaitAsync(TimeSpan.FromSeconds(10));
@@ -239,7 +239,7 @@ public sealed class FrameFetchGuardTests
         {
             await using (session)
             {
-                (await session.NavigateAsync(server.Origin + "/next")).IsOk.Should().BeTrue();
+                (await session.NavigateLoadedAsync(server.Origin + "/next")).IsOk.Should().BeTrue();
 
                 await server.Aborted("/held").WaitAsync(TimeSpan.FromSeconds(10));
                 (await session.QueryAsync("#out")).Single().Text.Should().Be("next");
@@ -283,7 +283,7 @@ public sealed class FrameFetchGuardTests
 
         var shown = await Task.Run(async () =>
         {
-            (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
             return await SettleAsync(session);
         }).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -323,7 +323,7 @@ public sealed class FrameFetchGuardTests
             """);
         await using (var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16)))
         {
-            (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
             // The child's file navigation shows an opaque error document. The blob: frame and
             // the javascript: frame's string result each hold the file frame.
             (await SettleAsync(session)).Should().Be("error 1 1");
@@ -334,7 +334,7 @@ public sealed class FrameFetchGuardTests
         File.WriteAllText(page, $"<iframe src='{Leak(9)}'></iframe>");
         await using (var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16)))
         {
-            (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
             await server.Requested("/beacon9").WaitAsync(TimeSpan.FromSeconds(10));
         }
 

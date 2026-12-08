@@ -67,7 +67,7 @@ public sealed class RetainedFrameRepaintTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         }
         finally
         {
@@ -129,8 +129,8 @@ public sealed class RetainedFrameRepaintTests
         await using var reference = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
-            (await reference.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await reference.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         }
         finally
         {
@@ -175,7 +175,7 @@ public sealed class RetainedFrameRepaintTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         }
         finally
         {
@@ -241,7 +241,7 @@ public sealed class RetainedFrameRepaintTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         }
         finally
         {

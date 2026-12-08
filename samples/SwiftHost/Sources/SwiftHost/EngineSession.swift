@@ -94,8 +94,10 @@ struct PageState: Sendable, Equatable {
     let title: String
     let canGoBack: Bool
     let canGoForward: Bool
+    /// True until the shown page fires load or its load stops. Each step runs part of that load.
+    let loading: Bool
 
-    static let noPage = PageState(url: "", title: "", canGoBack: false, canGoForward: false)
+    static let noPage = PageState(url: "", title: "", canGoBack: false, canGoForward: false, loading: false)
 }
 
 /// The cursor the page asks for, folded to the cursors the host can show apart.
@@ -296,10 +298,11 @@ actor EngineSession {
     private func readState() throws(EngineError) -> PageState {
         let back = starling_can_go_back(handle)
         let forward = starling_can_go_forward(handle)
-        guard back >= 0, forward >= 0, let url = readText(starling_url), let title = readText(starling_title) else {
+        let loading = starling_loading(handle)
+        guard back >= 0, forward >= 0, loading >= 0, let url = readText(starling_url), let title = readText(starling_title) else {
             throw lastFailure()
         }
-        return PageState(url: url, title: title, canGoBack: back == 1, canGoForward: forward == 1)
+        return PageState(url: url, title: title, canGoBack: back == 1, canGoForward: forward == 1, loading: loading == 1)
     }
 
     /// Nil when the engine call fails with a buffer that is large enough.

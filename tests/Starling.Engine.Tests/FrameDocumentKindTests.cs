@@ -40,7 +40,7 @@ public sealed class FrameDocumentKindTests
         site.Html("/", "<title></title>" + Describe + "<iframe src=/doc onload='describe(this)'></iframe>");
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/"));
+        var result = await session.NavigateLoadedAsync(site.Url("/"));
 
         result.Value.Title.Should().Be("/doc|" + expected);
     }
@@ -57,7 +57,7 @@ public sealed class FrameDocumentKindTests
         site.Html("/", "<title></title>" + Describe + "<iframe src=/media onload='describe(this)'></iframe>");
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/"));
+        var result = await session.NavigateLoadedAsync(site.Url("/"));
 
         var close = element == "img" ? "" : $"</{element}>";
         result.Value.Title.Should().Be($"/media|{contentType}|<{element} src=\"{site.Url("/media")}\"{attributes}>{close}");
@@ -89,7 +89,7 @@ public sealed class FrameDocumentKindTests
             """);
         await using var session = new PageSession();
 
-        await session.NavigateAsync(site.Url("/"));
+        await session.NavigateLoadedAsync(site.Url("/"));
         await session.WaitForResourceFetchesAsync();
         var state = await session.AdvanceAsync(1000);
 

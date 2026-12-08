@@ -22,7 +22,7 @@ public sealed class SchemeNavigationTests
             + $"var u = URL.createObjectURL(new Blob([\"<title>B</title><script>{Report}<\\/script>\"], {{ type: 'text/html' }}));"
             + $"</script><a id=go {LinkStyle} onclick='location.href = u; URL.revokeObjectURL(u); return false'>go</a>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/dir/a"));
+        await session.NavigateLoadedAsync(site.Url("/dir/a"));
 
         var shown = (await session.ClickAsync("#go")).Value;
 
@@ -30,7 +30,7 @@ public sealed class SchemeNavigationTests
         shown.Title.Should().Be($"B{site.Origin}|blob:|\"{site.Url("/dir/a")}\"|{shown.Url}");
         shown.HttpStatus.Should().BeNull();
         shown.History.Should().Equal(site.Url("/dir/a"), shown.Url);
-        (await session.BackAsync()).Value.Title.Should().Be("A");
+        (await session.BackLoadedAsync()).Value.Title.Should().Be("A");
     }
 
     [SpecFact]
@@ -41,7 +41,7 @@ public sealed class SchemeNavigationTests
         site.Html("/a", "<title>A</title><script>var u = URL.createObjectURL(new Blob(['<title>B</title>'], { type: 'text/html' }));</script>"
             + $"<a id=go {LinkStyle} onclick='URL.revokeObjectURL(u); location.href = u; return false'>go</a>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         var state = (await session.ClickAsync("#go")).Value;
 
@@ -55,10 +55,10 @@ public sealed class SchemeNavigationTests
     {
         using var site = await RecordingSite.StartAsync();
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/"));
+        await session.NavigateLoadedAsync(site.Url("/"));
         var url = "data:text/html,<title>D</title><script>" + Uri.EscapeDataString(Report) + "</script>";
 
-        var shown = (await session.NavigateAsync(url)).Value;
+        var shown = (await session.NavigateLoadedAsync(url)).Value;
 
         shown.Title.Should().Be($"Dnull|data:|\"\"|{url}");
         shown.Url.Should().Be(url);
@@ -75,7 +75,7 @@ public sealed class SchemeNavigationTests
         using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title>" + link.Replace("STYLE", LinkStyle, StringComparison.Ordinal));
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         var state = (await session.ClickAsync("#go")).Value;
 
@@ -90,10 +90,10 @@ public sealed class SchemeNavigationTests
         using var site = await RecordingSite.StartAsync();
         site.Html("/a", "<title>A</title>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
-        var blank = (await session.NavigateAsync("about:blank")).Value;
-        var srcdoc = await session.NavigateAsync("about:srcdoc");
+        var blank = (await session.NavigateLoadedAsync("about:blank")).Value;
+        var srcdoc = await session.NavigateLoadedAsync("about:srcdoc");
 
         blank.Url.Should().Be("about:blank");
         blank.Title.Should().BeNull();
@@ -112,10 +112,10 @@ public sealed class SchemeNavigationTests
         site.Html("/dir/a", "<title>A</title><base href=/base/>"
             + $"<a id=go {LinkStyle} onclick=\"location.href = 'about:blank'; return false\">go</a>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/dir/a"));
+        await session.NavigateLoadedAsync(site.Url("/dir/a"));
 
         var blank = (await session.ClickAsync("#go")).Value;
-        await session.NavigateAsync("javascript:\"<title>J</title><script>" + Uri.EscapeDataString(Report) + "</script>\"");
+        await session.NavigateLoadedAsync("javascript:\"<title>J</title><script>" + Uri.EscapeDataString(Report) + "</script>\"");
         var shown = await session.AdvanceAsync();
 
         blank.Url.Should().Be("about:blank");
@@ -147,8 +147,8 @@ public sealed class SchemeNavigationTests
             + $"<a id=go {LinkStyle} href=\"javascript:'<title>J</title><script>document.title += location.href + sessionStorage.log<\\/script>'\">go</a>"
             + $"<a id=quiet {LinkStyle} href=\"javascript:void(document.title = 'kept')\">quiet</a>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         await session.ClickAsync("#quiet");
         var kept = await session.AdvanceAsync();
@@ -173,7 +173,7 @@ public sealed class SchemeNavigationTests
             $"<!doctype html><title>A</title><a id=go {LinkStyle} href=\"javascript:'<title>J</title>'\">go</a>",
             $"Content-Security-Policy: {policy}\r\n");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         await session.ClickAsync("#go");
 

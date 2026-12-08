@@ -23,7 +23,7 @@ public sealed class ScriptErrorEventTests
     {
         server.Page("/page", "<p id=out>waiting</p>" + Report + body);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         var text = "";
         for (var step = 0; step < 20 && (text = (await session.QueryAsync("#out")).Single().Text) == "waiting"; step++)
         {

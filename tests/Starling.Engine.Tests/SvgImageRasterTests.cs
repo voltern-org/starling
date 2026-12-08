@@ -28,7 +28,7 @@ public sealed class SvgImageRasterTests
         server.Raw("/viewbox.svg", () => ImageRouteServer.Response(200, "image/svg+xml", System.Text.Encoding.UTF8.GetBytes(HalfViewBox)));
         server.Page("/page", "<style>body { margin: 0 } img, svg, canvas { display: block }</style>" + body);
         var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return session;
     }
 
@@ -187,7 +187,7 @@ public sealed class SvgImageRasterTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 100), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("#out")).Single().Text.Should().Be(expected);
     }

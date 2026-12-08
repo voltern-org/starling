@@ -39,7 +39,7 @@ public sealed class PageSessionTextareaTests
     {
         var url = files.Write("textarea.html", Style + body);
         var session = new PageSession(new RenderOptions(new ViewportSize(width, height), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }
 

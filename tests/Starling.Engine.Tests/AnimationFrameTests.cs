@@ -327,7 +327,7 @@ public sealed class AnimationFrameTests
     private static async Task<PageSession> Open(string url)
     {
         var session = new PageSession(new RenderOptions(new ViewportSize(160, 120), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }
 

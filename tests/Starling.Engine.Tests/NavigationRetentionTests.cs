@@ -48,12 +48,12 @@ public sealed class NavigationRetentionTests
     {
         using var site = await Site.StartAsync();
         await using var session = new PageSession(Options);
-        (await session.NavigateAsync(site.Url(path))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url(path))).IsOk.Should().BeTrue();
         await StartAsync(session, site);
         var held = await TrackAsync(session);
         Names(held).Should().Contain(parts.Split(','));
 
-        (await session.NavigateAsync(site.Url("/shared.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/shared.html"))).IsOk.Should().BeTrue();
         (await session.QueryAsync("#out")).Single().Text.Should().Be("12");
         await SettleAsync(session);
 
@@ -66,7 +66,7 @@ public sealed class NavigationRetentionTests
     {
         using var site = await Site.StartAsync();
         await using var session = new PageSession(Options);
-        (await session.NavigateAsync(site.Url("/input.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/input.html"))).IsOk.Should().BeTrue();
         await SettleAsync(session);
         await session.RenderAsync();
         await session.MoveAsync(20, 100);
@@ -78,7 +78,7 @@ public sealed class NavigationRetentionTests
         await session.RenderAsync();
         var held = await TrackAsync(session);
 
-        (await session.NavigateAsync(site.Url("/b.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/b.html"))).IsOk.Should().BeTrue();
         await SettleAsync(session);
 
         (await AliveAfterCollectionAsync(held)).Should().BeEmpty();
@@ -92,7 +92,7 @@ public sealed class NavigationRetentionTests
     {
         using var site = await Site.StartAsync();
         await using var session = new PageSession(Options);
-        (await session.NavigateAsync(site.Url("/script.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/script.html"))).IsOk.Should().BeTrue();
         await StartAsync(session, site);
         var held = await TrackAsync(session);
 
@@ -109,19 +109,19 @@ public sealed class NavigationRetentionTests
     {
         using var site = await Site.StartAsync();
         await using var session = new PageSession(Options);
-        (await session.NavigateAsync(site.Url("/script.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/script.html"))).IsOk.Should().BeTrue();
         await StartAsync(session, site);
         var first = await TrackAsync(session);
-        (await session.NavigateAsync(site.Url("/frames.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/frames.html"))).IsOk.Should().BeTrue();
         await StartAsync(session, site);
         var second = await TrackAsync(session);
 
-        (await session.BackAsync()).Value.Url.Should().Be(site.Url("/script.html"));
+        (await session.BackLoadedAsync()).Value.Url.Should().Be(site.Url("/script.html"));
         await StartAsync(session, site);
         var back = await TrackAsync(session);
         (await AliveAfterCollectionAsync([.. first, .. second])).Should().BeEmpty();
 
-        (await session.ForwardAsync()).Value.Url.Should().Be(site.Url("/frames.html"));
+        (await session.ForwardLoadedAsync()).Value.Url.Should().Be(site.Url("/frames.html"));
         await SettleAsync(session);
         (await AliveAfterCollectionAsync(back)).Should().BeEmpty();
     }
@@ -132,11 +132,11 @@ public sealed class NavigationRetentionTests
     {
         using var site = await Site.StartAsync();
         await using var session = new PageSession(Options);
-        (await session.NavigateAsync(site.Url("/script.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/script.html"))).IsOk.Should().BeTrue();
         await StartAsync(session, site);
         var held = await TrackAsync(session);
 
-        (await session.NavigateAsync(site.Url("/script.html#end"))).Value.Url.Should().Be(site.Url("/script.html#end"));
+        (await session.NavigateLoadedAsync(site.Url("/script.html#end"))).Value.Url.Should().Be(site.Url("/script.html#end"));
         await SettleAsync(session);
 
         (await IsShownAsync(session, held[0].Ref)).Should().BeTrue();
@@ -219,10 +219,10 @@ public sealed class NavigationRetentionTests
     {
         using var site = await Site.StartAsync();
         await using var session = new PageSession(Options);
-        (await session.NavigateAsync(site.Url("/network.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/network.html"))).IsOk.Should().BeTrue();
         await StartAsync(session, site);
 
-        (await session.NavigateAsync(site.Url("/b.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/b.html"))).IsOk.Should().BeTrue();
 
         await Task.WhenAll(site.Server.Aborted("/held-fetch"), site.Server.Aborted("/held-socket"), site.Server.Aborted("/held-events"),
             site.Streams.Closed("/socket"), site.Streams.Closed("/events")).WaitAsync(TimeSpan.FromSeconds(10));
@@ -234,10 +234,10 @@ public sealed class NavigationRetentionTests
     {
         using var site = await Site.StartAsync();
         await using var session = new PageSession(Options);
-        (await session.NavigateAsync(site.Url("/worker.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/worker.html"))).IsOk.Should().BeTrue();
         await StartAsync(session, site);
 
-        (await session.NavigateAsync(site.Url("/b.html"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/b.html"))).IsOk.Should().BeTrue();
         await SettleAsync(session);
         var ticks = site.Server.Hits("/tick");
         await Task.Delay(300);
@@ -252,7 +252,7 @@ public sealed class NavigationRetentionTests
     {
         if ((await session.GetStateAsync()).Url!.EndsWith("/lazy.html", StringComparison.Ordinal))
         {
-            (await session.NavigateAsync(LazyRealmProbe)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(LazyRealmProbe)).IsOk.Should().BeTrue();
             await session.AdvanceAsync();
         }
 

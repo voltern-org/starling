@@ -22,8 +22,8 @@ public sealed class PageSessionTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var first = new PageSession();
         await using var second = new PageSession();
-        (await first.NavigateAsync(origin + "/write.html")).IsOk.Should().BeTrue();
-        var read = await (sameSession ? first : second).NavigateAsync(origin + "/read.html");
+        (await first.NavigateLoadedAsync(origin + "/write.html")).IsOk.Should().BeTrue();
+        var read = await (sameSession ? first : second).NavigateLoadedAsync(origin + "/read.html");
         read.Value.Title.Should().Be(expected);
     }
 
@@ -40,11 +40,11 @@ public sealed class PageSessionTests
             """);
         var two = files.Write("two.html", "<title></title><script>document.querySelector('title').textContent = String(history.length)</script>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(one)).IsOk.Should().BeTrue();
-        var loaded = (await session.NavigateAsync(two)).Value;
+        (await session.NavigateLoadedAsync(one)).IsOk.Should().BeTrue();
+        var loaded = (await session.NavigateLoadedAsync(two)).Value;
         loaded.Title.Should().Be("4");
         loaded.Url.Should().Be(two);
-        var restored = (await session.BackAsync()).Value;
+        var restored = (await session.BackLoadedAsync()).Value;
         restored.Url.Should().Be(one + "#two");
         restored.Title.Should().Be("saved");
         restored.History.Should().HaveCount(4);
@@ -68,7 +68,7 @@ public sealed class PageSessionTests
         await using var session = new PageSession { MaxHistoryEntries = 3 };
         for (var i = 1; i <= 4; i++)
         {
-            (await session.NavigateAsync($"{page}?{i}")).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync($"{page}?{i}")).IsOk.Should().BeTrue();
         }
 
         var last = await session.ClickAsync("#far");
@@ -79,7 +79,7 @@ public sealed class PageSessionTests
         var oldest = await session.ClickAsync("#back");
         oldest.Value.Url.Should().Be($"{page}?3");
         (await session.QueryAsync("p")).Single().Text.Should().Be("3:3:0");
-        (await session.BackAsync()).IsOk.Should().BeFalse();
+        (await session.BackLoadedAsync()).IsOk.Should().BeFalse();
     }
 
     [SpecFact]
@@ -94,10 +94,10 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(one)).Value.History.Should().Equal(one, one + "#three");
-        (await session.BackAsync()).Value.Url.Should().Be(one);
+        (await session.NavigateLoadedAsync(one)).Value.History.Should().Equal(one, one + "#three");
+        (await session.BackLoadedAsync()).Value.Url.Should().Be(one);
         (await session.QueryAsync("p")).Single().Text.Should().Be("back");
-        (await session.ForwardAsync()).Value.Url.Should().Be(one + "#three");
+        (await session.ForwardLoadedAsync()).Value.Url.Should().Be(one + "#three");
         (await session.QueryAsync("p")).Single().Text.Should().Be("3");
     }
 
@@ -129,8 +129,8 @@ public sealed class PageSessionTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        var first = await session.NavigateAsync(origin + "/one");
-        (await session.NavigateAsync(origin + "/two")).IsOk.Should().BeTrue();
+        var first = await session.NavigateLoadedAsync(origin + "/one");
+        (await session.NavigateLoadedAsync(origin + "/two")).IsOk.Should().BeTrue();
 
         (first.Value.Title ?? "").Split("; ").Should().BeEquivalentTo("from_doc=1", "from_sub=4", "from_script=3");
         (secondPageCookies ?? "").Split("; ").Should().BeEquivalentTo("from_doc=1", "hidden=2", "from_sub=4", "from_script=3");
@@ -150,20 +150,20 @@ public sealed class PageSessionTests
         var second = files.Write("two.html", "<title>Two</title><p>two</p>");
         var third = files.Write("three.html", "<p>three</p>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
-        (await session.NavigateAsync(second)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(first)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(second)).IsOk.Should().BeTrue();
         (await session.GetConsoleAsync()).Should().Contain(e => e.Message.Contains("old width 80"));
-        (await session.BackAsync()).Value.Url.Should().Be(first);
+        (await session.BackLoadedAsync()).Value.Url.Should().Be(first);
         File.Delete(new Uri(second).LocalPath);
-        (await session.ForwardAsync()).IsErr.Should().BeTrue();
+        (await session.ForwardLoadedAsync()).IsErr.Should().BeTrue();
         var state = await session.GetStateAsync();
         state.Url.Should().Be(first);
         state.HistoryIndex.Should().Be(0);
         state.CanGoForward.Should().BeTrue();
         (await session.QueryAsync("p")).Single().Text.Should().Be("one");
-        (await session.NavigateAsync(third)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(third)).IsOk.Should().BeTrue();
         (await session.GetStateAsync()).History.Should().Equal(first, third);
-        (await session.ReloadAsync()).IsOk.Should().BeTrue();
+        (await session.ReloadLoadedAsync()).IsOk.Should().BeTrue();
         (await session.GetStateAsync()).History.Should().HaveCount(2);
     }
 
@@ -191,7 +191,7 @@ public sealed class PageSessionTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(240, 120), 16));
         using var navigation = new CancellationTokenSource();
-        (await session.NavigateAsync(url, navigation.Token)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url, navigation.Token)).IsOk.Should().BeTrue();
         navigation.Cancel();
         await session.FocusAsync("#q");
         await session.TypeTextAsync("cd");
@@ -235,7 +235,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.PressKeyAsync("b");
         (await session.QueryAsync("#out")).Single().Text.Should().Be("?");
@@ -253,7 +253,7 @@ public sealed class PageSessionTests
         using var files = new Pages();
         var url = files.Write("typed.html", "<input id=q>" + KeyLogScript);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
 
         await session.TypeTextAsync("ab");
@@ -277,7 +277,7 @@ public sealed class PageSessionTests
             </script>
             """ + KeyLogScript);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
 
         await session.TypeTextAsync("abc");
@@ -295,7 +295,7 @@ public sealed class PageSessionTests
         using var files = new Pages();
         var url = files.Write("composed.html", "<input id=q>" + KeyLogScript);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
 
         await session.TypeTextAsync("å\U0001F600");
@@ -330,7 +330,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         async Task<string> FocusedAfter(bool shift)
         {
@@ -375,7 +375,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.MoveAsync(10, 10);
         await session.MouseDownAsync(10, 10, MouseButton.Primary, shift: true);
@@ -441,7 +441,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.MoveAsync(10, 10);
         await session.MouseDownAsync(10, 10, MouseButton.Primary);
@@ -495,7 +495,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.MoveAsync(10, 10);
         await session.MoveAsync(10, 60);
@@ -535,7 +535,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.MoveAsync(10, 10);
         await session.MouseDownAsync(10, 10, MouseButton.Primary);
@@ -576,7 +576,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.MoveAsync(10, 10);
         await session.MouseDownAsync(10, 10, MouseButton.Primary);
@@ -606,7 +606,7 @@ public sealed class PageSessionTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(240, 120), 16));
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("#log")).Single().Text.Should().Be(
             "inline:loading change:interactive module:interactive dcl:interactive change:complete load:complete");
@@ -622,7 +622,7 @@ public sealed class PageSessionTests
             <script>document.getElementById('blue').addEventListener('click', function(){this.setAttribute('data-hit','yes');});</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         (await session.GetStateAsync()).Viewport.Should().Be(new ViewportSize(80, 60));
         using var before = await session.RenderAsync();
         before.GetPixel(20, 20).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
@@ -648,10 +648,10 @@ public sealed class PageSessionTests
         var session = new PageSession();
         try
         {
-            (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
             using var cancelled = new CancellationTokenSource();
             cancelled.Cancel();
-            Func<Task> navigate = () => session.NavigateAsync(url, cancelled.Token);
+            Func<Task> navigate = () => session.NavigateLoadedAsync(url, cancelled.Token);
             await navigate.Should().ThrowAsync<OperationCanceledException>();
             (await session.QueryAsync("p")).Single().Text.Should().Be("keep me");
         }
@@ -675,7 +675,7 @@ public sealed class PageSessionTests
         await using var second = new PageSession();
         var one = $"http://127.0.0.1:{server.Port}/one.html";
         var two = $"http://127.0.0.1:{server.Port}/two.html";
-        var results = await Task.WhenAll(first.NavigateAsync(one), second.NavigateAsync(two));
+        var results = await Task.WhenAll(first.NavigateLoadedAsync(one), second.NavigateLoadedAsync(two));
         results.Should().OnlyContain(r => r.IsOk);
         (await first.GetConsoleAsync()).Should().Contain(e => e.Message.Contains("only one"))
             .And.NotContain(e => e.Message.Contains("only two"));
@@ -707,7 +707,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 100), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.MoveAsync(10, 10);
         (await session.GetComputedStyleAsync("#hover", Starling.Css.Properties.PropertyId.Width)).Should().Be("60px");
         using var hover = await session.RenderAsync();
@@ -745,7 +745,7 @@ public sealed class PageSessionTests
         await using var session = new PageSession();
 
         var wall = System.Diagnostics.Stopwatch.StartNew();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         wall.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(4));
 
         (await session.QueryAsync("#entrance")).Single().Text.Should().Be("shown");
@@ -776,7 +776,7 @@ public sealed class PageSessionTests
             """);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.GetComputedStyleAsync("#intro", Starling.Css.Properties.PropertyId.Opacity)).Should().Be("1");
     }
@@ -803,7 +803,7 @@ public sealed class PageSessionTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var introAfterLoad = (await session.QueryAsync("#layer.intro")).Count;
         await session.AdvanceAsync(0);
         await session.AdvanceAsync(600);
@@ -834,7 +834,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await server.Requested("/data");
         // Far past the session's real clock, so each advance below moves the page clock by exactly its step.
         const long Base = 10_000_000;
@@ -884,11 +884,11 @@ public sealed class PageSessionTests
         var original = files.Write("original.html", "<p>original</p>");
         using var server = new ConcurrencyTrackingServer(new Dictionary<string, Route>
         {
-            ["/slow"] = new("text/html", "<p>must not commit</p><script defer src='/wait.js'></script>", 0),
+            ["/slow"] = new("text/html", "<p>must not commit</p><script src='/wait.js'></script>", 0),
             ["/wait.js"] = new("text/javascript", "document.body.textContent = 'too late';", 10_000),
         });
         await using var session = new PageSession();
-        (await session.NavigateAsync(original)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(original)).IsOk.Should().BeTrue();
         using var cancellation = new CancellationTokenSource();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var pending = session.NavigateAsync($"http://127.0.0.1:{server.Port}/slow", cancellation.Token);
@@ -916,12 +916,12 @@ public sealed class PageSessionTests
             """);
         var next = files.Write("next.html", "<p>destination</p>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(first)).IsOk.Should().BeTrue();
         (await session.ClickAsync("#blocked")).Value.Url.Should().Be(first);
         (await session.GetStateAsync()).History.Should().Equal(first);
         (await session.ClickAsync("#label")).Value.Url.Should().Be(next);
         (await session.QueryAsync("p")).Single().Text.Should().Be("destination");
-        (await session.BackAsync()).Value.Url.Should().Be(first);
+        (await session.BackLoadedAsync()).Value.Url.Should().Be(first);
     }
 
     [SpecFact]
@@ -937,7 +937,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(first)).IsOk.Should().BeTrue();
 
         var clicked = (await session.ClickAsync("#go")).Value;
         var state = await session.AdvanceAsync();
@@ -961,7 +961,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await session.ClickAsync("#box")).Value.Title.Should().Be("true:1");
         (await session.ClickAsync("#label")).Value.Title.Should().Be("false:2");
@@ -987,7 +987,7 @@ public sealed class PageSessionTests
         using var files = new Pages();
         var url = files.Write("form.html", body);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         if (focus is not null)
         {
             await session.FocusAsync(focus);
@@ -1007,7 +1007,7 @@ public sealed class PageSessionTests
         using var files = new Pages();
         var url = files.Write("shortcut.html", "<button id=go>Go</button>" + KeyLogScript);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         if (focus is not null)
         {
             await session.FocusAsync(focus);
@@ -1039,7 +1039,7 @@ public sealed class PageSessionTests
 
         (await session.GetStateAsync()).Viewport.Should().Be(new ViewportSize(320, 160));
         (await session.GetFrameSizeAsync()).Should().Be(new FramePixelSize(320, 160));
-        (await session.NavigateAsync(url)).Value.Viewport.Should().Be(new ViewportSize(320, 160));
+        (await session.NavigateLoadedAsync(url)).Value.Viewport.Should().Be(new ViewportSize(320, 160));
         (await session.QueryAsync("#half[data-inner='320:160'][data-width='160']")).Should().HaveCount(1);
         using var frame = await session.RenderAsync();
         (frame.Width, frame.Height).Should().Be((320, 160));
@@ -1072,7 +1072,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var red = ((byte)255, (byte)0, (byte)0, (byte)255);
         var green = ((byte)0, (byte)128, (byte)0, (byte)255);
         var blue = ((byte)0, (byte)0, (byte)255, (byte)255);
@@ -1114,7 +1114,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(240, 120), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#button");
 
@@ -1142,7 +1142,7 @@ public sealed class PageSessionTests
             """);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("#log")).Single().Text.Should().Be("inner,after,micro");
     }
@@ -1171,7 +1171,7 @@ public sealed class PageSessionTests
             """);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var hops = await CountAsync(session, "#hops");
         var ticks = await CountAsync(session, "#ticks");
 
@@ -1202,7 +1202,7 @@ public sealed class PageSessionTests
             """);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         (await session.QueryAsync("#load")).Single().Text.Should().Be("complete");
         (await CountAsync(session, "#hops")).Should().Be(506);
         (await session.QueryAsync("#state")).Single().Text.Should().Be("pending");
@@ -1234,7 +1234,7 @@ public sealed class PageSessionTests
             """);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var loaded = await CountAsync(session, "#jobs");
         loaded.Should().BeGreaterThan(0);
 
@@ -1262,7 +1262,7 @@ public sealed class PageSessionTests
         using var server = await SnapshotHttpServer.StartAsync(files.Directory);
         var first = $"http://127.0.0.1:{server.Port}/links.html";
         await using var session = new PageSession();
-        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(first)).IsOk.Should().BeTrue();
 
         var canceled = (await session.ClickAsync("#go")).Value;
         var loaded = (await session.ClickAsync("#go")).Value;
@@ -1290,9 +1290,9 @@ public sealed class PageSessionTests
         using var server = await SnapshotHttpServer.StartAsync(files.Directory);
         var page = $"http://127.0.0.1:{server.Port}/page.html";
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
-        var back = (await session.BackAsync()).Value;
+        var back = (await session.BackLoadedAsync()).Value;
 
         back.Url.Should().Be(page);
         back.Title.Should().Be("traverse true false 0");
@@ -1310,10 +1310,10 @@ public sealed class PageSessionTests
         var origin = $"http://127.0.0.1:{server.Port}";
         await using var session = new PageSession();
 
-        var one = (await session.NavigateAsync(origin + "/one.html")).Value;
-        var two = (await session.NavigateAsync(origin + "/two.html")).Value;
-        var back = (await session.BackAsync()).Value;
-        var reload = (await session.ReloadAsync()).Value;
+        var one = (await session.NavigateLoadedAsync(origin + "/one.html")).Value;
+        var two = (await session.NavigateLoadedAsync(origin + "/two.html")).Value;
+        var back = (await session.BackLoadedAsync()).Value;
+        var reload = (await session.ReloadLoadedAsync()).Value;
 
         one.Title.Should().Be("push none");
         two.Title.Should().Be("push one.html");
@@ -1333,7 +1333,7 @@ public sealed class PageSessionTests
             <div id=p popover><input id=field autofocus></div>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#open");
         await session.AdvanceAsync();
@@ -1356,7 +1356,7 @@ public sealed class PageSessionTests
             <div id=p popover>p</div>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#open");
         await session.AdvanceAsync();
@@ -1379,7 +1379,7 @@ public sealed class PageSessionTests
             <div id=b popover><span id=inside>inside</span></div>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#open");
         await session.AdvanceAsync();
@@ -1416,7 +1416,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#open");
         await session.AdvanceAsync();
@@ -1460,7 +1460,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#b");
         await session.PressKeyAsync("d");
         await session.AdvanceAsync();
@@ -1494,7 +1494,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.PressKeyAsync("Escape");
         var afterFirst = (await session.QueryAsync(":popover-open")).Select(static e => e.Text.Trim()).ToList();
@@ -1513,7 +1513,7 @@ public sealed class PageSessionTests
             <input id=a required minlength=3><input id=b>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.FocusAsync("#a");
         await session.TypeTextAsync("x");
@@ -1551,7 +1551,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#outside");
         await session.ClickAsync("#inside");
@@ -1583,7 +1583,7 @@ public sealed class PageSessionTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         List<string> focused = [];
         for (var i = 0; i < 3; i++)
@@ -1606,7 +1606,7 @@ public sealed class PageSessionTests
             <dialog id=esc open closedby=closerequest>esc</dialog>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.PressKeyAsync("Escape");
         await session.AdvanceAsync();

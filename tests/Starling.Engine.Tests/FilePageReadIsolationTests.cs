@@ -109,7 +109,7 @@ public sealed class FilePageReadIsolationTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be(expected + "|" + expected);
     }
@@ -130,7 +130,7 @@ public sealed class FilePageReadIsolationTests
             <script>document.getElementById('out').textContent = reports.join('|');</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("Script error.,,0,0,true");
     }
@@ -174,7 +174,7 @@ public sealed class FilePageReadIsolationTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("1,SecurityError,4,SecurityError,SecurityError,child-ran:true");
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().Be("rgb(255, 0, 0)");
@@ -203,7 +203,7 @@ public sealed class FilePageReadIsolationTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("data,data,module");
     }

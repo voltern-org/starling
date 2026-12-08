@@ -45,10 +45,10 @@ public sealed class CspDocumentDirectiveTests
         page.Page("/open", html);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(page.Origin + "/open")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page.Origin + "/open")).IsOk.Should().BeTrue();
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
         var controlHits = other.Hits("/steal");
-        (await session.NavigateAsync(page.Origin + "/")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page.Origin + "/")).IsOk.Should().BeTrue();
         await session.ClickAsync("#go");
 
         controlHits.Should().Be(1);

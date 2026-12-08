@@ -244,7 +244,7 @@ public sealed class EditingPaintSessionTests
             """);
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         }
         finally
         {
@@ -312,7 +312,7 @@ public sealed class EditingPaintSessionTests
         var session = new PageSession(new RenderOptions(new ViewportSize(300, 120), 16));
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
             return session;
         }
         finally

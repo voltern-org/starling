@@ -36,7 +36,7 @@ public sealed class PageSessionKeyboardTests
         var url = files.Write("keys.html", "<input id=q>" + LogScript("keydown keypress keyup",
             "[e.key, e.code, e.keyCode, e.which, e.charCode, e.location, e.repeat, e.view === window, e.shiftKey].join(',')"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
 
         await session.TypeTextAsync("aA1;");
@@ -64,7 +64,7 @@ public sealed class PageSessionKeyboardTests
         var url = files.Write("composed.html", "<input id=a><input id=b>"
             + LogScript("keydown keypress beforeinput input keyup focus blur focusin focusout", "e.composed"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#a");
 
         await session.TypeTextAsync("x");
@@ -84,7 +84,7 @@ public sealed class PageSessionKeyboardTests
         var url = files.Write("change.html", "<input id=a value=v><textarea id=t></textarea><input id=b>"
             + LogScript("change blur", "e.bubbles + '/' + e.composed + '/' + e.isTrusted"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.FocusAsync("#a");
         await session.TypeTextAsync("x");
@@ -112,7 +112,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """ + LogScript("change click submit", "e.isTrusted"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
 
         await session.TypeTextAsync("hi");
@@ -139,7 +139,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """ + LogScript("submit", "e.submitter ? e.submitter.id : 'none'"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         foreach (var field in new[] { "#only", "#first", "#d", "#c" })
         {
@@ -160,7 +160,7 @@ public sealed class PageSessionKeyboardTests
         using var server = await SnapshotHttpServer.StartAsync(files.Directory);
         var page = $"http://127.0.0.1:{server.Port}/search.html";
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
         await session.TypeTextAsync("z");
 
@@ -184,7 +184,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """ + LogScript("click", "e.isTrusted"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.FocusAsync("#enter");
         await session.PressKeyAsync("Enter");
@@ -219,7 +219,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """ + LogScript("beforeinput click", "e.inputType || e.type"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
 
         await session.TypeTextAsync("abc");
@@ -238,7 +238,7 @@ public sealed class PageSessionKeyboardTests
         var url = files.Write("types.html", "<textarea id=t></textarea>"
             + LogScript("beforeinput input", "e.inputType + '/' + e.data"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#t");
 
         await session.PressKeyAsync("Backspace");
@@ -268,7 +268,7 @@ public sealed class PageSessionKeyboardTests
         var url = files.Write("limits.html", "<input id=m maxlength=3><input id=r readonly value=ro>"
             + LogScript("keydown input", "e.key || e.data"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.FocusAsync("#m");
         await session.TypeTextAsync("ab\U0001F600c");
@@ -297,7 +297,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
         await session.TypeTextAsync("abcd");
         (await session.QueryAsync("#sel")).Single().Text.Should().Be("1-1:none 2-2:none 3-3:none 4-4:none ");
@@ -344,7 +344,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         for (var i = 0; i < 6; i++)
         {
@@ -370,7 +370,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """ + LogScript("keydown keypress input keyup", "e.type"));
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#a");
 
         await session.TypeTextAsync("x");
@@ -392,7 +392,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.TypeTextAsync("k");
 
@@ -422,7 +422,7 @@ public sealed class PageSessionKeyboardTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#a");
 
         await session.TypeTextAsync("x");

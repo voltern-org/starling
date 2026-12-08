@@ -18,8 +18,9 @@ namespace Starling.Engine;
 
 /// <summary>Owns one live page. Operations are serialized and need no UI dispatcher.</summary>
 /// <remarks>
-/// Navigation commits after load settles. Failed or cancelled loads keep the old page. A load that <see cref="Stop"/>
-/// ends after its first frame commits, stopped.
+/// A navigation commits at the new page's first frame and returns. The rest of the load runs in later
+/// <see cref="AdvanceAsync"/> calls, or in <see cref="WhenLoadedAsync"/>. A load that fails or is cancelled before its
+/// first frame keeps the old page. A new navigation stops the shown page's load.
 /// Call AdvanceAsync to drive timers and animation frames. No background frame loop runs.
 /// Returned state, query results, logs and pixels are snapshots owned by the caller.
 /// A call that reads or changes the page throws <see cref="NoPageLoadedException"/> before the first page loads.
@@ -48,6 +49,14 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly Lock _stopLock = new();
     // The load that Stop ends; null when none is in progress. Read and written under _stopLock.
     private LoadInProgress? _loading;
+    // The shown page's load after its first frame; null once it fired load or ended. Read and written under _gate.
+    private PendingLoad? _load;
+
+    private sealed record PendingLoad(LoadTail Steps, Task<Result<DocumentLoad, RenderError>> Load, LoadInProgress Loading);
+
+    /// <summary>The longest one <see cref="AdvanceAsync"/> call runs the shown page's load before it pumps the
+    /// page. A script or layout in progress finishes first.</summary>
+    private static readonly TimeSpan LoadStepBudget = TimeSpan.FromMilliseconds(8);
 
     private sealed class LoadInProgress(CancellationTokenSource navigation, DocumentStop document)
     {
@@ -58,7 +67,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
     /// <summary>HTML "stop loading a navigable" for the load in progress; safe from any thread. Before the load's
     /// first frame, the load throws <see cref="OperationCanceledException"/> and the previous page stays. After it,
-    /// the load returns at once with the new page, stopped: the page's fetches are cancelled, and it fires no
+    /// the shown page's load stops at its next step: the page's fetches are cancelled, and it fires no
     /// <c>DOMContentLoaded</c> that had not fired, no <c>load</c> and no <c>pageshow</c>.</summary>
     /// <returns>False when no load was in progress, so the stop did nothing. A call that waits for the session to
     /// start its load is not yet in progress.</returns>
@@ -131,6 +140,40 @@ public sealed partial class PageSession : IAsyncDisposable
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
+
+    /// <summary>Runs the rest of the shown page's load without frames between steps, as a load did before it
+    /// returned: until <c>load</c> fires or the load stops, then up to 2 s more for the fetches the page starts,
+    /// and at most 8 s in all. It also loads the documents the page navigates to, to the same point. Completes
+    /// at once when <see cref="PageState.Loading"/> is false. Cancelling <paramref name="ct"/> stops the load, as
+    /// <see cref="Stop"/> does, then throws <see cref="OperationCanceledException"/>.</summary>
+    public Task<PageState> WhenLoadedAsync(CancellationToken ct = default)
+        => RunAsync(async () =>
+        {
+            for (var count = 0; count <= MaxPageNavigationsPerCall; count++)
+            {
+                if (_load is { } load)
+                {
+                    using (ct.Register(load.Loading.Document.Request))
+                    {
+                        await StepLoadAsync(budget: null).ConfigureAwait(false);
+                    }
+
+                    ct.ThrowIfCancellationRequested();
+                }
+
+                if (_page is not null)
+                {
+                    RelayoutIfNeeded();
+                }
+
+                if (!await FollowPageNavigationsAsync(ct).ConfigureAwait(false) || _load is null)
+                {
+                    break;
+                }
+            }
+
+            return State();
+        }, ct);
 
     /// <summary>Shows or hides the page, as a browser does when its tab is shown or hidden. The page's
     /// <c>document.visibilityState</c> follows, and a change fires <c>visibilitychange</c>. A document loaded
@@ -206,13 +249,14 @@ public sealed partial class PageSession : IAsyncDisposable
             return State();
         }, ct);
 
-    /// <summary>Runs the page's due timers and one animation frame at <paramref name="elapsedMs"/>, the frame time
-    /// in milliseconds since the shown document committed, not the time since the last call. Null uses the
+    /// <summary>Runs up to 8 ms of the shown page's load when it has not fired <c>load</c>, then the page's due
+    /// timers, one animation frame, and the fetch and image completions at <paramref name="elapsedMs"/>, the frame
+    /// time in milliseconds since the shown document committed, not the time since the last call. Null uses the
     /// wall-clock time since the commit.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="elapsedMs"/> is less than the last frame
     /// time.</exception>
     public Task<PageState> AdvanceAsync(long? elapsedMs = null, CancellationToken ct = default)
-        => StateAsync(() =>
+        => StateAsync(async () =>
         {
             var time = elapsedMs ?? Math.Max(_frameTimeMs, _clock.ElapsedMilliseconds);
             if (time < _frameTimeMs)
@@ -220,6 +264,7 @@ public sealed partial class PageSession : IAsyncDisposable
                 throw new ArgumentOutOfRangeException(nameof(elapsedMs), "The frame clock cannot move backwards.");
             }
 
+            await StepLoadAsync(LoadStepBudget).ConfigureAwait(false);
             _frameTimeMs = time;
             var page = RequirePage();
             var scripting = Live(page);
@@ -368,6 +413,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, DocumentContent content,
         bool userActivation, CancellationToken ct)
     {
+        await AbortLoadAsync().ConfigureAwait(false);
         var url = pending.Reload();
         var request = pending.CurrentEntry.Request;
         LaidOutPage? firstPaint = null;
@@ -377,8 +423,13 @@ public sealed partial class PageSession : IAsyncDisposable
         var outgoingDocument = _activeDocument;
         var outgoingUnloaded = false;
         var document = new object();
-        using var navigation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // The caller's token abandons the load only until the page commits at its first frame. The session owns
+        // the rest of the load.
+        var navigation = new CancellationTokenSource();
+        var callerCancel = ct.Register(navigation.Cancel);
         var loading = new LoadInProgress(navigation, new DocumentStop());
+        var steps = new LoadTail(navigation.Token);
+        var committedAtFirstFrame = false;
         lock (_stopLock)
         {
             _loading = loading;
@@ -403,10 +454,10 @@ public sealed partial class PageSession : IAsyncDisposable
                 },
                 NavigationRequested = NavigationRequestsOf(document),
                 Stop = loading.Document,
+                Tail = steps,
             };
-            // Supplying a callback keeps the script realm alive. Do not publish
-            // this intermediate page while the engine still mutates it.
-            var result = await _engine.NavigateDocumentAsync(url, request, content, userActivation, options, _http, page =>
+            // Supplying a callback keeps the script realm alive.
+            var load = _engine.NavigateDocumentAsync(url, request, content, userActivation, options, _http, page =>
                 {
                     firstPaint = page;
                     lock (_stopLock)
@@ -421,8 +472,24 @@ public sealed partial class PageSession : IAsyncDisposable
                         framePublished = true;
                         receive(frame);
                     }
-                }, navigation.Token)
-                .ConfigureAwait(false);
+                }, navigation.Token);
+            await steps.WhenHandedBackAsync(load).ConfigureAwait(false);
+            if (!load.IsCompleted)
+            {
+                if (navigation.IsCancellationRequested)
+                {
+                    // The caller abandoned the load: it ends at once, without a turn.
+                    await load.ConfigureAwait(false);
+                }
+
+                _load = new PendingLoad(steps, load, loading);
+                Commit(firstPaint!, pending, document);
+                committedAtFirstFrame = true;
+                outgoingDocument = null;
+                return Result<PageState, RenderError>.Ok(State());
+            }
+
+            var result = await load.ConfigureAwait(false);
             if (result.IsErr)
             {
                 return Result<PageState, RenderError>.Err(result.Error);
@@ -440,28 +507,9 @@ public sealed partial class PageSession : IAsyncDisposable
 
             loaded = ((DocumentLoad.Page)result.Value).Laid;
             ct.ThrowIfCancellationRequested();
-            var old = _page;
-            ForgetShownDocument();
-            _page = loaded;
+            Commit(loaded, pending, document);
             loaded = null;
-            _history = pending;
-            _activeDocument = document;
             outgoingDocument = null;
-            _clock.Restart();
-            _frameTimeMs = 0;
-            StartScriptlessNavigation();
-            _engine.PrepareAnimationFrame(_page, 0, advanceClock: false);
-            AdoptScriptLayout();
-            old?.Dispose();
-            // The load's layout samples no focus styles. A page that focuses an element while it loads,
-            // such as a form with autofocus, lays out with them now, so its first frame shows them and
-            // its first key lays out only the focused control's text.
-            if (_page.Document.FocusedElement is not null)
-            {
-                Relayout();
-            }
-
-            _lastNavigation = new NavigationResult.Displayed();
             return Result<PageState, RenderError>.Ok(State());
         }
         catch (IOException ex)
@@ -470,9 +518,15 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         finally
         {
-            lock (_stopLock)
+            callerCancel.Dispose();
+            if (!committedAtFirstFrame)
             {
-                _loading = null;
+                lock (_stopLock)
+                {
+                    _loading = null;
+                }
+
+                navigation.Dispose();
             }
 
             _loadingDocument = null;
@@ -499,6 +553,82 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 loaded?.Dispose();
             }
+        }
+    }
+
+    private void Commit(LaidOutPage page, Js.Hosting.SessionHistory pending, object document)
+    {
+        var old = _page;
+        ForgetShownDocument();
+        _page = page;
+        _history = pending;
+        _activeDocument = document;
+        _clock.Restart();
+        _frameTimeMs = 0;
+        StartScriptlessNavigation();
+        _engine.PrepareAnimationFrame(_page, 0, advanceClock: false);
+        AdoptScriptLayout();
+        old?.Dispose();
+        // The load's layout samples no focus styles. A page that focuses an element while it loads,
+        // such as a form with autofocus, lays out with them now, so its first frame shows them and
+        // its first key lays out only the focused control's text.
+        if (_page.Document.FocusedElement is not null)
+        {
+            Relayout();
+        }
+
+        _lastNavigation = new NavigationResult.Displayed();
+    }
+
+    // The shown page's load after its first frame. budget null runs it to its end.
+    private async Task StepLoadAsync(TimeSpan? budget)
+    {
+        if (_load is not { } load)
+        {
+            return;
+        }
+
+        await (budget is { } turn ? load.Steps.StepAsync(turn, load.Load) : load.Steps.RunToEndAsync(load.Load)).ConfigureAwait(false);
+        if (load.Load.IsCompleted)
+        {
+            EndLoad(load);
+        }
+    }
+
+    // HTML "navigate" aborts the active document's load before another document loads.
+    private async Task AbortLoadAsync()
+    {
+        if (_load is not { } load)
+        {
+            return;
+        }
+
+        load.Loading.Document.StopFromPage();
+        await load.Steps.RunToEndAsync(load.Load).ConfigureAwait(false);
+        EndLoad(load);
+    }
+
+    private void EndLoad(PendingLoad load)
+    {
+        _load = null;
+        lock (_stopLock)
+        {
+            if (ReferenceEquals(_loading, load.Loading))
+            {
+                _loading = null;
+            }
+        }
+
+        load.Loading.Navigation.Dispose();
+        var failure = load.Load.Status switch
+        {
+            TaskStatus.Faulted => load.Load.Exception!.GetBaseException().Message,
+            TaskStatus.RanToCompletion when load.Load.Result.IsErr => load.Load.Result.Error.Message,
+            _ => null,
+        };
+        if (failure is not null)
+        {
+            _diagnostics.AddConsole(LogLevel.Warning, $"The page's load failed after its first frame: {failure}");
         }
     }
 
@@ -556,6 +686,7 @@ public sealed partial class PageSession : IAsyncDisposable
             HttpStatus = _page?.HttpStatus,
             Navigation = _lastNavigation,
             Cursor = Cursor(),
+            Loading = _load is not null,
         };
     }
 
@@ -723,6 +854,13 @@ public sealed partial class PageSession : IAsyncDisposable
             return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) ? State() : state;
         }, ct);
 
+    private Task<PageState> StateAsync(Func<Task<PageState>> work, CancellationToken ct)
+        => RunAsync(async () =>
+        {
+            var state = await work().ConfigureAwait(false);
+            return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) ? State() : state;
+        }, ct);
+
     private Task<Result<PageState, RenderError>> NavigatingAsync(Func<Task<Result<PageState, RenderError>>> work, CancellationToken ct)
         => RunAsync(async () =>
         {
@@ -788,6 +926,13 @@ public sealed partial class PageSession : IAsyncDisposable
             _disposed = true;
             try
             {
+                if (_load is { } load)
+                {
+                    load.Loading.Navigation.Cancel();
+                    await ((Task)load.Load).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    EndLoad(load);
+                }
+
                 _page?.Dispose();
                 // Beacons and keepalive fetches outlive the page, as they outlive a closed browser tab.
                 await _keepalive.WhenIdle().ConfigureAwait(false);
@@ -845,6 +990,10 @@ public sealed record PageState
     /// <summary>The CSS cursor at the last pointer position. <see cref="PageCursor.Default"/> before the first
     /// pointer input on the shown document and after a pointer cancel.</summary>
     public required PageCursor Cursor { get; init; }
+
+    /// <summary>True while the shown page has not fired <c>load</c> and its load has not stopped. Each
+    /// <see cref="PageSession.AdvanceAsync"/> call runs part of it.</summary>
+    public required bool Loading { get; init; }
 }
 
 /// <summary>A snapshot of one element. <see cref="Value"/> is the form control's current value, or null when the

@@ -27,7 +27,7 @@ public sealed class PageSessionFrameTests
 
         await session.SetDeviceScaleAsync(2);
         (await session.GetFrameSizeAsync()).Should().Be(new FramePixelSize(160, 120));
-        var loaded = await session.NavigateAsync(url);
+        var loaded = await session.NavigateLoadedAsync(url);
 
         loaded.Value.Title.Should().Be("2");
         loaded.Value.Viewport.Should().Be(new ViewportSize(80, 60));
@@ -57,12 +57,12 @@ public sealed class PageSessionFrameTests
             """);
         await using var direct = new PageSession(new RenderOptions(new ViewportSize(40, 20), 16));
         await direct.SetDeviceScaleAsync(2);
-        (await direct.NavigateAsync(child)).IsOk.Should().BeTrue();
+        (await direct.NavigateLoadedAsync(child)).IsOk.Should().BeTrue();
         using var expected = await direct.RenderAsync();
         await using var framed = new PageSession(new RenderOptions(new ViewportSize(40, 20), 16));
         await framed.SetDeviceScaleAsync(2);
 
-        (await framed.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await framed.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         using var frame = await framed.RenderAsync();
 
         frame.GetPixel(20, 10).Should().Be(Blue);
@@ -90,7 +90,7 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(40, 20), 16));
         await session.SetDeviceScaleAsync(2);
 
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         using var frame = await session.RenderAsync();
 
         frame.GetPixel(10, 10).Should().Be(Blue);
@@ -135,7 +135,7 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         await session.SetDeviceScaleAsync(scale);
 
-        var loaded = await session.NavigateAsync(url);
+        var loaded = await session.NavigateLoadedAsync(url);
 
         loaded.Value.Title.Should().Be(title);
         (await session.GetComputedStyleAsync("#min2", Starling.Css.Properties.PropertyId.Width)).Should().Be(min2);
@@ -150,7 +150,7 @@ public sealed class PageSessionFrameTests
         using var files = new Pages();
         var url = files.Write("resolution.html", ResolutionPage);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).Value.Title.Should().Be("1 false false");
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("1 false false");
 
         await session.SetDeviceScaleAsync(2);
 
@@ -179,7 +179,7 @@ public sealed class PageSessionFrameTests
         var url = files.Write("plain.html", "<p>size</p>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(width, height), 16));
         await session.SetDeviceScaleAsync(scale);
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         var size = await session.GetFrameSizeAsync();
         using var frame = await session.RenderAsync();
@@ -226,7 +226,7 @@ public sealed class PageSessionFrameTests
         var next = files.Write("next.html", "<p>next</p>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NeedsRenderAsync()).Should().BeFalse();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         (await session.NeedsRenderAsync()).Should().BeTrue();
 
         await RenderAsync(session);
@@ -247,7 +247,7 @@ public sealed class PageSessionFrameTests
         await RenderAsync(session);
         await session.AdvanceAsync(1_100);
         (await session.NeedsRenderAsync()).Should().BeFalse();
-        (await session.NavigateAsync(next)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(next)).IsOk.Should().BeTrue();
         (await session.NeedsRenderAsync()).Should().BeTrue();
     }
 
@@ -262,7 +262,7 @@ public sealed class PageSessionFrameTests
             });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         (await session.ClickAsync("#text")).IsOk.Should().BeTrue();
         await RenderAsync(session);
 
@@ -285,7 +285,7 @@ public sealed class PageSessionFrameTests
             }</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await RenderAsync(session);
 
         await session.MoveAsync(10, 10);
@@ -320,7 +320,7 @@ public sealed class PageSessionFrameTests
             }</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 40), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         (await session.MoveAsync(30, 10)).Title.Should().Be("pointerover:;mouseover:;mouseenter:;mouseenter:;");
 
@@ -355,7 +355,7 @@ public sealed class PageSessionFrameTests
             document.addEventListener('keydown', () => { document.title = ''; over.remove(); });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         (await session.MoveAsync(10, 10)).Title.Should().Contain("mouseover:over:");
         (await session.PressKeyAsync("x")).Title.Should().BeEmpty();
@@ -381,7 +381,7 @@ public sealed class PageSessionFrameTests
             document.addEventListener('keydown', () => { box.style.width = '60px'; document.body.append(document.createElement('p')); });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         var moved = await session.MoveAsync(10, 10);
         await session.PressKeyAsync("x");
@@ -405,7 +405,7 @@ public sealed class PageSessionFrameTests
             <script>document.addEventListener('mouseover', e => document.title = e.target.id);</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         await RenderAsync(session);
 
@@ -437,7 +437,7 @@ public sealed class PageSessionFrameTests
             """);
         var viewport = new ViewportSize(96, 60);
         await using var session = new PageSession(new RenderOptions(viewport, 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         using var plain = await session.RenderAsync();
 
@@ -472,7 +472,7 @@ public sealed class PageSessionFrameTests
             <main><a>author</a><i></i></main><div id=marker></div>{{change}}
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(96, 80), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         using var before = await session.RenderAsync();
         before.GetPixel(50, 26).Should().Be(Blue);
@@ -501,7 +501,7 @@ public sealed class PageSessionFrameTests
             <main><div class=hit><i></i></div><div id=indicator></div></main>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         using var before = await session.RenderAsync();
         before.GetPixel(5, 15).Should().Be(Red);
@@ -525,7 +525,7 @@ public sealed class PageSessionFrameTests
             <script>document.querySelector('#box').addEventListener('{{type}}', () => { {{change}}; });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         using var before = await session.RenderAsync();
         before.GetPixel(5, 5).Should().Be(Red);
@@ -552,7 +552,7 @@ public sealed class PageSessionFrameTests
             <script>document.addEventListener('click', e => { document.title = e.target.id; });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         using var initial = await session.RenderAsync();
         initial.GetPixel(4, 40).Should().Be(Red);
@@ -589,7 +589,7 @@ public sealed class PageSessionFrameTests
             function expand(){ target.style.width = '48px'; } {{observe}}</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(0);
         await session.MoveAsync(35, 15);
         await session.ScrollToAsync(0, 80);
@@ -619,7 +619,7 @@ public sealed class PageSessionFrameTests
             <script>document.addEventListener('click', function(){ document.querySelector('div').className = 'run'; });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(10, 10);
         await RenderAsync(session);
 
@@ -642,7 +642,7 @@ public sealed class PageSessionFrameTests
         using var files = new Pages();
         var url = files.Write("input.html", "<input id=field style='font-size:20px'>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#field");
         await RenderAsync(session);
 
@@ -675,7 +675,7 @@ public sealed class PageSessionFrameTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await RenderAsync(session);
         var ticksAtRender = int.Parse((await session.ClickAsync(10, 10)).Value.Title!);
@@ -712,7 +712,7 @@ public sealed class PageSessionFrameTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(10, 10);
         (await session.NeedsRenderAsync()).Should().BeTrue();
         var expected = Blue;
@@ -748,7 +748,7 @@ public sealed class PageSessionFrameTests
             """);
         var next = files.Write("next.html", "<p>next</p>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         long time = 0;
 
         async Task SettleAsync()
@@ -773,7 +773,7 @@ public sealed class PageSessionFrameTests
         await session.ResizeAsync(new ViewportSize(210, 60));
         (await session.NeedsRenderAsync()).Should().BeTrue("the viewport changed");
         await SettleAsync();
-        (await session.NavigateAsync(next)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(next)).IsOk.Should().BeTrue();
         (await session.NeedsRenderAsync()).Should().BeTrue("a new page loaded");
     }
 
@@ -791,7 +791,7 @@ public sealed class PageSessionFrameTests
             <div></div>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await RenderAsync(session);
 
         foreach (var time in new long[] { 50, 100, 600, 1_200 })
@@ -825,7 +825,7 @@ public sealed class PageSessionFrameTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 130), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(100);
         await session.AdvanceAsync(200);
         await session.ClickAsync(60, 10);
@@ -851,7 +851,7 @@ public sealed class PageSessionFrameTests
             });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 120), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(10);
         (await session.ClickAsync("#text")).IsOk.Should().BeTrue();
         using var before = await session.RenderAsync();
@@ -871,7 +871,7 @@ public sealed class PageSessionFrameTests
             <style>div{width:40px;height:40px;background:#ff0000;animation:missing 1s linear infinite}</style><div></div>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await RenderAsync(session);
 
@@ -896,7 +896,7 @@ public sealed class PageSessionFrameTests
             <script>document.addEventListener('click', function(){ document.querySelector('div').className = 'moved'; });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(100);
         await session.ClickAsync(5, 5);
         await RenderAsync(session);
@@ -958,7 +958,7 @@ public sealed class PageSessionFrameTests
             });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(250, 280);
         using var before = await session.RenderAsync();
 

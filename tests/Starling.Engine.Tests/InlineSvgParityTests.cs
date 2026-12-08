@@ -53,7 +53,7 @@ public sealed class InlineSvgParityTests
     {
         var url = files.Write(name, "<style>body{margin:0;background:#fff}svg,img{display:block}</style>" + body);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(Size, Size), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return await session.RenderAsync();
     }
 

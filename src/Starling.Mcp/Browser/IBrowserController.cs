@@ -1,5 +1,8 @@
 namespace Starling.Mcp.Browser;
 
+/// <summary>The host's browser, which the browser tools drive. The navigate, back, forward and reload calls
+/// complete once the page has fired <c>load</c>, so the agent reads a loaded page. A host on a <c>PageSession</c>
+/// awaits its <c>WhenLoadedAsync</c> after the load.</summary>
 public interface IBrowserController
 {
     Task<BrowserControlResult> NavigateFromToolAsync(string url, CancellationToken ct);

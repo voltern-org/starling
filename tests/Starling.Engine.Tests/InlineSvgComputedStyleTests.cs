@@ -22,7 +22,7 @@ public sealed class InlineSvgComputedStyleTests
     {
         var url = files.Write("svg.html", "<style>body{margin:0;background:#fff}svg{display:block}</style>" + body);
         var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }
 

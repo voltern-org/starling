@@ -100,7 +100,7 @@ public sealed class DocumentWriteTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(page);
+        var loaded = await session.NavigateLoadedAsync(page);
 
         loaded.Value.Title.Should().Be("writer task lib next");
     }

@@ -47,7 +47,7 @@ public sealed class LocalFileConsoleTests
     {
         var page = Write("page.html", markup);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await SettleAsync(session);
 
         var url = new Uri(Path.Combine(_directory, target)).AbsoluteUri;
@@ -67,7 +67,7 @@ public sealed class LocalFileConsoleTests
             <script>fetch({{Js(text)}}).catch(function () {});</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await SettleAsync(session);
 
         (await RefusalsAsync(session)).Should().BeEquivalentTo(
@@ -81,7 +81,7 @@ public sealed class LocalFileConsoleTests
     {
         var page = Write("page.html", "<link rel=stylesheet href=target.css><img src=target.svg><script src=target.js></script>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await SettleAsync(session);
 
         (await RefusalsAsync(session)).Should().BeEmpty();

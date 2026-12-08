@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Threading.Channels;
 using AwesomeAssertions;
 using Starling.Common.Image;
 using Starling.Spec;
@@ -25,8 +24,9 @@ public sealed class PageSessionLoadFrameTests
         return server;
     }
 
-    [TestMethod]
-    public async Task The_first_frame_arrives_while_a_deferred_script_holds_the_load()
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#the-end", "13.2.7")]
+    public async Task A_load_returns_at_its_first_frame_and_advance_runs_the_rest()
     {
         using var server = await StartServerAsync();
         var received = new TaskCompletionSource<RenderedBitmap>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,48 +35,61 @@ public sealed class PageSessionLoadFrameTests
             LoadFrame = frame => received.TrySetResult(frame),
         };
 
-        var load = session.NavigateAsync(server.Origin + "/new");
+        var loaded = await session.NavigateAsync(server.Origin + "/new").WaitAsync(TimeSpan.FromSeconds(10));
         using var frame = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        load.IsCompleted.Should().BeFalse();
+        loaded.Value.Loading.Should().BeTrue();
+        loaded.Value.Title.Should().BeNull();
         (frame.Width, frame.Height).Should().Be((200, 120));
         frame.GetPixel(20, 20).Should().Be(Blue);
+        (await session.AdvanceAsync()).Loading.Should().BeTrue("the deferred script is still on the network");
+
         server.Release(Late);
-        (await load).Value.Title.Should().Be("late");
+        var state = await session.AdvanceAsync();
+        for (var deadline = DateTime.UtcNow.AddSeconds(10); state.Loading && DateTime.UtcNow < deadline;)
+        {
+            await Task.Delay(5);
+            state = await session.AdvanceAsync();
+        }
+
+        state.Loading.Should().BeFalse();
+        state.Title.Should().Be("late");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getboundingclientrect", "7")]
+    public async Task A_deferred_script_after_a_resize_reads_the_new_viewport()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Page("/page", "<style>body { margin: 0 }</style><div id=d></div><script defer src='/read.js'></script>");
+        server.Raw("/read.js", () => ImageRouteServer.Response(200, "text/javascript",
+            "document.title = document.getElementById('d').getBoundingClientRect().width;"u8.ToArray()));
+        server.Hold("/read.js");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page").WaitAsync(TimeSpan.FromSeconds(10))).Value.Loading.Should().BeTrue();
+        await session.ResizeAsync(new ViewportSize(240, 60));
+        server.Release("/read.js");
+
+        (await session.WhenLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10))).Title.Should().Be("240");
     }
 
     [TestMethod]
-    public async Task A_load_cancelled_after_its_first_frame_leaves_the_previous_page_to_repaint()
+    public async Task A_token_cancelled_after_the_first_frame_keeps_the_new_page()
     {
         using var server = await StartServerAsync();
-        var frames = Channel.CreateUnbounded<RenderedBitmap>();
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16))
-        {
-            LoadFrame = frame => frames.Writer.TryWrite(frame),
-        };
-        (await session.NavigateAsync(server.Origin + "/old")).IsOk.Should().BeTrue();
-        using (await session.RenderAsync())
-        {
-        }
-
-        while (frames.Reader.TryRead(out var earlier))
-        {
-            earlier.Dispose();
-        }
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateLoadedAsync(server.Origin + "/old")).IsOk.Should().BeTrue();
 
         using var cancel = new CancellationTokenSource();
-        var load = session.NavigateAsync(server.Origin + "/new", cancel.Token);
-        using (await frames.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)))
-        {
-        }
-
+        var loaded = await session.NavigateAsync(server.Origin + "/new", cancel.Token).WaitAsync(TimeSpan.FromSeconds(10));
         cancel.Cancel();
-        Func<Task> cancelled = () => load;
-        await cancelled.Should().ThrowAsync<OperationCanceledException>();
+        server.Release(Late);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        loaded.IsOk.Should().BeTrue();
+        (await session.WhenLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10))).Title.Should().Be("late");
         using var after = await session.RenderAsync();
-        after.GetPixel(10, 10).Should().Be(Red);
+        after.GetPixel(10, 10).Should().Be(Blue);
     }
 
     [TestMethod]

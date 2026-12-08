@@ -20,7 +20,7 @@ public sealed class CssImportTests
     {
         server.Page("/page", "<style>html,body{margin:0}</style><p id=out>waiting</p>" + body);
         var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return session;
     }
 

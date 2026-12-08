@@ -308,7 +308,7 @@ public sealed class CoordinateAgreementTests
     private static async Task<PageSession> LoadAsync(string url)
     {
         var session = new PageSession(new RenderOptions(new ViewportSize(400, 300), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }
 

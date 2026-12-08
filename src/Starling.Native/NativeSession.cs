@@ -72,6 +72,8 @@ internal sealed unsafe class NativeSession(PageSession page)
     {
         if (Volatile.Read(ref _load) is not { } current)
         {
+            // The shown page's load after its first frame.
+            Page.Stop();
             return;
         }
 

@@ -26,7 +26,7 @@ public sealed class PageSessionTransitionTests
             <script>window.addEventListener('scroll', function(){ document.querySelector('div').className = 'moved'; });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await ShouldBeAtAsync(session, 0);
         await session.ScrollToAsync(0, 10);
 
@@ -47,7 +47,7 @@ public sealed class PageSessionTransitionTests
             <script>document.addEventListener('click', function(){ document.querySelector('div').className = 'moved'; });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.ClickAsync(5, 5)).IsOk.Should().BeTrue();
 
@@ -68,7 +68,7 @@ public sealed class PageSessionTransitionTests
             <script>document.addEventListener('click', function(){ document.querySelector('div').className = 'moved'; });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.ClickAsync(5, 5)).IsOk.Should().BeTrue();
 
@@ -87,7 +87,7 @@ public sealed class PageSessionTransitionTests
             <div></div>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.MoveAsync(5, 5);
 
@@ -104,7 +104,7 @@ public sealed class PageSessionTransitionTests
             <p>text <b>bold</b></p>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         using var loaded = await session.RenderAsync();
 
         foreach (var time in new long[] { 0, 100, 300 })
@@ -129,7 +129,7 @@ public sealed class PageSessionTransitionTests
             <input id=field><div></div><script>document.getElementById('field').focus();</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.AdvanceAsync(0);
 

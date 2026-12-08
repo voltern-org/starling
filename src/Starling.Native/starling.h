@@ -25,7 +25,11 @@ starling_session *starling_session_create(int32_t width, int32_t height);
  */
 void starling_session_destroy(starling_session *session);
 
-/* Loads an http, https or file URL (UTF-8). */
+/*
+ * Loads an http, https or file URL (UTF-8). A page with scripts returns at its first frame; each starling_advance
+ * then runs up to 8 ms of the rest of its load: deferred and async scripts, DOMContentLoaded, images, frames and
+ * the load event. A new load stops the rest of the current page's load.
+ */
 int32_t starling_navigate(starling_session *session, const char *url);
 
 /* Loads the previous or next history entry, or reloads the current one. */
@@ -36,10 +40,10 @@ int32_t starling_reload(starling_session *session);
 /*
  * Stops the navigate, back, forward or reload in flight, as HTML "stop loading a navigable" does. Before the
  * load's first frame (starling_set_load_frame_callback), the load returns -1 with STARLING_ERROR_STOPPED and
- * the previous page stays loaded. After it, the load returns 0 with the new page loaded and stopped: its
- * fetches are cancelled, and it fires no DOMContentLoaded that had not fired, no load and no pageshow.
+ * the previous page stays loaded. After it, the shown page's load stops at its next step: its fetches are
+ * cancelled, and it fires no DOMContentLoaded that had not fired, no load and no pageshow.
  * A stop after the first frame does not end a script that is running; starling_session_destroy does.
- * Does nothing when no load is in flight. Safe from any thread at any time, including during and after starling_session_destroy: a stop on a
+ * Does nothing when no load is in progress. Safe from any thread at any time, including during and after starling_session_destroy: a stop on a
  * session being destroyed or already destroyed does nothing. Session handles are never reused, so a late
  * stop cannot reach another session.
  */
@@ -48,6 +52,12 @@ void starling_stop(starling_session *session);
 /* Returns 1 or 0, or -1 on failure. */
 int32_t starling_can_go_back(starling_session *session);
 int32_t starling_can_go_forward(starling_session *session);
+
+/*
+ * Returns 1 while the shown page has not fired load and its load has not stopped, else 0, or -1 on failure.
+ * Each starling_advance runs part of that load.
+ */
+int32_t starling_loading(starling_session *session);
 
 /*
  * Write the current URL or document title as UTF-8 with a terminating NUL. Always write the byte count

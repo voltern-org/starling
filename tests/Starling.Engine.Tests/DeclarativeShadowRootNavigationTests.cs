@@ -44,7 +44,7 @@ public sealed class DeclarativeShadowRootNavigationTests
             """);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("#out")).Single().Text.Should().Be("open,true,true,true,true,true,true,true,true");
     }
@@ -66,7 +66,7 @@ public sealed class DeclarativeShadowRootNavigationTests
             """);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("#out")).Single().Text.Should().Be("open:shadow");
     }
@@ -92,7 +92,7 @@ public sealed class DeclarativeShadowRootNavigationTests
             """);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("#out")).Single().Text.Should().Be("true,true");
     }

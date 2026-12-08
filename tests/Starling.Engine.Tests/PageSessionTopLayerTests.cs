@@ -37,7 +37,7 @@ public sealed class PageSessionTopLayerTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
-        var loaded = await session.NavigateAsync(url);
+        var loaded = await session.NavigateLoadedAsync(url);
 
         loaded.IsOk.Should().BeTrue();
         loaded.Value.Title.Should().Be("70,30,60,40");
@@ -72,7 +72,7 @@ public sealed class PageSessionTopLayerTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         using (var dialogOnTop = await session.RenderAsync())
         {

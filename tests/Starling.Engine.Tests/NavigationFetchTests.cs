@@ -19,7 +19,7 @@ public sealed class NavigationFetchTests
         site.Html("/start", "<title>Start</title>");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/start"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/start"))).IsOk.Should().BeTrue();
 
         var request = site.Request("/start");
         request.Header("Accept").Should().Be("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
@@ -42,7 +42,7 @@ public sealed class NavigationFetchTests
         site.Html("/a", "<title>A</title><a href=/b style='display:block;width:100px;height:40px'>next</a>");
         site.Html("/b", "<title></title><script>document.title = 'ref=' + document.referrer</script>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         var clicked = await session.ClickAsync("a");
 
@@ -64,7 +64,7 @@ public sealed class NavigationFetchTests
         site.Html("/form", "<title>Form</title><form method=post action=/submit><input name=q value=x><button style='width:80px;height:30px'>go</button></form>");
         site.Html("/submit", "<title>Done</title>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/form"));
+        await session.NavigateLoadedAsync(site.Url("/form"));
 
         (await session.ClickAsync("button")).Value.Title.Should().Be("Done");
 
@@ -84,7 +84,7 @@ public sealed class NavigationFetchTests
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/a"))).Value.Title.Should().Be("B");
+        (await session.NavigateLoadedAsync(site.Url("/a"))).Value.Title.Should().Be("B");
 
         var request = site.Request("/b");
         request.Header("Referer").Should().Be(site.Url("/a"));
@@ -104,10 +104,10 @@ public sealed class NavigationFetchTests
         site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
         site.Html("/b", "<title></title>" + ShowReferrer);
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
         await session.ClickAsync("a");
 
-        var reloaded = await session.ReloadAsync();
+        var reloaded = await session.ReloadLoadedAsync();
 
         reloaded.Value.Title.Should().Be("ref=" + site.Url("/a"));
         site.RequestCount("/b").Should().Be(2);
@@ -125,7 +125,7 @@ public sealed class NavigationFetchTests
         site.Html("/a", $"<title>A</title><a href=/b {LinkStyle}>next</a>");
         site.Html("/b", "<title></title>" + ShowReferrer + "<script>if (!sessionStorage.done) { sessionStorage.done = 1; location.reload() }</script>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         var clicked = await session.ClickAsync("a");
 
@@ -146,7 +146,7 @@ public sealed class NavigationFetchTests
         site.Html("/a", "<title>A</title><script>if (!sessionStorage.done) { sessionStorage.done = 1; location.reload() }</script>");
         await using var session = new PageSession();
 
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         site.RequestCount("/a").Should().Be(2);
         var request = site.Request("/a");
@@ -164,17 +164,17 @@ public sealed class NavigationFetchTests
         site.Html("/b", $"<title></title>{ShowReferrer}<a href=/c {LinkStyle}>next</a>");
         site.Html("/c", "<title></title>" + ShowReferrer);
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
         await session.ClickAsync("a");
         await session.ClickAsync("a");
 
-        var back = await session.BackAsync();
+        var back = await session.BackLoadedAsync();
 
         back.Value.Title.Should().Be("ref=" + site.Url("/a"));
         site.Request("/b").Header("Referer").Should().Be(site.Url("/a"));
         site.Request("/b").Header("Sec-Fetch-Site").Should().Be("same-origin");
 
-        var forward = await session.ForwardAsync();
+        var forward = await session.ForwardLoadedAsync();
 
         forward.Value.Title.Should().Be("ref=" + site.Url("/b"));
         site.RequestCount("/c").Should().Be(2);
@@ -190,7 +190,7 @@ public sealed class NavigationFetchTests
         site.Html("/b", $"<title></title>{ShowReferrer}<a href=/c {LinkStyle}>next</a>");
         site.Html("/c", "<title>C</title><script>if (!sessionStorage.done) { sessionStorage.done = 1; history.back() }</script>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
         await session.ClickAsync("a");
 
         var result = await session.ClickAsync("a");
@@ -211,10 +211,10 @@ public sealed class NavigationFetchTests
         site.Html("/submit", $"<title>Done</title><a href=/next {LinkStyle}>next</a>");
         site.Html("/next", "<title>Next</title>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/form"));
+        await session.NavigateLoadedAsync(site.Url("/form"));
         await session.ClickAsync("button");
 
-        (await session.ReloadAsync()).Value.Title.Should().Be("Done");
+        (await session.ReloadLoadedAsync()).Value.Title.Should().Be("Done");
 
         site.RequestCount("/submit").Should().Be(2);
         var reload = site.Request("/submit");
@@ -225,7 +225,7 @@ public sealed class NavigationFetchTests
         reload.Header("Referer").Should().Be(site.Url("/form"));
 
         await session.ClickAsync("a");
-        (await session.BackAsync()).Value.Title.Should().Be("Done");
+        (await session.BackLoadedAsync()).Value.Title.Should().Be("Done");
 
         site.RequestCount("/submit").Should().Be(3);
         site.Request("/submit").Method.Should().Be("POST");
@@ -241,10 +241,10 @@ public sealed class NavigationFetchTests
         site.Respond("/submit", "303 See Other", null, "", "Location: /done\r\n");
         site.Html("/done", "<title>Done</title>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/form"));
+        await session.NavigateLoadedAsync(site.Url("/form"));
         await session.ClickAsync("button");
 
-        (await session.ReloadAsync()).Value.Title.Should().Be("Done");
+        (await session.ReloadLoadedAsync()).Value.Title.Should().Be("Done");
 
         site.RequestCount("/submit").Should().Be(1);
         site.RequestCount("/done").Should().Be(2);
@@ -265,7 +265,7 @@ public sealed class NavigationFetchTests
         site.Respond("/missing", status, "text/html", "<title>Not here</title><p id=why>gone</p>");
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/missing"));
+        var result = await session.NavigateLoadedAsync(site.Url("/missing"));
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.Title.Should().Be("Not here");
@@ -286,9 +286,9 @@ public sealed class NavigationFetchTests
         site.Html("/a", "<title>A</title>");
         site.Respond("/broken", "500 Internal Server Error", contentType, "");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
-        var result = await session.NavigateAsync(site.Url("/broken"));
+        var result = await session.NavigateLoadedAsync(site.Url("/broken"));
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.Url.Should().Be(site.Url("/broken"));
@@ -309,9 +309,9 @@ public sealed class NavigationFetchTests
         site.Html("/a", "<title>A</title>");
         site.Respond("/empty", status, null, "");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
-        var result = await session.NavigateAsync(site.Url("/empty"));
+        var result = await session.NavigateLoadedAsync(site.Url("/empty"));
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.Title.Should().Be("A");
@@ -329,7 +329,7 @@ public sealed class NavigationFetchTests
         site.Respond("/notes.txt", "200 OK", "text/plain; charset=utf-8", "<b>bold?</b> café");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/notes.txt"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/notes.txt"))).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("b")).Should().BeEmpty();
         (await session.QueryAsync("body > pre")).Single().Text.Should().Be("<b>bold?</b> café");
@@ -343,7 +343,7 @@ public sealed class NavigationFetchTests
         site.Respond("/data", "200 OK", "application/json", "{\"a\":\"<i>x</i>\"}");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/data"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/data"))).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("i")).Should().BeEmpty();
         (await session.QueryAsync("body > pre")).Single().Text.Should().Be("{\"a\":\"<i>x</i>\"}");
@@ -357,7 +357,7 @@ public sealed class NavigationFetchTests
         site.Respond("/latin.txt", "200 OK", "text/plain; charset=windows-1252", [0x63, 0x61, 0x66, 0xE9]);
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/latin.txt"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/latin.txt"))).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("pre")).Single().Text.Should().Be("café");
     }
@@ -370,9 +370,9 @@ public sealed class NavigationFetchTests
         site.Html("/a", "<title>A</title>");
         site.Respond("/file.bin", "200 OK", "application/octet-stream", [0x00, 0x01, 0x02, 0xFF]);
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
-        var result = await session.NavigateAsync(site.Url("/file.bin"));
+        var result = await session.NavigateLoadedAsync(site.Url("/file.bin"));
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.Title.Should().Be("A");
@@ -392,9 +392,9 @@ public sealed class NavigationFetchTests
         site.Html("/a", "<title>A</title>");
         site.Respond("/report", "200 OK", "text/html", "<title>Report</title>", "Content-Disposition: attachment; filename=\"report.html\"\r\n");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
-        var result = await session.NavigateAsync(site.Url("/report"));
+        var result = await session.NavigateLoadedAsync(site.Url("/report"));
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.Title.Should().Be("A");
@@ -402,7 +402,7 @@ public sealed class NavigationFetchTests
         download.MimeType.Should().Be("text/html");
         download.SuggestedFilename.Should().Be("report.html");
         Encoding.UTF8.GetString(download.Content.Span).Should().Be("<title>Report</title>");
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
         (await session.GetStateAsync()).History.Should().Equal(site.Url("/a"), site.Url("/a"));
     }
 
@@ -415,7 +415,7 @@ public sealed class NavigationFetchTests
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="));
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/dot.png"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/dot.png"))).IsOk.Should().BeTrue();
 
         var image = (await session.QueryAsync("body > img")).Single();
         image.Html.Should().Contain(site.Url("/dot.png"));
@@ -438,7 +438,7 @@ public sealed class NavigationFetchTests
         site.Respond("/clip", "200 OK", contentType, Convert.FromHexString(bodyHex));
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/clip"));
+        var result = await session.NavigateLoadedAsync(site.Url("/clip"));
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.Url.Should().Be(site.Url("/clip"));
@@ -468,9 +468,9 @@ public sealed class NavigationFetchTests
         site.Html("/a", "<title>A</title>");
         site.Respond("/clip", "200 OK", contentType, Convert.FromHexString(bodyHex), headers);
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
-        var result = await session.NavigateAsync(site.Url("/clip"));
+        var result = await session.NavigateLoadedAsync(site.Url("/clip"));
 
         result.Value.Title.Should().Be("A");
         result.Value.Navigation.Should().BeOfType<NavigationResult.Download>().Subject.Response.MimeType.Should().Be(mimeType);
@@ -516,7 +516,7 @@ public sealed class NavigationFetchTests
             "<html xmlns='http://www.w3.org/1999/xhtml'><head><title>X</title></head><body><p id='p'>x<![CDATA[<b>]]>y</p></body></html>");
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/page.xhtml"));
+        var result = await session.NavigateLoadedAsync(site.Url("/page.xhtml"));
 
         result.Value.Title.Should().Be("X");
         (await session.QueryAsync("#p")).Single().Text.Should().Be("x<b>y");
@@ -530,7 +530,7 @@ public sealed class NavigationFetchTests
         site.Respond("/page", "200 OK", null, "  <HTML><title>Sniffed</title></HTML>");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/page"))).Value.Title.Should().Be("Sniffed");
+        (await session.NavigateLoadedAsync(site.Url("/page"))).Value.Title.Should().Be("Sniffed");
     }
 
     [SpecFact]
@@ -544,7 +544,7 @@ public sealed class NavigationFetchTests
         site.Respond("/page", "200 OK", contentType, "<html><title>Sniffed</title><b>x</b></html>", "X-Content-Type-Options: nosniff\r\n");
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/page"));
+        var result = await session.NavigateLoadedAsync(site.Url("/page"));
 
         result.Value.Title.Should().BeNullOrEmpty();
         (await session.QueryAsync("b")).Should().BeEmpty();
@@ -562,7 +562,7 @@ public sealed class NavigationFetchTests
             + "<iframe src=/frame></iframe>");
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/"));
+        var result = await session.NavigateLoadedAsync(site.Url("/"));
 
         var header = site.Request("/").Header("User-Agent");
         header.Should().NotBeNullOrEmpty();
@@ -579,7 +579,7 @@ public sealed class NavigationFetchTests
         site.Html("/b", "<title></title><script>document.title = 'ref=' + document.referrer</script>");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/a"))).Value.Title.Should().Be("ref=");
+        (await session.NavigateLoadedAsync(site.Url("/a"))).Value.Title.Should().Be("ref=");
 
         site.Request("/b").Header("Referer").Should().BeNull();
     }
@@ -593,7 +593,7 @@ public sealed class NavigationFetchTests
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
 
-        await session.NavigateAsync(site.Url("/dir/a"));
+        await session.NavigateLoadedAsync(site.Url("/dir/a"));
 
         site.Request("/b").Header("Referer").Should().Be(site.Origin + "/");
     }
@@ -614,7 +614,7 @@ public sealed class NavigationFetchTests
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
 
-        await session.NavigateAsync(site.Url("/dir/a"));
+        await session.NavigateLoadedAsync(site.Url("/dir/a"));
 
         site.Request("/b").Header("Referer").Should().Be(expected switch
         {
@@ -632,7 +632,7 @@ public sealed class NavigationFetchTests
         site.Html("/a", "<title>A</title><a rel=noreferrer href=/b style='display:block;width:100px;height:40px'>next</a>");
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         (await session.ClickAsync("a")).Value.Title.Should().Be("B");
 
@@ -647,7 +647,7 @@ public sealed class NavigationFetchTests
         site.Html("/dir/a", "<title>A</title><a referrerpolicy=origin href=/b style='display:block;width:100px;height:40px'>next</a>");
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/dir/a"));
+        await session.NavigateLoadedAsync(site.Url("/dir/a"));
 
         (await session.ClickAsync("a")).Value.Title.Should().Be("B");
 
@@ -664,7 +664,7 @@ public sealed class NavigationFetchTests
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="));
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/dir/a"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/dir/a"))).IsOk.Should().BeTrue();
 
         site.Request("/dot.png").Header("Referer").Should().Be(site.Origin + "/");
     }
@@ -682,7 +682,7 @@ public sealed class NavigationFetchTests
         site.Respond("/s.js", "200 OK", "text/javascript", "");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/dir/a"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/dir/a"))).IsOk.Should().BeTrue();
 
         site.Request("/none.png").Header("Referer").Should().BeNull();
         site.Request("/doc.png").Header("Referer").Should().Be(site.Url("/dir/a"));
@@ -725,7 +725,7 @@ public sealed class NavigationFetchTests
         }
 
         await using var session = new PageSession();
-        (await session.NavigateAsync(site.Url("/dir/a"))).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(site.Url("/dir/a"))).IsOk.Should().BeTrue();
         for (var i = 0; i < 5; i++)
         {
             await session.WaitForResourceFetchesAsync();
@@ -754,7 +754,7 @@ public sealed class NavigationFetchTests
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
 
-        (await session.NavigateAsync(site.Url("/dir/a"))).Value.Title.Should().Be("B");
+        (await session.NavigateLoadedAsync(site.Url("/dir/a"))).Value.Title.Should().Be("B");
 
         site.Request("/b").Header("Referer").Should().Be(site.Origin + "/");
     }
@@ -767,7 +767,7 @@ public sealed class NavigationFetchTests
         site.Html("/", "<title></title><script>document.title = navigator.language + '|' + navigator.languages.join(',')</script>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16) { Languages = ["fr-CA", "fr", "en"] });
 
-        var result = await session.NavigateAsync(site.Url("/"));
+        var result = await session.NavigateLoadedAsync(site.Url("/"));
 
         result.Value.Title.Should().Be("fr-CA|fr-CA,fr,en");
         site.Request("/").Header("Accept-Language").Should().Be("fr-CA,fr;q=0.9,en;q=0.8");
@@ -786,7 +786,7 @@ public sealed class NavigationFetchTests
         site.Respond("/submit", status, null, "", "Location: /done\r\n");
         site.Html("/done", "<title>Done</title>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/form"));
+        await session.NavigateLoadedAsync(site.Url("/form"));
 
         (await session.ClickAsync("button")).Value.Title.Should().Be("Done");
 
@@ -808,7 +808,7 @@ public sealed class NavigationFetchTests
         site.Respond("/file.bin", "200 OK", "application/octet-stream", [0x00, 0x01]);
         site.Html("/b", "<title>B</title>");
         await using var session = new PageSession();
-        await session.NavigateAsync(site.Url("/a"));
+        await session.NavigateLoadedAsync(site.Url("/a"));
 
         var empty = await session.ClickAsync("#empty");
         var file = await session.ClickAsync("#file");
@@ -832,7 +832,7 @@ public sealed class NavigationFetchTests
         site.Respond("/doc", "200 OK", type, body);
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/doc"));
+        var result = await session.NavigateLoadedAsync(site.Url("/doc"));
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         (await session.QueryAsync(selector)).Single().Text.Should().Be(text);
@@ -849,7 +849,7 @@ public sealed class NavigationFetchTests
         site.Respond("/bad", "200 OK", "application/xml", "<root><open></root>");
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Url("/bad"));
+        var result = await session.NavigateLoadedAsync(site.Url("/bad"));
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.HttpStatus.Should().Be(200);
@@ -867,7 +867,7 @@ public sealed class NavigationFetchTests
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="));
         await using var session = new PageSession();
 
-        await session.NavigateAsync(site.Url("/dir/a"));
+        await session.NavigateLoadedAsync(site.Url("/dir/a"));
 
         site.Request("/dot.png").Header("Referer").Should().Be(site.Origin + "/");
     }

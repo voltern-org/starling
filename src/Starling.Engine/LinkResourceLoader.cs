@@ -223,6 +223,18 @@ internal sealed class LinkResourceLoader
             static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
+    /// <summary>True while a queued fetch has not completed. Each one delays the document's <c>load</c>.</summary>
+    public bool HasPendingFetches
+    {
+        get
+        {
+            lock (_pending)
+            {
+                return _pending.Count > 0 || _imports.Count > 0;
+            }
+        }
+    }
+
     /// <summary>Completes the queued requests whose fetch has finished, without
     /// waiting. Returns true when one completed.</summary>
     public bool CompleteFinished()

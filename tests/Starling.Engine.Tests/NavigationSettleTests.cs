@@ -28,7 +28,7 @@ public sealed class NavigationSettleTests
         using var site = await SiteAsync(work);
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Server.Origin + "/page.html").WaitAsync(Bound);
+        var result = await session.NavigateLoadedAsync(site.Server.Origin + "/page.html").WaitAsync(Bound);
 
         result.IsOk.Should().BeTrue();
         (await session.QueryAsync("#out")).Single().Text.Should().Be("loaded");
@@ -50,7 +50,7 @@ public sealed class NavigationSettleTests
             """);
         await using var session = new PageSession();
 
-        var result = await session.NavigateAsync(site.Server.Origin + "/control.html").WaitAsync(Bound);
+        var result = await session.NavigateLoadedAsync(site.Server.Origin + "/control.html").WaitAsync(Bound);
 
         result.IsOk.Should().BeTrue();
         (await session.QueryAsync("#out")).Single().Text.Should().Be("loaded");

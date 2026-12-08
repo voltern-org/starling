@@ -36,7 +36,7 @@ public sealed class ImageFormatTests
         server.Page("/page", "<img id=i src=/a.bmp>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         var accept = server.RequestHeader("/a.bmp", "Accept");
         accept.Should().Be(ImageTypes.BuildAccept(ImageDecodeSupport.MimeTypes));
@@ -71,7 +71,7 @@ public sealed class ImageFormatTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 100), 16));
 
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         var expected = ImageDecodeSupport.CanDecode("image/avif") ? "a.avif:16" : "a.ico:16";
         (await session.QueryAsync("#out")).Single().Text.Should().Be(expected);

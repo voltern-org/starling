@@ -28,7 +28,7 @@ public sealed class PageSessionTypedTextTests
     {
         var url = files.Write("typed.html", control + Report);
         var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#f");
         return session;
     }

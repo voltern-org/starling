@@ -57,10 +57,10 @@ public sealed class LocalFileAccessTests
             """);
 
         await using var strict = new PageSession(Options(LocalFileAccess.Strict));
-        (await strict.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await strict.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await SettleAsync(strict);
         await using var granted = new PageSession(Options(LocalFileAccess.PageDirectory));
-        (await granted.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await granted.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await SettleAsync(granted);
 
         (await strict.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().NotBe("rgb(0, 128, 0)");
@@ -131,7 +131,7 @@ public sealed class LocalFileAccessTests
     {
         var page = Probe(probe);
         await using var session = new PageSession(Options(LocalFileAccess.PageDirectory));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be(expected);
     }
@@ -147,7 +147,7 @@ public sealed class LocalFileAccessTests
     {
         var page = Probe("return fetch(" + Js(target) + ").then(function (r) { return r.text(); });");
         await using var session = new PageSession(Options(LocalFileAccess.PageDirectory));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("TypeError");
         var url = new Uri(new Uri(page), target).AbsoluteUri;
@@ -163,7 +163,7 @@ public sealed class LocalFileAccessTests
             return read('../outside/secret.txt').then(function (a) { return read('../outside/missing.txt').then(function (b) { return a + '|' + b; }); });
             """);
         await using var session = new PageSession(Options(LocalFileAccess.PageDirectory));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("TypeError|TypeError");
         (await ErrorsAsync(session)).Should().HaveCount(2).And.OnlyContain(message => message.EndsWith($": {Outside}.", StringComparison.Ordinal));
@@ -181,7 +181,7 @@ public sealed class LocalFileAccessTests
 
         var shown = await Task.Run(async () =>
         {
-            (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
             return await SettleAsync(session);
         }).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -202,7 +202,7 @@ public sealed class LocalFileAccessTests
             });
             """);
         await using var session = new PageSession(Options(LocalFileAccess.PageDirectory));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("TypeError");
     }
@@ -257,7 +257,7 @@ public sealed class LocalFileAccessTests
             });
             """);
         await using var session = new PageSession(Options(LocalFileAccess.PageDirectory));
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("TypeError");
     }
@@ -276,7 +276,7 @@ public sealed class LocalFileAccessTests
             </script>
             """);
         await using var session = new PageSession(Options(LocalFileAccess.PageDirectory));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("TypeError");
     }

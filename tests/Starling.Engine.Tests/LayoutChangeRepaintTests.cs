@@ -63,8 +63,8 @@ public sealed class LayoutChangeRepaintTests
         await using var reference = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
-            (await reference.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await reference.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         }
         finally
         {

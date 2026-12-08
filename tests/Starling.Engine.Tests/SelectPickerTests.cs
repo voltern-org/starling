@@ -46,7 +46,7 @@ public sealed class SelectPickerTests
         var session = new PageSession(new RenderOptions(new ViewportSize(300, viewportHeight), 16));
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         }
         finally
         {

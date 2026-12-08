@@ -163,7 +163,7 @@ public sealed class InlineSvgRepaintTests
         var url = files.Write(name, "<style>body{margin:0;background:#fff}svg{display:block}" + css + "</style>"
             + "<svg width=\"100\" height=\"100\" fill=\"#c33\">" + shapes + "</svg>");
         var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }
 
@@ -185,7 +185,7 @@ public sealed class InlineSvgRepaintTests
             <script>document.addEventListener('click', function () { document.getElementById('s').style.stopColor = '#0f0'; });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         using var before = await session.RenderAsync();
         await session.ClickAsync(75, 50);
         using var after = await session.RenderAsync();
@@ -300,7 +300,7 @@ public sealed class InlineSvgRepaintTests
             """;
         using var files = new Pages();
         await using var live = new PageSession(new RenderOptions(new ViewportSize(200, 130), 16));
-        (await live.NavigateAsync(files.Write("live.html", RandomPage + script))).IsOk.Should().BeTrue();
+        (await live.NavigateLoadedAsync(files.Write("live.html", RandomPage + script))).IsOk.Should().BeTrue();
         using var first = await live.RenderAsync();
         (double X, double Y) pointer = (199, 129);
         for (var step = 0; step < Steps; step++)
@@ -317,7 +317,7 @@ public sealed class InlineSvgRepaintTests
             using var frame = await live.RenderAsync();
             var html = (await live.QueryAsync("html"))[0].Html;
             await using var still = new PageSession(new RenderOptions(new ViewportSize(200, 130), 16));
-            (await still.NavigateAsync(files.WriteDocument($"still{step}.html", html))).IsOk.Should().BeTrue();
+            (await still.NavigateLoadedAsync(files.WriteDocument($"still{step}.html", html))).IsOk.Should().BeTrue();
             await still.MoveAsync(pointer.X, pointer.Y);
             using var expected = await still.RenderAsync();
 
@@ -331,7 +331,7 @@ public sealed class InlineSvgRepaintTests
         var url = files.Write(name, "<style>body{margin:0;background:#fff}svg{display:block}" + css + "</style>"
             + "<svg width=\"100\" height=\"100\" fill=\"#c33\">" + Grid + "</svg>");
         var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }
 

@@ -36,7 +36,7 @@ public sealed class PageSessionFrameScriptTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
         var advanced = await AdvanceTo(session, 0, 6000);
 
         loaded.Value.Title.Should().Be("script dcl load iframe-load frame");
@@ -69,7 +69,7 @@ public sealed class PageSessionFrameScriptTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
         var advanced = await AdvanceTo(session, 0, 2000);
 
         advanced.Title.Should().Be("ping module dcl load iframe-load");
@@ -100,7 +100,7 @@ public sealed class PageSessionFrameScriptTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("ping blocking deferred load iframe-load");
     }
@@ -135,7 +135,7 @@ public sealed class PageSessionFrameScriptTests
         var parent = origins.OnA("/parent.html", ParentLog + """<iframe src="/child.html"></iframe>""");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be(
             "missing-error:loading blocking:loading blocking-load:loading inline:loading "
@@ -162,7 +162,7 @@ public sealed class PageSessionFrameScriptTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("sync frame-job task");
     }
@@ -186,7 +186,7 @@ public sealed class PageSessionFrameScriptTests
             <script>var frameCount = 0;</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         var ticking = await AdvanceTo(session, 0, 8000);
         var framesBeforeRemoval = await FrameCount(session);
@@ -210,7 +210,7 @@ public sealed class PageSessionFrameScriptTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(self);
+        var loaded = await session.NavigateLoadedAsync(self);
 
         loaded.Value.Title.Should().Be("1", "a frame whose URL is an ancestor's document URL does not load");
     }
@@ -230,7 +230,7 @@ public sealed class PageSessionFrameScriptTests
 
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        var loaded = await session.NavigateAsync(origins.A + "/level0.html");
+        var loaded = await session.NavigateLoadedAsync(origins.A + "/level0.html");
 
         loaded.Value.Title.Should().Be("8", "the top page is level 0 and eight frames nest below it");
     }
@@ -254,7 +254,7 @@ public sealed class PageSessionFrameScriptTests
         var parent = origins.OnA("/parent.html", "<iframe src=\"/child.html\"></iframe>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         var loaded = await FrameCount(session);
         await session.AdvanceAsync(16);
 
@@ -273,7 +273,7 @@ public sealed class PageSessionFrameScriptTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(400, 300), 16));
 
-        var loaded = await session.NavigateAsync(parent);
+        var loaded = await session.NavigateLoadedAsync(parent);
 
         loaded.Value.Title.Should().Be("120x70");
     }

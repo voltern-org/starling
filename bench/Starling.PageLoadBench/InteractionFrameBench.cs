@@ -63,6 +63,7 @@ internal static class InteractionFrameBench
             return;
         }
 
+        await session.WhenLoadedAsync().ConfigureAwait(false);
         (await session.RenderAsync().ConfigureAwait(false)).Dispose();
         var flip = false;
         (string Name, Func<Task> Input)[] actions =

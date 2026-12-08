@@ -140,7 +140,7 @@ public sealed class RetainedPageAgreementTests
         await using var session = new PageSession(new RenderOptions(viewport, 16));
         try
         {
-            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         }
         finally
         {

@@ -316,7 +316,7 @@ public sealed class EngineFontLoadingTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(400, 200), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
@@ -354,7 +354,7 @@ public sealed class EngineFontLoadingTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(400, 200), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
         (await session.QueryAsync("#out")).Single().Text.Should().Be("before 400:loaded 700:unloaded");
@@ -381,7 +381,7 @@ public sealed class EngineFontLoadingTests
             <div id=t>iiii</div>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(400, 200), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         server.Hits("/bold.ttf").Should().Be(0);
 
         await session.MoveAsync(10, 20);

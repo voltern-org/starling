@@ -45,7 +45,7 @@ public sealed class PageSessionWebAnimationsTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(100);
         await session.ClickAsync(5, 5);
         await session.AdvanceAsync(200);
@@ -83,7 +83,7 @@ public sealed class PageSessionWebAnimationsTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await session.ClickAsync(5, 5);
         var described = (await session.GetStateAsync()).Title;
@@ -124,7 +124,7 @@ public sealed class PageSessionWebAnimationsTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await session.ClickAsync(5, 5);
         await session.AdvanceAsync(100);
@@ -168,7 +168,7 @@ public sealed class PageSessionWebAnimationsTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await session.ClickAsync(5, 5);
         await session.AdvanceAsync(100);
@@ -209,7 +209,7 @@ public sealed class PageSessionWebAnimationsTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await session.ClickAsync(5, 5);
         await session.AdvanceAsync(100);
@@ -246,7 +246,7 @@ public sealed class PageSessionWebAnimationsTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await session.ClickAsync(5, 5);
 
@@ -283,7 +283,7 @@ public sealed class PageSessionWebAnimationsTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await session.ClickAsync(5, 5);
 
@@ -317,7 +317,7 @@ public sealed class PageSessionWebAnimationsTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 80), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(50);
         await session.ClickAsync(30, 5);
         await session.AdvanceAsync(100);

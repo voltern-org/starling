@@ -117,12 +117,12 @@ public sealed class NavigationTimingTests
         await using var session = new PageSession();
         async Task<string> Out() => (await session.QueryAsync("#out")).Single().Text;
 
-        (await session.NavigateAsync($"http://localhost:{server.Port}/one")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync($"http://localhost:{server.Port}/one")).IsOk.Should().BeTrue();
         var navigated = await Out();
-        (await session.ReloadAsync()).IsOk.Should().BeTrue();
+        (await session.ReloadLoadedAsync()).IsOk.Should().BeTrue();
         var reloaded = await Out();
-        (await session.NavigateAsync($"http://localhost:{server.Port}/two")).IsOk.Should().BeTrue();
-        (await session.BackAsync()).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync($"http://localhost:{server.Port}/two")).IsOk.Should().BeTrue();
+        (await session.BackLoadedAsync()).IsOk.Should().BeTrue();
         var traversed = await Out();
 
         new[] { navigated, reloaded, traversed }.Should().Equal("0 push navigate", "1 reload reload", "2 traverse back_forward");

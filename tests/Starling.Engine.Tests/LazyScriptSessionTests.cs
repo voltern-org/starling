@@ -25,9 +25,9 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title>before</title>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
-        var run = await session.NavigateAsync("javascript:void(document.title = 'ran ' + document.readyState)");
+        var run = await session.NavigateLoadedAsync("javascript:void(document.title = 'ran ' + document.readyState)");
         var state = await session.AdvanceAsync();
 
         run.IsOk.Should().BeTrue(run.IsErr ? run.Error.Message : "");
@@ -41,9 +41,9 @@ public sealed class LazyScriptSessionTests
     public async Task A_host_javascript_navigation_runs_in_a_host_about_blank_page()
     {
         await using var session = new PageSession();
-        (await session.NavigateAsync("about:blank")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync("about:blank")).IsOk.Should().BeTrue();
 
-        (await session.NavigateAsync("javascript:void(document.title = location.href)")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync("javascript:void(document.title = location.href)")).IsOk.Should().BeTrue();
         var state = await session.AdvanceAsync();
 
         state.Title.Should().Be("about:blank");
@@ -58,9 +58,9 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title>start</title>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
-        await session.NavigateAsync("javascript:void(['DOMContentLoaded', 'load', 'pageshow'].forEach(t => addEventListener(t, () => document.title += ' ' + t)))");
+        await session.NavigateLoadedAsync("javascript:void(['DOMContentLoaded', 'load', 'pageshow'].forEach(t => addEventListener(t, () => document.title += ' ' + t)))");
         await session.AdvanceAsync(100);
         var state = await session.AdvanceAsync(2000);
 
@@ -76,12 +76,12 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title></title><input id=field><div style='height: 3000px'></div>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await session.FocusAsync("#field");
         await session.TypeTextAsync("hi");
         await session.ScrollToAsync(0, 700);
 
-        await session.NavigateAsync("javascript:void(document.title = [scrollY, document.activeElement.id, field.value, field.selectionStart].join(' '))");
+        await session.NavigateLoadedAsync("javascript:void(document.title = [scrollY, document.activeElement.id, field.value, field.selectionStart].join(' '))");
         var state = await session.AdvanceAsync();
 
         state.Title.Should().Be("700 field hi 2");
@@ -96,11 +96,11 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title></title><p id=part>part</p>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
-        (await session.NavigateAsync(page + "#part")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page + "#part")).IsOk.Should().BeTrue();
         await session.SetVisibilityAsync(PageVisibility.Hidden);
 
-        await session.NavigateAsync("javascript:void(document.title = [location.hash, history.length, navigation.entries().length, document.visibilityState, document.querySelector(':target')?.id].join(' '))");
+        await session.NavigateLoadedAsync("javascript:void(document.title = [location.hash, history.length, navigation.entries().length, document.visibilityState, document.querySelector(':target')?.id].join(' '))");
         var state = await session.AdvanceAsync();
 
         state.Title.Should().Be("#part 2 2 hidden part");
@@ -116,10 +116,10 @@ public sealed class LazyScriptSessionTests
         var page = server.Page("/page", "<title></title><meta http-equiv=refresh content='10; url=/next'>" + script);
         server.Page("/next", "<title></title><script>document.title = sessionStorage.seen</script>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(1000);
 
-        await session.NavigateAsync("javascript:void(navigation.onnavigate = e => sessionStorage.seen = (sessionStorage.seen || '') + e.navigationType)");
+        await session.NavigateLoadedAsync("javascript:void(navigation.onnavigate = e => sessionStorage.seen = (sessionStorage.seen || '') + e.navigationType)");
         PageState state = await session.AdvanceAsync(1500);
         for (var time = 2000L; time <= 12000; time += 500)
         {
@@ -141,8 +141,8 @@ public sealed class LazyScriptSessionTests
         var page = server.Page("/page", "<title></title><a id=go href=/next>go</a>" + script);
         server.Page("/next", "<title></title><script>document.title = sessionStorage.seen</script>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
-        await session.NavigateAsync("javascript:void(navigation.onnavigate = e => sessionStorage.seen = (sessionStorage.seen || '') + e.navigationType)");
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
+        await session.NavigateLoadedAsync("javascript:void(navigation.onnavigate = e => sessionStorage.seen = (sessionStorage.seen || '') + e.navigationType)");
         await session.AdvanceAsync();
 
         var state = (await session.ClickAsync("#go")).Value;
@@ -166,14 +166,14 @@ public sealed class LazyScriptSessionTests
             <div id=bar></div>
             """ + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         for (var time = 0L; time <= 5000; time += 250)
         {
             await session.AdvanceAsync(time);
         }
 
 
-        await session.NavigateAsync("javascript:void(requestAnimationFrame(t => document.title = [t >= 5000, performance.now() >= 5000, document.timeline.currentTime >= 5000, Math.round(getComputedStyle(bar).opacity * 10)].join(' ')))");
+        await session.NavigateLoadedAsync("javascript:void(requestAnimationFrame(t => document.title = [t >= 5000, performance.now() >= 5000, document.timeline.currentTime >= 5000, Math.round(getComputedStyle(bar).opacity * 10)].join(' ')))");
         await session.AdvanceAsync(5016);
         var state = await session.AdvanceAsync(5032);
 
@@ -189,7 +189,7 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title></title>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         var document = (await session.PageAsync()).Document;
 
         var inserted = document.CreateElement("script");
@@ -209,7 +209,7 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title>start</title><div id=host></div>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         var document = (await session.PageAsync()).Document;
 
         document.GetElementById("host")!.InnerHTML = "<script>document.title = 'script ran'</script><img src=/missing.png onerror=\"document.title += ' error'\">";
@@ -229,7 +229,7 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title>start</title><button id=b style='width: 100px; height: 40px'>b</button>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         var document = (await session.PageAsync()).Document;
 
         document.GetElementById("b")!.SetAttribute("onclick", "document.title = 'clicked'");
@@ -247,11 +247,11 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title>start</title>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         var document = (await session.PageAsync()).Document;
 
         document.Body!.AppendChild(document.CreateElement("iframe"));
-        await session.NavigateAsync("javascript:void(document.title = [frames.length, frames[0].location.href, frames[0].document.readyState].join(' '))");
+        await session.NavigateLoadedAsync("javascript:void(document.title = [frames.length, frames[0].location.href, frames[0].document.readyState].join(' '))");
         var state = await session.AdvanceAsync();
 
         state.Title.Should().Be("1 about:blank complete");
@@ -266,7 +266,7 @@ public sealed class LazyScriptSessionTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title>start</title>" + script);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         var document = (await session.PageAsync()).Document;
 
         var link = document.CreateElement("a");
@@ -293,7 +293,7 @@ public sealed class LazyScriptSessionTests
         var page = server.Page("/page", "<title></title><form action=/result><input id=q name=q><button id=send>send</button></form>" + script);
         server.Page("/result", "<title>result</title>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
         await session.TypeTextAsync("cats");
 

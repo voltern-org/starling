@@ -40,7 +40,7 @@ public sealed class ContentEditableSessionTests
         using var files = new Pages();
         var url = files.Write("type.html", "<div id=host contenteditable>ab</div>" + Log);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync("#host");
         await session.PressKeyAsync("End");
 
@@ -59,7 +59,7 @@ public sealed class ContentEditableSessionTests
         using var files = new Pages();
         var url = files.Write("tab.html", "<input id=first><div id=host contenteditable>xy</div>" + Log);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#first");
 
         await session.PressKeyAsync("Tab");
@@ -76,7 +76,7 @@ public sealed class ContentEditableSessionTests
         var url = files.Write("click.html",
             "<div id=host contenteditable style='position: absolute; left: 0; top: 0; font: 20px monospace; width: 400px'>abcdefgh</div>" + Log);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync(37, 10);
         await session.TypeTextAsync("|");
@@ -91,7 +91,7 @@ public sealed class ContentEditableSessionTests
         using var files = new Pages();
         var url = files.Write("selector.html", "<span id=host contenteditable style='font: 20px monospace'>abcdef</span>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#host");
         await session.TypeTextAsync("|");
@@ -252,7 +252,7 @@ public sealed class ContentEditableSessionTests
         var url = files.Write("plain.html", "<div id=host contenteditable=plaintext-only style='font: 20px monospace'>ab</div>"
             + "<p id=h></p><script>document.addEventListener('keyup', function () { document.getElementById('h').textContent += document.getElementById('host').getBoundingClientRect().height + ' '; });</script>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync("#host");
         await session.PressKeyAsync("End");
 
@@ -359,7 +359,7 @@ public sealed class ContentEditableSessionTests
         using var files = new Pages();
         var url = files.Write("design.html", "<p id=host>ab</p><script>document.designMode = 'on';</script>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync(9, 20);
         await session.PressKeyAsync("End");
@@ -392,7 +392,7 @@ public sealed class ContentEditableSessionTests
         using var files = new Pages();
         var url = files.Write("nested.html", "<div id=host contenteditable>x<input id=field value=ab>y</div>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#field");
 
         await session.PressKeyAsync("Backspace");
@@ -409,7 +409,7 @@ public sealed class ContentEditableSessionTests
         using var files = new Pages();
         var url = files.Write("button.html", "<div id=host contenteditable>ab</div><button id=go>go</button>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync("#host");
         await session.FocusAsync("#go");
 
@@ -447,7 +447,7 @@ public sealed class ContentEditableSessionTests
         using var files = new Pages();
         var url = files.Write("edit.html", body);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await steps(session);
         return (await session.QueryAsync("#host")).Single().Html;
     }

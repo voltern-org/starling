@@ -118,7 +118,7 @@ public sealed class CompositionSessionTests
         var path = Path.Combine(directory, "page.html");
         await File.WriteAllTextAsync(path, "<!doctype html><html><body>" + body + Log + "</body></html>");
         var session = new PageSession();
-        (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
         return session;
     }
 }

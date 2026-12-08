@@ -44,7 +44,7 @@ public sealed class PageSessionScriptCompileTests
             """);
         await using var session = new PageSession();
 
-        var loaded = await session.NavigateAsync(page);
+        var loaded = await session.NavigateLoadedAsync(page);
 
         loaded.IsOk.Should().BeTrue();
         loaded.Value.Title.Should().Be("a b2 cnumber mK dynamic");
@@ -69,7 +69,7 @@ public sealed class PageSessionScriptCompileTests
         var logs = new RecordingLoggerFactory();
         await using var session = new PageSession(loggerFactory: logs);
 
-        var loaded = await session.NavigateAsync(page);
+        var loaded = await session.NavigateLoadedAsync(page);
 
         loaded.IsOk.Should().BeTrue();
         loaded.Value.Title.Should().Be("blocking-load after end defer-load");
@@ -98,7 +98,7 @@ public sealed class PageSessionScriptCompileTests
         var page = server.Page("/page", "<title></title><iframe src=\"/frame\"></iframe>");
         await using var session = new PageSession();
 
-        var loaded = await session.NavigateAsync(page);
+        var loaded = await session.NavigateLoadedAsync(page);
 
         loaded.IsOk.Should().BeTrue();
         loaded.Value.Title.Should().Be("fa fistring fc2");
@@ -116,7 +116,7 @@ public sealed class PageSessionScriptCompileTests
             </script>
             """);
         await using var session = new PageSession();
-        await session.NavigateAsync(page);
+        await session.NavigateLoadedAsync(page);
 
         var title = "";
         for (var frame = 1; frame <= 400 && title.Length == 0; frame++)
@@ -141,8 +141,8 @@ public sealed class PageSessionScriptCompileTests
             """);
         await using var session = new PageSession();
 
-        var first = await session.NavigateAsync(page);
-        var reload = await session.ReloadAsync();
+        var first = await session.NavigateLoadedAsync(page);
+        var reload = await session.ReloadLoadedAsync();
 
         first.Value.Title.Should().Be("astring b");
         reload.Value.Title.Should().Be("astring b");

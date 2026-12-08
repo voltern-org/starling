@@ -20,7 +20,7 @@ public sealed class InlineSvgHitTests
         var url = files.Write("svg.html",
             "<style>body{margin:0;background:#fff}svg{display:block}#out{position:absolute;top:0;left:110px}</style><p id=out></p>" + body);
         var session = new PageSession(new RenderOptions(new ViewportSize(200, 120), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }
 

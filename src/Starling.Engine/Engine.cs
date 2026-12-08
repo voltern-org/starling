@@ -668,16 +668,9 @@ public sealed partial class StarlingEngine
     // A load lays out without a frame clock, so nothing has told the compositor what
     // the page looked like. Record it, or the first style change after the load would
     // have no before-change style and could not transition.
-    private static async Task<Result<LaidOutPage, RenderError>> RecordInitialStylesAsync(
-        Task<Result<LaidOutPage, RenderError>> load)
+    private static void RecordInitialStyles(LaidOutPage page)
     {
-        var result = await load.ConfigureAwait(false);
-        if (result.IsOk)
-        {
-            RecordBox(result.Value.Root, result.Value.Style.Compositor);
-        }
-
-        return result;
+        RecordBox(page.Root, page.Style.Compositor);
 
         static void RecordBox(Starling.Layout.Box.Box box, Css.Animations.AnimationCompositor compositor)
         {
@@ -753,8 +746,13 @@ public sealed partial class StarlingEngine
         if (fetched.IsOk && fetched.Value is NavigationResponse.Document { Fetched: var document })
         {
             StarlingEngineLog.PhaseDone(_log, "fetch_html", pageSw.ElapsedMilliseconds);
-            var laid = await RecordInitialStylesAsync(
-                LayoutDocumentAsync(url, document, navigationStart, pageSw, options, ct, http, ownsHttp, onFirstPaint)).ConfigureAwait(false);
+            var laid = await LayoutDocumentAsync(url, document, navigationStart, pageSw, options, ct, http, ownsHttp, onFirstPaint).ConfigureAwait(false);
+            // A page handed over at its first frame recorded its styles then.
+            if (laid.IsOk && options.Tail is not { HandedBack: true })
+            {
+                RecordInitialStyles(laid.Value);
+            }
+
             return laid.IsOk
                 ? Result<DocumentLoad, RenderError>.Ok(new DocumentLoad.Page(laid.Value))
                 : Result<DocumentLoad, RenderError>.Err(laid.Error);
@@ -792,6 +790,7 @@ public sealed partial class StarlingEngine
             HtmlBackendSelector.EnsureInstalled();
             // Only a live page's load can stop and keep its document.
             var stop = onFirstPaint is null ? null : options.Stop ?? new DocumentStop();
+            var steps = onFirstPaint is null ? null : options.Tail;
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched, stop);
             // The page's layout and script hooks capture options for the page's life, and the load hooks capture the
             // outgoing page.
@@ -943,14 +942,14 @@ public sealed partial class StarlingEngine
                     // plus CSS background images, before laying out for paint.
                     // A live page's link loader owns its sheets, so it skips the
                     // sheet fetch, which would wait for sheets added after load.
-                    async Task FetchInjectedAndBackgroundsAsync(bool fetchSheets)
+                    async Task FetchInjectedAndBackgroundsAsync(bool fetchSheets, Func<Task, Task>? waitForFetches = null)
                     {
                         await Task.WhenAll(
-                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
+                            images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct, waitForFetches),
                             fetchSheets ? stylesheets.FetchAllAsync(doc, ct) : Task.CompletedTask
                         ).ConfigureAwait(false);
                         await images
-                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, ct, waitForFetches)
                             .ConfigureAwait(false);
                     }
 
@@ -1068,44 +1067,6 @@ public sealed partial class StarlingEngine
                             var versionAtPaint = doc.MutationVersion;
                             var imagesAtPaint = images.Version;
                             var sheetsAtPaint = stylesheets.LoadedCount;
-                            onFirstPaint(page1);
-
-                            var stopped = false;
-                            try
-                            {
-                                // Parsing finishes after first paint: deferred and module
-                                // scripts, DOMContentLoaded (which starts parser frame
-                                // loads) and async scripts. DOMContentLoaded does not wait
-                                // for images; load does.
-                                using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
-                                {
-                                    await FinishParsingAsync(session, tail).ConfigureAwait(false);
-                                }
-
-                                NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), progressiveHost);
-
-                                var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
-                                await images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, tail).ConfigureAwait(false);
-                                await images
-                                    .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, tail)
-                                    .ConfigureAwait(false);
-                                StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
-
-                                using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
-                                {
-                                    await SettleAndFireLoadAsync(session, SettleMode.LivePage, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, progressiveHost), tail).ConfigureAwait(false);
-                                }
-                            }
-                            catch (OperationCanceledException) when (loadStop.IsLoadStopped && !ct.IsCancellationRequested)
-                            {
-                                // HTML "abort a document": the stopped load keeps its document. "The end" does not
-                                // continue, so DOMContentLoaded (if it had not fired), load and pageshow never fire.
-                                loadStop.Apply();
-                                stopped = true;
-                            }
-
-                            loadStop.LoadEnded();
-
                             // Keep the realm LIVE past load: instead of tearing the
                             // session down, hand it to the returned page as a
                             // PageScripting so the shell can dispatch DOM events and
@@ -1126,26 +1087,92 @@ public sealed partial class StarlingEngine
                                 return page;
                             }
 
+                            // With turns, the host owns the live page from its first frame and lays it out again as
+                            // the rest of the load changes it.
+                            if (steps is not null)
+                            {
+                                HandOff(page1);
+                                RecordInitialStyles(page1);
+                            }
+
+                            onFirstPaint(page1);
+                            if (steps is not null)
+                            {
+                                await steps.HandBackAsync(ct).ConfigureAwait(false);
+                            }
+
+                            Func<Task, Task>? waitForFetches = steps is null ? null : fetches => steps.WaitOutsideAsync(fetches, tail);
+                            var stopped = false;
+                            try
+                            {
+                                // Parsing finishes after first paint: deferred and module
+                                // scripts, DOMContentLoaded (which starts parser frame
+                                // loads) and async scripts. DOMContentLoaded does not wait
+                                // for images; load does.
+                                using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                                {
+                                    await FinishParsingAsync(session, steps, tail).ConfigureAwait(false);
+                                }
+
+                                NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), progressiveHost);
+
+                                var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
+                                await images.FetchAllAsync(doc, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, tail, waitForFetches).ConfigureAwait(false);
+                                await images
+                                    .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, stylesheets), options.DeviceScaleFactor, tail, waitForFetches)
+                                    .ConfigureAwait(false);
+                                StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
+
+                                using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
+                                {
+                                    var fonts = new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, progressiveHost);
+                                    if (steps is null)
+                                    {
+                                        await SettleAndFireLoadAsync(session, SettleMode.LivePage, fonts, tail).ConfigureAwait(false);
+                                    }
+                                    else
+                                    {
+                                        await FireLoadInTurnsAsync(session, steps, fonts, tail).ConfigureAwait(false);
+                                    }
+                                }
+                            }
+                            catch (OperationCanceledException) when (loadStop.IsLoadStopped && !ct.IsCancellationRequested)
+                            {
+                                // HTML "abort a document": the stopped load keeps its document. "The end" does not
+                                // continue, so DOMContentLoaded (if it had not fired), load and pageshow never fire.
+                                loadStop.Apply();
+                                stopped = true;
+                            }
+
+                            loadStop.LoadEnded();
+
+                            var changed = doc.MutationVersion != versionAtPaint
+                                || images.Version != imagesAtPaint
+                                || stylesheets.LoadedCount != sheetsAtPaint;
+
+                            // Deferred scripts mutated the DOM or late resources
+                            // arrived: re-fetch what they injected.
+                            if (changed && !stopped)
+                            {
+                                await FetchInjectedAndBackgroundsAsync(fetchSheets: false, waitForFetches).ConfigureAwait(false);
+                            }
+
+                            if (steps is not null)
+                            {
+                                return Result<LaidOutPage, RenderError>.Ok(page1);
+                            }
+
                             // Common case (analytics/beacons): deferred work touched no
                             // DOM and no late layout-affecting resources arrived, so
                             // page1 is still correct — return it (now live).
-                            if (doc.MutationVersion == versionAtPaint
-                                && images.Version == imagesAtPaint
-                                && stylesheets.LoadedCount == sheetsAtPaint)
+                            if (!changed)
                             {
                                 return Result<LaidOutPage, RenderError>.Ok(HandOff(page1));
                             }
 
-                            // Deferred scripts mutated the DOM or late resources
-                            // arrived: re-fetch what they injected and reflow into a
-                            // successor. Relayout transfers page1's shared resources
-                            // to it and marks page1 inert, so the caller can dispose
-                            // page1 safely.
-                            if (!stopped)
-                            {
-                                await FetchInjectedAndBackgroundsAsync(fetchSheets: false).ConfigureAwait(false);
-                            }
-
+                            // Reflow into a successor. Relayout transfers page1's shared
+                            // resources to it and marks page1 inert, so the caller can
+                            // dispose page1 safely.
                             var (root2, style2) = _painter.LayoutDocumentWithStyle(
                                 doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
                                 options.MediaFor(viewport), ct, scrollState);
@@ -1335,7 +1362,7 @@ public sealed partial class StarlingEngine
             // animation makes the tree stale once the frame time moves.
             var animations = page.Style.AnimationEngine;
             var running = animations.HasInFlight || page.Style.TransitionEngine.ActiveCount > 0;
-            return new AnimationInputs(animations.ScriptChangeVersion, running ? nowMs() : null);
+            return new HeldLayoutInputs(animations.ScriptChangeVersion, running ? nowMs() : null, page.Images.Version, page.WebFonts.Version);
         }, root => TryRelayoutControlValues(page, root));
 
     /// <summary>Lays out in place, in the tree under <paramref name="root"/>, the values of the text
@@ -1681,7 +1708,7 @@ public sealed partial class StarlingEngine
         try
         {
             await RunParserBlockingScriptsAsync(session, ct, CancellationToken.None).ConfigureAwait(false);
-            await FinishParsingAsync(session, ct).ConfigureAwait(false);
+            await FinishParsingAsync(session, steps: null, ct).ConfigureAwait(false);
             await SettleAndFireLoadAsync(session, SettleMode.Snapshot, fonts, ct).ConfigureAwait(false);
         }
         finally
@@ -1950,9 +1977,10 @@ public sealed partial class StarlingEngine
     /// HTML §13.2.7 "the end" steps 5 and 6, then the wait for the async scripts: the deferred classic scripts and
     /// non-async module scripts in document order, each once its fetch finishes; then <c>DOMContentLoaded</c>;
     /// then every async script as it becomes ready. An async script that is ready while a deferred script is
-    /// still loading runs in that gap. Once <c>ct</c> is cancelled, no further step runs.
+    /// still loading runs in that gap. Once <c>ct</c> is cancelled, no further step runs. With
+    /// <paramref name="steps"/>, each script is a step, and the fetch waits are outside the load's turn.
     /// </summary>
-    private async Task FinishParsingAsync(ScriptSession s, CancellationToken ct)
+    private async Task FinishParsingAsync(ScriptSession s, LoadTail? steps, CancellationToken ct)
     {
         var pendingAsync = new List<ParserScript>();
         foreach (var script in s.Fetcher.Scripts)
@@ -1969,6 +1997,7 @@ public sealed partial class StarlingEngine
             if (script.Disposition == ScriptDisposition.None)
             {
                 await s.Session.RunWrittenDeferredScriptsAsync(script.Element, ct).ConfigureAwait(false);
+                await YieldIfDueAsync(steps, ct).ConfigureAwait(false);
                 continue;
             }
 
@@ -1977,29 +2006,37 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+            await RunReadyAsyncScriptsAsync(s, pendingAsync, steps, ct).ConfigureAwait(false);
             while (!script.Loaded.IsCompleted)
             {
-                await WhenAnyLoaded(script.Loaded, pendingAsync).WaitAsync(ct).ConfigureAwait(false);
-                await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+                await WaitForFetchAsync(steps, WhenAnyLoaded(script.Loaded, pendingAsync), ct).ConfigureAwait(false);
+                await RunReadyAsyncScriptsAsync(s, pendingAsync, steps, ct).ConfigureAwait(false);
             }
 
             await ExecuteLoadedAsync(s, await script.Loaded.ConfigureAwait(false), ct).ConfigureAwait(false);
+            await YieldIfDueAsync(steps, ct).ConfigureAwait(false);
         }
 
         ct.ThrowIfCancellationRequested();
         s.Session.FireDomContentLoaded();
         HtmlFocus.RunAutofocus(s.Document);
+        await YieldIfDueAsync(steps, ct).ConfigureAwait(false);
 
         while (pendingAsync.Count > 0)
         {
-            await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+            await RunReadyAsyncScriptsAsync(s, pendingAsync, steps, ct).ConfigureAwait(false);
             if (pendingAsync.Count > 0)
             {
-                await WhenAnyLoaded(null, pendingAsync).WaitAsync(ct).ConfigureAwait(false);
+                await WaitForFetchAsync(steps, WhenAnyLoaded(null, pendingAsync), ct).ConfigureAwait(false);
             }
         }
     }
+
+    private static Task YieldIfDueAsync(LoadTail? steps, CancellationToken ct)
+        => steps?.YieldIfDueAsync(ct) ?? Task.CompletedTask;
+
+    private static Task WaitForFetchAsync(LoadTail? steps, Task fetch, CancellationToken ct)
+        => steps?.WaitOutsideAsync(fetch, ct) ?? fetch.WaitAsync(ct);
 
     private static Task<Task> WhenAnyLoaded(Task? first, List<ParserScript> pendingAsync)
     {
@@ -2019,7 +2056,7 @@ public sealed partial class StarlingEngine
 
     // Async scripts run in the order their fetches finished; a script still
     // loading stays pending.
-    private async Task RunReadyAsyncScriptsAsync(ScriptSession s, List<ParserScript> pendingAsync, CancellationToken ct)
+    private async Task RunReadyAsyncScriptsAsync(ScriptSession s, List<ParserScript> pendingAsync, LoadTail? steps, CancellationToken ct)
     {
         for (var i = 0; i < pendingAsync.Count;)
         {
@@ -2032,6 +2069,7 @@ public sealed partial class StarlingEngine
 
             pendingAsync.RemoveAt(i);
             await ExecuteLoadedAsync(s, await script.Loaded.ConfigureAwait(false), ct).ConfigureAwait(false);
+            await YieldIfDueAsync(steps, ct).ConfigureAwait(false);
             i = 0;
         }
     }
@@ -2102,6 +2140,30 @@ public sealed partial class StarlingEngine
         }
 
         StarlingEngineLog.SettleSummary(_log, tPump1, tFireLoad - tPump1, sw.ElapsedMilliseconds - tFireLoad, sw.ElapsedMilliseconds);
+    }
+
+    /// <summary>
+    /// HTML §13.2.7 "the end" in the turns of <paramref name="steps"/>: <c>load</c> fires in the first
+    /// turn in which nothing delays it. The host's frames run the page's event loop between turns. A turn that runs
+    /// the load to its end settles the page as <see cref="SettleAndFireLoadAsync"/> does.
+    /// </summary>
+    private async Task FireLoadInTurnsAsync(ScriptSession s, LoadTail steps, UsedFontFaceLoads fonts, CancellationToken ct)
+    {
+        while (!steps.RunsToEnd)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!s.Session.HasPendingLoadDelayingWork && !s.Images.HasPendingWork && !s.Links.HasPendingFetches)
+            {
+                s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
+                s.Session.FireLoad();
+                await fonts.DisposeAsync().ConfigureAwait(false);
+                return;
+            }
+
+            await steps.HandBackAsync(ct).ConfigureAwait(false);
+        }
+
+        await SettleAndFireLoadAsync(s, SettleMode.LivePage, fonts, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -2655,6 +2717,10 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// the load create its own.</summary>
     internal DocumentStop? Stop { get; init; }
 
+    /// <summary>The turns of a live load after its first frame. The load hands the page over at its first frame and
+    /// runs the rest in the turns the host gives. Null runs the whole load before it returns.</summary>
+    internal LoadTail? Tail { get; init; }
+
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }
 
@@ -2707,7 +2773,7 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <summary>These options without the hooks that belong to one top-level document load, for state that
     /// outlives the load, such as the document's frames. A hook captures the load, and through it the outgoing
     /// page.</summary>
-    internal RenderOptions WithoutLoadHooks() => this with { HistoryForDocument = null, NavigationRequested = null, Stop = null };
+    internal RenderOptions WithoutLoadHooks() => this with { HistoryForDocument = null, NavigationRequested = null, Stop = null, Tail = null };
 
     internal Starling.Css.Media.MediaContext MediaFor(LayoutSize viewport) => MediaFor(viewport: viewport, current: null);
 

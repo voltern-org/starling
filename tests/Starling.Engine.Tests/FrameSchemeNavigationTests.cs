@@ -49,7 +49,7 @@ public sealed class FrameSchemeNavigationTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
 
         (await TitleAfterTasksAsync(session)).Should().Be("load:null null");
     }
@@ -67,7 +67,7 @@ public sealed class FrameSchemeNavigationTests
             """, "Content-Security-Policy: script-src 'nonce-n1'\r\n");
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
 
         (await TitleAfterTasksAsync(session)).Should().Be("load nonced");
     }
@@ -95,7 +95,7 @@ public sealed class FrameSchemeNavigationTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
 
         (await TitleAfterTasksAsync(session)).Should().Be($"2|about:blank|{origins.A}||/base/");
     }
@@ -117,7 +117,7 @@ public sealed class FrameSchemeNavigationTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
 
         (await TitleAfterTasksAsync(session)).Should().Be($"/parent.html|about:blank|{origins.A}");
     }
@@ -139,9 +139,9 @@ public sealed class FrameSchemeNavigationTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(csp);
+        await session.NavigateLoadedAsync(csp);
         var cspTitle = await TitleAfterTasksAsync(session);
-        await session.NavigateAsync(sandboxed);
+        await session.NavigateLoadedAsync(sandboxed);
         var sandboxTitle = await TitleAfterTasksAsync(session);
 
         cspTitle.Should().Be("parent");
@@ -173,7 +173,7 @@ public sealed class FrameSchemeNavigationTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
 
         (await TitleAfterTasksAsync(session)).Should().Be("a b c d data:null");
     }
@@ -202,7 +202,7 @@ public sealed class FrameSchemeNavigationTests
             """, "Content-Security-Policy: frame-src 'none'; script-src 'nonce-n1'\r\n");
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
 
         (await TitleAfterTasksAsync(session)).Should().Be(
             "blank=document,about:blank,body refused=null,SecurityError,SecurityError");
@@ -227,7 +227,7 @@ public sealed class FrameSchemeNavigationTests
             """);
         await using var session = NewSession();
 
-        await session.NavigateAsync(parent);
+        await session.NavigateLoadedAsync(parent);
 
         (await TitleAfterTasksAsync(session)).Should().Be($"blob|{origins.A}");
     }

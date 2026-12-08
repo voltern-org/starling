@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Common;
 using Starling.Spec;
 
 namespace Starling.Engine.Tests;
@@ -50,7 +51,8 @@ public sealed class PageSessionStopTests
         var navigate = session.NavigateAsync(server.Origin + "/page");
         await server.Requested("/held.txt").WaitAsync(Wait);
         server.Release("/stop.js");
-        var load = await navigate.WaitAsync(Wait);
+        (await navigate.WaitAsync(Wait)).IsOk.Should().BeTrue();
+        var load = Result<PageState, RenderError>.Ok(await session.WhenLoadedAsync().WaitAsync(Wait));
         await server.Aborted("/held.txt").WaitAsync(Wait);
         await session.WaitForResourceFetchesAsync().WaitAsync(Wait);
         var after = await session.AdvanceAsync(1000);
@@ -107,7 +109,7 @@ public sealed class PageSessionStopTests
         server.Hold("/held.svg");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        var load = await session.NavigateAsync(server.Origin + "/page").WaitAsync(Wait);
+        var load = await session.NavigateLoadedAsync(server.Origin + "/page").WaitAsync(Wait);
         await server.Aborted("/held.svg").WaitAsync(Wait);
         var after = await session.AdvanceAsync(1000);
 
@@ -141,7 +143,8 @@ public sealed class PageSessionStopTests
         var navigate = session.NavigateAsync(server.Origin + "/page");
         await server.Requested("/held.txt").WaitAsync(Wait);
         server.Release("/stop.js");
-        var load = await navigate.WaitAsync(Wait);
+        (await navigate.WaitAsync(Wait)).IsOk.Should().BeTrue();
+        var load = Result<PageState, RenderError>.Ok(await session.WhenLoadedAsync().WaitAsync(Wait));
         await server.Aborted("/held.txt").WaitAsync(Wait);
         await session.WaitForResourceFetchesAsync().WaitAsync(Wait);
         var after = await session.AdvanceAsync(100);
@@ -187,7 +190,7 @@ public sealed class PageSessionStopTests
 
     [TestMethod]
     [Spec("html", AbortSpec, "7.5.11")]
-    public async Task A_host_stop_while_a_style_sheet_delays_load_returns_the_page_stopped()
+    public async Task A_host_stop_while_a_style_sheet_delays_load_stops_the_page()
     {
         using var server = await ImageRouteServer.StartAsync();
         // The sheet is requested only after DOMContentLoaded, and load waits for it.
@@ -207,10 +210,11 @@ public sealed class PageSessionStopTests
         server.Hold("/held.css");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
-        var load = session.NavigateAsync(server.Origin + "/page");
+        (await session.NavigateAsync(server.Origin + "/page").WaitAsync(Wait)).IsOk.Should().BeTrue();
+        var load = session.WhenLoadedAsync();
         await server.Requested("/held.css").WaitAsync(Wait);
         session.Stop().Should().BeTrue();
-        var result = await load.WaitAsync(Wait);
+        var result = Result<PageState, RenderError>.Ok(await load.WaitAsync(Wait));
         await server.Aborted("/held.css").WaitAsync(Wait);
         var after = await session.AdvanceAsync(1000);
 

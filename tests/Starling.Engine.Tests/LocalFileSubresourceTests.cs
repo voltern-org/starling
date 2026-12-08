@@ -37,7 +37,7 @@ public sealed class LocalFileSubresourceTests
         var server = await ImageRouteServer.StartAsync();
         server.Page("/page", """<style>html,body{margin:0;background:#fff} #box{width:40px;height:40px}</style><div id=box></div><p id=out>waiting</p>""" + html);
         var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return (server, session);
     }
 
@@ -265,7 +265,7 @@ public sealed class LocalFileSubresourceTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
 
-        (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("ran");
     }
@@ -296,7 +296,7 @@ public sealed class LocalFileSubresourceTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("error");
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().NotBe("rgb(255, 0, 0)");
@@ -329,7 +329,7 @@ public sealed class LocalFileSubresourceTests
 
         var shown = await Task.Run(async () =>
         {
-            (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
+            (await session.NavigateLoadedAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
             return await SettleAsync(session);
         }).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -365,7 +365,7 @@ public sealed class LocalFileSubresourceTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("/big.css:error /fits.css:load");
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().NotBe("rgb(255, 0, 0)");
@@ -395,7 +395,7 @@ public sealed class LocalFileSubresourceTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("classic closed:error open import:rejected");
     }
@@ -428,7 +428,7 @@ public sealed class LocalFileSubresourceTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("img:load sheet:load");
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().Be("rgb(0, 0, 255)");
@@ -465,7 +465,7 @@ public sealed class LocalFileSubresourceTests
             </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("classic module inserted ");
         // A sheet added by a load handler loads in the background, so it

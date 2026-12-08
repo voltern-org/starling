@@ -49,7 +49,7 @@ public sealed class PageSessionParseErrorTests
         var logs = new WarningRecorder();
         await using var session = new PageSession(loggerFactory: logs);
 
-        var loaded = await session.NavigateAsync(page);
+        var loaded = await session.NavigateLoadedAsync(page);
         var state = await session.AdvanceAsync(16);
 
         loaded.IsOk.Should().BeTrue();
@@ -71,7 +71,7 @@ public sealed class PageSessionParseErrorTests
             </script>
             """);
         await using var session = new PageSession();
-        await session.NavigateAsync(page);
+        await session.NavigateLoadedAsync(page);
 
         var title = "";
         for (var frame = 1; frame <= 200 && title.Length == 0; frame++)

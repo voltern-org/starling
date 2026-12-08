@@ -59,7 +59,7 @@ public sealed class RemovedNodeRetentionTests
             <script>document.body.offsetHeight;</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(320, 240), 16f));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var held = new List<WeakReference<Element>>();
 
         for (var round = 0; round < Rounds; round++)

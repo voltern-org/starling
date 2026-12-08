@@ -28,16 +28,16 @@ public sealed class RemovedElementAnimationEventTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(100);
-        await session.NavigateAsync("javascript:void(box.className = 'wide')");
+        await session.NavigateLoadedAsync("javascript:void(box.className = 'wide')");
         await session.AdvanceAsync(100);
         await session.AdvanceAsync(100);
 
-        await session.NavigateAsync("javascript:void(box.remove())");
+        await session.NavigateLoadedAsync("javascript:void(box.remove())");
         await session.AdvanceAsync(100);
         await session.AdvanceAsync(100);
-        await session.NavigateAsync("javascript:void(document.title = log.sort().join(', '))");
+        await session.NavigateLoadedAsync("javascript:void(document.title = log.sort().join(', '))");
         var state = await session.AdvanceAsync(100);
 
         state.Title.Should().Be("transitioncancel width");

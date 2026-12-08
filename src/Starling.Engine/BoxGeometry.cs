@@ -15,9 +15,10 @@ namespace Starling.Engine;
 /// </summary>
 internal readonly record struct LayoutPoint(double X, double Y);
 
-/// <summary>What the animated styles of a layout depend on: the script
-/// animation change count, and the frame time while anything animates.</summary>
-internal readonly record struct AnimationInputs(int ScriptChangeVersion, double? TimeMs);
+/// <summary>What a held layout read besides the DOM: the script animation change count, the frame time while
+/// anything animates, and the versions of the page's images and web fonts. An image that loads or fails, or a font
+/// that arrives, changes the boxes without a DOM mutation.</summary>
+internal readonly record struct HeldLayoutInputs(int ScriptChangeVersion, double? TimeMs, int ImageVersion, int FontVersion);
 
 /// <summary>
 /// Maps boxes of the laid-out tree to the coordinate spaces script reads:

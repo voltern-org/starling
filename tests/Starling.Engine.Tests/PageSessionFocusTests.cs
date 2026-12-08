@@ -33,7 +33,7 @@ public sealed class PageSessionFocusTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.AdvanceAsync(50);
 
@@ -61,7 +61,7 @@ public sealed class PageSessionFocusTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var unfocused = await session.GetComputedStyleAsync("#host", PropertyId.Color);
 
         await session.FocusAsync("#host");
@@ -93,7 +93,7 @@ public sealed class PageSessionFocusTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#a");
 
         await session.TypeTextAsync("x");
@@ -118,7 +118,7 @@ public sealed class PageSessionFocusTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         var prevented = await session.AdvanceAsync(20);
         var scrolled = await session.PressKeyAsync("Shift", shift: true);
@@ -139,7 +139,7 @@ public sealed class PageSessionFocusTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await Ids(session, ":focus")).Should().Be("y");
         (await Text(session, "#log")).Should().Be("focus");
@@ -152,7 +152,7 @@ public sealed class PageSessionFocusTests
         using var files = new Pages();
         var url = files.Write("autofocus-plain.html", "<input id=x><input id=y autofocus>");
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.TypeTextAsync("abc");
 
@@ -176,7 +176,7 @@ public sealed class PageSessionFocusTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync(10, 10);
         var pointer = await Ids(session, ":focus-visible");
@@ -212,7 +212,7 @@ public sealed class PageSessionFocusTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.PressKeyAsync("K", shift: true, alt: true);
 
@@ -246,7 +246,7 @@ public sealed class PageSessionFocusTests
             <button id=b><span id=s>go</span></button><input id=i><div id=plain>x</div>
             """ + FocusLog);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync(5, 5);
         await session.ClickAsync(5, 45);
@@ -276,7 +276,7 @@ public sealed class PageSessionFocusTests
             </script>
             """ + FocusLog);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         var state = await session.ClickAsync(5, 5);
 
@@ -298,7 +298,7 @@ public sealed class PageSessionFocusTests
             </script>
             """ + FocusLog);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#i");
         await session.AdvanceAsync(100);
 
@@ -324,7 +324,7 @@ public sealed class PageSessionFocusTests
             </script>
             """ + FocusLog);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#i");
 
         await session.AdvanceAsync(100);

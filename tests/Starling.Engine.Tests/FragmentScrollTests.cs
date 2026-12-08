@@ -20,7 +20,7 @@ public sealed class FragmentScrollTests
         PageSession session, RoutedHttpServer server, string body, string fragment, string path = "/page")
     {
         var page = server.Page(path, body);
-        (await session.NavigateAsync(page + fragment)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page + fragment)).IsOk.Should().BeTrue();
         var state = await session.AdvanceAsync();
         return (state, await session.QueryAsync(":target"));
     }
@@ -127,7 +127,7 @@ public sealed class FragmentScrollTests
         using var server = RoutedHttpServer.Start();
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         var page = server.Page("/page", "<a id=link href='#two'>go</a>" + Spacer + "<p id=one>one</p><p id=two>two</p>" + script);
-        (await session.NavigateAsync(page + "#one")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page + "#one")).IsOk.Should().BeTrue();
 
         (await session.ClickAsync("#link")).IsOk.Should().BeTrue();
         var state = await session.AdvanceAsync();
@@ -145,12 +145,12 @@ public sealed class FragmentScrollTests
         using var server = RoutedHttpServer.Start();
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         var page = server.Page("/page", Spacer + "<p id=one>one</p><p id=two>two</p><title></title><script>;</script>");
-        (await session.NavigateAsync(page + "#one")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page + "#one")).IsOk.Should().BeTrue();
 
-        await session.NavigateAsync("javascript:void(location.hash = 'two', document.title = document.querySelector(':target').id)");
+        await session.NavigateLoadedAsync("javascript:void(location.hash = 'two', document.title = document.querySelector(':target').id)");
         await session.AdvanceAsync();
         var moved = await session.QueryAsync(":target");
-        await session.NavigateAsync("javascript:void(location.hash = 'none', document.title += ' ' + document.querySelectorAll(':target').length)");
+        await session.NavigateLoadedAsync("javascript:void(location.hash = 'none', document.title += ' ' + document.querySelectorAll(':target').length)");
         var state = await session.AdvanceAsync();
 
         moved.Should().ContainSingle().Which.Id.Should().Be("two");
@@ -167,12 +167,12 @@ public sealed class FragmentScrollTests
         using var server = RoutedHttpServer.Start();
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         var page = server.Page("/page", Spacer + "<p id=one>one</p><p id=two>two</p>" + script);
-        (await session.NavigateAsync(page + "#one")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page + "#one")).IsOk.Should().BeTrue();
 
-        (await session.NavigateAsync(page + "#two")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(page + "#two")).IsOk.Should().BeTrue();
         await session.AdvanceAsync();
         var afterNavigate = await session.QueryAsync(":target");
-        (await session.BackAsync()).IsOk.Should().BeTrue();
+        (await session.BackLoadedAsync()).IsOk.Should().BeTrue();
         await session.AdvanceAsync();
         var afterBack = await session.QueryAsync(":target");
 

@@ -51,7 +51,7 @@ public sealed class PageSessionTextSelectionEventTests
             </script>
             """);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         foreach (var key in new[] { "F3", "F4", "F5", "F6" })
         {
@@ -72,7 +72,7 @@ public sealed class PageSessionTextSelectionEventTests
         using var files = new Pages();
         var url = files.Write("user.html", "<textarea id=f>ab</textarea>" + Log);
         await using var session = new PageSession();
-        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#f");
         await session.AdvanceAsync(10);
         await session.PressKeyAsync("F2");

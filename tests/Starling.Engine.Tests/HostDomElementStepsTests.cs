@@ -21,7 +21,7 @@ public sealed class HostDomElementStepsTests
     {
         server.Page("/page", "<!doctype html><title>start</title>" + body + script);
         var session = new PageSession(new RenderOptions(new ViewportSize(300, 200), 16));
-        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return (session, (await session.PageAsync()).Document);
     }
 
@@ -289,7 +289,7 @@ public sealed class HostDomElementStepsTests
         input.SetAttribute("value", "joined");
         input.SetAttribute("form", "f");
         document.Body!.AppendChild(input);
-        await session.NavigateAsync("javascript:void(document.title = document.forms.f.elements.length + ' ' + document.querySelector('input').form.id)");
+        await session.NavigateLoadedAsync("javascript:void(document.title = document.forms.f.elements.length + ' ' + document.querySelector('input').form.id)");
         var state = await session.AdvanceAsync();
 
         state.Title.Should().Be("1 f");
@@ -380,7 +380,7 @@ public sealed class HostDomElementStepsTests
 
         document.GetElementById("d")!.SetAttribute("open", "");
         await session.AdvanceAsync();
-        await session.NavigateAsync("javascript:void(document.title += ' ' + (document.getElementById('body').offsetHeight > 0))");
+        await session.NavigateLoadedAsync("javascript:void(document.title += ' ' + (document.getElementById('body').offsetHeight > 0))");
         var state = await session.AdvanceAsync();
 
         state.Title.Should().Be("toggle true true");
