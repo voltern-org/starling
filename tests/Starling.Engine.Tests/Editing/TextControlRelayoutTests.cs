@@ -38,6 +38,7 @@ public sealed class TextControlRelayoutTests
     [DataRow("<p><input id=c placeholder=hint value=a> after</p>", "Backspace")]
     [DataRow("<input id=c placeholder=hint style='display: block'><p>after</p>", "a|Backspace|b")]
     [DataRow("<style>::placeholder { font-size: 22px; color: green; text-transform: uppercase }</style><p><input id=c placeholder='a  hint' value=a> after</p>", "Backspace")]
+    [DataRow("<style>::placeholder { font-size: 40px }</style><p style='margin-top: 40px'><input id=c placeholder=Hint value=a> after</p>", "Backspace")]
     [DataRow("<textarea id=c rows=3 cols=12 placeholder=hint></textarea><p>after</p>", "a")]
     [DataRow("<textarea id=c rows=3 cols=12 placeholder='two&#10;lines'>a</textarea><p>after</p>", "Backspace")]
     [DataRow("<textarea id=c style='field-sizing: content'>a much longer line\nab</textarea><p>after</p>", "c|Backspace|d")]

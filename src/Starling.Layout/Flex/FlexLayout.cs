@@ -1012,11 +1012,12 @@ internal sealed class FlexLayout
             }
         }
 
-        // Flexbox §4.5: the automatic minimum applies only when the item's
-        // main-axis overflow is visible. A clipping item (the classic
-        // nowrap + hidden + text-overflow:ellipsis label) shrinks freely.
+        // Flexbox §4.5: the automatic minimum applies only to an item that is
+        // not a scroll container. A scrolling item (the classic nowrap + hidden
+        // + text-overflow:ellipsis label) shrinks freely; overflow: clip, as on
+        // an input, makes no scroll container.
         var overflowProp = props.Axes.MainIsHorizontal ? PropertyId.OverflowX : PropertyId.OverflowY;
-        if (child.Style.Get(overflowProp) is CssKeyword { Name: not "visible" })
+        if (child.Style.Get(overflowProp) is CssKeyword { Name: not ("visible" or "clip") })
         {
             return 0;
         }

@@ -209,6 +209,12 @@ public static class UaStyleSheet
           text-indent: initial;
           text-shadow: initial;
         }
+        /* HTML §15.3.10: an input's value, placeholder and label paint only inside its border box. */
+        input:not([type=range i], [type=checkbox i], [type=radio i]) {
+          overflow: clip !important;
+          overflow-clip-margin: 0 !important;
+        }
+        input[type=image i] { overflow-clip-margin: content-box !important; }
         button, input[type="submit"], input[type="button"], input[type="reset"] {
           background-color: #efefef;
           border-style: outset;
