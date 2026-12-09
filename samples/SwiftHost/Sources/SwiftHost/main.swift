@@ -10,9 +10,6 @@ let session: EngineSession
 let plugin: Plugin?
 do {
     session = try EngineSession(width: Int(pageSize.width), height: Int(pageSize.height))
-    if let mcpURL = environment["STARLING_MCP_URL"], !mcpURL.isEmpty {
-        try session.startMCP(at: mcpURL)
-    }
     switch (environment["STARLING_PLUGIN_URL"], environment["STARLING_PLUGIN_WASM"]) {
     case (let url?, nil):
         plugin = .page(try EngineSession(width: pluginWidth, height: Int(pageSize.height)), url: url)
@@ -63,7 +60,13 @@ app.setActivationPolicy(.regular)
 app.mainMenu = mainMenu()
 
 Theme.registerFonts()
-let browser = BrowserWindow(session: session, plugin: plugin, pageSize: pageSize)
+let requestedMCP = environment["STARLING_MCP_URL"].flatMap { $0.isEmpty ? nil : $0 }
+let browser = BrowserWindow(
+    session: session,
+    plugin: plugin,
+    pageSize: pageSize,
+    mcpURL: requestedMCP ?? "http://127.0.0.1:3078/mcp",
+    startsMCP: requestedMCP != nil)
 browser.window.center()
 browser.window.makeKeyAndOrderFront(nil)
 if CommandLine.arguments.count > 1 {

@@ -17,6 +17,17 @@ internal abstract record LoadStatus
     public sealed record Failed(string Message) : LoadStatus;
 }
 
+/// <summary>Whether agents can drive the page over the Model Context Protocol.</summary>
+internal abstract record McpStatus
+{
+    public sealed record Off : McpStatus;
+
+    public sealed record On : McpStatus;
+
+    /// <summary>The server did not start and stays off.</summary>
+    public sealed record Failed(string Message) : McpStatus;
+}
+
 /// <summary>
 /// Drives one <see cref="PageSession"/> for the UI. Call it and handle its events on the UI thread.
 /// </summary>
@@ -28,7 +39,7 @@ internal sealed class BrowserHost : IAsyncDisposable
 {
     private static readonly TimeSpan ActiveFrameInterval = TimeSpan.FromMilliseconds(33);
     private static readonly TimeSpan IdleFrameInterval = TimeSpan.FromSeconds(1);
-    private static readonly string? s_mcpUrl =
+    private static readonly string? s_requestedMcpUrl =
         Environment.GetEnvironmentVariable("STARLING_MCP_URL") is { Length: > 0 } url ? url : null;
 
     private readonly CancellationTokenSource _life = new();
@@ -41,6 +52,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     private Task? _frames;
     private bool _hasPage;
     private bool _resizing;
+    private bool _mcpChanging;
     private byte[]? _shown;
     private TimeSpan _frameInterval = ActiveFrameInterval;
 
@@ -49,6 +61,11 @@ internal sealed class BrowserHost : IAsyncDisposable
     public event EventHandler<RenderedBitmap>? Rendered;
 
     public event EventHandler<LoadStatus>? StatusChanged;
+
+    public event EventHandler<McpStatus>? McpChanged;
+
+    /// <summary>Where the Model Context Protocol server listens when it is on.</summary>
+    public static string McpUrl { get; } = s_requestedMcpUrl ?? "http://127.0.0.1:3078/mcp";
 
     public Task NavigateAsync(string url) => LoadAsync((s, ct) => s.NavigateAsync(url, ct));
 
@@ -78,9 +95,9 @@ internal sealed class BrowserHost : IAsyncDisposable
             return;
         }
         _surface = surface;
-        if (_session is null && surface.Viewport.Width >= 1 && s_mcpUrl is not null)
+        if (_session is null && surface.Viewport.Width >= 1 && s_requestedMcpUrl is not null)
         {
-            await ServeAgentsAsync(s_mcpUrl);
+            await SetMcpAsync(true);
             return;
         }
         if (!_hasPage || _resizing)
@@ -220,20 +237,42 @@ internal sealed class BrowserHost : IAsyncDisposable
         }
     }
 
-    // An agent can load the first page, so the session and the frame loop start before any page.
-    private async Task ServeAgentsAsync(string url)
+    /// <summary>Starts or stops the Model Context Protocol server at <see cref="McpUrl"/>. Does nothing before
+    /// the page view has a size, or while an earlier change is in progress.</summary>
+    public async Task SetMcpAsync(bool on)
     {
-        var session = EnsureSession();
-        try
+        if (_mcpChanging || on == (_mcp is not null) || _surface.Viewport.Width < 1)
         {
-            _mcp = await PageMcpServer.StartAsync(session, new Uri(url), _life.Token);
-        }
-        catch (Exception ex) when (ex is UriFormatException or ArgumentException or System.Net.HttpListenerException)
-        {
-            StatusChanged?.Invoke(this, new LoadStatus.Failed($"MCP server: {ex.Message}"));
             return;
         }
-        _frames ??= FrameLoopAsync(_life.Token);
+        _mcpChanging = true;
+        try
+        {
+            if (_mcp is { } running)
+            {
+                _mcp = null;
+                await running.DisposeAsync();
+                McpChanged?.Invoke(this, new McpStatus.Off());
+                return;
+            }
+            // An agent can load the first page, so the session and the frame loop start before any page.
+            var session = EnsureSession();
+            try
+            {
+                _mcp = await PageMcpServer.StartAsync(session, new Uri(McpUrl), _life.Token);
+            }
+            catch (Exception ex) when (ex is UriFormatException or ArgumentException or System.Net.HttpListenerException)
+            {
+                McpChanged?.Invoke(this, new McpStatus.Failed(ex.Message));
+                return;
+            }
+            _frames ??= FrameLoopAsync(_life.Token);
+            McpChanged?.Invoke(this, new McpStatus.On());
+        }
+        finally
+        {
+            _mcpChanging = false;
+        }
     }
 
     private PageSession EnsureSession()

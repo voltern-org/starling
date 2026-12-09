@@ -36,13 +36,13 @@ The script rebuilds when the sample, shared browser input, engine source or root
 
 ## Let an agent drive the page
 
-Set `STARLING_MCP_URL` to a loopback URL to start the [Model Context Protocol server](../../docs/mcp.md) on the page session:
+The button at the right of the toolbar starts and stops the [Model Context Protocol server](../../docs/mcp.md) on the page session. The server listens at `http://127.0.0.1:3078/mcp`, and an agent can load the first page.
+
+Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on:
 
 ```bash
-STARLING_MCP_URL=http://127.0.0.1:3078/mcp tools/run-maui-browser.sh
+STARLING_MCP_URL=http://127.0.0.1:4078/mcp tools/run-maui-browser.sh
 ```
-
-The host calls `PageMcpServer.StartAsync` when the window first has a size, so an agent can load the first page.
 
 ## Native AOT
 

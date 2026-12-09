@@ -259,6 +259,36 @@ public class PageMcpServerTests
     }
 
     [TestMethod]
+    public async Task A_server_started_again_on_the_same_endpoint_answers()
+    {
+        var endpoint = new Uri($"http://127.0.0.1:{Browser.ReserveLoopbackPort()}/mcp");
+        await using var page = new PageSession(new RenderOptions(Browser.Viewport, 16));
+
+        for (var run = 1; run <= 2; run++)
+        {
+            await using var server = await PageMcpServer.StartAsync(page, endpoint, CancellationToken.None);
+            using var http = new HttpClient();
+            using var request = Browser.JsonRpcRequest(endpoint, "ping", null);
+            using var response = await http.SendAsync(request);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, $"run {run}");
+        }
+    }
+
+    [TestMethod]
+    public async Task Starting_on_a_port_in_use_throws_and_leaves_the_first_server_running()
+    {
+        await using var browser = await Browser.StartAsync();
+        await using var page = new PageSession(new RenderOptions(Browser.Viewport, 16));
+
+        var second = () => PageMcpServer.StartAsync(page, browser.Endpoint, CancellationToken.None);
+
+        await second.Should().ThrowAsync<HttpListenerException>();
+        var tools = await browser.SendAsync("tools/list", null);
+        tools["result"]!["tools"]!.AsArray().Should().NotBeEmpty();
+    }
+
+    [TestMethod]
     public async Task A_localhost_endpoint_answers_on_localhost_and_on_the_loopback_address()
     {
         var port = Browser.ReserveLoopbackPort();
@@ -290,6 +320,8 @@ public class PageMcpServerTests
         }
 
         public PageSession Page { get; }
+
+        public Uri Endpoint => _server.Endpoint;
 
         public static async Task<Browser> StartAsync()
         {

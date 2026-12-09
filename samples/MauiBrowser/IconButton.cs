@@ -8,6 +8,7 @@ internal sealed class IconButton : Border
 {
     private readonly Microsoft.Maui.Controls.Shapes.Path _icon;
     private bool _hovered;
+    private bool _on;
 
     public event EventHandler? Clicked;
 
@@ -49,11 +50,24 @@ internal sealed class IconButton : Border
         };
     }
 
+    /// <summary>A toggle that is on draws in the accent color.</summary>
+    public bool IsOn
+    {
+        get => _on;
+        set
+        {
+            _on = value;
+            _icon.Stroke = value ? Theme.Accent : Theme.Text2;
+            Paint();
+        }
+    }
+
     public void SetIcon(string icon, string name)
     {
         _icon.Data = (Geometry)new PathGeometryConverter().ConvertFromInvariantString(icon)!;
         SemanticProperties.SetDescription(this, name);
     }
 
-    private void Paint() => BackgroundColor = IsEnabled && _hovered ? Theme.Hover : Colors.Transparent;
+    private void Paint()
+        => BackgroundColor = _on ? Theme.AccentBg : IsEnabled && _hovered ? Theme.Hover : Colors.Transparent;
 }

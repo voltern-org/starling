@@ -281,12 +281,17 @@ actor EngineSession {
     }
 
     /// Lets an agent drive this page over the Model Context Protocol at `url`, an http URL on a loopback host.
-    /// The engine serves it on its own threads until the session ends.
-    nonisolated func startMCP(at url: String) throws(EngineError) {
+    /// The engine serves it on its own threads.
+    func startMCP(at url: String) throws(EngineError) {
         guard starling_mcp_start(handle, url) == 0 else {
-            throw EngineError(
-                code: .other,
-                description: starling_last_error().map { String(cString: $0) } ?? "unknown engine failure")
+            throw lastFailure()
+        }
+    }
+
+    /// Stops the Model Context Protocol server after its tool calls in flight end.
+    func stopMCP() throws(EngineError) {
+        guard starling_mcp_stop(handle) == 0 else {
+            throw lastFailure()
         }
     }
 

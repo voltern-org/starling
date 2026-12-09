@@ -17,6 +17,14 @@ final class IconButton: NSView {
         }
     }
 
+    /// A toggle that is on draws in the accent color.
+    var isOn = false {
+        didSet {
+            setAccessibilityValue(isOn)
+            needsDisplay = true
+        }
+    }
+
     var onClick: () -> Void = {}
 
     private var hovered = false
@@ -48,11 +56,15 @@ final class IconButton: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else {
             return
         }
+        if isOn {
+            Theme.accentBg.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+        }
         if isEnabled, pressed || hovered {
             (pressed ? Theme.press : Theme.hover).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
         }
-        icon.stroke(in: bounds, color: Theme.text2, context: context)
+        icon.stroke(in: bounds, color: isOn ? Theme.accent : Theme.text2, context: context)
     }
 
     override func mouseEntered(with event: NSEvent) {

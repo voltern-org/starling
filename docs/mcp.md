@@ -36,17 +36,15 @@ A host that starts the server before its first load must run its frame loop befo
 
 ### In the samples
 
-The [Swift host](../samples/SwiftHost/README.md) and the [MAUI browser](../samples/MauiBrowser/README.md) start the server when `STARLING_MCP_URL` is set:
+The [Swift host](../samples/SwiftHost/README.md) and the [MAUI browser](../samples/MauiBrowser/README.md) have a toolbar button that starts and stops the server. It listens at `http://127.0.0.1:3078/mcp`. The button is green while the server is on.
+
+Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on:
 
 ```bash
-STARLING_MCP_URL=http://127.0.0.1:3078/mcp tools/run-swift-browser.sh
+STARLING_MCP_URL=http://127.0.0.1:4078/mcp tools/run-swift-browser.sh
 ```
 
-```bash
-STARLING_MCP_URL=http://127.0.0.1:3078/mcp tools/run-maui-browser.sh
-```
-
-The repository's `.mcp.json` registers that URL as the `starling` server. For a harness that needs manual setup, register an HTTP MCP server with the same URL.
+The repository's `.mcp.json` registers `http://127.0.0.1:3078/mcp` as the `starling` server. For a harness that needs manual setup, register an HTTP MCP server with the same URL.
 
 ## Browser tools
 

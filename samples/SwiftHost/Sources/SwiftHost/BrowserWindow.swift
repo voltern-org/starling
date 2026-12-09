@@ -19,19 +19,27 @@ final class BrowserWindow {
     private let back = IconButton(icon: .back, label: "Back")
     private let forward = IconButton(icon: .forward, label: "Forward")
     private let reload = IconButton(icon: .reload, label: "Reload")
+    private let agent = IconButton(icon: .agent, label: "MCP server")
     private let address = AddressBar()
     private let error = NSTextField(labelWithString: "")
     private let errorRow = NSView()
     private let page: PageView
     private let loadingBar = LoadingBar()
     private let sidebar: NSView?
+    private let session: EngineSession
+    private let mcpURL: String
+    private var loadError: String?
+    private var mcpError: String?
     private var state = PageState.noPage
     private var loading = false
     private var busy = false
     private var pageBelowToolbar = NSLayoutConstraint()
     private var pageBelowError = NSLayoutConstraint()
 
-    init(session: EngineSession, plugin: Plugin?, pageSize: NSSize) {
+    /// `mcpURL` is where the Model Context Protocol server listens once the user, or `startsMCP`, turns it on.
+    init(session: EngineSession, plugin: Plugin?, pageSize: NSSize, mcpURL: String, startsMCP: Bool) {
+        self.session = session
+        self.mcpURL = mcpURL
         page = PageView(frame: NSRect(origin: .zero, size: pageSize), session: session)
         let sidebarFrame = NSRect(x: 0, y: 0, width: BrowserWindow.pluginWidth, height: pageSize.height)
         var pluginPage: PageView?
@@ -111,7 +119,7 @@ final class BrowserWindow {
             errorRow.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             page.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
-        showError(nil)
+        showError()
         window.contentView = content
 
         address.onSubmit = { [unowned self] text in
@@ -150,8 +158,33 @@ final class BrowserWindow {
                 page.reload()
             }
         }
+        agent.toolTip = "MCP server \(mcpURL)"
+        agent.onClick = { [unowned self] in setMCP(!agent.isOn) }
         if case .page(_, let url) = plugin {
             pluginPage?.load(url)
+        }
+        if startsMCP {
+            setMCP(true)
+        }
+    }
+
+    // The session runs one call at a time, so the change waits for a load step in progress.
+    private func setMCP(_ on: Bool) {
+        agent.isEnabled = false
+        Task {
+            do throws(EngineError) {
+                if on {
+                    try await session.startMCP(at: mcpURL)
+                } else {
+                    try await session.stopMCP()
+                }
+                agent.isOn = on
+                mcpError = nil
+            } catch {
+                mcpError = "MCP server: \(error.description)"
+            }
+            agent.isEnabled = true
+            showError()
         }
     }
 
@@ -169,18 +202,19 @@ final class BrowserWindow {
         switch status {
         case .idle:
             loading = false
-            showError(nil)
+            loadError = nil
             // A stopped first load has no page to go back to, so the typed address stays.
             if !state.url.isEmpty {
                 address.setURL(state.url)
             }
         case .loading:
             loading = true
-            showError(nil)
+            loadError = nil
         case .failed(let message):
             loading = false
-            showError(message)
+            loadError = message
         }
+        showError()
         showLoadControls()
     }
 
@@ -206,7 +240,8 @@ final class BrowserWindow {
         window.title = title.isEmpty ? state.url : title
     }
 
-    private func showError(_ message: String?) {
+    private func showError() {
+        let message = mcpError ?? loadError
         error.stringValue = message ?? ""
         errorRow.isHidden = message == nil
         pageBelowError.isActive = false
@@ -227,8 +262,11 @@ final class BrowserWindow {
             leading = view.trailingAnchor
             gap = 2
         }
+        toolbar.addSubview(agent)
         NSLayoutConstraint.activate([
-            address.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -16),
+            agent.leadingAnchor.constraint(equalTo: address.trailingAnchor, constant: 14),
+            agent.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -16),
+            agent.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             toolbar.heightAnchor.constraint(equalToConstant: BrowserWindow.toolbarHeight),
         ])
         return toolbar
