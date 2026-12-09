@@ -33,6 +33,7 @@ public sealed class CommandLineTests
     [DataRow(new[] { "render", "page.html", "--frame-step", "soon" }, "--frame-step", "starling render --help")]
     [DataRow(new[] { "tokenize" }, "file", "starling tokenize --help")]
     [DataRow(new[] { "parse", "page.html" }, "parse", "starling --help")]
+    [DataRow(new[] { "completion", "tcsh" }, "tcsh", "starling completion --help")]
     public async Task Usage_errors_exit_2_with_the_error_on_stderr_only(string[] args, string named, string helpHint)
     {
         var (exitCode, output, error) = await InvokeAsync(args);
@@ -71,6 +72,33 @@ public sealed class CommandLineTests
 
         parseResult.Errors.Should().BeEmpty();
         parseResult.GetValue<string>("file").Should().Be("@page.html");
+    }
+
+    [TestMethod]
+    [DataRow("bash", "complete -o default -F _starling_complete starling")]
+    [DataRow("zsh", "compdef _starling starling")]
+    [DataRow("fish", "complete -c starling")]
+    [DataRow("powershell", "Register-ArgumentCompleter -Native -CommandName starling")]
+    public async Task Completion_prints_the_script_that_registers_starling(string shell, string registration)
+    {
+        var (exitCode, output, error) = await InvokeAsync("completion", shell);
+
+        exitCode.Should().Be(0);
+        output.Should().Contain(registration).And.Contain("[suggest:");
+        error.Should().BeEmpty();
+    }
+
+    // The completion scripts send the text after "starling" and the cursor position in it.
+    [TestMethod]
+    [DataRow("", new[] { "render", "browse", "tokenize", "completion" })]
+    [DataRow("render x.html --vi", new[] { "--viewport" })]
+    [DataRow("completion ", new[] { "bash", "zsh", "fish", "powershell" })]
+    public async Task Suggest_query_returns_what_the_completion_scripts_offer(string line, string[] expected)
+    {
+        var (exitCode, output, _) = await InvokeAsync($"[suggest:{line.Length}]", line);
+
+        exitCode.Should().Be(0);
+        output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Should().Contain(expected);
     }
 
     private static async Task<(int ExitCode, string Output, string Error)> InvokeAsync(params string[] args)

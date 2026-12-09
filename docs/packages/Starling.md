@@ -12,10 +12,22 @@ starling render https://example.com -o example.png --viewport 1280x800
 | `starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--frames N] [--frame-step 16ms] [--dump-layout] [--allow-local-files]` | Writes a PNG of the page. `--font-size` sets the default font size in CSS px; it is 16 when omitted. `--frames` writes that many frames, `--frame-step` apart. |
 | `starling browse <url-or-file> [--allow-local-files]` | Opens the page in the terminal. |
 | `starling tokenize <file>` | Prints the HTML tokens of a file. |
+| `starling completion <bash\|zsh\|fish\|powershell>` | Prints the tab-completion script for a shell. |
 
 Options can come before or after the URL. `starling <command> --help` lists a command's options, and `starling --version` prints the version. `starling` exits with 0 on success, 1 when the command fails, 2 on a usage error and 130 when canceled with Ctrl+C or SIGTERM.
 
 `--allow-local-files` lets a local page read the files in its own folder and below, from script and through `crossorigin` elements. A saved page that turns hostile could then read those files and send them out. Without the flag, the page's script reads no local file.
+
+## Complete commands with Tab
+
+Load the script in the shell's startup file. Tab then completes commands, options and the shell names. Where no command or option matches, Tab completes file names.
+
+| Shell | Startup file | Line |
+|---|---|---|
+| bash | `~/.bashrc` | `eval "$(starling completion bash)"` |
+| zsh | `~/.zshrc`, after `compinit` | `source <(starling completion zsh)` |
+| fish | `~/.config/fish/config.fish` | `starling completion fish \| source` |
+| PowerShell | `$PROFILE` | `starling completion powershell \| Out-String \| Invoke-Expression` |
 
 ## Browse a page
 

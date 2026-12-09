@@ -33,6 +33,12 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        // A shell asks for completions on every Tab press, so the answer must not start telemetry or wait on MCP.
+        if (args is [var first, ..] && first.StartsWith("[suggest", StringComparison.Ordinal))
+        {
+            return await InvokeAsync(args);
+        }
+
         // Wire OpenTelemetry before we do anything observable. When launched by
         // Aspire, OTEL_EXPORTER_OTLP_ENDPOINT is set and traces/metrics/logs
         // flow to the dashboard. Direct runs keep console diagnostics only
@@ -119,6 +125,7 @@ internal static class Program
             RenderCommand(),
             BrowseCommand(),
             TokenizeCommand(),
+            CompletionCommand(),
         };
 
         // A bare `starling` shows help, not a missing-command error.
@@ -222,6 +229,16 @@ internal static class Program
         var file = new Argument<string>("file") { Description = "HTML file to tokenize." };
         var command = new Command("tokenize", "Print the HTML tokens of a file.") { file };
         command.SetAction(parseResult => Tokenize(parseResult.GetRequiredValue(file)));
+        return command;
+    }
+
+    private static Command CompletionCommand()
+    {
+        var shell = new Argument<string>("shell") { Description = "Shell to complete in." };
+        shell.AcceptOnlyFromAmong([.. ShellCompletion.Shells]);
+        var command = new Command("completion", "Print the tab-completion script for a shell.") { shell };
+        command.SetAction(parseResult =>
+            parseResult.InvocationConfiguration.Output.Write(ShellCompletion.Script(parseResult.GetRequiredValue(shell))));
         return command;
     }
 
