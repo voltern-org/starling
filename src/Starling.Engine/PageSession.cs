@@ -306,6 +306,16 @@ public sealed partial class PageSession : IAsyncDisposable
             el.LocalName, el.Id, el.TextContent, HtmlSerializer.SerializeNode(el),
             HtmlFormControls.IsFormControl(el) ? HtmlFormControls.Value(el) : null)).ToArray(), ct);
 
+    /// <summary>Every element that matches <paramref name="selector"/>, in tree order, without password values:
+    /// <see cref="PageElement.Value"/> is null for a password field, and <see cref="PageElement.Html"/> leaves out
+    /// the <c>value</c> attribute of each password field in the subtree.</summary>
+    /// <exception cref="ArgumentException"><paramref name="selector"/> is blank or not a valid selector list.</exception>
+    public Task<IReadOnlyList<PageElement>> QueryWithoutPasswordValuesAsync(string selector, CancellationToken ct = default)
+        => ReadAsync<IReadOnlyList<PageElement>>(() => Query(selector).Select(el => new PageElement(
+            el.LocalName, el.Id, el.TextContent, HtmlSerializer.SerializeNodeWithoutPasswordValues(el),
+            HtmlFormControls.IsFormControl(el) && !HtmlFormControls.IsPasswordField(el) ? HtmlFormControls.Value(el) : null))
+            .ToArray(), ct);
+
     /// <summary>The computed value of <paramref name="property"/> on the first element that matches
     /// <paramref name="selector"/>, as CSS text.</summary>
     /// <exception cref="ArgumentException"><paramref name="selector"/> is blank or not a valid selector list.</exception>

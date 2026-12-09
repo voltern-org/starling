@@ -59,6 +59,10 @@ public static partial class HtmlFormControls
         => element.LocalName == "textarea"
             || (element.LocalName == "input" && TextInputTypes.Contains(InputType(element)));
 
+    /// <summary>An HTML input in the Password state.</summary>
+    public static bool IsPasswordField(Element element)
+        => element.Namespace == Element.HtmlNamespace && element.LocalName == "input" && InputType(element) == "password";
+
     /// <summary>The type state keyword of an input or button element.</summary>
     public static string InputType(Element element) => element.LocalName switch
     {

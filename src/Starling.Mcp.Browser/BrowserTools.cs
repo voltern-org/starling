@@ -276,7 +276,7 @@ public sealed class BrowserTools : IMcpToolGroup
         };
         if (includeHtml)
         {
-            var root = await _page.QueryAsync(":root", ct).ConfigureAwait(false);
+            var root = await _page.QueryWithoutPasswordValuesAsync(":root", ct).ConfigureAwait(false);
             if (root.Count > 0)
             {
                 var html = root[0].Html;
@@ -388,9 +388,9 @@ public sealed class BrowserTools : IMcpToolGroup
         switch (state)
         {
             case "selector":
-                return (await _page.QueryAsync(value, ct).ConfigureAwait(false)).Count > 0;
+                return (await _page.QueryWithoutPasswordValuesAsync(value, ct).ConfigureAwait(false)).Count > 0;
             case "text":
-                var root = await _page.QueryAsync(":root", ct).ConfigureAwait(false);
+                var root = await _page.QueryWithoutPasswordValuesAsync(":root", ct).ConfigureAwait(false);
                 return root.Count > 0 && root[0].Text.Contains(value, StringComparison.Ordinal);
             default:
                 var url = (await _page.GetStateAsync(ct).ConfigureAwait(false)).Url;
@@ -405,7 +405,7 @@ public sealed class BrowserTools : IMcpToolGroup
         int limit,
         CancellationToken ct)
     {
-        var elements = await _page.QueryAsync(selector, ct).ConfigureAwait(false);
+        var elements = await _page.QueryWithoutPasswordValuesAsync(selector, ct).ConfigureAwait(false);
         var matches = new JsonArray();
         foreach (var element in elements.Take(limit))
         {
@@ -544,7 +544,7 @@ public sealed class BrowserTools : IMcpToolGroup
             "inputSchema": {
               "type": "object",
               "properties": {
-                "includeHtml": { "type": "boolean", "description": "Include the document's serialized HTML, cut at 100,000 characters." }
+                "includeHtml": { "type": "boolean", "description": "Include the document's serialized HTML, cut at 100,000 characters. Password fields have no value attribute." }
               }
             }
           },
@@ -683,7 +683,7 @@ public sealed class BrowserTools : IMcpToolGroup
           },
           {
             "name": "browser_query",
-            "description": "Return the elements that match a CSS selector, in tree order: tag name, id and form control value, in `detail`.",
+            "description": "Return the elements that match a CSS selector, in tree order: tag name, id and form control value, in `detail`. A password field's value is null, and its HTML has no value attribute.",
             "inputSchema": {
               "type": "object",
               "properties": {

@@ -112,6 +112,30 @@ public class PageMcpServerTests
     }
 
     [TestMethod]
+    public async Task Query_and_inspect_leave_out_password_values()
+    {
+        await using var browser = await Browser.StartAsync();
+        await browser.NavigateAsync(
+            """<input id="served" type="password" value="served-secret"><input id="typed" type="PassWord"><input id="name" value="Ada">""");
+        await browser.CallAsync("browser_focus", new JsonObject { ["selector"] = "#typed" });
+        await browser.CallAsync("browser_type", new JsonObject { ["text"] = "typed-secret" });
+
+        var query = await browser.CallAsync(
+            "browser_query", new JsonObject { ["selector"] = "input", ["includeText"] = true, ["includeHtml"] = true });
+        var inspect = await browser.CallAsync("browser_inspect", new JsonObject { ["includeHtml"] = true });
+
+        // Each result's url is the data: URL that holds the page, so only detail is checked.
+        var detail = query["detail"]!.ToJsonString() + inspect["detail"]!.ToJsonString();
+        detail.Should().NotContain("served-secret").And.NotContain("typed-secret");
+        var matches = query["detail"]!["matches"]!.AsArray();
+        matches[0]!["value"].Should().BeNull();
+        matches[0]!["html"]!.GetValue<string>().Should().Be("""<input id="served" type="password">""");
+        matches[1]!["value"].Should().BeNull();
+        matches[2]!["value"]!.GetValue<string>().Should().Be("Ada");
+        matches[2]!["html"]!.GetValue<string>().Should().Be("""<input id="name" value="Ada">""");
+    }
+
+    [TestMethod]
     public async Task Typing_with_no_field_focused_is_a_tool_error()
     {
         await using var browser = await Browser.StartAsync();

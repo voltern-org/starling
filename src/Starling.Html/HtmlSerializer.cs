@@ -44,7 +44,7 @@ public static class HtmlSerializer
         var sb = new StringBuilder();
         var work = new Stack<Work>();
         PushChildren(node, shadowRoots, work);
-        Drain(work, shadowRoots, sb);
+        Drain(work, shadowRoots, omitPasswordValues: false, sb);
         return sb.ToString();
     }
 
@@ -53,13 +53,19 @@ public static class HtmlSerializer
 
     /// <summary>Serialize <paramref name="node"/> itself and its subtree (the
     /// <c>outerHTML</c> shape).</summary>
-    public static string SerializeNode(Node node)
+    public static string SerializeNode(Node node) => SerializeNode(node, omitPasswordValues: false);
+
+    /// <summary>The <c>outerHTML</c> shape of <paramref name="node"/>, without the <c>value</c> attribute of any
+    /// password field in the subtree. Not the spec's serialization: it is for readers outside the page.</summary>
+    public static string SerializeNodeWithoutPasswordValues(Node node) => SerializeNode(node, omitPasswordValues: true);
+
+    private static string SerializeNode(Node node, bool omitPasswordValues)
     {
         ArgumentNullException.ThrowIfNull(node);
         var sb = new StringBuilder();
         var work = new Stack<Work>();
         work.Push(new Work(node, node.ParentNode, null));
-        Drain(work, ShadowRootSelection.None, sb);
+        Drain(work, ShadowRootSelection.None, omitPasswordValues, sb);
         return sb.ToString();
     }
 
@@ -67,7 +73,7 @@ public static class HtmlSerializer
     // node's children are done.
     private readonly record struct Work(Node? Node, Node? Parent, string? Markup);
 
-    private static void Drain(Stack<Work> work, ShadowRootSelection shadowRoots, StringBuilder sb)
+    private static void Drain(Stack<Work> work, ShadowRootSelection shadowRoots, bool omitPasswordValues, StringBuilder sb)
     {
         while (work.TryPop(out var item))
         {
@@ -80,7 +86,7 @@ public static class HtmlSerializer
             switch (item.Node)
             {
                 case Element element:
-                    SerializeElement(element, shadowRoots, work, sb);
+                    SerializeElement(element, shadowRoots, omitPasswordValues, work, sb);
                     break;
                 case CData cdata:
                     sb.Append("<![CDATA[").Append(cdata.Data).Append("]]>");
@@ -154,12 +160,23 @@ public static class HtmlSerializer
         return sb.Append('>').ToString();
     }
 
-    private static void SerializeElement(Element element, ShadowRootSelection shadowRoots, Stack<Work> work, StringBuilder sb)
+    private static void SerializeElement(
+        Element element,
+        ShadowRootSelection shadowRoots,
+        bool omitPasswordValues,
+        Stack<Work> work,
+        StringBuilder sb)
     {
         var tag = element.TagName;
         sb.Append('<').Append(tag);
+        var omitValue = omitPasswordValues && HtmlFormControls.IsPasswordField(element);
         foreach (var attr in element.Attributes)
         {
+            if (omitValue && attr is { Name: "value", Namespace: null })
+            {
+                continue;
+            }
+
             sb.Append(' ').Append(attr.Name).Append("=\"");
             AppendAttributeValue(attr.Value, sb);
             sb.Append('"');

@@ -29,7 +29,7 @@ The host makes `token` and gives it to the agent. `starling_mcp_stop` stops the 
 
 ### Who can connect
 
-A client that drives the page can read what the page shows, including passwords typed into forms. It can also act as the user on the sites the page is signed in to. The server therefore serves only clients that send the host's token in each request:
+A client that drives the page can read what the page shows. It can also act as the user on the sites the page is signed in to. The server therefore serves only clients that send the host's token in each request:
 
 ```text
 Authorization: Bearer <token>
@@ -47,6 +47,8 @@ The token is an RFC 6750 `b64token`, such as 32 random bytes as base64url text. 
 `StarlingMcpServer.SetAccess`, `starling_mcp_set_token` and `starling_mcp_set_anonymous` change the access of a running server. The next request uses the new access, and a client with the old token gets 401. The server keeps running, so its status keeps its clients and activity.
 
 `browser_navigate` loads only `http`, `https` and `data` URLs and `about:blank`. It refuses a `javascript:` URL, which would run script in the page, and a `file:` URL. A page that is not a `file:` page cannot load `file:` URLs, and an HTTP redirect to `file:` fails.
+
+`browser_query` and `browser_inspect` leave out password values. A password field's `value` is null, and its serialized HTML has no `value` attribute. A screenshot shows a password as mask characters. A selector can still match a password field's `value` attribute, so a client can find a password that the page wrote into that attribute one character at a time. Typing changes no attribute.
 
 ### What the host keeps doing
 
@@ -124,7 +126,7 @@ Every tool returns `ok`, `url`, `title`, `canGoBack`, `canGoForward`, `isBusy`, 
 | `browser_type` | `text`, `submit` | Needs a focused text control |
 | `browser_focus` | `selector` | |
 | `browser_wait` | `state` (`load`, `selector`, `text`, `url`), `value`, `timeoutMs` | An error when the time runs out |
-| `browser_query` | `selector`, `limit`, `includeText`, `includeHtml` | Matches in tree order: tag name, id, form control value |
+| `browser_query` | `selector`, `limit`, `includeText`, `includeHtml` | Matches in tree order: tag name, id, form control value. A password field's value is null. |
 | `browser_computed_style` | `selector`, `property` | The computed value |
 | `browser_clipboard` | `action` (`read`, `write`), `text` | The session clipboard's text. It is not the system clipboard. |
 
