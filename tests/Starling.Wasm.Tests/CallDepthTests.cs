@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace Starling.Wasm.Tests;
+
+[TestClass]
+public sealed class CallDepthTests
+{
+    // (func (export "depth") (param i32) (result i32)
+    //   (if (result i32) (i32.eqz (local.get 0))
+    //     (then (i32.const 0))
+    //     (else (i32.add (call 0 (i32.sub (local.get 0) (i32.const 1))) (i32.const 1)))))
+    private static readonly byte[] s_recursive =
+    [
+        0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
+        0x01, 0x06, 0x01, 0x60, 0x01, 0x7F, 0x01, 0x7F,
+        0x03, 0x02, 0x01, 0x00,
+        0x07, 0x09, 0x01, 0x05, 0x64, 0x65, 0x70, 0x74, 0x68, 0x00, 0x00,
+        0x0A, 0x17, 0x01, 0x15, 0x00,
+        0x20, 0x00, 0x45, 0x04, 0x7F, 0x41, 0x00, 0x05,
+        0x20, 0x00, 0x41, 0x01, 0x6B, 0x10, 0x00, 0x41, 0x01, 0x6A, 0x0B, 0x0B,
+    ];
+
+    [TestMethod]
+    public void TenThousandNestedCallsReturn()
+    {
+        using var store = new WasmStore();
+        var instance = store.Instantiate(s_recursive);
+
+        var result = instance.Invoke("depth", new WasmValue(ValType.I32, 10_000));
+
+        Assert.AreEqual(10_000UL, result[0].Bits);
+    }
+}

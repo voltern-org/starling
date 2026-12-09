@@ -672,10 +672,9 @@ sealed class MemoryInst
 
 sealed partial class Exec
 {
-    // One local costs 8 bytes plus a 32-byte frame. odd(200) is 201 frames (8040)
-    // and must return. The guard-page function is 1056 i64 locals (8480) and must
-    // exhaust on entry, including when one small caller frame is already live.
-    const int CallBudget = 8200;
+    // A frame costs 32 units plus 8 for each local. Frames live on the heap, so this
+    // bounds the memory that guest recursion can take, not the CLR stack.
+    const int CallBudget = 512 * 1024;
     const ulong CanonF32 = 0x7FC0_0000;
     const ulong CanonF64 = 0x7FF8_0000_0000_0000;
 
