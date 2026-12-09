@@ -152,6 +152,8 @@ public sealed class StyleEngine
         ElementStatePseudoClass.Modal => Dependencies.PseudoClassChangeReach("modal"),
         ElementStatePseudoClass.Checked => Dependencies.PseudoClassChangeReach("checked"),
         ElementStatePseudoClass.Open => Dependencies.PseudoClassChangeReach("open"),
+        ElementStatePseudoClass.Indeterminate => Dependencies.PseudoClassChangeReach("indeterminate"),
+        ElementStatePseudoClass.Validity => Dependencies.ValidityChangeReach(),
         ElementStatePseudoClass.FormValue => Dependencies.FormValueChangeReach(),
         ElementStatePseudoClass.Focus => Dependencies.FocusChangeReach(),
         ElementStatePseudoClass.Target => Dependencies.UsesPseudoClass("target-within")

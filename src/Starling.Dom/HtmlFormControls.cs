@@ -265,11 +265,23 @@ public static partial class HtmlFormControls
             return;
         }
 
+        var radio = InputType(element) == "radio";
+        var groupHadChecked = radio && RadioGroupHasChecked(element);
+        var was = Checked(element);
         element.FormState.Checkedness = value;
-        element.NoteFormStateChanged();
-        if (value && InputType(element) == "radio")
+        if (was != value)
+        {
+            NoteCheckednessChanged(element);
+        }
+
+        if (value && radio)
         {
             UncheckOtherRadios(element);
+        }
+
+        if (radio && groupHadChecked != RadioGroupHasChecked(element))
+        {
+            NoteRadioGroupCheckedChanged(element);
         }
     }
 
@@ -280,7 +292,51 @@ public static partial class HtmlFormControls
             if (Checked(other))
             {
                 other.FormState.Checkedness = false;
-                other.NoteFormStateChanged();
+                NoteCheckednessChanged(other);
+            }
+        }
+    }
+
+    private static bool RadioGroupHasChecked(Element radio) => Checked(radio) || OtherRadioGroupMembers(radio).Any(Checked);
+
+    // [HTML] 4.16.3 :checked and 4.10.5.1.17 checkbox state: checkedness decides the input's :checked and, for a
+    // required checkbox, its validity. A radio button's validity follows its whole group.
+    private static void NoteCheckednessChanged(Element input)
+    {
+        input.NoteStatePseudoClassChange(ElementStatePseudoClass.Checked);
+        input.OwnerDocument?.RecordLayoutMutation(input, LayoutChangeKind.LayoutRelevantAttr);
+        if (InputType(input) == "checkbox" && input.HasAttribute("required"))
+        {
+            NoteValidityChanged(input);
+        }
+    }
+
+    // [HTML] 4.16.3 :indeterminate and 4.10.5.1.18 radio button state: while no button of a group is checked,
+    // every button of it matches :indeterminate, and suffers from being missing when one of them is required.
+    private static void NoteRadioGroupCheckedChanged(Element radio)
+    {
+        var members = OtherRadioGroupMembers(radio).Prepend(radio).ToList();
+        var required = members.Exists(member => member.HasAttribute("required"));
+        foreach (var member in members)
+        {
+            member.NoteStatePseudoClassChange(ElementStatePseudoClass.Indeterminate);
+            if (required)
+            {
+                NoteValidityChanged(member);
+            }
+        }
+    }
+
+    // [HTML] 4.16.3 :valid and :invalid: a form reads the controls it owns and a fieldset its descendants.
+    private static void NoteValidityChanged(Element control)
+    {
+        control.NoteStatePseudoClassChange(ElementStatePseudoClass.Validity);
+        FormOwner(control)?.NoteStatePseudoClassChange(ElementStatePseudoClass.Validity);
+        for (var ancestor = control.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            if (ancestor.LocalName == "fieldset" && ancestor.Namespace == Element.HtmlNamespace)
+            {
+                ancestor.NoteStatePseudoClassChange(ElementStatePseudoClass.Validity);
             }
         }
     }

@@ -98,7 +98,7 @@ public static partial class HtmlFormControls
         }
 
         control.FormState.UserValidity = value;
-        control.NoteFormStateChanged();
+        control.NoteStatePseudoClassChange(ElementStatePseudoClass.Validity);
     }
 
     private static bool? ValidityMatch(Element element)

@@ -416,6 +416,27 @@ internal sealed partial class SelectorDependencies
         return reach;
     }
 
+    /// <summary>The elements whose style can change when an element starts or
+    /// stops matching <c>:valid</c>, <c>:invalid</c> or their user forms. The
+    /// writer notes the form and fieldsets whose validity follows a control.</summary>
+    public StyleChangeReach ValidityChangeReach()
+    {
+        var reach = StyleChangeReach.Subtree;
+        foreach (var name in (ReadOnlySpan<string>)["valid", "invalid", "user-valid", "user-invalid"])
+        {
+            switch (PseudoClassChangeReach(name))
+            {
+                case StyleChangeReach.Document:
+                    return StyleChangeReach.Document;
+                case StyleChangeReach.ParentSubtree:
+                    reach = StyleChangeReach.ParentSubtree;
+                    break;
+            }
+        }
+
+        return reach;
+    }
+
     /// <summary>The elements whose style can change when an element gains or
     /// loses focus. <c>:focus-within</c> reaches its ancestors, so any use of it
     /// can restyle any element.</summary>

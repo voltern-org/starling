@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Spec;
 
 namespace Starling.Engine.Tests;
 
@@ -102,6 +103,51 @@ public sealed class PageSessionAttributeInvalidationTests
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.QueryAsync("body")).Single().Html.Should().Contain($"data-w=\"{width}\"");
+    }
+
+    [SpecFact]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#checked", "13.2")]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#indeterminate", "13.3")]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#relational", "14.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#pseudo-classes", "4.16.3")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#radio-button-state-(type=radio)", "4.10.5.1.18")]
+    [DataRow("input:checked + span", "<input id=c type=checkbox><span id=m></span>", "c.click()", "50 100")]
+    [DataRow("input:checked + span", "<input id=c type=checkbox checked><span id=m></span>", "c.checked = false", "100 50")]
+    [DataRow("input:checked ~ div span", "<input id=c type=checkbox><div><span id=m></span></div>", "c.click()", "50 100")]
+    [DataRow("input:checked ~ label div span span:nth-child(2)", "<input id=c type=checkbox><label><div><span><span></span><span id=m></span></span></div></label>", "c.click()", "50 100")]
+    [DataRow("#none", "<style>#m{display:none} input:checked ~ #m{display:flex}</style><input id=c type=checkbox><div id=m>x</div>", "c.click()", "0 300")]
+    [DataRow("section:has(:checked)", "<section id=m><div><input id=c type=checkbox></div></section>", "c.click()", "50 100")]
+    [DataRow("input:checked + span", "<input type=radio name=g checked><span id=m></span><input id=c type=radio name=g>", "c.click()", "100 50")]
+    [DataRow("input:indeterminate + span", "<input type=radio name=g><span id=m></span><input id=c type=radio name=g>", "c.click()", "100 50")]
+    [DataRow("input:indeterminate + span", "<input type=radio name=g><span id=m></span><input id=c type=radio name=g checked>", "c.checked = false", "50 100")]
+    [DataRow("input:indeterminate + span", "<input type=radio name=h><span id=m></span><input id=c type=radio name=g>", "c.click()", "100 100")]
+    [DataRow("input:invalid + span", "<input id=c type=checkbox required><span id=m></span>", "c.click()", "100 50")]
+    [DataRow("form:invalid", "<form id=m><input id=c type=checkbox required></form>", "c.click()", "100 50")]
+    [DataRow("form:valid", "<form id=m><div><input id=c type=checkbox required checked></div></form>", "c.checked = false", "100 50")]
+    [DataRow("fieldset:valid", "<fieldset id=m><div><input id=c type=checkbox required></div></fieldset>", "c.click()", "50 100")]
+    [DataRow("form:invalid", "<form id=m><input type=radio name=g required><input id=c type=radio name=g></form>", "c.click()", "100 50")]
+    [DataRow("input:invalid + span", "<input type=radio name=g required><span id=m></span><input id=c type=radio name=g>", "c.click()", "100 50")]
+    [DataRow("input:default + span", "<input id=c type=checkbox checked><span id=m></span>", "c.checked = false", "100 100")]
+    public async Task Script_geometry_after_a_checkedness_change_reads_the_new_style(string selector, string markup, string action, string widths)
+    {
+        using var files = new Pages();
+        var url = files.Write("checked.html", $$"""
+            <style>body{margin:0;height:400px}span,section,form,fieldset{display:block;width:50px;margin:0;padding:0;border:0}
+            {{selector}}{width:100px}</style>
+            {{markup}}
+            <script>
+              var c = document.getElementById('c');
+              var m = document.getElementById('m');
+              var before = m.offsetWidth;
+              {{action}};
+              document.title = before + ' ' + m.offsetWidth;
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(url);
+
+        loaded.Value.Title.Should().Be(widths);
     }
 
     [TestMethod]

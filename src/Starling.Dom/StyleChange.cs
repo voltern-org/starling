@@ -63,11 +63,22 @@ public enum ElementStatePseudoClass
     /// <summary><c>:target</c> and <c>:target-within</c>.</summary>
     Target,
 
-    /// <summary><c>:checked</c> of an option whose selectedness changed.</summary>
+    /// <summary><c>:checked</c> of an option whose selectedness changed, or of
+    /// an input whose checkedness changed.</summary>
     Checked,
 
     /// <summary><c>:open</c> of a select whose picker opened or closed.</summary>
     Open,
+
+    /// <summary><c>:indeterminate</c> of a radio button whose group gained or
+    /// lost its checked button.</summary>
+    Indeterminate,
+
+    /// <summary><c>:valid</c>, <c>:invalid</c>, <c>:user-valid</c> and
+    /// <c>:user-invalid</c> of a control whose validity or user validity
+    /// changed without a value change, or of its form or a fieldset that
+    /// holds it.</summary>
+    Validity,
 }
 
 /// <summary>The element may have started or stopped matching

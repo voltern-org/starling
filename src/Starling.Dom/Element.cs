@@ -163,8 +163,10 @@ public class Element : Node
                 document.BumpLayoutInvalidationVersion();
                 document.BumpRenderInvalidationVersion();
 
-                // An option's selectedness reaches its boxes only through its style.
-                if (pseudoClass != ElementStatePseudoClass.Checked)
+                // These states reach the boxes only through style. An input's
+                // checkedness also paints its box, which its writer records.
+                if (pseudoClass is not (ElementStatePseudoClass.Checked or ElementStatePseudoClass.Indeterminate
+                    or ElementStatePseudoClass.Validity))
                 {
                     document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
                 }
