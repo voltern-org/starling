@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Starling.Common;
 using Starling.Dom;
+using Starling.Dom.Editing;
 using Starling.Dom.Events;
 using Starling.Engine;
 using Starling.Js.Hosting;
@@ -21,6 +22,9 @@ internal sealed class PageDriver : IDisposable
     // Page scripts get this many frames after each load or action to run timers,
     // microtasks and fetch completions before the outline is taken.
     private const int SettleFrames = 12;
+
+    // Keys arrive faster than whole settles, so they give scripts fewer frames.
+    private const int KeySettleFrames = 2;
     private const int FrameMs = 16;
     private const double LinePixels = 80;
 
@@ -49,6 +53,14 @@ internal sealed class PageDriver : IDisposable
 
     // The CLI has no session clipboard of its own, so copy and paste keys share one for the driver's life.
     private readonly SessionClipboard _clipboard = new();
+
+    // The clipboard change that TakeCopiedText last reported, or that a paste made.
+    private long _clipboardSeen;
+
+    // Page time stands still between actions, so double clicks and type-ahead runs are timed on the user's clock.
+    private readonly Stopwatch _userClock = Stopwatch.StartNew();
+
+    private readonly ViewportEditing _editing = new();
 
     public PageDriver(ILoggerFactory loggerFactory, LocalFileAccess localFiles)
     {
@@ -107,13 +119,60 @@ internal sealed class PageDriver : IDisposable
         return GatedAsync(() => ResizeCoreAsync(frame, ct), ct);
     }
 
-    /// <summary>Presses and releases the primary button, then runs the default action of the row under the point.</summary>
-    public Task<ClickResult> ClickAsync(ViewportPoint point, CancellationToken ct)
-        => GatedAsync(() => ClickCoreAsync(point, ct), ct);
+    /// <summary>Presses the primary button, which moves focus and starts a selection.</summary>
+    public Task<DriveResult> PressAsync(ViewportPoint point, EventModifiers modifiers, CancellationToken ct)
+        => GatedAsync(() => PressCoreAsync(point, modifiers, ct), ct);
 
-    /// <summary>Moves the pointer. Returns null when the page did not change.</summary>
+    /// <summary>Releases the primary button, then follows the link or sends the form its click activates.</summary>
+    public Task<DriveResult> ReleaseAsync(ViewportPoint point, CancellationToken ct)
+        => GatedAsync(() => ReleaseCoreAsync(point, ct), ct);
+
+    /// <summary>Moves the pointer, which extends a selection while the button is held. Returns null when the DOM did
+    /// not change.</summary>
     public Task<DriveResult?> HoverAsync(ViewportPoint point, CancellationToken ct)
         => GatedAsync(() => HoverCoreAsync(point, ct), ct);
+
+    /// <summary>Presses each key in turn, then follows the link or sends the form a key activates. Keys after one
+    /// that starts a navigation are dropped.</summary>
+    public Task<DriveResult> PressKeysAsync(IReadOnlyList<PageKey> keys, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        return GatedAsync(() => PressKeysCoreAsync(keys, ct), ct);
+    }
+
+    /// <summary>Puts <paramref name="text"/> on the clipboard and presses the paste key.</summary>
+    public Task<DriveResult> PasteAsync(string text, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return GatedAsync(() => PasteCoreAsync(text, ct), ct);
+    }
+
+    /// <summary>Presses the copy key, which copies the selection unless the page cancels it.</summary>
+    public Task<DriveResult> CopyAsync(CancellationToken ct)
+        => GatedAsync(() => PressKeysCoreAsync([new PageKey("c", ShortcutModifier)], ct), ct);
+
+    /// <summary>Focuses the element of a row as the keyboard would.</summary>
+    public Task<DriveResult> FocusAsync(int row, CancellationToken ct)
+        => GatedAsync(() => FocusCoreAsync(row, ct), ct);
+
+    /// <summary>
+    /// The clipboard's text when the page has written to the clipboard since the last call, else null. A paste
+    /// through <see cref="PasteAsync"/> does not count as a write.
+    /// </summary>
+    public string? TakeCopiedText()
+    {
+        var count = _clipboard.ChangeCount;
+        if (count == _clipboardSeen)
+        {
+            return null;
+        }
+
+        _clipboardSeen = count;
+        return _clipboard.ReadText();
+    }
+
+    // The modifier of the platform's copy, cut and paste shortcuts, which pages check for.
+    private static EventModifiers ShortcutModifier => OperatingSystem.IsMacOS() ? EventModifiers.Meta : EventModifiers.Control;
 
     /// <summary>Returns null when no page is open.</summary>
     public async Task<PagePicture?> PictureAsync(PictureScroll scroll, CancellationToken ct)
@@ -140,7 +199,7 @@ internal sealed class PageDriver : IDisposable
             }
 
             var frame = _frame;
-            using var bitmap = _session.RenderViewport(page, (float)frame.Scale);
+            using var bitmap = _session.RenderViewport(page, (float)frame.Scale, _editing);
             var width = Math.Min(frame.PictureWidth, bitmap.Width);
             var height = Math.Min(frame.PictureHeight, bitmap.Height);
             return new PagePicture(Rows(bitmap.Rgba, bitmap.Width, width, height), width, height, frame.Scale);
@@ -319,37 +378,114 @@ internal sealed class PageDriver : IDisposable
         return Loaded(settled);
     }
 
-    private async Task<ClickResult> ClickCoreAsync(ViewportPoint point, CancellationToken ct)
+    private async Task<DriveResult> PressCoreAsync(ViewportPoint point, EventModifiers modifiers, CancellationToken ct)
     {
         if (_open is not { } open)
         {
-            return new ClickResult.Done(new DriveResult.Failed("No page is open."));
+            return new DriveResult.Failed("No page is open.");
         }
 
-        var page = open.Page;
-
-        // A click while a select's picker shows goes to the picker, and the page under it sees nothing.
-        var target = Input(open).PickerShows ? null : HitElement(page, point);
-        var document = WatchClick(page.Document);
+        var document = open.Page.Document;
         var before = document.MutationVersion;
-        var click = Input(open).Click(Pointer(point));
+        Input(open).Press(Pointer(point) with { Modifiers = modifiers });
+
+        // A press moves focus and the selection, which need a new picture but not the frames that a click gets.
+        return Loaded(await SettleAsync(_open ?? open, document.MutationVersion != before, settleFrames: 0, ct).ConfigureAwait(false));
+    }
+
+    private async Task<DriveResult> ReleaseCoreAsync(ViewportPoint point, CancellationToken ct)
+    {
+        if (_open is not { } open)
+        {
+            return new DriveResult.Failed("No page is open.");
+        }
+
+        var document = WatchClick(open.Page.Document);
+        var before = document.MutationVersion;
+        var click = Input(open).Release(Pointer(point));
         var domChanged = document.MutationVersion != before;
-        if (target is null)
+        open = _open ?? open;
+        return click?.Target is Element target
+            ? await AfterClickAsync(open, target, click, domChanged, ct).ConfigureAwait(false)
+            : Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
+    }
+
+    private async Task<DriveResult> PressKeysCoreAsync(IReadOnlyList<PageKey> keys, CancellationToken ct)
+    {
+        if (_open is not { } open)
         {
-            return new ClickResult.Done(Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)));
+            return new DriveResult.Failed("No page is open.");
         }
 
-        if (_pendingNavigation is not null || click is { DefaultPrevented: true } || ActionRow(open.Outline, target) is not { } row
-            || row.Row.Kind is not RowKind.Field)
+        var document = WatchClick(open.Page.Document);
+        var before = document.MutationVersion;
+        var input = Input(open);
+        foreach (var key in keys)
         {
-            return new ClickResult.Done(await AfterClickAsync(open, target, click, domChanged, ct).ConfigureAwait(false));
+            LayOutAgainIfChanged();
+            input.PressKey(key.Key, key.Modifiers);
+            if (_pendingNavigation is not null)
+            {
+                break;
+            }
         }
 
-        var settled = await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false);
-        var editRow = settled.Outline.IndexOf(row.Element);
-        return editRow >= 0
-            ? new ClickResult.EditRow(settled.Outline.Outline, editRow)
-            : new ClickResult.Done(Loaded(settled));
+        return await AfterKeysAsync(open, document.MutationVersion != before, ct).ConfigureAwait(false);
+    }
+
+    // Caret moves measure the layout, so a key after an edit in the same batch needs the text that edit made.
+    private void LayOutAgainIfChanged()
+    {
+        if (_open is not { } open || open.Page.Document.LayoutInvalidationVersion == open.LaidOutVersion)
+        {
+            return;
+        }
+
+        var successor = _session.RelayoutCurrent(open.Page, _options);
+        open.Page.Dispose();
+        _open = open with { Page = successor, LaidOutVersion = successor.Document.LayoutInvalidationVersion };
+    }
+
+    private async Task<DriveResult> PasteCoreAsync(string text, CancellationToken ct)
+    {
+        if (_open is not { } open)
+        {
+            return new DriveResult.Failed("No page is open.");
+        }
+
+        _clipboard.WriteText(text);
+        _clipboardSeen = _clipboard.ChangeCount;
+        var document = WatchClick(open.Page.Document);
+        var before = document.MutationVersion;
+        Input(open).PressKey("v", ShortcutModifier);
+        return await AfterKeysAsync(open, document.MutationVersion != before, ct).ConfigureAwait(false);
+    }
+
+    private async Task<DriveResult> AfterKeysAsync(OpenPage open, bool domChanged, CancellationToken ct)
+    {
+        open = _open ?? open;
+        var navigation = _pendingNavigation;
+        _pendingNavigation = null;
+        return navigation switch
+        {
+            Navigation.Link link => await FollowAsync(open, link, domChanged, ct).ConfigureAwait(false),
+            Navigation.Submit submit => await SubmitAsync(open.Page, submit.Form, submit.Submitter, ct).ConfigureAwait(false),
+            _ => Loaded(await SettleAsync(open, domChanged, KeySettleFrames, ct).ConfigureAwait(false)),
+        };
+    }
+
+    private async Task<DriveResult> FocusCoreAsync(int row, CancellationToken ct)
+    {
+        if (Row(row) is not { } found)
+        {
+            return NoSuchRow(row);
+        }
+
+        var (open, target) = found;
+        var document = open.Page.Document;
+        var before = document.MutationVersion;
+        Input(open).Focus(target.Element, FocusTrigger.Keyboard);
+        return Loaded(await SettleAsync(_open ?? open, document.MutationVersion != before, settleFrames: 0, ct).ConfigureAwait(false));
     }
 
     private async Task<DriveResult?> HoverCoreAsync(ViewportPoint point, CancellationToken ct)
@@ -393,21 +529,6 @@ internal sealed class PageDriver : IDisposable
         return null;
     }
 
-    /// <summary>The row of the nearest element at or above <paramref name="target"/> that is actionable.</summary>
-    private static BuiltRow? ActionRow(BuiltOutline outline, Element target)
-    {
-        for (Element? element = target; element is not null; element = element.ParentElement)
-        {
-            var index = outline.IndexOf(element);
-            if (index >= 0 && outline.Rows[index].Row.IsActionable)
-            {
-                return outline.Rows[index];
-            }
-        }
-
-        return null;
-    }
-
     private static PointerInput Pointer(ViewportPoint point) => new(point.X, point.Y, MouseButton.Primary, EventModifiers.None);
 
     private PageInput Input(OpenPage open)
@@ -416,7 +537,7 @@ internal sealed class PageDriver : IDisposable
         {
             _inputDocument = open.Page.Document;
             _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)), CurrentPage,
-                () => _scriptClock.ElapsedMilliseconds, static _ => { }, static _ => 0, _clipboard);
+                () => _userClock.ElapsedMilliseconds, static _ => { }, _editing.ControlScrollX, _clipboard);
         }
 
         return _input;
@@ -658,7 +779,11 @@ internal sealed class PageDriver : IDisposable
     private DriveResult.Failed NoSuchRow(int row)
         => new(_open is null ? "No page is open." : $"Row {row} does not exist.");
 
-    private static DriveResult.Loaded Loaded(OpenPage open) => new(open.Outline.Outline);
+    private static DriveResult.Loaded Loaded(OpenPage open) => new(open.Outline.Outline, TakesText(open.Page.Document));
+
+    private static bool TakesText(Document document) =>
+        document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
+        || EditingHost.ForInput(document) is not null;
 
     // Click activation reports the navigation it starts to the driver, which loads it after the click.
     private Document WatchClick(Document document)

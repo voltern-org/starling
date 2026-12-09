@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Dom.Events;
+
 namespace Starling.Headless.Browse.Terminal;
 
 internal enum NamedKey
@@ -15,6 +17,9 @@ internal enum NamedKey
     Backspace,
     Tab,
     ShiftTab,
+    Left,
+    Right,
+    Delete,
 }
 
 /// <summary>
@@ -30,7 +35,15 @@ internal abstract record BrowseKey
     /// <summary>One UTF-16 unit; a surrogate pair arrives as two keys.</summary>
     internal sealed record Text(char Value) : BrowseKey;
 
-    internal sealed record Named(NamedKey Key) : BrowseKey;
+    /// <summary><see cref="Modifiers"/> holds Shift, Alt and Control; Shift+Tab is <see cref="NamedKey.ShiftTab"/>.</summary>
+    internal sealed record Named(NamedKey Key) : BrowseKey
+    {
+        public EventModifiers Modifiers { get; init; }
+    }
+
+    /// <summary>A character typed with Control or Alt held, which names a command rather than text.
+    /// <paramref name="Value"/> is lowercase for a letter.</summary>
+    internal sealed record Chord(char Value, EventModifiers Modifiers) : BrowseKey;
 }
 
 internal static class KeyDecoder
@@ -38,39 +51,60 @@ internal static class KeyDecoder
     /// <summary>Returns null for keys the browser does not use.</summary>
     internal static BrowseKey? Decode(ConsoleKeyInfo info)
     {
-        switch (info.Key)
+        var modifiers = Modifiers(info.Modifiers);
+        var named = info.Key switch
         {
-            case ConsoleKey.UpArrow:
-                return new BrowseKey.Named(NamedKey.Up);
-            case ConsoleKey.DownArrow:
-                return new BrowseKey.Named(NamedKey.Down);
-            case ConsoleKey.PageUp:
-                return new BrowseKey.Named(NamedKey.PageUp);
-            case ConsoleKey.PageDown:
-                return new BrowseKey.Named(NamedKey.PageDown);
-            case ConsoleKey.Home:
-                return new BrowseKey.Named(NamedKey.Home);
-            case ConsoleKey.End:
-                return new BrowseKey.Named(NamedKey.End);
-            case ConsoleKey.Enter:
-                return new BrowseKey.Named(NamedKey.Enter);
-            case ConsoleKey.Escape:
-                return new BrowseKey.Named(NamedKey.Escape);
-            case ConsoleKey.Backspace:
-                return new BrowseKey.Named(NamedKey.Backspace);
-            case ConsoleKey.Tab:
-                return new BrowseKey.Named(
-                    (info.Modifiers & ConsoleModifiers.Shift) != 0 ? NamedKey.ShiftTab : NamedKey.Tab);
+            ConsoleKey.UpArrow => NamedKey.Up,
+            ConsoleKey.DownArrow => NamedKey.Down,
+            ConsoleKey.LeftArrow => NamedKey.Left,
+            ConsoleKey.RightArrow => NamedKey.Right,
+            ConsoleKey.PageUp => NamedKey.PageUp,
+            ConsoleKey.PageDown => NamedKey.PageDown,
+            ConsoleKey.Home => NamedKey.Home,
+            ConsoleKey.End => NamedKey.End,
+            ConsoleKey.Enter => NamedKey.Enter,
+            ConsoleKey.Escape => NamedKey.Escape,
+            ConsoleKey.Backspace => NamedKey.Backspace,
+            ConsoleKey.Delete => NamedKey.Delete,
+            ConsoleKey.Tab when (modifiers & EventModifiers.Shift) != 0 => NamedKey.ShiftTab,
+            ConsoleKey.Tab => NamedKey.Tab,
+            _ => (NamedKey?)null,
+        };
+        if (named is { } key)
+        {
+            return new BrowseKey.Named(key) { Modifiers = key == NamedKey.ShiftTab ? EventModifiers.None : modifiers };
         }
 
-        return info.KeyChar switch
+        switch (info.KeyChar)
         {
-            '\r' or '\n' => new BrowseKey.Named(NamedKey.Enter),
-            '\b' or '\u007F' => new BrowseKey.Named(NamedKey.Backspace),
-            '\t' => new BrowseKey.Named(NamedKey.Tab),
-            '\u001B' => new BrowseKey.Named(NamedKey.Escape),
-            var c when !char.IsControl(c) => new BrowseKey.Text(c),
-            _ => null,
-        };
+            case '\r' or '\n':
+                return new BrowseKey.Named(NamedKey.Enter);
+            case '\b' or '\u007F':
+                return new BrowseKey.Named(NamedKey.Backspace);
+            case '\t':
+                return new BrowseKey.Named(NamedKey.Tab);
+            case '\u001B':
+                return new BrowseKey.Named(NamedKey.Escape);
+        }
+
+        // A terminal sends Control with a letter as the control character that letter names.
+        if ((modifiers & EventModifiers.Control) != 0 && info.Key is >= ConsoleKey.A and <= ConsoleKey.Z)
+        {
+            return new BrowseKey.Chord((char)('a' + (info.Key - ConsoleKey.A)), modifiers & ~EventModifiers.Shift);
+        }
+
+        if (char.IsControl(info.KeyChar))
+        {
+            return null;
+        }
+
+        return (modifiers & EventModifiers.Alt) != 0
+            ? new BrowseKey.Chord(char.ToLowerInvariant(info.KeyChar), modifiers & ~EventModifiers.Shift)
+            : new BrowseKey.Text(info.KeyChar);
     }
+
+    private static EventModifiers Modifiers(ConsoleModifiers modifiers) =>
+        ((modifiers & ConsoleModifiers.Shift) != 0 ? EventModifiers.Shift : EventModifiers.None)
+        | ((modifiers & ConsoleModifiers.Alt) != 0 ? EventModifiers.Alt : EventModifiers.None)
+        | ((modifiers & ConsoleModifiers.Control) != 0 ? EventModifiers.Control : EventModifiers.None);
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Dom.Events;
 using Starling.Engine;
 using Starling.Engine.Accessibility;
 using Starling.Headless.Browse;
@@ -465,9 +466,9 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var result = await driver.ClickAsync(new ViewportPoint(10, 10), CancellationToken.None);
+        var result = await ClickAsync(driver, new ViewportPoint(10, 10), CancellationToken.None);
 
-        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Title.Should().Be("Second");
+        Loaded(result).Title.Should().Be("Second");
     }
 
     [TestMethod]
@@ -491,18 +492,18 @@ public sealed class PageDriverTests
         await driver.OpenAsync(url, CancellationToken.None);
 
         Page("b.html", "<!doctype html><title>Second</title>");
-        await driver.ClickAsync(new ViewportPoint(60, 12), CancellationToken.None);
+        await ClickAsync(driver, new ViewportPoint(60, 12), CancellationToken.None);
         var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
-        var result = await driver.ClickAsync(new ViewportPoint(60, 56), CancellationToken.None);
+        var result = await ClickAsync(driver, new ViewportPoint(60, 56), CancellationToken.None);
 
         var at = ((int)(36 * picture!.Scale) * picture.Width + (int)(100 * picture.Scale)) * 4;
         picture.Rgba.AsSpan(at, 3).ToArray().Should().Equal([30, 144, 255], "the picker shows with the selected option highlighted");
-        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows
+        Loaded(result).Rows
             .Should().Contain(static r => r.Name == "chose b", "the field under the row gets no click");
 
-        await driver.ClickAsync(new ViewportPoint(60, 12), CancellationToken.None);
-        var second = await driver.ClickAsync(new ViewportPoint(60, 76), CancellationToken.None);
-        var overLink = Loaded(second.Should().BeOfType<ClickResult.Done>().Subject.Result);
+        await ClickAsync(driver, new ViewportPoint(60, 12), CancellationToken.None);
+        var second = await ClickAsync(driver, new ViewportPoint(60, 76), CancellationToken.None);
+        var overLink = Loaded(second);
 
         overLink.Title.Should().NotBe("Second", "the link under the row is not followed");
         overLink.Rows.Should().Contain(static r => r.Name == "chose c");
@@ -515,23 +516,130 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var result = await driver.ClickAsync(new ViewportPoint(20, 110), CancellationToken.None);
+        var result = await ClickAsync(driver, new ViewportPoint(20, 110), CancellationToken.None);
 
-        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows
+        Loaded(result).Rows
             .Should().Contain(static r => r.Name == "down at 20,110 then click");
     }
 
     [TestMethod]
-    public async Task A_click_on_a_text_field_returns_its_row_for_editing()
+    public async Task A_press_on_a_text_field_focuses_it_and_typed_keys_edit_its_value()
     {
         var url = Page("a.html", PointerPage);
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var result = await driver.ClickAsync(new ViewportPoint(20, 210), CancellationToken.None);
+        var pressed = await driver.PressAsync(new ViewportPoint(20, 210), EventModifiers.None, CancellationToken.None);
+        await driver.ReleaseAsync(new ViewportPoint(20, 210), CancellationToken.None);
+        var typed = await driver.PressKeysAsync(
+            [new PageKey("End", EventModifiers.None), new PageKey("!", EventModifiers.None), new PageKey("?", EventModifiers.None),
+             new PageKey("Backspace", EventModifiers.None)],
+            CancellationToken.None);
 
-        var edit = result.Should().BeOfType<ClickResult.EditRow>().Subject;
-        edit.Row.Should().Be(RowOf(edit.Outline, AccessibilityRole.TextField, "Query"));
+        pressed.Should().BeOfType<DriveResult.Loaded>().Which.TakesText.Should().BeTrue();
+        var outline = Loaded(typed);
+        outline.Rows[RowOf(outline, AccessibilityRole.TextField, "Query")].FieldText.Should().Be("old!");
+    }
+
+    [TestMethod]
+    public async Task Caret_moves_in_one_batch_of_keys_see_the_text_typed_before_them()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>Batch</title>
+            <style>body { margin: 0 } input, textarea { display: block; width: 300px; font: 16px/20px monospace }</style>
+            <input aria-label="Line">
+            <textarea aria-label="Lines" rows="4"></textarea>
+            """);
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        await driver.FocusAsync(RowOf(outline, AccessibilityRole.TextField, "Line"), CancellationToken.None);
+        await driver.PressKeysAsync(Keys("a", "b", "c", "Home", "X"), CancellationToken.None);
+        await driver.FocusAsync(RowOf(outline, AccessibilityRole.TextField, "Lines"), CancellationToken.None);
+        var after = Loaded(await driver.PressKeysAsync(Keys("a", "Enter", "b", "ArrowUp", "X"), CancellationToken.None));
+
+        after.Rows[RowOf(after, AccessibilityRole.TextField, "Line")].FieldText.Should().Be("Xabc");
+        after.Rows[RowOf(after, AccessibilityRole.TextField, "Lines")].FieldText.Should().Be("aX\nb");
+    }
+
+    private static PageKey[] Keys(params string[] keys) => [.. keys.Select(static key => new PageKey(key, EventModifiers.None))];
+
+    [TestMethod]
+    public async Task Enter_in_a_form_field_sends_the_form()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>First</title>
+            <form action="b.html"><input name="q" aria-label="Query" autofocus></form>
+            """);
+        Page("b.html", "<!doctype html><title>Second</title>");
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+        await driver.FocusAsync(RowOf(outline, AccessibilityRole.TextField, "Query"), CancellationToken.None);
+
+        var result = await driver.PressKeysAsync(
+            [new PageKey("h", EventModifiers.None), new PageKey("i", EventModifiers.None), new PageKey("Enter", EventModifiers.None)],
+            CancellationToken.None);
+
+        var second = Loaded(result);
+        second.Title.Should().Be("Second");
+        second.Url.Should().EndWith("b.html?q=hi");
+    }
+
+    private const string SelectPage = """
+        <!doctype html><title>Select</title>
+        <style>body { margin: 0; font: 20px/40px sans-serif } p { margin: 0; white-space: nowrap }</style>
+        <p>Hello world</p>
+        <input aria-label="Box" value="" style="position: absolute; top: 100px; left: 0; width: 300px">
+        """;
+
+    [TestMethod]
+    public async Task A_drag_selects_text_that_the_picture_shows_and_copy_puts_it_on_the_clipboard()
+    {
+        var url = Page("a.html", SelectPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+        var before = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+
+        await driver.PressAsync(new ViewportPoint(1, 20), EventModifiers.None, CancellationToken.None);
+        await driver.HoverAsync(new ViewportPoint(60, 20), CancellationToken.None);
+        await driver.HoverAsync(new ViewportPoint(600, 20), CancellationToken.None);
+        await driver.ReleaseAsync(new ViewportPoint(600, 20), CancellationToken.None);
+        var selected = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        driver.TakeCopiedText().Should().BeNull("nothing has been copied yet");
+        await driver.CopyAsync(CancellationToken.None);
+
+        driver.TakeCopiedText().Should().Be("Hello world");
+        driver.TakeCopiedText().Should().BeNull("the copy was already reported");
+        selected!.Rgba.Should().NotEqual(before!.Rgba, "the picture paints the selection");
+    }
+
+    [TestMethod]
+    public async Task A_paste_inserts_the_text_into_the_focused_field_without_reporting_a_copy()
+    {
+        var url = Page("a.html", SelectPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+        await ClickAsync(driver, new ViewportPoint(20, 110), CancellationToken.None);
+
+        var outline = Loaded(await driver.PasteAsync("two\nlines", CancellationToken.None));
+
+        outline.Rows[RowOf(outline, AccessibilityRole.TextField, "Box")].FieldText.Should().Be("two lines");
+        driver.TakeCopiedText().Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task Two_presses_far_apart_in_time_do_not_select_a_word()
+    {
+        var url = Page("a.html", SelectPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        await ClickAsync(driver, new ViewportPoint(20, 20), CancellationToken.None);
+        await Task.Delay(700);
+        await ClickAsync(driver, new ViewportPoint(20, 20), CancellationToken.None);
+        await driver.CopyAsync(CancellationToken.None);
+
+        driver.TakeCopiedText().Should().BeNull("a slow second click only places the caret, so there is nothing to copy");
     }
 
     [TestMethod]
@@ -548,9 +656,9 @@ public sealed class PageDriverTests
         await driver.OpenAsync(url, CancellationToken.None);
         await driver.PictureAsync(new PictureScroll.Bottom(), CancellationToken.None);
 
-        var result = await driver.ClickAsync(new ViewportPoint(50, 750), CancellationToken.None);
+        var result = await ClickAsync(driver, new ViewportPoint(50, 750), CancellationToken.None);
 
-        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Title.Should().Be("Second");
+        Loaded(result).Title.Should().Be("Second");
     }
 
     [TestMethod]
@@ -560,9 +668,9 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         var before = Loaded(await driver.OpenAsync(url, CancellationToken.None));
 
-        var result = await driver.ClickAsync(new ViewportPoint(900, 700), CancellationToken.None);
+        var result = await ClickAsync(driver, new ViewportPoint(900, 700), CancellationToken.None);
 
-        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Should().BeEquivalentTo(before);
+        Loaded(result).Should().BeEquivalentTo(before);
     }
 
     [TestMethod]
@@ -609,9 +717,9 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var result = await driver.ClickAsync(new ViewportPoint(20, 10), CancellationToken.None);
+        var result = await ClickAsync(driver, new ViewportPoint(20, 10), CancellationToken.None);
 
-        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows.Should().Contain(static r =>
+        Loaded(result).Rows.Should().Contain(static r =>
             r.Name == "pointerover@b mouseover@b pointermove@b mousemove@b pointerdown@b mousedown@b focus@b pointerup@b mouseup@b click@b");
     }
 
@@ -825,6 +933,12 @@ public sealed class PageDriverTests
     {
         var offset = ((row * picture.Width) + 100) * 4;
         return picture.Rgba[offset] == 255 && picture.Rgba[offset + 1] == 0 && picture.Rgba[offset + 2] == 0;
+    }
+
+    private static async Task<DriveResult> ClickAsync(PageDriver driver, ViewportPoint point, CancellationToken ct)
+    {
+        await driver.PressAsync(point, EventModifiers.None, ct);
+        return await driver.ReleaseAsync(point, ct);
     }
 
     private static PageDriver NewDriver() => new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict);

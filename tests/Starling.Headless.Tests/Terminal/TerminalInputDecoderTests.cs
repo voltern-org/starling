@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Dom.Events;
 using Starling.Headless.Browse.Terminal;
 
 namespace Starling.Headless.Tests.Terminal;
@@ -26,21 +27,45 @@ public sealed class TerminalInputDecoderTests
     private static TerminalInput.Key Key(BrowseKey key) => new(key);
 
     [TestMethod]
-    public void A_left_press_is_a_click_at_the_zero_based_cell_and_its_release_is_ignored()
+    public void A_left_press_and_release_arrive_at_the_zero_based_cell()
     {
-        var inputs = Feed(new TerminalInputDecoder(), "\u001B[<0;10;5M\u001B[<0;10;5m");
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B[<0;10;5M\u001B[<0;12;5m");
 
-        inputs.Should().Equal(Pointer(new PointerInput.Click(new ScreenCell(9, 4))));
+        inputs.Should().Equal(
+            Pointer(new PointerInput.Press(new ScreenCell(9, 4), EventModifiers.None)),
+            Pointer(new PointerInput.Release(new ScreenCell(11, 4))));
     }
 
     [TestMethod]
-    public void Motion_with_or_without_a_button_is_a_move()
+    public void A_press_carries_the_shift_alt_and_control_bits()
     {
-        var inputs = Feed(new TerminalInputDecoder(), "\u001B[<35;12;7M\u001B[<32;3;4M");
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B[<4;1;2M\u001B[<24;1;2M");
+
+        inputs.Should().Equal(
+            Pointer(new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.Shift)),
+            Pointer(new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.Alt | EventModifiers.Control)));
+    }
+
+    [TestMethod]
+    public void Motion_without_a_button_is_a_move_and_with_the_left_button_a_drag()
+    {
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B[<35;12;7M\u001B[<32;3;4M\u001B[<34;3;4M");
 
         inputs.Should().Equal(
             Pointer(new PointerInput.Move(new ScreenCell(11, 6))),
+            Pointer(new PointerInput.Drag(new ScreenCell(2, 3))),
             Pointer(new PointerInput.Move(new ScreenCell(2, 3))));
+    }
+
+    [TestMethod]
+    public void A_bracketed_paste_is_one_input_with_its_line_breaks_as_line_feeds()
+    {
+        var inputs = Feed(new TerminalInputDecoder(), "j\u001B[200~one\r\ntwo\rq [x]~\u001B[201~k");
+
+        inputs.Should().Equal(
+            Key(new BrowseKey.Text('j')),
+            new TerminalInput.Paste("one\ntwo\nq [x]~"),
+            Key(new BrowseKey.Text('k')));
     }
 
     [TestMethod]
@@ -58,7 +83,7 @@ public sealed class TerminalInputDecoderTests
 
         inputs.Should().Equal(
             Key(new BrowseKey.Text('j')),
-            Pointer(new PointerInput.Click(new ScreenCell(0, 1))),
+            Pointer(new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None)),
             Key(new BrowseKey.Text('k')));
     }
 
@@ -82,7 +107,7 @@ public sealed class TerminalInputDecoderTests
     [TestMethod]
     public void Unknown_and_malformed_sequences_are_dropped_not_typed()
     {
-        var inputs = Feed(new TerminalInputDecoder(), "\u001B[200~\u001B[<0;0;5M\u001B[<0;1Mz");
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B[15~\u001B[<0;0;5M\u001B[<0;1Mz");
 
         inputs.Should().Equal(Key(new BrowseKey.Text('z')));
     }
@@ -124,6 +149,6 @@ public sealed class TerminalInputDecoderTests
 
         inputs.Should().Equal(
             new TerminalInput.GraphicsReply(1, Ok: false),
-            Pointer(new PointerInput.Click(new ScreenCell(9, 4))));
+            Pointer(new PointerInput.Press(new ScreenCell(9, 4), EventModifiers.None)));
     }
 }

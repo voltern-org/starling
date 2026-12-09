@@ -18,6 +18,7 @@ internal static class OutlineRenderer
 {
     public const string SelectedMarker = "> ";
     public const string UnselectedMarker = "  ";
+    public const string TypingStatus = "-- TYPING --";
 
     /// <summary>Outline rows that fit between the title bar and the status line; at least 1.</summary>
     public static int ViewportHeight(TerminalSize size) => Math.Max(1, size.Rows - 2);
@@ -120,6 +121,7 @@ internal static class OutlineRenderer
             BrowseMode.Browsing => Plain(TextFit.Sanitize(state.Status), width),
             BrowseMode.EditingField edit => Prompt(FieldLabel(state.Outline, edit.Row), edit.Buffer, width),
             BrowseMode.EnteringUrl url => Prompt("URL: ", url.Buffer, width),
+            BrowseMode.Typing => Plain(state.Status.Length == 0 ? TypingStatus : TextFit.Sanitize(state.Status), width),
             _ => throw new InvalidOperationException($"Unknown mode {state.Mode}."),
         };
 
@@ -203,6 +205,15 @@ internal readonly record struct PictureBox(int Columns, int Rows)
         var rows = (int)Math.Min(maxRows, (rowsTimesTwo + 1) / 2);
         return columns < 1 || rows < 1 ? null : new PictureBox(columns, rows);
     }
+
+    /// <summary>
+    /// The picture pixel under the centre of the cell of the box nearest
+    /// <paramref name="cell"/>, which is that cell when it is inside the box.
+    /// </summary>
+    public PicturePoint NearestPointAt(ScreenCell cell, int pictureWidth, int pictureHeight) =>
+        new(
+            (Math.Clamp(cell.Column, 0, Columns - 1) + 0.5) * pictureWidth / Columns,
+            (Math.Clamp(cell.Row - TopRow, 0, Rows - 1) + 0.5) * pictureHeight / Rows);
 
     /// <summary>
     /// The picture pixel under the centre of <paramref name="cell"/>, or null

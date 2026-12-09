@@ -11,9 +11,34 @@ starling render https://example.com -o example.png --viewport 1280x800
 |---|---|
 | `starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout] [--allow-local-files]` | Writes a PNG of the page. `--font-size` sets the default font size in CSS px; it is 16 when omitted. |
 | `starling browse <url-or-file> [--allow-local-files]` | Opens the page in the terminal. |
+| `starling tokenize <file>` | Prints the HTML tokens of a file. |
 
 `--allow-local-files` lets a local page read the files in its own folder and below, from script and through `crossorigin` elements. A saved page that turns hostile could then read those files and send them out. Without the flag, the page's script reads no local file.
-| `starling tokenize <file>` | Prints the HTML tokens of a file. |
+
+## Browse a page
+
+`browse` shows a picture of the page in terminals with the Kitty graphics protocol. `v` switches between the picture and a text outline of the page.
+
+| Input | Picture | Outline |
+|---|---|---|
+| Click | Clicks the page. A click in a text field or editable area starts typing. | — |
+| Drag, Shift+click | Selects text | — |
+| Wheel | Scrolls | — |
+| `j` `k`, Down, Up | Scroll by a line | Move to the next or previous row |
+| Space, Page Down, Page Up | Scroll by a page | Move by a page |
+| `g` `G`, Home, End | Go to the top or bottom | Go to the first or last row |
+| Tab, Shift+Tab | Go to the next or previous link or control | Same |
+| `]` `[` | Go to the next or previous heading | Same |
+| Enter | Activates the row. A text field starts typing. | Activates the row. A text field opens a prompt for its new value. |
+| `i` | Starts typing | — |
+| `y` | Copies the selection | — |
+| `o` | Opens a URL | Same |
+| `b` `f` `r` | Back, forward, reload | Same |
+| `q` | Quits | Same |
+
+While typing, the bottom line shows `-- TYPING --` and every key goes to the page. Escape stops typing. The page runs its own editing keys, such as Shift with an arrow to select, Control or Alt with an arrow to move by word, Control+A to select all and Control+X to cut. Control+C quits `browse`, so use `y` to copy.
+
+What the page copies or cuts goes to the system clipboard through the OSC 52 escape sequence, when the terminal allows it. Text pasted into the terminal goes to the page as a paste.
 
 `render` and `browse` tell the terminal what they are doing with the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), an escape sequence numbered 7501. `render` says working, then done or error, when stderr is a terminal. `browse` says working while a page loads and idle once it is ready.
 

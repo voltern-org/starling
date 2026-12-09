@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using Starling.Dom.Events;
 
 namespace Starling.Headless.Browse.Terminal;
 
@@ -23,31 +24,53 @@ internal static class BrowseReducer
                 url.Buffer,
                 static buffer => new BrowseMode.EnteringUrl(buffer),
                 static buffer => string.IsNullOrWhiteSpace(buffer) ? null : new BrowseEffect.OpenUrl(buffer.Trim())),
+            BrowseMode.Typing typing => Type(state, key, typing),
             _ => throw new InvalidOperationException($"Unknown mode {state.Mode}."),
         };
 
-    /// <summary>Mouse reports act only on a picture shown while browsing.</summary>
+    /// <summary>
+    /// Mouse reports act only on a picture shown while browsing or typing. A
+    /// release or drag outside the picture acts at its nearest edge, so a
+    /// selection can be dragged past it.
+    /// </summary>
     public static BrowseTransition ReducePointer(BrowseState state, PointerInput pointer, PlacedPicture? picture)
     {
-        if (state.Mode is not BrowseMode.Browsing || state.View != BrowseView.Picture || picture is null)
+        if (state.Mode is not (BrowseMode.Browsing or BrowseMode.Typing) || state.View != BrowseView.Picture || picture is null)
         {
             return Next(state);
         }
 
+        var (width, height) = (picture.Picture.Width, picture.Picture.Height);
         ViewportPoint? At(ScreenCell cell) =>
-            picture.Box.PointAt(cell, picture.Picture.Width, picture.Picture.Height) is { } point
-                ? picture.Picture.ToViewport(point)
-                : null;
+            picture.Box.PointAt(cell, width, height) is { } point ? picture.Picture.ToViewport(point) : null;
+        ViewportPoint Nearest(ScreenCell cell) => picture.Picture.ToViewport(picture.Box.NearestPointAt(cell, width, height));
         return pointer switch
         {
             PointerInput.Wheel wheel => Scroll(state, new PictureScroll.Lines(wheel.Lines)),
-            PointerInput.Click click when At(click.Cell) is { } point =>
-                new BrowseTransition(state, new BrowseEffect.Click(point)),
+            PointerInput.Press press when At(press.Cell) is { } point =>
+                new BrowseTransition(state, new BrowseEffect.Press(point, press.Modifiers)),
+            PointerInput.Release release => new BrowseTransition(state, new BrowseEffect.Release(Nearest(release.Cell))),
+            PointerInput.Drag drag => new BrowseTransition(state, new BrowseEffect.Drag(Nearest(drag.Cell))),
             PointerInput.Move move when At(move.Cell) is { } point =>
                 new BrowseTransition(state, new BrowseEffect.Hover(point)),
             _ => Next(state),
         };
     }
+
+    /// <summary>
+    /// Text pasted into the terminal goes to the page while typing, and into
+    /// the prompt as one line while editing a field or URL.
+    /// </summary>
+    public static BrowseTransition ReducePaste(BrowseState state, string text) =>
+        state.Mode switch
+        {
+            BrowseMode.Typing => new BrowseTransition(state.WithMode(BrowseMode.Typing.Instance), new BrowseEffect.Paste(text)),
+            BrowseMode.EditingField edit => Next(state.WithMode(edit with { Buffer = edit.Buffer + OneLine(text) })),
+            BrowseMode.EnteringUrl url => Next(state.WithMode(url with { Buffer = url.Buffer + OneLine(text) })),
+            _ => Next(state),
+        };
+
+    private static string OneLine(string text) => text.ReplaceLineEndings(" ").Replace('\t', ' ');
 
     private static BrowseTransition Browse(BrowseState state, BrowseKey key, int height)
     {
@@ -80,6 +103,10 @@ internal static class BrowseReducer
                 Scroll(state, new PictureScroll.Bottom()),
             BrowseKey.Text { Value: ']' or '[' } or BrowseKey.Named { Key: NamedKey.Tab or NamedKey.ShiftTab } =>
                 ScrollToCursor(BrowseOutline(state, key, height).State),
+            BrowseKey.Named { Key: NamedKey.Enter } when state.SelectedRow is { Kind: RowKind.Field } =>
+                new BrowseTransition(state.WithMode(BrowseMode.Typing.Instance), new BrowseEffect.Focus(state.Cursor)),
+            BrowseKey.Text { Value: 'i' } => Next(state.WithMode(BrowseMode.Typing.Instance)),
+            BrowseKey.Text { Value: 'y' } => new BrowseTransition(state, new BrowseEffect.Copy()),
             _ => null,
         };
 
@@ -172,6 +199,54 @@ internal static class BrowseReducer
             BrowseKey.Named { Key: NamedKey.Escape } => Next(state.WithMode(BrowseMode.Browsing.Instance)),
             _ => Next(state),
         };
+
+    private static BrowseTransition Type(BrowseState state, BrowseKey key, BrowseMode.Typing typing)
+    {
+        var typed = state.WithMode(BrowseMode.Typing.Instance);
+        switch (key)
+        {
+            case BrowseKey.Named { Key: NamedKey.Escape }:
+                return Next(state.WithMode(BrowseMode.Browsing.Instance));
+            case BrowseKey.Text { Value: var high } when char.IsHighSurrogate(high):
+                return Next(state.WithMode(new BrowseMode.Typing(high)));
+            case BrowseKey.Text { Value: var low } when char.IsLowSurrogate(low) && typing.HighSurrogate is { } high:
+                return Press(typed, new string([high, low]), EventModifiers.None);
+            case BrowseKey.Text { Value: var half } when char.IsSurrogate(half):
+                return Next(typed);
+            case BrowseKey.Text text:
+                return Press(typed, text.Value.ToString(), EventModifiers.None);
+            case BrowseKey.Chord chord:
+                return Press(typed, chord.Value.ToString(), chord.Modifiers);
+            case BrowseKey.Named { Key: NamedKey.ShiftTab }:
+                return Press(typed, "Tab", EventModifiers.Shift);
+            case BrowseKey.Named named:
+                return Press(typed, KeyValue(named.Key), named.Modifiers);
+            default:
+                return Next(typed);
+        }
+    }
+
+    private static BrowseTransition Press(BrowseState state, string key, EventModifiers modifiers) =>
+        new(state, new BrowseEffect.PressKey(new PageKey(key, modifiers)));
+
+    /// <summary>The UI Events <c>key</c> value of a key that types no character.</summary>
+    private static string KeyValue(NamedKey key) => key switch
+    {
+        NamedKey.Up => "ArrowUp",
+        NamedKey.Down => "ArrowDown",
+        NamedKey.Left => "ArrowLeft",
+        NamedKey.Right => "ArrowRight",
+        NamedKey.PageUp => "PageUp",
+        NamedKey.PageDown => "PageDown",
+        NamedKey.Home => "Home",
+        NamedKey.End => "End",
+        NamedKey.Enter => "Enter",
+        NamedKey.Backspace => "Backspace",
+        NamedKey.Delete => "Delete",
+        NamedKey.Tab or NamedKey.ShiftTab => "Tab",
+        NamedKey.Escape => "Escape",
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Unknown key."),
+    };
 
     private static string RemoveLastTextElement(string text)
     {

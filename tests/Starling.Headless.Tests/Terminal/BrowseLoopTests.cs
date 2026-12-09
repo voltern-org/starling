@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Dom.Events;
 using Starling.Headless.Browse.Terminal;
 using static Starling.Headless.Tests.Terminal.TestKeys;
 
@@ -240,7 +241,7 @@ public sealed class BrowseLoopTests
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
         run.Page("about.html", AboutPage);
-        run.Pointers(new PointerInput.Click(new ScreenCell(2, 2)));
+        run.Pointers(new PointerInput.Press(new ScreenCell(2, 2), EventModifiers.None), new PointerInput.Release(new ScreenCell(2, 2)));
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
 
@@ -255,7 +256,7 @@ public sealed class BrowseLoopTests
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Pixels(16, 32)));
         var home = run.Page("home.html", HomePage);
         run.Page("about.html", AboutPage);
-        run.Pointers(new PointerInput.Click(new ScreenCell(2, 3)));
+        run.Pointers(new PointerInput.Press(new ScreenCell(2, 3), EventModifiers.None), new PointerInput.Release(new ScreenCell(2, 3)));
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
 
@@ -264,15 +265,62 @@ public sealed class BrowseLoopTests
     }
 
     [TestMethod]
-    public async Task A_click_on_a_text_field_in_the_picture_opens_it_for_editing()
+    public async Task A_click_on_a_text_field_in_the_picture_types_into_the_page_until_escape()
     {
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
-        run.Pointers(new PointerInput.Click(new ScreenCell(2, 6))).Type("x");
+        run.Pointers(new PointerInput.Press(new ScreenCell(2, 6), EventModifiers.None), new PointerInput.Release(new ScreenCell(2, 6)))
+            .Keys(Named(NamedKey.End)).Type("xq");
 
-        var editing = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Enter), Char('v'));
+        var typing = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Escape), Char('v'));
 
-        editing.Lines[2].Should().Be("> [field] Email: a@b.testx");
+        typing.Lines[2].Should().EndWith("[field] Email: a@b.testxq");
+    }
+
+    [TestMethod]
+    public async Task The_bottom_line_shows_typing_while_keys_go_to_the_page()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
+        var home = run.Page("home.html", HomePage);
+        run.Keys(Char('i'), Char('q'));
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Escape));
+
+        run.Output.Should().Contain(OutlineRenderer.TypingStatus);
+        screen.Lines[^1].Should().NotBe(OutlineRenderer.TypingStatus);
+    }
+
+    [TestMethod]
+    public async Task A_terminal_paste_goes_into_the_focused_field()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
+        var home = run.Page("home.html", HomePage);
+        run.Pointers(new PointerInput.Press(new ScreenCell(2, 6), EventModifiers.None), new PointerInput.Release(new ScreenCell(2, 6)))
+            .Keys(new BrowseKey.Chord('a', EventModifiers.Control)).Paste("me@example.test");
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Escape), Char('v'));
+
+        screen.Lines[2].Should().EndWith("[field] Email: me@example.test");
+    }
+
+    [TestMethod]
+    public async Task Copying_a_selection_sends_it_to_the_terminal_clipboard()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
+        var home = run.Page("home.html", """
+            <!doctype html><title>Copy</title>
+            <style>body { margin: 0; font: 16px/32px sans-serif } p { margin: 0; white-space: nowrap }</style>
+            <p>Copy this line</p>
+            """);
+        run.Pointers(
+            new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None),
+            new PointerInput.Drag(new ScreenCell(80, 1)),
+            new PointerInput.Release(new ScreenCell(80, 1)));
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Char('y'));
+
+        run.Output.Should().Contain(AnsiFrame.CopySequence("Copy this line"));
+        screen.Lines[^1].Should().Be(BrowseLoop.CopiedStatus);
     }
 
     [TestMethod]

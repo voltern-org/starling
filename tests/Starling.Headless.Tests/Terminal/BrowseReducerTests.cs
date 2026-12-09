@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Dom.Events;
 using Starling.Headless.Browse;
 using Starling.Headless.Browse.Terminal;
 using static Starling.Headless.Tests.Terminal.TestKeys;
@@ -295,12 +296,14 @@ public sealed class BrowseReducerTests
     private static readonly PlacedPicture Shown = new(new PagePicture([1], 1280, 800, 1), new PictureBox(160, 50));
 
     [TestMethod]
-    public void Pointer_on_the_picture_clicks_and_hovers_at_the_page_point_and_the_wheel_scrolls()
+    public void Pointer_on_the_picture_presses_releases_and_hovers_at_the_page_point_and_the_wheel_scrolls()
     {
         var picture = Start().WithView(BrowseView.Picture);
 
-        BrowseReducer.ReducePointer(picture, new PointerInput.Click(new ScreenCell(0, 1)), Shown).Effect
-            .Should().Be(new BrowseEffect.Click(new ViewportPoint(4, 8)));
+        BrowseReducer.ReducePointer(picture, new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.Shift), Shown).Effect
+            .Should().Be(new BrowseEffect.Press(new ViewportPoint(4, 8), EventModifiers.Shift));
+        BrowseReducer.ReducePointer(picture, new PointerInput.Release(new ScreenCell(0, 1)), Shown).Effect
+            .Should().Be(new BrowseEffect.Release(new ViewportPoint(4, 8)));
         BrowseReducer.ReducePointer(picture, new PointerInput.Move(new ScreenCell(0, 1)), Shown).Effect
             .Should().Be(new BrowseEffect.Hover(new ViewportPoint(4, 8)));
         BrowseReducer.ReducePointer(picture, new PointerInput.Wheel(3), Shown).Effect
@@ -314,13 +317,13 @@ public sealed class BrowseReducerTests
 
         // 16x32 pixel cells at scale 2: cell (3, 1 below the title) centres on device (56, 48), CSS (28, 24).
         var retina = new PlacedPicture(new PagePicture([1], 2560, 1856, 2), new PictureBox(160, 58));
-        BrowseReducer.ReducePointer(picture, new PointerInput.Click(new ScreenCell(3, 2)), retina).Effect
-            .Should().Be(new BrowseEffect.Click(new ViewportPoint(28, 24)));
+        BrowseReducer.ReducePointer(picture, new PointerInput.Press(new ScreenCell(3, 2), EventModifiers.None), retina).Effect
+            .Should().Be(new BrowseEffect.Press(new ViewportPoint(28, 24), EventModifiers.None));
 
         // 9x20 pixel cells at scale 1.125: cell (3, 1 below the title) centres on device (31.5, 30), CSS (28, 26.666...).
         var odd = new PlacedPicture(new PagePicture([1], 720, 440, 1.125), new PictureBox(80, 22));
-        var click = BrowseReducer.ReducePointer(picture, new PointerInput.Click(new ScreenCell(3, 2)), odd).Effect
-            .Should().BeOfType<BrowseEffect.Click>().Subject;
+        var click = BrowseReducer.ReducePointer(picture, new PointerInput.Press(new ScreenCell(3, 2), EventModifiers.None), odd).Effect
+            .Should().BeOfType<BrowseEffect.Press>().Subject;
         click.Point.X.Should().BeApproximately(28, 1e-9);
         click.Point.Y.Should().BeApproximately(30 / 1.125, 1e-9);
     }
@@ -329,8 +332,8 @@ public sealed class BrowseReducerTests
     public void Pointer_does_nothing_off_the_picture_in_the_outline_or_while_typing()
     {
         var picture = Start().WithView(BrowseView.Picture);
-        var click = new PointerInput.Click(new ScreenCell(0, 0));
-        var inside = new PointerInput.Click(new ScreenCell(0, 1));
+        var click = new PointerInput.Press(new ScreenCell(0, 0), EventModifiers.None);
+        var inside = new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None);
 
         BrowseReducer.ReducePointer(picture, click, Shown).Effect.Should().BeNull();
         BrowseReducer.ReducePointer(picture, inside, null).Effect.Should().BeNull();
@@ -339,6 +342,89 @@ public sealed class BrowseReducerTests
         BrowseReducer.ReducePointer(typing, inside, Shown).State.Mode.Should().Be(new BrowseMode.EnteringUrl("ex"));
         BrowseReducer.ReducePointer(typing, new PointerInput.Wheel(1), Shown).Effect.Should().BeNull();
     }
+
+    [TestMethod]
+    public void A_release_or_drag_past_the_picture_acts_at_its_nearest_edge()
+    {
+        var picture = Start().WithView(BrowseView.Picture);
+
+        // The 160 by 50 cell box shows 1280 by 800 pixels: 8 by 16 per cell, starting on screen row 1.
+        BrowseReducer.ReducePointer(picture, new PointerInput.Release(new ScreenCell(200, 0)), Shown).Effect
+            .Should().Be(new BrowseEffect.Release(new ViewportPoint(1276, 8)));
+        BrowseReducer.ReducePointer(picture, new PointerInput.Drag(new ScreenCell(-1, 70)), Shown).Effect
+            .Should().Be(new BrowseEffect.Drag(new ViewportPoint(4, 792)));
+    }
+
+    [TestMethod]
+    public void A_press_on_the_picture_works_while_typing()
+    {
+        var typing = Start().WithView(BrowseView.Picture).WithMode(BrowseMode.Typing.Instance);
+
+        BrowseReducer.ReducePointer(typing, new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None), Shown).Effect
+            .Should().Be(new BrowseEffect.Press(new ViewportPoint(4, 8), EventModifiers.None));
+    }
+
+    [TestMethod]
+    public void Typing_sends_keys_to_the_page_until_escape()
+    {
+        var typing = Start().WithView(BrowseView.Picture).WithMode(BrowseMode.Typing.Instance);
+
+        Press(typing, Char('q')).Effect.Should().Be(Key("q"));
+        Press(typing, Char('v')).State.View.Should().Be(BrowseView.Picture);
+        Press(typing, new BrowseKey.Named(NamedKey.Left) { Modifiers = EventModifiers.Shift }).Effect
+            .Should().Be(Key("ArrowLeft", EventModifiers.Shift));
+        Press(typing, Named(NamedKey.ShiftTab)).Effect.Should().Be(Key("Tab", EventModifiers.Shift));
+        Press(typing, Named(NamedKey.Delete)).Effect.Should().Be(Key("Delete"));
+        Press(typing, new BrowseKey.Chord('a', EventModifiers.Control)).Effect.Should().Be(Key("a", EventModifiers.Control));
+
+        var stopped = Press(typing, Named(NamedKey.Escape));
+        stopped.Effect.Should().BeNull();
+        stopped.State.Mode.Should().Be(BrowseMode.Browsing.Instance);
+    }
+
+    [TestMethod]
+    public void Typing_sends_a_surrogate_pair_as_one_key()
+    {
+        var typing = Start().WithView(BrowseView.Picture).WithMode(BrowseMode.Typing.Instance);
+        var emoji = char.ConvertFromUtf32(0x1F426);
+
+        var high = Press(typing, Char(emoji[0]));
+        var low = Press(high.State, Char(emoji[1]));
+
+        high.Effect.Should().BeNull();
+        low.Effect.Should().Be(Key(emoji));
+        low.State.Mode.Should().Be(BrowseMode.Typing.Instance);
+    }
+
+    [TestMethod]
+    public void The_picture_starts_typing_from_i_and_from_enter_on_a_field_and_copies_from_y()
+    {
+        var picture = Start().WithView(BrowseView.Picture);
+
+        Press(picture, Char('i')).State.Mode.Should().Be(BrowseMode.Typing.Instance);
+        Press(picture, Char('y')).Effect.Should().Be(new BrowseEffect.Copy());
+        var field = Press(picture.WithCursor(4, 10), Named(NamedKey.Enter));
+        field.State.Mode.Should().Be(BrowseMode.Typing.Instance);
+        field.Effect.Should().Be(new BrowseEffect.Focus(4));
+
+        Press(Start(), Char('i')).State.Mode.Should().Be(BrowseMode.Browsing.Instance, "the outline has no page to type into");
+    }
+
+    [TestMethod]
+    public void A_paste_goes_to_the_page_while_typing_and_into_a_prompt_as_one_line()
+    {
+        var typing = Start().WithMode(BrowseMode.Typing.Instance);
+        BrowseReducer.ReducePaste(typing, "a\nb").Effect.Should().Be(new BrowseEffect.Paste("a\nb"));
+
+        var url = Start().WithMode(new BrowseMode.EnteringUrl("https://"));
+        BrowseReducer.ReducePaste(url, "example.test/\npath").State.Mode
+            .Should().Be(new BrowseMode.EnteringUrl("https://example.test/ path"));
+
+        BrowseReducer.ReducePaste(Start(), "ignored").Effect.Should().BeNull();
+    }
+
+    private static BrowseEffect.PressKey Key(string key, EventModifiers modifiers = EventModifiers.None) =>
+        new(new PageKey(key, modifiers));
 }
 
 [TestClass]
@@ -377,6 +463,21 @@ public sealed class KeyDecoderTests
         Decode('G', ConsoleKey.G, shift: true).Should().Be(new BrowseKey.Text('G'));
         Decode(' ', ConsoleKey.Spacebar).Should().Be(new BrowseKey.Text(' '));
         Decode('é', 0).Should().Be(new BrowseKey.Text('é'));
+    }
+
+    [TestMethod]
+    public void Modified_keys_decode_with_their_modifiers()
+    {
+        KeyDecoder.Decode(new ConsoleKeyInfo('\0', ConsoleKey.LeftArrow, shift: true, alt: false, control: false))
+            .Should().Be(new BrowseKey.Named(NamedKey.Left) { Modifiers = EventModifiers.Shift });
+        KeyDecoder.Decode(new ConsoleKeyInfo('\0', ConsoleKey.RightArrow, shift: false, alt: false, control: true))
+            .Should().Be(new BrowseKey.Named(NamedKey.Right) { Modifiers = EventModifiers.Control });
+        KeyDecoder.Decode(new ConsoleKeyInfo('\0', ConsoleKey.Delete, shift: false, alt: false, control: false))
+            .Should().Be(new BrowseKey.Named(NamedKey.Delete));
+        KeyDecoder.Decode(new ConsoleKeyInfo('\u0016', ConsoleKey.V, shift: false, alt: false, control: true))
+            .Should().Be(new BrowseKey.Chord('v', EventModifiers.Control));
+        KeyDecoder.Decode(new ConsoleKeyInfo('b', ConsoleKey.B, shift: false, alt: true, control: false))
+            .Should().Be(new BrowseKey.Chord('b', EventModifiers.Alt));
     }
 
     [TestMethod]

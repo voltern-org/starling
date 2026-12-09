@@ -268,6 +268,12 @@ internal sealed class BrowseRun : IDisposable
         return this;
     }
 
+    public BrowseRun Paste(string text)
+    {
+        _input.Writer.TryWrite(new TerminalInput.Paste(text));
+        return this;
+    }
+
     public BrowseRun Resize(TerminalSize size)
     {
         _input.Writer.TryWrite(new TerminalInput.Resized(size));

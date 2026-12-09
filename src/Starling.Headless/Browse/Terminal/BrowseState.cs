@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Dom.Events;
+
 namespace Starling.Headless.Browse.Terminal;
 
 internal abstract record BrowseMode
@@ -16,6 +18,15 @@ internal abstract record BrowseMode
     internal sealed record EditingField(int Row, string Buffer) : BrowseMode;
 
     internal sealed record EnteringUrl(string Buffer) : BrowseMode;
+
+    /// <summary>
+    /// Keys go to the page, except Escape, which ends typing. <paramref name="HighSurrogate"/> is the first half of
+    /// a character whose second half has not arrived yet.
+    /// </summary>
+    internal sealed record Typing(char? HighSurrogate) : BrowseMode
+    {
+        internal static readonly Typing Instance = new(HighSurrogate: null);
+    }
 }
 
 internal enum BrowseView
@@ -45,9 +56,26 @@ internal abstract record BrowseEffect
     /// <summary>Scrolls the page under the picture view.</summary>
     internal sealed record ScrollPicture(PictureScroll Scroll) : BrowseEffect;
 
-    internal sealed record Click(ViewportPoint Point) : BrowseEffect;
+    /// <summary>Presses the primary button. <paramref name="Modifiers"/> holds the keys held with it.</summary>
+    internal sealed record Press(ViewportPoint Point, EventModifiers Modifiers) : BrowseEffect;
+
+    internal sealed record Release(ViewportPoint Point) : BrowseEffect;
 
     internal sealed record Hover(ViewportPoint Point) : BrowseEffect;
+
+    /// <summary>Moves the pointer with the primary button held, which extends a selection.</summary>
+    internal sealed record Drag(ViewportPoint Point) : BrowseEffect;
+
+    internal sealed record PressKey(PageKey Key) : BrowseEffect;
+
+    /// <summary>Pastes <paramref name="Text"/> into the page as the clipboard's text.</summary>
+    internal sealed record Paste(string Text) : BrowseEffect;
+
+    /// <summary>Copies the page's selection.</summary>
+    internal sealed record Copy : BrowseEffect;
+
+    /// <summary>Focuses the element of the outline row at <paramref name="Row"/>.</summary>
+    internal sealed record Focus(int Row) : BrowseEffect;
 
     internal sealed record Quit : BrowseEffect;
 }
@@ -116,13 +144,14 @@ internal sealed class BrowseState
     public BrowseState WithView(BrowseView view) => new(Outline, Cursor, Scroll, Mode, Status, view);
 
     /// <summary>
-    /// Replaces the outline and returns to browsing, since an edit's row index
-    /// belongs to the old outline. The cursor keeps its index, clamped, unless
-    /// <paramref name="toTop"/> is set.
+    /// Replaces the outline. Typing goes on, and other modes return to
+    /// browsing, since an edit's row index belongs to the old outline. The
+    /// cursor keeps its index, clamped, unless <paramref name="toTop"/> is set.
     /// </summary>
     public BrowseState WithOutline(PageOutline outline, bool toTop, int viewportHeight)
     {
-        var replaced = new BrowseState(outline, 0, 0, BrowseMode.Browsing.Instance, Status, View);
+        var mode = Mode is BrowseMode.Typing ? Mode : BrowseMode.Browsing.Instance;
+        var replaced = new BrowseState(outline, 0, 0, mode, Status, View);
         return toTop
             ? replaced.WithCursorAndScroll(0, 0, viewportHeight)
             : replaced.WithCursorAndScroll(Cursor, Scroll, viewportHeight);

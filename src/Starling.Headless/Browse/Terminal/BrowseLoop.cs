@@ -18,6 +18,9 @@ internal abstract record TerminalInput
 
     internal sealed record Pointer(PointerInput Value) : TerminalInput;
 
+    /// <summary>Text the user pasted into the terminal, with LF line breaks.</summary>
+    internal sealed record Paste(string Text) : TerminalInput;
+
     /// <summary>The terminal's answer to the Kitty graphics command for image <paramref name="ImageId"/>.</summary>
     internal sealed record GraphicsReply(int ImageId, bool Ok) : TerminalInput;
 }
@@ -189,6 +192,14 @@ internal sealed class TerminalScreen(Stream output)
         }
     }
 
+    /// <summary>Asks the terminal to put <paramref name="text"/> on the system clipboard. A terminal that does not
+    /// support it, or has it turned off, ignores the request.</summary>
+    public void Copy(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        Write(AnsiFrame.CopySequence(text));
+    }
+
     /// <summary>Sends a Program Status Protocol report built by <see cref="ProgramStatus"/>.</summary>
     public void Report(string report) => Write(report);
 
@@ -213,8 +224,9 @@ internal static class AnsiFrame
     public const int PictureImageId = 1;
     public const int QueryImageId = 2;
 
-    public const string EnterSequence = "\u001B[?1049h\u001B[?7l\u001B[?25l\u001B[2J";
-    public const string LeaveSequence = PointerOffSequence + "\u001B[0m\u001B[?25h\u001B[?7h\u001B[?1049l";
+    // Bracketed paste (2004) marks pasted text, so a paste is not read as keys.
+    public const string EnterSequence = "\u001B[?1049h\u001B[?7l\u001B[?25l\u001B[?2004h\u001B[2J";
+    public const string LeaveSequence = PointerOffSequence + "\u001B[?2004l\u001B[0m\u001B[?25h\u001B[?7h\u001B[?1049l";
 
     // Press (1000), drag (1002) and any-motion (1003) tracking with SGR
     // coordinates (1006). A terminal without 1003 still reports clicks.
@@ -258,6 +270,9 @@ internal static class AnsiFrame
 
         return builder.ToString();
     }
+
+    /// <summary>Builds the OSC 52 request that sets the system clipboard to <paramref name="text"/>.</summary>
+    public static string CopySequence(string text) => "\u001B]52;c;" + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) + "\u001B\\";
 
     /// <summary>
     /// Builds the question whether the terminal can read the four-byte shared
@@ -325,6 +340,7 @@ internal static class AnsiFrame
 internal static class BrowseLoop
 {
     public const string LoadingStatus = "Loading…";
+    public const string CopiedStatus = "Copied";
 
     /// <summary>
     /// Runs the browser until the user quits, then returns <see cref="BrowseApp.ExitQuit"/>.
@@ -373,7 +389,16 @@ internal static class BrowseLoop
 
                         break;
                     case TerminalInput.Key key:
-                        var (reduced, effect) = BrowseReducer.Reduce(state, key.Value, OutlineRenderer.ViewportHeight(size));
+                        var height = OutlineRenderer.ViewportHeight(size);
+                        var (reduced, effect) = BrowseReducer.Reduce(state, key.Value, height);
+                        if (effect is BrowseEffect.PressKey first)
+                        {
+                            (reduced, var keys, pending) = TakeTyping(input, reduced, first.Key, height);
+                            var typed = Apply(reduced, await driver.PressKeysAsync(keys, ct).WaitAsync(ct), toTop: false, size);
+                            (state, picture) = (typed, await CurrentPictureAsync(driver, typed, ct));
+                            break;
+                        }
+
                         (state, picture, var quit) = await HandleAsync(driver, screen, reduced, effect, picture, placed, size, ct);
                         if (quit)
                         {
@@ -385,11 +410,22 @@ internal static class BrowseLoop
                         (reduced, effect) = BrowseReducer.ReducePointer(state, pointer.Value, placed);
                         (state, picture, _) = await HandleAsync(driver, screen, reduced, effect, picture, placed, size, ct);
                         break;
+                    case TerminalInput.Paste paste:
+                        (reduced, effect) = BrowseReducer.ReducePaste(state, paste.Text);
+                        (state, picture, _) = await HandleAsync(driver, screen, reduced, effect, picture, placed, size, ct);
+                        break;
                     case TerminalInput.GraphicsReply reply:
                         screen.Accept(reply);
                         break;
                     default:
                         throw new InvalidOperationException($"Unknown input {next}.");
+                }
+
+                // The page may have written the clipboard from a key, a menu command or script.
+                if (driver.TakeCopiedText() is { } copied)
+                {
+                    screen.Copy(copied);
+                    state = state.WithStatus(CopiedStatus);
                 }
 
                 placed = Draw(screen, state, picture, size);
@@ -427,9 +463,21 @@ internal static class BrowseLoop
 
                 var hovered = Apply(next, changed, toTop: false, size);
                 return (hovered, await CurrentPictureAsync(driver, hovered, ct), false);
-            case BrowseEffect.Click click:
-                var clicked = await ClickAsync(driver, screen, next, click.Point, placed, size, ct);
-                return (clicked, await CurrentPictureAsync(driver, clicked, ct), false);
+            case BrowseEffect.Drag drag:
+                // A drag moves the selection, which changes the picture even when the DOM stays the same.
+                var dragged = await driver.HoverAsync(drag.Point, ct).WaitAsync(ct) is { } moved
+                    ? Apply(next, moved, toTop: false, size)
+                    : next;
+                return (dragged, await CurrentPictureAsync(driver, dragged, ct), false);
+            case BrowseEffect.Press press:
+                var pressed = FollowFocus(next, await driver.PressAsync(press.Point, press.Modifiers, ct).WaitAsync(ct), size);
+                return (pressed, await CurrentPictureAsync(driver, pressed, ct), false);
+            case BrowseEffect.Release release:
+                var released = await ReleaseAsync(driver, screen, next, release.Point, placed, size, ct);
+                return (released, await CurrentPictureAsync(driver, released, ct), false);
+            case BrowseEffect.Paste or BrowseEffect.Copy or BrowseEffect.Focus:
+                var edited = Apply(next, await Edit(driver, effect, ct).WaitAsync(ct), toTop: false, size);
+                return (edited, await CurrentPictureAsync(driver, edited, ct), false);
             default:
                 var driven = await RunEffectAsync(driver, screen, next, effect, placed, size, ct);
                 return (driven, await CurrentPictureAsync(driver, driven, ct), false);
@@ -437,20 +485,21 @@ internal static class BrowseLoop
     }
 
     /// <summary>
-    /// Merges a run of waiting pointer moves or size changes into the last one
+    /// Merges a run of waiting pointer moves, drags or size changes into the last one
     /// and wheel notches into one scroll, so a fast mouse or a window drag does
     /// not queue a picture per step. Returns the first input that does not
     /// merge as pending.
     /// </summary>
     private static (TerminalInput Input, TerminalInput? Pending) Coalesce(ChannelReader<TerminalInput> reader, TerminalInput input)
     {
-        while (input is TerminalInput.Resized or TerminalInput.Pointer { Value: PointerInput.Move or PointerInput.Wheel }
+        while (input is TerminalInput.Resized or TerminalInput.Pointer { Value: PointerInput.Move or PointerInput.Drag or PointerInput.Wheel }
             && reader.TryRead(out var next))
         {
             switch (input, next)
             {
                 case (TerminalInput.Resized, TerminalInput.Resized):
                 case (TerminalInput.Pointer { Value: PointerInput.Move }, TerminalInput.Pointer { Value: PointerInput.Move }):
+                case (TerminalInput.Pointer { Value: PointerInput.Drag }, TerminalInput.Pointer { Value: PointerInput.Drag }):
                     input = next;
                     break;
                 case (TerminalInput.Pointer { Value: PointerInput.Wheel a }, TerminalInput.Pointer { Value: PointerInput.Wheel b }):
@@ -464,7 +513,7 @@ internal static class BrowseLoop
         return (input, null);
     }
 
-    private static async Task<BrowseState> ClickAsync(
+    private static async Task<BrowseState> ReleaseAsync(
         PageDriver driver,
         TerminalScreen screen,
         BrowseState state,
@@ -473,22 +522,56 @@ internal static class BrowseLoop
         TerminalSize size,
         CancellationToken ct)
     {
-        // Keeping the picture up holds mouse reporting on while the button is down.
+        // A release can follow a link. Keeping the picture up holds mouse reporting on.
         screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size), placed);
         screen.Report(ProgramStatus.Working("Loading page"));
-        var result = await driver.ClickAsync(point, ct).WaitAsync(ct);
+        var result = await driver.ReleaseAsync(point, ct).WaitAsync(ct);
         screen.Report(ProgramStatus.Idle);
-        var height = OutlineRenderer.ViewportHeight(size);
-        return result switch
+        return FollowFocus(state, result, size);
+    }
+
+    /// <summary>
+    /// Shows the result of a press or release on the page. Typing starts when
+    /// focus landed on a text control or editing host, and stops when it left
+    /// one. A new page starts in browsing.
+    /// </summary>
+    private static BrowseState FollowFocus(BrowseState state, DriveResult result, TerminalSize size)
+    {
+        var shown = Apply(state, result, toTop: false, size);
+        return result is DriveResult.Loaded { TakesText: true } && shown.Outline.Url == state.Outline.Url
+            ? shown.WithMode(shown.Mode as BrowseMode.Typing ?? BrowseMode.Typing.Instance)
+            : shown.WithMode(BrowseMode.Browsing.Instance);
+    }
+
+    /// <summary>
+    /// Reduces the keys already waiting behind the first typed key, while they
+    /// type too, so a fast typist or a key repeat costs one settle. Returns the
+    /// first input that does not type as pending.
+    /// </summary>
+    private static (BrowseState State, List<PageKey> Keys, TerminalInput? Pending) TakeTyping(
+        ChannelReader<TerminalInput> reader,
+        BrowseState state,
+        PageKey first,
+        int height)
+    {
+        List<PageKey> keys = [first];
+        while (reader.TryRead(out var next))
         {
-            ClickResult.Done done => Apply(state, done.Result, toTop: false, size),
-            ClickResult.EditRow edit => state
-                .WithOutline(edit.Outline, toTop: false, height)
-                .WithCursor(edit.Row, height)
-                .WithStatus("")
-                .WithMode(new BrowseMode.EditingField(edit.Row, edit.Outline.Rows[edit.Row].FieldText)),
-            _ => throw new InvalidOperationException($"Unknown result {result}."),
-        };
+            if (next is not TerminalInput.Key key
+                || BrowseReducer.Reduce(state, key.Value, height) is not { State.Mode: BrowseMode.Typing } typed
+                || typed.Effect is not (BrowseEffect.PressKey or null))
+            {
+                return (state, keys, next);
+            }
+
+            state = typed.State;
+            if (typed.Effect is BrowseEffect.PressKey press)
+            {
+                keys.Add(press.Key);
+            }
+        }
+
+        return (state, keys, null);
     }
 
     private static Task<PagePicture?> TakePictureAsync(PageDriver driver, PictureScroll scroll, CancellationToken ct) =>
@@ -531,18 +614,31 @@ internal static class BrowseLoop
         return Apply(state, result, toTop: effect is BrowseEffect.OpenUrl, size);
     }
 
-    /// <summary>Shows a driver result. A new URL always starts at the top of the outline.</summary>
-    private static BrowseState Apply(BrowseState state, DriveResult result, bool toTop, TerminalSize size) =>
-        result switch
+    /// <summary>Shows a driver result. A new URL starts at the top of the outline, in browsing.</summary>
+    private static BrowseState Apply(BrowseState state, DriveResult result, bool toTop, TerminalSize size)
+    {
+        switch (result)
         {
-            DriveResult.Loaded loaded => state
-                .WithOutline(
-                    loaded.Outline,
-                    toTop: toTop || loaded.Outline.Url != state.Outline.Url,
-                    OutlineRenderer.ViewportHeight(size))
-                .WithStatus(loaded.Outline.HttpStatus is >= 400 and var status ? $"HTTP {status}" : ""),
-            DriveResult.Failed failed => state.WithStatus(failed.Message),
-            _ => throw new InvalidOperationException($"Unknown result {result}."),
+            case DriveResult.Loaded loaded:
+                var moved = loaded.Outline.Url != state.Outline.Url;
+                var shown = state
+                    .WithOutline(loaded.Outline, toTop: toTop || moved, OutlineRenderer.ViewportHeight(size))
+                    .WithStatus(loaded.Outline.HttpStatus is >= 400 and var status ? $"HTTP {status}" : "");
+                return moved ? shown.WithMode(BrowseMode.Browsing.Instance) : shown;
+            case DriveResult.Failed failed:
+                return state.WithStatus(failed.Message);
+            default:
+                throw new InvalidOperationException($"Unknown result {result}.");
+        }
+    }
+
+    private static Task<DriveResult> Edit(PageDriver driver, BrowseEffect effect, CancellationToken ct) =>
+        effect switch
+        {
+            BrowseEffect.Paste paste => driver.PasteAsync(paste.Text, ct),
+            BrowseEffect.Copy => driver.CopyAsync(ct),
+            BrowseEffect.Focus focus => driver.FocusAsync(focus.Row, ct),
+            _ => throw new InvalidOperationException($"Effect {effect} is not an edit."),
         };
 
     private static Task<DriveResult> Drive(PageDriver driver, BrowseEffect effect, CancellationToken ct) =>

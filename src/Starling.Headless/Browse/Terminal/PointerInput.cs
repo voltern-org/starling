@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using System.Text;
+using Starling.Dom.Events;
 
 namespace Starling.Headless.Browse.Terminal;
 
@@ -14,11 +15,17 @@ internal abstract record PointerInput
     {
     }
 
-    /// <summary>The primary button went down.</summary>
-    internal sealed record Click(ScreenCell Cell) : PointerInput;
+    /// <summary>The primary button went down. <paramref name="Modifiers"/> holds Shift, Alt and Control.</summary>
+    internal sealed record Press(ScreenCell Cell, EventModifiers Modifiers) : PointerInput;
 
-    /// <summary>The pointer moved, with or without a button held.</summary>
+    /// <summary>The primary button went up.</summary>
+    internal sealed record Release(ScreenCell Cell) : PointerInput;
+
+    /// <summary>The pointer moved with no button held, or with a button other than the primary one.</summary>
     internal sealed record Move(ScreenCell Cell) : PointerInput;
+
+    /// <summary>The pointer moved with the primary button held.</summary>
+    internal sealed record Drag(ScreenCell Cell) : PointerInput;
 
     /// <summary>Positive scrolls down.</summary>
     internal sealed record Wheel(int Lines) : PointerInput;
@@ -26,7 +33,8 @@ internal abstract record PointerInput
 
 /// <summary>
 /// Splits the console key stream into keys, SGR mouse reports
-/// (<c>ESC [ &lt; button ; column ; row M</c>) and Kitty graphics replies
+/// (<c>ESC [ &lt; button ; column ; row M</c>), bracketed pastes
+/// (<c>ESC [ 200 ~ text ESC [ 201 ~</c>) and Kitty graphics replies
 /// (<c>ESC _ G i=id ; message ESC \</c>). .NET passes an escape sequence it
 /// does not know through one character at a time.
 /// </summary>
@@ -35,8 +43,11 @@ internal sealed class TerminalInputDecoder
     private const char Escape = '\u001B';
     private const int MaxSequenceLength = 32;
     private const int MaxReplyLength = 128;
+    private const string PasteStart = "200";
+    private const string PasteEnd = "\u001B[201~";
 
     private readonly StringBuilder _sequence = new();
+    private readonly StringBuilder _paste = new();
     private State _state;
 
     private enum State
@@ -46,6 +57,7 @@ internal sealed class TerminalInputDecoder
         Sequence,
         Reply,
         ReplyEscape,
+        Paste,
     }
 
     /// <summary>
@@ -58,6 +70,8 @@ internal sealed class TerminalInputDecoder
         var c = info.KeyChar;
         switch (_state)
         {
+            case State.Paste:
+                return FeedPaste(c);
             case State.Escape when c == '[':
                 _state = State.Sequence;
                 _sequence.Clear();
@@ -86,6 +100,10 @@ internal sealed class TerminalInputDecoder
             case State.Escape:
                 _state = State.Ground;
                 return [new TerminalInput.Key(new BrowseKey.Named(NamedKey.Escape)), .. Decode(info, moreQueued)];
+            case State.Sequence when c == '~' && _sequence.Equals(PasteStart.AsSpan()):
+                _state = State.Paste;
+                _paste.Clear();
+                return [];
             case State.Sequence when c is >= '@' and <= '~':
                 _state = State.Ground;
                 return ParseSgrMouse(_sequence.ToString(), c) is { } pointer ? [new TerminalInput.Pointer(pointer)] : [];
@@ -100,6 +118,22 @@ internal sealed class TerminalInputDecoder
             default:
                 return Decode(info, moreQueued);
         }
+    }
+
+    // Line breaks arrive as CR or CR LF, and the page takes LF.
+    private IReadOnlyList<TerminalInput> FeedPaste(char c)
+    {
+        _paste.Append(c);
+        if (c != '~' || _paste.Length < PasteEnd.Length
+            || !_paste.ToString(_paste.Length - PasteEnd.Length, PasteEnd.Length).Equals(PasteEnd, StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        _state = State.Ground;
+        var text = _paste.ToString(0, _paste.Length - PasteEnd.Length).ReplaceLineEndings("\n");
+        _paste.Clear();
+        return text.Length == 0 ? [] : [new TerminalInput.Paste(text)];
     }
 
     private IReadOnlyList<TerminalInput> Decode(ConsoleKeyInfo info, bool moreQueued)
@@ -134,7 +168,7 @@ internal sealed class TerminalInputDecoder
         return null;
     }
 
-    /// <summary>Returns null for reports the browser ignores: releases, other buttons, sideways wheels.</summary>
+    /// <summary>Returns null for reports the browser ignores: presses and releases of other buttons, and sideways wheels.</summary>
     internal static PointerInput? ParseSgrMouse(string parameters, char final)
     {
         if (parameters.Length < 2 || parameters[0] != '<' || final is not ('M' or 'm'))
@@ -153,7 +187,7 @@ internal sealed class TerminalInputDecoder
             return null;
         }
 
-        // The low two bits name the button; 4, 8 and 16 are Shift, Alt and Ctrl.
+        // The low two bits name the button, 3 for none; 4, 8 and 16 are Shift, Alt and Ctrl.
         const int MotionFlag = 32;
         const int WheelFlag = 64;
         var cell = new ScreenCell(column - 1, row - 1);
@@ -167,11 +201,20 @@ internal sealed class TerminalInputDecoder
             };
         }
 
+        var primary = (button & 3) == 0;
         if ((button & MotionFlag) != 0)
         {
-            return new PointerInput.Move(cell);
+            return primary ? new PointerInput.Drag(cell) : new PointerInput.Move(cell);
         }
 
-        return final == 'M' && (button & 3) == 0 ? new PointerInput.Click(cell) : null;
+        if (!primary)
+        {
+            return null;
+        }
+
+        var modifiers = ((button & 4) != 0 ? EventModifiers.Shift : EventModifiers.None)
+            | ((button & 8) != 0 ? EventModifiers.Alt : EventModifiers.None)
+            | ((button & 16) != 0 ? EventModifiers.Control : EventModifiers.None);
+        return final == 'M' ? new PointerInput.Press(cell, modifiers) : new PointerInput.Release(cell);
     }
 }

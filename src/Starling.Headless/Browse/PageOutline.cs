@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Dom.Events;
 using Starling.Engine.Accessibility;
 
 namespace Starling.Headless.Browse;
@@ -55,7 +56,8 @@ internal abstract record DriveResult
     {
     }
 
-    internal sealed record Loaded(PageOutline Outline) : DriveResult;
+    /// <summary><paramref name="TakesText"/> is whether the focused element is a text control or editing host.</summary>
+    internal sealed record Loaded(PageOutline Outline, bool TakesText) : DriveResult;
 
     internal sealed record Failed(string Message) : DriveResult;
 }
@@ -100,14 +102,5 @@ internal readonly record struct PicturePoint(double X, double Y);
 /// <summary>A point in the page's viewport, in CSS pixels from its top left.</summary>
 internal readonly record struct ViewportPoint(double X, double Y);
 
-internal abstract record ClickResult
-{
-    private ClickResult()
-    {
-    }
-
-    internal sealed record Done(DriveResult Result) : ClickResult;
-
-    /// <summary>The click focused the <see cref="RowKind.Field"/> row <paramref name="Row"/> of <paramref name="Outline"/>.</summary>
-    internal sealed record EditRow(PageOutline Outline, int Row) : ClickResult;
-}
+/// <summary>A UI Events <c>key</c> value, such as <c>a</c> or <c>ArrowLeft</c>, and the modifiers held with it.</summary>
+internal readonly record struct PageKey(string Key, EventModifiers Modifiers);
