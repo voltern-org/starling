@@ -190,6 +190,52 @@ public sealed class FormControlChromeTests
         BitmapPixels.CountNonWhite(bmp).Should().Be(0, "::placeholder { opacity: 0 } hides the placeholder text");
     }
 
+    [TestMethod]
+    [Spec("css-pseudo-4", "https://drafts.csswg.org/css-pseudo-4/#placeholder-pseudo", section: "4.3")]
+    public void Placeholder_pseudo_element_color_paints_the_placeholder()
+    {
+        using var bmp = Render(
+            "<style>input::placeholder{color:#ff0000}</style>" +
+            "<body><input type=\"text\" placeholder=\"Search here\"" +
+            " style=\"position:absolute;left:10px;top:10px;width:200px;border:none\"></body>");
+
+        CountRed(bmp).Should().BeGreaterThan(0, "::placeholder { color } colours the placeholder text");
+    }
+
+    // ----- range ---------------------------------------------------------------
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-range-control", section: "15.5.13")]
+    [Spec("css-ui-4", "https://drafts.csswg.org/css-ui-4/#widget-accent", section: "6.1")]
+    [DataRow("ltr", 10, 11, 52, 56)]
+    [DataRow("rtl", 93, 97, 136, 139)]
+    public void Range_paints_its_value_from_the_low_end_in_the_accent_color(string direction, int minXFrom, int minXTo, int maxXFrom, int maxXTo)
+    {
+        // A 129px track at x 10; the 16px thumb's centre travels 113px, so the value 25 puts it 28.25px
+        // from the low end. The track up to the thumb and the thumb take the accent color.
+        using var bmp = Render(
+            "<body><input type=range value=25" +
+            $" style=\"position:absolute;left:10px;top:10px;margin:0;direction:{direction};accent-color:#ff0000\"></body>");
+
+        var extent = RedExtent(bmp);
+        extent.Should().NotBeNull();
+        extent!.Value.MinX.Should().BeInRange(minXFrom, minXTo);
+        extent.Value.MaxX.Should().BeInRange(maxXFrom, maxXTo);
+        (extent.Value.MinY, extent.Value.MaxY).Should().Be((10, 25), "the thumb fills the 16px box height");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-range-control", section: "15.5.13")]
+    public void Range_without_an_accent_color_paints_a_blue_thumb_and_a_gray_track()
+    {
+        using var bmp = Render("<body><input type=range style=\"position:absolute;left:10px;top:10px;margin:0\"></body>");
+
+        BitmapPixels.Count(bmp, static (r, g, b, _) => r < 40 && g is > 90 and < 140 && b > 220)
+            .Should().BeGreaterThan(100, "the thumb and the low part of the track are blue");
+        BitmapPixels.Count(bmp, static (r, g, b, _) => r is > 180 and < 245 && Math.Abs(r - g) <= 4 && Math.Abs(g - b) <= 4)
+            .Should().BeGreaterThan(20, "the high part of the track is gray");
+    }
+
     // ----- appearance: none --------------------------------------------------
 
     [TestMethod]

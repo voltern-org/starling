@@ -30,10 +30,10 @@ public sealed partial class DisplayListBuilder
     /// </summary>
     private const double OverdrawMargin = 64d;
 
-    /// <summary>UA default ::placeholder gray — what Chromium uses
-    /// (#757575) on a light scheme; distinct from the #767676 control border
-    /// only by happenstance, both read as "muted".</summary>
-    private static readonly CssColor PlaceholderColor = new(117, 117, 117, 255);
+    // Chrome's range control colors in a light color scheme.
+    private static readonly CssColor RangeAccentColor = new(0, 117, 255, 255);
+    private static readonly CssColor RangeTrackColor = new(239, 239, 239, 255);
+    private static readonly CssColor RangeTrackBorderColor = new(178, 178, 178, 255);
 
     /// <summary>Host abort signal — see Painter.LayoutDocumentWithStyle.
     /// Observed by the box-tree walk so a Stop arriving during paint of a very
@@ -2560,6 +2560,12 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
+        if (name == "input" && string.Equals(element.GetAttribute("type")?.Trim(), "range", StringComparison.OrdinalIgnoreCase))
+        {
+            EmitRangeSlider(element, new Rect(x, y, w, h), list, current, cull, style);
+            return;
+        }
+
         var color = style.GetColor(PropertyId.Color);
         if (color.A == 0)
         {
@@ -2602,7 +2608,7 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        // <input>: only checkbox/radio carry glyph chrome, and only when
+        // Other inputs: only checkbox/radio carry glyph chrome, and only when
         // checked. Checkedness is attribute-backed in Starling.Dom — the IDL
         // `checked` setter writes the content attribute (HtmlFormControls),
         // so attribute presence IS the live state.
@@ -2643,6 +2649,50 @@ public sealed partial class DisplayListBuilder
             var r = d / 2d;
             Emit(list, new FillRoundedRect(dotRect, CornerRadii.Uniform(r, r, r, r), color), dotRect, current, cull);
         }
+    }
+
+    /// <summary>
+    /// HTML §15.5.13: a range control depicts a horizontal slider whose lowest value is on the left, or on the
+    /// right when <c>direction</c> is <c>rtl</c>. The track and thumb follow Chrome: a 4px rounded track, filled
+    /// from the low end to the thumb, and a 16px round thumb, both in the CSS UI 4 accent color.
+    /// </summary>
+    private static void EmitRangeSlider(Element element, Rect box, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    {
+        const double thumbSize = 16d;
+        const double trackHeight = 4d;
+        var thumb = Math.Min(thumbSize, Math.Min(box.Width, box.Height));
+        var min = HtmlInputTypes.Minimum(element, "range") ?? 0;
+        var max = Math.Max(min, HtmlInputTypes.Maximum(element, "range") ?? 100);
+        var value = HtmlInputTypes.StringToNumber("range", HtmlFormControls.Value(element)) ?? min;
+        var fraction = max > min ? Math.Clamp((value - min) / (max - min), 0, 1) : 0;
+        var rtl = style.Get(PropertyId.Direction) is CssKeyword { Name: var direction }
+            && direction.Equals("rtl", StringComparison.OrdinalIgnoreCase);
+        if (rtl)
+        {
+            fraction = 1 - fraction;
+        }
+
+        var accent = style.Get(PropertyId.AccentColor) is CssKeyword ? RangeAccentColor : style.GetColor(PropertyId.AccentColor);
+        var centerX = box.X + (thumb / 2d) + (fraction * (box.Width - thumb));
+        var centerY = box.Y + (box.Height / 2d);
+        var radius = trackHeight / 2d;
+        var track = new Rect(box.X, centerY - radius, box.Width, trackHeight);
+        var radii = CornerRadii.Uniform(radius, radius, radius, radius);
+        Emit(list, new FillRoundedRect(track, radii, RangeTrackColor), track, current, cull);
+        Emit(list, new StrokeRoundedRect(track, radii, RangeTrackBorderColor, 1d), track, current, cull);
+
+        // The fill runs from the low end to the thumb.
+        var filled = rtl
+            ? new Rect(centerX, track.Y, track.X + track.Width - centerX, trackHeight)
+            : new Rect(track.X, track.Y, centerX - track.X, trackHeight);
+        if (filled.Width > 0)
+        {
+            Emit(list, new FillRoundedRect(filled, radii, accent), filled, current, cull);
+        }
+
+        var thumbRect = new Rect(centerX - (thumb / 2d), centerY - (thumb / 2d), thumb, thumb);
+        var thumbRadius = thumb / 2d;
+        Emit(list, new FillRoundedRect(thumbRect, CornerRadii.Uniform(thumbRadius, thumbRadius, thumbRadius, thumbRadius), accent), thumbRect, current, cull);
     }
 
     /// <summary>
@@ -2807,14 +2857,6 @@ public sealed partial class DisplayListBuilder
         DisplayList list, Matrix2D currentTransform, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
         var color = style?.GetColor(PropertyId.Color) ?? CssColor.Black;
-        // HTML placeholder text renders muted (the UA ::placeholder default —
-        // a mid gray) rather than in the element's own color. The box-tree
-        // builder marks the synthesized placeholder TextBox.
-        if (text.IsPlaceholder)
-        {
-            color = PlaceholderColor;
-        }
-
         var fontSize = style?.Get(PropertyId.FontSize) switch
         {
             CssLength len => Starling.Layout.Block.BlockLayout.ToPx(len),

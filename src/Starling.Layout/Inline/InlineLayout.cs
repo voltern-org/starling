@@ -1495,11 +1495,18 @@ internal sealed partial class InlineLayout
     /// range track, a file control's button (the line plus 1px padding and a
     /// 2px border on each side), else one line.</summary>
     private static double WidgetContentHeight(Element? element, double lineHeight)
-        => element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input && input.GetAttribute("type")?.Trim() is { } type
-            ? type.Equals("range", StringComparison.OrdinalIgnoreCase) ? 16
-                : type.Equals("file", StringComparison.OrdinalIgnoreCase) ? lineHeight + 6
-                : lineHeight
-            : lineHeight;
+        => IsRangeInput(element) ? RangeTrackHeight
+            : element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
+                && input.GetAttribute("type")?.Trim() is { } type && type.Equals("file", StringComparison.OrdinalIgnoreCase)
+                ? lineHeight + 6
+                : lineHeight;
+
+    /// <summary>Chrome's content height of a range control, inline or blockified.</summary>
+    internal const double RangeTrackHeight = 16;
+
+    internal static bool IsRangeInput(Element? element)
+        => element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
+            && input.GetAttribute("type")?.Trim() is { } type && type.Equals("range", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c> and
     /// <c>&lt;select&gt;</c>.</summary>

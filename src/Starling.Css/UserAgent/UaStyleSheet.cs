@@ -215,6 +215,8 @@ public static class UaStyleSheet
           overflow-clip-margin: 0 !important;
         }
         input[type=image i] { overflow-clip-margin: content-box !important; }
+        /* CSS Pseudo 4 §4.3 leaves the placeholder's look to the UA. Chrome's muted gray. */
+        ::placeholder { color: #757575; }
         button, input[type="submit"], input[type="button"], input[type="reset"] {
           background-color: #efefef;
           border-style: outset;

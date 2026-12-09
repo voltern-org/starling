@@ -284,10 +284,15 @@ public sealed class FormControlLayoutTests
             <div><input id=line style="padding:0; border:0"></div>
             <div><input id=range type=range></div>
             <div><input id=file type=file></div>
+            <div style="position:relative;height:20px"><input id=absrange type=range style="position:absolute"></div>
+            <div><input id=blockrange type=range style="display:block"></div>
             </body>
             """, new Size(800, 600));
 
         ById(root, "range").Frame.Height.Should().Be(16);
+        ById(root, "absrange").Frame.Height.Should().Be(16, "a blockified range keeps its track height");
+        ById(root, "blockrange").Frame.Height.Should().Be(16, "a blockified range keeps its track height");
+        ById(root, "blockrange").Frame.Width.Should().Be(129, "a blockified range keeps its track width");
         ById(root, "file").Frame.Height.Should().Be(ById(root, "line").Frame.Height + 6);
     }
 

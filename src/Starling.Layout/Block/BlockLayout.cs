@@ -252,6 +252,12 @@ internal sealed partial class BlockLayout
             return _inline.LayoutBlockTextarea(parent, containerWidth);
         }
 
+        // HTML §15.5.13: a blockified range control keeps its track height.
+        if (parent is not InlineBox && Inline.InlineLayout.IsRangeInput(parent.Element))
+        {
+            return Inline.InlineLayout.RangeTrackHeight;
+        }
+
         if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode)
         {
             if (containerHeight is { } inlineSize && parent.Children.TrueForAll(
@@ -1276,6 +1282,11 @@ internal sealed partial class BlockLayout
             // §15.5.15).
             _inline.LayoutBlockTextControl(box, available);
             tentative = box.TextControlWidth ?? 0;
+        }
+        else if (box is not InlineBox && Inline.InlineLayout.IsRangeInput(box.Element))
+        {
+            // HTML §15.5.13: a blockified range control keeps its track width.
+            tentative = _inline.InputContentWidth(box);
         }
         else if (box is not InlineBox && Inline.InlineLayout.IsTextarea(box.Element))
         {
