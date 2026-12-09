@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Embed the engine — Starling</title>
+  <meta name="description" content="Add the Starling engine to a .NET app or test, or call it from C, C++, Swift and other languages.">
+  <meta name="theme-color" content="#f4f2ed">
+  <link rel="icon" type="image/svg+xml" href="../../img/logo.svg">
+  <link rel="stylesheet" href="../../css/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="bar">
+    <a class="brand" href="../../" aria-label="Starling home">
+      <img src="../../img/logo.svg" alt="" width="28" height="30">
+      <span>Starling</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="../../#uses">Uses</a>
+      <a href="../../#inside">Inside</a>
+      <a href="https://github.com/voltern-org/starling">GitHub</a>
+    </nav>
+    <button class="inspect-toggle" type="button" aria-pressed="false" title="Show layout boxes (press I)">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15"/><rect x="6" y="6" width="8" height="8"/></svg>
+      <span>Inspect</span>
+    </button>
+  </header>
+
+  <main id="main" class="doc">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="../../">Starling</a> <span aria-hidden="true">/</span> Docs</nav>
+    <h1>Embed the engine</h1>
+
+    <section aria-labelledby="install">
+      <h2 id="install">Install</h2>
+      <pre class="code" aria-label="Add the engine package"><code><span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>
+      <p>The package targets .NET 11. On Linux, AVIF images need libavif, and very large JPEG images need libturbojpeg.</p>
+      <p>Starling is not a sandbox. Load only pages you trust.</p>
+    </section>
+
+    <section aria-labelledby="load">
+      <h2 id="load">Load a page</h2>
+      <p>A <code>PageSession</code> holds one page. It has no window. Your app shows the frames it renders.</p>
+      <pre class="code" aria-label="Load a page"><code>using Starling.Engine;
+
+await using var page = new PageSession(new RenderOptions(new ViewportSize(800, 600)));
+
+var load = await page.NavigateAsync("https://example.com/");
+if (load.IsErr)
+{
+    throw new InvalidOperationException(load.Error.Message);
+}
+
+var headings = await page.QueryAsync("h1");
+Console.WriteLine(headings[0].Text);
+
+using var frame = await page.RenderAsync();
+// frame.Rgba holds top-down RGBA bytes, frame.Width * 4 bytes per row.</code></pre>
+    </section>
+
+    <section aria-labelledby="test">
+      <h2 id="test">Test your pages</h2>
+      <p>The engine runs inside the test process. There is no browser to install or start.</p>
+      <pre class="code" aria-label="Create a test project"><code><span class="prompt">$</span> dotnet new mstest -n PageTests
+<span class="prompt">$</span> cd PageTests
+<span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>
+      <p>This test fills in a sign-up form, submits it, and checks the greeting, the console and a screenshot.</p>
+      <pre class="code" aria-label="Sign-up test"><code>using Microsoft.Extensions.Logging;
+using Starling.Engine;
+
+[TestClass]
+public sealed class SignupTests
+{
+    [TestMethod]
+    public async Task Greets_the_new_user()
+    {
+        await using var page = new PageSession(new RenderOptions(new ViewportSize(1024, 768)));
+
+        var load = await page.NavigateAsync("http://localhost:5000/signup");
+        Assert.IsTrue(load.IsOk, load.IsErr ? load.Error.Message : null);
+        await page.WhenLoadedAsync();
+
+        await page.FocusAsync("#name");
+        await page.TypeTextAsync("Ada");
+        Assert.IsTrue((await page.ClickAsync("button[type=submit]")).IsOk);
+
+        var greeting = await page.QueryAsync("#greeting");
+        Assert.AreEqual("Hello, Ada", greeting[0].Text);
+
+        var console = await page.GetConsoleAsync();
+        Assert.IsFalse(console.Any(entry =&gt; entry.Level &gt;= LogLevel.Error));
+
+        using var screenshot = await page.CaptureAsync();
+        Assert.AreEqual(1024, screenshot.Width);
+    }
+}</code></pre>
+      <pre class="code" aria-label="Run the tests"><code><span class="prompt">$</span> dotnet test</code></pre>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Call</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            <tr><td><code>WhenLoadedAsync</code></td><td>Waits until <code>load</code> fires, then up to 2 seconds more for the fetches the page starts. It waits at most 8 seconds.</td></tr>
+            <tr><td><code>ClickAsync(selector)</code></td><td>Scrolls the first match into view and clicks its center. If another element covers it, the click goes to that element, and the result is an error that names it.</td></tr>
+            <tr><td><code>FocusAsync(selector)</code></td><td>Focuses the first match.</td></tr>
+            <tr><td><code>TypeTextAsync(text)</code></td><td>Types into the focused text field, one key at a time.</td></tr>
+            <tr><td><code>PressKeyAsync(key)</code></td><td>Presses a key such as <code>Enter</code> or <code>ArrowLeft</code>, with any modifiers.</td></tr>
+            <tr><td><code>QueryAsync(selector)</code></td><td>Returns each match's tag, id, text, HTML and form value.</td></tr>
+            <tr><td><code>GetConsoleAsync</code></td><td>Returns the console messages, each with a time and a level.</td></tr>
+            <tr><td><code>CaptureAsync</code></td><td>Returns the same pixels as <code>RenderAsync</code>, as RGBA bytes.</td></tr>
+            <tr><td><code>AdvanceAsync(ms)</code></td><td>Runs the due timers and one animation frame at <code>ms</code> milliseconds after the navigation. There is no background frame loop, so the test decides when page time moves.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="other-languages">
+      <h2 id="other-languages">Other languages</h2>
+      <p>Any language that can call C can use the engine through a native shared library. The C interface is <a href="https://github.com/voltern-org/starling/blob/main/src/Starling.Native/starling.h"><code>starling.h</code></a>. Build the library from source for your platform:</p>
+      <pre class="code" aria-label="Build the native library"><code><span class="prompt">$</span> dotnet publish src/Starling.Native -c Release -r osx-arm64 -o out</code></pre>
+      <p>Ship <code>libwasmtime</code> in the same folder as the library. The engine loads it for pages that run scripts.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Language</th><th scope="col">Sample</th></tr></thead>
+          <tbody>
+            <tr><td>C</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/NativeHost">NativeHost</a></td></tr>
+            <tr><td>C++</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/ImGuiHost">ImGuiHost</a></td></tr>
+            <tr><td>Swift</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/SwiftHost">SwiftHost</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="reference">
+      <h2 id="reference">Reference</h2>
+      <p><a href="https://github.com/voltern-org/starling/blob/main/docs/page-session.md">Page sessions</a> lists every call, who owns each result, and the current limits.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p><strong>Starling</strong> · Apache 2.0 · <a href="https://voltern.net">Voltern</a></p>
+    <nav aria-label="Footer">
+      <a href="https://github.com/voltern-org/starling">Source</a>
+      <a href="https://github.com/voltern-org/starling/blob/main/CONTRIBUTING.md">Contributing</a>
+    </nav>
+  </footer>
+
+  <div class="inspector" aria-hidden="true">
+    <div class="ib ib-margin"></div>
+    <div class="ib ib-padding"></div>
+    <div class="ib ib-content"></div>
+    <div class="ib-label"><b></b> <span></span></div>
+  </div>
+
+  <script src="../../js/inspect.js" defer></script>
+</body>
+</html>
