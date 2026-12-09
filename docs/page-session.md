@@ -60,6 +60,7 @@ For GUI input, see [the host feature matrix](gui-host-input.md).
 | Compose text with an input method | `StartCompositionAsync`, `UpdateCompositionAsync`, `CommitCompositionAsync`, `CancelCompositionAsync` |
 | Read elements, CSS or accessibility | `QueryAsync`, `GetComputedStyleAsync`, `GetAccessibilityTreeAsync` |
 | Read diagnostics | `GetConsoleAsync`, `GetNetworkAsync` |
+| Read the shown document's `localStorage` or `sessionStorage` | `GetLocalStorageAsync`, `GetSessionStorageAsync` |
 | Run timers, scroll events and animation frames | `AdvanceAsync` |
 | Wait for the image, style sheet and script fetches in flight, for `fetch` and XMLHttpRequest completions, and for beacons and keepalive fetches | `WaitForResourceFetchesAsync` |
 | Show or hide the page | `SetVisibilityAsync` |
@@ -361,6 +362,7 @@ Every top-level load of an `http:`, `https:` or `blob:` URL is a Fetch navigatio
 - A `javascript:` URL runs in its own document from a later task, keeps the URL and fires no `navigate`. It is never fetched. It runs only when the document that started it has the same origin, and only when the document's policy allows inline script. When its result is a string, a new HTML document made from the string replaces the current one at the same URL and history entry, after the old one unloads. The new document has the old one's origin and no referrer. Any other result keeps the document. `NavigateAsync` with a `javascript:` URL queues it in the shown page, and the next `AdvanceAsync` runs it.
 - File URLs have an opaque origin, so their pages get no navigation entries and no `navigate` events.
 - Both `localStorage` and `sessionStorage` survive same-origin document loads in a `PageSession`. A separate `PageSession` gets separate stores. Frames use the host's stores for their own origin. Neither store persists to disk. A `localStorage` change fires `storage` as a task on every other window with the same storage key, on that window's own event loop. See [Origins and storage](#origins-and-storage) for `file:` and `data:` pages.
+- `GetLocalStorageAsync` and `GetSessionStorageAsync` return the items of the top-level document's window, in `key(n)` order, and run no script. Frames are not included. A page without a storage key returns its private items.
 - Storage belongs to the engine instance; sharing a `CookieJar` between `BrowserSession` instances does not share storage. Direct `StarlingEngine` renders share local storage but start a new session store and history per render.
 - `RenderOptions.Roz` sets budgets for one `StarlingEngine.RenderAsync` call. Each measures only that render, so other pages in the process and earlier renders never count against it. A render that goes over one returns a `RenderError` whose `LimitExceeded` names the limit, the stage, the measured value and the allowed value. Null turns a limit off.
 

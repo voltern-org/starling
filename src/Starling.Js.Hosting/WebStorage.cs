@@ -42,6 +42,15 @@ public sealed class StorageArea
 
     public string? GetItem(string key) => TryGet(key, out var value) ? value : null;
 
+    /// <summary>A copy of every item, in <c>key(n)</c> order.</summary>
+    public KeyValuePair<string, string>[] Snapshot()
+    {
+        lock (_lock)
+        {
+            return [.. _items];
+        }
+    }
+
     public void Set(string key, string value)
     {
         lock (_lock)

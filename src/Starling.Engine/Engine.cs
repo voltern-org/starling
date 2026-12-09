@@ -992,8 +992,9 @@ public sealed partial class StarlingEngine
                         }
                         return new LaidOutPage(
                             root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
-                            options.FontSize, staticLayoutInputs, fetched.Status, security, ownsHttp ? http : null,
-                            scrollState: scrollState);
+                            options.FontSize, staticLayoutInputs, fetched.Status,
+                            localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
+                            security, ownsHttp ? http : null, scrollState: scrollState);
                     }
 
                     // ---- Progressive path: run only parser-blocking scripts, paint,

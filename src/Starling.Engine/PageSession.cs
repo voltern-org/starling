@@ -327,6 +327,18 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<IReadOnlyList<PageNetworkEntry>> GetNetworkAsync(CancellationToken ct = default)
         => ReadAsync(_diagnostics.NetworkSnapshot, ct);
 
+    /// <summary>The shown document's <c>localStorage</c> items, in <c>key(n)</c> order. Frames are not included.
+    /// The read runs no script.</summary>
+    /// <exception cref="NoPageLoadedException">No page has loaded.</exception>
+    public Task<IReadOnlyList<PageStorageItem>> GetLocalStorageAsync(CancellationToken ct = default)
+        => ReadAsync<IReadOnlyList<PageStorageItem>>(() => StorageItems(RequirePage().LocalStorage), ct);
+
+    /// <summary>The shown document's <c>sessionStorage</c> items, in <c>key(n)</c> order. Frames are not included.
+    /// The read runs no script.</summary>
+    /// <exception cref="NoPageLoadedException">No page has loaded.</exception>
+    public Task<IReadOnlyList<PageStorageItem>> GetSessionStorageAsync(CancellationToken ct = default)
+        => ReadAsync<IReadOnlyList<PageStorageItem>>(() => StorageItems(RequirePage().SessionStorage), ct);
+
     /// <summary>
     /// Completes when every image, CSS image and <c>&lt;link&gt;</c> fetch the
     /// page has started so far has finished, the inserted scripts being
@@ -718,6 +730,9 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private LaidOutPage RequirePage() => _page ?? throw new NoPageLoadedException();
 
+    private static PageStorageItem[] StorageItems(StorageArea area)
+        => Array.ConvertAll(area.Snapshot(), static item => new PageStorageItem(item.Key, item.Value));
+
     // Every page a session loads stays live.
     private static PageScripting Live(LaidOutPage page) =>
         page.Scripting ?? throw new InvalidOperationException("The loaded page has no script context.");
@@ -1010,6 +1025,8 @@ public sealed record PageState
 /// <summary>A snapshot of one element. <see cref="Value"/> is the form control's current value, or null when the
 /// element is not a form control.</summary>
 public sealed record PageElement(string TagName, string Id, string Text, string Html, string? Value);
+
+public sealed record PageStorageItem(string Key, string Value);
 
 /// <summary>Whether the host shows the page, which <c>document.visibilityState</c> reports.</summary>
 public enum PageVisibility

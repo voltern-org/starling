@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Starling.Css.Cascade;
 using Starling.Dom;
+using Starling.Js.Hosting;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Incremental;
@@ -58,6 +59,8 @@ public sealed class LaidOutPage : IDisposable
         float? defaultFontSize,
         LayoutInputs? staticLayoutInputs,
         int? httpStatus,
+        StorageArea localStorage,
+        StorageArea sessionStorage,
         ConnectionSecurity? security = null,
         StarlingHttpClient? http = null,
         PageScripting? scripting = null,
@@ -75,6 +78,8 @@ public sealed class LaidOutPage : IDisposable
         Title = title;
         Security = security;
         HttpStatus = httpStatus;
+        LocalStorage = localStorage;
+        SessionStorage = sessionStorage;
         _images = images;
         _stylesheets = stylesheets;
         _webFonts = webFonts;
@@ -90,6 +95,10 @@ public sealed class LaidOutPage : IDisposable
 
     public BlockBox Root { get; }
     public Document Document { get; }
+
+    // The window's own areas, not a lookup by URL: a document with no storage key has a private area.
+    internal StorageArea LocalStorage { get; }
+    internal StorageArea SessionStorage { get; }
 
     /// <summary>True when an image or web font has arrived or gone since <see cref="Root"/> was laid out, which a
     /// layout must take up. A DOM change is not counted.</summary>
@@ -262,7 +271,7 @@ public sealed class LaidOutPage : IDisposable
         var successor = new LaidOutPage(
             root, Document, style, viewport, Url, Title,
             _images, _stylesheets, _webFonts, DefaultFontSize, staticLayoutInputs: null,
-            HttpStatus, Security, _http, _scripting, ScrollState);
+            HttpStatus, localStorage: LocalStorage, sessionStorage: SessionStorage, Security, _http, _scripting, ScrollState);
         // The incremental session owns the retained tree across reflows, so it
         // rides along to the successor (which now exposes that tree as its Root).
         successor._layoutSession = _layoutSession;
