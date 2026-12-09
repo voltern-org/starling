@@ -63,7 +63,7 @@ internal sealed class FieldEditor
 {
     private FieldText? _shaped;
     private bool _revealPending = true;
-    private double _revealedWidth = double.NaN;
+    private double? _revealedWidth;
 
     public FieldEditor(TextEditState state)
     {

@@ -147,6 +147,18 @@ public sealed class UiLayoutTests
     }
 
     [TestMethod]
+    public void A_key_or_an_action_name_without_a_value_cannot_be_built()
+    {
+        var fieldKey = () => new FieldKey(null!);
+        var itemKey = () => new ItemKey(null!);
+        var actionName = () => new ActionName(null!);
+
+        fieldKey.Should().Throw<ArgumentNullException>();
+        itemKey.Should().Throw<ArgumentNullException>();
+        actionName.Should().Throw<ArgumentNullException>();
+    }
+
+    [TestMethod]
     public void Button_roles_and_text_roles_paint_differently()
     {
         var view = new UiView(

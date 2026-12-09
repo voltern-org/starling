@@ -30,13 +30,13 @@ public sealed partial class UiView
 
         var hadFocus = IsFocused(hit);
         FocusOn(hit);
-        if (_focus is not FocusState.Field { Node: var field, Editor: var editor })
+        if (_focus is not FocusState.Field { Node: { Placed: { } placed } field, Editor: var editor })
         {
             return Activate(hit.Widget);
         }
 
         var text = editor.State.Text;
-        var (start, end) = TextEditing.UnitAround(text, OffsetAt(field, editor, x), UnitFor(clickCount));
+        var (start, end) = TextEditing.UnitAround(text, OffsetAt(field, placed.Bounds, editor, x), UnitFor(clickCount));
         if (extend && hadFocus)
         {
             var anchor = editor.State.Anchor;
@@ -61,8 +61,13 @@ public sealed partial class UiView
         }
 
         EnsureLayout();
+        if (field.Placed is not { } placed)
+        {
+            return false;
+        }
+
         var text = editor.State.Text;
-        var (start, end) = TextEditing.UnitAround(text, OffsetAt(field, editor, x), drag.Unit);
+        var (start, end) = TextEditing.UnitAround(text, OffsetAt(field, placed.Bounds, editor, x), drag.Unit);
         var selection = TextEditState.SelectUnits(text, drag.Start, drag.End, start, end);
         if (selection.Anchor == editor.State.Anchor && selection.Focus == editor.State.Focus)
         {
@@ -167,9 +172,9 @@ public sealed partial class UiView
         EnsureLayout();
         var state = editor.State;
         Rect? bounds = null;
-        if (field.Generation == _generation)
+        if (BoundsNow(field) is { } fieldBounds)
         {
-            var content = FieldContent(field);
+            var content = FieldContent(field, fieldBounds);
             var shaped = editor.Shaped(_fieldShaper);
             editor.Settle(shaped, content.Width);
             var start = shaped.XOf(state.Start);
@@ -282,6 +287,6 @@ public sealed partial class UiView
     }
 
     // The caret stop nearest to view x, on the text as the last frame scrolled it: what the user sees.
-    private int OffsetAt(FieldNode field, FieldEditor editor, double x) =>
-        editor.Shaped(_fieldShaper).OffsetAt(x - FieldContent(field).X + editor.Scroll);
+    private int OffsetAt(FieldNode field, Rect bounds, FieldEditor editor, double x) =>
+        editor.Shaped(_fieldShaper).OffsetAt(x - FieldContent(field, bounds).X + editor.Scroll);
 }

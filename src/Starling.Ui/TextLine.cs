@@ -41,7 +41,7 @@ internal enum LineEnd
 }
 
 /// <summary>Single-line text fitted to a width.</summary>
-internal readonly struct TextLine
+internal sealed class TextLine
 {
     public TextLine(string source, double width, string text, ShapedRun run, LineEnd end)
     {
@@ -63,8 +63,6 @@ internal readonly struct TextLine
     public ShapedRun Run { get; }
 
     public LineEnd End { get; }
-
-    public bool IsSet => Source is not null;
 
     /// <summary>Whether this result is valid for <paramref name="source"/> at <paramref name="width"/>.
     /// Uncut text stays valid at any width it still fits in.</summary>

@@ -38,7 +38,11 @@ public sealed partial class UiView
 
     private void Emit(UiNode node, PaintList list, bool caretShown)
     {
-        var bounds = node.Bounds;
+        if (BoundsNow(node) is not { } bounds)
+        {
+            return;
+        }
+
         switch (node.Widget)
         {
             case Widget.Column or Widget.Row:
@@ -50,19 +54,19 @@ public sealed partial class UiView
                 EmitChildren(node.Children, list, caretShown);
                 break;
             case Widget.Scroll:
-                EmitScroll((ScrollNode)node, list, caretShown);
+                EmitScroll((ScrollNode)node, bounds, list, caretShown);
                 break;
             case Widget.Text text:
                 DrawLine(node.Primary, FontFor(text.Role), bounds.X, bounds.Y, text.Role == TextRole.Caption ? UiTheme.Muted : UiTheme.Ink, list);
                 break;
             case Widget.Button button:
-                EmitButton(node, button, list);
+                EmitButton(node, button, bounds, list);
                 break;
             case Widget.TextField textField:
-                EmitField((FieldNode)node, textField, list, caretShown);
+                EmitField((FieldNode)node, textField, bounds, list, caretShown);
                 break;
             case Widget.ListItem item:
-                EmitListItem(node, item, list);
+                EmitListItem(node, item, bounds, list);
                 break;
             case Widget.Error:
                 list.Add(new FillRoundedRect(bounds, ControlRadii, UiTheme.ErrorFill));
@@ -79,9 +83,8 @@ public sealed partial class UiView
         }
     }
 
-    private void EmitScroll(ScrollNode node, PaintList list, bool caretShown)
+    private void EmitScroll(ScrollNode node, Rect bounds, PaintList list, bool caretShown)
     {
-        var bounds = node.Bounds;
         list.Add(new PushClip(bounds, CornerRadii.None));
         for (var i = node.FirstVisible; i < node.EndVisible; i++)
         {
@@ -90,19 +93,19 @@ public sealed partial class UiView
 
         list.Add(PopClip.Instance);
 
-        if (node.MaxOffset > 0 && bounds.Height > 0)
+        var maxOffset = node.MaxOffset(bounds.Height);
+        if (maxOffset > 0 && bounds.Height > 0)
         {
             var thumb = Math.Max(UiTheme.ScrollbarMinThumb, bounds.Height * bounds.Height / node.ContentHeight);
             thumb = Math.Min(thumb, bounds.Height);
-            var y = bounds.Y + ((bounds.Height - thumb) * node.Offset / node.MaxOffset);
+            var y = bounds.Y + ((bounds.Height - thumb) * node.Offset / maxOffset);
             var x = bounds.Right - UiTheme.ScrollbarInset - UiTheme.ScrollbarWidth;
             list.Add(new FillRoundedRect(new Rect(x, y, UiTheme.ScrollbarWidth, thumb), ThumbRadii, UiTheme.Scrollbar));
         }
     }
 
-    private void EmitButton(UiNode node, Widget.Button button, PaintList list)
+    private void EmitButton(UiNode node, Widget.Button button, Rect bounds, PaintList list)
     {
-        var bounds = node.Bounds;
         var (fill, ink) = button.Role switch
         {
             ButtonRole.Primary => (UiTheme.PrimaryFill, UiTheme.OnColor),
@@ -117,24 +120,27 @@ public sealed partial class UiView
             list.Add(new StrokeRoundedRect(bounds, ControlRadii, UiTheme.Border, 1));
         }
 
-        var line = node.Primary;
-        var x = bounds.X + Math.Max(UiTheme.ButtonPadding, (bounds.Width - LineAdvance(line, _button)) / 2);
-        DrawLine(line, _button, x, bounds.Y + ((bounds.Height - _button.LineHeight) / 2), ink, list);
+        if (node.Primary is { } line)
+        {
+            var x = bounds.X + Math.Max(UiTheme.ButtonPadding, (bounds.Width - LineAdvance(line, _button)) / 2);
+            DrawLine(line, _button, x, bounds.Y + ((bounds.Height - _button.LineHeight) / 2), ink, list);
+        }
+
         EmitFocus(node, bounds, list);
     }
 
-    private void EmitField(FieldNode node, Widget.TextField field, PaintList list, bool caretShown)
+    private void EmitField(FieldNode node, Widget.TextField field, Rect bounds, PaintList list, bool caretShown)
     {
         if (field.Label.Length > 0)
         {
-            DrawLine(node.Primary, _caption, node.Bounds.X, node.Bounds.Y, UiTheme.Muted, list);
+            DrawLine(node.Primary, _caption, bounds.X, bounds.Y, UiTheme.Muted, list);
         }
 
-        var box = FieldBox(node);
+        var box = FieldBox(node, bounds);
         list.Add(new FillRoundedRect(box, ControlRadii, UiTheme.FieldFill));
         list.Add(new StrokeRoundedRect(box, ControlRadii, UiTheme.Border, 1));
 
-        var content = FieldContent(node);
+        var content = FieldContent(node, bounds);
         if (_focus is FocusState.Field { Editor: var editor } focused && ReferenceEquals(focused.Node, node))
         {
             EmitEditedText(node, field, editor, content, list, caretShown);
@@ -208,9 +214,8 @@ public sealed partial class UiView
         list.Add(PopClip.Instance);
     }
 
-    private void EmitListItem(UiNode node, Widget.ListItem item, PaintList list)
+    private void EmitListItem(UiNode node, Widget.ListItem item, Rect bounds, PaintList list)
     {
-        var bounds = node.Bounds;
         list.Add(new FillRect(new Rect(bounds.X, bounds.Bottom - 1, bounds.Width, 1), UiTheme.Separator, FillRectPixelAlignment.SnapToDevicePixels));
 
         var x = bounds.X + UiTheme.ListItemInset;
@@ -265,9 +270,9 @@ public sealed partial class UiView
     private double LineAdvance(TextLine line, UiFont font) =>
         line.Run.Advance + (line.End == LineEnd.Ellipsis ? font.Ellipsis(_measurer).Advance : 0);
 
-    private void DrawLine(TextLine line, UiFont font, double x, double top, CssColor color, PaintList list)
+    private void DrawLine(TextLine? line, UiFont font, double x, double top, CssColor color, PaintList list)
     {
-        if (!line.IsSet)
+        if (line is null)
         {
             return;
         }
@@ -316,8 +321,7 @@ public sealed partial class UiView
     // latest layout count, so rows scrolled out of view cannot be hit.
     private UiNode? HitTest(UiNode node, double x, double y)
     {
-        var bounds = node.Bounds;
-        if (node.Generation != _generation || x < bounds.X || y < bounds.Y || x >= bounds.Right || y >= bounds.Bottom)
+        if (BoundsNow(node) is not { } bounds || x < bounds.X || y < bounds.Y || x >= bounds.Right || y >= bounds.Bottom)
         {
             return null;
         }

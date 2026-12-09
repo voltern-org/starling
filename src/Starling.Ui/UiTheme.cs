@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
 using Starling.Common.Text;
 using Starling.Css.Values;
 using Starling.Layout.Text;
@@ -47,6 +48,14 @@ internal static class UiTheme
     public const double TitleLine = 20;
     public const double BodyLine = 18;
     public const double CaptionLine = 16;
+
+    public static double LineHeight(TextRole role) => role switch
+    {
+        TextRole.Body => BodyLine,
+        TextRole.Title => TitleLine,
+        TextRole.Caption => CaptionLine,
+        _ => throw new UnreachableException(),
+    };
 
     // Static instances let FontSpec equality and the measurer's cache match by reference.
     public static readonly FontSpec Regular = FontSpec.Default;

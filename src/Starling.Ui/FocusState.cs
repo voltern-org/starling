@@ -17,17 +17,9 @@ internal abstract class FocusState
     /// Focus on <paramref name="node"/>. A text field starts with its value selected.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="node"/> cannot take focus.</exception>
-    public static FocusState On(UiNode node)
-    {
-        if (node.FocusIndex is not { } index)
-        {
-            throw new ArgumentException("The node cannot take focus.", nameof(node));
-        }
-
-        return node is FieldNode field
-            ? new Field(field, index, new FieldEditor(TextEditState.Create(field.Value, 0, 0).SelectAll()))
-            : new Component(node, index);
-    }
+    public static FocusState On(UiNode node) => node is FieldNode field
+        ? new Field(field, new FieldEditor(TextEditState.Create(field.Value, 0, 0).SelectAll()))
+        : new Component(node);
 
     public sealed class None : FocusState
     {
@@ -38,10 +30,15 @@ internal abstract class FocusState
 
     public sealed class Component : FocusState
     {
-        internal Component(UiNode node, int index)
+        internal Component(UiNode node)
         {
+            if (node is FieldNode)
+            {
+                throw new ArgumentException("A text field takes focus with its editing state.", nameof(node));
+            }
+
             Node = node;
-            Index = index;
+            Index = FocusIndexOf(node);
         }
 
         public UiNode Node { get; }
@@ -52,10 +49,10 @@ internal abstract class FocusState
 
     public sealed class Field : FocusState
     {
-        internal Field(FieldNode node, int index, FieldEditor editor)
+        internal Field(FieldNode node, FieldEditor editor)
         {
             Node = node;
-            Index = index;
+            Index = FocusIndexOf(node);
             Editor = editor;
         }
 
@@ -70,17 +67,14 @@ internal abstract class FocusState
         /// The same focus on the node a new tree holds for this field. The editor takes the node's value as
         /// <see cref="FieldEditor.Adopt"/> describes.
         /// </summary>
-        /// <exception cref="ArgumentException"><paramref name="node"/> cannot take focus.</exception>
         public Field CarriedTo(FieldNode node)
         {
-            if (node.FocusIndex is not { } index)
-            {
-                throw new ArgumentException("The node cannot take focus.", nameof(node));
-            }
-
             Editor.Adopt(node.Value);
 
-            return new Field(node, index, Editor);
+            return new Field(node, Editor);
         }
     }
+
+    private static int FocusIndexOf(UiNode node) =>
+        node.FocusIndex ?? throw new ArgumentException("The node cannot take focus.", nameof(node));
 }

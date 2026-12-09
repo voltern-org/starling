@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using Starling.Layout;
 using Starling.Layout.Text;
@@ -22,7 +23,7 @@ public sealed partial class UiView
     private readonly UiFont _button;
     private readonly FieldShaper _fieldShaper;
 
-    private UiNode _root = null!;
+    private UiNode _root;
     private List<UiNode> _focusables = [];
     private Dictionary<string, ScrollNode> _scrolls = new(StringComparer.Ordinal);
     private Dictionary<FieldKey, FieldNode> _fields = [];
@@ -62,6 +63,7 @@ public sealed partial class UiView
     /// </para>
     /// </summary>
     /// <exception cref="ArgumentException">The tree nests deeper than 64 levels.</exception>
+    [MemberNotNull(nameof(_root))]
     public void SetTree(Widget root)
     {
         ArgumentNullException.ThrowIfNull(root);
@@ -113,12 +115,12 @@ public sealed partial class UiView
             node = node.Parent;
         }
 
-        if (node is not ScrollNode scroll || !double.IsFinite(deltaY))
+        if (node is not ScrollNode { Placed: { } placed } scroll || !double.IsFinite(deltaY))
         {
             return false;
         }
 
-        var offset = Math.Clamp(scroll.Offset + deltaY, 0, scroll.MaxOffset);
+        var offset = Math.Clamp(scroll.Offset + deltaY, 0, scroll.MaxOffset(placed.Bounds.Height));
         if (offset == scroll.Offset)
         {
             return false;
@@ -186,12 +188,12 @@ public sealed partial class UiView
     {
         ArgumentNullException.ThrowIfNull(fieldKey);
         EnsureLayout();
-        if (!_fields.TryGetValue(fieldKey, out var node) || node.Generation != _generation)
+        if (!_fields.TryGetValue(fieldKey, out var node) || BoundsNow(node) is not { } bounds)
         {
             return null;
         }
 
-        return FieldContent(node);
+        return FieldContent(node, bounds);
     }
 
     private static UiAction.Pressed? Activate(Widget widget) => widget switch
@@ -245,65 +247,49 @@ public sealed partial class UiView
         }
 
         ArgumentNullException.ThrowIfNull(widget);
-        int? focusIndex = widget is Widget.Button or Widget.ListItem { ActionName: not null } ? _focusables.Count : null;
-        UiNode node;
-        var children = ImmutableArray<Widget>.Empty;
-        switch (widget)
-        {
-            case Widget.Scroll scroll:
-                var scrollNode = new ScrollNode(scroll, parent, indexInParent, PathKey(path));
-                if (previousScrolls.TryGetValue(scrollNode.Path, out var previous))
-                {
-                    scrollNode.Offset = previous.Offset;
-                }
 
-                _scrolls.TryAdd(scrollNode.Path, scrollNode);
-                node = scrollNode;
-                children = scroll.Children;
-                break;
-            case Widget.Column column:
-                node = new UiNode(widget, parent, indexInParent, focusIndex);
-                children = column.Children;
-                break;
-            case Widget.Row row:
-                node = new UiNode(widget, parent, indexInParent, focusIndex);
-                children = row.Children;
-                break;
-            case Widget.Section section:
-                node = new UiNode(widget, parent, indexInParent, focusIndex);
-                children = section.Children;
-                break;
-            case Widget.TextField textField:
-                var fieldNode = new FieldNode(textField, parent, indexInParent, _focusables.Count);
-                _fields.TryAdd(textField.FieldKey, fieldNode);
-                node = fieldNode;
-                break;
-            default:
-                node = new UiNode(widget, parent, indexInParent, focusIndex);
-                break;
-        }
-
-        if (node.FocusIndex is not null)
+        UiNode[] BuildChildren(ImmutableArray<Widget> widgets, UiNode self)
         {
-            _focusables.Add(node);
-        }
-
-        if (children.Length > 0)
-        {
-            var nodes = new UiNode[children.Length];
+            var nodes = new UiNode[widgets.Length];
             for (var i = 0; i < nodes.Length; i++)
             {
                 path.Add(i);
-                nodes[i] = Build(children[i], node, i, path, previousScrolls);
+                nodes[i] = Build(widgets[i], self, i, path, previousScrolls);
                 path.RemoveAt(path.Count - 1);
             }
 
-            node.Children = nodes;
+            return nodes;
         }
 
-        Measure(node);
+        switch (widget)
+        {
+            case Widget.Scroll scroll:
+                var pathKey = PathKey(path);
+                var offset = previousScrolls.TryGetValue(pathKey, out var previous) ? previous.Offset : 0;
+                var scrollNode = new ScrollNode(scroll, parent, indexInParent, pathKey, offset, self => BuildChildren(scroll.Children, self));
+                _scrolls.TryAdd(pathKey, scrollNode);
 
-        return node;
+                return scrollNode;
+            case Widget.Column column:
+                return new UiNode(widget, parent, indexInParent, focusIndex: null, self => BuildChildren(column.Children, self));
+            case Widget.Row row:
+                return new UiNode(widget, parent, indexInParent, focusIndex: null, self => BuildChildren(row.Children, self));
+            case Widget.Section section:
+                return new UiNode(widget, parent, indexInParent, focusIndex: null, self => BuildChildren(section.Children, self));
+            case Widget.TextField textField:
+                var fieldNode = new FieldNode(textField, parent, indexInParent, _focusables.Count);
+                _focusables.Add(fieldNode);
+                _fields.TryAdd(textField.FieldKey, fieldNode);
+
+                return fieldNode;
+            case Widget.Button or Widget.ListItem { ActionName: not null }:
+                var focusable = new UiNode(widget, parent, indexInParent, _focusables.Count, UiNode.NoChildren);
+                _focusables.Add(focusable);
+
+                return focusable;
+            default:
+                return new UiNode(widget, parent, indexInParent, focusIndex: null, UiNode.NoChildren);
+        }
     }
 
     private static string PathKey(List<int> path)
@@ -332,11 +318,11 @@ public sealed partial class UiView
         var child = node;
         for (var parent = node.Parent; parent is not null; parent = parent.Parent)
         {
-            if (parent is ScrollNode scroll && scroll.Generation >= 0)
+            if (parent is ScrollNode { Placed: { } placed } scroll)
             {
                 var top = scroll.ChildTops[child.IndexInParent];
                 var bottom = top + child.FitHeight;
-                var viewport = scroll.Bounds.Height;
+                var viewport = placed.Bounds.Height;
                 var offset = scroll.Offset;
                 if (bottom > offset + viewport)
                 {
@@ -350,7 +336,7 @@ public sealed partial class UiView
 
                 if (offset != scroll.Offset)
                 {
-                    scroll.Offset = Math.Clamp(offset, 0, scroll.MaxOffset);
+                    scroll.Offset = Math.Clamp(offset, 0, scroll.MaxOffset(viewport));
                     _layoutDirty = true;
                 }
             }

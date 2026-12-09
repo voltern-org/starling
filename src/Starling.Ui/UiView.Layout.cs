@@ -6,121 +6,12 @@ namespace Starling.Ui;
 
 public sealed partial class UiView
 {
-    // Fit heights come from structure alone, never from shaping, so a long scroll list costs one
-    // pass over its children here and nothing per child during layout.
-    private void Measure(UiNode node)
+    private static Rect FieldBox(FieldNode node, Rect bounds) =>
+        new(bounds.X, bounds.Y + FieldNode.BoxTop(node.Field), bounds.Width, UiTheme.FieldBoxHeight);
+
+    private static Rect FieldContent(FieldNode node, Rect bounds)
     {
-        var children = node.Children;
-        switch (node.Widget)
-        {
-            case Widget.Column:
-                node.FitHeight = StackHeight(children);
-                node.Grows = AnyGrows(children);
-                break;
-            case Widget.Section:
-                node.FitHeight = (2 * UiTheme.SectionPadding) + UiTheme.TitleLine
-                    + (children.Length > 0 ? UiTheme.Gap + StackHeight(children) : 0);
-                node.Grows = AnyGrows(children);
-                break;
-            case Widget.Row:
-                var tallest = 0d;
-                for (var i = 0; i < children.Length; i++)
-                {
-                    tallest = Math.Max(tallest, children[i].FitHeight);
-                }
-
-                node.FitHeight = tallest;
-                node.Grows = AnyGrows(children);
-                break;
-            case Widget.Scroll:
-                MeasureScroll((ScrollNode)node);
-                break;
-            case Widget.Text text:
-                node.FitHeight = FontFor(text.Role).LineHeight;
-                break;
-            case Widget.Button:
-                node.FitHeight = UiTheme.ButtonHeight;
-                break;
-            case Widget.TextField textField:
-                node.FitHeight = FieldBoxTop(textField) + UiTheme.FieldBoxHeight;
-                break;
-            case Widget.ListItem item:
-                node.FitHeight = item.Detail is null ? UiTheme.ListItemHeight : UiTheme.ListItemDetailHeight;
-                break;
-            case Widget.Error:
-                node.FitHeight = UiTheme.ErrorHeight;
-                break;
-        }
-    }
-
-    private static void MeasureScroll(ScrollNode node)
-    {
-        var children = node.Children;
-        var tops = new double[children.Length];
-        var y = 0d;
-        for (var i = 0; i < children.Length; i++)
-        {
-            if (i > 0)
-            {
-                y += children[i - 1].FitHeight + ScrollGap(children[i - 1], children[i]);
-            }
-
-            tops[i] = y;
-        }
-
-        node.ChildTops = tops;
-        node.ContentHeight = children.Length == 0 ? 0 : y + children[^1].FitHeight;
-        node.FitHeight = UiTheme.ScrollNaturalHeight;
-        node.Grows = true;
-    }
-
-    // List rows sit flush so their separators form one list; anything else keeps the stack gap.
-    private static double ScrollGap(UiNode above, UiNode below) =>
-        above.Widget is Widget.ListItem && below.Widget is Widget.ListItem ? 0 : UiTheme.Gap;
-
-    private static double StackHeight(UiNode[] children)
-    {
-        if (children.Length == 0)
-        {
-            return 0;
-        }
-
-        var height = UiTheme.Gap * (children.Length - 1);
-        for (var i = 0; i < children.Length; i++)
-        {
-            height += children[i].FitHeight;
-        }
-
-        return height;
-    }
-
-    private static bool AnyGrows(UiNode[] children)
-    {
-        for (var i = 0; i < children.Length; i++)
-        {
-            if (children[i].Grows)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static double FieldBoxTop(Widget.TextField field) =>
-        field.Label.Length > 0 ? UiTheme.CaptionLine + UiTheme.FieldLabelGap : 0;
-
-    private static Rect FieldBox(UiNode node)
-    {
-        var bounds = node.Bounds;
-        var top = FieldBoxTop((Widget.TextField)node.Widget);
-
-        return new Rect(bounds.X, bounds.Y + top, bounds.Width, UiTheme.FieldBoxHeight);
-    }
-
-    private static Rect FieldContent(UiNode node)
-    {
-        var box = FieldBox(node);
+        var box = FieldBox(node, bounds);
 
         return new Rect(
             box.X + UiTheme.FieldInset,
@@ -137,6 +28,10 @@ public sealed partial class UiView
         _ => throw new UnreachableException(),
     };
 
+    // The node's rectangle when the latest layout pass placed it, or null when it is not on screen.
+    private Rect? BoundsNow(UiNode node) =>
+        node.Placed is { } placed && placed.Generation == _generation ? placed.Bounds : null;
+
     private void EnsureLayout()
     {
         if (!_layoutDirty)
@@ -152,8 +47,7 @@ public sealed partial class UiView
 
     private void Place(UiNode node, Rect bounds)
     {
-        node.Bounds = bounds;
-        node.Generation = _generation;
+        node.Placed = new Placement(bounds, _generation);
         switch (node.Widget)
         {
             case Widget.Column:
@@ -179,9 +73,9 @@ public sealed partial class UiView
                 break;
             case Widget.TextField textField:
                 node.Primary = Line(node.Primary, _caption, textField.Label, bounds.Width);
-                var value = ((FieldNode)node).Value;
-                var shown = value.Length > 0 ? value : textField.Placeholder;
-                node.Secondary = Line(node.Secondary, _body, shown, FieldContent(node).Width);
+                var fieldNode = (FieldNode)node;
+                var shown = fieldNode.Value.Length > 0 ? fieldNode.Value : textField.Placeholder;
+                node.Secondary = Line(node.Secondary, _body, shown, FieldContent(fieldNode, bounds).Width);
                 break;
             case Widget.ListItem item:
                 var textWidth = bounds.Width - (2 * UiTheme.ListItemInset);
@@ -278,7 +172,7 @@ public sealed partial class UiView
     /// </summary>
     private void PlaceScroll(ScrollNode node, Rect bounds)
     {
-        node.Offset = Math.Clamp(node.Offset, 0, node.MaxOffset);
+        node.Offset = Math.Clamp(node.Offset, 0, node.MaxOffset(bounds.Height));
         var children = node.Children;
         var tops = node.ChildTops;
         var top = node.Offset;
@@ -324,21 +218,24 @@ public sealed partial class UiView
     // Measuring keeps the uncut line, so placing the button reuses it instead of shaping again.
     private double ButtonFitWidth(UiNode node)
     {
-        if (node.NaturalWidth < 0)
+        if (node.NaturalWidth is { } measured)
         {
-            var label = TextFitter.Fit(_measurer, _button, ((Widget.Button)node.Widget).Label, double.PositiveInfinity);
-            node.Primary = label;
-            node.NaturalWidth = label.Run.Advance + (2 * UiTheme.ButtonPadding);
+            return measured;
         }
 
-        return node.NaturalWidth;
+        var label = TextFitter.Fit(_measurer, _button, ((Widget.Button)node.Widget).Label, double.PositiveInfinity);
+        var width = label.Run.Advance + (2 * UiTheme.ButtonPadding);
+        node.Primary = label;
+        node.NaturalWidth = width;
+
+        return width;
     }
 
-    private TextLine Line(TextLine cached, UiFont font, string text, double width)
+    private TextLine Line(TextLine? cached, UiFont font, string text, double width)
     {
         width = Math.Max(0, width);
 
-        return cached.IsSet && cached.Fits(text, width) ? cached : TextFitter.Fit(_measurer, font, text, width);
+        return cached is not null && cached.Fits(text, width) ? cached : TextFitter.Fit(_measurer, font, text, width);
     }
 
     private static Rect Inset(Rect rect, double inset) =>
