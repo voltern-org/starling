@@ -26,6 +26,7 @@
     <nav aria-label="Main">
       <a href="#mission">Mission</a>
       <a href="#uses">Uses</a>
+      <a href="#inside">Inside</a>
       <a href="https://github.com/voltern-org/starling">GitHub</a>
     </nav>
     <button class="inspect-toggle" type="button" aria-pressed="false" title="Show layout boxes (press I)">
@@ -61,9 +62,27 @@
       <div class="mission-body">
         <p class="mission-statement">Starling's mission is to let anyone build one.</p>
         <p>Starling loads the page and draws it. The window, the toolbar, and everything around the page are yours to design.</p>
-        <p>Start from a sample browser. The .NET MAUI, Uno Platform, and Goo samples each have back, forward, reload, and an address bar.</p>
+        <p>Start from a sample. Each one below puts its own window around the same engine.</p>
         <a class="btn btn-line" href="https://github.com/voltern-org/starling/tree/main/samples">See the sample browsers</a>
       </div>
+      <ul class="gallery">
+        <li><figure>
+          <img src="img/samples/maui.png" width="1200" height="807" alt="The Starling website in the .NET MAUI sample browser, under a toolbar with back, forward, reload, and an address bar.">
+          <figcaption>.NET MAUI <span>C#</span></figcaption>
+        </figure></li>
+        <li><figure>
+          <img src="img/samples/imgui.png" width="1200" height="836" alt="The Starling website in the Dear ImGui sample browser, under a toolbar with back, forward, reload, and an address bar.">
+          <figcaption>Dear ImGui <span>C++</span></figcaption>
+        </figure></li>
+        <li><figure>
+          <img src="img/samples/swift.png" width="1200" height="1000" alt="The Starling website in the AppKit sample browser, under a toolbar with back, forward, reload, and an address bar.">
+          <figcaption>AppKit <span>Swift</span></figcaption>
+        </figure></li>
+        <li><figure>
+          <img src="img/samples/goo.png" width="1100" height="816" alt="The Starling website in the Goo sample browser, under a toolbar with back, forward, reload, and an address bar.">
+          <figcaption>Goo <span>C#</span></figcaption>
+        </figure></li>
+      </ul>
     </section>
 
     <section id="uses" class="uses" aria-labelledby="uses-title">
@@ -94,11 +113,52 @@
           <h3>Hand it to an agent</h3>
         </header>
         <div class="use-body">
-          <p>An MCP server lets an agent open pages, read the DOM, click, type, and take screenshots.</p>
+          <p>A Model Context Protocol (MCP) server lets an agent open pages, read the DOM, click, type, and take screenshots.</p>
         </div>
       </article>
     </section>
 
+    <section id="inside" class="inside" aria-labelledby="inside-title">
+      <h2 id="inside-title">What's inside</h2>
+      <ul class="parts">
+        <li>
+          <h3>HTML</h3>
+          <p>A tokenizer and a tree builder, written from the HTML Standard.</p>
+        </li>
+        <li>
+          <h3>DOM</h3>
+          <p>Nodes, events, shadow roots, custom elements, forms, and selection.</p>
+        </li>
+        <li>
+          <h3>CSS</h3>
+          <p>Selectors, the cascade, media and container queries, animations, and transforms.</p>
+        </li>
+        <li>
+          <h3>Layout</h3>
+          <p>Block, inline, flex, grid, and positioned boxes, with scrolling.</p>
+        </li>
+        <li>
+          <h3>Paint</h3>
+          <p>Paints each frame on the CPU, with Six Labors ImageSharp as the rasterizer.</p>
+        </li>
+        <li>
+          <h3>JavaScript</h3>
+          <p>A parser, a bytecode compiler, and a virtual machine, with a regular expression engine.</p>
+        </li>
+        <li>
+          <h3>WebAssembly</h3>
+          <p>Modules run on Wasmtime and link to page script.</p>
+        </li>
+        <li>
+          <h3>Web APIs</h3>
+          <p>Workers, canvas, storage, IndexedDB, streams, and timers for page script.</p>
+        </li>
+        <li>
+          <h3>Networking</h3>
+          <p>Fetch, cookies, cross-origin checks, Content Security Policy, and WebSockets, on .NET networking.</p>
+        </li>
+      </ul>
+    </section>
 
   </main>
 
