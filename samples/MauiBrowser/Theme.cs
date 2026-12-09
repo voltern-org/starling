@@ -35,6 +35,7 @@ internal static class Icons
     public const string Lock = "M4.5 7V5.5a3.5 3.5 0 0 1 7 0V7M3.5 7h9v6h-9z";
     public const string Shield = "M8 1.5 13 3v5c0 3-2.5 5.5-5 6.5C5.5 13.5 3 11 3 8V3l5-1.5Z";
     public const string Agent = "M4 2.5 12.5 7 8.8 8.3 7.5 12Z";
+    public const string Copy = "M5.5 5.5h7v7h-7zM10.5 3.5h-7v7";
 
     public static Microsoft.Maui.Controls.Shapes.Path Make(string data, Color stroke) => new()
     {

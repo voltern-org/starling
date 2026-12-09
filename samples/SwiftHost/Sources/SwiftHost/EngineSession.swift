@@ -174,6 +174,14 @@ struct StepResult: Sendable {
 }
 
 /// One Starling page. Every engine call blocks, so the actor runs on its own queue, not the main thread.
+/// The clients a Model Context Protocol server serves.
+enum MCPAccess: Sendable {
+    /// Only requests with the header `Authorization: Bearer <token>`.
+    case bearer(String)
+    /// Any process on the machine.
+    case anonymous
+}
+
 actor EngineSession {
     private let queue = DispatchSerialQueue(label: "starling.session")
     private nonisolated(unsafe) let handle: OpaquePointer
@@ -281,9 +289,13 @@ actor EngineSession {
     }
 
     /// Lets an agent drive this page over the Model Context Protocol at `url`, an http URL on a loopback host.
-    /// The engine serves it on its own threads.
-    func startMCP(at url: String) throws(EngineError) {
-        guard starling_mcp_start(handle, url) == 0 else {
+    /// The engine serves it on its own threads, for the clients `access` names.
+    func startMCP(at url: String, access: MCPAccess) throws(EngineError) {
+        let status = switch access {
+        case .bearer(let token): starling_mcp_start(handle, url, token)
+        case .anonymous: starling_mcp_start_anonymous(handle, url)
+        }
+        guard status == 0 else {
             throw lastFailure()
         }
     }

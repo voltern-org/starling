@@ -42,6 +42,7 @@ public sealed class StarlingMcpServer : IAsyncDisposable
     private static readonly JsonTypeInfo<JsonRpcError> s_errorTypeInfo =
         (JsonTypeInfo<JsonRpcError>)McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(JsonRpcError));
 
+    private readonly McpClientAccess _access;
     private readonly McpServerIdentity _identity;
     private readonly IReadOnlyList<IMcpToolGroup> _toolGroups;
     private readonly IReadOnlyList<IMcpResourceProvider> _resourceProviders;
@@ -56,6 +57,8 @@ public sealed class StarlingMcpServer : IAsyncDisposable
     /// <summary>Creates a server that listens once <see cref="StartAsync"/> runs.</summary>
     /// <param name="endpoint">An <c>http</c> URL on a loopback host with a path, such as
     /// <c>http://127.0.0.1:3078/mcp</c>.</param>
+    /// <param name="access">The clients it serves. <see cref="McpClientAccess.Anonymous"/> serves any process on
+    /// the machine.</param>
     /// <param name="identity">The server's name, title and instructions.</param>
     /// <param name="toolGroups">The tools to serve.</param>
     /// <param name="resourceProviders">The resources to serve. Null serves none.</param>
@@ -64,17 +67,20 @@ public sealed class StarlingMcpServer : IAsyncDisposable
     /// <exception cref="ArgumentException">The endpoint is not a loopback <c>http</c> URL with a path.</exception>
     public StarlingMcpServer(
         Uri endpoint,
+        McpClientAccess access,
         McpServerIdentity identity,
         IEnumerable<IMcpToolGroup> toolGroups,
         IEnumerable<IMcpResourceProvider>? resourceProviders = null,
         IEnumerable<IMcpPromptProvider>? promptProviders = null)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentNullException.ThrowIfNull(access);
         ArgumentNullException.ThrowIfNull(identity);
         ArgumentNullException.ThrowIfNull(toolGroups);
 
         ValidateEndpoint(endpoint);
         Endpoint = endpoint;
+        _access = access;
         _identity = identity;
         _toolGroups = toolGroups.ToArray();
         _resourceProviders = (resourceProviders ?? []).ToArray();
@@ -206,6 +212,13 @@ public sealed class StarlingMcpServer : IAsyncDisposable
         if (!IsAllowedOrigin(request))
         {
             response.StatusCode = (int)HttpStatusCode.Forbidden;
+            return;
+        }
+
+        if (Challenge(request) is { } challenge)
+        {
+            response.StatusCode = (int)HttpStatusCode.Unauthorized;
+            response.AddHeader("WWW-Authenticate", challenge);
             return;
         }
 
@@ -359,6 +372,29 @@ public sealed class StarlingMcpServer : IAsyncDisposable
         }
 
         return false;
+    }
+
+    // RFC 6750 §3: the WWW-Authenticate value for a request the access refuses, or null when it may proceed.
+    // A request with no credentials gets no error code (§3.1).
+    private string? Challenge(HttpListenerRequest request)
+    {
+        switch (_access)
+        {
+            case McpClientAccess.Anonymous:
+                return null;
+            case McpClientAccess.Bearer bearer:
+                var credentials = request.Headers.GetValues("Authorization");
+                if (credentials is null)
+                {
+                    return "Bearer realm=\"starling\"";
+                }
+
+                return credentials is [var only] && bearer.Matches(only)
+                    ? null
+                    : "Bearer realm=\"starling\", error=\"invalid_token\"";
+            default:
+                throw new InvalidOperationException($"Unknown client access {_access.GetType().Name}.");
+        }
     }
 
     // A page in a browser can reach a loopback port. Its requests carry an Origin header, so one from any

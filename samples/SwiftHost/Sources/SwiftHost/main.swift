@@ -60,12 +60,23 @@ app.setActivationPolicy(.regular)
 app.mainMenu = mainMenu()
 
 Theme.registerFonts()
+/// 32 random bytes as unpadded base64url text, which is an RFC 6750 b64token.
+func newMCPToken() -> String {
+    var generator = SystemRandomNumberGenerator()
+    let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+    return Data(bytes).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+}
+
 let requestedMCP = environment["STARLING_MCP_URL"].flatMap { $0.isEmpty ? nil : $0 }
 let browser = BrowserWindow(
     session: session,
     plugin: plugin,
     pageSize: pageSize,
     mcpURL: requestedMCP ?? "http://127.0.0.1:3078/mcp",
+    mcpToken: environment["STARLING_MCP_TOKEN"].flatMap { $0.isEmpty ? nil : $0 } ?? newMCPToken(),
     startsMCP: requestedMCP != nil)
 browser.window.center()
 browser.window.makeKeyAndOrderFront(nil)

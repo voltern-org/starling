@@ -10,6 +10,8 @@ internal sealed class BrowserPage : ContentPage
     private readonly IconButton _forward = new(Icons.Forward, "Forward") { IsEnabled = false };
     private readonly IconButton _reload = new(Icons.Reload, "Reload") { IsEnabled = false };
     private readonly IconButton _agent = new(Icons.Agent, "MCP server") { VerticalOptions = LayoutOptions.Center };
+    private readonly IconButton _copyToken = new(Icons.Copy, "Copy MCP token") { VerticalOptions = LayoutOptions.Center };
+    private readonly CheckBox _anonymous = new() { Color = Theme.Text2, VerticalOptions = LayoutOptions.Center };
     private readonly AddressBar _address = new();
     private readonly PageView _page = new() { BackgroundColor = Theme.Bg };
     private readonly Label _error = new()
@@ -25,6 +27,7 @@ internal sealed class BrowserPage : ContentPage
     private bool _hasPage;
     private string? _loadError;
     private string? _mcpError;
+    private bool _confirmingAnonymous;
 
     public BrowserPage()
     {
@@ -48,10 +51,23 @@ internal sealed class BrowserPage : ContentPage
                 new ColumnDefinition(GridLength.Auto),
             ],
         };
+        var mcp = new HorizontalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
+        mcp.Add(_anonymous);
+        mcp.Add(new Label
+        {
+            Text = "Allow anonymous",
+            FontSize = 12,
+            TextColor = Theme.Text2,
+            VerticalOptions = LayoutOptions.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        });
+        mcp.Add(_copyToken);
+        mcp.Add(_agent);
         toolbar.Add(nav, 0);
         toolbar.Add(_address, 1);
-        toolbar.Add(_agent, 2);
+        toolbar.Add(mcp, 2);
         ToolTipProperties.SetText(_agent, $"MCP server {BrowserHost.McpUrl}");
+        ToolTipProperties.SetText(_copyToken, "Copy MCP token");
         _address.VerticalOptions = LayoutOptions.Center;
 
         var root = new Grid
@@ -91,7 +107,9 @@ internal sealed class BrowserPage : ContentPage
         _page.SizeChanged += (_, _) => _ = _host.ResizeAsync(_page.Width, _page.Height);
         _page.ScaleChanged += (_, scale) => _ = _host.SetScaleAsync(scale);
         _page.Input += (_, input) => _host.Send(input);
-        _agent.Clicked += (_, _) => _ = _host.SetMcpAsync(!_agent.IsOn);
+        _agent.Clicked += (_, _) => _ = ChangeMcpAsync(_agent.IsOn ? _host.StopMcpAsync : StartMcpAsync);
+        _copyToken.Clicked += (_, _) => _ = Clipboard.Default.SetTextAsync(BrowserHost.McpToken);
+        _anonymous.CheckedChanged += (_, args) => _ = AnonymousChangedAsync(args.Value);
 
         _host.StateChanged += (_, state) => Show(state);
         _host.Rendered += (_, frame) => _page.Present(frame);
@@ -133,6 +151,55 @@ internal sealed class BrowserPage : ContentPage
         _reload.IsEnabled = _loading || _hasPage;
         _loadError = status is LoadStatus.Failed failed ? failed.Message : null;
         ShowError();
+    }
+
+    private Task StartMcpAsync() => _anonymous.IsChecked ? _host.StartAnonymousMcpAsync() : _host.StartMcpAsync();
+
+    // The controls stay off until the change ends, so the running server always has the access the checkbox shows.
+    private async Task ChangeMcpAsync(Func<Task> change)
+    {
+        _agent.IsEnabled = false;
+        _anonymous.IsEnabled = false;
+        try
+        {
+            await change();
+        }
+        finally
+        {
+            _agent.IsEnabled = true;
+            _anonymous.IsEnabled = true;
+        }
+    }
+
+    private async Task AnonymousChangedAsync(bool anonymous)
+    {
+        if (_confirmingAnonymous)
+        {
+            return;
+        }
+        if (anonymous)
+        {
+            _confirmingAnonymous = true;
+            _anonymous.IsChecked = false;
+            var allowed = await DisplayAlertAsync(
+                "Allow anonymous MCP clients?",
+                "Any process on this computer can then drive the page without the token. It can read what the page "
+                + "shows, including passwords typed into forms, and act as you on the sites the page is signed in to.",
+                "Allow anonymous",
+                "Cancel");
+            _anonymous.IsChecked = allowed;
+            _confirmingAnonymous = false;
+            if (!allowed)
+            {
+                return;
+            }
+        }
+        _copyToken.IsEnabled = !anonymous;
+        // A running server restarts with the new access.
+        if (_agent.IsOn)
+        {
+            await ChangeMcpAsync(StartMcpAsync);
+        }
     }
 
     private void Show(McpStatus status)

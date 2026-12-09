@@ -53,7 +53,7 @@ Set `STARLING_PLUGIN_WASM` to the path of a WebAssembly plugin to show it in the
 
 Both examples list bookmarks. When a plugin calls `open-url`, the main page opens the address. The app exits with an error when both variables are set.
 
-The button at the right of the toolbar lets an agent drive the main page over the [Model Context Protocol](../../docs/mcp.md). It starts and stops the server with `starling_mcp_start` and `starling_mcp_stop`. The server listens at `http://127.0.0.1:3078/mcp`. Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on.
+The controls at the right of the toolbar let an agent drive the main page over the [Model Context Protocol](../../docs/mcp.md#in-the-samples). The MCP button starts and stops the server with `starling_mcp_start` and `starling_mcp_stop`. A client sends the token that the copy button copies. "Allow anonymous" starts the server with `starling_mcp_start_anonymous` instead, after a confirmation. The server listens at `http://127.0.0.1:3078/mcp`. Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on. Set `STARLING_MCP_TOKEN` to use that token instead of a new one each run.
 
 In both modes the main page opens only `http` and `https` addresses with a host. It ignores any other request.
 

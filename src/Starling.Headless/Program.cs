@@ -115,6 +115,7 @@ internal static class Program
         {
             var server = new StarlingMcpServer(
                 endpoint: endpoint,
+                access: McpClientAccess.Anonymous.Instance,
                 identity: new McpServerIdentity(
                     "starling-headless",
                     "Starling Headless",

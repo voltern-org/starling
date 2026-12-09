@@ -271,16 +271,26 @@ int32_t starling_session_error_code(starling_session *session);
 int32_t starling_session_error(starling_session *session, char *buffer, size_t capacity, size_t *length);
 
 /*
- * Starts a Model Context Protocol (MCP) server that lets an agent drive this session's page: load, click,
- * type, scroll, query and take screenshots. url (UTF-8) is an http URL on a loopback host with a path, such
- * as http://127.0.0.1:3078/mcp. The server speaks the Streamable HTTP transport without sessions. It runs on
- * the library's own threads, and its calls take turns with the host's calls on the session, so keep calling
- * starling_advance and starling_render as before. A request is refused unless its Host header names the
- * url's host and its Origin header, when present, is a loopback origin. Any process on the machine can
- * connect. starling_stop also stops a load that an agent started, and the agent's call then fails.
- * Fails when the server is already running, the url is not as above, or the port is in use.
+ * Starts a Model Context Protocol (MCP) server that lets an agent drive this session's page: load http,
+ * https and data URLs and about:blank, click, type, scroll, query and take screenshots. A client that drives
+ * the page reads what it shows, including form values, and acts as the user on the sites the page is signed
+ * in to. url (UTF-8) is an http URL on a loopback host with a path, such as http://127.0.0.1:3078/mcp. The
+ * server speaks the Streamable HTTP transport without sessions. It runs on the library's own threads, and
+ * its calls take turns with the host's calls on the session, so keep calling starling_advance and
+ * starling_render as before. A request is refused unless its Host header names the url's host and its Origin
+ * header, when present, is a loopback origin. It is also refused with 401 unless it carries "Authorization:
+ * Bearer <token>" (RFC 6750). token (UTF-8) is an RFC 6750 b64token: letters, digits, '-', '.', '_', '~',
+ * '+' and '/', then any '='. Make it long and random, and give it to the agent. starling_stop also stops a
+ * load that an agent started, and the agent's call then fails. Fails when the server is already running, the
+ * url or the token is not as above, or the port is in use.
  */
-int32_t starling_mcp_start(starling_session *session, const char *url);
+int32_t starling_mcp_start(starling_session *session, const char *url, const char *token);
+
+/*
+ * Starts the server as starling_mcp_start does, but without a token: any process on the machine that can
+ * reach the url can drive the page.
+ */
+int32_t starling_mcp_start_anonymous(starling_session *session, const char *url);
 
 /*
  * Stops the MCP server and cancels its tool calls in flight. Does nothing when it is not running.

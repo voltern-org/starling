@@ -20,6 +20,8 @@ final class BrowserWindow {
     private let forward = IconButton(icon: .forward, label: "Forward")
     private let reload = IconButton(icon: .reload, label: "Reload")
     private let agent = IconButton(icon: .agent, label: "MCP server")
+    private let copyToken = IconButton(icon: .copy, label: "Copy MCP token")
+    private let anonymous = CheckBox(title: "Allow anonymous")
     private let address = AddressBar()
     private let error = NSTextField(labelWithString: "")
     private let errorRow = NSView()
@@ -28,6 +30,7 @@ final class BrowserWindow {
     private let sidebar: NSView?
     private let session: EngineSession
     private let mcpURL: String
+    private let mcpToken: String
     private var loadError: String?
     private var mcpError: String?
     private var state = PageState.noPage
@@ -37,9 +40,11 @@ final class BrowserWindow {
     private var pageBelowError = NSLayoutConstraint()
 
     /// `mcpURL` is where the Model Context Protocol server listens once the user, or `startsMCP`, turns it on.
-    init(session: EngineSession, plugin: Plugin?, pageSize: NSSize, mcpURL: String, startsMCP: Bool) {
+    /// A client sends `mcpToken` unless the user allows anonymous clients.
+    init(session: EngineSession, plugin: Plugin?, pageSize: NSSize, mcpURL: String, mcpToken: String, startsMCP: Bool) {
         self.session = session
         self.mcpURL = mcpURL
+        self.mcpToken = mcpToken
         page = PageView(frame: NSRect(origin: .zero, size: pageSize), session: session)
         let sidebarFrame = NSRect(x: 0, y: 0, width: BrowserWindow.pluginWidth, height: pageSize.height)
         var pluginPage: PageView?
@@ -160,6 +165,19 @@ final class BrowserWindow {
         }
         agent.toolTip = "MCP server \(mcpURL)"
         agent.onClick = { [unowned self] in setMCP(!agent.isOn) }
+        copyToken.toolTip = "Copy MCP token"
+        copyToken.onClick = {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(mcpToken, forType: .string)
+        }
+        anonymous.onToggle = { [unowned self] in
+            if anonymous.isChecked {
+                anonymous.isChecked = false
+                confirmAnonymous()
+            } else {
+                accessChanged()
+            }
+        }
         if case .page(_, let url) = plugin {
             pluginPage?.load(url)
         }
@@ -168,23 +186,56 @@ final class BrowserWindow {
         }
     }
 
-    // The session runs one call at a time, so the change waits for a load step in progress.
+    // The session runs one call at a time, so the change waits for a load step in progress. The controls stay
+    // off until it ends, so the running server always has the access the checkbox shows.
     private func setMCP(_ on: Bool) {
+        let access: MCPAccess = anonymous.isChecked ? .anonymous : .bearer(mcpToken)
         agent.isEnabled = false
+        anonymous.isEnabled = false
         Task {
             do throws(EngineError) {
-                if on {
-                    try await session.startMCP(at: mcpURL)
-                } else {
+                if agent.isOn {
                     try await session.stopMCP()
+                    agent.isOn = false
                 }
-                agent.isOn = on
+                if on {
+                    try await session.startMCP(at: mcpURL, access: access)
+                    agent.isOn = true
+                }
                 mcpError = nil
             } catch {
                 mcpError = "MCP server: \(error.description)"
             }
             agent.isEnabled = true
+            anonymous.isEnabled = true
             showError()
+        }
+    }
+
+    private func confirmAnonymous() {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Allow anonymous MCP clients?"
+        alert.informativeText = "Any process on this Mac can then drive the page without the token. It can read "
+            + "what the page shows, including passwords typed into forms, and act as you on the sites the page "
+            + "is signed in to."
+        // The first button is the default.
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Allow Anonymous")
+        Task {
+            guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else {
+                return
+            }
+            anonymous.isChecked = true
+            accessChanged()
+        }
+    }
+
+    // A running server restarts with the new access.
+    private func accessChanged() {
+        copyToken.isEnabled = !anonymous.isChecked
+        if agent.isOn {
+            setMCP(true)
         }
     }
 
@@ -262,11 +313,15 @@ final class BrowserWindow {
             leading = view.trailingAnchor
             gap = 2
         }
-        toolbar.addSubview(agent)
+        for view in [anonymous, copyToken, agent] {
+            toolbar.addSubview(view)
+            view.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor).isActive = true
+        }
         NSLayoutConstraint.activate([
-            agent.leadingAnchor.constraint(equalTo: address.trailingAnchor, constant: 14),
+            anonymous.leadingAnchor.constraint(equalTo: address.trailingAnchor, constant: 14),
+            copyToken.leadingAnchor.constraint(equalTo: anonymous.trailingAnchor, constant: 8),
+            agent.leadingAnchor.constraint(equalTo: copyToken.trailingAnchor, constant: 2),
             agent.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -16),
-            agent.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             toolbar.heightAnchor.constraint(equalToConstant: BrowserWindow.toolbarHeight),
         ])
         return toolbar

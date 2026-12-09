@@ -25,6 +25,7 @@ try
 {
     mcp = new StarlingMcpServer(
         endpoint: new Uri(mcpUrl),
+        access: McpClientAccess.Anonymous.Instance,
         identity: new McpServerIdentity(
             "starling-telemetry-daemon",
             "Starling Telemetry Daemon",

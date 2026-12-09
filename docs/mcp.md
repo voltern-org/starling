@@ -10,10 +10,11 @@ Reference the `Starling.Mcp.Browser` project and start the server on the session
 
 ```csharp
 await using var page = new PageSession(new RenderOptions(new ViewportSize(1024, 768), 16));
-await using var mcp = await PageMcpServer.StartAsync(page, new Uri("http://127.0.0.1:3078/mcp"), ct);
+var access = McpClientAccess.Bearer.Generate();
+await using var mcp = await PageMcpServer.StartAsync(page, new Uri("http://127.0.0.1:3078/mcp"), access, ct);
 ```
 
-Dispose the server before the page. Disposal cancels the tool calls in flight.
+Give `access.Token` to the agent. Dispose the server before the page. Disposal cancels the tool calls in flight.
 
 ### From C, Swift or another language
 
@@ -21,10 +22,29 @@ Call the C interface in [starling.h](../src/Starling.Native/starling.h):
 
 ```c
 starling_session *session = starling_session_create(1024, 768);
-starling_mcp_start(session, "http://127.0.0.1:3078/mcp");
+starling_mcp_start(session, "http://127.0.0.1:3078/mcp", token);
 ```
 
-`starling_mcp_stop` stops the server. `starling_session_destroy` stops it too.
+The host makes `token` and gives it to the agent. `starling_mcp_stop` stops the server. `starling_session_destroy` stops it too.
+
+### Who can connect
+
+A client that drives the page can read what the page shows, including passwords typed into forms. It can also act as the user on the sites the page is signed in to. The server therefore serves only clients that send the host's token in each request:
+
+```text
+Authorization: Bearer <token>
+```
+
+The token is an RFC 6750 `b64token`, such as 32 random bytes as base64url text. `McpClientAccess.Bearer.Generate()` makes one.
+
+| Request | Response |
+|---|---|
+| No `Authorization` header | 401 with `WWW-Authenticate: Bearer realm="starling"` |
+| Another token | 401 with `WWW-Authenticate: Bearer realm="starling", error="invalid_token"` |
+
+`McpClientAccess.Anonymous.Instance` and `starling_mcp_start_anonymous` serve any process on the machine, with no token.
+
+`browser_navigate` loads only `http`, `https` and `data` URLs and `about:blank`. It refuses a `javascript:` URL, which would run script in the page, and a `file:` URL. A page that is not a `file:` page cannot load `file:` URLs, and an HTTP redirect to `file:` fails.
 
 ### What the host keeps doing
 
@@ -36,15 +56,29 @@ A host that starts the server before its first load must run its frame loop befo
 
 ### In the samples
 
-The [Swift host](../samples/SwiftHost/README.md) and the [MAUI browser](../samples/MauiBrowser/README.md) have a toolbar button that starts and stops the server. It listens at `http://127.0.0.1:3078/mcp`. The button is green while the server is on.
+The [Swift host](../samples/SwiftHost/README.md) and the [MAUI browser](../samples/MauiBrowser/README.md) have three MCP controls at the right of the toolbar:
 
-Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on:
+| Control | Action |
+|---|---|
+| Allow anonymous | Serves any process on the machine, with no token. Asks for confirmation first. |
+| Copy | Copies the token to the clipboard. |
+| MCP button | Starts and stops the server. It is green while the server is on. |
+
+The server listens at `http://127.0.0.1:3078/mcp`. A change to "Allow anonymous" restarts a running server. The app makes a new token each time it starts, unless `STARLING_MCP_TOKEN` is set.
+
+Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on. It starts for clients with the token.
+
+The repository's `.mcp.json` registers `http://127.0.0.1:3078/mcp` as the `starling` server. It sends the token from `STARLING_MCP_TOKEN`. To use it, set the same token for the app and for the agent:
 
 ```bash
-STARLING_MCP_URL=http://127.0.0.1:4078/mcp tools/run-swift-browser.sh
+export STARLING_MCP_TOKEN=$(openssl rand -hex 32)
 ```
 
-The repository's `.mcp.json` registers `http://127.0.0.1:3078/mcp` as the `starling` server. For a harness that needs manual setup, register an HTTP MCP server with the same URL.
+```bash
+STARLING_MCP_URL=http://127.0.0.1:3078/mcp tools/run-swift-browser.sh
+```
+
+Then start the agent from the same shell. For a harness that needs manual setup, register an HTTP MCP server with the same URL and an `Authorization: Bearer <token>` header.
 
 ## Browser tools
 
@@ -52,7 +86,7 @@ Every tool returns `ok`, `url`, `title`, `canGoBack`, `canGoForward`, `isBusy`, 
 
 | Tool | Arguments | Result in `detail` |
 |---|---|---|
-| `browser_navigate` | `url` | `httpStatus`. Waits for the load. |
+| `browser_navigate` | `url`: an `http`, `https` or `data` URL, or `about:blank` | `httpStatus`. Waits for the load. |
 | `browser_back`, `browser_forward`, `browser_refresh` | | `httpStatus`. Waits for the load. |
 | `browser_screenshot` | | A PNG image of the viewport, with its pixel size, the viewport's CSS size and `pixelsPerCssPixel` |
 | `browser_inspect` | `includeHtml` | URL, title, HTTP status, viewport, scroll offset, console warnings and errors |
@@ -98,6 +132,7 @@ The server implements the Streamable HTTP transport of MCP 2025-11-25 without se
 - A client sends each JSON-RPC message as a POST with `Accept: application/json, text/event-stream`. The server answers a request with one Server-Sent Events response, and a notification with 202.
 - GET returns 405. The server opens no stream of its own and sends no notifications.
 - A request whose `Host` header does not name the endpoint's host gets 404. A request with an `Origin` header that is not a loopback origin gets 403. A web page on another site therefore cannot call the server.
-- The server has no authentication. Any process on the machine can connect to it.
+- The host chooses the clients the server serves with `McpClientAccess`, as [Who can connect](#who-can-connect) describes. The headless host and the telemetry daemon serve anonymous clients.
+- MCP 2025-11-25 makes authorization optional. Its Authorization section says that an HTTP server that supports authorization SHOULD use OAuth 2.1 and protected resource metadata. Starling checks one static bearer token instead, and it publishes no protected resource metadata.
 
 `initialize` returns the server's capabilities, which follow the tool groups, resources and prompts that the host loaded.

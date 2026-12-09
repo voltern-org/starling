@@ -259,6 +259,102 @@ public class PageMcpServerTests
     }
 
     [TestMethod]
+    [DataRow("javascript:void(document.title = 'ran')")]
+    [DataRow(" JavaScript:void(document.title = 'ran')")]
+    [DataRow("file:///etc/hosts")]
+    [DataRow("blob:http://127.0.0.1/0")]
+    public async Task Navigation_refuses_a_url_that_is_not_web_content(string url)
+    {
+        await using var browser = await Browser.StartAsync();
+        await browser.NavigateAsync("<title>shown</title>");
+
+        var load = await browser.CallRawAsync("browser_navigate", new JsonObject { ["url"] = url });
+        await browser.Page.AdvanceAsync();
+        var state = await browser.Page.GetStateAsync();
+
+        load["isError"]!.GetValue<bool>().Should().BeTrue();
+        state.Title.Should().Be("shown");
+        state.Url.Should().StartWith("data:");
+    }
+
+    [TestMethod]
+    public async Task Navigation_loads_about_blank()
+    {
+        await using var browser = await Browser.StartAsync();
+        await browser.NavigateAsync("<title>shown</title>");
+
+        var load = await browser.CallAsync("browser_navigate", new JsonObject { ["url"] = "about:blank" });
+
+        load["url"]!.GetValue<string>().Should().Be("about:blank");
+    }
+
+    [TestMethod]
+    public async Task A_request_without_the_token_gets_a_bearer_challenge_and_drives_nothing()
+    {
+        await using var browser = await Browser.StartAsync();
+        using var http = new HttpClient();
+        using var request = Browser.JsonRpcRequest(browser.Endpoint, "tools/call", Load("<title>loaded</title>"), token: null);
+
+        using var response = await http.SendAsync(request);
+        var state = await browser.Page.GetStateAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.GetValues("WWW-Authenticate").Should().Equal("Bearer realm=\"starling\"");
+        state.Url.Should().BeNull();
+    }
+
+    [TestMethod]
+    [DataRow("another-token")]
+    [DataRow("prefix")]
+    public async Task A_request_with_another_token_is_refused_as_invalid(string token)
+    {
+        await using var browser = await Browser.StartAsync();
+        var presented = token == "prefix" ? browser.Access.Token[..^1] : token;
+        using var http = new HttpClient();
+        using var request = Browser.JsonRpcRequest(browser.Endpoint, "tools/call", Load("<title>loaded</title>"), presented);
+
+        using var response = await http.SendAsync(request);
+        var state = await browser.Page.GetStateAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.GetValues("WWW-Authenticate").Should().Equal("Bearer realm=\"starling\", error=\"invalid_token\"");
+        state.Url.Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task Anonymous_access_serves_a_request_without_credentials()
+    {
+        var endpoint = new Uri($"http://127.0.0.1:{Browser.ReserveLoopbackPort()}/mcp");
+        await using var page = new PageSession(new RenderOptions(Browser.Viewport, 16));
+        await using var server = await PageMcpServer.StartAsync(
+            page, endpoint, McpClientAccess.Anonymous.Instance, CancellationToken.None);
+        using var http = new HttpClient();
+        using var request = Browser.JsonRpcRequest(endpoint, "ping", null, token: null);
+
+        using var response = await http.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("two words")]
+    [DataRow("=abc")]
+    [DataRow("tökén")]
+    public void A_token_outside_the_rfc_6750_character_set_is_refused(string token)
+    {
+        var create = () => new McpClientAccess.Bearer(token);
+
+        create.Should().Throw<ArgumentException>();
+    }
+
+    private static JsonObject Load(string html) => new()
+    {
+        ["name"] = "browser_navigate",
+        ["arguments"] = new JsonObject { ["url"] = "data:text/html," + Uri.EscapeDataString(html) },
+    };
+
+    [TestMethod]
     public async Task A_server_started_again_on_the_same_endpoint_answers()
     {
         var endpoint = new Uri($"http://127.0.0.1:{Browser.ReserveLoopbackPort()}/mcp");
@@ -266,9 +362,10 @@ public class PageMcpServerTests
 
         for (var run = 1; run <= 2; run++)
         {
-            await using var server = await PageMcpServer.StartAsync(page, endpoint, CancellationToken.None);
+            var access = McpClientAccess.Bearer.Generate();
+            await using var server = await PageMcpServer.StartAsync(page, endpoint, access, CancellationToken.None);
             using var http = new HttpClient();
-            using var request = Browser.JsonRpcRequest(endpoint, "ping", null);
+            using var request = Browser.JsonRpcRequest(endpoint, "ping", null, access.Token);
             using var response = await http.SendAsync(request);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK, $"run {run}");
@@ -281,7 +378,8 @@ public class PageMcpServerTests
         await using var browser = await Browser.StartAsync();
         await using var page = new PageSession(new RenderOptions(Browser.Viewport, 16));
 
-        var second = () => PageMcpServer.StartAsync(page, browser.Endpoint, CancellationToken.None);
+        var second = () => PageMcpServer.StartAsync(
+            page, browser.Endpoint, McpClientAccess.Bearer.Generate(), CancellationToken.None);
 
         await second.Should().ThrowAsync<HttpListenerException>();
         var tools = await browser.SendAsync("tools/list", null);
@@ -293,13 +391,14 @@ public class PageMcpServerTests
     {
         var port = Browser.ReserveLoopbackPort();
         await using var page = new PageSession(new RenderOptions(Browser.Viewport, 16));
+        var access = McpClientAccess.Bearer.Generate();
         await using var server = await PageMcpServer.StartAsync(
-            page, new Uri($"http://localhost:{port}/mcp"), CancellationToken.None);
+            page, new Uri($"http://localhost:{port}/mcp"), access, CancellationToken.None);
         using var http = new HttpClient();
 
         foreach (var host in new[] { "localhost", "127.0.0.1" })
         {
-            using var request = Browser.JsonRpcRequest(new Uri($"http://{host}:{port}/mcp"), "ping", null);
+            using var request = Browser.JsonRpcRequest(new Uri($"http://{host}:{port}/mcp"), "ping", null, access.Token);
             using var response = await http.SendAsync(request);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK, host);
@@ -313,13 +412,16 @@ public class PageMcpServerTests
         private readonly StarlingMcpServer _server;
         private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(90) };
 
-        private Browser(PageSession page, StarlingMcpServer server)
+        private Browser(PageSession page, McpClientAccess.Bearer access, StarlingMcpServer server)
         {
             Page = page;
+            Access = access;
             _server = server;
         }
 
         public PageSession Page { get; }
+
+        public McpClientAccess.Bearer Access { get; }
 
         public Uri Endpoint => _server.Endpoint;
 
@@ -327,7 +429,8 @@ public class PageMcpServerTests
         {
             var page = new PageSession(new RenderOptions(Viewport, 16));
             var endpoint = new Uri($"http://127.0.0.1:{ReserveLoopbackPort()}/mcp");
-            return new Browser(page, await PageMcpServer.StartAsync(page, endpoint, CancellationToken.None));
+            var access = McpClientAccess.Bearer.Generate();
+            return new Browser(page, access, await PageMcpServer.StartAsync(page, endpoint, access, CancellationToken.None));
         }
 
         public async Task NavigateAsync(string html)
@@ -354,14 +457,15 @@ public class PageMcpServerTests
 
         public async Task<JsonObject> SendAsync(string method, JsonNode? @params)
         {
-            using var request = JsonRpcRequest(_server.Endpoint, method, @params);
+            using var request = JsonRpcRequest(_server.Endpoint, method, @params, Access.Token);
             using var response = await _http.SendAsync(request);
             var body = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.OK, body);
             return JsonNode.Parse(EventData(body))!.AsObject();
         }
 
-        public static HttpRequestMessage JsonRpcRequest(Uri endpoint, string method, JsonNode? @params)
+        /// <summary>A POST of one JSON-RPC request. A null <paramref name="token"/> sends no credentials.</summary>
+        public static HttpRequestMessage JsonRpcRequest(Uri endpoint, string method, JsonNode? @params, string? token)
         {
             var message = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = method };
             if (@params is not null)
@@ -372,6 +476,11 @@ public class PageMcpServerTests
             var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(message) };
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+            if (token is not null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+
             return request;
         }
 

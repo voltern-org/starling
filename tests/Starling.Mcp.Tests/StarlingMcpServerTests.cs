@@ -263,6 +263,7 @@ public class StarlingMcpServerTests
             var telemetry = new TelemetryStream(logs, activities, metrics);
             var server = new StarlingMcpServer(
                 endpoint: endpoint,
+                access: McpClientAccess.Anonymous.Instance,
                 identity: new McpServerIdentity("starling-test", "Starling Test Server", "Test instructions."),
                 toolGroups: [new TelemetryTools(telemetry)],
                 resourceProviders: [new TelemetryResources(telemetry)]);

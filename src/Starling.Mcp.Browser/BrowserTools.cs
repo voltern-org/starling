@@ -65,8 +65,8 @@ public sealed class BrowserTools : IMcpToolGroup
         {
             return name switch
             {
-                "browser_navigate" => await LoadAsync(
-                    _page.NavigateAsync(McpArgumentReader.RequireString(arguments, "url"), ct), ct).ConfigureAwait(false),
+                "browser_navigate" => await NavigateAsync(
+                    McpArgumentReader.RequireString(arguments, "url"), ct).ConfigureAwait(false),
                 "browser_back" => await LoadAsync(_page.BackAsync(ct), ct).ConfigureAwait(false),
                 "browser_forward" => await LoadAsync(_page.ForwardAsync(ct), ct).ConfigureAwait(false),
                 "browser_refresh" => await LoadAsync(_page.ReloadAsync(ct), ct).ConfigureAwait(false),
@@ -142,6 +142,31 @@ public sealed class BrowserTools : IMcpToolGroup
 
     // A load returns at the page's first frame. The rest runs here, so the caller gets the loaded page
     // whether or not a host loop is advancing it.
+    // An agent loads only web content. A javascript: URL would run its script in the page, and a file: URL would
+    // show a local file. The engine parses the URL the same way, so the checked URL is the one that loads.
+    private async Task<McpToolResult> NavigateAsync(string url, CancellationToken ct)
+    {
+        if (Starling.Url.UrlParser.Parse(url) is not { IsOk: true } parsed)
+        {
+            return await FailureAsync($"'{url}' is not an absolute URL.", ct).ConfigureAwait(false);
+        }
+
+        var target = parsed.Value;
+        if (!(target.IsHttp || target.IsHttps || target.IsData || IsAboutBlank(target)))
+        {
+            return await FailureAsync(
+                $"browser_navigate loads only http:, https: and data: URLs and about:blank, not a {target.Scheme}: URL.",
+                ct).ConfigureAwait(false);
+        }
+
+        return await LoadAsync(_page.NavigateAsync(target.ToString(), ct), ct).ConfigureAwait(false);
+    }
+
+    // HTML "matches about:blank": the about scheme, the path blank and no authority.
+    private static bool IsAboutBlank(Starling.Url.Url url) =>
+        url.Scheme.Equals("about", StringComparison.OrdinalIgnoreCase) && url.Path == "blank" && url.Host is null
+        && string.IsNullOrEmpty(url.Username) && string.IsNullOrEmpty(url.Password);
+
     private async Task<McpToolResult> LoadAsync(Task<Result<PageState, RenderError>> load, CancellationToken ct)
     {
         var result = await load.ConfigureAwait(false);
@@ -435,11 +460,11 @@ public sealed class BrowserTools : IMcpToolGroup
         [
           {
             "name": "browser_navigate",
-            "description": "Load a URL in the page and wait for its load event. `detail` holds the HTTP status.",
+            "description": "Load an http, https or data URL, or about:blank, in the page and wait for its load event. `detail` holds the HTTP status.",
             "inputSchema": {
               "type": "object",
               "properties": {
-                "url": { "type": "string", "description": "The absolute URL to load, for example https://example.com." }
+                "url": { "type": "string", "description": "The absolute http, https or data URL to load, or about:blank, for example https://example.com." }
               },
               "required": ["url"]
             }

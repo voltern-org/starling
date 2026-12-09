@@ -43,6 +43,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         Environment.GetEnvironmentVariable("STARLING_MCP_URL") is { Length: > 0 } url ? url : null;
 
     private readonly CancellationTokenSource _life = new();
+    private readonly SemaphoreSlim _mcpChange = new(1, 1);
     private BrowserInputQueue? _input;
     private PageSession? _session;
     private StarlingMcpServer? _mcp;
@@ -52,7 +53,6 @@ internal sealed class BrowserHost : IAsyncDisposable
     private Task? _frames;
     private bool _hasPage;
     private bool _resizing;
-    private bool _mcpChanging;
     private byte[]? _shown;
     private TimeSpan _frameInterval = ActiveFrameInterval;
 
@@ -66,6 +66,13 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     /// <summary>Where the Model Context Protocol server listens when it is on.</summary>
     public static string McpUrl { get; } = s_requestedMcpUrl ?? "http://127.0.0.1:3078/mcp";
+
+    /// <summary>The token a client sends, unless the server allows anonymous clients: <c>STARLING_MCP_TOKEN</c>,
+    /// or a random token for this run.</summary>
+    public static string McpToken { get; } =
+        Environment.GetEnvironmentVariable("STARLING_MCP_TOKEN") is { Length: > 0 } token
+            ? token
+            : McpClientAccess.Bearer.Generate().Token;
 
     public Task NavigateAsync(string url) => LoadAsync((s, ct) => s.NavigateAsync(url, ct));
 
@@ -97,7 +104,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         _surface = surface;
         if (_session is null && surface.Viewport.Width >= 1 && s_requestedMcpUrl is not null)
         {
-            await SetMcpAsync(true);
+            await StartMcpAsync();
             return;
         }
         if (!_hasPage || _resizing)
@@ -237,15 +244,21 @@ internal sealed class BrowserHost : IAsyncDisposable
         }
     }
 
-    /// <summary>Starts or stops the Model Context Protocol server at <see cref="McpUrl"/>. Does nothing before
-    /// the page view has a size, or while an earlier change is in progress.</summary>
-    public async Task SetMcpAsync(bool on)
+    /// <summary>Starts the Model Context Protocol server at <see cref="McpUrl"/> for clients that send
+    /// <see cref="McpToken"/>, or restarts a running server that way. Does nothing before the page view has a
+    /// size.</summary>
+    public Task StartMcpAsync() => ChangeMcpAsync(() => new McpClientAccess.Bearer(McpToken));
+
+    /// <summary>Starts the server for any process on the machine, or restarts a running server that way. Does
+    /// nothing before the page view has a size.</summary>
+    public Task StartAnonymousMcpAsync() => ChangeMcpAsync(() => McpClientAccess.Anonymous.Instance);
+
+    public Task StopMcpAsync() => ChangeMcpAsync(access: null);
+
+    // Changes run one at a time, in the order they were asked for. A null access leaves the server off.
+    private async Task ChangeMcpAsync(Func<McpClientAccess>? access)
     {
-        if (_mcpChanging || on == (_mcp is not null) || _surface.Viewport.Width < 1)
-        {
-            return;
-        }
-        _mcpChanging = true;
+        await _mcpChange.WaitAsync(_life.Token);
         try
         {
             if (_mcp is { } running)
@@ -253,13 +266,16 @@ internal sealed class BrowserHost : IAsyncDisposable
                 _mcp = null;
                 await running.DisposeAsync();
                 McpChanged?.Invoke(this, new McpStatus.Off());
+            }
+            if (access is null || _surface.Viewport.Width < 1)
+            {
                 return;
             }
             // An agent can load the first page, so the session and the frame loop start before any page.
             var session = EnsureSession();
             try
             {
-                _mcp = await PageMcpServer.StartAsync(session, new Uri(McpUrl), _life.Token);
+                _mcp = await PageMcpServer.StartAsync(session, new Uri(McpUrl), access(), _life.Token);
             }
             catch (Exception ex) when (ex is UriFormatException or ArgumentException or System.Net.HttpListenerException)
             {
@@ -271,7 +287,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         }
         finally
         {
-            _mcpChanging = false;
+            _mcpChange.Release();
         }
     }
 
@@ -322,5 +338,6 @@ internal sealed class BrowserHost : IAsyncDisposable
             await session.DisposeAsync();
         }
         _life.Dispose();
+        _mcpChange.Dispose();
     }
 }

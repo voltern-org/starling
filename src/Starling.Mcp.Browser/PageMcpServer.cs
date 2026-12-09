@@ -17,12 +17,15 @@ public static class PageMcpServer
 
     /// <summary>Starts a server for <paramref name="page"/> at <paramref name="endpoint"/>, an <c>http</c> URL
     /// on a loopback host with a path, such as <c>http://127.0.0.1:3078/mcp</c>. Dispose the server before the
-    /// page: that cancels the tool calls in flight.</summary>
+    /// page: that cancels the tool calls in flight. <paramref name="access"/> names the clients it serves. A
+    /// client can read what the page shows, including form values, and act as the user on the sites the page is
+    /// signed in to.</summary>
     /// <exception cref="ArgumentException">The endpoint is not a loopback <c>http</c> URL with a path.</exception>
     /// <exception cref="System.Net.HttpListenerException">The port is in use or the system refuses the address.</exception>
-    public static async Task<StarlingMcpServer> StartAsync(PageSession page, Uri endpoint, CancellationToken ct)
+    public static async Task<StarlingMcpServer> StartAsync(
+        PageSession page, Uri endpoint, McpClientAccess access, CancellationToken ct)
     {
-        var server = new StarlingMcpServer(endpoint, s_identity, [new BrowserTools(page)]);
+        var server = new StarlingMcpServer(endpoint, access, s_identity, [new BrowserTools(page)]);
         try
         {
             await server.StartAsync(ct).ConfigureAwait(false);

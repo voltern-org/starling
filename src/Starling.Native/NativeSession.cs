@@ -88,9 +88,10 @@ internal sealed unsafe class NativeSession(PageSession page)
         }
     }
 
-    /// <summary>Starts the Model Context Protocol server for this page.</summary>
+    /// <summary>Starts the Model Context Protocol server for this page, for the clients <paramref name="access"/>
+    /// names.</summary>
     /// <exception cref="InvalidOperationException">The server is already running.</exception>
-    public void StartMcp(Uri endpoint)
+    public void StartMcp(Uri endpoint, McpClientAccess access)
     {
         lock (_mcpLock)
         {
@@ -99,7 +100,7 @@ internal sealed unsafe class NativeSession(PageSession page)
                 throw new InvalidOperationException($"The MCP server is already running at {_mcp.Endpoint}.");
             }
 
-            _mcp = PageMcpServer.StartAsync(Page, endpoint, CancellationToken.None).GetAwaiter().GetResult();
+            _mcp = PageMcpServer.StartAsync(Page, endpoint, access, CancellationToken.None).GetAwaiter().GetResult();
         }
     }
 

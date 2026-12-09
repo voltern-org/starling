@@ -8,7 +8,10 @@
       ]
     },
     "starling": {
-      "url": "http://127.0.0.1:3078/mcp"
+      "url": "http://127.0.0.1:3078/mcp",
+      "headers": {
+        "Authorization": "Bearer ${STARLING_MCP_TOKEN:-}"
+      }
     }
   }
 }
