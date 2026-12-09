@@ -336,6 +336,24 @@ h2 {
 .doc .code { margin: 0; }
 .doc .code + p, .doc p + .code, .doc .code + .code { margin-top: 16px; }
 
+.paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 32px 0 0; padding: 0; list-style: none; }
+.paths a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 100%;
+  padding: 20px 22px;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  text-decoration: none;
+}
+.paths b { display: block; font-size: 1.12rem; font-weight: 700; letter-spacing: -0.01em; }
+.paths b + span { display: block; margin-top: 4px; font-size: 0.9rem; color: var(--ink-2); }
+.paths a:hover { background: var(--ink); color: var(--bone); }
+.paths a:hover b + span { color: var(--bone); }
+.paths svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+
 .table-wrap { margin-top: 18px; overflow-x: auto; }
 .doc table { width: 100%; border-collapse: collapse; font-size: 0.92rem; line-height: 1.5; }
 .doc th, .doc td { padding: 10px 20px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
@@ -426,6 +444,7 @@ html.inspecting main h3 { outline: 1px dashed rgba(29, 88, 216, 0.35); outline-o
 }
 
 @media (max-width: 640px) {
+  .paths { grid-template-columns: 1fr; }
   body { font-size: 16px; }
   .bar { gap: 16px; padding-top: 14px; padding-bottom: 14px; }
   .bar nav { display: none; }

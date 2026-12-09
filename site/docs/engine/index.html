@@ -32,8 +32,13 @@
     <nav class="crumbs" aria-label="Breadcrumb"><a href="../../">Starling</a> <span aria-hidden="true">/</span> Docs</nav>
     <h1>Embed the engine</h1>
 
+    <ul class="paths" aria-label="Choose a language">
+      <li><a href="#install"><span><b>C# and .NET</b> <span>NuGet package</span></span> <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v13M5 11l5 5 5-5"/></svg></a></li>
+      <li><a href="#other-languages"><span><b>C, C++, Swift, Rust</b> <span>C library</span></span> <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v13M5 11l5 5 5-5"/></svg></a></li>
+    </ul>
+
     <section aria-labelledby="install">
-      <h2 id="install">Install</h2>
+      <h2 id="install">Install the .NET package</h2>
       <pre class="code" aria-label="Add the engine package"><code><span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>
       <p>The package targets .NET 11. On Linux, AVIF images need libavif, and very large JPEG images need libturbojpeg.</p>
       <p>Starling is not a sandbox. Load only pages you trust.</p>
@@ -125,6 +130,7 @@ public sealed class SignupTests
           <tbody>
             <tr><td>C</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/NativeHost">NativeHost</a></td></tr>
             <tr><td>C++</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/ImGuiHost">ImGuiHost</a></td></tr>
+            <tr><td>Rust</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/GpuiHost">GpuiHost</a></td></tr>
             <tr><td>Swift</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/SwiftHost">SwiftHost</a></td></tr>
           </tbody>
         </table>
