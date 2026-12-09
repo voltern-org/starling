@@ -103,7 +103,8 @@ jobs:
         run: printf '<!doctype html><h1>Starling</h1><p>pack check</p>' > "$RUNNER_TEMP/page.html"
       - name: Check the tool runs
         run: |
-          dotnet tool install Starling --version $VERSION --tool-path "$RUNNER_TEMP/starling-tool" --add-source artifacts/packages
+          # The repository's package source mapping rejects --add-source, so the install runs outside the checkout.
+          (cd "$RUNNER_TEMP" && dotnet tool install Starling --version $VERSION --tool-path "$RUNNER_TEMP/starling-tool" --add-source "$GITHUB_WORKSPACE/artifacts/packages")
           tool="$RUNNER_TEMP/starling-tool/starling"
           # The Windows shim of a native tool is starling.cmd, which bash does not find by the bare name.
           if [ "$RUNNER_OS" = "Windows" ]; then tool="$tool.cmd"; fi
