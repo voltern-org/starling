@@ -8,7 +8,7 @@ Install the Mac Catalyst workload into the SDK that [global.json](../../global.j
 
 ```bash
 dotnet workload install maui-maccatalyst
-dotnet build -t:Run -c Release
+dotnet build -c Release -t:Build -t:Run
 ```
 
 Use Release. A Debug build of a Mac Catalyst app paints a page frame about 50 times slower.
