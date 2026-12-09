@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Records the HTTP responses of one live page load, then loads the page from
+    the recording with no network request. See bench/README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
+  </ItemGroup>
+</Project>

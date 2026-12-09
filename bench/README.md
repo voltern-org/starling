@@ -171,3 +171,85 @@ dotnet run -c Release --project bench/Starling.Bench -- report --out /tmp/starli
 ```
 
 Use fresh inputs and keep the run scope with any result you share.
+
+## Replay a recorded page
+
+`Starling.PageReplay` records the HTTP responses of one live page load. It then
+loads the page again from the recording. The page keeps its real URLs, so its
+origin, its other hosts and its CORS checks stay the same. A replay sends
+nothing to the network.
+
+Record a page once. The snapshot holds third-party bytes, so keep it in
+`testdata/local-snapshots/`, which git ignores.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageReplay -- \
+  record testdata/local-snapshots/github.com-replay --url https://github.com/ \
+  --seconds 90 --out /tmp/replay/record
+```
+
+The recorder loads the page in a `PageSession` with an empty cookie jar. It
+draws frames by the wall clock for `--seconds` of page time. It sends GET and
+HEAD requests and their CORS preflights. It answers every other request itself
+with an empty 204, in a recording and in a replay. An analytics POST never
+leaves the machine.
+
+`manifest.json` holds the capture time and settings. For each response it holds
+the URL, method, status, headers, content type, length and SHA-256. Bodies are
+stored after content decoding, one file per hash, in `bodies/`.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageReplay -- \
+  verify testdata/local-snapshots/github.com-replay
+dotnet run -c Release --project bench/Starling.PageReplay -- \
+  replay testdata/local-snapshots/github.com-replay --mode frames --page-seconds 60 \
+  --watch 129,113,1150,568 --shots 10,30,60 \
+  --out /tmp/replay/frames-1 --csv /tmp/replay/summary.csv
+```
+
+`verify` checks each body against the manifest. `replay` does the same check
+before it loads the page. Run each replay in a new process.
+
+| Mode | What runs |
+|---|---|
+| `frames` | `NavigateAsync`, then `AdvanceAsync` and `RenderAsync` in a loop, as a host with a frame loop does. |
+| `session` | `NavigateAsync`, then `WhenLoadedAsync`, then the same loop. |
+| `engine` | One `StarlingEngine.LayoutPageAsync` call. Its `engine.prelayout_for_js` spans name the script read that forced each layout. A session's layouts after the first frame are `paint.layout.frame` spans with no such name. |
+
+| Clock | Page time | Use |
+|---|---|---|
+| `wall` (default) | The wall-clock time since the first frame. | Times as a host sees them. A faster engine draws more frames in the same page time, so compare runs at a milestone, not over the whole run. |
+| `fixed` | `--step-ms` more for each frame. The run also waits for the fetches in flight after each frame. | Every run draws the same number of frames, so whole-run totals compare. A page that waits on its timers needs more frames to start than in a host. |
+
+`--watch left,top,right,bottom` names a region in frame pixels. The run reports
+the first frame where any pixel there is not white, and the first frame where
+5% of them are not. `--shots` saves a frame at each page time, in seconds.
+
+Each run writes these files to `--out`. `--csv` adds one row for the run to a
+shared file.
+
+| File | Contents |
+|---|---|
+| `summary.json` | The milestones, span totals, request counts and processor time of the run. |
+| `frames.csv` | The `AdvanceAsync` and `RenderAsync` time of each frame. |
+| `requests.csv` | Each request and how it was answered. |
+| `spans.jsonl` | Every engine span, one JSON object per line. |
+| `console.txt` | The page's console. |
+
+A replay exits with code 1 when the process made a DNS lookup or opened a
+socket, or when the page asked for a URL that the snapshot does not hold. Such a
+request fails as a network error, and `unrecorded.json` lists it. `fill` fetches
+the listed GET and HEAD requests from the live site and adds them to the
+snapshot.
+
+```bash
+dotnet run -c Release --project bench/Starling.PageReplay -- \
+  fill testdata/local-snapshots/github.com-replay /tmp/replay/frames-1/unrecorded.json
+```
+
+A replay differs from a live load in these ways:
+
+- Responses arrive with no network delay, and have no connection timing or certificate.
+- Cookies, tokens and page content are the recorded ones.
+- `Date.now()` is the real time, so a page can treat an old snapshot as stale.
+- A WebSocket connection fails.
