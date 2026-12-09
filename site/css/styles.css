@@ -329,30 +329,28 @@ h2 {
 }
 .doc h1 code { font-size: 0.86em; font-weight: 500; letter-spacing: -0.04em; }
 /* Overrides the home page's section spacing for this narrower column. */
-.doc > section { margin: 56px 0 0; padding: 24px 0 0; border-top: 1px solid var(--ink); }
+.doc > section, .doc .panel > section { margin: 56px 0 0; padding: 24px 0 0; border-top: 1px solid var(--ink); }
 .doc h2 { margin-bottom: 16px; font-size: clamp(1.35rem, 2.2vw, 1.7rem); line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
 .doc p { margin: 16px 0 0; max-width: 68ch; color: var(--ink-2); }
 .doc p code, .doc td code { color: var(--ink); }
 .doc .code { margin: 0; }
 .doc .code + p, .doc p + .code, .doc .code + .code { margin-top: 16px; }
 
-.paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 32px 0 0; padding: 0; list-style: none; }
-.paths a {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  height: 100%;
+.tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 32px 0 0; }
+.tabs [role="tab"] {
   padding: 20px 22px;
   border: 1px solid var(--ink);
+  background: transparent;
   color: var(--ink);
-  text-decoration: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-.paths b { display: block; font-size: 1.12rem; font-weight: 700; letter-spacing: -0.01em; }
-.paths b + span { display: block; margin-top: 4px; font-size: 0.9rem; color: var(--ink-2); }
-.paths a:hover { background: var(--ink); color: var(--bone); }
-.paths a:hover b + span { color: var(--bone); }
-.paths svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.tabs b { display: block; font-size: 1.12rem; font-weight: 700; letter-spacing: -0.01em; }
+.tabs b + span { display: block; margin-top: 4px; font-size: 0.9rem; color: var(--ink-2); }
+.tabs [role="tab"]:hover { border-color: var(--blue); color: var(--blue); }
+.tabs [aria-selected="true"], .tabs [aria-selected="true"]:hover { background: var(--ink); border-color: var(--ink); color: var(--bone); }
+.tabs [aria-selected="true"] b + span { color: var(--bone); }
 
 .table-wrap { margin-top: 18px; overflow-x: auto; }
 .doc table { width: 100%; border-collapse: collapse; font-size: 0.92rem; line-height: 1.5; }
@@ -444,7 +442,7 @@ html.inspecting main h3 { outline: 1px dashed rgba(29, 88, 216, 0.35); outline-o
 }
 
 @media (max-width: 640px) {
-  .paths { grid-template-columns: 1fr; }
+  .tabs { grid-template-columns: 1fr; }
   body { font-size: 16px; }
   .bar { gap: 16px; padding-top: 14px; padding-bottom: 14px; }
   .bar nav { display: none; }

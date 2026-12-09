@@ -32,22 +32,24 @@
     <nav class="crumbs" aria-label="Breadcrumb"><a href="../../">Starling</a> <span aria-hidden="true">/</span> Docs</nav>
     <h1>Embed the engine</h1>
 
-    <ul class="paths" aria-label="Choose a language">
-      <li><a href="#install"><span><b>C# and .NET</b> <span>NuGet package</span></span> <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v13M5 11l5 5 5-5"/></svg></a></li>
-      <li><a href="#other-languages"><span><b>C, C++, Swift, Rust</b> <span>C library</span></span> <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v13M5 11l5 5 5-5"/></svg></a></li>
-    </ul>
+    <p>Starling is not a sandbox. Load only pages you trust.</p>
 
-    <section aria-labelledby="install">
-      <h2 id="install">Install the .NET package</h2>
-      <pre class="code" aria-label="Add the engine package"><code><span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>
-      <p>The package targets .NET 11. On Linux, AVIF images need libavif, and very large JPEG images need libturbojpeg.</p>
-      <p>Starling is not a sandbox. Load only pages you trust.</p>
-    </section>
+    <div class="tabs" role="tablist" aria-label="Language">
+      <button type="button" role="tab" id="tab-dotnet" aria-controls="dotnet" aria-selected="true"><b>C# and .NET</b> <span>NuGet package</span></button>
+      <button type="button" role="tab" id="tab-c" aria-controls="c" aria-selected="false"><b>Any language that can call a C library</b> <span>C, C++, Swift, Rust</span></button>
+    </div>
 
-    <section aria-labelledby="load">
-      <h2 id="load">Load a page</h2>
-      <p>A <code>PageSession</code> holds one page. It has no window. Your app shows the frames it renders.</p>
-      <pre class="code" aria-label="Load a page"><code>using Starling.Engine;
+    <div class="panel" role="tabpanel" id="dotnet" aria-labelledby="tab-dotnet">
+      <section aria-labelledby="install">
+        <h2 id="install">Install the .NET package</h2>
+        <pre class="code" aria-label="Add the engine package"><code><span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>
+        <p>The package targets .NET 11. On Linux, AVIF images need libavif, and very large JPEG images need libturbojpeg.</p>
+      </section>
+
+      <section aria-labelledby="load">
+        <h2 id="load">Load a page</h2>
+        <p>A <code>PageSession</code> holds one page. It has no window. Your app shows the frames it renders.</p>
+        <pre class="code" aria-label="Load a page"><code>using Starling.Engine;
 
 await using var page = new PageSession(new RenderOptions(new ViewportSize(800, 600)));
 
@@ -62,16 +64,16 @@ Console.WriteLine(headings[0].Text);
 
 using var frame = await page.RenderAsync();
 // frame.Rgba holds top-down RGBA bytes, frame.Width * 4 bytes per row.</code></pre>
-    </section>
+      </section>
 
-    <section aria-labelledby="test">
-      <h2 id="test">Test your pages</h2>
-      <p>The engine runs inside the test process. There is no browser to install or start.</p>
-      <pre class="code" aria-label="Create a test project"><code><span class="prompt">$</span> dotnet new mstest -n PageTests
+      <section aria-labelledby="test">
+        <h2 id="test">Test your pages</h2>
+        <p>The engine runs inside the test process. There is no browser to install or start.</p>
+        <pre class="code" aria-label="Create a test project"><code><span class="prompt">$</span> dotnet new mstest -n PageTests
 <span class="prompt">$</span> cd PageTests
 <span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>
-      <p>This test fills in a sign-up form, submits it, and checks the greeting, the console and a screenshot.</p>
-      <pre class="code" aria-label="Sign-up test"><code>using Microsoft.Extensions.Logging;
+        <p>This test fills in a sign-up form, submits it, and checks the greeting, the console and a screenshot.</p>
+        <pre class="code" aria-label="Sign-up test"><code>using Microsoft.Extensions.Logging;
 using Starling.Engine;
 
 [TestClass]
@@ -100,47 +102,100 @@ public sealed class SignupTests
         Assert.AreEqual(1024, screenshot.Width);
     }
 }</code></pre>
-      <pre class="code" aria-label="Run the tests"><code><span class="prompt">$</span> dotnet test</code></pre>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th scope="col">Call</th><th scope="col">Result</th></tr></thead>
-          <tbody>
-            <tr><td><code>WhenLoadedAsync</code></td><td>Waits until <code>load</code> fires, then up to 2 seconds more for the fetches the page starts. It waits at most 8 seconds.</td></tr>
-            <tr><td><code>ClickAsync(selector)</code></td><td>Scrolls the first match into view and clicks its center. If another element covers it, the click goes to that element, and the result is an error that names it.</td></tr>
-            <tr><td><code>FocusAsync(selector)</code></td><td>Focuses the first match.</td></tr>
-            <tr><td><code>TypeTextAsync(text)</code></td><td>Types into the focused text field, one key at a time.</td></tr>
-            <tr><td><code>PressKeyAsync(key)</code></td><td>Presses a key such as <code>Enter</code> or <code>ArrowLeft</code>, with any modifiers.</td></tr>
-            <tr><td><code>QueryAsync(selector)</code></td><td>Returns each match's tag, id, text, HTML and form value.</td></tr>
-            <tr><td><code>GetConsoleAsync</code></td><td>Returns the console messages, each with a time and a level.</td></tr>
-            <tr><td><code>CaptureAsync</code></td><td>Returns the same pixels as <code>RenderAsync</code>, as RGBA bytes.</td></tr>
-            <tr><td><code>AdvanceAsync(ms)</code></td><td>Runs the due timers and one animation frame at <code>ms</code> milliseconds after the navigation. There is no background frame loop, so the test decides when page time moves.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+        <pre class="code" aria-label="Run the tests"><code><span class="prompt">$</span> dotnet test</code></pre>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Call</th><th scope="col">Result</th></tr></thead>
+            <tbody>
+              <tr><td><code>WhenLoadedAsync</code></td><td>Waits until <code>load</code> fires, then up to 2 seconds more for the fetches the page starts. It waits at most 8 seconds.</td></tr>
+              <tr><td><code>ClickAsync(selector)</code></td><td>Scrolls the first match into view and clicks its center. If another element covers it, the click goes to that element, and the result is an error that names it.</td></tr>
+              <tr><td><code>FocusAsync(selector)</code></td><td>Focuses the first match.</td></tr>
+              <tr><td><code>TypeTextAsync(text)</code></td><td>Types into the focused text field, one key at a time.</td></tr>
+              <tr><td><code>PressKeyAsync(key)</code></td><td>Presses a key such as <code>Enter</code> or <code>ArrowLeft</code>, with any modifiers.</td></tr>
+              <tr><td><code>QueryAsync(selector)</code></td><td>Returns each match's tag, id, text, HTML and form value.</td></tr>
+              <tr><td><code>GetConsoleAsync</code></td><td>Returns the console messages, each with a time and a level.</td></tr>
+              <tr><td><code>CaptureAsync</code></td><td>Returns the same pixels as <code>RenderAsync</code>, as RGBA bytes.</td></tr>
+              <tr><td><code>AdvanceAsync(ms)</code></td><td>Runs the due timers and one animation frame at <code>ms</code> milliseconds after the navigation. There is no background frame loop, so the test decides when page time moves.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-    <section aria-labelledby="other-languages">
-      <h2 id="other-languages">Other languages</h2>
-      <p>Any language that can call C can use the engine through a native shared library. The C interface is <a href="https://github.com/voltern-org/starling/blob/main/src/Starling.Native/starling.h"><code>starling.h</code></a>. Build the library from source for your platform:</p>
-      <pre class="code" aria-label="Build the native library"><code><span class="prompt">$</span> dotnet publish src/Starling.Native -c Release -r osx-arm64 -o out</code></pre>
-      <p>Ship <code>libwasmtime</code> in the same folder as the library. The engine loads it for pages that run scripts.</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th scope="col">Language</th><th scope="col">Sample</th></tr></thead>
-          <tbody>
-            <tr><td>C</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/NativeHost">NativeHost</a></td></tr>
-            <tr><td>C++</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/ImGuiHost">ImGuiHost</a></td></tr>
-            <tr><td>Rust</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/GpuiHost">GpuiHost</a></td></tr>
-            <tr><td>Swift</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/SwiftHost">SwiftHost</a></td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <section aria-labelledby="reference">
+        <h2 id="reference">Reference</h2>
+        <p><a href="https://github.com/voltern-org/starling/blob/main/docs/page-session.md">Page sessions</a> lists every call, who owns each result, and the current limits.</p>
+      </section>
+    </div>
 
-    <section aria-labelledby="reference">
-      <h2 id="reference">Reference</h2>
-      <p><a href="https://github.com/voltern-org/starling/blob/main/docs/page-session.md">Page sessions</a> lists every call, who owns each result, and the current limits.</p>
-    </section>
+    <div class="panel" role="tabpanel" id="c" aria-labelledby="tab-c">
+      <section aria-labelledby="c-build">
+        <h2 id="c-build">Build the library</h2>
+        <pre class="code" aria-label="Build the native library"><code><span class="prompt">$</span> git clone https://github.com/voltern-org/starling
+<span class="prompt">$</span> cd starling
+<span class="prompt">$</span> dotnet publish src/Starling.Native -c Release -r osx-arm64 -o out</code></pre>
+        <p>Building needs the .NET SDK. For another platform, replace <code>osx-arm64</code> with its .NET runtime identifier. The output folder holds the Starling library and <code>libwasmtime</code>, which runs page scripts. Ship them together.</p>
+      </section>
+
+      <section aria-labelledby="c-load">
+        <h2 id="c-load">Load a page</h2>
+        <p>The C interface is <a href="https://github.com/voltern-org/starling/blob/main/src/Starling.Native/starling.h"><code>starling.h</code></a>. A session holds one page. Use each session from one thread at a time.</p>
+        <pre class="code" aria-label="Load a page in C"><code>#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include "starling.h"
+
+int main(void)
+{
+    starling_session *page = starling_session_create(800, 600);
+    if (starling_navigate(page, "https://example.com/") != 0)
+    {
+        fprintf(stderr, "%s\n", starling_last_error());
+        return 1;
+    }
+    while (starling_loading(page) == 1)
+    {
+        starling_advance(page);
+    }
+
+    char title[256];
+    size_t length;
+    starling_title(page, title, sizeof title, &amp;length);
+    printf("%s\n", title);
+
+    int32_t width, height;
+    starling_frame_size(page, &amp;width, &amp;height);
+    uint8_t *rgba = malloc((size_t)width * height * 4);
+    starling_render(page, rgba, (size_t)width * height * 4, &amp;width, &amp;height);
+    // rgba holds top-down RGBA bytes, width * 4 bytes per row.
+
+    free(rgba);
+    starling_session_destroy(page);
+    return 0;
+}</code></pre>
+        <pre class="code" aria-label="Compile on macOS"><code><span class="prompt">$</span> cc main.c -I src/Starling.Native -L out -lStarling.Native -Wl,-rpath,out -o hello
+<span class="prompt">$</span> ./hello
+Example Domain</code></pre>
+      </section>
+
+      <section aria-labelledby="c-samples">
+        <h2 id="c-samples">Samples</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Language</th><th scope="col">Sample</th></tr></thead>
+            <tbody>
+              <tr><td>C</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/NativeHost">NativeHost</a></td></tr>
+              <tr><td>C++</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/ImGuiHost">ImGuiHost</a></td></tr>
+              <tr><td>Rust</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/GpuiHost">GpuiHost</a></td></tr>
+              <tr><td>Swift</td><td><a href="https://github.com/voltern-org/starling/tree/main/samples/SwiftHost">SwiftHost</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="c-reference">
+        <h2 id="c-reference">Reference</h2>
+        <p>Each call in <a href="https://github.com/voltern-org/starling/blob/main/src/Starling.Native/starling.h"><code>starling.h</code></a> has a comment that gives its result, its errors and its thread rules.</p>
+      </section>
+    </div>
   </main>
 
   <footer class="foot">
@@ -159,5 +214,6 @@ public sealed class SignupTests
   </div>
 
   <script src="../../js/inspect.js" defer></script>
+  <script src="../../js/tabs.js" defer></script>
 </body>
 </html>
