@@ -2760,6 +2760,13 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public IReadOnlyList<string> Languages { get; init; } = StarlingHttpClientOptions.DefaultLanguages;
 
     /// <summary>
+    /// Answers every HTTP request of a <see cref="PageSession"/> in place of the network, as
+    /// <see cref="StarlingHttpClientOptions.Transport"/> describes. Null uses the network. The session reads
+    /// it once, when it is created. A <see cref="StarlingEngine"/> takes its clients from its HTTP factory.
+    /// </summary>
+    public HttpMessageHandler? HttpTransport { get; init; }
+
+    /// <summary>
     /// Device pixels per CSS pixel. Layout stays in CSS pixels; scripts read it as
     /// <c>window.devicePixelRatio</c> and <see cref="PageSession.RenderAsync"/> paints at this scale.
     /// </summary>

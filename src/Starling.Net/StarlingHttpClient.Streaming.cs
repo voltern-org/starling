@@ -43,6 +43,13 @@ public sealed partial class StarlingHttpClient
             return Result<WebSocketConnection, NetworkError>.Err(NetworkError.BadUrl);
         }
 
+        // A WebSocket opens its own connection, which an injected transport cannot answer.
+        if (_options.Transport is not null)
+        {
+            RecordError(NetworkError.ConnectFailed);
+            return Result<WebSocketConnection, NetworkError>.Err(NetworkError.ConnectFailed);
+        }
+
         // Cookies and their scope are those of the equivalent HTTP request.
         var httpUrl = url with { Scheme = secure ? "https" : "http" };
 

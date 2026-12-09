@@ -67,7 +67,7 @@ public sealed partial class StarlingHttpClient : IDisposable
             PlaintextStreamFilter = Http10PersistenceStream.Filter,
         };
 
-        _http = CreateClient(_handler, ownsHandler: true);
+        _http = CreateClient(options.Transport ?? _handler, ownsHandler: options.Transport is null);
     }
 
     // A realm cancels its requests and sockets on unload. Its document owns the connection pool.
@@ -86,10 +86,10 @@ public sealed partial class StarlingHttpClient : IDisposable
         AcceptLanguage = document.AcceptLanguage;
         _scope = new CancellationTokenSource();
         _scopeLifetime = _scope.Token;
-        _http = CreateClient(_handler, ownsHandler: false);
+        _http = CreateClient(_options.Transport ?? _handler, ownsHandler: false);
     }
 
-    private static System.Net.Http.HttpClient CreateClient(SocketsHttpHandler handler, bool ownsHandler) =>
+    private static System.Net.Http.HttpClient CreateClient(HttpMessageHandler handler, bool ownsHandler) =>
         new(handler, disposeHandler: ownsHandler) { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>The User-Agent presented on the wire. Surfaced so the JS layer
@@ -512,6 +512,13 @@ public sealed class StarlingHttpClientOptions
     public string UserAgent { get; init; } = DefaultUserAgent;
     public IReadOnlyList<string> AlpnProtocols { get; init; } = ["h2", "http/1.1"];
     public CookieJar? CookieJar { get; init; }
+
+    /// <summary>Answers every HTTP request in place of the network, for a replay of recorded responses.
+    /// Null sends requests over sockets. The client applies its cookie, redirect and CORS rules to the
+    /// answers, so the handler must not follow redirects or keep cookies. With a transport set, a
+    /// WebSocket connection fails and makes no network request. The caller owns the handler: no client
+    /// disposes it, and several clients call it at once.</summary>
+    public HttpMessageHandler? Transport { get; init; }
 
     /// <summary>The user's preferred languages as BCP 47 tags, most preferred first. At least one.</summary>
     public IReadOnlyList<string> Languages { get; init; } = DefaultLanguages;

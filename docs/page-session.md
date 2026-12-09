@@ -342,6 +342,10 @@ Every top-level load of an `http:`, `https:` or `blob:` URL is a Fetch navigatio
 
 `file:` URLs still load as HTML without a request. `StarlingEngine.LayoutPageAsync` and `RenderAsync` return an error for a 204, a 205 or a download, and `LaidOutPage.HttpStatus` and `RenderOutcome.HttpStatus` report the status. `starling render` writes the picture of an error page, then prints the status and exits with code 1. `starling browse` shows the error page with `HTTP <status>` on its bottom line.
 
+### Answer requests without the network
+
+Set `RenderOptions.HttpTransport` to an `HttpMessageHandler` to answer every HTTP request of a session in place of the network. The session reads it once, when it is created. It keeps its cookie, redirect and CORS rules, so the handler returns each response as a server would and follows no redirect. The host owns the handler and disposes it after the session. A WebSocket connection fails without a network request while a transport is set. `StarlingEngine` does not read the option: give it a client factory whose `StarlingHttpClientOptions.Transport` is set. [Page replay](../bench/README.md#replay-a-recorded-page) uses the option to load a recorded page.
+
 ## Ownership and failures
 
 - Calls serialize within a session. No UI dispatcher is needed. Separate sessions can run at the same time.

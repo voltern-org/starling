@@ -109,6 +109,7 @@ public sealed partial class PageSession : IAsyncDisposable
             BlobUrls = blobUrls,
             LoggerFactory = _diagnostics,
             Languages = _options.Languages,
+            Transport = _options.HttpTransport,
         };
         _http = new StarlingHttpClient(httpOptions);
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
