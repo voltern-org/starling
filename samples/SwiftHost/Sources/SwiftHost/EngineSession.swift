@@ -182,6 +182,76 @@ enum MCPAccess: Sendable {
     case anonymous
 }
 
+/// What a running Model Context Protocol server has served: `starling_mcp_status` decoded.
+struct MCPStatus: Decodable, Equatable, Sendable {
+    struct Client: Decodable, Equatable, Sendable {
+        /// What the client reported about itself. Nil when it sent nothing.
+        let name: String?
+        let version: String?
+        let calls: Int
+        /// Unix milliseconds.
+        let lastSeen: Double
+    }
+
+    enum Entry: Decodable, Equatable, Sendable {
+        case call(time: Double, client: String?, tool: String, summary: String?, failed: Bool, milliseconds: Int)
+        case refusal(time: Double, userAgent: String?, wrongToken: Bool, count: Int)
+
+        private enum Key: String, CodingKey {
+            case time, kind, client, tool, summary, failed, ms, userAgent, reason, count
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: Key.self)
+            let time = try values.decode(Double.self, forKey: .time)
+            switch try values.decode(String.self, forKey: .kind) {
+            case "call":
+                self = .call(
+                    time: time,
+                    client: try values.decodeIfPresent(String.self, forKey: .client),
+                    tool: try values.decode(String.self, forKey: .tool),
+                    summary: try values.decodeIfPresent(String.self, forKey: .summary),
+                    failed: try values.decode(Bool.self, forKey: .failed),
+                    milliseconds: try values.decode(Int.self, forKey: .ms))
+            case "refusal":
+                self = .refusal(
+                    time: time,
+                    userAgent: try values.decodeIfPresent(String.self, forKey: .userAgent),
+                    wrongToken: try values.decodeIfPresent(String.self, forKey: .reason) == "wrongToken",
+                    count: try values.decode(Int.self, forKey: .count))
+            case let kind:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .kind, in: values, debugDescription: "Unknown activity kind \(kind)")
+            }
+        }
+    }
+
+    let protocolVersion: String
+    let refused: Int
+    /// The most recently seen first.
+    let clients: [Client]
+    /// The newest first.
+    let activity: [Entry]
+}
+
+/// Browser tools that do one kind of thing, such as navigation: `starling_mcp_tools` decoded.
+struct MCPToolGroup: Decodable, Sendable {
+    let group: String
+    let names: [String]
+
+    /// Every tool the server serves, in groups. Empty if the engine's answer does not decode.
+    static func all() -> [MCPToolGroup] {
+        var length = 0
+        _ = starling_mcp_tools(nil, 0, &length)
+        var buffer = [CChar](repeating: 0, count: length + 1)
+        guard starling_mcp_tools(&buffer, buffer.count, &length) == 0 else {
+            return []
+        }
+        let json = Data(buffer.prefix(length).map { UInt8(bitPattern: $0) })
+        return (try? JSONDecoder().decode([MCPToolGroup].self, from: json)) ?? []
+    }
+}
+
 actor EngineSession {
     private let queue = DispatchSerialQueue(label: "starling.session")
     private nonisolated(unsafe) let handle: OpaquePointer
@@ -305,6 +375,42 @@ actor EngineSession {
         guard starling_mcp_stop(handle) == 0 else {
             throw lastFailure()
         }
+    }
+
+    /// Changes the clients the running server serves from its next request on. The engine allows this call from
+    /// any thread, so it does not wait for a load.
+    nonisolated func setMCPAccess(_ access: MCPAccess) throws(EngineError) {
+        let status = switch access {
+        case .bearer(let token): starling_mcp_set_token(handle, token)
+        case .anonymous: starling_mcp_set_anonymous(handle)
+        }
+        guard status == 0 else {
+            throw EngineSession.threadFailure()
+        }
+    }
+
+    /// The running server's clients, latest calls and refusals. Nil when the server is not running. The engine
+    /// allows this call from any thread.
+    nonisolated func mcpStatus() -> MCPStatus? {
+        var length = 0
+        var buffer = [CChar](repeating: 0, count: 16 * 1024)
+        // The status can grow between the sizing call and the read, so a second short buffer sizes again.
+        for _ in 0..<3 {
+            if starling_mcp_status(handle, &buffer, buffer.count, &length) == 0 {
+                let json = Data(buffer.prefix(length).map { UInt8(bitPattern: $0) })
+                return try? JSONDecoder().decode(MCPStatus.self, from: json)
+            }
+            guard length >= buffer.count else {
+                return nil
+            }
+            buffer = [CChar](repeating: 0, count: length + 1024)
+        }
+        return nil
+    }
+
+    /// The failure of a call that sets only this thread's error.
+    private nonisolated static func threadFailure() -> EngineError {
+        EngineError(code: .other, description: starling_last_error().map { String(cString: $0) } ?? "unknown engine failure")
     }
 
     /// Cancels the load in flight. The engine allows this call from another thread while a load blocks.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -16,7 +17,9 @@ public sealed record McpServerIdentity(string Name, string Title, string Instruc
 
 /// <summary>
 /// Loopback HTTP host for Starling's Model Context Protocol (MCP) surface. It serves the Streamable HTTP
-/// transport without sessions: each POST is one JSON-RPC message and gets its own transport and server.
+/// transport without session state: each POST is one JSON-RPC message and gets its own transport and server.
+/// The <c>MCP-Session-Id</c> it gives a client at <c>initialize</c> only names that client in
+/// <see cref="GetStatus"/>. It serves a request without one, or with one it does not know.
 /// </summary>
 /// <remarks>
 /// It needs no web framework, so a native library or a mobile app can host it. The listener is
@@ -24,8 +27,9 @@ public sealed record McpServerIdentity(string Name, string Title, string Instruc
 /// </remarks>
 public sealed class StarlingMcpServer : IAsyncDisposable
 {
-    private const string ProtocolVersion = "2025-11-25";
+    private const string LatestProtocolVersion = "2025-11-25";
     private const string ProtocolVersionHeader = "MCP-Protocol-Version";
+    private const string SessionIdHeader = "MCP-Session-Id";
 
     // The versions ModelContextProtocol.Core negotiates. It rejects no header value itself.
     private static readonly string[] s_supportedProtocolVersions =
@@ -33,7 +37,7 @@ public sealed class StarlingMcpServer : IAsyncDisposable
         "2024-11-05",
         "2025-03-26",
         "2025-06-18",
-        ProtocolVersion,
+        LatestProtocolVersion,
     ];
 
     private static readonly JsonTypeInfo<JsonRpcMessage> s_messageTypeInfo =
@@ -42,7 +46,8 @@ public sealed class StarlingMcpServer : IAsyncDisposable
     private static readonly JsonTypeInfo<JsonRpcError> s_errorTypeInfo =
         (JsonTypeInfo<JsonRpcError>)McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(JsonRpcError));
 
-    private readonly McpClientAccess _access;
+    private readonly McpActivityLog _activity = new(TimeProvider.System);
+    private McpClientAccess _access;
     private readonly McpServerIdentity _identity;
     private readonly IReadOnlyList<IMcpToolGroup> _toolGroups;
     private readonly IReadOnlyList<IMcpResourceProvider> _resourceProviders;
@@ -88,6 +93,21 @@ public sealed class StarlingMcpServer : IAsyncDisposable
     }
 
     public Uri Endpoint { get; }
+
+    /// <summary>The MCP version the server reports in <c>initialize</c>.</summary>
+    public static string ProtocolVersion => LatestProtocolVersion;
+
+    /// <summary>Serves the clients <paramref name="access"/> names from the next request on. A request in flight
+    /// keeps the access it passed. The clients, calls and refusals in <see cref="GetStatus"/> stay.</summary>
+    public void SetAccess(McpClientAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        Volatile.Write(ref _access, access);
+    }
+
+    /// <summary>The clients, latest tool calls and refused requests since the server started. Safe from any
+    /// thread.</summary>
+    public McpServerStatus GetStatus() => _activity.Snapshot();
 
     /// <summary>Starts listening. A second call does nothing.</summary>
     /// <exception cref="HttpListenerException">The port is in use or the system refuses the address.</exception>
@@ -215,14 +235,16 @@ public sealed class StarlingMcpServer : IAsyncDisposable
             return;
         }
 
-        if (Challenge(request) is { } challenge)
+        if (Refusal(request) is { } refusal)
         {
+            // A refused request names no client: any local process could put a name in front of the user.
+            _activity.Refused(request.UserAgent, refusal.Reason);
             response.StatusCode = (int)HttpStatusCode.Unauthorized;
-            response.AddHeader("WWW-Authenticate", challenge);
+            response.AddHeader("WWW-Authenticate", refusal.Challenge);
             return;
         }
 
-        // Without sessions there is no stream to open with GET and no session to end with DELETE.
+        // The server opens no stream for GET, and its session IDs hold no state for DELETE to end.
         if (request.HttpMethod != "POST")
         {
             response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
@@ -272,10 +294,24 @@ public sealed class StarlingMcpServer : IAsyncDisposable
             return;
         }
 
+        ClientIdentity client;
+        if (message is JsonRpcRequest { Method: RequestMethods.Initialize } initialize)
+        {
+            var info = initialize.Params?["clientInfo"];
+            var (sessionId, initialized) = _activity.Initialized(
+                ReadString(info, "title"), ReadString(info, "name"), ReadString(info, "version"), request.UserAgent);
+            response.AddHeader(SessionIdHeader, sessionId);
+            client = initialized;
+        }
+        else
+        {
+            client = _activity.Serving(request.Headers[SessionIdHeader], request.UserAgent);
+        }
+
         var transport = new StreamableHttpServerTransport { Stateless = true };
         await using (transport.ConfigureAwait(false))
         {
-            var server = McpServer.Create(transport, CreateOptions());
+            var server = McpServer.Create(transport, CreateOptions(client));
             await using (server.ConfigureAwait(false))
             {
                 using var requestEnd = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -312,11 +348,11 @@ public sealed class StarlingMcpServer : IAsyncDisposable
         }
     }
 
-    private McpServerOptions CreateOptions()
+    private McpServerOptions CreateOptions(ClientIdentity client)
     {
         var options = new McpServerOptions
         {
-            ProtocolVersion = ProtocolVersion,
+            ProtocolVersion = LatestProtocolVersion,
             ServerInfo = new Implementation
             {
                 Name = _identity.Name,
@@ -327,7 +363,11 @@ public sealed class StarlingMcpServer : IAsyncDisposable
             // The server does not outlive the request, so there is no service scope to open.
             ScopeRequests = false,
         };
-        options.AddStarlingHandlers(_toolGroups, _resourceProviders, _promptProviders);
+        options.AddStarlingHandlers(
+            _toolGroups,
+            _resourceProviders,
+            _promptProviders,
+            (tool, summary, failed, duration) => _activity.Called(client, tool, summary, failed, duration));
         return options;
     }
 
@@ -351,6 +391,11 @@ public sealed class StarlingMcpServer : IAsyncDisposable
         response.ContentLength64 = body.Length;
         await response.OutputStream.WriteAsync(body, ct).ConfigureAwait(false);
     }
+
+    private static string? ReadString(JsonNode? node, string property)
+        => node is JsonObject obj && obj[property] is JsonValue value && value.TryGetValue<string>(out var text)
+            ? text
+            : null;
 
     private static bool Accepts(HttpListenerRequest request, string mediaType)
     {
@@ -376,9 +421,10 @@ public sealed class StarlingMcpServer : IAsyncDisposable
 
     // RFC 6750 §3: the WWW-Authenticate value for a request the access refuses, or null when it may proceed.
     // A request with no credentials gets no error code (§3.1).
-    private string? Challenge(HttpListenerRequest request)
+    private AccessRefusal? Refusal(HttpListenerRequest request)
     {
-        switch (_access)
+        var access = Volatile.Read(ref _access);
+        switch (access)
         {
             case McpClientAccess.Anonymous:
                 return null;
@@ -386,16 +432,18 @@ public sealed class StarlingMcpServer : IAsyncDisposable
                 var credentials = request.Headers.GetValues("Authorization");
                 if (credentials is null)
                 {
-                    return "Bearer realm=\"starling\"";
+                    return new AccessRefusal("Bearer realm=\"starling\"", McpRefusalReason.NoToken);
                 }
 
                 return credentials is [var only] && bearer.Matches(only)
                     ? null
-                    : "Bearer realm=\"starling\", error=\"invalid_token\"";
+                    : new AccessRefusal("Bearer realm=\"starling\", error=\"invalid_token\"", McpRefusalReason.WrongToken);
             default:
-                throw new InvalidOperationException($"Unknown client access {_access.GetType().Name}.");
+                throw new InvalidOperationException($"Unknown client access {access.GetType().Name}.");
         }
     }
+
+    private readonly record struct AccessRefusal(string Challenge, McpRefusalReason Reason);
 
     // A page in a browser can reach a loopback port. Its requests carry an Origin header, so one from any
     // site that is not itself on loopback is refused.

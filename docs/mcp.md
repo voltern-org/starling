@@ -44,6 +44,8 @@ The token is an RFC 6750 `b64token`, such as 32 random bytes as base64url text. 
 
 `McpClientAccess.Anonymous.Instance` and `starling_mcp_start_anonymous` serve any process on the machine, with no token.
 
+`StarlingMcpServer.SetAccess`, `starling_mcp_set_token` and `starling_mcp_set_anonymous` change the access of a running server. The next request uses the new access, and a client with the old token gets 401. The server keeps running, so its status keeps its clients and activity.
+
 `browser_navigate` loads only `http`, `https` and `data` URLs and `about:blank`. It refuses a `javascript:` URL, which would run script in the page, and a `file:` URL. A page that is not a `file:` page cannot load `file:` URLs, and an HTTP redirect to `file:` fails.
 
 ### What the host keeps doing
@@ -54,17 +56,38 @@ A host that starts the server before its first load must run its frame loop befo
 
 `PageSession.Stop` and `starling_stop` stop the load in progress, whoever started it. A tool call that was waiting for that load returns an error.
 
+### Show clients and activity
+
+`StarlingMcpServer.GetStatus` and `starling_mcp_status` return what the server served:
+
+| Field | Content |
+|---|---|
+| Refused | The number of requests that got 401. |
+| Clients | Up to 16 clients, most recent first: name, version, tool calls and the time last seen. |
+| Activity | The last 50 tool calls and refusals, newest first. |
+
+A tool call entry has the client, the tool, a summary, the result and the duration. The summary is the URL for `browser_navigate`, the selector for `browser_click_selector`, `browser_focus`, `browser_query` and `browser_computed_style`, and the point for `browser_click`, `browser_move` and `browser_scroll_to`. For `browser_type` and a clipboard write it is only the number of characters. The status never holds the token, typed text, keys or clipboard text.
+
+A client takes its name from the `clientInfo` of its `initialize` request. The server then sends an `MCP-Session-Id` header, and the client's later requests carry it. A request without a known session ID is named by its `User-Agent`. A refusal records only the reason and the `User-Agent`, because the server cannot trust a name from a client it refused. Names are at most 64 characters and summaries at most 160, with control characters removed.
+
+`BrowserTools.Groups` and `starling_mcp_tools` list the browser tools in four groups: Navigate, Read, Input and Other. `starling_mcp_tools` needs no session.
+
 ### In the samples
 
-The [Swift host](../samples/SwiftHost/README.md) and the [MAUI browser](../samples/MauiBrowser/README.md) have three MCP controls at the right of the toolbar:
+The [Swift host](../samples/SwiftHost/README.md) and the [MAUI browser](../samples/MauiBrowser/README.md) have an MCP button at the right of the toolbar. It is green while the server is on. It opens a sidebar on the right of the page:
 
-| Control | Action |
+| Section | Content and controls |
 |---|---|
-| Allow anonymous | Serves any process on the machine, with no token. Asks for confirmation first. |
-| Copy | Copies the token to the clipboard. |
-| MCP button | Starts and stops the server. It is green while the server is on. |
+| Header | A switch that starts and stops the server. |
+| Endpoint | The URL, protocol version, transport and server name. Copies the URL. |
+| Access | Token or Anonymous. Anonymous asks for confirmation first. The token shows only its first and last 4 characters. Copies or rolls the token. |
+| Navigation | The URL schemes that `browser_navigate` loads. |
+| Clients | Each client, its version, its calls and when it last called. |
+| Activity | Each tool call and refusal. |
+| Tools | The tools, in their groups. |
+| Copy client config | Copies an `mcpServers` entry with the URL and the token. |
 
-The server listens at `http://127.0.0.1:3078/mcp`. A change to "Allow anonymous" restarts a running server. The app makes a new token each time it starts, unless `STARLING_MCP_TOKEN` is set.
+The server listens at `http://127.0.0.1:3078/mcp`. The app makes a new token each time it starts, unless `STARLING_MCP_TOKEN` is set. A change of access does not restart the server. A rolled token replaces the one from `STARLING_MCP_TOKEN`, so an agent that reads that variable gets 401 until it has the new token.
 
 Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on. It starts for clients with the token.
 
@@ -126,11 +149,12 @@ Both expose `browser_telemetry_*` tools and the resources `telemetry://traces`, 
 
 ## Transport
 
-The server implements the Streamable HTTP transport of MCP 2025-11-25 without sessions, on `ModelContextProtocol.Core` and `System.Net.HttpListener`. It needs no ASP.NET Core, so it runs in a Native AOT library.
+The server implements the Streamable HTTP transport of MCP 2025-11-25 without session state, on `ModelContextProtocol.Core` and `System.Net.HttpListener`. It needs no ASP.NET Core, so it runs in a Native AOT library.
 
 - The endpoint is an `http` URL on a loopback host with a path, such as `http://127.0.0.1:3078/mcp`. A `localhost` endpoint also answers on `127.0.0.1`.
 - A client sends each JSON-RPC message as a POST with `Accept: application/json, text/event-stream`. The server answers a request with one Server-Sent Events response, and a notification with 202.
-- GET returns 405. The server opens no stream of its own and sends no notifications.
+- GET and DELETE return 405. The server opens no stream of its own and sends no notifications.
+- The `initialize` response carries an `MCP-Session-Id` of 32 hexadecimal digits. The ID only names the client in the status. The server does not require it, and it never answers 404 for an unknown ID.
 - A request whose `Host` header does not name the endpoint's host gets 404. A request with an `Origin` header that is not a loopback origin gets 403. A web page on another site therefore cannot call the server.
 - The host chooses the clients the server serves with `McpClientAccess`, as [Who can connect](#who-can-connect) describes. The headless host and the telemetry daemon serve anonymous clients.
 - MCP 2025-11-25 makes authorization optional. Its Authorization section says that an HTTP server that supports authorization SHOULD use OAuth 2.1 and protected resource metadata. Starling checks one static bearer token instead, and it publishes no protected resource metadata.

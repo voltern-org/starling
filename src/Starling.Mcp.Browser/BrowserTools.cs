@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
@@ -34,32 +36,79 @@ public sealed class BrowserTools : IMcpToolGroup
 
     public string GetToolDescriptorsJson() => ToolDescriptorsJson;
 
-    public bool HasTool(string name) => name switch
-    {
-        "browser_navigate"
-            or "browser_back"
-            or "browser_forward"
-            or "browser_refresh"
-            or "browser_screenshot"
-            or "browser_inspect"
-            or "browser_console"
-            or "browser_network"
-            or "browser_click"
-            or "browser_click_selector"
-            or "browser_move"
-            or "browser_scroll"
-            or "browser_scroll_to"
-            or "browser_press_key"
-            or "browser_type"
-            or "browser_focus"
-            or "browser_wait"
-            or "browser_query"
-            or "browser_computed_style"
-            or "browser_clipboard" => true,
-        _ => false,
-    };
+    /// <summary>The tools by what they do, for a host's interface. Each tool is in one group.</summary>
+    public static IReadOnlyList<BrowserToolGroup> Groups { get; } =
+    [
+        new("Navigate", ["browser_navigate", "browser_back", "browser_forward", "browser_refresh"]),
+        new("Read", [
+            "browser_screenshot",
+            "browser_inspect",
+            "browser_console",
+            "browser_network",
+            "browser_query",
+            "browser_computed_style",
+        ]),
+        new("Input", [
+            "browser_click",
+            "browser_click_selector",
+            "browser_move",
+            "browser_scroll",
+            "browser_scroll_to",
+            "browser_press_key",
+            "browser_type",
+            "browser_focus",
+        ]),
+        new("Other", ["browser_wait", "browser_clipboard"]),
+    ];
+
+    private static readonly FrozenSet<string> s_names = Groups.SelectMany(group => group.Tools).ToFrozenSet(StringComparer.Ordinal);
+
+    public bool HasTool(string name) => s_names.Contains(name);
 
     public async Task<McpToolResult> InvokeAsync(string name, JsonElement arguments, CancellationToken ct)
+        => await DispatchAsync(name, arguments, ct).ConfigureAwait(false) with { Summary = Summarize(name, arguments) };
+
+    // Typed text, keys, clipboard text and wait values stay out: the host shows the summary, and keys or text
+    // typed one call at a time can spell a password.
+    private static string? Summarize(string name, JsonElement arguments) => name switch
+    {
+        "browser_navigate" => Text(arguments, "url"),
+        "browser_click_selector" or "browser_focus" or "browser_query" or "browser_computed_style"
+            => Text(arguments, "selector"),
+        "browser_click" or "browser_move" or "browser_scroll_to"
+            => Number(arguments, "x") is { } x && Number(arguments, "y") is { } y ? string.Create(CultureInfo.InvariantCulture, $"{x:0.#}, {y:0.#}") : null,
+        "browser_type" => Text(arguments, "text") is { } text ? Characters(text) : null,
+        "browser_clipboard" => Text(arguments, "action") switch
+        {
+            "read" => "read",
+            "write" => Text(arguments, "text") is { } text ? "write " + Characters(text) : "write",
+            _ => null,
+        },
+        "browser_wait" => Text(arguments, "state") is "load" or "selector" or "text" or "url" ? Text(arguments, "state") : null,
+        _ => null,
+    };
+
+    private static string Characters(string text)
+    {
+        var count = new StringInfo(text).LengthInTextElements;
+        return count == 1 ? "1 character" : $"{count} characters";
+    }
+
+    private static string? Text(JsonElement arguments, string property)
+        => arguments.ValueKind == JsonValueKind.Object
+           && arguments.TryGetProperty(property, out var value)
+           && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static double? Number(JsonElement arguments, string property)
+        => arguments.ValueKind == JsonValueKind.Object
+           && arguments.TryGetProperty(property, out var value)
+           && value.ValueKind == JsonValueKind.Number
+            ? value.GetDouble()
+            : null;
+
+    private async Task<McpToolResult> DispatchAsync(string name, JsonElement arguments, CancellationToken ct)
     {
         try
         {
@@ -673,3 +722,8 @@ public sealed class BrowserTools : IMcpToolGroup
         ]
         """;
 }
+
+/// <summary>Browser tools that do one kind of thing, such as navigation.</summary>
+/// <param name="Name">The group's name, such as <c>Navigate</c>.</param>
+/// <param name="Tools">The tool names, such as <c>browser_navigate</c>.</param>
+public sealed record BrowserToolGroup(string Name, IReadOnlyList<string> Tools);

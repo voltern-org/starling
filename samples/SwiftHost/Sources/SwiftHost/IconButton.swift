@@ -4,7 +4,7 @@ import AppKit
 /// A square chrome button with hover and press fills and a dimmed disabled state.
 @MainActor
 final class IconButton: NSView {
-    static let side: CGFloat = 34
+    static let toolbarSide: CGFloat = 34
 
     var icon: Icon {
         didSet { needsDisplay = true }
@@ -17,12 +17,14 @@ final class IconButton: NSView {
         }
     }
 
-    /// A toggle that is on draws in the accent color.
-    var isOn = false {
-        didSet {
-            setAccessibilityValue(isOn)
-            needsDisplay = true
-        }
+    /// Draws the accent fill, as for a button whose panel is open.
+    var isSelected = false {
+        didSet { needsDisplay = true }
+    }
+
+    /// The icon's color. Nil draws `Theme.text2`.
+    var tint: NSColor? {
+        didSet { needsDisplay = true }
     }
 
     var onClick: () -> Void = {}
@@ -30,12 +32,12 @@ final class IconButton: NSView {
     private var hovered = false
     private var pressed = false
 
-    init(icon: Icon, label: String) {
+    init(icon: Icon, label: String, side: CGFloat) {
         self.icon = icon
-        super.init(frame: NSRect(x: 0, y: 0, width: IconButton.side, height: IconButton.side))
+        super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: IconButton.side).isActive = true
-        heightAnchor.constraint(equalToConstant: IconButton.side).isActive = true
+        widthAnchor.constraint(equalToConstant: side).isActive = true
+        heightAnchor.constraint(equalToConstant: side).isActive = true
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
         setAccessibilityElement(true)
@@ -56,15 +58,24 @@ final class IconButton: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else {
             return
         }
-        if isOn {
+        let radius = bounds.width > 32 ? 9.0 : 6.0
+        if isSelected {
             Theme.accentBg.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
         }
         if isEnabled, pressed || hovered {
             (pressed ? Theme.press : Theme.hover).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
         }
-        icon.stroke(in: bounds, color: isOn ? Theme.accent : Theme.text2, context: context)
+        icon.stroke(in: bounds, color: tint ?? Theme.text2, context: context)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else {
+            return false
+        }
+        onClick()
+        return true
     }
 
     override func mouseEntered(with event: NSEvent) {

@@ -348,6 +348,147 @@ public class PageMcpServerTests
         create.Should().Throw<ArgumentException>();
     }
 
+    [TestMethod]
+    public async Task Status_names_a_client_by_its_initialize_request_and_counts_its_calls()
+    {
+        await using var browser = await Browser.StartAsync();
+        using var http = new HttpClient();
+        using var initialize = Browser.JsonRpcRequest(
+            browser.Endpoint, "initialize", Initialize("test-client", "Test Client"), browser.Access.Token);
+        using var initialized = await http.SendAsync(initialize);
+        var sessionId = initialized.Headers.GetValues("MCP-Session-Id").Single();
+        using var call = Browser.JsonRpcRequest(browser.Endpoint, "tools/call", Load("<title>loaded</title>"), browser.Access.Token);
+        call.Headers.Add("MCP-Session-Id", sessionId);
+        using var called = await http.SendAsync(call);
+        _ = await called.Content.ReadAsStringAsync();
+
+        var status = browser.Server.GetStatus();
+
+        called.StatusCode.Should().Be(HttpStatusCode.OK);
+        status.Clients.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new { Name = "Test Client", Version = "1.2.3", Calls = 1 });
+        var entry = status.Activity.Should().ContainSingle().Which.Should().BeOfType<McpActivityEntry.ToolCall>().Subject;
+        entry.Client.Should().Be("Test Client");
+        entry.Tool.Should().Be("browser_navigate");
+        entry.Summary.Should().StartWith("data:text/html,");
+        entry.Failed.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task Status_keeps_no_typed_text_keys_or_clipboard_text()
+    {
+        await using var browser = await Browser.StartAsync();
+        await browser.NavigateAsync("""<input id="p" type="password">""");
+        await browser.CallAsync("browser_focus", new JsonObject { ["selector"] = "#p" });
+        await browser.CallAsync("browser_type", new JsonObject { ["text"] = "hunter2-secret" });
+        await browser.CallAsync("browser_press_key", new JsonObject { ["key"] = "Enter" });
+        await browser.CallAsync("browser_clipboard", new JsonObject { ["action"] = "write", ["text"] = "clip-secret" });
+
+        var calls = browser.Server.GetStatus().Activity.OfType<McpActivityEntry.ToolCall>().ToArray();
+
+        calls.Select(call => call.Summary ?? "").Should().NotContain(summary => summary.Contains("secret"));
+        calls.Single(call => call.Tool == "browser_type").Summary.Should().Be("14 characters");
+        calls.Single(call => call.Tool == "browser_press_key").Summary.Should().BeNull();
+        calls.Single(call => call.Tool == "browser_clipboard").Summary.Should().Be("write 11 characters");
+    }
+
+    [TestMethod]
+    public async Task Refused_requests_count_as_one_refusal_line_and_name_no_client()
+    {
+        await using var browser = await Browser.StartAsync();
+        using var http = new HttpClient();
+        for (var i = 0; i < 2; i++)
+        {
+            using var request = Browser.JsonRpcRequest(
+                browser.Endpoint, "initialize", Initialize("intruder", "Intruder"), token: null);
+            request.Headers.UserAgent.ParseAdd("probe/1.0");
+            using var response = await http.SendAsync(request);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+
+        var status = browser.Server.GetStatus();
+
+        status.Refused.Should().Be(2);
+        status.Clients.Should().BeEmpty();
+        var refusal = status.Activity.Should().ContainSingle().Which.Should().BeOfType<McpActivityEntry.Refusal>().Subject;
+        refusal.UserAgent.Should().Be("probe/1.0");
+        refusal.Reason.Should().Be(McpRefusalReason.NoToken);
+        refusal.Count.Should().Be(2);
+    }
+
+    [TestMethod]
+    public async Task A_changed_access_applies_to_the_next_request_and_keeps_the_status()
+    {
+        await using var browser = await Browser.StartAsync();
+        await browser.NavigateAsync("<title>before</title>");
+        var next = McpClientAccess.Bearer.Generate();
+        using var http = new HttpClient();
+
+        browser.Server.SetAccess(next);
+        using var withOld = Browser.JsonRpcRequest(browser.Endpoint, "ping", null, browser.Access.Token);
+        using var oldResponse = await http.SendAsync(withOld);
+        using var withNew = Browser.JsonRpcRequest(browser.Endpoint, "ping", null, next.Token);
+        using var newResponse = await http.SendAsync(withNew);
+        browser.Server.SetAccess(McpClientAccess.Anonymous.Instance);
+        using var withNone = Browser.JsonRpcRequest(browser.Endpoint, "ping", null, token: null);
+        using var noneResponse = await http.SendAsync(withNone);
+        var status = browser.Server.GetStatus();
+
+        oldResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        newResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        noneResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        status.Refused.Should().Be(1);
+        status.Activity.OfType<McpActivityEntry.Refusal>().Should().ContainSingle()
+            .Which.Reason.Should().Be(McpRefusalReason.WrongToken);
+        status.Activity.OfType<McpActivityEntry.ToolCall>().Should().ContainSingle(call => call.Tool == "browser_navigate");
+    }
+
+    [TestMethod]
+    public async Task Status_stays_within_its_limits()
+    {
+        await using var browser = await Browser.StartAsync();
+        for (var i = 0; i < 40; i++)
+        {
+            await browser.SendAsync("initialize", Initialize($"client {i}\u0007" + new string('n', 300), title: null));
+        }
+
+        for (var i = 0; i < 70; i++)
+        {
+            await browser.CallRawAsync($"no_such_tool_{i}", []);
+        }
+
+        await browser.CallRawAsync("browser_navigate", new JsonObject { ["url"] = "javascript:" + new string('x', 5000) });
+
+        var status = browser.Server.GetStatus();
+
+        status.Clients.Count.Should().BeLessThanOrEqualTo(16);
+        status.Clients.Should().Contain(client => client.Name != null && client.Name.StartsWith("client 39 ", StringComparison.Ordinal));
+        status.Clients.Select(client => client.Name ?? "").Should().OnlyContain(name => name.Length <= 64 && !name.Any(char.IsControl));
+        status.Activity.Count.Should().BeLessThanOrEqualTo(50);
+        var navigate = status.Activity[0].Should().BeOfType<McpActivityEntry.ToolCall>().Subject;
+        navigate.Tool.Should().Be("browser_navigate");
+        navigate.Summary.Should().StartWith("javascript:xxx").And.HaveLength(160);
+        status.Activity[1].Should().BeOfType<McpActivityEntry.ToolCall>().Which.Tool.Should().Be("no_such_tool_69");
+    }
+
+    [TestMethod]
+    public async Task Tool_groups_hold_each_listed_tool_once()
+    {
+        await using var browser = await Browser.StartAsync();
+
+        var response = await browser.SendAsync("tools/list", null);
+
+        var listed = response["result"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.GetValue<string>());
+        BrowserTools.Groups.SelectMany(group => group.Tools).Should().BeEquivalentTo(listed).And.OnlyHaveUniqueItems();
+    }
+
+    private static JsonObject Initialize(string name, string? title) => new()
+    {
+        ["protocolVersion"] = "2025-11-25",
+        ["capabilities"] = new JsonObject(),
+        ["clientInfo"] = new JsonObject { ["name"] = name, ["title"] = title, ["version"] = "1.2.3" },
+    };
+
     private static JsonObject Load(string html) => new()
     {
         ["name"] = "browser_navigate",
@@ -422,6 +563,8 @@ public class PageMcpServerTests
         public PageSession Page { get; }
 
         public McpClientAccess.Bearer Access { get; }
+
+        public StarlingMcpServer Server => _server;
 
         public Uri Endpoint => _server.Endpoint;
 

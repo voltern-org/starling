@@ -1,6 +1,6 @@
 # MAUI browser sample
 
-A small .NET MAUI browser shell over `PageSession`. It has back, forward, reload or stop, and an address bar. It runs on Mac Catalyst on Apple silicon.
+A small .NET MAUI browser shell over `PageSession`. It has back, forward, reload or stop, an address bar, and a sidebar for its Model Context Protocol (MCP) server. It runs on Mac Catalyst on Apple silicon.
 
 ## Run
 
@@ -36,9 +36,13 @@ The script rebuilds when the sample, shared browser input, engine source or root
 
 ## Let an agent drive the page
 
-The MCP button at the right of the toolbar starts and stops the [Model Context Protocol server](../../docs/mcp.md#in-the-samples) on the page session. The server listens at `http://127.0.0.1:3078/mcp`, and an agent can load the first page. A client sends the token that the copy button copies. "Allow anonymous" serves any process on the machine instead, after a confirmation.
+The button with the MCP logo, at the right of the toolbar, opens the MCP sidebar. The switch in the sidebar starts and stops the [MCP server](../../docs/mcp.md#in-the-samples) on the page session. The logo turns green while the server is on. The server listens at `http://127.0.0.1:3078/mcp`, and an agent can load the first page.
 
-Set `STARLING_MCP_TOKEN` to use that token instead of a new one each run. Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on:
+The sidebar shows the server URL, the access mode, the URL schemes an agent can load, the clients, the latest tool calls and refused requests, and the tools. Token mode copies or rolls the token. Anonymous mode serves any process on the Mac, after a confirmation.
+
+A change of access or a rolled token takes effect at the next request. The server keeps running. "Copy client config" copies a `.mcp.json` entry with the URL and, in token mode, the token.
+
+Set `STARLING_MCP_TOKEN` to use that token instead of a new one each run. If the value is not a valid bearer token, the app shows an error and makes a new token. Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on:
 
 ```bash
 STARLING_MCP_URL=http://127.0.0.1:4078/mcp tools/run-maui-browser.sh

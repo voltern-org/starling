@@ -6,13 +6,14 @@ namespace Starling.Samples.MauiBrowser;
 /// <summary>A square chrome button with hover and press fills and a dimmed disabled state.</summary>
 internal sealed class IconButton : Border
 {
-    private readonly Microsoft.Maui.Controls.Shapes.Path _icon;
+    private Microsoft.Maui.Controls.Shapes.Path _icon;
     private bool _hovered;
     private bool _on;
+    private bool _expanded;
 
     public event EventHandler? Clicked;
 
-    public IconButton(string icon, string name)
+    public IconButton(Icon icon, string name)
     {
         _icon = Icons.Make(icon, Theme.Text2);
         Content = _icon;
@@ -50,7 +51,7 @@ internal sealed class IconButton : Border
         };
     }
 
-    /// <summary>A toggle that is on draws in the accent color.</summary>
+    /// <summary>Draws the icon in the accent color.</summary>
     public bool IsOn
     {
         get => _on;
@@ -58,16 +59,27 @@ internal sealed class IconButton : Border
         {
             _on = value;
             _icon.Stroke = value ? Theme.Accent : Theme.Text2;
+        }
+    }
+
+    /// <summary>Fills the button in the accent tint, for a button whose panel is open.</summary>
+    public bool IsExpanded
+    {
+        get => _expanded;
+        set
+        {
+            _expanded = value;
             Paint();
         }
     }
 
-    public void SetIcon(string icon, string name)
+    public void SetIcon(Icon icon, string name)
     {
-        _icon.Data = (Geometry)new PathGeometryConverter().ConvertFromInvariantString(icon)!;
+        _icon = Icons.Make(icon, _on ? Theme.Accent : Theme.Text2);
+        Content = _icon;
         SemanticProperties.SetDescription(this, name);
     }
 
     private void Paint()
-        => BackgroundColor = _on ? Theme.AccentBg : IsEnabled && _hovered ? Theme.Hover : Colors.Transparent;
+        => BackgroundColor = _expanded ? Theme.AccentBg : IsEnabled && _hovered ? Theme.Hover : Colors.Transparent;
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol;
@@ -36,17 +37,19 @@ public static class StarlingMcpSdkBridge
         """{"type":"object","additionalProperties":false}""");
 
     /// <summary>Sets the tool, resource and prompt handlers of <paramref name="options"/> from the groups.
-    /// A capability with no group stays off.</summary>
+    /// A capability with no group stays off. <paramref name="toolCalled"/> runs after each tool call.</summary>
     public static void AddStarlingHandlers(
         this McpServerOptions options,
         IReadOnlyList<IMcpToolGroup> toolGroups,
         IReadOnlyList<IMcpResourceProvider> resourceProviders,
-        IReadOnlyList<IMcpPromptProvider> promptProviders)
+        IReadOnlyList<IMcpPromptProvider> promptProviders,
+        McpToolCalled toolCalled)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(toolGroups);
         ArgumentNullException.ThrowIfNull(resourceProviders);
         ArgumentNullException.ThrowIfNull(promptProviders);
+        ArgumentNullException.ThrowIfNull(toolCalled);
 
         var handlers = options.Handlers;
         handlers.ListToolsHandler = (_, _) =>
@@ -55,7 +58,7 @@ public static class StarlingMcpSdkBridge
                 Tools = BuildTools(toolGroups),
             });
         handlers.CallToolHandler = async (context, ct) =>
-            await CallToolAsync(toolGroups, RequireParams(context.Params), ct).ConfigureAwait(false);
+            await CallToolAsync(toolGroups, RequireParams(context.Params), toolCalled, ct).ConfigureAwait(false);
 
         if (resourceProviders.Count > 0)
         {
@@ -123,9 +126,11 @@ public static class StarlingMcpSdkBridge
     private static async ValueTask<CallToolResult> CallToolAsync(
         IReadOnlyList<IMcpToolGroup> groups,
         CallToolRequestParams @params,
+        McpToolCalled toolCalled,
         CancellationToken ct)
     {
         var arguments = ToArgumentsElement(@params.Arguments);
+        var start = Stopwatch.GetTimestamp();
         foreach (var group in groups)
         {
             if (!group.HasTool(@params.Name))
@@ -136,18 +141,22 @@ public static class StarlingMcpSdkBridge
             try
             {
                 var result = await group.InvokeAsync(@params.Name, arguments, ct).ConfigureAwait(false);
+                toolCalled(@params.Name, result.Summary, result.IsError, Stopwatch.GetElapsedTime(start));
                 return ToCallToolResult(result);
             }
             catch (ArgumentException ex)
             {
+                toolCalled(@params.Name, null, true, Stopwatch.GetElapsedTime(start));
                 return ToolErrorResult(ex.Message);
             }
             catch (Exception ex)
             {
+                toolCalled(@params.Name, null, true, Stopwatch.GetElapsedTime(start));
                 return ToolErrorResult($"Tool '{@params.Name}' failed: {ex.Message}");
             }
         }
 
+        toolCalled(@params.Name, null, true, TimeSpan.Zero);
         return ToolErrorResult($"Unknown tool: {@params.Name}");
     }
 
@@ -432,3 +441,7 @@ public static class StarlingMcpSdkBridge
         return char.ToUpperInvariant(text[0]) + text[1..];
     }
 }
+
+/// <summary>Reports a finished tool call. <paramref name="summary"/> is the tool group's
+/// <see cref="McpToolResult.Summary"/>; it is null when the call failed before the tool ran.</summary>
+public delegate void McpToolCalled(string tool, string? summary, bool failed, TimeSpan duration);

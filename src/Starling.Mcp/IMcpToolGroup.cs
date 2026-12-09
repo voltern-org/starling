@@ -42,6 +42,11 @@ public sealed record McpToolResult(JsonNode StructuredContent, bool IsError = fa
 {
     /// <summary>An image the result also carries, such as a screenshot. Null when the tool returns none.</summary>
     public McpToolImage? Image { get; init; }
+
+    /// <summary>What a host's activity list shows for the call beside the tool name, such as the URL a
+    /// navigation loaded. Null shows the name alone. The host shows it on screen, so leave out text the client
+    /// typed or wrote. The server keeps at most 160 characters.</summary>
+    public string? Summary { get; init; }
 }
 
 /// <summary>Encoded image bytes and their MIME type, such as <c>image/png</c>.</summary>

@@ -11,7 +11,8 @@ extern "C" {
 
 /*
  * One live page. Calls block until the engine finishes. Use a session from one thread at a time,
- * except starling_stop, starling_session_error_code and starling_session_error. Every int32_t call
+ * except starling_stop, starling_session_error_code, starling_session_error, starling_mcp_set_token,
+ * starling_mcp_set_anonymous and starling_mcp_status. Every int32_t call
  * returns 0, or -1 on failure with starling_last_error set, unless its comment says otherwise.
  */
 typedef struct starling_session starling_session;
@@ -275,7 +276,8 @@ int32_t starling_session_error(starling_session *session, char *buffer, size_t c
  * https and data URLs and about:blank, click, type, scroll, query and take screenshots. A client that drives
  * the page reads what it shows, including form values, and acts as the user on the sites the page is signed
  * in to. url (UTF-8) is an http URL on a loopback host with a path, such as http://127.0.0.1:3078/mcp. The
- * server speaks the Streamable HTTP transport without sessions. It runs on the library's own threads, and
+ * server speaks the Streamable HTTP transport without session state: the MCP-Session-Id it gives a client
+ * only names that client in starling_mcp_status. It runs on the library's own threads, and
  * its calls take turns with the host's calls on the session, so keep calling starling_advance and
  * starling_render as before. A request is refused unless its Host header names the url's host and its Origin
  * header, when present, is a loopback origin. It is also refused with 401 unless it carries "Authorization:
@@ -297,6 +299,40 @@ int32_t starling_mcp_start_anonymous(starling_session *session, const char *url)
  * starling_session_destroy stops it too.
  */
 int32_t starling_mcp_stop(starling_session *session);
+
+/*
+ * Change the clients the running server serves, from its next request on: those that send token, as
+ * starling_mcp_start takes it, or any process, as starling_mcp_start_anonymous serves. A request in flight
+ * keeps the access it passed. The clients, calls and refusals in starling_mcp_status stay. Fails when the
+ * server is not running or the token is not a b64token. Safe from any thread, even while another call on
+ * the session blocks. Failures set only starling_last_error.
+ */
+int32_t starling_mcp_set_token(starling_session *session, const char *token);
+int32_t starling_mcp_set_anonymous(starling_session *session);
+
+/*
+ * Write the running server's status as UTF-8 JSON with a terminating NUL. Always write the byte count without
+ * the NUL to length, so a call with capacity 0 sizes the buffer; the status can grow between two calls, so
+ * size again after -1. It never holds the token. Times are Unix milliseconds, lists are newest first, and
+ * each list has a fixed limit. Names and versions are what each client reported about itself:
+ *   {"protocolVersion": "2025-11-25", "refused": 3,
+ *    "clients": [{"name": "Claude Code", "version": "2.1.40", "calls": 38, "lastSeen": 1796793085123}],
+ *    "activity": [{"time": 1796793085123, "kind": "call", "client": "Claude Code",
+ *                  "tool": "browser_navigate", "summary": "https://example.com/", "failed": false, "ms": 312},
+ *                 {"time": 1796793081000, "kind": "refusal", "userAgent": "curl/8.7.1", "reason": "noToken",
+ *                  "count": 2}]}
+ * name, version, client, summary and userAgent can be null. reason is "noToken" or "wrongToken". A summary
+ * never holds typed text, keys or clipboard text. Fails when the server is not running. Safe from any thread, even while another call on the
+ * session blocks. Failures set only starling_last_error.
+ */
+int32_t starling_mcp_status(starling_session *session, char *buffer, size_t capacity, size_t *length);
+
+/*
+ * Write the tools the MCP server serves, grouped by what they do, as UTF-8 JSON with a terminating NUL, sized
+ * like starling_url: [{"group": "Navigate", "names": ["browser_navigate", "browser_back"]}, ...]. Every tool
+ * is in one group. Needs no session or running server. Safe from any thread.
+ */
+int32_t starling_mcp_tools(char *buffer, size_t capacity, size_t *length);
 
 /*
  * One instance of a core WebAssembly module that implements one world of starling:plugin@0.1.0. A module

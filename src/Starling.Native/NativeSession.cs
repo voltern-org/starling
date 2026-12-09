@@ -100,17 +100,25 @@ internal sealed unsafe class NativeSession(PageSession page)
                 throw new InvalidOperationException($"The MCP server is already running at {_mcp.Endpoint}.");
             }
 
-            _mcp = PageMcpServer.StartAsync(Page, endpoint, access, CancellationToken.None).GetAwaiter().GetResult();
+            Volatile.Write(
+                ref _mcp,
+                PageMcpServer.StartAsync(Page, endpoint, access, CancellationToken.None).GetAwaiter().GetResult());
         }
     }
+
+    /// <summary>The running server, without waiting for a start or stop on another thread.</summary>
+    /// <exception cref="InvalidOperationException">The server is not running.</exception>
+    public StarlingMcpServer RunningMcp
+        => Volatile.Read(ref _mcp) ?? throw new InvalidOperationException("The MCP server is not running.");
 
     /// <summary>Stops the server and cancels its tool calls in flight. Does nothing when it is not running.</summary>
     public void StopMcp()
     {
         lock (_mcpLock)
         {
-            _mcp?.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            _mcp = null;
+            var server = Volatile.Read(ref _mcp);
+            Volatile.Write(ref _mcp, null);
+            server?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
     }
 

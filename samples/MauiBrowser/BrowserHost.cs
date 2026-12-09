@@ -28,6 +28,19 @@ internal abstract record McpStatus
     public sealed record Failed(string Message) : McpStatus;
 }
 
+/// <summary>Where the token that MCP clients send came from.</summary>
+internal abstract record McpTokenSource
+{
+    /// <summary>The <c>STARLING_MCP_TOKEN</c> environment variable.</summary>
+    public sealed record EnvironmentVariable : McpTokenSource;
+
+    /// <summary>A random token made when the app started.</summary>
+    public sealed record Generated : McpTokenSource;
+
+    /// <summary>A random token that replaced the previous one at <paramref name="Time"/>.</summary>
+    public sealed record Rolled(DateTimeOffset Time) : McpTokenSource;
+}
+
 /// <summary>
 /// Drives one <see cref="PageSession"/> for the UI. Call it and handle its events on the UI thread.
 /// </summary>
@@ -42,11 +55,14 @@ internal sealed class BrowserHost : IAsyncDisposable
     private static readonly string? s_requestedMcpUrl =
         Environment.GetEnvironmentVariable("STARLING_MCP_URL") is { Length: > 0 } url ? url : null;
 
+    private const string McpTokenVariable = "STARLING_MCP_TOKEN";
+
     private readonly CancellationTokenSource _life = new();
     private readonly SemaphoreSlim _mcpChange = new(1, 1);
     private BrowserInputQueue? _input;
     private PageSession? _session;
     private StarlingMcpServer? _mcp;
+    private McpServerStatus? _stoppedMcpStatus;
     private Surface _surface = new(default, 1);
     private Surface _applied;
     private CancellationTokenSource? _navigation;
@@ -64,15 +80,44 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     public event EventHandler<McpStatus>? McpChanged;
 
+    public BrowserHost()
+    {
+        if (Environment.GetEnvironmentVariable(McpTokenVariable) is { Length: > 0 } variable)
+        {
+            try
+            {
+                McpToken = new McpClientAccess.Bearer(variable);
+                McpTokenSource = new McpTokenSource.EnvironmentVariable();
+                return;
+            }
+            catch (ArgumentException)
+            {
+                McpTokenError = $"{McpTokenVariable} is not an RFC 6750 b64token";
+            }
+        }
+
+        McpToken = McpClientAccess.Bearer.Generate();
+        McpTokenSource = new McpTokenSource.Generated();
+    }
+
     /// <summary>Where the Model Context Protocol server listens when it is on.</summary>
     public static string McpUrl { get; } = s_requestedMcpUrl ?? "http://127.0.0.1:3078/mcp";
 
-    /// <summary>The token a client sends, unless the server allows anonymous clients: <c>STARLING_MCP_TOKEN</c>,
-    /// or a random token for this run.</summary>
-    public static string McpToken { get; } =
-        Environment.GetEnvironmentVariable("STARLING_MCP_TOKEN") is { Length: > 0 } token
-            ? token
-            : McpClientAccess.Bearer.Generate().Token;
+    /// <summary>The token a client sends while the server does not allow anonymous clients.</summary>
+    public McpClientAccess.Bearer McpToken { get; private set; }
+
+    public McpTokenSource McpTokenSource { get; private set; }
+
+    /// <summary>Why <c>STARLING_MCP_TOKEN</c> was set but not used, or null. A generated token replaces it.</summary>
+    public string? McpTokenError { get; }
+
+    /// <summary>True when the server serves any process on the machine, not only clients that send
+    /// <see cref="McpToken"/>.</summary>
+    public bool McpAllowsAnonymous { get; private set; }
+
+    public bool IsMcpOn => _mcp is not null;
+
+    private McpClientAccess McpAccess => McpAllowsAnonymous ? McpClientAccess.Anonymous.Instance : McpToken;
 
     public Task NavigateAsync(string url) => LoadAsync((s, ct) => s.NavigateAsync(url, ct));
 
@@ -244,30 +289,15 @@ internal sealed class BrowserHost : IAsyncDisposable
         }
     }
 
-    /// <summary>Starts the Model Context Protocol server at <see cref="McpUrl"/> for clients that send
-    /// <see cref="McpToken"/>, or restarts a running server that way. Does nothing before the page view has a
-    /// size.</summary>
-    public Task StartMcpAsync() => ChangeMcpAsync(() => new McpClientAccess.Bearer(McpToken));
-
-    /// <summary>Starts the server for any process on the machine, or restarts a running server that way. Does
-    /// nothing before the page view has a size.</summary>
-    public Task StartAnonymousMcpAsync() => ChangeMcpAsync(() => McpClientAccess.Anonymous.Instance);
-
-    public Task StopMcpAsync() => ChangeMcpAsync(access: null);
-
-    // Changes run one at a time, in the order they were asked for. A null access leaves the server off.
-    private async Task ChangeMcpAsync(Func<McpClientAccess>? access)
+    /// <summary>Starts the Model Context Protocol server at <see cref="McpUrl"/> with the current access. Does
+    /// nothing while it runs or before the page view has a size.</summary>
+    public async Task StartMcpAsync()
     {
+        // Starts and stops run one at a time, in the order they were asked for.
         await _mcpChange.WaitAsync(_life.Token);
         try
         {
-            if (_mcp is { } running)
-            {
-                _mcp = null;
-                await running.DisposeAsync();
-                McpChanged?.Invoke(this, new McpStatus.Off());
-            }
-            if (access is null || _surface.Viewport.Width < 1)
+            if (_mcp is not null || _surface.Viewport.Width < 1)
             {
                 return;
             }
@@ -275,13 +305,15 @@ internal sealed class BrowserHost : IAsyncDisposable
             var session = EnsureSession();
             try
             {
-                _mcp = await PageMcpServer.StartAsync(session, new Uri(McpUrl), access(), _life.Token);
+                _mcp = await PageMcpServer.StartAsync(session, new Uri(McpUrl), McpAccess, _life.Token);
             }
             catch (Exception ex) when (ex is UriFormatException or ArgumentException or System.Net.HttpListenerException)
             {
                 McpChanged?.Invoke(this, new McpStatus.Failed(ex.Message));
                 return;
             }
+            // The access can change while the server starts.
+            _mcp.SetAccess(McpAccess);
             _frames ??= FrameLoopAsync(_life.Token);
             McpChanged?.Invoke(this, new McpStatus.On());
         }
@@ -289,6 +321,55 @@ internal sealed class BrowserHost : IAsyncDisposable
         {
             _mcpChange.Release();
         }
+    }
+
+    public async Task StopMcpAsync()
+    {
+        await _mcpChange.WaitAsync(_life.Token);
+        try
+        {
+            if (_mcp is not { } running)
+            {
+                return;
+            }
+            _stoppedMcpStatus = running.GetStatus();
+            _mcp = null;
+            await running.DisposeAsync();
+            // Calls in flight end while the server stops.
+            _stoppedMcpStatus = running.GetStatus();
+            McpChanged?.Invoke(this, new McpStatus.Off());
+        }
+        finally
+        {
+            _mcpChange.Release();
+        }
+    }
+
+    /// <summary>What the running server has served, or what the last server served until it stopped. Null before
+    /// the first start.</summary>
+    public McpServerStatus? GetMcpStatus() => _mcp?.GetStatus() ?? _stoppedMcpStatus;
+
+    /// <summary>Serves any process on the machine, from the next request on.</summary>
+    public void AllowAnonymousMcp()
+    {
+        McpAllowsAnonymous = true;
+        _mcp?.SetAccess(McpAccess);
+    }
+
+    /// <summary>Serves only clients that send <see cref="McpToken"/>, from the next request on.</summary>
+    public void RequireMcpToken()
+    {
+        McpAllowsAnonymous = false;
+        _mcp?.SetAccess(McpAccess);
+    }
+
+    /// <summary>Replaces <see cref="McpToken"/> with a new random token. While the server requires a token, it
+    /// refuses the old one from the next request on.</summary>
+    public void RollMcpToken()
+    {
+        McpToken = McpClientAccess.Bearer.Generate();
+        McpTokenSource = new McpTokenSource.Rolled(DateTimeOffset.UtcNow);
+        _mcp?.SetAccess(McpAccess);
     }
 
     private PageSession EnsureSession()

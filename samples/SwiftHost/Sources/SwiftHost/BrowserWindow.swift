@@ -16,12 +16,11 @@ final class BrowserWindow {
     static let pluginWidth: CGFloat = 300
 
     let window: NSWindow
-    private let back = IconButton(icon: .back, label: "Back")
-    private let forward = IconButton(icon: .forward, label: "Forward")
-    private let reload = IconButton(icon: .reload, label: "Reload")
-    private let agent = IconButton(icon: .agent, label: "MCP server")
-    private let copyToken = IconButton(icon: .copy, label: "Copy MCP token")
-    private let anonymous = CheckBox(title: "Allow anonymous")
+    private let back = IconButton(icon: .back, label: "Back", side: IconButton.toolbarSide)
+    private let forward = IconButton(icon: .forward, label: "Forward", side: IconButton.toolbarSide)
+    private let reload = IconButton(icon: .reload, label: "Reload", side: IconButton.toolbarSide)
+    private let mcpButton = IconButton(icon: .mcp(size: 20), label: "MCP server", side: IconButton.toolbarSide)
+    private let mcpPanel: MCPPanel
     private let address = AddressBar()
     private let error = NSTextField(labelWithString: "")
     private let errorRow = NSView()
@@ -29,8 +28,6 @@ final class BrowserWindow {
     private let loadingBar = LoadingBar()
     private let sidebar: NSView?
     private let session: EngineSession
-    private let mcpURL: String
-    private let mcpToken: String
     private var loadError: String?
     private var mcpError: String?
     private var state = PageState.noPage
@@ -38,13 +35,14 @@ final class BrowserWindow {
     private var busy = false
     private var pageBelowToolbar = NSLayoutConstraint()
     private var pageBelowError = NSLayoutConstraint()
+    private var pageToEdge: [NSLayoutConstraint] = []
+    private var pageToPanel: [NSLayoutConstraint] = []
 
     /// `mcpURL` is where the Model Context Protocol server listens once the user, or `startsMCP`, turns it on.
     /// A client sends `mcpToken` unless the user allows anonymous clients.
-    init(session: EngineSession, plugin: Plugin?, pageSize: NSSize, mcpURL: String, mcpToken: String, startsMCP: Bool) {
+    init(session: EngineSession, plugin: Plugin?, pageSize: NSSize, mcpURL: String, mcpToken: MCPToken, startsMCP: Bool) {
         self.session = session
-        self.mcpURL = mcpURL
-        self.mcpToken = mcpToken
+        mcpPanel = MCPPanel(session: session, url: mcpURL, token: mcpToken)
         page = PageView(frame: NSRect(origin: .zero, size: pageSize), session: session)
         let sidebarFrame = NSRect(x: 0, y: 0, width: BrowserWindow.pluginWidth, height: pageSize.height)
         var pluginPage: PageView?
@@ -103,11 +101,19 @@ final class BrowserWindow {
         for view in [toolbar, errorRow, page] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
-            NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: view === toolbar ? content.leadingAnchor : pageLeading),
-                view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            ])
+            view.leadingAnchor.constraint(equalTo: view === toolbar ? content.leadingAnchor : pageLeading).isActive = true
         }
+        toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor).isActive = true
+        mcpPanel.isHidden = true
+        content.addSubview(mcpPanel)
+        NSLayoutConstraint.activate([
+            mcpPanel.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            mcpPanel.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            mcpPanel.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+        ])
+        pageToEdge = [errorRow, page].map { $0.trailingAnchor.constraint(equalTo: content.trailingAnchor) }
+        pageToPanel = [errorRow, page].map { $0.trailingAnchor.constraint(equalTo: mcpPanel.leadingAnchor) }
+        NSLayoutConstraint.activate(pageToEdge)
         // Over the page's top edge, so showing it never moves the page.
         loadingBar.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(loadingBar)
@@ -163,80 +169,32 @@ final class BrowserWindow {
                 page.reload()
             }
         }
-        agent.toolTip = "MCP server \(mcpURL)"
-        agent.onClick = { [unowned self] in setMCP(!agent.isOn) }
-        copyToken.toolTip = "Copy MCP token"
-        copyToken.onClick = {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(mcpToken, forType: .string)
+        mcpButton.toolTip = "MCP server"
+        mcpButton.setAccessibilityExpanded(false)
+        mcpButton.onClick = { [unowned self] in showMCPPanel(mcpPanel.isHidden) }
+        mcpPanel.onClose = { [unowned self] in showMCPPanel(false) }
+        mcpPanel.onRunning = { [unowned self] running in
+            mcpButton.tint = running ? Theme.accent : nil
         }
-        anonymous.onToggle = { [unowned self] in
-            if anonymous.isChecked {
-                anonymous.isChecked = false
-                confirmAnonymous()
-            } else {
-                accessChanged()
-            }
+        mcpPanel.onError = { [unowned self] message in
+            mcpError = message
+            showError()
         }
         if case .page(_, let url) = plugin {
             pluginPage?.load(url)
         }
         if startsMCP {
-            setMCP(true)
+            mcpPanel.setServer(true)
         }
     }
 
-    // The session runs one call at a time, so the change waits for a load step in progress. The controls stay
-    // off until it ends, so the running server always has the access the checkbox shows.
-    private func setMCP(_ on: Bool) {
-        let access: MCPAccess = anonymous.isChecked ? .anonymous : .bearer(mcpToken)
-        agent.isEnabled = false
-        anonymous.isEnabled = false
-        Task {
-            do throws(EngineError) {
-                if agent.isOn {
-                    try await session.stopMCP()
-                    agent.isOn = false
-                }
-                if on {
-                    try await session.startMCP(at: mcpURL, access: access)
-                    agent.isOn = true
-                }
-                mcpError = nil
-            } catch {
-                mcpError = "MCP server: \(error.description)"
-            }
-            agent.isEnabled = true
-            anonymous.isEnabled = true
-            showError()
-        }
-    }
-
-    private func confirmAnonymous() {
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = "Allow anonymous MCP clients?"
-        alert.informativeText = "Any process on this Mac can then drive the page without the token. It can read "
-            + "what the page shows, including passwords typed into forms, and act as you on the sites the page "
-            + "is signed in to."
-        // The first button is the default.
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Allow Anonymous")
-        Task {
-            guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else {
-                return
-            }
-            anonymous.isChecked = true
-            accessChanged()
-        }
-    }
-
-    // A running server restarts with the new access.
-    private func accessChanged() {
-        copyToken.isEnabled = !anonymous.isChecked
-        if agent.isOn {
-            setMCP(true)
-        }
+    // The panel takes its width from the page.
+    private func showMCPPanel(_ show: Bool) {
+        mcpPanel.isHidden = !show
+        mcpButton.isSelected = show
+        mcpButton.setAccessibilityExpanded(show)
+        NSLayoutConstraint.deactivate(show ? pageToEdge : pageToPanel)
+        NSLayoutConstraint.activate(show ? pageToPanel : pageToEdge)
     }
 
     func open(_ url: String) {
@@ -313,15 +271,11 @@ final class BrowserWindow {
             leading = view.trailingAnchor
             gap = 2
         }
-        for view in [anonymous, copyToken, agent] {
-            toolbar.addSubview(view)
-            view.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor).isActive = true
-        }
+        toolbar.addSubview(mcpButton)
         NSLayoutConstraint.activate([
-            anonymous.leadingAnchor.constraint(equalTo: address.trailingAnchor, constant: 14),
-            copyToken.leadingAnchor.constraint(equalTo: anonymous.trailingAnchor, constant: 8),
-            agent.leadingAnchor.constraint(equalTo: copyToken.trailingAnchor, constant: 2),
-            agent.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -16),
+            mcpButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            mcpButton.leadingAnchor.constraint(equalTo: address.trailingAnchor, constant: 14),
+            mcpButton.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -16),
             toolbar.heightAnchor.constraint(equalToConstant: BrowserWindow.toolbarHeight),
         ])
         return toolbar
