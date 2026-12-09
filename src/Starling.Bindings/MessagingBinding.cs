@@ -195,7 +195,7 @@ internal static class MessagingBinding
 
     /// <summary>Give the realm a task queue and define <c>MessageChannel</c>
     /// and <c>window.postMessage</c>. The session drains the queue with
-    /// <see cref="RunPendingTasks"/>.</summary>
+    /// <see cref="RunPendingTasks(JsRuntime)"/>.</summary>
     public static void Install(JsRuntime runtime)
     {
         if (!InstallChannel(runtime))
@@ -393,6 +393,26 @@ internal static class MessagingBinding
 
     public static bool HasPendingTasks(JsRealm realm) =>
         States.TryGetValue(realm, out var state) && state.Tasks is { Count: > 0 };
+
+    /// <summary>Runs the window's tasks, each followed by a microtask checkpoint, including the tasks they queue, until
+    /// none is left or <paramref name="budget"/> has passed since the first started. At least one runs.</summary>
+    public static void RunPendingTasks(JsRuntime runtime, TimeSpan budget)
+    {
+        if (!States.TryGetValue(runtime.Realm, out var state) || state.Tasks is not { } tasks)
+        {
+            return;
+        }
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (tasks.TryDequeue(out var task))
+        {
+            runtime.WithActiveVm(task);
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= budget)
+            {
+                return;
+            }
+        }
+    }
 
     /// <summary>Run the tasks queued before this call, each followed by a
     /// microtask checkpoint. Tasks they queue run on the next call.</summary>

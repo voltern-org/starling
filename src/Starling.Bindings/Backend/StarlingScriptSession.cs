@@ -37,6 +37,12 @@ internal sealed class StarlingScriptSession : IScriptSession
 {
     private readonly JsRuntime _runtime;
     private readonly WebEventLoop _loop;
+    // When the clock last took the real time that script used in its task.
+    private long _taskTimeReadAt;
+
+    /// <summary>The longest a frame runs window tasks after the first, so a scheduler that posts its next slice
+    /// as a message, such as React's, yields to the host between frames.</summary>
+    private static readonly TimeSpan WindowTaskBudget = TimeSpan.FromMilliseconds(8);
     private readonly Document _document;
     private readonly Action<Element> _scriptSrcSet;
     private readonly StarlingUrl _baseUrl;
@@ -117,6 +123,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _runtime = new JsRuntime { SourceCache = sourceCache };
+        _loop.TaskTime = TaskTime;
         if (parent is not null)
         {
             _runtime.JoinEventLoop(parent.Root._runtime);
@@ -155,10 +162,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             InnerHeight: options.ViewportHeight,
             HttpClient: options.Http,
             LayoutHost: options.LayoutHost,
-            // Back performance.now() with the simulated loop clock so it shares a
-            // timeline with rAF timestamps / setTimeout — page animations that ease
-            // on (rafTimestamp - performance.now()) then progress correctly.
-            MonotonicTimeMs: () => _loop.NowMilliseconds)
+            MonotonicTimeMs: () => _loop.PreciseNowMilliseconds)
         {
             DevicePixelRatio = options.DevicePixelRatio,
             CanvasHost = options.CanvasHost is { } canvasHost && options.LayoutHost is { } layoutHost
@@ -1435,6 +1439,19 @@ internal sealed class StarlingScriptSession : IScriptSession
         return _document.MutationVersion != before;
     }
 
+    // HR Time "current high resolution time" and the HTML timer steps share one clock. Real time passes on it while
+    // script runs, so script that measures its own work sees it, and a timer set after slow work counts its delay
+    // from the time script saw. Between tasks only the host moves it.
+    private double TaskTime()
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var since = Math.Max(_taskTimeReadAt, _runtime.TaskStartedAt);
+        _taskTimeReadAt = now;
+        return since == 0 || Starling.Js.Runtime.JsVm.IsExecutionContextStackEmpty
+            ? 0
+            : System.Diagnostics.Stopwatch.GetElapsedTime(since, now).TotalMilliseconds;
+    }
+
     public bool PumpFrame(long elapsedMs)
     {
         if (_disposed)
@@ -1450,6 +1467,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             // the first interval. The shell's first pump arrives at ~0ms anyway;
             // a pump that arrives late after a load stall is caught by the clamp.
             _livePrevElapsedMs = 0;
+            _loop.TakeTaskTime();
         }
 
         using var scriptThread = _runtime.EnterScriptThread();
@@ -1479,20 +1497,19 @@ internal sealed class StarlingScriptSession : IScriptSession
         // way. Pending work catches up at up to 1s of simulated time per tick.
         const long MaxTickAdvanceMs = 1_000;
         var nowElapsed = Math.Max(0, elapsedMs);
-        var advance = Math.Clamp(nowElapsed - _livePrevElapsedMs, 0, MaxTickAdvanceMs);
+        var hostAdvance = Math.Clamp(nowElapsed - _livePrevElapsedMs, 0, MaxTickAdvanceMs);
         _livePrevElapsedMs = nowElapsed;
-        var target = _loop.NowMilliseconds + advance;
         _runtime.WithActiveVm(() =>
         {
-            // RunFrame requires a non-decreasing clock; a zero-advance tick
-            // still drains the realm microtask queue on WithActiveVm exit, so
-            // promise/fetch completions are serviced regardless.
-            if (advance > 0)
+            // A tick with no elapsed time runs no frame. It still drains the realm microtask queue on
+            // WithActiveVm exit, so promise/fetch completions are serviced regardless.
+            if (hostAdvance > 0)
             {
-                _loop.RunFrame(target);
+                // The host's elapsed time includes the time that script already put on the clock.
+                _loop.RunFrame(_loop.PreciseNowMilliseconds + Math.Max(0, hostAdvance - _loop.TakeTaskTime()));
             }
         });
-        MessagingBinding.RunPendingTasks(_runtime);
+        MessagingBinding.RunPendingTasks(_runtime, WindowTaskBudget);
         Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling: false);
         foreach (var frame in _frames.ToArray())
         {

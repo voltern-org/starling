@@ -283,7 +283,9 @@ Every same-origin decision compares origins as values, never their serialization
 
 ## Timers and the event loop
 
-The page runs on a simulated clock. `performance.now()`, `Date.now()`, timer due times and animation frame timestamps all read it. When the clock moves past a timer's due time, the timer runs with the clock set to that due time. Animation frame callbacks then get the frame's time, and all callbacks of one frame get the same time. `AdvanceAsync` moves the clock by the host's elapsed time, at most one second per call.
+The page runs on one clock. `performance.now()`, `Date.now()`, timer due times and animation frame timestamps all read it. While script runs, real time passes on the clock, as the W3C High Resolution Time spec requires for `performance.now()`. A scheduler that yields after a few milliseconds of work, such as React's, therefore yields. A timer's delay starts at the clock time of its `setTimeout` or `setInterval` call, as the HTML timer steps require, so a slow task also moves its timers later. Between tasks only the host moves the clock. When the clock moves past a timer's due time, the timer runs with the clock set to that due time. Animation frame callbacks then get the frame's time, and all callbacks of one frame get the same time. `AdvanceAsync` moves the clock by the host's elapsed time less the time script already used, at most one second per call.
+
+Each `AdvanceAsync` runs the window's queued tasks, such as `postMessage` and `MessageChannel` messages, fetch completions and iframe loads, until none is left or 8 ms have passed since the first one started. Tasks that those tasks queue count too. The rest run in later calls. A single task that runs longer still finishes first.
 
 Timers follow the HTML nesting rule. Past five nested levels, a delay under 4 ms becomes 4 ms. So a zero-delay timer chain or `setInterval(f, 0)` moves the clock forward, and a clock step ends. One clock step runs at most 10,000 timers. The rest wait for the next step.
 

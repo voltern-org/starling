@@ -82,9 +82,17 @@ public sealed class PageSessionFrameLimitTests
         {
             await session.ClickAsync("button");
             await session.WaitForResourceFetchesAsync();
-            await session.AdvanceAsync(time += 16);
-            await session.RenderAsync();
-            var counts = await session.CountFramesAsync();
+            // Each advance runs the frame load tasks that fit its task budget.
+            (int Windows, int Painted) counts;
+            var advances = 0;
+            do
+            {
+                await session.AdvanceAsync(time += 16);
+                await session.RenderAsync();
+                counts = await session.CountFramesAsync();
+            }
+            while (counts != (50, 50) && ++advances < 100);
+
             peak = (Math.Max(peak.Windows, counts.Windows), Math.Max(peak.Painted, counts.Painted));
             if (round == 9)
             {

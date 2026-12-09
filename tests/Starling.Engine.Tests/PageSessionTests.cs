@@ -877,6 +877,57 @@ public sealed class PageSessionTests
         return int.Parse((await session.QueryAsync("#ticks")).Single().Text, System.Globalization.CultureInfo.InvariantCulture) - before;
     }
 
+    [SpecFact]
+    [Spec("hr-time", "https://w3c.github.io/hr-time/#dom-performance-now", "3")]
+    public async Task Performance_now_advances_while_a_script_runs()
+    {
+        using var files = new Pages();
+        var url = files.Write("busy.html", """
+            <title></title><script>
+            const start = performance.now();
+            let sum = 0;
+            for (let i = 0; i < 2000000; i++) { sum += i; }
+            document.title = String(performance.now() > start);
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("true");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model", "8.1.7.3")]
+    public async Task Frames_run_posted_messages_until_their_budget_and_leave_the_rest()
+    {
+        // As React's scheduler: each message works for 1 ms of performance.now() time, then posts the next.
+        using var files = new Pages();
+        var url = files.Write("chain.html", """
+            <title>0</title><button id=go onclick="post()">go</button><script>
+            const channel = new MessageChannel();
+            let ran = 0;
+            channel.port1.onmessage = () => {
+              const start = performance.now();
+              for (let i = 0; i < 1000000 && performance.now() - start < 1; i++) { }
+              document.title = String(++ran);
+              if (ran < 1000) { channel.port2.postMessage(0); }
+            };
+            function post() { channel.port2.postMessage(0); }
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync("#go");
+
+        PageState state = null!;
+        for (var frame = 1; frame <= 5; frame++)
+        {
+            state = await session.AdvanceAsync(frame * 16);
+        }
+
+        // One message per frame would be 5; all of them would be 1000.
+        int.Parse(state.Title!, System.Globalization.CultureInfo.InvariantCulture).Should().BeInRange(10, 500);
+    }
+
     [TestMethod]
     public async Task Cancelling_an_in_flight_load_releases_waiters_and_keeps_the_previous_document()
     {
@@ -1204,13 +1255,20 @@ public sealed class PageSessionTests
 
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         (await session.QueryAsync("#load")).Single().Text.Should().Be("complete");
-        (await CountAsync(session, "#hops")).Should().Be(506);
+        // At most six unclamped hops, then one per 4 ms. Real time that the hops' script takes also passes on
+        // the clock, so it can leave fewer.
+        var loaded = await CountAsync(session, "#hops");
+        loaded.Should().BeInRange(7, 506);
         (await session.QueryAsync("#state")).Single().Text.Should().Be("pending");
 
         await session.AdvanceAsync(1000);
-        (await CountAsync(session, "#hops")).Should().Be(756);
+        (await CountAsync(session, "#hops")).Should().BeInRange(loaded + 1, loaded + 250);
 
-        await session.AdvanceAsync(2000);
+        for (var time = 2000; time <= 10_000 && (await session.QueryAsync("#state")).Single().Text != "done"; time += 1000)
+        {
+            await session.AdvanceAsync(time);
+        }
+
         (await CountAsync(session, "#hops")).Should().Be(1000);
         (await session.QueryAsync("#state")).Single().Text.Should().Be("done");
     }

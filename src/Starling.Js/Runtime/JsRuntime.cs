@@ -364,6 +364,11 @@ public sealed partial class JsRuntime
 
     private JsVm GetOrCreatePrimaryVm() => _primaryVm ??= new JsVm(this);
 
+    /// <summary>The <see cref="System.Diagnostics.Stopwatch"/> timestamp at which host code last entered script
+    /// through <see cref="WithActiveVm(Action)"/> with no script running, which starts a task. Shared by the
+    /// runtimes on one event loop.</summary>
+    public long TaskStartedAt => _scriptThread.TaskStartedAt;
+
     /// <summary>wp:M3-83 — establish a running execution context for this
     /// realm if none is active, run <paramref name="body"/>, and return its
     /// result. When <see cref="JsRealm.ActiveVm"/> is already set (the realm is
@@ -409,6 +414,11 @@ public sealed partial class JsRuntime
         thread.Enter();
         var previous = Realm.ActiveVm;
         Realm.ActiveVm = previous ?? GetOrCreatePrimaryVm();
+        if (JsVm.IsExecutionContextStackEmpty)
+        {
+            thread.TaskStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
         try
         {
             body();

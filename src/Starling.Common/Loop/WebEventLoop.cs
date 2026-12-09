@@ -3,7 +3,7 @@ namespace Starling.Loop;
 /// <summary>
 /// Deterministic event loop core for tests/headless hosts. Microtasks drain
 /// before timers; timers run once their due time is reached;
-/// requestAnimationFrame callbacks fire once per <see cref="RunFrame(long)"/>;
+/// requestAnimationFrame callbacks fire once per <see cref="RunFrame(double)"/>;
 /// idle callbacks run after them, in the time left before the next timer.
 /// </summary>
 public sealed class WebEventLoop
@@ -26,7 +26,9 @@ public sealed class WebEventLoop
     // waits for the next period.
     private readonly List<IdleCallback> _idleRequests = new();
     private readonly List<IdleCallback> _runnableIdleCallbacks = new();
-    private long _nowMs;
+    // Includes the real time that script has used in tasks, so it can fall between whole milliseconds.
+    private double _nowMs;
+    private double _taskTimeMs;
     private int _nextTimerId = 1;
     private int _nextRafId = 1;
     private int _nextIdleCallbackId = 1;
@@ -65,7 +67,7 @@ public sealed class WebEventLoop
         get
         {
             SyncClock();
-            return _nowMs;
+            return (long)_nowMs;
         }
     }
     public int PendingTimerCount => _liveTimers.Count;
@@ -75,6 +77,33 @@ public sealed class WebEventLoop
     public int PendingAnimationFrameCount => _animationCallbacks.Count + _renderingSteps.Count;
     public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
 
+    /// <summary>The clock time with its fraction of a millisecond.</summary>
+    public double PreciseNowMilliseconds
+    {
+        get
+        {
+            SyncClock();
+            return _nowMs;
+        }
+    }
+
+    /// <summary>Returns the real time, in milliseconds, that script has run in its current task since the last
+    /// call. The clock adds it each time it is read, so the time script spends in a task passes on the clock
+    /// itself, and timers count their delay from the clock time that script saw. Null keeps the clock still while
+    /// tasks run.</summary>
+    public Func<double>? TaskTime { get; set; }
+
+    /// <summary>Returns the real time that <see cref="TaskTime"/> has added to the clock since the last call, in
+    /// milliseconds. A host that advances the clock by its own elapsed time subtracts it, because that elapsed
+    /// time already includes the tasks.</summary>
+    public double TakeTaskTime()
+    {
+        SyncClock();
+        var taken = _taskTimeMs;
+        _taskTimeMs = 0;
+        return taken;
+    }
+
     /// <summary>The HTML "update animations and send events" step of each
     /// frame, run with the frame time before the animation frame callbacks.
     /// Null when nothing animates.</summary>
@@ -82,7 +111,7 @@ public sealed class WebEventLoop
 
     /// <summary>The clock time at which the earliest pending timer is due, or
     /// null when no timer is pending.</summary>
-    public long? NextTimerDueMilliseconds => NextLiveTimerDue();
+    public long? NextTimerDueMilliseconds => NextLiveTimerDue() is { } due ? (long)Math.Ceiling(due) : null;
 
     public void QueueMicrotask(Action callback)
     {
@@ -155,7 +184,7 @@ public sealed class WebEventLoop
     }
 
     /// <summary>Schedule <paramref name="callback"/> to fire on the next
-    /// <see cref="RunFrame(long)"/>, receiving that frame's timestamp.
+    /// <see cref="RunFrame(double)"/>, receiving that frame's timestamp.
     /// Returns a handle usable with <see cref="CancelAnimationFrame(int)"/>.</summary>
     public int RequestAnimationFrame(Action<double> callback)
     {
@@ -167,7 +196,7 @@ public sealed class WebEventLoop
     }
 
     /// <summary>Run <paramref name="step"/> once in the next
-    /// <see cref="RunFrame(long)"/>, before that frame's animation frame
+    /// <see cref="RunFrame(double)"/>, before that frame's animation frame
     /// callbacks, as a step of HTML "update the rendering".</summary>
     public void QueueRenderingStep(Action step)
     {
@@ -181,7 +210,7 @@ public sealed class WebEventLoop
     public bool CancelAnimationFrame(int handle) => _animationCallbacks.Remove(handle);
 
     /// <summary>Schedule <paramref name="callback"/> for the next idle period:
-    /// the end of a <see cref="RunFrame(long)"/> that leaves time before the next
+    /// the end of a <see cref="RunFrame(double)"/> that leaves time before the next
     /// timer. A positive <paramref name="timeoutMilliseconds"/> bounds the wait:
     /// once it elapses the callback runs after that frame's timers with
     /// <see cref="IdleDeadline.DidTimeout"/> set. Null or zero means no bound.
@@ -190,7 +219,8 @@ public sealed class WebEventLoop
     {
         ArgumentNullException.ThrowIfNull(callback);
         var id = _nextIdleCallbackId++;
-        long? timeoutAt = timeoutMilliseconds is > 0 ? _nowMs + timeoutMilliseconds.Value : null;
+        SyncClock();
+        double? timeoutAt = timeoutMilliseconds is > 0 ? _nowMs + timeoutMilliseconds.Value : null;
         _idleRequests.Add(new IdleCallback(id, callback, timeoutAt));
         return id;
     }
@@ -235,6 +265,12 @@ public sealed class WebEventLoop
         {
             _nowMs = Math.Max(_nowMs, _clock());
         }
+
+        if (TaskTime is { } taskTime && taskTime() is > 0 and var used)
+        {
+            _nowMs += used;
+            _taskTimeMs += used;
+        }
     }
 
     public void AdvanceBy(int milliseconds)
@@ -244,6 +280,7 @@ public sealed class WebEventLoop
             throw new ArgumentOutOfRangeException(nameof(milliseconds), "Cannot move event-loop time backwards.");
         }
 
+        SyncClock();
         RunFrame(_nowMs + milliseconds);
     }
 
@@ -254,17 +291,21 @@ public sealed class WebEventLoop
     /// timeout has elapsed, run the animation frame callbacks, drain
     /// microtasks once more, and run one idle period. Each timer runs with the
     /// clock at its due time. Every animation frame callback of one frame
-    /// receives <paramref name="nowMs"/>.
+    /// receives <paramref name="nowMs"/>. When script in a timer moves the
+    /// clock past <paramref name="nowMs"/>, the frame runs at that later time.
     /// </summary>
-    public void RunFrame(long nowMs)
+    public void RunFrame(double nowMs)
     {
-        if (nowMs < _nowMs)
+        SyncClock();
+        if (nowMs < Math.Floor(_nowMs))
         {
             throw new ArgumentOutOfRangeException(nameof(nowMs), "Cannot move event-loop time backwards.");
         }
 
         RunDueTimers(nowMs);
-        _nowMs = nowMs;
+        SyncClock();
+        _nowMs = Math.Max(_nowMs, nowMs);
+        nowMs = _nowMs;
         RunTimedOutIdleCallbacks();
 
         // HTML "update the rendering": update animations and send events, then
@@ -316,7 +357,7 @@ public sealed class WebEventLoop
         RunDueTimers(_nowMs);
     }
 
-    private void RunDueTimers(long untilMs)
+    private void RunDueTimers(double untilMs)
     {
         DrainMicrotasks();
         var ran = 0;
@@ -333,7 +374,7 @@ public sealed class WebEventLoop
         }
     }
 
-    private void RunTimer(TimerTask task, long dueMilliseconds)
+    private void RunTimer(TimerTask task, double dueMilliseconds)
     {
         _liveTimers.Remove(task.Id);
         _nowMs = Math.Max(_nowMs, dueMilliseconds);
@@ -391,6 +432,7 @@ public sealed class WebEventLoop
             return;
         }
 
+        SyncClock();
         var deadline = _nowMs + MaxIdlePeriodMilliseconds;
         if (NextLiveTimerDue() is { } due && due < deadline)
         {
@@ -413,7 +455,7 @@ public sealed class WebEventLoop
         }
     }
 
-    private long? NextLiveTimerDue()
+    private double? NextLiveTimerDue()
     {
         while (_timers.TryPeek(out var task, out var key))
         {
@@ -438,9 +480,9 @@ public sealed class WebEventLoop
 
     private readonly record struct TimerTask(int Id, Action Callback, int NestingLevel);
 
-    private readonly record struct IdleCallback(int Id, Action<IdleDeadline> Callback, long? TimeoutAtMilliseconds);
+    private readonly record struct IdleCallback(int Id, Action<IdleDeadline> Callback, double? TimeoutAtMilliseconds);
 
-    private readonly record struct TimerKey(long DueMilliseconds, long Sequence) : IComparable<TimerKey>
+    private readonly record struct TimerKey(double DueMilliseconds, long Sequence) : IComparable<TimerKey>
     {
         public int CompareTo(TimerKey other)
         {

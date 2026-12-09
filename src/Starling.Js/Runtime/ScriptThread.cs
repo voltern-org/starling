@@ -16,6 +16,9 @@ internal sealed class ScriptThread
     private int _thread;
     private int _depth;
 
+    /// <summary>The <see cref="System.Diagnostics.Stopwatch"/> timestamp at which the running task entered script.</summary>
+    public long TaskStartedAt { get; set; }
+
     public void Enter()
     {
         var current = Environment.CurrentManagedThreadId;
