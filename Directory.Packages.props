@@ -66,12 +66,6 @@
     <PackageVersion Include="MSTest.TestFramework" Version="4.2.3" />
     <PackageVersion Include="AwesomeAssertions" Version="9.4.0" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
-    <!-- HTML-parser comparison bench (Starling.HtmlParserBench): a mature,
-         pure-managed reference parser to benchmark Starling.Html against. Only
-         that standalone bench project references it — no engine project does, so
-         the managed-first interop policy is unaffected (AngleSharp ships no
-         native dependency). MIT-licensed. -->
-    <PackageVersion Include="AngleSharp" Version="1.5.2" />
 
     <!-- MAUI browser sample (samples/MauiBrowser). MAUI adds no implicit
          Controls reference under central package management. -->

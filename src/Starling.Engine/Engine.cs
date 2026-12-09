@@ -232,11 +232,6 @@ public sealed partial class StarlingEngine
         // redirects to `https://www.google.com/`, where its `/images/...` resolve.
         u = fetched.FinalUrl;
 
-        // Install the selected HTML parser backend (Starling by default, or
-        // AngleSharp when STARLING_HTML_PARSER=anglesharp) before the first
-        // parse. Idempotent, so the progressive-paint path below can repeat it.
-        HtmlBackendSelector.EnsureInstalled();
-
         var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
@@ -787,7 +782,6 @@ public sealed partial class StarlingEngine
 
             // Relative resource URLs resolve against the post-redirect URL.
             var u = fetched.FinalUrl;
-            HtmlBackendSelector.EnsureInstalled();
             // Only a live page's load can stop and keep its document.
             var stop = onFirstPaint is null ? null : options.Stop ?? new DocumentStop();
             var steps = onFirstPaint is null ? null : options.Tail;

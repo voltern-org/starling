@@ -4,16 +4,14 @@ using Starling.Dom;
 namespace Starling.Html;
 
 /// <summary>
-/// The active HTML-parser backend behind <see cref="HtmlParsing.Backend"/>.
-/// Mirrors the JS-engine seam (<c>IScriptEngineFactory</c>): one interface, a
-/// default Starling implementation, and an opt-in alternative selected at
-/// startup. Both <see cref="Parse"/> (full document) and
-/// <see cref="ParseFragment"/> (<c>innerHTML</c> and friends) route through here
-/// so a backend swap covers every parse path, not just document load.
+/// The HTML-parser backend behind <see cref="HtmlParsing.Backend"/>. Both
+/// <see cref="Parse"/> (full document) and <see cref="ParseFragment"/>
+/// (<c>innerHTML</c> and friends) route through here, so a backend covers every
+/// parse path, not just document load.
 /// </summary>
 public interface IHtmlParserBackend
 {
-    /// <summary>Backend identifier, e.g. <c>"starling"</c> or <c>"anglesharp"</c>.</summary>
+    /// <summary>Backend identifier, e.g. <c>"starling"</c>.</summary>
     string Name { get; }
 
     /// <summary>Parses a full document. See <see cref="HtmlParser.Parse"/> for the

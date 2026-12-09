@@ -9,10 +9,9 @@
 // parsed here and forwarded to the headless resource:
 //
 //     --imagesharp | --imagesharp-gpu    paint backend (default: --imagesharp)
-//     --starling-html | --anglesharp-html  HTML parser  (default: --starling-html)
 //
-// A command-line flag wins over the matching env var (STARLING_PAINT_BACKEND /
-// STARLING_HTML_PARSER); the env var wins over the built-in default.
+// A command-line flag wins over STARLING_PAINT_BACKEND; the env var wins over
+// the built-in default.
 //
 // The dashboard surfaces stdout/stderr and (when the resource wires it via
 // Starling.Telemetry) OpenTelemetry traces + metrics + logs.
@@ -20,7 +19,6 @@
 // Resolve selection up front so the flags can be stripped from the args handed
 // to Aspire. Left in, they'd be parsed as bogus configuration keys.
 var paintBackend = SelectPaintBackend(args) ?? Env("STARLING_PAINT_BACKEND") ?? "imagesharp";
-var htmlParser = SelectHtmlParser(args) ?? Env("STARLING_HTML_PARSER") ?? "starling";
 
 var builder = DistributedApplication.CreateBuilder(
     args.Where(a => !IsStarlingSelectionFlag(a)).ToArray());
@@ -39,7 +37,6 @@ var headless = builder.AddProject<Projects.Starling_Headless>("headless")
         Path.Combine(repoRoot, "testdata", "hello.html"),
         "-o", Path.Combine(Path.GetTempPath(), "starling-headless-out.png"))
     .WithEnvironment("STARLING_PAINT_BACKEND", paintBackend)
-    .WithEnvironment("STARLING_HTML_PARSER", htmlParser)
     .WithOtlpExporter();
 
 // wgpu-native (Rust) honors RUST_LOG for tracing. Forward it through so we
@@ -98,12 +95,6 @@ static string? SelectPaintBackend(string[] args) => SelectFlag(
     ("--imagesharp-webgpu", "imagesharp-gpu"),
     ("--gpu", "imagesharp-gpu"));
 
-// --starling-html | --anglesharp-html  ->  STARLING_HTML_PARSER value (null if no flag).
-static string? SelectHtmlParser(string[] args) => SelectFlag(
-    args, "HTML parser",
-    ("--starling-html", "starling"),
-    ("--anglesharp-html", "anglesharp"));
-
 // Scan args for any of the given flag->value mappings; return the selected value
 // (null if none present). Throws on conflicting selections (e.g. --imagesharp --imagesharp-gpu).
 static string? SelectFlag(string[] args, string label, params (string Flag, string Value)[] mappings)
@@ -132,9 +123,8 @@ static string? SelectFlag(string[] args, string label, params (string Flag, stri
     return selected;
 }
 
-// True for any flag SelectPaintBackend / SelectHtmlParser recognize, so it can be
+// True for any flag SelectPaintBackend recognizes, so it can be
 // stripped before the args reach Aspire's command-line configuration provider.
 static bool IsStarlingSelectionFlag(string arg) => arg is
     "--imagesharp" or "--cpu"
-    or "--imagesharp-gpu" or "--imagesharp-webgpu" or "--gpu"
-    or "--starling-html" or "--anglesharp-html";
+    or "--imagesharp-gpu" or "--imagesharp-webgpu" or "--gpu";

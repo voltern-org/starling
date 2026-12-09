@@ -297,17 +297,6 @@ Source: <https://github.com/bytecodealliance/wasmtime-dotnet>
 
 License: Apache-2.0 WITH LLVM-exception.
 
-## AngleSharp
-
-Package: `AngleSharp`. `Starling.Html.AngleSharp` uses it as the alternative
-HTML parser.
-
-Source: <https://github.com/AngleSharp/AngleSharp>
-
-Copyright 2013-2026, AngleSharp.
-
-License: MIT.
-
 ## OpenTelemetry .NET
 
 Packages: `OpenTelemetry` and its `Api`, `Extensions.Hosting`,

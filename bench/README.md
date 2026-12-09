@@ -11,7 +11,6 @@ dotnet run -c Release --project bench/Starling.Bench -- --filter '*PaintBench*'
 dotnet run -c Release --project bench/Starling.Bench -- --filter '*InteractionRestyleBench*'
 dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*'
 dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsLoopBench*'
-dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
 ```
 
 `PaintBench` measures display-list build, not raster. `BackgroundPaintBench`
@@ -59,8 +58,7 @@ animates a root `<color>` that every element reads through `color`, and
 `Transform` animates `transform` itself as the reference.
 `WindowGlobalReadBench` in `Starling.Bench` times reads on a Window global:
 declared, inherited and named globals, `typeof` of a missing name, and the
-unforgeable `window`, `document`, `location` and `top`. The HTML suite
-compares Starling with AngleSharp on the same inputs.
+unforgeable `window`, `document`, `location` and `top`.
 
 ## Page load
 

@@ -16,7 +16,6 @@
     <Project Path="bench/Starling.Bench/Starling.Bench.csproj" />
     <Project Path="bench/Starling.JsEngineBench/Starling.JsEngineBench.csproj" />
     <Project Path="bench/Starling.PageLoadBench/Starling.PageLoadBench.csproj" />
-    <Project Path="bench/Starling.HtmlParserBench/Starling.HtmlParserBench.csproj" />
     <Project Path="bench/Starling.RegExp.Benchmarks/Starling.RegExp.Benchmarks.csproj" />
     <Project Path="tests/Starling.RegExp.Tests/Starling.RegExp.Tests.csproj" />
     <Project Path="tests/Starling.BindingSurface.Tests/Starling.BindingSurface.Tests.csproj" />
@@ -31,7 +30,6 @@
     <Project Path="tests/Starling.Engine.Tests/Starling.Engine.Tests.csproj" />
     <Project Path="tests/Starling.Headless.Tests/Starling.Headless.Tests.csproj" />
     <Project Path="tests/Starling.Html.Tests/Starling.Html.Tests.csproj" />
-    <Project Path="tests/Starling.Html.AngleSharp.Tests/Starling.Html.AngleSharp.Tests.csproj" />
     <Project Path="tests/Starling.Js.Test262.Tests/Starling.Js.Test262.Tests.csproj" />
     <Project Path="tests/Starling.Js.Tests/Starling.Js.Tests.csproj" />
     <Project Path="tests/Starling.Layout.Tests/Starling.Layout.Tests.csproj" />
@@ -55,7 +53,6 @@
   <Project Path="src/Starling.Engine/Starling.Engine.csproj" />
   <Project Path="src/Starling.Headless/Starling.Headless.csproj" />
   <Project Path="src/Starling.Html/Starling.Html.csproj" />
-  <Project Path="src/Starling.Html.AngleSharp/Starling.Html.AngleSharp.csproj" />
   <Project Path="src/Starling.Js/Starling.Js.csproj" />
   <Project Path="src/Starling.Js.Hosting/Starling.Js.Hosting.csproj" />
   <Project Path="src/Starling.Layout/Starling.Layout.csproj" />

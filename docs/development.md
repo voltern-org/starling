@@ -103,18 +103,12 @@ dotnet run --project src/Starling.Headless -- render http://localhost:8088/todo/
 
 Use this serving path for demo checks. Reading the demo files directly skips resource and serving behavior. The container copies fixtures at startup, so restart `sites` after edits. If a page fails, check `docker info`, the resource status in Aspire and `curl http://localhost:8088/todo/`.
 
-## Select the parser and paint backend
+## Select the paint backend
 
-CPU paint and the Starling HTML parser are defaults. AngleSharp is an optional reference parser:
-
-```bash
-aspire run -- --anglesharp-html
-```
-
-AppHost selection flags become environment variables for Headless. Direct CLI commands use environment variables instead:
+CPU paint is the default. AppHost selection flags become environment variables for Headless. Direct CLI commands use environment variables instead:
 
 ```bash
-STARLING_HTML_PARSER=anglesharp STARLING_PAINT_BACKEND=imagesharp \
+STARLING_PAINT_BACKEND=imagesharp \
   dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
 

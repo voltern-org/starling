@@ -93,26 +93,6 @@ public sealed class TrustedTypesSinkTests
 
     [SpecFact]
     [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#prepare-script-text", "4.5.1 Prepare the script text")]
-    public async Task A_script_that_the_AngleSharp_backend_parsed_runs_its_parsed_text()
-    {
-        HtmlBackendSelector.EnsureInstalled();
-        var previous = Starling.Html.HtmlParsing.Backend;
-        try
-        {
-            Starling.Html.HtmlParsing.Backend = new ParsedScriptTextBackend(new Starling.Html.AngleSharp.AngleSharpHtmlBackend());
-
-            var body = await RunAsync(Require, "<template><script>1</script></template><script>document.body.dataset.ran = '1'</script>");
-
-            body.Should().Equal(("ran", "1"));
-        }
-        finally
-        {
-            Starling.Html.HtmlParsing.Backend = previous;
-        }
-    }
-
-    [SpecFact]
-    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#prepare-script-text", "4.5.1 Prepare the script text")]
     public async Task A_script_runs_text_that_passed_the_check_or_that_the_default_policy_rewrote()
     {
         var body = await RunAsync(Require, """
