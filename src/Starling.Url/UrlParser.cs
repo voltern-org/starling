@@ -131,6 +131,7 @@ public static class UrlParser
         private string? _password;
         private List<string> _pathSegments = [];
         private string? _opaquePath;
+        private StringBuilder? _opaqueBuilder;
         private string? _query;
         private string? _fragment;
         private bool _atSignSeen;
@@ -732,26 +733,29 @@ public static class UrlParser
 
         private Result<Url, ParseError>? StepOpaquePath(char c)
         {
-            if (c == '?')
+            if (c == '?' || c == '#' || IsEof(c))
             {
-                _query = "";
-                _state = State.Query;
-                return null;
-            }
-            if (c == '#')
-            {
-                _fragment = "";
-                _state = State.Fragment;
-                return null;
-            }
-            if (IsEof(c))
-            {
+                if (_opaqueBuilder is not null)
+                {
+                    _opaquePath = _opaqueBuilder.ToString();
+                    _opaqueBuilder = null;
+                }
+                if (c == '?')
+                {
+                    _query = "";
+                    _state = State.Query;
+                }
+                else if (c == '#')
+                {
+                    _fragment = "";
+                    _state = State.Fragment;
+                }
                 return null;
             }
 
-            var sb = new StringBuilder(_opaquePath ?? "");
-            Percent.AppendEncoded(sb, c, Percent.Set.C0Control);
-            _opaquePath = sb.ToString();
+            // One builder for the whole path keeps long data: and javascript: URLs linear.
+            _opaqueBuilder ??= new StringBuilder(_opaquePath, _input.Length - _i + (_opaquePath?.Length ?? 0));
+            Percent.AppendEncoded(_opaqueBuilder, c, Percent.Set.C0Control);
             return null;
         }
 
