@@ -46,13 +46,28 @@ The URL is optional. Engine errors go to standard error.
 
 Set `STARLING_PLUGIN_URL` to show a second page in a 300-point sidebar on the left. The sidebar has its own engine session. When that page sets its fragment to `open=<count>:<percent-encoded address>`, the main page opens the address.
 
-Set `STARLING_PLUGIN_WASM` to the path of a WebAssembly plugin to show it in the same sidebar instead. The plugin returns draw operations and Starling paints them, with no page. [ui.wit](../WasmDirectPlugin/Plugin/wit/ui.wit) defines the contract and [WasmDirectPlugin](../WasmDirectPlugin) is an example: a list of bookmarks. When the plugin calls `open-url`, the main page opens the address. The app exits with an error when both variables are set.
+Set `STARLING_PLUGIN_WASM` to the path of a WebAssembly plugin to show it in the same sidebar instead, with no page. The module's exports name one of two contracts:
+
+- [ui.wit](../WasmDirectPlugin/Plugin/wit/ui.wit): the plugin returns draw operations and Starling paints them. [WasmDirectPlugin](../WasmDirectPlugin) is an example.
+- [widgets.wit](../WasmWidgetPlugin/wit/widgets.wit): the plugin returns widgets. Starling lays them out, paints them in its own look and tells the plugin which action a press chose. [WasmWidgetPlugin](../WasmWidgetPlugin) is an example.
+
+Both examples list bookmarks. When a plugin calls `open-url`, the main page opens the address. The app exits with an error when both variables are set.
 
 The button at the right of the toolbar lets an agent drive the main page over the [Model Context Protocol](../../docs/mcp.md). It starts and stops the server with `starling_mcp_start` and `starling_mcp_stop`. The server listens at `http://127.0.0.1:3078/mcp`. Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on.
 
 In both modes the main page opens only `http` and `https` addresses with a host. It ignores any other request.
 
-To run the app you built yourself with the example plugin, publish the plugin first:
+To show the widget example, publish it and name it:
+
+```bash
+dotnet publish samples/WasmWidgetPlugin -c Release
+```
+
+```bash
+STARLING_PLUGIN_WASM="$PWD/samples/WasmWidgetPlugin/bin/Release/net10.0-netwasm/publish/WasmWidgetPlugin.wasm" tools/run-swift-browser.sh https://example.com/
+```
+
+To run the app you built yourself with an example plugin, publish the plugin first:
 
 ```bash
 dotnet publish samples/WasmDirectPlugin/Plugin -c Release

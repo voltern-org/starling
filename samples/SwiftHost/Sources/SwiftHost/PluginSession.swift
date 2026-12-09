@@ -18,7 +18,7 @@ struct PluginStep: Sendable {
     let errors: [EngineError]
 }
 
-/// One WebAssembly plugin that Starling paints from draw operations. Calls block, so the actor runs on its own queue.
+/// One WebAssembly plugin that Starling paints. Calls block, so the actor runs on its own queue.
 actor PluginSession {
     private let queue = DispatchSerialQueue(label: "starling.plugin")
     private nonisolated(unsafe) let handle: OpaquePointer

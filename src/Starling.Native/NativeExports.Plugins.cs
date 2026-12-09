@@ -16,7 +16,7 @@ public static unsafe partial class NativeExports
         {
             var path = Marshal.PtrToStringUTF8((IntPtr)wasmPath) ?? throw new ArgumentNullException(nameof(wasmPath));
             WasmtimeResolver.Register();
-            var plugin = new NativePlugin(path, width, height);
+            var plugin = NativePlugin.Load(path, width, height);
             var handle = (IntPtr)Interlocked.Increment(ref s_lastHandle);
             s_plugins[handle] = plugin;
 
@@ -49,7 +49,7 @@ public static unsafe partial class NativeExports
 
     [UnmanagedCallersOnly(EntryPoint = "starling_plugin_pointer_down")]
     public static int PluginPointerDown(IntPtr plugin, double x, double y)
-        => WithPlugin(plugin, native => native.PointerDown((int)Math.Floor(x), (int)Math.Floor(y)));
+        => WithPlugin(plugin, native => native.PointerDown(x, y));
 
     [UnmanagedCallersOnly(EntryPoint = "starling_plugin_needs_render")]
     public static int PluginNeedsRender(IntPtr plugin)

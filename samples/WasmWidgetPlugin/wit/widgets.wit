@@ -1,0 +1,67 @@
+package starling:plugin@0.1.0;
+
+interface host {
+  measure-text: func(text: string, size: u32) -> u32;
+  /// Asks the host to open url in its main page. The host decides whether to.
+  open-url: func(url: string);
+}
+
+world widgets {
+  import host;
+
+  enum text-role {
+    body,
+    title,
+    caption,
+  }
+
+  enum button-role {
+    normal,
+    primary,
+    destructive,
+  }
+
+  record text {
+    value: string,
+    role: text-role,
+  }
+
+  record button {
+    action: string,
+    label: string,
+    role: button-role,
+  }
+
+  record list-item {
+    /// Keeps keyboard focus on the row when the view changes.
+    key: string,
+    title: string,
+    detail: option<string>,
+    /// A row with no action cannot be pressed.
+    action: option<string>,
+  }
+
+  variant widget {
+    /// Stacks its children vertically.
+    column,
+    /// Places its children side by side.
+    row,
+    /// A titled, bordered group whose children stack vertically.
+    section(string),
+    text(text),
+    button(button),
+    list-item(list-item),
+  }
+
+  record node {
+    /// Index of the container that holds this node. Only the first node has none: it is the root.
+    /// Every other node names an earlier column, row or section.
+    parent: option<u32>,
+    widget: widget,
+  }
+
+  /// The whole view. Starling lays it out and paints it.
+  export view: func() -> list<node>;
+  /// The user pressed the button or list item that carries action. Starling calls view again afterwards.
+  export press: func(action: string);
+}

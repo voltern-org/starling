@@ -289,14 +289,19 @@ int32_t starling_mcp_start(starling_session *session, const char *url);
 int32_t starling_mcp_stop(starling_session *session);
 
 /*
- * One instance of a core WebAssembly module that implements the ui world of starling:plugin@0.1.0. The
- * module returns draw operations and Starling paints them; it runs no HTML, CSS or JavaScript. Use a plugin
- * from one thread at a time. Failures set starling_last_error only. After the module traps, every call that
+ * One instance of a core WebAssembly module that implements one world of starling:plugin@0.1.0. A module
+ * of the ui world returns draw operations and Starling paints them. A module of the widgets world returns
+ * widgets; Starling lays them out, paints them in its own look and tells the module which action a press
+ * chose. Neither runs HTML, CSS or JavaScript. Use a plugin from one thread at a time. Failures set
+ * starling_last_error only. After the module traps or returns data outside its contract, every call that
  * enters it fails; destroy the plugin and create a new one.
  */
 typedef struct starling_plugin starling_plugin;
 
-/* Loads the module at wasm_path (UTF-8). Size in CSS pixels. Returns NULL on failure. */
+/*
+ * Loads the module at wasm_path (UTF-8). Its exports name its world; a module that exports both worlds or
+ * neither fails. Size in CSS pixels. Returns NULL on failure.
+ */
 starling_plugin *starling_plugin_create(const char *wasm_path, int32_t width, int32_t height);
 
 /* NULL and a destroyed plugin are ignored. */
@@ -325,7 +330,7 @@ int32_t starling_plugin_needs_render(starling_plugin *plugin);
 /* Writes the size starling_plugin_render will produce, in device pixels. */
 int32_t starling_plugin_frame_size(starling_plugin *plugin, int32_t *width, int32_t *height);
 
-/* Asks the module for its draw operations and paints them, in the format of starling_render. */
+/* Paints the module's draw operations or widgets, in the format of starling_render. */
 int32_t starling_plugin_render(starling_plugin *plugin, uint8_t *buffer, size_t capacity, int32_t *width, int32_t *height);
 
 #ifdef __cplusplus

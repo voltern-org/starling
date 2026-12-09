@@ -5,7 +5,7 @@ import AppKit
 enum Plugin {
     /// A web page in its own engine session.
     case page(EngineSession, url: String)
-    /// A WebAssembly module that returns draw operations.
+    /// A WebAssembly module that returns draw operations or widgets.
     case module(PluginSession)
 }
 
