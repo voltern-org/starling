@@ -95,7 +95,9 @@ internal sealed class FrameOrigins : IDisposable
         }
 
         var body = Encoding.UTF8.GetBytes(page.Body);
-        var type = key.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" : "text/html; charset=utf-8";
+        var type = key.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript"
+            : key.EndsWith(".css", StringComparison.Ordinal) ? "text/css"
+            : "text/html; charset=utf-8";
         var head = Encoding.ASCII.GetBytes(
             $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\n{page.Headers}Content-Length: {body.Length}\r\nConnection: close\r\n\r\n");
         return [.. head, .. body];

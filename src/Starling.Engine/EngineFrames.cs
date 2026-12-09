@@ -232,6 +232,21 @@ public sealed partial class StarlingEngine
             }
         }
 
+        /// <summary>The layout that script in the window of <paramref name="document"/> reads, when
+        /// <paramref name="element"/> shows that document. <paramref name="container"/> is the layout of the
+        /// document that holds the element, which gives the frame its viewport.</summary>
+        public BoxLayoutHost? LayoutHostFor(Element element, Document document, BoxLayoutHost container)
+        {
+            if (element.OwnerDocument is not { } owner)
+            {
+                return null;
+            }
+
+            // A frame window can exist before the first load or paint of its container's frames.
+            Show(owner);
+            return Frame(element) is { } frame && ReferenceEquals(frame.Document, document) ? frame.ScriptLayout(container) : null;
+        }
+
         private DecodedImage? Paint(Element element, int width, int height)
         {
             if (Frame(element) is not { } frame)
@@ -318,9 +333,19 @@ public sealed partial class StarlingEngine
             private readonly FontFaceRegistry _webFonts;
             private readonly FontFaceFetcher _fontFaces;
             private readonly Lock _loadLock = new();
+            private readonly Starling.Layout.Scroll.ScrollStateStore _scrollState = new();
+            private readonly BoxLayoutHost _layout;
+            private Starling.Layout.Incremental.LayoutSession? _layoutSession;
             private Task? _load;
             private int _loadedCount;
             private (int Version, int Width, int Height, DecodedImage Image)? _painted;
+
+            // The layout of the container document, once the frame has a window.
+            private BoxLayoutHost? _container;
+            private (int Width, int Height) _viewport;
+
+            // The container's boxes are being painted, so its layout must not run.
+            private bool _painting;
 
             public LiveFrame(LiveFrames owner, Element element, Document document, StarlingUrl? documentUrl)
             {
@@ -340,6 +365,69 @@ public sealed partial class StarlingEngine
                 _webFonts = new FontFaceRegistry();
                 _webFonts.Track(document.Fonts);
                 _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
+                // CSS 2 section 10.3.2: a replaced element without a size is 300px by 150px.
+                _viewport = (AttributeSize(element, "width", 300), AttributeSize(element, "height", 150));
+                _layout = new BoxLayoutHost(document, _ => LayOut(), BuildCascade, _scrollState, _images.Frames, LayoutInputs);
+            }
+
+            private static int AttributeSize(Element frame, string attribute, int fallback) =>
+                int.TryParse(frame.GetAttribute(attribute), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value)
+                    ? value
+                    : fallback;
+
+            /// <summary>The layout that script in the frame's window reads. Paint shows the same boxes.</summary>
+            public BoxLayoutHost ScriptLayout(BoxLayoutHost container)
+            {
+                _container = container;
+                return _layout;
+            }
+
+            // The frame's content box in its container's layout, rounded up as paint rounds it. A frame
+            // without a box keeps its last size.
+            private (int Width, int Height) Viewport()
+            {
+                if (!_painting && _container is { } container && container.TryGetBoxSizes(Element, out var box))
+                {
+                    _viewport = ((int)Math.Ceiling(box.ContentWidth), (int)Math.Ceiling(box.ContentHeight));
+                }
+
+                return _viewport;
+            }
+
+            private HeldLayoutInputs LayoutInputs()
+            {
+                // As for paint, a script read starts the load, and the resources that arrive change the
+                // inputs. The load runs once, and a document that is still being parsed has not named
+                // all of its resources.
+                if (_load is null && Document.ReadyState != DocumentReadyState.Loading)
+                {
+                    _ = LoadAsync(CancellationToken.None);
+                }
+
+                var (width, height) = Viewport();
+                return new HeldLayoutInputs(ScriptChangeVersion: 0, TimeMs: null, _images.Version, _webFonts.Version,
+                    new FrameLayoutInputs(width, height, Document.StyleSheetVersion, Volatile.Read(ref _loadedCount)));
+            }
+
+            private Starling.Css.Media.MediaContext Media()
+            {
+                var (width, height) = Viewport();
+                var media = _owner._options.MediaFor(new LayoutSize(width, height));
+                Document.Fonts.Media = media;
+                return media;
+            }
+
+            private Starling.Css.Cascade.StyleEngine BuildCascade()
+                => _owner._engine._painter.BuildStyleEngine(Document, _owner._options.FontSize, _stylesheets.Resolve, Media());
+
+            private (Starling.Layout.Box.BlockBox Root, Starling.Css.Cascade.StyleEngine Style) LayOut()
+            {
+                using var span = StarlingTelemetry.Span("engine", "layout_frame");
+                var (width, height) = Viewport();
+                (var root, var style, _layoutSession) = _owner._engine._painter.LayoutDocumentForScript(
+                    _layoutSession, Document, new LayoutSize(width, height), _owner._options.FontSize, _images, _stylesheets.Resolve, _webFonts,
+                    Media(), _scrollState, CancellationToken.None);
+                return (root, style);
             }
 
             public Element Element { get; }
@@ -353,6 +441,7 @@ public sealed partial class StarlingEngine
                 FrameSurfaces.ContentVersion(Document),
                 _images.Version,
                 _webFonts.Version,
+                _scrollState.OffsetVersion,
                 Volatile.Read(ref _loadedCount));
 
             /// <summary>Loads the frame document's resources once.</summary>
@@ -407,22 +496,29 @@ public sealed partial class StarlingEngine
                 }
 
                 using var span = StarlingTelemetry.Span("engine", "paint_frame");
-                var options = _owner._options;
-                var viewport = new LayoutSize(width, height);
-                var media = options.MediaFor(viewport);
-                Document.Fonts.Media = media;
-                var painter = _owner._engine._painter;
-                var (root, _) = painter.LayoutDocumentWithStyle(
-                    Document, viewport, options.FontSize, _images, _stylesheets.Resolve, _webFonts, nowMs: null, media);
-                var bitmap = painter.PaintCpuViewport(
-                    root, new Starling.Layout.Rect(0, 0, width, height), _owner._rasterScale, _images, _webFonts);
-                var image = DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
-                _painted = (ContentVersion, width, height, image);
-                return image;
+                _viewport = (width, height);
+                _painting = true;
+                try
+                {
+                    _layout.EnsureLaidOut();
+                    var scroll = _scrollState.Root;
+                    var bitmap = _owner._engine._painter.PaintCpuViewport(
+                        _layout.Materialized.Root, new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, width, height), _owner._rasterScale,
+                        _images, _webFonts, _scrollState);
+                    var image = DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
+                    _painted = (ContentVersion, width, height, image);
+                    return image;
+                }
+                finally
+                {
+                    _painting = false;
+                }
             }
 
             public void Dispose()
             {
+                // Script of the document can outlive the frame; it then reads no layout.
+                _layout.Detach();
                 _images.Dispose();
                 _stylesheets.Dispose();
                 _webFonts.Dispose();

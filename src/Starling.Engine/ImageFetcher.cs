@@ -91,6 +91,10 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// <summary>The frames whose documents this fetcher keeps resources and paints for.</summary>
     internal int FrameCount => _frames?.Count ?? 0;
 
+    /// <summary>Lays out and paints the documents the page's frame elements show, or null when the fetcher
+    /// leaves frames empty.</summary>
+    internal StarlingEngine.LiveFrames? Frames => _frames;
+
     /// <summary>
     /// Use a caller-owned <see cref="StarlingHttpClient"/> so resource fetches
     /// share one connection pool — same-origin requests reuse the keep-alive

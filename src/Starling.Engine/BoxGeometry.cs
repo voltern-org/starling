@@ -17,8 +17,12 @@ internal readonly record struct LayoutPoint(double X, double Y);
 
 /// <summary>What a held layout read besides the DOM: the script animation change count, the frame time while
 /// anything animates, and the versions of the page's images and web fonts. An image that loads or fails, or a font
-/// that arrives, changes the boxes without a DOM mutation.</summary>
-internal readonly record struct HeldLayoutInputs(int ScriptChangeVersion, double? TimeMs, int ImageVersion, int FontVersion);
+/// that arrives, changes the boxes without a DOM mutation. <paramref name="Frame"/> is the default for a page.</summary>
+internal readonly record struct HeldLayoutInputs(int ScriptChangeVersion, double? TimeMs, int ImageVersion, int FontVersion, FrameLayoutInputs Frame = default);
+
+/// <summary>What the held layout of a frame's document read besides the DOM, its images and its fonts: the
+/// frame's content box, which is the layout viewport, and the style sheets that have arrived.</summary>
+internal readonly record struct FrameLayoutInputs(int Width, int Height, int StyleSheetVersion, int LoadedCount);
 
 /// <summary>
 /// Maps boxes of the laid-out tree to the coordinate spaces script reads:

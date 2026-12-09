@@ -275,6 +275,12 @@ public interface ILayoutHost
     /// <summary>Caret geometry for line moves of <c>Selection.modify()</c>, or null when the
     /// host cannot place carets. Default: null.</summary>
     Starling.Dom.Editing.ICaretLayout? CaretLayout => null;
+
+    /// <summary>The host for script in the window of <paramref name="document"/>, which the frame element
+    /// <paramref name="frame"/> of this host's document shows. Its viewport is the frame's content box.
+    /// Null when the host lays out no frame documents, or the frame does not show that document.
+    /// Default: null.</summary>
+    ILayoutHost? ForFrame(Element frame, Document document) => null;
 }
 
 /// <summary>Box sizes returned by <see cref="ILayoutHost.TryGetBoxSizes"/>, in

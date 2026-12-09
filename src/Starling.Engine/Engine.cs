@@ -377,7 +377,7 @@ public sealed partial class StarlingEngine
                 Starling.Css.Cascade.StyleEngine BuildCascadeOnly()
                     => _painter.BuildStyleEngine(
                         doc, options.FontSize, stylesheets.Resolve, options.MediaFor(viewport));
-                jsLayoutHost = new BoxLayoutHost(doc, Relayout, BuildCascadeOnly, scrollState);
+                jsLayoutHost = new BoxLayoutHost(doc, Relayout, BuildCascadeOnly, scrollState, images.Frames);
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
@@ -1002,7 +1002,7 @@ public sealed partial class StarlingEngine
                     // DOM. Used by the interactive shell. ----
                     if (onFirstPaint is not null && hasScripts)
                     {
-                        var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
+                        var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
                         var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
@@ -1189,7 +1189,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null)
                     {
                         DisposeScripts();
-                        var layoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
+                        var layoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
                         var liveImages = AttachImages(images, stylesheets, doc, options, honorLazy: true);
                         try
                         {
@@ -1222,7 +1222,7 @@ public sealed partial class StarlingEngine
                     // single returned page (snapshot semantics / no callback). ----
                     if (hasScripts)
                     {
-                        var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
+                        var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
                         await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync(fetchSheets: true).ConfigureAwait(false);

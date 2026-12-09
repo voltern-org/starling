@@ -49,6 +49,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     private readonly List<int> _sourceIndexScratch = [];
     private readonly List<ViewportRect> _rectScratch = [];
     private readonly Document? _document;
+    private readonly StarlingEngine.LiveFrames? _frames;
     private List<FontFace>? _requestedFonts;
     /// <summary>Recompute delegate. The string argument is the trigger reason
     /// — the binding entry that forced layout (e.g. <c>"offsetWidth"</c>,
@@ -148,9 +149,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// delegate; subsequent reads reuse it until a DOM mutation bumps the
     /// document's <see cref="Document.LayoutInvalidationVersion"/>.
     /// </summary>
+    /// <remarks><paramref name="frames"/> lays out the documents that the document's frame elements show, for
+    /// script in their windows; null gives those windows no layout. <paramref name="heldInputs"/> returns the
+    /// inputs besides the DOM that <paramref name="relayout"/> reads; null for a host that a page adopts later.</remarks>
     public BoxLayoutHost(Document document, Func<string?, (BlockBox Root, StyleEngine Style)> relayout,
         Func<StyleEngine>? cascadeOnlyBuilder = null,
-        Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
+        Starling.Layout.Scroll.ScrollStateStore? scrollState = null,
+        StarlingEngine.LiveFrames? frames = null,
+        Func<HeldLayoutInputs>? heldInputs = null)
     {
         _scrollState = scrollState;
         _geometry = new BoxGeometry(scrollState);
@@ -159,9 +165,30 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _document = document;
         _relayout = relayout;
         _cascadeOnlyBuilder = cascadeOnlyBuilder;
+        _frames = frames;
+        _heldInputs = heldInputs;
         _laidOutVersion = document.LayoutInvalidationVersion;
         _laidOut = false;
         HtmlFocus.SetRevealer(document, RevealFocused);
+    }
+
+    public ILayoutHost? ForFrame(Element frame, Document document)
+        => _document is { } owner && ReferenceEquals(frame.OwnerDocument, owner) ? _frames?.LayoutHostFor(frame, document, this) : null;
+
+    /// <summary>Releases the layout: reads then find no boxes and no computed style, as for a document
+    /// that is not rendered. For a host whose document's resources are released while script can still
+    /// reach it.</summary>
+    internal void Detach()
+    {
+        _relayout = null;
+        _cascadeOnlyBuilder = null;
+        _relayoutValues = null;
+        _heldInputs = null;
+        _root = null;
+        _style = null;
+        _laidOut = false;
+        _indexed = false;
+        _cascadeCache = new CascadeCache();
     }
 
     // Browsers leave an element that is already in view where it is, and center one that is not.

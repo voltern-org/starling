@@ -240,8 +240,8 @@ internal sealed class StarlingScriptSession : IScriptSession
     private JsRuntime CreateFrameWindow(IFrameBinding.BrowsingContext context)
     {
         var url = global::Starling.Url.UrlParser.Parse(context.DocumentUrl) is { IsOk: true } parsed ? parsed.Value : _baseUrl;
-        // A frame's viewport is its content box. Only the page's own window has a layout
-        // to measure it in; a nested frame falls back to the width and height attributes.
+        // A frame's viewport is its content box. A window without a layout to measure it in
+        // falls back to the width and height attributes.
         var (width, height) = _options.LayoutHost is { } layout && layout.TryGetBoxSizes(context.Frame, out var box)
             ? ((int)Math.Round(box.ContentWidth), (int)Math.Round(box.ContentHeight))
             : (FrameSize(context.Frame, "width", 300), FrameSize(context.Frame, "height", 150));
@@ -249,7 +249,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             Document = context.Document,
             BaseUrl = url,
-            LayoutHost = null,
+            LayoutHost = _options.LayoutHost?.ForFrame(context.Frame, context.Document),
             WindowState = _options.WindowState.ForFrame(context.Context, IFrameBinding.NavigatorFor(context)),
             ViewportWidth = width,
             ViewportHeight = height,
