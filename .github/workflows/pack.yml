@@ -51,6 +51,10 @@ jobs:
           global-json-file: global.json
       - name: Pack Starling.Engine
         run: dotnet pack src/Starling.Package -c Release -o artifacts/packages -p:Version=$VERSION
+      - name: Pack Starling.Mcp.Browser
+        run: dotnet pack src/Starling.Mcp.Browser.Package -c Release -o artifacts/packages -p:Version=$VERSION
+      - name: Check the Starling.Mcp.Browser package installs and runs
+        run: tools/check-mcp-browser-package.sh artifacts/packages $VERSION
       - name: Pack Starling.any
         run: dotnet pack src/Starling.Headless -c Release -r any -p:PublishAot=false -o artifacts/packages -p:Version=$VERSION
       - uses: actions/upload-artifact@v7
@@ -164,20 +168,25 @@ jobs:
           # The nuget.org profile name that made the policy, not an email address.
           user: codymullins
       # Installing the tool reads the pointer package first, then fetches the
-      # platform package it names. Push the pointer last so it never names a
-      # package that is not on nuget.org yet.
+      # platform package it names. Push the pointer after those packages so it
+      # never names a package that is not on nuget.org yet. Starling.Mcp.Browser
+      # goes last: it needs Starling.Engine, and a refusal of it cannot hold
+      # back the tool.
       - name: Publish to nuget.org
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
           pointer="artifacts/packages/Starling.$VERSION.nupkg"
+          mcp="artifacts/packages/Starling.Mcp.Browser.$VERSION.nupkg"
           test -f "$pointer"
+          test -f "$mcp"
           for package in artifacts/packages/*.nupkg; do
-            if [ "$package" != "$pointer" ]; then
+            if [ "$package" != "$pointer" ] && [ "$package" != "$mcp" ]; then
               dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
             fi
           done
           dotnet nuget push "$pointer" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          dotnet nuget push "$mcp" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
   release:
     needs: [version, native, publish]

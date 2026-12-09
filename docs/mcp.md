@@ -6,7 +6,13 @@ Starling has a loopback Model Context Protocol (MCP) server. Any host that owns 
 
 ### From .NET
 
-Reference the `Starling.Mcp.Browser` project and start the server on the session. The Starling NuGet package does not include that project yet.
+Install the `Starling.Mcp.Browser` NuGet package, or reference `src/Starling.Mcp.Browser/Starling.Mcp.Browser.csproj` from a source checkout. The package brings `Starling.Engine` of the same version.
+
+```bash
+dotnet add package Starling.Mcp.Browser
+```
+
+Start the server on the session:
 
 ```csharp
 await using var page = new PageSession(new RenderOptions(new ViewportSize(1024, 768), 16));

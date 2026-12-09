@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Packs the page MCP server as the Starling.Mcp.Browser NuGet package: the
+    Starling.Mcp.Browser tools and the Starling.Mcp server they run on.
+    Starling.Mcp is not published on its own, so this package carries its
+    assembly. The engine comes from the Starling.Engine package. This project
+    has no code; nothing else in the repository references it.
+  -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Starling.Mcp.Browser</PackageId>
+    <Description>Lets an agent drive a Starling PageSession over the Model Context Protocol (MCP): load pages, send input, read the page and take screenshots. Loopback only, with a bearer token.</Description>
+    <PackageTags>mcp;model-context-protocol;browser;web-engine;agent;starling</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <!-- Lists only the direct dependencies below. Pinning would promote every
+         engine package to a direct dependency; they come with Starling.Engine. -->
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeMcpModulesInPackage</TargetsForTfmSpecificBuildOutput>
+    <TargetsForTfmSpecificDebugSymbolsInPackage>$(TargetsForTfmSpecificDebugSymbolsInPackage);IncludeMcpModuleSymbolsInPackage</TargetsForTfmSpecificDebugSymbolsInPackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- A private reference is bundled and stays out of the package dependencies. -->
+    <ProjectReference Include="..\Starling.Mcp.Browser\Starling.Mcp.Browser.csproj" PrivateAssets="all" />
+    <!-- Gives the package its Starling.Engine dependency: Starling.Package
+         publishes under that ID, at the same version. Pack leaves out a
+         reference with ReferenceOutputAssembly="false", so this one keeps the
+         default. -->
+    <ProjectReference Include="..\Starling.Package\Starling.Package.csproj" />
+    <!-- The package dependency of the bundled Starling.Mcp. A private project
+         reference does not flow it. -->
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\docs\packages\Starling.Mcp.Browser.md" Pack="true" PackagePath="README.md" Visible="false" />
+    <None Include="..\..\NOTICE" Pack="true" PackagePath="" Visible="false" />
+    <None Include="..\..\THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" Visible="false" />
+  </ItemGroup>
+  <Target Name="ResolveBundledMcpModules" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <!-- Only the MCP assemblies. The engine modules are in Starling.Engine. -->
+      <_BundledMcpModule Include="@(ReferenceCopyLocalPaths)"
+                         Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll' and ('%(ReferenceCopyLocalPaths.Filename)' == 'Starling.Mcp' or '%(ReferenceCopyLocalPaths.Filename)' == 'Starling.Mcp.Browser')" />
+    </ItemGroup>
+  </Target>
+  <Target Name="IncludeMcpModulesInPackage" DependsOnTargets="ResolveBundledMcpModules">
+    <ItemGroup>
+      <!-- Drop this project's own empty assembly and docs. -->
+      <BuiltProjectOutputGroupOutput Remove="@(BuiltProjectOutputGroupOutput)" />
+      <DocumentationProjectOutputGroupOutput Remove="@(DocumentationProjectOutputGroupOutput)" />
+      <BuildOutputInPackage Include="@(_BundledMcpModule);@(_BundledMcpModule->'%(RootDir)%(Directory)%(Filename).xml')" />
+    </ItemGroup>
+  </Target>
+  <Target Name="IncludeMcpModuleSymbolsInPackage" DependsOnTargets="ResolveBundledMcpModules">
+    <ItemGroup>
+      <DebugSymbolsProjectOutputGroupOutput Remove="@(DebugSymbolsProjectOutputGroupOutput)" />
+      <_BundledMcpModulePdb Include="@(_BundledMcpModule->'%(RootDir)%(Directory)%(Filename).pdb')" />
+      <TfmSpecificDebugSymbolsFile Include="@(_BundledMcpModulePdb)"
+                                   TargetPath="%(_BundledMcpModulePdb.Filename)%(_BundledMcpModulePdb.Extension)"
+                                   TargetFramework="$(TargetFramework)" />
+    </ItemGroup>
+  </Target>
+</Project>

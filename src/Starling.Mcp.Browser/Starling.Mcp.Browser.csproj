@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>false</IsPackable>
+    <!-- Starling.Mcp.Browser.Package publishes under the package ID
+         Starling.Mcp.Browser. NuGet restore fails when two projects share an
+         ID, so this project takes another one. Nothing publishes it. -->
+    <PackageId>Starling.Mcp.Browser.Module</PackageId>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" />

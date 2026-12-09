@@ -24,7 +24,7 @@
     <Authors>Cody Mullins</Authors>
     <Copyright>Copyright 2026 Cody Mullins</Copyright>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <!-- Shared by the published packages: Starling.Engine and Starling. -->
+    <!-- Shared by the published packages: Starling.Engine, Starling.Mcp.Browser and Starling. -->
     <Version>0.1.0</Version>
     <PackageProjectUrl>https://github.com/voltern-org/starling</PackageProjectUrl>
     <RepositoryUrl>https://github.com/voltern-org/starling</RepositoryUrl>

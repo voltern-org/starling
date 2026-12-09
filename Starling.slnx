@@ -66,6 +66,7 @@
   <Project Path="src/Starling.Paint.NeutralStub/Starling.Paint.NeutralStub.csproj" />
   <Project Path="src/Starling.Ui/Starling.Ui.csproj" />
   <Project Path="src/Starling.Package/Starling.Package.csproj" />
+  <Project Path="src/Starling.Mcp.Browser.Package/Starling.Mcp.Browser.Package.csproj" />
   <Project Path="src/Starling.Url/Starling.Url.csproj" />
   <Project Path="src/Starling.Wasm/Starling.Wasm.csproj" />
   <Project Path="src/Starling.AppHost/Starling.AppHost.csproj" />
