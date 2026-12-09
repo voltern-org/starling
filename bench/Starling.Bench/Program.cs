@@ -37,6 +37,11 @@ internal static class Program
             return FirstCascadeProgram.Run(args[1..]);
         }
 
+        if (args.Length > 0 && args[0] == "scriptread")
+        {
+            return ScriptReadProgram.RunAsync(args[1..]).GetAwaiter().GetResult();
+        }
+
         if (args.Length > 0 && args[0] == "github-style-smoke")
         {
             return GitHubStyleSmoke.Run();

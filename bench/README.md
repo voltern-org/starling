@@ -49,6 +49,22 @@ dotnet run -c Release --project bench/Starling.Bench -- firstcascade
 dotnet run -c Release --project bench/Starling.Bench -- firstcascade github --types
 ```
 
+The `scriptread` mode times the reads a page script makes after it writes to
+one element of the github snapshot: a `getComputedStyle` read of `opacity`, then
+an `offsetWidth` read, and the `opacity` read alone. It loads the snapshot with
+one script in place of the page's own, so the reads go through the layout host
+of a page that still loads. A `style` write sets an inline opacity, a `class`
+write toggles a class that a rule names, and a `child` write replaces an empty
+child and sets an inline opacity. It prints the median, least and greatest time
+of each step, its allocation, and how many script layouts it ran. With no
+`--write` it measures each kind of write in turn. The load makes no network
+request.
+
+```bash
+dotnet run -c Release --project bench/Starling.Bench -- scriptread
+dotnet run -c Release --project bench/Starling.Bench -- scriptread --write child --target "main h1" --groups 12
+```
+
 `CustomPropertyAnimationBench` times one frame of 1,000 elements: tick, layout
 and the retained display list, patched in place or built again from each box's
 sampled style. `Tick`, `TickAndLayout` and `StaticDisplayList` time the parts,
