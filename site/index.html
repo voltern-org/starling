@@ -113,6 +113,7 @@
         </header>
         <div class="use-body">
           <p>Show HTML mail, help pages, or reports in your own window. Call it from any .NET language, or from any language that can call C, such as Swift, Rust, or C++. The engine runs in your process, with no separate browser to ship.</p>
+          <pre class="code" aria-label="Install the engine package"><code><span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>
         </div>
       </article>
 
@@ -122,7 +123,8 @@
         </header>
         <div class="use-body">
           <p>Browse a page in your terminal: follow links, fill in forms, and go back and forward. Render any URL to a PNG.</p>
-          <pre class="code" aria-label="Command line example"><code><span class="prompt">$</span> starling browse https://example.com
+          <pre class="code" aria-label="Command line example"><code><span class="prompt">$</span> dotnet tool install --global Starling
+<span class="prompt">$</span> starling browse https://example.com
 <span class="prompt">$</span> starling render https://example.com -o page.png</code></pre>
         </div>
       </article>
