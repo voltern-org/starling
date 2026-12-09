@@ -64,6 +64,5 @@
   <Project Path="src/Starling.Package/Starling.Package.csproj" />
   <Project Path="src/Starling.Url/Starling.Url.csproj" />
   <Project Path="src/Starling.AppHost/Starling.AppHost.csproj" />
-  <Project Path="src/Starling.ServiceDefaults/Starling.ServiceDefaults.csproj" />
   <Project Path="tests/Starling.E2E/Starling.E2E.csproj" />
 </Solution>

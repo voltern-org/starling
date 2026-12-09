@@ -12,12 +12,11 @@
       through Starling.Engine. This keeps each bench scoped to the layer it
       measures. Starling.Bindings is here only for WindowGlobalReadBench,
       which reads the members of a real Window global. Starling.Engine is
-      here only for InlineSvgBench, which measures a page session's frames.
-
+      here for InlineSvgBench and AnimationFrameRasterBench, which measure a
+      page session's frames.
     -->
     <ProjectReference Include="..\..\src\Starling.Common\Starling.Common.csproj" />
     <ProjectReference Include="..\..\src\Starling.Url\Starling.Url.csproj" />
-    <ProjectReference Include="..\..\src\Starling.Net\Starling.Net.csproj" />
     <ProjectReference Include="..\..\src\Starling.Html\Starling.Html.csproj" />
     <ProjectReference Include="..\..\src\Starling.Dom\Starling.Dom.csproj" />
     <ProjectReference Include="..\..\src\Starling.Css\Starling.Css.csproj" />

@@ -11,6 +11,5 @@
     <Compile Include="../../samples/BrowserInput/BrowserInputQueue.cs" Link="BrowserInputQueue.cs" />
     <Content Include="../../testdata/host-input/selection.html" Link="testdata/selection.html" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
-    <ProjectReference Include="..\..\src\Starling.Headless\Starling.Headless.csproj" />
   </ItemGroup>
 </Project>

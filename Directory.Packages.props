@@ -29,19 +29,16 @@
     <PackageVersion Include="Grpc.Tools" Version="2.83.0" />
     <PackageVersion Include="Google.Protobuf" Version="3.36.1" />
 
-    <!-- 10.0.8+ required transitively by Aspire.Hosting.Yarp 13.4.0 (NU1109 otherwise). -->
+    <!-- Must not be lower than the version Aspire.Hosting requires (NU1109 otherwise). -->
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
 
     <!-- Console provider: only the Headless CLI host references it, to print
          engine logs to stderr on plain `dotnet run` (no OTLP endpoint). -->
     <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.14" />
 
-    <!-- Crypto: pure-managed TLS support (consumed from M2 onward) -->
-    <PackageVersion Include="BouncyCastle.Cryptography" Version="2.5.0" />
-
     <PackageVersion Include="Wasmtime" Version="50.0.1" />
 
-    <!-- Aspire orchestration + observability (Starling.AppHost + Starling.ServiceDefaults). -->
+    <!-- Aspire orchestration (Starling.AppHost). -->
     <!-- YARP hosting integration: serves the repo-root sites/ directory at stable
          localhost paths for engine smoke-testing (Starling.AppHost "sites" resource). -->
     <PackageVersion Include="Aspire.Hosting.Yarp" Version="13.6.5" />
@@ -50,11 +47,8 @@
          GHSA-hv8m-jj95-wg3x (LZ4 decompression AccessViolationException). Force the
          patched 2.5.x build so NuGetAudit (NU1903) stops failing the build. -->
     <PackageVersion Include="MessagePack" Version="2.5.307" />
-    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.5.0" />
-    <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery" Version="10.5.0" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.17.0" />
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.17.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.15.2" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.15.1" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.15.1" />
 
