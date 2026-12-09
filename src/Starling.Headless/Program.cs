@@ -47,8 +47,8 @@ internal static class Program
         // default stays Info to keep normal CLI runs quiet.
         s_loggerFactory = telemetry.LoggerFactory;
 
-        var mcp = mcpUrl is not null && telemetry.TelemetryStream is not null
-            ? StartMcpServer(mcpUrl, telemetry.TelemetryStream)
+        var mcp = mcpUrl is not null && telemetry.TelemetryStream is not null && ResolveMcpToken() is { } mcpToken
+            ? StartMcpServer(mcpUrl, mcpToken, telemetry.TelemetryStream)
             : null;
         try
         {
@@ -109,13 +109,38 @@ internal static class Program
         return uri;
     }
 
-    private static StarlingMcpServer? StartMcpServer(Uri endpoint, TelemetryStream telemetry)
+    // The token comes from STARLING_HEADLESS_MCP_TOKEN, or the host makes one and prints it. It goes to stderr, not
+    // to the logger: a log record reaches the telemetry that the MCP tools return. Null for an invalid token, which
+    // leaves the server off.
+    private static McpClientAccess.Bearer? ResolveMcpToken()
+    {
+        const string variable = "STARLING_HEADLESS_MCP_TOKEN";
+        var configured = Environment.GetEnvironmentVariable(variable);
+        if (string.IsNullOrEmpty(configured))
+        {
+            var generated = McpClientAccess.Bearer.Generate();
+            Console.Error.WriteLine($"[mcp] token {generated.Token}");
+            return generated;
+        }
+
+        try
+        {
+            return new McpClientAccess.Bearer(configured);
+        }
+        catch (ArgumentException ex)
+        {
+            Console.Error.WriteLine($"warning: {variable} is not a valid token ({ex.Message}); MCP disabled.");
+            return null;
+        }
+    }
+
+    private static StarlingMcpServer? StartMcpServer(Uri endpoint, McpClientAccess.Bearer access, TelemetryStream telemetry)
     {
         try
         {
             var server = new StarlingMcpServer(
                 endpoint: endpoint,
-                access: McpClientAccess.Anonymous.Instance,
+                access: access,
                 identity: new McpServerIdentity(
                     "starling-headless",
                     "Starling Headless",

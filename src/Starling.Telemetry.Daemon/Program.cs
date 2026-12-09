@@ -14,6 +14,7 @@ using Starling.Telemetry.Daemon.Ingestion;
 var grpcPort = EnvInt("STARLING_DAEMON_GRPC_PORT", 4317);
 var httpPort = EnvInt("STARLING_DAEMON_HTTP_PORT", 4318);
 var mcpUrl = Environment.GetEnvironmentVariable("STARLING_DAEMON_MCP_URL") ?? "http://127.0.0.1:4319/mcp";
+var mcpToken = ResolveMcpToken(Environment.GetEnvironmentVariable("STARLING_DAEMON_MCP_TOKEN"));
 
 var app = DaemonApp.Build(new DaemonOptions(grpcPort, httpPort));
 var store = app.Services.GetRequiredService<TelemetryIngestStore>();
@@ -21,23 +22,18 @@ var analyzer = app.Services.GetRequiredService<TelemetryAnalyzer>();
 
 // ── MCP query server -------------------------------
 StarlingMcpServer? mcp = null;
-try
+if (mcpToken is { } token)
 {
-    mcp = new StarlingMcpServer(
-        endpoint: new Uri(mcpUrl),
-        access: McpClientAccess.Anonymous.Instance,
-        identity: new McpServerIdentity(
-            "starling-telemetry-daemon",
-            "Starling Telemetry Daemon",
-            "Use browser_telemetry_* tools to read recent telemetry and lag_* tools to find slow frames and spans."),
-        toolGroups: [new TelemetryTools(store.Stream), new TelemetryAnalysisTools(analyzer)],
-        resourceProviders: [new TelemetryResources(store.Stream)]);
-    await mcp.StartAsync();
-}
-catch (Exception ex)
-{
-    Console.Error.WriteLine(
-        $"[daemon] MCP server failed to start ({ex.Message}); REST + OpenTelemetry Protocol still active.");
+    try
+    {
+        mcp = CreateMcpServer(new Uri(mcpUrl), token.Access, store, analyzer);
+        await mcp.StartAsync();
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine(
+            $"[daemon] MCP server failed to start ({ex.Message}); REST + OpenTelemetry Protocol still active.");
+    }
 }
 
 Console.WriteLine($"""
@@ -46,6 +42,7 @@ Console.WriteLine($"""
     │ OpenTelemetry Protocol HTTP : http://localhost:{httpPort}/v1/*
     │ REST query  : http://localhost:{httpPort}/api/summary
     │ MCP query: {mcpUrl}
+    │ MCP token: {mcpToken?.Shown ?? "none"}
     │ Browser     : run with STARLING_TELEMETRY_DAEMON=http://localhost:{httpPort}
     └────────────────────────────────────────────────────────────────────────
     """);
@@ -65,6 +62,44 @@ await app.RunAsync();
 return;
 
 // ── helpers ────────────────────────────────────────────────────────────────
+// An empty or missing value makes the daemon generate a token, which the banner shows. A token from the environment
+// is never printed. Null for an invalid token, which leaves the MCP server off.
+static (McpClientAccess.Bearer Access, string Shown)? ResolveMcpToken(string? configured)
+{
+    if (string.IsNullOrEmpty(configured))
+    {
+        var generated = McpClientAccess.Bearer.Generate();
+        return (generated, generated.Token);
+    }
+
+    try
+    {
+        return (new McpClientAccess.Bearer(configured), "$STARLING_DAEMON_MCP_TOKEN");
+    }
+    catch (ArgumentException ex)
+    {
+        Console.Error.WriteLine(
+            $"[daemon] STARLING_DAEMON_MCP_TOKEN is not a valid token ({ex.Message}); MCP disabled. " +
+            "REST + OpenTelemetry Protocol still active.");
+        return null;
+    }
+}
+
+static StarlingMcpServer CreateMcpServer(
+    Uri endpoint,
+    McpClientAccess.Bearer access,
+    TelemetryIngestStore store,
+    TelemetryAnalyzer analyzer)
+    => new(
+        endpoint: endpoint,
+        access: access,
+        identity: new McpServerIdentity(
+            "starling-telemetry-daemon",
+            "Starling Telemetry Daemon",
+            "Use browser_telemetry_* tools to read recent telemetry and lag_* tools to find slow frames and spans."),
+        toolGroups: [new TelemetryTools(store.Stream), new TelemetryAnalysisTools(analyzer)],
+        resourceProviders: [new TelemetryResources(store.Stream)]);
+
 static int EnvInt(string name, int fallback)
     => int.TryParse(Environment.GetEnvironmentVariable(name), out var v) && v > 0 ? v : fallback;
 

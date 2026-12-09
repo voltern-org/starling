@@ -140,12 +140,22 @@ The headless host starts its MCP server only when `STARLING_HEADLESS_MCP_URL` is
 
 ```bash
 STARLING_HEADLESS_MCP_URL=http://127.0.0.1:3078/mcp \
+STARLING_HEADLESS_MCP_TOKEN=$STARLING_MCP_TOKEN \
   dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
 
-After rendering, the process serves telemetry until Ctrl+C. This endpoint has the telemetry tools only. It does not load or control pages.
+After rendering, the process serves telemetry until Ctrl+C. This endpoint has the telemetry tools only. It does not load or control pages. The repository's `.mcp.json` sends `STARLING_MCP_TOKEN` to port 3078, so the example gives the headless host that token.
 
 The telemetry daemon's endpoint defaults to `http://127.0.0.1:4319/mcp`.
+
+Both MCP endpoints require a bearer token, as the page server does. Each host reads its token from its own variable. When the variable is empty or not set, the host makes a token and prints it:
+
+| Host | Variable | A token the host makes |
+|---|---|---|
+| Headless host | `STARLING_HEADLESS_MCP_TOKEN` | On stderr, as `[mcp] token <token>` |
+| Telemetry daemon | `STARLING_DAEMON_MCP_TOKEN` | On the banner's `MCP token` line |
+
+A host never prints a token from its variable. An invalid token leaves the MCP server off. The daemon's REST routes and OpenTelemetry Protocol (OTLP) ports take no token and answer any local process.
 
 Both expose `browser_telemetry_*` tools and the resources `telemetry://traces`, `telemetry://logs` and `telemetry://metrics`. The tools live in `Starling.Telemetry`, so a host that embeds only the engine does not load OpenTelemetry.
 
@@ -158,7 +168,7 @@ The server implements the Streamable HTTP transport of MCP 2025-11-25 without se
 - GET and DELETE return 405. The server opens no stream of its own and sends no notifications.
 - The `initialize` response carries an `MCP-Session-Id` of 32 hexadecimal digits. The ID only names the client in the status. The server does not require it, and it never answers 404 for an unknown ID.
 - A request whose `Host` header does not name the endpoint's host gets 404. A request with an `Origin` header that is not a loopback origin gets 403. A web page on another site therefore cannot call the server.
-- The host chooses the clients the server serves with `McpClientAccess`, as [Who can connect](#who-can-connect) describes. The headless host and the telemetry daemon serve anonymous clients.
+- The host chooses the clients the server serves with `McpClientAccess`, as [Who can connect](#who-can-connect) describes. The headless host and the telemetry daemon require a token, as [Telemetry server](#telemetry-server) describes.
 - MCP 2025-11-25 makes authorization optional. Its Authorization section says that an HTTP server that supports authorization SHOULD use OAuth 2.1 and protected resource metadata. Starling checks one static bearer token instead, and it publishes no protected resource metadata.
 
 `initialize` returns the server's capabilities, which follow the tool groups, resources and prompts that the host loaded.

@@ -43,7 +43,9 @@ curl localhost:4318/healthz
 The `/api/` routes accept `window=<seconds>`. Span rankings and correlations
 use the CPU and memory samples received during each span.
 
-The MCP endpoint defaults to `http://127.0.0.1:4319/mcp`. It exposes the raw
+The MCP endpoint defaults to `http://127.0.0.1:4319/mcp`. It requires a bearer
+token: the value of `STARLING_DAEMON_MCP_TOKEN`, or the token on the banner's
+`MCP token` line when that variable is not set. It exposes the raw
 `browser_telemetry_traces`, `browser_telemetry_logs`, `browser_telemetry_metrics`,
 and `browser_telemetry_describe` tools, plus `telemetry://` resources. Analysis
 tools are `lag_overview`, `lag_top_offenders`, `lag_frames`, `lag_resources`,
