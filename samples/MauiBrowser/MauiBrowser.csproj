@@ -63,4 +63,16 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    The SDK keeps a stamp in the intermediate folder for each bundle file it has stripped or signed,
+    and skips a file that is older than its stamp. A new bundle gets its libraries from the
+    intermediate folder with their old times. Stamps from a deleted bundle would leave them
+    unsigned, and macOS kills an app that loads a library with an invalid signature.
+  -->
+  <Target Name="RemoveStampsOfMissingBundle" AfterTargets="_GenerateBundleName">
+    <RemoveDir
+      Condition="'$(AppBundleDir)' != '' And '$(DeviceSpecificIntermediateOutputPath)' != '' And !Exists('$(AppBundleDir)')"
+      Directories="$(DeviceSpecificIntermediateOutputPath)codesign;$(DeviceSpecificIntermediateOutputPath)strip" />
+  </Target>
+
 </Project>
