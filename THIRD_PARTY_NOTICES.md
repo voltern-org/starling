@@ -515,6 +515,15 @@ Source: <https://github.com/html5lib/html5lib-tests>
 
 License: MIT.
 
+## WebAssembly Specification Tests
+
+Path: `testdata/spec/wasm/`
+
+Source: <https://github.com/WebAssembly/spec>
+
+License: Apache-2.0. Each archive holds the upstream `LICENSE`. See
+`testdata/spec/wasm/README.md` for the pinned commits.
+
 ## resvg Test Suite
 
 Path: `testdata/spec/resvg/`

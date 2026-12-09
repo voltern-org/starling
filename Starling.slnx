@@ -42,6 +42,7 @@
     <Project Path="tests/Starling.Telemetry.Daemon.Tests/Starling.Telemetry.Daemon.Tests.csproj" />
     <Project Path="tests/Starling.Spec.Common/Starling.Spec.Common.csproj" />
     <Project Path="tests/Starling.Url.Tests/Starling.Url.Tests.csproj" />
+    <Project Path="tests/Starling.Wasm.Tests/Starling.Wasm.Tests.csproj" />
     <Project Path="tests/Starling.Wpt.Tests/Starling.Wpt.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
@@ -65,6 +66,7 @@
   <Project Path="src/Starling.Ui/Starling.Ui.csproj" />
   <Project Path="src/Starling.Package/Starling.Package.csproj" />
   <Project Path="src/Starling.Url/Starling.Url.csproj" />
+  <Project Path="src/Starling.Wasm/Starling.Wasm.csproj" />
   <Project Path="src/Starling.AppHost/Starling.AppHost.csproj" />
   <Project Path="tests/Starling.E2E/Starling.E2E.csproj" />
 </Solution>

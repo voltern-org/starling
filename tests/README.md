@@ -15,6 +15,8 @@ See [development](../docs/development.md) for build setup and the full test run.
   rasterizer is opt-in and is not a supported backend check.
 - HTML tests use the vendored html5lib tokenizer and tree-construction fixtures
   in `testdata/spec/html5lib-tests/`. Fixture READMEs describe their formats.
+- [WebAssembly tests](Starling.Wasm.Tests/README.md) run the core specification
+  tests for editions 1.0, 2.0 and 3.0 from `testdata/spec/wasm/`.
 - CSS parsing, cascade, and selector spec tests live in
   `Starling.Css.Spec.Tests`. Layout and paint spec tests stay with those modules.
   [Spec attributes and assertions](Starling.Spec.Common/README.md) are the
