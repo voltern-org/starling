@@ -63,8 +63,8 @@ internal sealed record RecordedResponse
 
     public required ResponseSource Source { get; init; }
 
-    /// <summary>Milliseconds from the start of the navigation to the end of the response body. Null for a
-    /// response that <c>fill</c> fetched.</summary>
+    /// <summary>The page time, in milliseconds, of the frame that ran when the response body ended. Zero
+    /// before the first frame. Null for a response that <c>fill</c> fetched.</summary>
     public required long? PageTimeMs { get; init; }
 
     public required string Method { get; init; }
