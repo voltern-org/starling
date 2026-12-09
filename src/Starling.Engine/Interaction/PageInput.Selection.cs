@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Text;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
@@ -14,13 +15,6 @@ public sealed partial class PageInput
     // The selection a primary-button drag extends, or null when no drag runs.
     private DragSelection? _drag;
 
-    private enum SelectUnit
-    {
-        Character = 0,
-        Word = 1,
-        Paragraph = 2,
-    }
-
     // The unit a press selected, which a drag keeps whole while it extends the selection.
     private abstract record DragSelection
     {
@@ -28,9 +22,9 @@ public sealed partial class PageInput
         {
         }
 
-        public sealed record InControl(Element Control, int Start, int End, SelectUnit Unit) : DragSelection;
+        public sealed record InControl(Element Control, int Start, int End, SelectionUnit Unit) : DragSelection;
 
-        public sealed record InDocument(Element Root, DomPoint Start, DomPoint End, SelectUnit Unit) : DragSelection;
+        public sealed record InDocument(Element Root, DomPoint Start, DomPoint End, SelectionUnit Unit) : DragSelection;
 
         /// <summary>A press in a list box. <see cref="Before"/> holds each option's selectedness before the press.
         /// The options from <see cref="Anchor"/> to the one under the pointer take <see cref="AnchorState"/>; an
@@ -45,7 +39,7 @@ public sealed partial class PageInput
     private void SelectFromPress(Element target, double x, double y, int clickCount, bool extend)
     {
         _drag = null;
-        var unit = clickCount >= 3 ? SelectUnit.Paragraph : clickCount == 2 ? SelectUnit.Word : SelectUnit.Character;
+        var unit = clickCount >= 3 ? SelectionUnit.Paragraph : clickCount == 2 ? SelectionUnit.Word : SelectionUnit.Character;
         if (HtmlFormControls.IsTextControl(target))
         {
             SelectInControl(target, x, y, unit, extend);
@@ -116,7 +110,7 @@ public sealed partial class PageInput
 
         var from = map.Point(start);
         var to = map.Point(end);
-        if (unit == SelectUnit.Character && host is not null)
+        if (unit == SelectionUnit.Character && host is not null)
         {
             document.Editor.CollapseTo(host, position);
         }
@@ -130,18 +124,19 @@ public sealed partial class PageInput
 
     // A press in a focused text control selects in its value at the boundary nearest the pointer, measured
     // on the value as the last frame scrolled it.
-    private void SelectInControl(Element control, double x, double y, SelectUnit unit, bool extend)
+    private void SelectInControl(Element control, double x, double y, SelectionUnit unit, bool extend)
     {
         if (!ReferenceEquals(_page().Document.FocusedElement, control) || ControlOffsetAt(control, x, y) is not { } offset)
         {
             return;
         }
 
-        var (start, end) = ControlUnitAround(HtmlFormControls.EditText(control), offset, unit);
+        var value = HtmlFormControls.EditText(control);
+        var (start, end) = TextEditing.UnitAround(value, offset, unit);
         if (extend)
         {
             var anchor = control.SelectionDirection == "backward" ? control.SelectionEnd : control.SelectionStart;
-            SetControlSelection(control, anchor, anchor, start, end);
+            SetControlSelection(control, value, anchor, anchor, start, end);
             _drag = new DragSelection.InControl(control, Math.Min(anchor, start), Math.Max(anchor, end), unit);
             return;
         }
@@ -175,8 +170,9 @@ public sealed partial class PageInput
             case DragSelection.InControl control:
                 if (control.Control.IsConnectedToDocument && ControlOffsetAt(control.Control, x, y) is { } offset)
                 {
-                    var (start, end) = ControlUnitAround(HtmlFormControls.EditText(control.Control), offset, control.Unit);
-                    SetControlSelection(control.Control, control.Start, control.End, start, end);
+                    var value = HtmlFormControls.EditText(control.Control);
+                    var (start, end) = TextEditing.UnitAround(value, offset, control.Unit);
+                    SetControlSelection(control.Control, value, control.Start, control.End, start, end);
                 }
 
                 break;
@@ -208,42 +204,17 @@ public sealed partial class PageInput
 
     // Selects from the anchor unit [anchorStart, anchorEnd) to the unit [start, end), with the direction
     // pointing at the moving end.
-    private static void SetControlSelection(Element control, int anchorStart, int anchorEnd, int start, int end)
-    {
-        if (start < anchorStart)
-        {
-            HtmlFormControls.SetSelectionRange(control, start, anchorEnd, "backward");
-        }
-        else
-        {
-            var focus = Math.Max(end, anchorEnd);
-            HtmlFormControls.SetSelectionRange(control, anchorStart, focus, focus == anchorStart ? "none" : "forward");
-        }
-    }
+    private static void SetControlSelection(Element control, string value, int anchorStart, int anchorEnd, int start, int end)
+        => HtmlTextEditing.SetSelection(control, TextEditState.SelectUnits(value, anchorStart, anchorEnd, start, end));
 
     private int? ControlOffsetAt(Element control, double x, double y) => TextControlPositionAt(control, x, y)?.Offset;
 
-    // A word is the UAX #29 word segment at the offset; a paragraph is the value's line between line breaks.
-    private static (int Start, int End) ControlUnitAround(string value, int offset, SelectUnit unit)
+    private static (CaretMap.Stop Start, CaretMap.Stop End) UnitAround(CaretMap map, CaretMap.Stop stop, SelectionUnit unit) => unit switch
     {
-        switch (unit)
-        {
-            case SelectUnit.Word:
-                return WordBoundaries.SegmentAt(value, offset);
-            case SelectUnit.Paragraph:
-                var start = offset == 0 ? 0 : value.LastIndexOf('\n', offset - 1) + 1;
-                var end = value.IndexOf('\n', offset);
-                return (start, end < 0 ? value.Length : end);
-            default:
-                return (offset, offset);
-        }
-    }
-
-    private static (CaretMap.Stop Start, CaretMap.Stop End) UnitAround(CaretMap map, CaretMap.Stop stop, SelectUnit unit) => unit switch
-    {
-        SelectUnit.Word => map.WordAround(stop),
-        SelectUnit.Paragraph => (map.ParagraphBoundary(stop, forward: false), map.ParagraphBoundary(stop, forward: true)),
-        _ => (stop, stop),
+        SelectionUnit.Word => map.WordAround(stop),
+        SelectionUnit.Paragraph => (map.ParagraphBoundary(stop, forward: false), map.ParagraphBoundary(stop, forward: true)),
+        SelectionUnit.Character => (stop, stop),
+        _ => throw new ArgumentOutOfRangeException(nameof(unit), unit, "A press selects by character, word or paragraph."),
     };
 
     private static bool Before(CaretMap.Stop a, CaretMap.Stop b)

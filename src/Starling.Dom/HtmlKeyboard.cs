@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Common.Text;
 using Starling.Dom.Editing;
 using Starling.Dom.Events;
 
@@ -140,7 +141,8 @@ public static class HtmlKeyboard
     {
         if ((keydown.CtrlKey || keydown.MetaKey) && !keydown.AltKey && keydown.Key is "a" or "A")
         {
-            HtmlFormControls.SetSelectionRange(control, 0, HtmlFormControls.EditText(control).Length, "none");
+            var all = HtmlTextEditing.EditState(control).SelectAll();
+            HtmlFormControls.SetSelectionRange(control, all.Start, all.End, "none");
             return true;
         }
 

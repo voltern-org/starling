@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MSTest" />
+    <PackageReference Include="AwesomeAssertions" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Starling.Ui\Starling.Ui.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Paint\Starling.Paint.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Layout\Starling.Layout.csproj" />
+  </ItemGroup>
+</Project>

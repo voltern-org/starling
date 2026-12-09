@@ -53,7 +53,7 @@ public static class HtmlTextEditing
 
         if (edit == TextEdit.InsertFromPaste)
         {
-            text = PastedText(target, text);
+            text = TextEditing.NormalizePaste(text, singleLine: target.LocalName != "textarea");
         }
 
         var data = edit is TextEdit.InsertText or TextEdit.InsertReplacementText or TextEdit.InsertFromPaste ? text : null;
@@ -67,17 +67,16 @@ public static class HtmlTextEditing
             }
         }
 
-        if (EditRange(target, edit, text) is not { } range)
+        if (EditRange(target, edit, text) is not { } change)
         {
             return;
         }
 
         var previous = ControlState.Of(target);
-        var value = previous.Value;
-        HtmlFormControls.SetValueFromUser(target, string.Concat(value.AsSpan(0, range.Start), range.Text, value.AsSpan(range.End)));
-        var caret = range.Start + range.Text.Length;
+        HtmlFormControls.SetValueFromUser(target, change.Result.Text);
+        var caret = change.Result.Focus;
         HtmlFormControls.SetSelectionRange(target, caret, caret, "none");
-        var input = InputEvent("input", edit, data is null ? null : range.Text, target, cancelable: false);
+        var input = InputEvent("input", edit, data is null ? null : change.Inserted, target, cancelable: false);
         target.OwnerDocument?.Editor.RecordControlEdit(target, previous, ControlState.Of(target), input.InputType);
         dispatch(target, input);
     }
@@ -115,39 +114,26 @@ public static class HtmlTextEditing
     /// to its start for a backward move or its end for a forward move; otherwise the moving end of the
     /// selection moves while the other end stays. LineStart and LineEnd follow line breaks in the text.</summary>
     internal static void MoveCaret(Element control, CaretMove move, bool extend)
+        => SetSelection(control, EditState(control).Move(move, extend));
+
+    /// <summary>The value of text control <paramref name="control"/> with its selection, the anchor and focus
+    /// clamped to the value as its selection direction places them.</summary>
+    internal static TextEditState EditState(Element control)
     {
         var value = HtmlFormControls.EditText(control);
         var start = Math.Clamp(control.SelectionStart, 0, value.Length);
         var end = Math.Clamp(control.SelectionEnd, start, value.Length);
-        var backward = control.SelectionDirection == "backward";
-        var anchor = backward ? end : start;
-        var focus = backward ? start : end;
-        if (!extend && start != end && move is CaretMove.Left or CaretMove.Right)
-        {
-            var collapsed = move is CaretMove.Left ? start : end;
-            HtmlFormControls.SetSelectionRange(control, collapsed, collapsed, "none");
-            return;
-        }
+        return control.SelectionDirection == "backward"
+            ? TextEditState.Create(value, end, start)
+            : TextEditState.Create(value, start, end);
+    }
 
-        var moved = move switch
-        {
-            CaretMove.Left => PreviousBoundary(value, focus),
-            CaretMove.Right => NextBoundary(value, focus),
-            CaretMove.LineStart => focus == 0 ? 0 : value.LastIndexOf('\n', focus - 1) + 1,
-            CaretMove.LineEnd => value.IndexOf('\n', focus) is var next and >= 0 ? next : value.Length,
-            CaretMove.WordStartBackward => WordBoundaries.PreviousWordStart(value, focus),
-            CaretMove.WordStartForward => WordBoundaries.NextWordStart(value, focus),
-            CaretMove.WordEndForward => WordBoundaries.NextWordEnd(value, focus),
-            _ => focus,
-        };
-        if (!extend)
-        {
-            HtmlFormControls.SetSelectionRange(control, moved, moved, "none");
-            return;
-        }
-
-        var direction = moved == anchor ? "none" : moved < anchor ? "backward" : "forward";
-        HtmlFormControls.SetSelectionRange(control, Math.Min(anchor, moved), Math.Max(anchor, moved), direction);
+    /// <summary>Sets the selection of <paramref name="control"/> to that of <paramref name="state"/>, with the
+    /// direction pointing at the focus.</summary>
+    internal static void SetSelection(Element control, TextEditState state)
+    {
+        var direction = state.IsCollapsed ? "none" : state.Focus < state.Anchor ? "backward" : "forward";
+        HtmlFormControls.SetSelectionRange(control, state.Start, state.End, direction);
     }
 
     // The caret offset after a vertical move and the column it aims for, so that consecutive moves through
@@ -311,75 +297,32 @@ public static class HtmlTextEditing
             && !(control.HasAttribute("readonly")
                 && (control.LocalName == "textarea" || HtmlInputTypes.SupportsReadOnly(HtmlFormControls.InputType(control))));
 
-    private readonly record struct EditSpan(int Start, int End, string Text);
-
-    // The span the edit replaces and its replacement, or null when the edit would change nothing.
-    private static EditSpan? EditRange(Element control, TextEdit edit, string text)
+    // The edited value and the inserted text, or null when the edit would change nothing.
+    private static TextEditChange? EditRange(Element control, TextEdit edit, string text)
     {
-        var value = HtmlFormControls.EditText(control);
-        var start = Math.Clamp(control.SelectionStart, 0, value.Length);
-        var end = Math.Clamp(control.SelectionEnd, start, value.Length);
-        switch (edit)
+        var state = EditState(control);
+        return edit switch
         {
-            case TextEdit.DeleteContentBackward when start == end:
-                start = PreviousBoundary(value, start);
-                break;
-            case TextEdit.DeleteContentForward when start == end:
-                end = NextBoundary(value, end);
-                break;
-            case TextEdit.DeleteWordBackward when start == end:
-                start = WordBoundaries.PreviousWordStart(value, start);
-                break;
-            case TextEdit.DeleteWordForward when start == end:
-                end = WordBoundaries.NextWordStart(value, end);
-                break;
-            case TextEdit.DeleteWordForwardToEnd when start == end:
-                end = WordBoundaries.NextWordEnd(value, end);
-                break;
-            case TextEdit.InsertText or TextEdit.InsertLineBreak or TextEdit.InsertFromPaste:
-                text = FitMaxLength(control, value.Length - (end - start), text);
-                break;
-            case TextEdit.InsertReplacementText:
-                text = FitMaxLength(control, 0, text);
-                return text == value ? null : new EditSpan(0, value.Length, text);
-        }
-
-        return start == end && text.Length == 0 ? null : new EditSpan(start, end, text);
+            TextEdit.DeleteContentBackward => state.Delete(CaretMove.Left),
+            TextEdit.DeleteContentForward => state.Delete(CaretMove.Right),
+            TextEdit.DeleteWordBackward => state.Delete(CaretMove.WordStartBackward),
+            TextEdit.DeleteWordForward => state.Delete(CaretMove.WordStartForward),
+            TextEdit.DeleteWordForwardToEnd => state.Delete(CaretMove.WordEndForward),
+            TextEdit.InsertText or TextEdit.InsertLineBreak or TextEdit.InsertFromPaste => state.Insert(text, MaxLength(control)),
+            TextEdit.InsertReplacementText => state.ReplaceAll(text, MaxLength(control)),
+            TextEdit.DeleteByCut => state.DeleteSelection(),
+            _ => throw new ArgumentOutOfRangeException(nameof(edit), edit, "Unknown edit."),
+        };
     }
 
-    // A textarea keeps pasted line breaks as line feeds. A single-line control replaces each with a space, as
-    // Chrome and Firefox do.
-    private static string PastedText(Element control, string text)
-    {
-        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-        return control.LocalName == "textarea" ? normalized : normalized.Replace('\n', ' ');
-    }
-
-    // [HTML] maxlength applies to textarea and the input types with a length; the user may not exceed it.
-    private static string FitMaxLength(Element control, int keptLength, string text)
+    // [HTML] maxlength applies to textarea and the input types with a length; the user may not exceed it. A
+    // limit past int.MaxValue can never be reached.
+    private static int? MaxLength(Element control)
     {
         var applies = control.LocalName == "textarea" || HtmlInputTypes.SupportsLength(HtmlFormControls.InputType(control));
         var max = applies ? ReflectedAttributes.GetNonNegativeLong(control, "maxlength", -1) : -1;
-        if (max < 0 || keptLength + text.Length <= max)
-        {
-            return text;
-        }
-
-        var room = (int)Math.Max(0, max - keptLength);
-        if (room > 0 && char.IsHighSurrogate(text[room - 1]))
-        {
-            room--;
-        }
-
-        return text[..room];
+        return max is >= 0 and <= int.MaxValue ? (int)max : null;
     }
-
-    // Caret moves and character deletion step over whole extended grapheme clusters [UAX #29].
-    private static int PreviousBoundary(string value, int offset)
-        => offset <= 0 ? 0 : GraphemeBreaks.Preceding(value, Math.Min(offset, value.Length));
-
-    private static int NextBoundary(string value, int offset)
-        => offset >= value.Length ? value.Length : GraphemeBreaks.Following(value, Math.Max(offset, 0));
 
     private static InputEvent InputEvent(string type, TextEdit edit, string? data, Element target, bool cancelable)
         => new(type, new EventInit(Bubbles: true, Cancelable: cancelable, Composed: true))
@@ -401,17 +344,4 @@ public static class HtmlTextEditing
             View = target.OwnerDocument?.WindowTarget,
             IsTrusted = true,
         };
-}
-
-/// <summary>A caret movement key in a text control.</summary>
-internal enum CaretMove
-{
-    Unknown = 0,
-    Left,
-    Right,
-    LineStart,
-    LineEnd,
-    WordStartBackward,
-    WordStartForward,
-    WordEndForward,
 }

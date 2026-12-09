@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
-using Starling.Common.Text;
 
-namespace Starling.Dom;
+namespace Starling.Common.Text;
 
 /// <summary>[UAX #29] word boundaries, and the word stops that caret movement and word deletion use in text
 /// controls and editing hosts. Offsets are UTF-16 indexes.</summary>
-internal static class WordBoundaries
+public static class WordBoundaries
 {
     /// <summary>True when a word boundary falls at <paramref name="index"/>. Offsets inside a surrogate pair are
     /// never boundaries.</summary>
@@ -100,11 +99,11 @@ internal static class WordBoundaries
         return text[position] is not ('\n' or '\r') && Rune.IsWhiteSpace(At(text, position));
     }
 
-    /// <summary>The next word boundary after <paramref name="offset"/>, or the end.</summary>
-    public static int NextBoundary(ReadOnlySpan<char> text, int offset) => WordBreaks.Following(text, Math.Max(offset, 0));
+    // The next word boundary after offset, or the end.
+    private static int NextBoundary(ReadOnlySpan<char> text, int offset) => WordBreaks.Following(text, Math.Max(offset, 0));
 
-    /// <summary>The previous word boundary before <paramref name="offset"/>, or 0.</summary>
-    public static int PreviousBoundary(ReadOnlySpan<char> text, int offset) => WordBreaks.Preceding(text, offset);
+    // The previous word boundary before offset, or 0.
+    private static int PreviousBoundary(ReadOnlySpan<char> text, int offset) => WordBreaks.Preceding(text, offset);
 
     // A segment that holds a letter, digit or connector punctuation is a word, as Chrome and Firefox treat it.
     private static bool IsWordSegment(ReadOnlySpan<char> segment)

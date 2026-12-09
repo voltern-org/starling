@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Text;
 using Starling.Dom;
 using Starling.Dom.Editing;
 using Starling.Layout;
@@ -105,24 +106,14 @@ internal sealed class TextControlGeometry
     {
         var caret = Lines.CaretRect(offset, affinity);
         var (x, y) = Scroll;
-        y = Reveal(y, RunTop + caret.Y, RunTop + caret.Bottom, VisibleHeight);
-        x = Reveal(x, RunLeft + caret.X, RunLeft + caret.X + caretWidth, VisibleWidth);
+        y = TextEditing.Reveal(y, RunTop + caret.Y, RunTop + caret.Bottom, VisibleHeight);
+        x = TextEditing.Reveal(x, RunLeft + caret.X, RunLeft + caret.X + caretWidth, VisibleWidth);
         if (!ScrollsAsBox)
         {
             x = Math.Min(x, Math.Max(0, RunLeft + TextRight() + caretWidth - VisibleWidth));
         }
 
         return (x, y);
-
-        static double Reveal(double position, double start, double end, double size)
-        {
-            if (end > position + size)
-            {
-                position = end - size;
-            }
-
-            return Math.Max(0, Math.Min(position, start));
-        }
     }
 
     private double TextRight()

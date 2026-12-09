@@ -100,6 +100,7 @@ jobs:
               src/Starling.Css/      \
               src/Starling.Layout/   \
               src/Starling.Paint/    \
+              src/Starling.Ui/       \
               src/Starling.Js/       \
               src/Starling.Js.Hosting/    \
               src/Starling.Bindings/ \

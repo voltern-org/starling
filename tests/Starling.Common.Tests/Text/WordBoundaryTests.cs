@@ -2,9 +2,10 @@
 using System.Globalization;
 using System.Text;
 using AwesomeAssertions;
+using Starling.Common.Text;
 using Starling.Spec;
 
-namespace Starling.Dom.Tests;
+namespace Starling.Common.Tests.Text;
 
 [TestClass]
 public sealed class WordBoundaryTests

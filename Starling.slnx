@@ -38,6 +38,7 @@
     <Project Path="tests/Starling.Mcp.Tests/Starling.Mcp.Tests.csproj" />
     <Project Path="tests/Starling.Net.Tests/Starling.Net.Tests.csproj" />
     <Project Path="tests/Starling.Paint.Tests/Starling.Paint.Tests.csproj" />
+    <Project Path="tests/Starling.Ui.Tests/Starling.Ui.Tests.csproj" />
     <Project Path="tests/Starling.Telemetry.Daemon.Tests/Starling.Telemetry.Daemon.Tests.csproj" />
     <Project Path="tests/Starling.Spec.Common/Starling.Spec.Common.csproj" />
     <Project Path="tests/Starling.Url.Tests/Starling.Url.Tests.csproj" />
@@ -62,6 +63,7 @@
   <Project Path="src/Starling.Net/Starling.Net.csproj" />
   <Project Path="src/Starling.Paint/Starling.Paint.csproj" />
   <Project Path="src/Starling.Paint.NeutralStub/Starling.Paint.NeutralStub.csproj" />
+  <Project Path="src/Starling.Ui/Starling.Ui.csproj" />
   <Project Path="src/Starling.Package/Starling.Package.csproj" />
   <Project Path="src/Starling.Url/Starling.Url.csproj" />
   <Project Path="src/Starling.AppHost/Starling.AppHost.csproj" />
