@@ -111,7 +111,7 @@ internal sealed partial class SelectorDependencies
     /// selectors of an <c>@scope</c>, whose matches decide the scope of
     /// themselves and their descendants.</summary>
     public void AddScopeBound(SelectorList selectors)
-        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: false);
+        => Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: false, sameElementTests: []);
 
     public void AddRule(SelectorList selectors)
     {
@@ -123,7 +123,7 @@ internal sealed partial class SelectorDependencies
             }
         }
 
-        Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true);
+        Walk(selectors, has: null, hasArgument: false, siblingContext: false, subjectContext: true, sameElementTests: []);
     }
 
     public void UnionWith(SelectorDependencies other)
@@ -596,7 +596,11 @@ internal sealed partial class SelectorDependencies
 
     // hasArgument: the list is the relative selector list of a :has().
     // subjectContext: the list's subjects are the rule's subject.
-    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext, bool subjectContext)
+    // sameElementTests: the type, id, class and attribute tests of the
+    // compounds that hold the list in :is(), :where() or :not(). The element
+    // a subject of the list tests must pass them for the rule to read the result.
+    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext, bool subjectContext,
+        SimpleSelector[] sameElementTests)
     {
         foreach (var complex in list.Selectors)
         {
@@ -617,37 +621,42 @@ internal sealed partial class SelectorDependencies
             for (var i = 0; i < complex.Parts.Count; i++)
             {
                 var part = complex.Parts[i];
+                var compound = i == complex.Parts.Count - 1 && sameElementTests.Length != 0
+                    ? new CompoundSelector([.. sameElementTests, .. part.Compound.SimpleSelectors])
+                    : part.Compound;
                 anchorSiblings &= part.CombinatorFromPrevious is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling;
                 if (has is not null && hasArgument && complex.Parts.Count == 1 && part.CombinatorFromPrevious == SelectorCombinator.Child)
                 {
-                    has.ChildCompounds.Add(part.Compound);
-                    if (IsStructural(part.Compound))
+                    has.ChildCompounds.Add(compound);
+                    if (IsStructural(compound))
                     {
-                        has.StructuralCompounds.Add(part.Compound);
+                        has.StructuralCompounds.Add(compound);
                     }
                 }
                 else if (has is not null)
                 {
-                    has.Compounds.Add(part.Compound);
+                    has.Compounds.Add(compound);
                     var adjacent = part.CombinatorFromPrevious == SelectorCombinator.NextSibling
                         || (i + 1 < complex.Parts.Count && complex.Parts[i + 1].CombinatorFromPrevious == SelectorCombinator.NextSibling);
-                    if (!anchorSiblings && (adjacent || IsStructural(part.Compound)))
+                    if (!anchorSiblings && (adjacent || IsStructural(compound)))
                     {
-                        has.StructuralCompounds.Add(part.Compound);
+                        has.StructuralCompounds.Add(compound);
                     }
                 }
 
-                WalkCompound(complex, i, has, sibling, subjectContext);
+                WalkCompound(complex, i, compound, has, sibling, subjectContext);
             }
         }
     }
 
-    private void WalkCompound(ComplexSelector complex, int partIndex, HasDependency? has, bool sibling, bool subjectContext)
+    // narrowed: the compound of the part, with the tests of the compounds
+    // that hold it in :is(), :where() or :not().
+    private void WalkCompound(ComplexSelector complex, int partIndex, CompoundSelector narrowed, HasDependency? has, bool sibling,
+        bool subjectContext)
     {
-        var compound = complex.Parts[partIndex].Compound;
         var subject = subjectContext && partIndex == complex.Parts.Count - 1;
         var afterPart = false;
-        foreach (var simple in compound.SimpleSelectors)
+        foreach (var simple in complex.Parts[partIndex].Compound.SimpleSelectors)
         {
             if (afterPart && simple is PseudoClassSelector { Name: var partState })
             {
@@ -664,7 +673,7 @@ internal sealed partial class SelectorDependencies
                     // The argument tests the slotted element, which is the subject.
                     UsesSlotted = true;
                     Walk(new SelectorList([new ComplexSelector([new(slotted.Argument, SelectorCombinator.None)])]),
-                        has, hasArgument: false, sibling, subject);
+                        has, hasArgument: false, sibling, subject, sameElementTests: []);
                     break;
                 case ClassSelector c:
                     _classNames.Add(c.ClassName);
@@ -700,19 +709,23 @@ internal sealed partial class SelectorDependencies
                     {
                         case SelectorList nested when pseudo.Name == "has":
                             _nestedHas |= has is not null;
-                            var dependency = new HasDependency(compound, AnchorReachOf(complex, partIndex, subjectContext, sibling));
+                            var dependency = new HasDependency(narrowed, AnchorReachOf(complex, partIndex, subjectContext, sibling));
                             _has.Add(dependency);
-                            Walk(nested, dependency, hasArgument: true, sibling, subjectContext: false);
+                            Walk(nested, dependency, hasArgument: true, sibling, subjectContext: false, sameElementTests: []);
                             break;
                         // An ancestor of the host can make :host-context() match.
                         case SelectorList nested when pseudo.Name == "host-context":
-                            Walk(nested, has, hasArgument: false, sibling, subjectContext: false);
+                            Walk(nested, has, hasArgument: false, sibling, subjectContext: false, sameElementTests: []);
+                            break;
+                        case SelectorList nested when pseudo.Name is "is" or "where" or "matches" or "not":
+                            Walk(nested, has, hasArgument: false, sibling, subject, ElementTests(narrowed));
                             break;
                         case SelectorList nested:
-                            Walk(nested, has, hasArgument: false, sibling, subject);
+                            Walk(nested, has, hasArgument: false, sibling, subject, sameElementTests: []);
                             break;
+                        // The selector also tests the element's siblings, which do not pass the compound's tests.
                         case NthArgument { OfSelector: { } of }:
-                            Walk(of, has, hasArgument: false, siblingContext: true, subject);
+                            Walk(of, has, hasArgument: false, siblingContext: true, subject, sameElementTests: []);
                             break;
                     }
 
@@ -720,6 +733,13 @@ internal sealed partial class SelectorDependencies
             }
         }
     }
+
+    // None for a compound with a pseudo-element: the pseudo-classes after
+    // ::part() and ::slotted() test another element than the tests before it.
+    private static SimpleSelector[] ElementTests(CompoundSelector compound)
+        => compound.SimpleSelectors.Any(static simple => simple is PseudoElementSelector)
+            ? []
+            : [.. compound.SimpleSelectors.Where(static simple => simple is TypeSelector or IdSelector or ClassSelector or AttributeSelector)];
 
     // For `.menu a:hover + span`, only a hovered `.menu a` can change the match.
     // Ignore other pseudos, including scope-dependent ones such as :host. A

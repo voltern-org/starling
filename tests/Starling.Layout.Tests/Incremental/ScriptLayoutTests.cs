@@ -683,6 +683,61 @@ public sealed class ScriptLayoutTests
                 div.SetAttribute("class", "k on");
                 Get(d, "p").AppendChild(div);
             });
+        yield return Row(
+            "insert restyles a :has() anchor inside :where()",
+            Box + ".g:where(:has(.on)) .k { width: 50px; }",
+            "<div class=g><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(Div(d, "on")));
+        yield return Row(
+            "insert under an element that fails the compound around :is(:has())",
+            Box + ".g:is(:has(.on)) .k { width: 50px; } .on { height: 4px; }",
+            "<div class=h><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(Div(d, "on")));
+        yield return Row(
+            "insert restyles a :has() anchor inside :not()",
+            Box + ".p:not(:has(.on)) .k { width: 50px; }",
+            "<div class=p><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(Div(d, "on")));
+        yield return Row(
+            "insert into an element :where(:empty) tests inside :has()",
+            Box + ".p:has(.e:where([hidden], :empty)) .k { width: 50px; }",
+            "<div class=p><div><div id=e class=e></div></div><div id=k class=k></div></div>",
+            d => Get(d, "e").AppendChild(d.CreateElement("span")));
+        yield return Row(
+            "insert of an empty element :where(:empty) tests inside :has()",
+            Box + ".p:has(.e:where([hidden], :empty)) .k { width: 50px; }",
+            "<div class=p><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(Div(d, "e")));
+        yield return Row(
+            "insert of an empty element that fails the compound around :where(:empty)",
+            Box + ".p:has(.e:where([hidden], :empty)) .k { width: 50px; } .w { height: 4px; }",
+            "<div class=p><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(Div(d, "w")));
+        yield return Row(
+            "text insert fills the empty sibling a :has() inside :where() tests",
+            Box + ".g:where(:has(+ .b:where([hidden], :empty):last-child)) .k { width: 50px; }",
+            "<div><div class=g><div id=k class=k></div></div><div id=b class=b></div></div>",
+            d => Get(d, "b").AppendChild(d.CreateTextNode("x")));
+        yield return Row(
+            "insert after the last child a :has() inside :where() tests",
+            Box + ".g:where(:has(+ .b:where([hidden], :empty):last-child)) .k { width: 50px; }",
+            "<div id=o><div class=g><div id=k class=k></div></div><div class=b></div></div>",
+            d => Get(d, "o").AppendChild(d.CreateElement("div")));
+        yield return Row(
+            "insert into an element :not(:empty) tests inside :has()",
+            Box + ".p:has(.e:not(:empty)) .k { width: 50px; }",
+            "<div class=p><div><div id=e class=e></div></div><div id=k class=k></div></div>",
+            d => Get(d, "e").AppendChild(d.CreateElement("span")));
+        yield return Row(
+            "insert before an element :is() tests through a sibling inside :has()",
+            Box + ".p:has(.x:is(.a + .b)) .k { width: 50px; }",
+            "<div class=p><div id=q><div id=t class=\"x b\"></div></div><div id=k class=k></div></div>",
+            d => Get(d, "q").InsertBefore(Div(d, "a"), Get(d, "t")));
+        yield return Row(
+            "insert of an element :is() tests through an ancestor inside :has()",
+            Box + ".p:has(.x:is(.a .b)) .k { width: 50px; }",
+            "<div class=p><div class=a><div id=q></div></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(Div(d, "x b")));
     }
 
     public static string DomChangeName(MethodInfo method, object[] row) => (string)row[0];
