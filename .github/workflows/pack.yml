@@ -170,8 +170,8 @@ jobs:
       # Installing the tool reads the pointer package first, then fetches the
       # platform package it names. Push the pointer after those packages so it
       # never names a package that is not on nuget.org yet. Starling.Mcp.Browser
-      # goes last: it needs Starling.Engine, and a refusal of it cannot hold
-      # back the tool.
+      # needs Starling.Engine and goes last, so a refusal of it leaves the tool
+      # complete on nuget.org. The release job then waits for a rerun.
       - name: Publish to nuget.org
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
