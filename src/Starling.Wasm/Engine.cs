@@ -13,6 +13,55 @@ public sealed class WasmStore : IDisposable
 
     public void Register(string name, WasmInstance instance) => modules[name] = instance;
 
+    /// <summary>
+    /// Makes <paramref name="functions"/> importable as the exports of a module named <paramref name="name"/>.
+    /// A later registration of the same name replaces this one for modules instantiated after it.
+    /// </summary>
+    /// <exception cref="ArgumentException">Two functions have the same name.</exception>
+    public void RegisterHost(string name, params ReadOnlySpan<WasmHostFunction> functions)
+    {
+        var types = new CompType[functions.Length];
+        var funcTypes = new FuncType[functions.Length];
+        var typeIndexes = new int[functions.Length];
+        var exports = new ExportDesc[functions.Length];
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < functions.Length; i++)
+        {
+            if (!names.Add(functions[i].Name))
+            {
+                throw new ArgumentException($"Host module {name} defines {functions[i].Name} twice.", nameof(functions));
+            }
+
+            funcTypes[i] = functions[i].Type;
+            types[i] = new CompType { Kind = CompKind.Func, RecStart = i, Func = funcTypes[i] };
+            typeIndexes[i] = i;
+            exports[i] = new ExportDesc { Name = functions[i].Name, Kind = ExternalKind.Func, Index = i };
+        }
+
+        var image = new ModuleImage
+        {
+            Types = types,
+            FuncTypes = funcTypes,
+            DefinedFuncTypes = typeIndexes,
+            Exports = exports,
+            Edition = WasmEdition.Core30,
+        };
+        var funcs = new FuncObj[functions.Length];
+        var instance = new WasmInstance(image, funcs, [], [], [], []);
+        for (int i = 0; i < funcs.Length; i++)
+        {
+            funcs[i] = new HostFunc
+            {
+                Instance = instance,
+                TypeIndex = i,
+                Type = funcTypes[i],
+                Callback = functions[i].Callback,
+            };
+        }
+
+        modules[name] = instance;
+    }
+
     public WasmModule Define(ReadOnlyMemory<byte> binary, WasmEdition edition = WasmEdition.Core10) =>
         new(this, Decoder.Decode(binary, edition));
 
@@ -176,7 +225,7 @@ public sealed class WasmStore : IDisposable
         var instance = new WasmInstance(image, funcs, tables, memories, globals, tags);
         for (int i = image.FuncImports; i < funcs.Length; i++)
         {
-            funcs[i] = new FuncObj
+            funcs[i] = new GuestFunc
             {
                 Instance = instance,
                 Index = i,
@@ -331,7 +380,7 @@ public sealed class WasmStore : IDisposable
 
         if (image.Start is int start)
         {
-            var exec = new Exec { Initializing = true };
+            var exec = new Exec(instance) { Initializing = true };
             exec.Call(funcs[start]);
             exec.Run();
         }
@@ -430,7 +479,7 @@ public sealed class WasmStore : IDisposable
 
     internal static Slot Eval(WasmInstance instance, Compiled code)
     {
-        var exec = new Exec();
+        var exec = new Exec(instance);
         exec.Enter(instance, code);
         exec.Run();
         return exec.PopSlot();
@@ -496,19 +545,32 @@ public sealed class WasmInstance
 
     public WasmValue[] Invoke(string name, params WasmValue[] args)
     {
-        if (!Exports.TryGetValue(name, out var export) || export.Kind != ExternalKind.Func)
-        {
-            throw new InvalidOperationException($"unknown function export {name}");
-        }
+        var function = GetFunction(name) ?? throw new InvalidOperationException($"unknown function export {name}");
 
-        var func = Funcs[export.Index];
+        return function.Invoke(args);
+    }
+
+    /// <summary>The exported function <paramref name="name"/>, or null when the module exports no function of that name.</summary>
+    public WasmFunction? GetFunction(string name) =>
+        Exports.TryGetValue(name, out var export) && export.Kind == ExternalKind.Func
+            ? new WasmFunction(this, Funcs[export.Index])
+            : null;
+
+    /// <summary>The exported memory <paramref name="name"/>, or null when the module exports no memory of that name.</summary>
+    public WasmMemory? GetMemory(string name) =>
+        Exports.TryGetValue(name, out var export) && export.Kind == ExternalKind.Memory
+            ? new WasmMemory(Memories[export.Index])
+            : null;
+
+    internal WasmValue[] Invoke(FuncObj func, ReadOnlySpan<WasmValue> args)
+    {
         var type = func.Type;
         if (args.Length != type.Params.Length)
         {
             throw new InvalidOperationException("argument count");
         }
 
-        var exec = new Exec();
+        var exec = new Exec(this);
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i].Type != WasmTypes.Concrete(type.Params[i]))
@@ -540,7 +602,7 @@ public sealed class WasmInstance
         return Box(global.ValueType, global.Value, Module.Types);
     }
 
-    static Slot Arg(WasmValue value)
+    internal static Slot Arg(WasmValue value)
     {
         if (value.Type is ValType.FuncRef or ValType.ExternRef)
         {
@@ -622,12 +684,22 @@ public sealed class WasmInstance
     }
 }
 
-sealed class FuncObj
+abstract class FuncObj
 {
+    // For a host function, the synthetic instance that holds its type.
     public required WasmInstance Instance;
-    public int Index;
     public int TypeIndex;
     public required FuncType Type;
+}
+
+sealed class GuestFunc : FuncObj
+{
+    public int Index;
+}
+
+sealed class HostFunc : FuncObj
+{
+    public required WasmHostCallback Callback;
 }
 
 sealed class TagObj
@@ -670,7 +742,7 @@ sealed class MemoryInst
     public ulong Pages => (ulong)Data.Length / 65536;
 }
 
-sealed partial class Exec
+sealed partial class Exec(WasmInstance entry)
 {
     // A frame costs 32 units plus 8 for each local. Frames live on the heap, so this
     // bounds the memory that guest recursion can take, not the CLR stack.
@@ -718,10 +790,41 @@ sealed partial class Exec
         pc = 0;
     }
 
+    // Runs a host function in place: it takes its arguments from the stack and leaves its results there.
+    void CallHost(HostFunc func)
+    {
+        var type = func.Type;
+        var arguments = new WasmValue[type.Params.Length];
+        for (int i = arguments.Length - 1; i >= 0; i--)
+        {
+            arguments[i] = WasmInstance.Box(WasmTypes.Concrete(type.Params[i]), PopSlot());
+        }
+
+        var results = new WasmValue[type.Results.Length];
+        func.Callback(fp >= 0 ? frames[fp].Inst : entry, arguments, results);
+        for (int i = 0; i < results.Length; i++)
+        {
+            if (results[i].Type != WasmTypes.Concrete(type.Results[i]))
+            {
+                throw new InvalidOperationException(
+                    $"A host function set result {i} to {results[i].Type}; its type declares {WasmTypes.Concrete(type.Results[i])}.");
+            }
+
+            PushSlot(WasmInstance.Arg(results[i]));
+        }
+    }
+
     public void Call(FuncObj func)
     {
+        if (func is HostFunc host)
+        {
+            CallHost(host);
+            return;
+        }
+
+        var guest = (GuestFunc)func;
         var module = func.Instance.Module;
-        var body = module.Bodies[func.Index - module.FuncImports];
+        var body = module.Bodies[guest.Index - module.FuncImports];
         int cost = body.Locals * 8 + 32;
         if (used + cost > CallBudget)
         {
@@ -1033,8 +1136,16 @@ sealed partial class Exec
 
     void Tail(Frame frame, FuncObj func)
     {
+        if (func is HostFunc host)
+        {
+            CallHost(host);
+            Return(frame, host.Type.Results.Length);
+            return;
+        }
+
+        var guest = (GuestFunc)func;
         var module = func.Instance.Module;
-        var body = module.Bodies[func.Index - module.FuncImports];
+        var body = module.Bodies[guest.Index - module.FuncImports];
         int cost = body.Locals * 8 + 32;
         used -= frame.Cost;
         if (used + cost > CallBudget)

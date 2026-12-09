@@ -15,7 +15,6 @@ public static unsafe partial class NativeExports
         try
         {
             var path = Marshal.PtrToStringUTF8((IntPtr)wasmPath) ?? throw new ArgumentNullException(nameof(wasmPath));
-            WasmtimeResolver.Register();
             var plugin = NativePlugin.Load(path, width, height);
             var handle = (IntPtr)Interlocked.Increment(ref s_lastHandle);
             s_plugins[handle] = plugin;

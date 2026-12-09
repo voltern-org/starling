@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers.Binary;
 using System.Text;
 using Starling.Layout.Text;
 using Starling.Paint;
-using Wasmtime;
+using Starling.Wasm;
 
 namespace Starling.Native;
 
@@ -17,13 +18,10 @@ internal sealed class PluginModule : IDisposable
     private const string InitializeExport = "cm32p2_initialize";
     private const string HostModule = "cm32p2|starling:plugin/host@0.1";
 
-    private readonly Wasmtime.Engine _engine;
-    private readonly Module _module;
-    private readonly Linker _linker;
-    private readonly Store _store;
-    private readonly Instance _instance;
-    private readonly Memory _memory;
-    private readonly Function _realloc;
+    private readonly WasmStore _store = new();
+    private readonly WasmInstance _instance;
+    private readonly WasmMemory _memory;
+    private readonly PluginExport _realloc;
     private readonly ImageSharpTextMeasurer _measurer = new(FontResolver.Default);
 
     // A trap leaves the module's memory in an unknown state, so no later call may enter it.
@@ -31,45 +29,29 @@ internal sealed class PluginModule : IDisposable
 
     public PluginModule(string wasmPath)
     {
-        // Wasmtime.Dotnet's typed wrappers (GetFunction<T>, GetAction<T>) need runtime code generation,
-        // which Native AOT lacks. Only the untyped Function and ValueBox calls are used here.
-        _engine = new Wasmtime.Engine(new Config()
-            .WithSIMD(true)
-            .WithBulkMemory(true)
-            .WithMultiValue(true)
-            .WithReferenceTypes(true)
-            .WithExceptions(true));
-        _module = Module.FromFile(_engine, wasmPath);
-        _linker = new Linker(_engine);
-        _store = new Store(_engine);
-
-        _linker.DefineFunction(
+        _store.RegisterHost(
             HostModule,
-            "measure-text",
-            (Caller caller, ReadOnlySpan<ValueBox> arguments, Span<ValueBox> results) =>
-            {
-                var memory = caller.GetMemory(MemoryExport) ?? throw Missing(MemoryExport);
-                var text = Encoding.UTF8.GetString(memory.GetSpan(arguments[0].AsInt32(), arguments[1].AsInt32()));
-                var width = _measurer.MeasureWidth(text, unchecked((uint)arguments[2].AsInt32()), FontSpec.Default);
-                results[0] = (int)Math.Ceiling(width);
-            },
-            [ValueKind.Int32, ValueKind.Int32, ValueKind.Int32],
-            [ValueKind.Int32]);
-        _linker.DefineFunction(
-            HostModule,
-            "open-url",
-            (Caller caller, ReadOnlySpan<ValueBox> arguments, Span<ValueBox> results) =>
-            {
-                var memory = caller.GetMemory(MemoryExport) ?? throw Missing(MemoryExport);
-                OpenRequest = Encoding.UTF8.GetString(memory.GetSpan(arguments[0].AsInt32(), arguments[1].AsInt32()));
-            },
-            [ValueKind.Int32, ValueKind.Int32],
-            []);
+            new WasmHostFunction(
+                "measure-text",
+                [ValType.I32, ValType.I32, ValType.I32],
+                [ValType.I32],
+                (caller, arguments, results) =>
+                {
+                    var text = ReadString(Memory(caller), arguments[0].ToInt32(), arguments[1].ToInt32());
+                    var width = _measurer.MeasureWidth(text, unchecked((uint)arguments[2].ToInt32()), FontSpec.Default);
+                    results[0] = WasmValue.FromInt32((int)Math.Ceiling(width));
+                }),
+            new WasmHostFunction(
+                "open-url",
+                [ValType.I32, ValType.I32],
+                [],
+                (caller, arguments, _) =>
+                    OpenRequest = ReadString(Memory(caller), arguments[0].ToInt32(), arguments[1].ToInt32())));
 
-        _instance = _linker.Instantiate(_store, _module);
-        _memory = _instance.GetMemory(MemoryExport) ?? throw Missing(MemoryExport);
+        _instance = _store.Instantiate(File.ReadAllBytes(wasmPath), WasmEdition.Core30);
+        _memory = Memory(_instance);
         _realloc = Export(ReallocExport);
-        Export(InitializeExport).Invoke();
+        Export(InitializeExport).Call();
     }
 
     public ITextMeasurer Measurer => _measurer;
@@ -84,7 +66,7 @@ internal sealed class PluginModule : IDisposable
 
     public bool HasExport(string name) => _instance.GetFunction(name) is not null;
 
-    public Function Export(string name) => _instance.GetFunction(name) ?? throw Missing(name);
+    public PluginExport Export(string name) => new(_instance.GetFunction(name) ?? throw Missing(name));
 
     /// <summary>Runs <paramref name="call"/>, which enters the module. After it fails once, every later call fails.</summary>
     public T Enter<T>(Func<T> call)
@@ -105,18 +87,18 @@ internal sealed class PluginModule : IDisposable
         }
     }
 
-    public int ReadInt32(long address) => _memory.ReadInt32(address);
+    public int ReadInt32(long address) => BinaryPrimitives.ReadInt32LittleEndian(_memory.GetSpan(address, sizeof(int)));
 
     /// <summary>Module memory. A call into the module can grow and move it, so take a span only between calls.</summary>
     public ReadOnlySpan<byte> Read(long address, int length) => _memory.GetSpan(address, length);
 
-    public string ReadString(int address, int length) => Encoding.UTF8.GetString(_memory.GetSpan(address, length));
+    public string ReadString(int address, int length) => ReadString(_memory, address, length);
 
     /// <summary>Copies <paramref name="text"/> into memory the module owns once it is passed as an argument.</summary>
     public (int Address, int Length) WriteString(string text)
     {
         var length = Encoding.UTF8.GetByteCount(text);
-        var address = (int)_realloc.Invoke(0, 0, 1, length)!;
+        var address = _realloc.CallInt32(0, 0, 1, length);
         Encoding.UTF8.GetBytes(text, _memory.GetSpan(address, length));
 
         return (address, length);
@@ -125,11 +107,13 @@ internal sealed class PluginModule : IDisposable
     public void Dispose()
     {
         _store.Dispose();
-        _linker.Dispose();
-        _module.Dispose();
-        _engine.Dispose();
         _measurer.Dispose();
     }
+
+    private static WasmMemory Memory(WasmInstance instance) => instance.GetMemory(MemoryExport) ?? throw Missing(MemoryExport);
+
+    private static string ReadString(WasmMemory memory, int address, int length)
+        => Encoding.UTF8.GetString(memory.GetSpan(address, length));
 
     private static InvalidOperationException Missing(string name) => new($"The plugin does not export {name}.");
 }

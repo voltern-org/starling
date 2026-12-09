@@ -19,3 +19,9 @@ Each edition has a folder with its own runner, because the command format and th
 `Starling.Wasm` has no text-format parser, so the runners count the malformed-text assertions and do not run them. Two scripts in each edition hold only text cases and have no script test.
 
 The harness tests check the runner itself with a recording store: archive hash, command order, value and NaN comparison, and failure reports.
+
+Other tests cover what the specification tests do not:
+
+- `Host` checks host functions, exported memory and export lookup with `host-interface.wasm`. Build it from the `.wat` file beside it with `wasm-tools parse`.
+- `Plugins` runs the two sample plugins in [`testdata/wasm-plugins`](../../testdata/wasm-plugins/README.md) with test host functions.
+- `CallDepthTests` checks that deep recursion returns.

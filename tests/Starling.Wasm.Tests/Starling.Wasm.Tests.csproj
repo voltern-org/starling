@@ -14,5 +14,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>wasm\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>
+    <Content Include="..\..\testdata\wasm-plugins\*.wasm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>wasm-plugins\%(Filename)%(Extension)</Link>
+    </Content>
+    <Content Include="Host\*.wasm" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

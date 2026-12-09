@@ -107,6 +107,14 @@ public readonly record struct WasmValue(ValType Type, ulong Bits, ulong High = 0
 
     public static WasmValue FromRef(ValType type, ulong? id) =>
         new(type, id ?? 0, Null: id is null) { Ref = id is ulong value ? new ExternId(value) : null };
+
+    public static WasmValue FromInt32(int value) => new(ValType.I32, unchecked((uint)value));
+
+    /// <summary>The value of an <c>i32</c>, as a signed integer.</summary>
+    /// <exception cref="InvalidOperationException">The value is not an <c>i32</c>.</exception>
+    public int ToInt32() => Type == ValType.I32
+        ? unchecked((int)(uint)Bits)
+        : throw new InvalidOperationException($"The value is {Type}, not I32.");
 }
 
 struct Slot

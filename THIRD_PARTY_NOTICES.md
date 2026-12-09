@@ -524,6 +524,17 @@ Source: <https://github.com/WebAssembly/spec>
 License: Apache-2.0. Each archive holds the upstream `LICENSE`. See
 `testdata/spec/wasm/README.md` for the pinned commits.
 
+## NetWasm Runtime in Sample Plugin Modules
+
+Path: `testdata/wasm-plugins/`
+
+Source: <https://github.com/zion-sati/netwasm>, package `NetWasm.Runtime.Wasm32` 0.16.1
+
+The modules are the published output of Starling's plugin samples. The NetWasm
+SDK compiles its runtime into them.
+
+License: MIT, Copyright (c) 2026 Zion Sati.
+
 ## resvg Test Suite
 
 Path: `testdata/spec/resvg/`

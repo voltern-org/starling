@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 using Starling.Css.Values;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
-using Wasmtime;
 using LayoutRect = Starling.Layout.Rect;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
 
@@ -17,10 +16,10 @@ internal sealed class DrawPlugin : NativePlugin
     private const int DrawOpStride = 28;
     private const int DrawOpPayload = 4;
 
-    private readonly Function _render;
-    private readonly Function _renderPost;
-    private readonly Function _pointerDown;
-    private readonly Function _pointerDownPost;
+    private readonly PluginExport _render;
+    private readonly PluginExport _renderPost;
+    private readonly PluginExport _pointerDown;
+    private readonly PluginExport _pointerDownPost;
 
     public DrawPlugin(PluginModule module, int width, int height)
         : base(module, width, height)
@@ -33,15 +32,15 @@ internal sealed class DrawPlugin : NativePlugin
 
     protected override bool Press(double x, double y)
     {
-        var result = (int)_pointerDown.Invoke((int)Math.Floor(x), (int)Math.Floor(y))!;
-        _pointerDownPost.Invoke(result);
+        var result = _pointerDown.CallInt32((int)Math.Floor(x), (int)Math.Floor(y));
+        _pointerDownPost.Call(result);
 
         return result != 0;
     }
 
     protected override PaintList BuildDisplayList()
     {
-        var resultArea = (int)_render.Invoke(Width, Height)!;
+        var resultArea = _render.CallInt32(Width, Height);
         try
         {
             var listAddress = Module.ReadInt32(resultArea);
@@ -75,7 +74,7 @@ internal sealed class DrawPlugin : NativePlugin
         }
         finally
         {
-            _renderPost.Invoke(resultArea);
+            _renderPost.Call(resultArea);
         }
     }
 

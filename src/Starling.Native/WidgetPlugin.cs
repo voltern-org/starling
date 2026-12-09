@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
 using Starling.Ui;
-using Wasmtime;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
 
 namespace Starling.Native;
@@ -20,10 +19,10 @@ internal sealed class WidgetPlugin : NativePlugin
     private const int PayloadOffset = 12;
     private const int MaxNodes = 10_000;
 
-    private readonly Function _viewExport;
-    private readonly Function _viewPost;
-    private readonly Function _press;
-    private readonly Function _pressPost;
+    private readonly PluginExport _viewExport;
+    private readonly PluginExport _viewPost;
+    private readonly PluginExport _press;
+    private readonly PluginExport _pressPost;
     private readonly UiView _view;
 
     public WidgetPlugin(PluginModule module, int width, int height)
@@ -45,8 +44,8 @@ internal sealed class WidgetPlugin : NativePlugin
         if (action is UiAction.Pressed pressed)
         {
             var (address, length) = Module.WriteString(pressed.ActionName.Value);
-            _press.Invoke(address, length);
-            _pressPost.Invoke();
+            _press.Call(address, length);
+            _pressPost.Call();
             _view.SetTree(ReadTree());
         }
 
@@ -58,7 +57,7 @@ internal sealed class WidgetPlugin : NativePlugin
 
     private Widget ReadTree()
     {
-        var resultArea = (int)_viewExport.Invoke()!;
+        var resultArea = _viewExport.CallInt32();
         try
         {
             var listAddress = Module.ReadInt32(resultArea);
@@ -78,7 +77,7 @@ internal sealed class WidgetPlugin : NativePlugin
         }
         finally
         {
-            _viewPost.Invoke(resultArea);
+            _viewPost.Call(resultArea);
         }
     }
 

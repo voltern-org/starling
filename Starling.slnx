@@ -36,6 +36,7 @@
     <Project Path="tests/Starling.Js.Tests/Starling.Js.Tests.csproj" />
     <Project Path="tests/Starling.Layout.Tests/Starling.Layout.Tests.csproj" />
     <Project Path="tests/Starling.Mcp.Tests/Starling.Mcp.Tests.csproj" />
+    <Project Path="tests/Starling.Native.Tests/Starling.Native.Tests.csproj" />
     <Project Path="tests/Starling.Net.Tests/Starling.Net.Tests.csproj" />
     <Project Path="tests/Starling.Paint.Tests/Starling.Paint.Tests.csproj" />
     <Project Path="tests/Starling.Ui.Tests/Starling.Ui.Tests.csproj" />

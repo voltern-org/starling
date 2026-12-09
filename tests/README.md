@@ -17,6 +17,8 @@ See [development](../docs/development.md) for build setup and the full test run.
   in `testdata/spec/html5lib-tests/`. Fixture READMEs describe their formats.
 - [WebAssembly tests](Starling.Wasm.Tests/README.md) run the core specification
   tests for editions 1.0, 2.0 and 3.0 from `testdata/spec/wasm/`.
+- `Starling.Native.Tests` calls the functions that `starling.h` declares. It
+  loads the sample plugins in `testdata/wasm-plugins/`.
 - CSS parsing, cascade, and selector spec tests live in
   `Starling.Css.Spec.Tests`. Layout and paint spec tests stay with those modules.
   [Spec attributes and assertions](Starling.Spec.Common/README.md) are the
