@@ -193,7 +193,7 @@ public sealed class TransformPaintTests
     public void Transform_on_a_non_atomic_inline_is_ignored_and_on_an_inline_block_applies()
     {
         using var inline = Render(
-            "<div style=\"font-size:20px;line-height:20px\"><span style=\"background-color:#ff0000;transform:translateX(100px)\">XX</span></div>");
+            "<div style=\"font-size:20px;line-height:20px\"><span style=\"color:#ff0000;background-color:#ff0000;transform:translateX(100px)\">XX</span></div>");
         IsRed(inline.GetPixel(5, 10)).Should().BeTrue("an inline box is not transformable, so it paints in place");
         IsRed(inline.GetPixel(110, 10)).Should().BeFalse("an inline box is not transformable");
 

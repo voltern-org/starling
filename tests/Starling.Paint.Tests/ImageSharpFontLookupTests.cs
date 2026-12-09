@@ -54,7 +54,7 @@ public sealed class ImageSharpFontLookupTests
     [TestMethod]
     public void Bold_request_resolves_to_a_bold_face_when_one_exists()
     {
-        if (!(HostHasInstalledFontStyle(FontStyle.Bold))) { Assert.Inconclusive("no system family with a Bold face on this host; can't verify Bold selection"); return; }
+        if (!SansSerifFamilyHasStyle(FontStyle.Bold)) { Assert.Inconclusive("the host's sans-serif family has no Bold face; can't verify Bold selection"); return; }
 
         var font = Resolve(Spec(["sans-serif"], weight: 700));
 
@@ -134,7 +134,7 @@ public sealed class ImageSharpFontLookupTests
     [TestMethod]
     public void Italic_request_resolves_to_an_italic_face_when_one_exists()
     {
-        if (!(HostHasInstalledFontStyle(FontStyle.Italic))) { Assert.Inconclusive("no system family with an Italic face on this host; can't verify Italic selection"); return; }
+        if (!SansSerifFamilyHasStyle(FontStyle.Italic)) { Assert.Inconclusive("the host's sans-serif family has no Italic face; can't verify Italic selection"); return; }
 
         var font = Resolve(Spec(["sans-serif"], style: FontStyleRequest.Italic));
 
@@ -167,7 +167,7 @@ public sealed class ImageSharpFontLookupTests
     [TestMethod]
     public void Bold_and_regular_measure_different_widths()
     {
-        if (!(HostHasInstalledFontStyle(FontStyle.Bold))) { Assert.Inconclusive("no system Bold face on this host; can't compare Regular vs Bold metrics"); return; }
+        if (!SansSerifFamilyHasStyle(FontStyle.Bold)) { Assert.Inconclusive("the host's sans-serif family has no Bold face; can't compare Regular vs Bold metrics"); return; }
 
         const string Probe = "The quick brown fox jumps over the lazy dog";
         var regularFont = Resolve(Spec(["sans-serif"]));
@@ -251,19 +251,18 @@ public sealed class ImageSharpFontLookupTests
         return found;
     }
 
-    private static bool HostHasInstalledFontStyle(FontStyle style)
+    // CSS Fonts 4 §5.2 picks a style within the family that sans-serif resolves to, and does not move to another
+    // family that has the style. The probe reads the first installed family of the generic list from the host's
+    // font collection, not through FontSelector, so a selector regression fails the dependent test.
+    private static bool SansSerifFamilyHasStyle(FontStyle style)
     {
         try
         {
-            foreach (var family in SystemFonts.Collection.Families)
+            foreach (var name in ImageSharpFontLookup.ExpandGeneric("sans-serif"))
             {
-                var styles = family.GetAvailableStyles().Span;
-                for (var i = 0; i < styles.Length; i++)
+                if (SystemFonts.Collection.TryGet(name, out var family))
                 {
-                    if (styles[i] == style)
-                    {
-                        return true;
-                    }
+                    return family.GetAvailableStyles().Span.Contains(style);
                 }
             }
         }
@@ -271,6 +270,7 @@ public sealed class ImageSharpFontLookupTests
         {
             // System fonts unavailable on this host.
         }
+
         return false;
     }
     /// <summary>

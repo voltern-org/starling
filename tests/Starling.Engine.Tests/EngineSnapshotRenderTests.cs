@@ -30,6 +30,12 @@ public class EngineSnapshotRenderTests
     [TestMethod]
     public async Task Snapshot_nginx_org_renders_match_golden()
     {
+        // The page asks for sans-serif, and the golden holds the macOS faces it resolves to.
+        if (!OperatingSystem.IsMacOS())
+        {
+            Assert.Inconclusive("Requires the Mac system fonts.");
+        }
+
         var repoRoot = LocateRepoRoot();
         var snapshotDir = Path.Combine(repoRoot, "testdata", "snapshots", Host);
         Directory.Exists(snapshotDir).Should().BeTrue($"snapshot directory missing: {snapshotDir}");
