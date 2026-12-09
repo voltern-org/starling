@@ -209,13 +209,12 @@ h2 {
   letter-spacing: -0.02em;
   color: var(--ink);
 }
-.mission-body .btn { margin-top: 14px; }
 
 .gallery {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 40px clamp(24px, 4vw, 56px);
+  gap: 44px clamp(24px, 4vw, 56px);
   align-items: start;
   margin: 40px 0 0;
   padding: 36px 0 0;
@@ -223,14 +222,72 @@ h2 {
   border-top: 1px solid var(--ink);
 }
 .gallery figure { margin: 0; }
-/* The captures share the page's background colour, so each needs its own edge. */
+/* The captures share the page's background colour, so each needs its own edge.
+   One ratio for all: the widest capture's, so cover trims only the bottom. */
 .gallery img {
+  width: 100%;
+  aspect-ratio: 1200 / 782;
+  object-fit: cover;
+  object-position: 50% 0;
   border: 1px solid var(--ink);
   border-radius: 6px;
   box-shadow: 0 24px 48px -28px rgba(21, 22, 26, 0.5);
 }
-.gallery figcaption { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 0.92rem; font-weight: 500; }
-.gallery figcaption span { font-weight: 400; color: var(--ink-3); }
+.gallery figcaption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 12px;
+  margin-top: 16px;
+}
+.gallery figcaption a {
+  font-size: 1.12rem;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  text-decoration: none;
+}
+.gallery figcaption a:hover { text-decoration: underline; }
+.gallery .lang {
+  justify-self: end;
+  padding: 1px 8px;
+  border: 1px solid var(--ink);
+  font-size: 0.74rem;
+  line-height: 1.5;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.gallery .api {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+  font-size: 0.84rem;
+  color: var(--ink-3);
+}
+.gallery .api code { font-size: 0.92em; color: var(--ink); }
+
+.gallery-more a {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  aspect-ratio: 1200 / 782;
+  padding: 20px 22px;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--bone);
+  font-size: 1.12rem;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  text-decoration: none;
+}
+.gallery-more a:hover { background: var(--blue); border-color: var(--blue); color: var(--bone); }
+.gallery-more svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 
 /* ---------- Uses ---------- */
 
@@ -353,6 +410,7 @@ html.inspecting main h3 { outline: 1px dashed rgba(29, 88, 216, 0.35); outline-o
   .bar { gap: 16px; padding-top: 14px; padding-bottom: 14px; }
   .bar nav { display: none; }
   .gallery { grid-template-columns: minmax(0, 1fr); }
+  .gallery-more a { aspect-ratio: auto; align-items: center; padding: 16px 20px; }
   .parts { grid-template-columns: minmax(0, 1fr); }
   .inspect-toggle { margin-left: auto; }
 }
