@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace Starling.Layout.Text;
@@ -50,6 +51,9 @@ public abstract class ShapedRun
     /// </summary>
     public double Advance { get; }
 
+    /// <summary>Additional character spacing in CSS pixels, retained when paint must reshape.</summary>
+    public double LetterSpacing { get; protected init; }
+
     /// <summary>Whether the glyphs follow their source characters in logical order.</summary>
     internal bool GlyphsInSourceOrder { get; init; } = true;
 
@@ -61,6 +65,27 @@ public abstract class ShapedRun
     /// false — a run that carries no renderer-ready payload forces the slow path.
     /// </summary>
     public virtual bool CanReuseAtSize(double fontSize) => false;
+
+    /// <summary>Returns a run with additional character spacing in CSS pixels.</summary>
+    public virtual ShapedRun WithLetterSpacing(string text, double spacing)
+    {
+        if (spacing == 0)
+        {
+            return this;
+        }
+
+        var glyphs = new ShapedGlyph[Glyphs.Length];
+        for (var i = 0; i < glyphs.Length; i++)
+        {
+            glyphs[i] = Glyphs[i] with { X = Glyphs[i].X + (float)(i * spacing) };
+        }
+
+        return new GlyphShapedRun(glyphs, Advance + new StringInfo(text).LengthInTextElements * spacing)
+        {
+            GlyphsInSourceOrder = GlyphsInSourceOrder,
+            LetterSpacing = LetterSpacing + spacing,
+        };
+    }
 
     /// <summary>
     /// Carve a sub-run out of an already-shaped run. Used by inline layout to
@@ -137,6 +162,6 @@ public sealed class GlyphShapedRun : ShapedRun
     public override ShapedRun Slice(int startGlyph, int endGlyph)
     {
         var (glyphs, advance) = SliceGlyphs(Glyphs, Advance, startGlyph, endGlyph);
-        return new GlyphShapedRun(glyphs, advance);
+        return new GlyphShapedRun(glyphs, advance) { LetterSpacing = LetterSpacing };
     }
 }

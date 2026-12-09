@@ -1775,7 +1775,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             && (double)destRect.Width * destRect.Height <= targetPixels
             && (double)bounds.Width * bounds.Height <= targetPixels)
         {
-            canvas.DrawImage(src, sourceRect, destRect, _resampler);
+            canvas.DrawImage(src, sourceRect, destRect, KnownResamplers.Triangle);
             return;
         }
 
@@ -1802,7 +1802,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var paddedToVisible = Matrix4x4.CreateTranslation(-edgePad, -edgePad, 0f)
             * sourceToDevice
             * Matrix4x4.CreateTranslation(-left, -top, 0f);
-        var part = padded.Clone(ctx => ctx.Transform(padded.Bounds, paddedToVisible, visible.Size, _resampler));
+        var part = padded.Clone(ctx => ctx.Transform(padded.Bounds, paddedToVisible, visible.Size, KnownResamplers.Triangle));
         pendingImageSources.Add(part);
 
         canvas.Save(new DrawingOptions());

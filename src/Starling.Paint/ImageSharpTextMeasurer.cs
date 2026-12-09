@@ -165,7 +165,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             return hit;
         }
 
-        var shaped = ShapeRun(text, GetFont(size, spec), spec.DisableKerning);
+        var shaped = ShapeRun(text, GetFont(size, spec), spec.DisableKerning, 0);
         _shapeCache.Add(key, shaped);
         return shaped;
     }
@@ -175,9 +175,11 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
     /// and the glyph ids and origins paint draws, so glyph-mask paint never lays the text out again. The run
     /// does not keep the SixLabors text block, which costs several times the glyph data.
     /// </summary>
-    internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning)
+    internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing)
     {
-        var textBlock = new TextBlock(text, ImageSharpFontLookup.BaselineTextOptions(font, disableKerning));
+        var options = ImageSharpFontLookup.BaselineTextOptions(font, disableKerning);
+        options.Tracking += (float)(letterSpacing / font.Size);
+        var textBlock = new TextBlock(text, options);
         var measured = textBlock.Measure(-1);
         var metrics = measured.GetGlyphMetrics().Span;
 
@@ -212,7 +214,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             paintGlyphs.Add(new PaintGlyph(i, gm.GlyphId, face, gm.Bounds.X - offset.X, gm.Bounds.Y - offset.Y));
         }
 
-        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning)
+        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning, letterSpacing)
         {
             GlyphsInSourceOrder = inSourceOrder,
         };
@@ -414,13 +416,14 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     private readonly bool _disableKerning;
 
     public ImageSharpShapedRun(string text, Font font, ShapedGlyph[] glyphs, double advance,
-        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning = false)
+        Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning, double letterSpacing)
         : base(glyphs, advance)
     {
         Origins = origins;
         Text = text;
         Font = font;
         _disableKerning = disableKerning;
+        LetterSpacing = letterSpacing;
         Faces = faces;
         PaintGlyphs = paintGlyphs;
     }
@@ -454,9 +457,15 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     private TextBlock CreateTextBlock()
     {
-        var block = new TextBlock(Text, ImageSharpFontLookup.BaselineTextOptions(Font, _disableKerning));
+        var options = ImageSharpFontLookup.BaselineTextOptions(Font, _disableKerning);
+        options.Tracking += (float)(LetterSpacing / Font.Size);
+        var block = new TextBlock(Text, options);
         return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
     }
+
+    public override ShapedRun WithLetterSpacing(string text, double spacing) => spacing == 0
+        ? this
+        : ImageSharpTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing);
 
     /// <summary>The run can be drawn as shaped when the draw size matches the
     /// font this run was shaped with.</summary>
@@ -504,6 +513,6 @@ internal sealed class ImageSharpShapedRun : ShapedRun
             }
         }
 
-        return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning);
+        return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing);
     }
 }

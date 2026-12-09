@@ -30,7 +30,7 @@ internal sealed partial class InlineLayout
         var baseline = new BalanceProbe(width, clamp);
         var height = LayoutLines(container, width, measure: false, floats, verticalLines, baseline);
         if (baseline.LineCount < 2 || baseline.LineCount > MaxBalanceProbeLines
-            || !baseline.Variances.Any(variance => variance > 0.0001))
+            || !baseline.Scores.Any(score => score > 0.0001))
         {
             return height;
         }
@@ -47,8 +47,8 @@ internal sealed partial class InlineLayout
             // physical edges for alignment and float placement.
             for (var group = 0; group < baseline.GroupCount; group++)
             {
-                var bestVariance = baseline.Variances[group];
-                if (bestVariance <= 0.0001)
+                var bestScore = baseline.Scores[group];
+                if (bestScore <= 0.0001)
                 {
                     continue;
                 }
@@ -86,14 +86,48 @@ internal sealed partial class InlineLayout
 
                     if (probe.LineCount == baseline.LineCount && probe.Clamped == baseline.Clamped
                         && (!baseline.Clamped || probe.KeptCharacters == baseline.KeptCharacters)
-                        && probe.Variances[group] < bestVariance - 0.0001)
+                        && probe.Scores[group] < bestScore - 0.0001)
                     {
                         bestWidth = widths[group];
-                        bestVariance = probe.Variances[group];
+                        bestScore = probe.Scores[group];
                     }
                 }
 
                 widths[group] = bestWidth;
+
+                // One common width cannot move a word off a shorter line
+                // while keeping a longer preceding line intact.
+                if (!baseline.Clamped)
+                {
+                    var first = group == 0 ? 0 : baseline.GroupEnds[group - 1];
+                    for (var line = baseline.GroupEnds[group] - 2; line >= first; line--)
+                    {
+                        var bestLineWidth = bestWidth;
+                        lower = 0;
+                        upper = bestWidth;
+                        for (var i = 0; i < MaxBalanceTrials && upper - lower > WrapTolerance; i++)
+                        {
+                            var candidate = (lower + upper) / 2;
+                            probe.LineWidths[line] = candidate;
+                            floats?.Context.Rollback(floatCount);
+                            LayoutLines(container, width, measure: true, floats, verticalLines, probe);
+                            if (probe.LineCount != baseline.LineCount || probe.Breaks != baseline.Breaks || probe.Clamped)
+                            {
+                                lower = candidate;
+                                continue;
+                            }
+
+                            upper = candidate;
+                            if (probe.Scores[group] < bestScore - 0.0001)
+                            {
+                                bestLineWidth = candidate;
+                                bestScore = probe.Scores[group];
+                            }
+                        }
+
+                        probe.LineWidths[line] = bestLineWidth;
+                    }
+                }
             }
         }
         finally
@@ -117,7 +151,12 @@ internal sealed partial class InlineLayout
         public int KeptCharacters { get; private set; }
 
         public double WidthAt(int group, int line) => widths is not null && group < widths.Length && (!balanceClamped || line != clamp - 1)
-            ? widths[group] : width;
+            ? line < LineWidths.Length && LineWidths[line] > 0 ? LineWidths[line] : widths[group]
+            : width;
+
+        public double[] LineWidths { get; } = new double[MaxBalanceProbeLines];
+
+        public int[] GroupEnds { get; } = new int[MaxBalanceProbeLines];
 
         public int LineCount { get; private set; }
 
@@ -125,7 +164,7 @@ internal sealed partial class InlineLayout
 
         public int GroupCount { get; private set; }
 
-        public double[] Variances { get; } = new double[MaxBalanceProbeLines];
+        public double[] Scores { get; } = new double[MaxBalanceProbeLines];
 
         public void Read(List<LineSpan> lines, List<(TextBox Owner, int Index)> fragments, List<ImageBox> images,
             List<InlineBox> atomics, ComputedStyle? style, FloatShapeAxes axes, double height, bool clamped = false)
@@ -134,7 +173,7 @@ internal sealed partial class InlineLayout
             KeptCharacters = 0;
             Clamped = clamped;
             GroupCount = 0;
-            Array.Clear(Variances);
+            Array.Clear(Scores);
             LineCount = Clamped ? clamp : lines.Count;
             if (!Clamped && LineCount > 0 && lines[^1].Top >= height)
             {
@@ -147,6 +186,11 @@ internal sealed partial class InlineLayout
             }
 
             Span<double> ends = stackalloc double[LineCount];
+            var lastWords = new string?[LineCount];
+            Span<bool> afterSpace = stackalloc bool[LineCount];
+            Span<bool> hasBreak = stackalloc bool[LineCount];
+            afterSpace.Clear();
+            hasBreak.Clear();
             for (var i = 0; i < LineCount; i++)
             {
                 ends[i] = lines[i].Left;
@@ -163,6 +207,20 @@ internal sealed partial class InlineLayout
                 if (line < LineCount)
                 {
                     ends[line] = Math.Max(ends[line], AlignmentEnd(fragment, owner.Style ?? style, lines[line]));
+                    var textStyle = owner.Style ?? style;
+                    if (string.IsNullOrWhiteSpace(fragment.Text))
+                    {
+                        afterSpace[line] |= fragment.Width > 0 && fragment.Text.Contains(' ')
+                            && WhiteSpaceMode.Resolve(textStyle).Wrap;
+                    }
+                    else
+                    {
+                        hasBreak[line] |= lastWords[line] is { } previous && WhiteSpaceMode.Resolve(textStyle).Wrap
+                            && (afterSpace[line] || LineBreakRules.IsBreakBetweenWords(previous, fragment.Text,
+                                LineBreakRules.CharacterWrappingFor(textStyle)));
+                        lastWords[line] = fragment.Text;
+                        afterSpace[line] = false;
+                    }
                     if (Clamped && fragment.Text != EllipsisText)
                     {
                         foreach (var character in fragment.Text)
@@ -182,6 +240,7 @@ internal sealed partial class InlineLayout
                 if (line < LineCount)
                 {
                     ends[line] = Math.Max(ends[line], image.Frame.Right);
+                    hasBreak[line] = true;
                 }
             }
 
@@ -191,6 +250,7 @@ internal sealed partial class InlineLayout
                 if (line < LineCount)
                 {
                     ends[line] = Math.Max(ends[line], atomic.Frame.Right);
+                    hasBreak[line] = true;
                 }
             }
 
@@ -207,9 +267,13 @@ internal sealed partial class InlineLayout
                     var mean = sum / count;
                     if (count <= MaxBalancedGroupLines)
                     {
-                        Variances[group] = squares / count - mean * mean;
+                        // Blink adds 10000 to the squared-width score of a
+                        // break leaving a single unbreakable word at the end.
+                        var orphanPenalty = !Clamped && count > 1 && lastWords[i] is not null && !hasBreak[i] ? 10000d : 0;
+                        Scores[group] = (squares + orphanPenalty) / count - mean * mean;
                     }
 
+                    GroupEnds[group] = i + 1;
                     group++;
                     sum = squares = 0;
                     count = 0;

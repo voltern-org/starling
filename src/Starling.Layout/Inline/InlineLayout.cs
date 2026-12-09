@@ -541,7 +541,8 @@ internal sealed partial class InlineLayout
             segments = new Token[parts.Length][];
             for (var i = 0; i < parts.Length; i++)
             {
-                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec, wrapping,
+                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec,
+                    ResolveSpacing(style, PropertyId.LetterSpacing, fontSize), wrapping,
                     style?.Get(PropertyId.TextAlign) is CssKeyword { Name: "justify" }
                     || style?.Get(PropertyId.TextAlignLast) is CssKeyword { Name: "justify" })];
             }
@@ -657,7 +658,7 @@ internal sealed partial class InlineLayout
             return;
         }
 
-        var width = token.Advance + letterSpacing * token.LetterCount;
+        var width = token.Advance;
         var line = _lineStates.Peek();
         var expanded = lineHeight <= currentLineHeight || !line.Floats.Context.HasShapes
             || line.TryExpandBand(cursorY, line.UsedHeight(lineHeight), width, ref cursorX);
@@ -873,8 +874,8 @@ internal sealed partial class InlineLayout
             }
 
             var slice = word.Substring(start, count);
-            var shaped = ShapeWord(slice, fontSize, spec);
-            var w = shaped.Advance + letterSpacing * CountLetters(slice);
+            var shaped = _measurer.Shape(slice, fontSize, spec).WithLetterSpacing(slice, letterSpacing);
+            var w = shaped.Advance;
             AddFragment(owner, fragments,
                 new TextFragment(slice, cursorX, cursorY, w, currentLineHeight, baseline, shaped));
             cursorX += w;
@@ -889,18 +890,13 @@ internal sealed partial class InlineLayout
         }
     }
 
-    private ShapedRun ShapeWord(string word, double fontSize, FontSpec spec)
-    {
-        return _measurer.Shape(word, fontSize, spec);
-    }
-
     // ---- CSS Text 3 helpers -------------------------------------------------
 
     /// <summary>
     /// One layout token produced by <see cref="Tokenize"/>: either a word (the
     /// non-space characters up to the next soft wrap opportunity), a run of preserved spaces, or a
-    /// single tab. Carries the shaped run + base advance so callers add only
-    /// the letter-/word-spacing extras.
+    /// single tab. Carries letter spacing in both the glyphs and advance;
+    /// word spacing and tab stops depend on placement.
     /// </summary>
     private readonly record struct Token(
         string Text,
@@ -908,8 +904,7 @@ internal sealed partial class InlineLayout
         double Advance,
         bool IsSpace,
         bool IsTab,
-        int SpaceCount,
-        int LetterCount);
+        int SpaceCount);
 
     /// <summary>
     /// Split a run into tokens honouring the resolved white-space mode, shaping
@@ -927,6 +922,7 @@ internal sealed partial class InlineLayout
         double tabSize,
         double fontSize,
         FontSpec spec,
+        double letterSpacing,
         CharacterWrapping wrapping,
         bool justify)
     {
@@ -947,7 +943,7 @@ internal sealed partial class InlineLayout
         var shapingText = ws.CollapseSpaces
             ? segment.Substring(startOffset, content.TrimEnd(" \t").Length)
             : segment;
-        var whole = _measurer.Shape(shapingText, fontSize, spec);
+        var whole = _measurer.Shape(shapingText, fontSize, spec).WithLetterSpacing(shapingText, letterSpacing);
         var canSlice = whole.GlyphsInSourceOrder && whole.Glyphs.Length == shapingText.Length;
 
         var i = 0;
@@ -958,7 +954,7 @@ internal sealed partial class InlineLayout
             {
                 // Tab: advance to the next multiple of tab-size (CSS Text 3 §6.4).
                 var tabShape = canSlice ? whole.Slice(i, i + 1) : _measurer.Shape("\t", fontSize, spec);
-                yield return new Token("\t", tabShape, tabSize, IsSpace: true, IsTab: true, SpaceCount: 0, LetterCount: 0);
+                yield return new Token("\t", tabShape, tabSize, IsSpace: true, IsTab: true, SpaceCount: 0);
                 i++;
                 continue;
             }
@@ -976,20 +972,20 @@ internal sealed partial class InlineLayout
                 if (ws.PreserveSpaces)
                 {
                     var spaces = segment[start..i];
-                    var shaped = canSlice ? whole.Slice(start, i) : _measurer.Shape(spaces, fontSize, spec);
+                    var shaped = canSlice ? whole.Slice(start, i) : _measurer.Shape(spaces, fontSize, spec).WithLetterSpacing(spaces, letterSpacing);
                     // Without a glyph for every space, the run's advance may
                     // account for only one. Preserve the authored count.
                     var advance = shaped.Glyphs.Length < spaces.Length
-                        ? _measurer.Shape(" ", fontSize, spec).Advance * spaces.Length
+                        ? _measurer.Shape(" ", fontSize, spec).WithLetterSpacing(" ", letterSpacing).Advance * spaces.Length
                         : shaped.Advance;
-                    yield return new Token(spaces, shaped, advance, IsSpace: true, IsTab: false, SpaceCount: spaces.Length, LetterCount: 0);
+                    yield return new Token(spaces, shaped, advance, IsSpace: true, IsTab: false, SpaceCount: spaces.Length);
                 }
                 else
                 {
                     // Collapsed: a single space; its exact glyph data is unused
                     // by the painter (whitespace-only fragments are skipped).
-                    var shaped = _measurer.Shape(" ", fontSize, spec);
-                    yield return new Token(" ", shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 1, LetterCount: 0);
+                    var shaped = _measurer.Shape(" ", fontSize, spec).WithLetterSpacing(" ", letterSpacing);
+                    yield return new Token(" ", shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 1);
                 }
                 continue;
             }
@@ -1000,8 +996,8 @@ internal sealed partial class InlineLayout
             if (Separates(c, ws))
             {
                 var space = segment.Substring(i, 1);
-                var shaped = canSlice ? whole.Slice(i - startOffset, i + 1 - startOffset) : _measurer.Shape(space, fontSize, spec);
-                yield return new Token(space, shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 0, LetterCount: 0);
+                var shaped = canSlice ? whole.Slice(i - startOffset, i + 1 - startOffset) : _measurer.Shape(space, fontSize, spec).WithLetterSpacing(space, letterSpacing);
+                yield return new Token(space, shaped, shaped.Advance, IsSpace: true, IsTab: false, SpaceCount: 0);
                 i++;
                 continue;
             }
@@ -1043,8 +1039,8 @@ internal sealed partial class InlineLayout
             }
 
             var word = segment[wordStart..i];
-            var wordShaped = canSlice ? whole.Slice(wordStart - startOffset, i - startOffset) : _measurer.Shape(word, fontSize, spec);
-            yield return new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0, LetterCount: CountLetters(word));
+            var wordShaped = canSlice ? whole.Slice(wordStart - startOffset, i - startOffset) : _measurer.Shape(word, fontSize, spec).WithLetterSpacing(word, letterSpacing);
+            yield return new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0);
         }
     }
 
@@ -1052,9 +1048,6 @@ internal sealed partial class InlineLayout
         => WhiteSpaceMode.IsOtherSpaceSeparator(c) && (!mode.BreakSpaces || !IsGlueSeparator(c));
 
     private static bool IsGlueSeparator(char c) => c is '\u2007' or '\u202F';
-
-    /// <summary>Number of typographic letter units a letter-spacing extra is added after.</summary>
-    private static int CountLetters(string word) => word.Length;
 
     /// <summary>Split text on \n into forced-line segments, dropping the newlines.</summary>
     private static string[] SplitOnNewlines(string text)
@@ -2838,7 +2831,6 @@ internal sealed partial class InlineLayout
                 continue;
             }
 
-            var letterSpacing = ResolveSpacing(style, PropertyId.LetterSpacing, fontSize);
             var wordSpacing = ResolveSpacing(style, PropertyId.WordSpacing, fontSize);
             foreach (var token in segments[0])
             {
@@ -2849,7 +2841,7 @@ internal sealed partial class InlineLayout
                 }
                 else
                 {
-                    width += space + token.Advance + letterSpacing * token.LetterCount;
+                    width += space + token.Advance;
                     if (width > spare + WrapTolerance)
                     {
                         return width;

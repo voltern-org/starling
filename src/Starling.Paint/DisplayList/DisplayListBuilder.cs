@@ -1586,7 +1586,7 @@ public sealed partial class DisplayListBuilder
                     glyphs.Add(new ClipGlyphRun(
                         frag.Text,
                         frameX + frag.X,
-                        frameY + frag.Y + frag.Baseline,
+                        Math.Floor(frameY + frag.Y + 0.5) + frag.Baseline,
                         fontSize,
                         spec,
                         frag.Shaped));
@@ -2993,7 +2993,7 @@ public sealed partial class DisplayListBuilder
 
             void EmitGlyphs(CssColor glyphColor, CssTextShadow glyphShadow)
             {
-                var baselineY = y + frag.Y + frag.Baseline;
+                var baselineY = Math.Floor(y + frag.Y + 0.5) + frag.Baseline;
                 // Cull bounds: the glyph run sits on the baseline. Cover ascent
                 // (≈ font size above the baseline) and a small descent below so the
                 // AABB safely encloses the rasterized glyphs.
@@ -3051,7 +3051,7 @@ public sealed partial class DisplayListBuilder
 
             void EmitDecorations()
             {
-                var baselineY = y + frag.Y + frag.Baseline;
+                var baselineY = Math.Floor(y + frag.Y + 0.5) + frag.Baseline;
                 var glyphBounds = new Rect(x + frag.X, baselineY - fontSize, frag.Width, fontSize * 1.3d);
                 foreach (var decoration in decorations)
                 {

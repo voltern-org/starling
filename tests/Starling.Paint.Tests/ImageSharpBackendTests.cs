@@ -26,6 +26,31 @@ namespace Starling.Paint.Tests;
 [TestClass]
 public sealed class ImageSharpBackendTests
 {
+    [TestMethod]
+    [DataRow(1f)]
+    [DataRow(2f)]
+    public void Enlarged_image_keeps_interpolated_colors_within_source_range(float scale)
+    {
+        using var source = DecodedImage.CreatePooled(8, 1, pixels =>
+        {
+            for (var x = 0; x < 8; x++)
+            {
+                var color = (byte)(x is >= 2 and <= 4 ? 200 : 100);
+                pixels.Slice(x * 4, 3).Fill(color);
+                pixels[x * 4 + 3] = 255;
+            }
+        });
+        var list = new PaintList();
+        list.Add(new DrawImage(new LayoutRect(0, 0, 80, 20), source));
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var image = backend.Render(list, new LayoutSize(80, 20), scale);
+
+        for (var x = (int)(10 * scale); x < 70 * scale; x++)
+        {
+            image.Rgba[((int)(10 * scale) * image.Width + x) * 4].Should().BeInRange((byte)100, (byte)200);
+        }
+    }
+
     /// <summary>
     /// A 40x20 solid red swatch drawn at (10, 10) must leave red pixels on the
     /// canvas. The arg-swap regression made <c>DrawImage</c> a no-op (source
@@ -189,21 +214,21 @@ public sealed class ImageSharpBackendTests
     [TestMethod]
     [DataRow(1f)]
     [DataRow(2f)]
-    public void Upright_text_fits_horizontal_glyph_origins_to_device_pixels(float scale)
+    public void Upright_text_preserves_subpixel_position_when_scrolled(float scale)
     {
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-        using var expected = Render(12);
+        using var integral = Render(12);
         using var actual = Render(12.2);
         using var scrolled = Render(12.2, left: 4);
 
-        BitmapPixels.CountNonWhite(expected).Should().BeGreaterThan(0);
-        BitmapPixels.PixelsEqual(actual, expected).Should().BeTrue();
+        BitmapPixels.CountNonWhite(actual).Should().BeGreaterThan(0);
+        BitmapPixels.PixelsEqual(actual, integral).Should().BeFalse();
         var scroll = (int)(4 * scale);
         for (var y = 0; y < scrolled.Height; y++)
         {
             for (var x = 0; x < scrolled.Width - scroll; x++)
             {
-                scrolled.GetPixel(x, y).Should().Be(expected.GetPixel(x + scroll, y));
+                scrolled.GetPixel(x, y).Should().Be(actual.GetPixel(x + scroll, y));
             }
         }
 
@@ -244,9 +269,9 @@ public sealed class ImageSharpBackendTests
         });
         var expectedList = new PaintList();
         var shadow = (DrawTextShadow)actualList.Items.Single();
-        expectedList.Add(shadow with { X = 12 });
+        expectedList.Add(shadow with { OffsetX = 0 });
         var integralList = new PaintList();
-        integralList.Add(shadow with { X = 12, OffsetX = 1 });
+        integralList.Add(shadow with { OffsetX = 1 });
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var actual = backend.Render(actualList, new LayoutSize(80, 50), scale);
@@ -254,8 +279,24 @@ public sealed class ImageSharpBackendTests
         using var integral = backend.Render(integralList, new LayoutSize(80, 50), scale);
 
         BitmapPixels.CountNonWhite(expected).Should().BeGreaterThan(0);
-        BitmapPixels.PixelsEqual(actual, expected).Should().BeTrue();
+        (InkCenter(actual) - InkCenter(expected)).Should().BeApproximately(offset * scale, 0.08);
         BitmapPixels.PixelsEqual(actual, integral).Should().BeFalse();
+
+        static double InkCenter(RenderedBitmap image)
+        {
+            double weight = 0, moment = 0;
+            for (var y = 0; y < image.Height; y++)
+            {
+                for (var x = 0; x < image.Width; x++)
+                {
+                    var ink = 255 - image.Rgba[(y * image.Width + x) * 4];
+                    weight += ink;
+                    moment += ink * x;
+                }
+            }
+
+            return moment / weight;
+        }
     }
 
     [TestMethod]

@@ -25,6 +25,71 @@ public sealed class ImageSharpTextMeasurerTests
     private const string Probe = "The quick brown fox jumps over the lazy dog";
     private const double FontSize = 16d;
 
+    [TestMethod]
+    [DataRow(10.2, 10)]
+    [DataRow(10.8, 11)]
+    public void Text_line_top_snaps_before_device_scaling(double top, int snappedTop)
+    {
+        var painter = new Painter();
+        using var actual = Render(top);
+        using var expected = Render(snappedTop);
+        using var adjacent = Render(snappedTop + 1);
+
+        actual.Rgba.SequenceEqual(expected.Rgba).Should().BeTrue();
+        actual.Rgba.SequenceEqual(adjacent.Rgba).Should().BeFalse();
+
+        Starling.Common.Image.RenderedBitmap Render(double y) => painter.RenderDocument(
+            HtmlParser.Parse(FormattableString.Invariant($"""
+                <body style="margin:0;background:white;color:black;font:20px/24px 'Geist Mono'">
+                  <div style="position:absolute;left:10px;top:{y}px">Hello</div>
+                </body>
+                """)), new Starling.Layout.Size(100, 60), defaultFontSize: null,
+            images: null, externalStylesheet: null, webFonts: null, nowMs: null,
+            colorScheme: Starling.Css.Media.ColorScheme.Light, resolution: 2);
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#letter-spacing-property")]
+    [DataRow(-2, 400, "")]
+    [DataRow(-2, 800, "")]
+    [DataRow(4, 800, "")]
+    [DataRow(-2, 800, "transform:skewX(10deg);transform-origin:0 0")]
+    [DataRow(4, 800, "color:transparent;text-shadow:0 0 black")]
+    public void Letter_spacing_moves_painted_letters_and_spaces(int spacing, int weight, string effect)
+    {
+        var painter = new Painter();
+        using var plain = Render(0);
+        using var spaced = Render(spacing);
+
+        ((double)LastInk(spaced)).Should().BeApproximately(LastInk(plain) + 4 * spacing, 1,
+            "the last H follows four character units, including the space");
+
+        Starling.Common.Image.RenderedBitmap Render(int value) => painter.RenderDocument(
+            HtmlParser.Parse($"""
+                <body style="margin:0;background:white;color:black;font:800 60px/80px 'Geist Mono'">
+                  <div style="font-weight:{weight};letter-spacing:{value}px;{effect}">HH HH</div>
+                </body>
+                """), new Starling.Layout.Size(400, 100));
+
+        static int LastInk(Starling.Common.Image.RenderedBitmap image)
+        {
+            var last = -1;
+            for (var y = 0; y < image.Height; y++)
+            {
+                for (var x = 0; x < image.Width; x++)
+                {
+                    var offset = (y * image.Width + x) * 4;
+                    if (image.Rgba[offset] < 128)
+                    {
+                        last = Math.Max(last, x);
+                    }
+                }
+            }
+            last.Should().BeGreaterThan(0);
+            return last;
+        }
+    }
+
     /// <summary>
     /// A run whose glyph count exceeds its character count (non-1:1) must slice
     /// without overrunning the character string. Before the clamp, slicing by
@@ -39,7 +104,7 @@ public sealed class ImageSharpTextMeasurerTests
             new ShapedGlyph(1, 0, 0), new ShapedGlyph(2, 4, 0),
             new ShapedGlyph(3, 8, 0), new ShapedGlyph(4, 12, 0),
         };
-        var run = new ImageSharpShapedRun("ab", font, glyphs, 16d, [font], [], []);
+        var run = new ImageSharpShapedRun("ab", font, glyphs, 16d, [font], [], [], false, 0);
 
         var act = () => run.Slice(0, 4);
         act.Should().NotThrow("glyph-index slicing must clamp to the character string for non-1:1 runs");
@@ -317,4 +382,3 @@ public sealed class ImageSharpTextMeasurerTests
         return false;
     }
 }
-

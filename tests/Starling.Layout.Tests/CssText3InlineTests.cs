@@ -72,6 +72,23 @@ public sealed class CssText3InlineTests
 
     [TestMethod]
     [Spec("css-text-4", "https://www.w3.org/TR/css-text-4/#text-wrap-style", section: "7.1")]
+    [DataRow("dd")]
+    [DataRow("dddd")]
+    public void Balance_can_move_a_word_without_shortening_every_line(string lastWord)
+    {
+        var root = Layout($$"""
+            <body style="margin:0;font:16px/20px monospace">
+              <div style="width:90px;text-wrap:balance">aa aaaaaaaa bbbb cccc {{lastWord}}</div>
+            </body>
+            """, new Size(400, 200));
+
+        var lines = Fragments(root).Where(static f => f.Text != " ").GroupBy(static f => f.Y)
+            .Select(static line => string.Join(" ", line.Select(static f => f.Text)));
+        lines.Should().Equal("aa aaaaaaaa", "bbbb", "cccc " + lastWord);
+    }
+
+    [TestMethod]
+    [Spec("css-text-4", "https://www.w3.org/TR/css-text-4/#text-wrap-style", section: "7.1")]
     [DataRow("left")]
     [DataRow("right")]
     public void Balance_equalizes_space_left_after_float_intrusion(string side)

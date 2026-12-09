@@ -26,7 +26,7 @@ internal sealed partial class ImageSharpBackend
     {
         var run = shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
-            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning);
+            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0);
         if (TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
         {
             return;
@@ -147,7 +147,7 @@ internal sealed partial class ImageSharpBackend
         public double Correction(double x)
         {
             var device = x * Scale + Origin;
-            return (Math.Floor(device + 0.5) - device) / Scale;
+            return (Math.Floor(device * 4 + 0.5) / 4 - device) / Scale;
         }
     }
 
