@@ -39,7 +39,8 @@ Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` W
 
 ## Files
 
-- `index.html` is the whole page.
+- `index.html` is the home page.
+- `docs/cli/index.html` is the reference for the `starling` command. It repeats [the tool's NuGet readme](../docs/packages/Starling.md), so change both together.
 - `css/styles.css` holds the styles.
 - `js/inspect.js` runs inspect mode. Press I, or use the Inspect button, to see layout boxes.
 - `fonts/` holds Schibsted Grotesk and JetBrains Mono, self-hosted under the SIL Open Font License.

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The starling command — Starling</title>
+  <meta name="description" content="Install the starling command, and see its commands, options, browse keys, shell completion and exit codes.">
+  <meta name="theme-color" content="#f4f2ed">
+  <link rel="icon" type="image/svg+xml" href="../../img/logo.svg">
+  <link rel="stylesheet" href="../../css/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="bar">
+    <a class="brand" href="../../" aria-label="Starling home">
+      <img src="../../img/logo.svg" alt="" width="28" height="30">
+      <span>Starling</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="../../#uses">Uses</a>
+      <a href="../../#inside">Inside</a>
+      <a href="https://github.com/voltern-org/starling">GitHub</a>
+    </nav>
+    <button class="inspect-toggle" type="button" aria-pressed="false" title="Show layout boxes (press I)">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15"/><rect x="6" y="6" width="8" height="8"/></svg>
+      <span>Inspect</span>
+    </button>
+  </header>
+
+  <main id="main" class="doc">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="../../">Starling</a> <span aria-hidden="true">/</span> Docs</nav>
+    <h1>The <code>starling</code> command</h1>
+
+    <section aria-labelledby="install">
+      <h2 id="install">Install</h2>
+      <pre class="code" aria-label="Install the starling tool"><code><span class="prompt">$</span> dotnet tool install --global Starling</code></pre>
+      <p>Installing needs the .NET SDK, version 10 or later. On Linux x64 and arm64, macOS arm64 and Windows x64, the tool is a native executable. On other platforms it needs the .NET 11 runtime.</p>
+    </section>
+
+    <section aria-labelledby="commands">
+      <h2 id="commands">Commands</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Command</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            <tr><td><code>starling browse &lt;url-or-file&gt;</code></td><td>Opens the page in the terminal.</td></tr>
+            <tr><td><code>starling render &lt;url-or-file&gt;</code></td><td>Writes a PNG of the page.</td></tr>
+            <tr><td><code>starling tokenize &lt;file&gt;</code></td><td>Prints the HTML tokens of a file.</td></tr>
+            <tr><td><code>starling completion &lt;shell&gt;</code></td><td>Prints the tab-completion script for <code>bash</code>, <code>fish</code>, <code>powershell</code> or <code>zsh</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Options can come before or after the URL. <code>starling &lt;command&gt; --help</code> lists a command's options, and <code>starling --version</code> prints the version.</p>
+    </section>
+
+    <section aria-labelledby="browse">
+      <h2 id="browse">Browse a page</h2>
+      <pre class="code" aria-label="Browse example"><code><span class="prompt">$</span> starling browse https://example.com</code></pre>
+      <p><code>browse</code> shows a picture of the page in terminals with the Kitty graphics protocol. <kbd>v</kbd> switches between the picture and a text outline of the page.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Input</th><th scope="col">Picture</th><th scope="col">Outline</th></tr></thead>
+          <tbody>
+            <tr><td>Click</td><td>Clicks the page. A click in a text field or editable area starts typing.</td><td>—</td></tr>
+            <tr><td>Drag, Shift+click</td><td>Selects text</td><td>—</td></tr>
+            <tr><td>Wheel</td><td>Scrolls</td><td>—</td></tr>
+            <tr><td><kbd>j</kbd> <kbd>k</kbd>, Down, Up</td><td>Scroll by a line</td><td>Move to the next or previous row</td></tr>
+            <tr><td>Space, Page Down, Page Up</td><td>Scroll by a page</td><td>Move by a page</td></tr>
+            <tr><td><kbd>g</kbd> <kbd>G</kbd>, Home, End</td><td>Go to the top or bottom</td><td>Go to the first or last row</td></tr>
+            <tr><td>Tab, Shift+Tab</td><td>Go to the next or previous link or control</td><td>Same</td></tr>
+            <tr><td><kbd>]</kbd> <kbd>[</kbd></td><td>Go to the next or previous heading</td><td>Same</td></tr>
+            <tr><td>Enter</td><td>Activates the row. A text field starts typing.</td><td>Activates the row. A text field opens a prompt for its new value.</td></tr>
+            <tr><td><kbd>i</kbd></td><td>Starts typing</td><td>—</td></tr>
+            <tr><td><kbd>y</kbd></td><td>Copies the selection</td><td>—</td></tr>
+            <tr><td><kbd>o</kbd></td><td>Opens a URL</td><td>Same</td></tr>
+            <tr><td><kbd>b</kbd> <kbd>f</kbd> <kbd>r</kbd></td><td>Back, forward, reload</td><td>Same</td></tr>
+            <tr><td><kbd>q</kbd></td><td>Quits</td><td>Same</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>While typing, the bottom line shows <code>-- TYPING --</code> and every key goes to the page. Escape stops typing. The page runs its own editing keys, such as Shift with an arrow to select and Control+A to select all. Control+C quits <code>browse</code>, so use <kbd>y</kbd> to copy.</p>
+      <p>What the page copies or cuts goes to the system clipboard through the OSC 52 escape sequence, when the terminal allows it. Text pasted into the terminal goes to the page as a paste.</p>
+    </section>
+
+    <section aria-labelledby="render">
+      <h2 id="render">Render a page</h2>
+      <pre class="code" aria-label="Render example"><code><span class="prompt">$</span> starling render https://example.com -o page.png --viewport 1280x800</code></pre>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            <tr><td><code>-o</code>, <code>--output &lt;file&gt;</code></td><td><code>out.png</code></td><td>PNG file to write. With <code>--frames</code>, each frame number goes before the extension.</td></tr>
+            <tr><td><code>--viewport &lt;WxH&gt;</code></td><td><code>800x600</code></td><td>Viewport size in CSS px.</td></tr>
+            <tr><td><code>--font-size &lt;px&gt;</code></td><td><code>16</code></td><td>Default font size in CSS px.</td></tr>
+            <tr><td><code>--frames &lt;count&gt;</code></td><td><code>1</code></td><td>Number of frames to write.</td></tr>
+            <tr><td><code>--frame-step &lt;time&gt;</code></td><td><code>16</code></td><td>Time between frames, in milliseconds or with an <code>ms</code> or <code>s</code> suffix.</td></tr>
+            <tr><td><code>--dump-layout</code></td><td>—</td><td>Prints the box tree to stderr.</td></tr>
+            <tr><td><code>--allow-local-files</code></td><td>—</td><td>See <a href="#local-files">local files</a>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="local-files">
+      <h2 id="local-files">Local files</h2>
+      <p><code>render</code> and <code>browse</code> take <code>--allow-local-files</code>. It lets a local page read the files in its own folder and below, from script and through <code>crossorigin</code> elements. A saved page that turns hostile could then read those files and send them out. Without the flag, the page's script reads no local file.</p>
+    </section>
+
+    <section aria-labelledby="completion">
+      <h2 id="completion">Complete commands with Tab</h2>
+      <p>Load the script in the shell's startup file. Tab then completes commands, options and shell names. Where no command or option matches, Tab completes file names.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Shell</th><th scope="col">Startup file</th><th scope="col">Line</th></tr></thead>
+          <tbody>
+            <tr><td>bash</td><td><code>~/.bashrc</code></td><td><code>eval "$(starling completion bash)"</code></td></tr>
+            <tr><td>zsh</td><td><code>~/.zshrc</code>, after <code>compinit</code></td><td><code>source &lt;(starling completion zsh)</code></td></tr>
+            <tr><td>fish</td><td><code>~/.config/fish/config.fish</code></td><td><code>starling completion fish | source</code></td></tr>
+            <tr><td>PowerShell</td><td><code>$PROFILE</code></td><td><code>starling completion powershell | Out-String | Invoke-Expression</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="exit-codes">
+      <h2 id="exit-codes">Exit codes</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>0</code></td><td>Success</td></tr>
+            <tr><td><code>1</code></td><td>The command failed</td></tr>
+            <tr><td><code>2</code></td><td>Usage error</td></tr>
+            <tr><td><code>130</code></td><td>Canceled with Ctrl+C or SIGTERM</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p><strong>Starling</strong> · Apache 2.0 · <a href="https://voltern.net">Voltern</a></p>
+    <nav aria-label="Footer">
+      <a href="https://github.com/voltern-org/starling">Source</a>
+      <a href="https://github.com/voltern-org/starling/blob/main/CONTRIBUTING.md">Contributing</a>
+    </nav>
+  </footer>
+
+  <div class="inspector" aria-hidden="true">
+    <div class="ib ib-margin"></div>
+    <div class="ib ib-padding"></div>
+    <div class="ib ib-content"></div>
+    <div class="ib-label"><b></b> <span></span></div>
+  </div>
+
+  <script src="../../js/inspect.js" defer></script>
+</body>
+</html>
