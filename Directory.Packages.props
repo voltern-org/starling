@@ -35,6 +35,9 @@
          engine logs to stderr on plain `dotnet run` (no OTLP endpoint). -->
     <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.14" />
 
+    <!-- Argument parsing, help and Ctrl+C for the starling CLI (Starling.Headless). -->
+    <PackageVersion Include="System.CommandLine" Version="3.0.1" />
+
     <PackageVersion Include="Wasmtime" Version="50.0.1" />
 
     <!-- Aspire orchestration (Starling.AppHost). -->

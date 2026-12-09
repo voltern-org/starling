@@ -324,8 +324,8 @@ License: Apache-2.0.
 ## Microsoft .NET Packages
 
 Packages: `Microsoft.Extensions.*` (configuration, dependency injection,
-logging, AI abstractions and dependency model), `Microsoft.DotNet.PlatformAbstractions`
-and `System.IO.Hashing`.
+logging, AI abstractions and dependency model), `Microsoft.DotNet.PlatformAbstractions`,
+`System.CommandLine` and `System.IO.Hashing`.
 
 © Microsoft Corporation. All rights reserved.
 

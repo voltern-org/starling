@@ -1,3 +1,8 @@
+using System.CommandLine;
+using System.CommandLine.Help;
+using System.CommandLine.Invocation;
+using System.CommandLine.Parsing;
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Engine;
@@ -13,15 +18,18 @@ using Starling.Telemetry;
 namespace Starling.Headless;
 
 /// <summary>
-/// CLI for static rendering and engine inspection.
-///
-/// Static rendering and tokenizer inspection are implemented; <c>parse</c>,
-/// <c>style</c>, <c>layout</c>, and <c>js</c> still print a "not yet" message
-/// and return exit code 2 (per Unix convention: misuse of a builtin / not-yet).
+/// CLI for static rendering, the terminal browser and engine inspection.
+/// Exits with 0 on success, 1 on failure, 2 on a usage error and 130 when canceled.
 /// </summary>
 internal static class Program
 {
+    internal const int ExitUsage = 2;
+    internal const int ExitCanceled = 130;
+
     private static ILoggerFactory s_loggerFactory = NullLoggerFactory.Instance;
+
+    // Response files are off, so an argument such as "@page.html" stays a path.
+    private static readonly ParserConfiguration s_parserConfiguration = new() { ResponseFileTokenReplacer = null };
 
     public static async Task<int> Main(string[] args)
     {
@@ -52,25 +60,7 @@ internal static class Program
             : null;
         try
         {
-            if (args.Length == 0)
-            {
-                PrintUsage();
-                return 0;
-            }
-
-            var sub = args[0];
-            var rest = args[1..];
-
-            var exitCode = sub switch
-            {
-                "render" => await Render(rest),
-                "browse" => await Browse(rest),
-                "tokenize" => Tokenize(rest),
-                "parse" or "style" or "layout" or "js"
-                    => StubSubcommand(sub),
-                "-h" or "--help" or "help" => UsageOk(),
-                _ => UnknownSubcommand(sub),
-            };
+            var exitCode = await InvokeAsync(args);
 
             // With the MCP enabled, hold the process open
             // after the subcommand finishes so a driving agent can inspect
@@ -90,6 +80,156 @@ internal static class Program
                 mcp.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
         }
+    }
+
+    internal static ParseResult Parse(string[] args) => BuildRootCommand().Parse(args, s_parserConfiguration);
+
+    /// <summary>
+    /// Parses <paramref name="args"/> and runs the command. Help and the version go to
+    /// <paramref name="output"/>; usage errors go to <paramref name="error"/> with exit code 2.
+    /// Both default to the process console.
+    /// </summary>
+    internal static async Task<int> InvokeAsync(string[] args, TextWriter? output = null, TextWriter? error = null)
+    {
+        error ??= Console.Error;
+        var parseResult = Parse(args);
+
+        // Help would go to stdout, where a script reads it as the result, so a usage error names only the command.
+        if (parseResult.Action is ParseErrorAction)
+        {
+            foreach (var parseError in parseResult.Errors)
+            {
+                await error.WriteLineAsync($"error: {parseError.Message}");
+            }
+
+            await error.WriteLineAsync($"Run '{CommandPath(parseResult.CommandResult)} --help' for usage.");
+            return ExitUsage;
+        }
+
+        return await parseResult.InvokeAsync(new InvocationConfiguration { Output = output ?? Console.Out, Error = error });
+    }
+
+    private static string CommandPath(CommandResult command) =>
+        command.Parent is CommandResult parent ? $"{CommandPath(parent)} {command.Command.Name}" : "starling";
+
+    internal static RootCommand BuildRootCommand()
+    {
+        var root = new RootCommand("Renders web pages with the Starling web engine.")
+        {
+            RenderCommand(),
+            BrowseCommand(),
+            TokenizeCommand(),
+        };
+
+        // A bare `starling` shows help, not a missing-command error.
+        root.SetAction(parseResult => new HelpAction().Invoke(parseResult));
+        return root;
+    }
+
+    private static Argument<string> UrlOrFileArgument() => new("url-or-file") { Description = "URL or local file path." };
+
+    private static Option<bool> AllowLocalFilesOption() => new("--allow-local-files")
+    {
+        Description = "Let a local page read the files in its own directory and below from script and CORS requests.",
+    };
+
+    private static LocalFileAccess LocalFiles(bool allow) => allow ? LocalFileAccess.PageDirectory : LocalFileAccess.Strict;
+
+    private static Command RenderCommand()
+    {
+        var input = UrlOrFileArgument();
+        var output = new Option<string>("--output", "-o")
+        {
+            Description = "PNG file to write. With --frames, each frame number goes before the extension.",
+            HelpName = "file",
+            DefaultValueFactory = _ => "out.png",
+        };
+        // Nullable with the default in the description, because help would print the default as a record.
+        var viewport = new Option<ViewportSize?>("--viewport")
+        {
+            Description = "Viewport size in CSS px. [default: 800x600]",
+            HelpName = "WxH",
+            CustomParser = result => TryParseViewport(result.Tokens[0].Value, out var size)
+                ? size
+                : Invalid<ViewportSize?>(result, "use WxH, such as 1024x768"),
+        };
+        var fontSize = new Option<float>("--font-size")
+        {
+            Description = "Default font size in CSS px.",
+            HelpName = "px",
+            DefaultValueFactory = _ => RenderOptions.DefaultFontSize,
+            CustomParser = result => float.TryParse(result.Tokens[0].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var size)
+                && size > 0
+                    ? size
+                    : Invalid<float>(result, "use a number greater than 0"),
+        };
+        var frames = new Option<int>("--frames")
+        {
+            Description = "Number of frames to write.",
+            HelpName = "count",
+            DefaultValueFactory = _ => 1,
+            CustomParser = result => int.TryParse(result.Tokens[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+                && count >= 1
+                    ? count
+                    : Invalid<int>(result, "use a whole number of 1 or more"),
+        };
+        var frameStep = new Option<long>("--frame-step")
+        {
+            Description = "Time between frames, in milliseconds or with an ms or s suffix.",
+            HelpName = "time",
+            DefaultValueFactory = _ => 16,
+            CustomParser = result => TryParseFrameStep(result.Tokens[0].Value, out var ms)
+                ? ms
+                : Invalid<long>(result, "use a time such as 16ms, 16 or 0.5s"),
+        };
+        var dumpLayout = new Option<bool>("--dump-layout") { Description = "Print the box tree to stderr." };
+        var allowLocalFiles = AllowLocalFilesOption();
+
+        var command = new Command("render", "Write a PNG of the page.")
+        {
+            input, output, viewport, fontSize, frames, frameStep, dumpLayout, allowLocalFiles,
+        };
+        command.SetAction((parseResult, ct) => Render(
+            parseResult.GetRequiredValue(input),
+            parseResult.GetRequiredValue(output),
+            new RenderOptions(parseResult.GetValue(viewport) ?? new ViewportSize(800, 600), parseResult.GetValue(fontSize))
+            {
+                LocalFiles = LocalFiles(parseResult.GetValue(allowLocalFiles)),
+            },
+            parseResult.GetValue(frames),
+            parseResult.GetValue(frameStep),
+            parseResult.GetValue(dumpLayout),
+            ct));
+        return command;
+    }
+
+    private static Command BrowseCommand()
+    {
+        var input = UrlOrFileArgument();
+        var allowLocalFiles = AllowLocalFilesOption();
+        var command = new Command("browse", "Open the page in the terminal.") { input, allowLocalFiles };
+        command.SetAction(async (parseResult, ct) =>
+        {
+            // The shared logger factory writes to stderr, which is the terminal the outline is drawn on.
+            using var driver = new PageDriver(NullLoggerFactory.Instance, LocalFiles(parseResult.GetValue(allowLocalFiles)));
+            return await BrowseApp.RunAsync(driver, NormalizeUrlOrPath(parseResult.GetRequiredValue(input)), ct);
+        });
+        return command;
+    }
+
+    private static Command TokenizeCommand()
+    {
+        var file = new Argument<string>("file") { Description = "HTML file to tokenize." };
+        var command = new Command("tokenize", "Print the HTML tokens of a file.") { file };
+        command.SetAction(parseResult => Tokenize(parseResult.GetRequiredValue(file)));
+        return command;
+    }
+
+    private static T Invalid<T>(ArgumentResult result, string expected)
+    {
+        var name = result.Parent is OptionResult option ? option.Option.Name : result.Argument.Name;
+        result.AddError($"Invalid value '{result.Tokens[0].Value}' for {name}: {expected}.");
+        return default!;
     }
 
     private static Uri? ResolveMcpUrl()
@@ -184,16 +324,8 @@ internal static class Program
     /// Dumps the WHATWG HTML tokenizer's output for the given file. Useful for
     /// debugging tokenizer state output.
     /// </summary>
-    private static int Tokenize(string[] args)
+    private static int Tokenize(string path)
     {
-        if (args.Length == 0)
-        {
-            Console.Error.WriteLine("error: `tokenize` requires a file path.");
-            Console.Error.WriteLine("usage: starling tokenize <file>");
-            return 1;
-        }
-
-        var path = args[0];
         string text;
         try
         {
@@ -285,95 +417,9 @@ internal static class Program
         }
     }
 
-    private static async Task<int> Browse(string[] args)
+    private static async Task<int> Render(
+        string input, string output, RenderOptions options, int frames, long frameStepMs, bool dumpLayout, CancellationToken ct)
     {
-        var localFiles = LocalFileAccess.Strict;
-        if (args is [_, AllowLocalFilesFlag])
-        {
-            localFiles = LocalFileAccess.PageDirectory;
-        }
-        else if (args.Length != 1)
-        {
-            Console.Error.WriteLine($"usage: starling browse <url-or-file> [{AllowLocalFilesFlag}]");
-            return 2;
-        }
-
-        // The shared logger factory writes to stderr, which is the terminal the outline is drawn on.
-        using var driver = new PageDriver(NullLoggerFactory.Instance, localFiles);
-        return await BrowseApp.RunAsync(driver, NormalizeUrlOrPath(args[0]), CancellationToken.None);
-    }
-
-    // Lets a local page read the files in its own directory tree from script and CORS requests.
-    private const string AllowLocalFilesFlag = "--allow-local-files";
-
-    private static async Task<int> Render(string[] args, CancellationToken ct = default)
-    {
-        // starling render <url-or-file> [-o out.png] [--viewport WxH]
-        if (args.Length == 0)
-        {
-            Console.Error.WriteLine("error: `render` requires a URL or file path.");
-            Console.Error.WriteLine($"usage: starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout] [{AllowLocalFilesFlag}]");
-            return 1;
-        }
-
-        var input = args[0];
-        var output = "out.png";
-        var viewport = new ViewportSize(800, 600);
-        var fontSize = RenderOptions.DefaultFontSize;
-        var frames = 1;
-        var frameStepMs = 16L;
-        var dumpLayout = false;
-        var localFiles = LocalFileAccess.Strict;
-
-        for (var i = 1; i < args.Length; i++)
-        {
-            switch (args[i])
-            {
-                case "-o" when i + 1 < args.Length:
-                    output = args[++i];
-                    break;
-                case "--dump-layout":
-                    dumpLayout = true;
-                    break;
-                case AllowLocalFilesFlag:
-                    localFiles = LocalFileAccess.PageDirectory;
-                    break;
-                case "--viewport" when i + 1 < args.Length:
-                    if (!TryParseViewport(args[++i], out viewport))
-                    {
-                        Console.Error.WriteLine($"error: invalid --viewport '{args[i]}'. Use WxH, e.g. 1024x768.");
-                        return 1;
-                    }
-                    break;
-                case "--font-size" when i + 1 < args.Length:
-                    if (!float.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out fontSize)
-                        || fontSize <= 0)
-                    {
-                        Console.Error.WriteLine($"error: invalid --font-size '{args[i]}'.");
-                        return 1;
-                    }
-                    break;
-                case "--frames" when i + 1 < args.Length:
-                    if (!int.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out frames)
-                        || frames < 1)
-                    {
-                        Console.Error.WriteLine($"error: invalid --frames '{args[i]}' (must be >= 1).");
-                        return 1;
-                    }
-                    break;
-                case "--frame-step" when i + 1 < args.Length:
-                    if (!TryParseFrameStep(args[++i], out frameStepMs))
-                    {
-                        Console.Error.WriteLine($"error: invalid --frame-step '{args[i]}' (expected e.g. '16ms' or '16').");
-                        return 1;
-                    }
-                    break;
-                default:
-                    Console.Error.WriteLine($"error: unknown render option '{args[i]}'.");
-                    return 1;
-            }
-        }
-
         // Allow bare paths in addition to file:// URLs — agent ergonomics.
         var url = NormalizeUrlOrPath(input);
 
@@ -381,10 +427,14 @@ internal static class Program
         try
         {
             var engine = new StarlingEngine(loggerFactory: s_loggerFactory);
-            var options = new RenderOptions(viewport, fontSize) { LocalFiles = localFiles };
             return frames > 1
                 ? await RenderFrameSequence(engine, url, options, output, frames, frameStepMs, ct)
                 : await RenderPage(engine, url, options, output, dumpLayout, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            ProgramStatus.Write(ProgramStatus.Error("Canceled"));
+            return ExitCanceled;
         }
         catch (Exception ex)
         {
@@ -577,41 +627,6 @@ internal static class Program
         {
             DumpLayout(c, depth + 1);
         }
-    }
-
-    private static int StubSubcommand(string name)
-    {
-        Console.Error.WriteLine(
-            $"`starling {name}` is not yet implemented. See docs/roadmap.md.");
-        return 2;
-    }
-
-    private static int UnknownSubcommand(string sub)
-    {
-        Console.Error.WriteLine($"error: unknown subcommand '{sub}'.");
-        PrintUsage();
-        return 1;
-    }
-
-    private static int UsageOk()
-    {
-        PrintUsage();
-        return 0;
-    }
-
-    private static void PrintUsage()
-    {
-        Console.WriteLine(
-            "starling — headless browser CLI\n" +
-            "\n" +
-            "usage:\n" +
-            "  starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout] [--allow-local-files]\n" +
-            "  starling browse <url-or-file> [--allow-local-files]\n" +
-            "  starling tokenize <file>\n" +
-            "  starling parse    <file>      (not implemented)\n" +
-            "  starling style    <file>      (not implemented)\n" +
-            "  starling layout   <file>      (not implemented)\n" +
-            "  starling js       <file>      (not implemented)\n");
     }
 
     private static bool TryParseViewport(string s, out ViewportSize size)

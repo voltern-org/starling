@@ -40,6 +40,9 @@
     <InternalsVisibleTo Include="Starling.Headless.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" />
     <!-- Starling.Telemetry (OpenTelemetry → OTLP) instead of the heavier
          Aspire ServiceDefaults: the CLI doesn't use HostBuilder or
