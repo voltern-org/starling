@@ -7,33 +7,33 @@ using Starling.Telemetry.Daemon.Ingestion;
 
 // ── Configuration ──────────────────────────────────────────────────────────
 // Ports default to the OpenTelemetry Protocol standards (4317 gRPC, 4318
-// HTTP/protobuf) so a host only needs
-// OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317, the same variable on
-// :4318 with OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf, or simply
-// STARLING_TELEMETRY_DAEMON.
+// HTTP/protobuf). A host sets STARLING_TELEMETRY_DAEMON and
+// STARLING_TELEMETRY_DAEMON_TOKEN, or the standard OTEL_EXPORTER_OTLP_*
+// variables with the token in OTEL_EXPORTER_OTLP_HEADERS.
 var grpcPort = EnvInt("STARLING_DAEMON_GRPC_PORT", 4317);
 var httpPort = EnvInt("STARLING_DAEMON_HTTP_PORT", 4318);
 var mcpUrl = Environment.GetEnvironmentVariable("STARLING_DAEMON_MCP_URL") ?? "http://127.0.0.1:4319/mcp";
-var mcpToken = ResolveMcpToken(Environment.GetEnvironmentVariable("STARLING_DAEMON_MCP_TOKEN"));
+var token = ResolveToken(Environment.GetEnvironmentVariable("STARLING_DAEMON_TOKEN"));
+if (token is not { } daemonToken)
+{
+    return 1;
+}
 
-var app = DaemonApp.Build(new DaemonOptions(grpcPort, httpPort));
+var app = DaemonApp.Build(new DaemonOptions(grpcPort, httpPort, daemonToken.Access));
 var store = app.Services.GetRequiredService<TelemetryIngestStore>();
 var analyzer = app.Services.GetRequiredService<TelemetryAnalyzer>();
 
 // ── MCP query server -------------------------------
 StarlingMcpServer? mcp = null;
-if (mcpToken is { } token)
+try
 {
-    try
-    {
-        mcp = CreateMcpServer(new Uri(mcpUrl), token.Access, store, analyzer);
-        await mcp.StartAsync();
-    }
-    catch (Exception ex)
-    {
-        Console.Error.WriteLine(
-            $"[daemon] MCP server failed to start ({ex.Message}); REST + OpenTelemetry Protocol still active.");
-    }
+    mcp = CreateMcpServer(new Uri(mcpUrl), daemonToken.Access, store, analyzer);
+    await mcp.StartAsync();
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine(
+        $"[daemon] MCP server failed to start ({ex.Message}); REST + OpenTelemetry Protocol still active.");
 }
 
 Console.WriteLine($"""
@@ -42,8 +42,8 @@ Console.WriteLine($"""
     │ OpenTelemetry Protocol HTTP : http://localhost:{httpPort}/v1/*
     │ REST query  : http://localhost:{httpPort}/api/summary
     │ MCP query: {mcpUrl}
-    │ MCP token: {mcpToken?.Shown ?? "none"}
-    │ Browser     : run with STARLING_TELEMETRY_DAEMON=http://localhost:{httpPort}
+    │ Token       : {daemonToken.Shown}
+    │ Browser     : run with STARLING_TELEMETRY_DAEMON=http://localhost:{httpPort} STARLING_TELEMETRY_DAEMON_TOKEN={daemonToken.Shown}
     └────────────────────────────────────────────────────────────────────────
     """);
 
@@ -59,12 +59,12 @@ app.Lifetime.ApplicationStopping.Register(() =>
 });
 
 await app.RunAsync();
-return;
+return 0;
 
 // ── helpers ────────────────────────────────────────────────────────────────
 // An empty or missing value makes the daemon generate a token, which the banner shows. A token from the environment
-// is never printed. Null for an invalid token, which leaves the MCP server off.
-static (McpClientAccess.Bearer Access, string Shown)? ResolveMcpToken(string? configured)
+// is never printed. Null for an invalid token: every port needs the token, so the daemon does not start.
+static (McpClientAccess.Bearer Access, string Shown)? ResolveToken(string? configured)
 {
     if (string.IsNullOrEmpty(configured))
     {
@@ -74,13 +74,11 @@ static (McpClientAccess.Bearer Access, string Shown)? ResolveMcpToken(string? co
 
     try
     {
-        return (new McpClientAccess.Bearer(configured), "$STARLING_DAEMON_MCP_TOKEN");
+        return (new McpClientAccess.Bearer(configured), "$STARLING_DAEMON_TOKEN");
     }
     catch (ArgumentException ex)
     {
-        Console.Error.WriteLine(
-            $"[daemon] STARLING_DAEMON_MCP_TOKEN is not a valid token ({ex.Message}); MCP disabled. " +
-            "REST + OpenTelemetry Protocol still active.");
+        Console.Error.WriteLine($"[daemon] STARLING_DAEMON_TOKEN is not a valid token ({ex.Message}); the daemon did not start.");
         return null;
     }
 }

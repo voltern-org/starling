@@ -4,13 +4,15 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using OpenTelemetry.Proto.Collector.Logs.V1;
 using OpenTelemetry.Proto.Collector.Metrics.V1;
 using OpenTelemetry.Proto.Collector.Trace.V1;
+using Starling.Mcp;
 using Starling.Telemetry.Daemon.Analysis;
 using Starling.Telemetry.Daemon.Api;
 using Starling.Telemetry.Daemon.Ingestion;
 
 namespace Starling.Telemetry.Daemon;
 
-internal sealed record DaemonOptions(int GrpcPort, int HttpPort);
+// Access: the token every request on both ports must carry.
+internal sealed record DaemonOptions(int GrpcPort, int HttpPort, McpClientAccess.Bearer Access);
 
 /// <summary>
 /// Builds the daemon's web host: the OpenTelemetry Protocol receiver (gRPC +
@@ -46,9 +48,40 @@ internal static class DaemonApp
         var store = app.Services.GetRequiredService<TelemetryIngestStore>();
         var analyzer = app.Services.GetRequiredService<TelemetryAnalyzer>();
 
+        RequireToken(app, opts.Access);
         MapOtlpReceiver(app, store);
         MapQueryApi(app, analyzer, store, opts);
         return app;
+    }
+
+    // Every request on both ports needs the token. Without it, any local process, or a web page that posts to
+    // localhost, could read the telemetry or add false data to it. The middleware runs before an endpoint reads
+    // the body. RFC 6750 §3 gives the challenges: no error code when the request carries no credentials.
+    private static void RequireToken(WebApplication app, McpClientAccess.Bearer access)
+    {
+        app.Use(async (context, next) =>
+        {
+            var credentials = context.Request.Headers.Authorization;
+            if (credentials.Count == 0)
+            {
+                Refuse(context, "Bearer realm=\"starling\"");
+                return;
+            }
+
+            if (credentials.Count != 1 || credentials[0] is not { } only || !access.Matches(only))
+            {
+                Refuse(context, "Bearer realm=\"starling\", error=\"invalid_token\"");
+                return;
+            }
+
+            await next(context);
+        });
+    }
+
+    private static void Refuse(HttpContext context, string challenge)
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        context.Response.Headers.WWWAuthenticate = challenge;
     }
 
     private static void MapOtlpReceiver(WebApplication app, TelemetryIngestStore store)

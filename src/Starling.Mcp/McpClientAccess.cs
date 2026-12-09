@@ -43,8 +43,10 @@ public abstract class McpClientAccess
         /// <summary>A token of 32 random bytes, as unpadded base64url text.</summary>
         public static Bearer Generate() => new(Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)));
 
+        /// <summary>True when <paramref name="authorization"/>, the value of one <c>Authorization</c> header, carries
+        /// the token. The comparison takes the same time for any token of the same length.</summary>
         // RFC 6750 §2.1: credentials = "Bearer" 1*SP b64token. The scheme is case-insensitive (RFC 9110 §11.1).
-        internal bool Matches(string authorization)
+        public bool Matches(string authorization)
         {
             if (authorization.Length <= Scheme.Length
                 || !authorization.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase)

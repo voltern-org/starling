@@ -202,9 +202,10 @@ public static class OtelBootstrap
     /// Convenience bridge for the standalone telemetry daemon. When
     /// <c>STARLING_TELEMETRY_DAEMON</c> is set (e.g. <c>http://localhost:4318</c>)
     /// this points the standard OpenTelemetry Protocol exporter at it over
-    /// HTTP/protobuf, so a host only needs that one env var to stream its
-    /// spans/metrics/logs to the daemon. No Aspire AppHost is required. Existing explicit
-    /// <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>/<c>_PROTOCOL</c> values win (so Aspire
+    /// HTTP/protobuf, and sends <c>STARLING_TELEMETRY_DAEMON_TOKEN</c> as the
+    /// daemon's bearer token. The daemon refuses an export without that token.
+    /// No Aspire AppHost is required. Existing explicit
+    /// <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>/<c>_PROTOCOL</c>/<c>_HEADERS</c> values win (so Aspire
     /// runs are untouched). Call this once at the very top of <c>Main</c>, before
     /// <see cref="AddStarlingTelemetry"/> / <see cref="Initialize"/>.
     /// </summary>
@@ -216,14 +217,25 @@ public static class OtelBootstrap
             return;
         }
 
+        var exportsToDaemon = false;
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT")))
         {
             Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", daemon);
+            exportsToDaemon = true;
         }
 
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_PROTOCOL")))
         {
             Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf");
+        }
+
+        // Only the daemon gets its token. An endpoint set elsewhere, such as the Aspire dashboard, keeps its own headers.
+        var token = Environment.GetEnvironmentVariable("STARLING_TELEMETRY_DAEMON_TOKEN");
+        if (exportsToDaemon
+            && !string.IsNullOrEmpty(token)
+            && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_HEADERS")))
+        {
+            Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_HEADERS", $"Authorization=Bearer {token}");
         }
     }
 

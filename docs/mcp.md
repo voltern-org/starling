@@ -153,9 +153,9 @@ Both MCP endpoints require a bearer token, as the page server does. Each host re
 | Host | Variable | A token the host makes |
 |---|---|---|
 | Headless host | `STARLING_HEADLESS_MCP_TOKEN` | On stderr, as `[mcp] token <token>` |
-| Telemetry daemon | `STARLING_DAEMON_MCP_TOKEN` | On the banner's `MCP token` line |
+| Telemetry daemon | `STARLING_DAEMON_TOKEN` | On the banner's `Token` line |
 
-A host never prints a token from its variable. An invalid token leaves the MCP server off. The daemon's REST routes and OpenTelemetry Protocol (OTLP) ports take no token and answer any local process.
+A host never prints a token from its variable. An invalid token leaves the headless host's MCP server off and stops the daemon. The daemon's REST routes and OpenTelemetry Protocol (OTLP) ports need the same token, as the [daemon README](../src/Starling.Telemetry.Daemon/README.md) describes.
 
 Both expose `browser_telemetry_*` tools and the resources `telemetry://traces`, `telemetry://logs` and `telemetry://metrics`. The tools live in `Starling.Telemetry`, so a host that embeds only the engine does not load OpenTelemetry.
 
