@@ -4,6 +4,8 @@ Starling is an experimental web engine written in .NET. It has its own HTML pars
 
 Version 0.1 is a preview. It targets .NET 11 and is not a sandbox for hostile content.
 
+Add the Six Labors font feed to your project’s NuGet configuration when you install this build. Use the source and package mapping in [Starling’s NuGet configuration](https://github.com/voltern-org/starling/blob/main/nuget.config).
+
 ```csharp
 using Starling.Engine;
 

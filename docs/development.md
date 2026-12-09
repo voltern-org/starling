@@ -50,6 +50,8 @@ ReadyToRun retains intermediate language (IL) and JIT fallback. Add `-p:PublishR
 
 ## Pack the NuGet packages
 
+The engine package depends on the Six Labors preview of `SixLabors.Fonts` for variable-weight composite glyphs. To restore an engine package built from this checkout in another project, add the `sixlabors` source and its package mapping from [nuget.config](../nuget.config) to that project’s NuGet configuration.
+
 Two projects produce the published packages. They share the version in [Directory.Build.props](../Directory.Build.props).
 
 | Package | Project | Contents |

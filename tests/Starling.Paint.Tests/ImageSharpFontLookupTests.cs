@@ -607,7 +607,7 @@ public sealed class ImageSharpFontLookupTests
     /// that instance. Glyph IDs are from the bundled Geist: i (292) is dotlessi
     /// (293) and uni0307 (914); Eogonek (51) is E (36) and uni0328 (932).
     /// </summary>
-    [PendingFact("SixLabors.Fonts 3.2.1 uses the default component outlines for composite glyphs in variable fonts (SixLabors/Fonts#576).")]
+    [SpecFact]
     [Spec("opentype-gvar", "https://learn.microsoft.com/en-us/typography/opentype/spec/gvar", "#point-numbers-and-processing-for-composite-glyphs")]
     [DataRow(100f, 292, 293, 914)]
     [DataRow(900f, 292, 293, 914)]

@@ -3,8 +3,8 @@
 #
 # Checks the Starling.Mcp.Browser package as a NuGet consumer gets it. A new
 # console app outside the repository takes Starling.Mcp.Browser and
-# Starling.Engine from <package-folder> and their other dependencies from
-# nuget.org. The app starts the page MCP server, checks that a request without
+# Starling.Engine from <package-folder>, the SixLabors.Fonts preview from the
+# Six Labors feed and their other dependencies from nuget.org. The app starts the page MCP server, checks that a request without
 # the token gets 401, and loads a page with browser_navigate.
 set -euo pipefail
 
@@ -24,7 +24,19 @@ cat > "$work/nuget.config" <<EOF
     <clear />
     <add key="local" value="$packages" />
     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    <add key="sixlabors" value="https://f.feedz.io/sixlabors/sixlabors/nuget/index.json" />
   </packageSources>
+  <packageSourceMapping>
+    <packageSource key="local">
+      <package pattern="Starling.*" />
+    </packageSource>
+    <packageSource key="sixlabors">
+      <package pattern="SixLabors.Fonts" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
 </configuration>
 EOF
 

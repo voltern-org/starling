@@ -32,7 +32,6 @@ The host displays or encodes those pixels. `RenderAsync` always uses CPU paint, 
 Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 matcher.
 
 - Matching narrows the faces of a family by width, then style, then weight. A variable face is set to the requested weight, width and slant, clamped to the ranges its rule declares.
-- In variable TrueType fonts, composite glyphs can keep their default weight. This affects letters such as `i` in Geist.
 - Each `@font-face` rule is one face, with its own weight, stretch and style ranges, `unicode-range` and `font-display`. Five rules for one family at five weights are five faces.
 - Installed families are matched on the weight, width and slope that each face's OS/2, `head` and `fvar` tables declare. A request for weight 300 gets Helvetica Neue Light, not Regular.
 - The first available font is the first matched face whose `unicode-range` holds the space. A code point that face lacks comes from the later faces in the family list, then from an installed font that has it.
