@@ -189,6 +189,28 @@ h2 {
 }
 .hero-render figcaption code { color: var(--ink-3); font-size: 0.78rem; }
 
+/* ---------- Mission ---------- */
+
+/* Same columns as .use, so the two sections share one vertical line. */
+.mission {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 16px clamp(24px, 4vw, 56px);
+  align-items: start;
+}
+.mission h2 { margin-bottom: 0; }
+
+.mission-body p { margin: 0 0 14px; max-width: 62ch; color: var(--ink-2); }
+.mission-body .mission-statement {
+  margin-bottom: 20px;
+  font-size: clamp(1.35rem, 2.2vw, 1.7rem);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.mission-body .btn { margin-top: 14px; }
+
 /* ---------- Uses ---------- */
 
 .use {
@@ -284,6 +306,7 @@ html.inspecting main h3 { outline: 1px dashed rgba(29, 88, 216, 0.35); outline-o
 
 @media (max-width: 960px) {
   .hero { grid-template-columns: minmax(0, 1fr); }
+  .mission { grid-template-columns: minmax(0, 1fr); }
   .use { grid-template-columns: minmax(0, 1fr); }
 }
 
