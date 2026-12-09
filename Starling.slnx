@@ -9,6 +9,7 @@
     <Project Path="src/Starling.Codecs/Starling.Codecs.csproj" />
     <Project Path="src/Starling.Ipc/Starling.Ipc.csproj" />
     <Project Path="src/Starling.Mcp/Starling.Mcp.csproj" />
+    <Project Path="src/Starling.Mcp.Browser/Starling.Mcp.Browser.csproj" />
     <Project Path="src/Starling.Telemetry/Starling.Telemetry.csproj" />
     <Project Path="src/Starling.Telemetry.Daemon/Starling.Telemetry.Daemon.csproj" />
   </Folder>

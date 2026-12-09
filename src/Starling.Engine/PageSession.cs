@@ -288,6 +288,17 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<RenderedBitmap> RenderAsync(CancellationToken ct = default)
         => ReadAsync(PaintFrame, ct);
 
+    /// <summary>The pixels <see cref="RenderAsync"/> would return, for a caller that does not show them.
+    /// <see cref="NeedsRenderAsync"/> keeps its answer, so the host still draws a frame it has not shown.</summary>
+    public Task<RenderedBitmap> CaptureAsync(CancellationToken ct = default)
+        => ReadAsync(() =>
+        {
+            var shown = _renderedInputs;
+            var frame = PaintFrame();
+            _renderedInputs = shown;
+            return frame;
+        }, ct);
+
     /// <summary>Every element that matches <paramref name="selector"/>, in tree order.</summary>
     /// <exception cref="ArgumentException"><paramref name="selector"/> is blank or not a valid selector list.</exception>
     public Task<IReadOnlyList<PageElement>> QueryAsync(string selector, CancellationToken ct = default)

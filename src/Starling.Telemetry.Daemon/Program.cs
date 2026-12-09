@@ -1,5 +1,5 @@
 using Starling.Mcp;
-using Starling.Mcp.Telemetry;
+using Starling.Telemetry.Mcp;
 using Starling.Telemetry.Daemon;
 using Starling.Telemetry.Daemon.Analysis;
 using Starling.Telemetry.Daemon.Api;
@@ -25,10 +25,12 @@ try
 {
     mcp = new StarlingMcpServer(
         endpoint: new Uri(mcpUrl),
+        identity: new McpServerIdentity(
+            "starling-telemetry-daemon",
+            "Starling Telemetry Daemon",
+            "Use browser_telemetry_* tools to read recent telemetry and lag_* tools to find slow frames and spans."),
         toolGroups: [new TelemetryTools(store.Stream), new TelemetryAnalysisTools(analyzer)],
-        resourceProviders: [new TelemetryResources(store.Stream)],
-        serverName: "starling-telemetry-daemon",
-        serverTitle: "Starling Telemetry Daemon");
+        resourceProviders: [new TelemetryResources(store.Stream)]);
     await mcp.StartAsync();
 }
 catch (Exception ex)

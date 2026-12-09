@@ -5,7 +5,7 @@ using Starling.Headless.Browse;
 using Starling.Headless.Browse.Terminal;
 using Starling.Html.Tokenizer;
 using Starling.Mcp;
-using Starling.Mcp.Telemetry;
+using Starling.Telemetry.Mcp;
 using Starling.Net;
 using Starling.Paint;
 using Starling.Telemetry;
@@ -115,10 +115,12 @@ internal static class Program
         {
             var server = new StarlingMcpServer(
                 endpoint: endpoint,
+                identity: new McpServerIdentity(
+                    "starling-headless",
+                    "Starling Headless",
+                    "Use browser_telemetry_* tools to inspect recent engine telemetry."),
                 toolGroups: [new TelemetryTools(telemetry)],
-                resourceProviders: [new TelemetryResources(telemetry)],
-                serverName: "starling-headless",
-                serverTitle: "Starling Headless");
+                resourceProviders: [new TelemetryResources(telemetry)]);
             server.StartAsync().GetAwaiter().GetResult();
             Console.Error.WriteLine($"[mcp] listening on {server.Endpoint}");
             return server;

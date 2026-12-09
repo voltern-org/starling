@@ -1,181 +1,400 @@
+// SPDX-License-Identifier: Apache-2.0
 using System.Net;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Core;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace Starling.Mcp;
 
+/// <summary>What the server tells a client about itself in <c>initialize</c>.</summary>
+/// <param name="Name">Machine name, such as <c>starling</c>.</param>
+/// <param name="Title">Name shown to a person.</param>
+/// <param name="Instructions">How a model should use the tools this server has.</param>
+public sealed record McpServerIdentity(string Name, string Title, string Instructions);
+
 /// <summary>
-/// Loopback HTTP host for Starling's MCP surface. The transport is provided by
-/// the official C# SDK; this class only adapts Starling tool/resource groups to
-/// the SDK and owns the local endpoint lifetime.
+/// Loopback HTTP host for Starling's Model Context Protocol (MCP) surface. It serves the Streamable HTTP
+/// transport without sessions: each POST is one JSON-RPC message and gets its own transport and server.
 /// </summary>
+/// <remarks>
+/// It needs no web framework, so a native library or a mobile app can host it. The listener is
+/// <see cref="HttpListener"/>, which rejects a request whose Host header is not the endpoint's host.
+/// </remarks>
 public sealed class StarlingMcpServer : IAsyncDisposable
 {
-    private const string DefaultProtocolVersion = "2025-11-25";
+    private const string ProtocolVersion = "2025-11-25";
+    private const string ProtocolVersionHeader = "MCP-Protocol-Version";
 
+    // The versions ModelContextProtocol.Core negotiates. It rejects no header value itself.
+    private static readonly string[] s_supportedProtocolVersions =
+    [
+        "2024-11-05",
+        "2025-03-26",
+        "2025-06-18",
+        ProtocolVersion,
+    ];
+
+    private static readonly JsonTypeInfo<JsonRpcMessage> s_messageTypeInfo =
+        (JsonTypeInfo<JsonRpcMessage>)McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(JsonRpcMessage));
+
+    private static readonly JsonTypeInfo<JsonRpcError> s_errorTypeInfo =
+        (JsonTypeInfo<JsonRpcError>)McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(JsonRpcError));
+
+    private readonly McpServerIdentity _identity;
     private readonly IReadOnlyList<IMcpToolGroup> _toolGroups;
     private readonly IReadOnlyList<IMcpResourceProvider> _resourceProviders;
     private readonly IReadOnlyList<IMcpPromptProvider> _promptProviders;
-    private readonly string _serverName;
-    private readonly string _serverTitle;
-    private readonly string _serverVersion;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Lock _requestsLock = new();
+    private readonly HashSet<Task> _requests = [];
 
-    private WebApplication? _app;
+    private HttpListener? _listener;
+    private Task? _accept;
 
+    /// <summary>Creates a server that listens once <see cref="StartAsync"/> runs.</summary>
+    /// <param name="endpoint">An <c>http</c> URL on a loopback host with a path, such as
+    /// <c>http://127.0.0.1:3078/mcp</c>.</param>
+    /// <param name="identity">The server's name, title and instructions.</param>
+    /// <param name="toolGroups">The tools to serve.</param>
+    /// <param name="resourceProviders">The resources to serve. Null serves none.</param>
+    /// <param name="promptProviders">The prompts to serve. Null serves the default prompts of the tool
+    /// groups.</param>
+    /// <exception cref="ArgumentException">The endpoint is not a loopback <c>http</c> URL with a path.</exception>
     public StarlingMcpServer(
         Uri endpoint,
+        McpServerIdentity identity,
         IEnumerable<IMcpToolGroup> toolGroups,
         IEnumerable<IMcpResourceProvider>? resourceProviders = null,
-        IEnumerable<IMcpPromptProvider>? promptProviders = null,
-        string serverName = "starling",
-        string serverTitle = "Starling",
-        string serverVersion = "0.1.0")
+        IEnumerable<IMcpPromptProvider>? promptProviders = null)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentNullException.ThrowIfNull(identity);
         ArgumentNullException.ThrowIfNull(toolGroups);
 
-        Endpoint = endpoint;
         ValidateEndpoint(endpoint);
-
+        Endpoint = endpoint;
+        _identity = identity;
         _toolGroups = toolGroups.ToArray();
         _resourceProviders = (resourceProviders ?? []).ToArray();
         _promptProviders = (promptProviders ?? StarlingDefaultPrompts.ForToolGroups(_toolGroups)).ToArray();
-        _serverName = serverName;
-        _serverTitle = serverTitle;
-        _serverVersion = serverVersion;
     }
 
     public Uri Endpoint { get; }
 
-    public async Task StartAsync(CancellationToken ct = default)
+    /// <summary>Starts listening. A second call does nothing.</summary>
+    /// <exception cref="HttpListenerException">The port is in use or the system refuses the address.</exception>
+    public Task StartAsync(CancellationToken ct = default)
     {
-        if (_app is not null)
+        ct.ThrowIfCancellationRequested();
+        if (_listener is not null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        var endpoint = Endpoint;
-        var ip = ResolveEndpointAddress(endpoint);
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        var listener = new HttpListener();
+        foreach (var host in ListenHosts(Endpoint))
         {
-            Args = [],
-            ApplicationName = typeof(StarlingMcpServer).Assembly.GetName().Name,
-        });
-
-        builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(k =>
-        {
-            k.Listen(ip, endpoint.Port, o => o.Protocols = HttpProtocols.Http1);
-        });
-
-        builder.Services
-            .AddMcpServer(options =>
-            {
-                options.ProtocolVersion = DefaultProtocolVersion;
-                options.ServerInfo = new Implementation
-                {
-                    Name = _serverName,
-                    Title = _serverTitle,
-                    Version = _serverVersion,
-                    Description = "Starling browser automation and telemetry server.",
-                };
-                options.ServerInstructions =
-                    "Use browser_* tools to drive the visible Starling window and browser_telemetry_* tools to inspect recent engine telemetry.";
-            })
-            .WithHttpTransport(options =>
-            {
-                options.Stateless = true;
-            })
-            .WithStarlingToolGroups(_toolGroups)
-            .WithStarlingResourceProviders(_resourceProviders)
-            .WithStarlingPromptProviders(_promptProviders);
-
-        var app = builder.Build();
-        app.Use(RejectInvalidOrigins);
-        app.MapMcp(endpoint.AbsolutePath);
-
-        _app = app;
-        try
-        {
-            await app.StartAsync(ct).ConfigureAwait(false);
+            listener.Prefixes.Add($"http://{host}:{Endpoint.Port}/");
         }
-        catch
-        {
-            _app = null;
-            await app.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
+
+        listener.Start();
+        _listener = listener;
+        _accept = Task.Run(() => AcceptAsync(listener));
+        return Task.CompletedTask;
     }
 
+    /// <summary>Stops listening and cancels the tool calls in flight.</summary>
     public async ValueTask DisposeAsync()
     {
-        var app = _app;
-        _app = null;
-        if (app is null)
+        var listener = _listener;
+        _listener = null;
+        if (listener is null)
         {
+            _stop.Dispose();
             return;
         }
 
-        await app.StopAsync().ConfigureAwait(false);
-        await app.DisposeAsync().ConfigureAwait(false);
+        await _stop.CancelAsync().ConfigureAwait(false);
+        listener.Stop();
+        if (_accept is { } accept)
+        {
+            await accept.ConfigureAwait(false);
+        }
+
+        Task[] requests;
+        lock (_requestsLock)
+        {
+            requests = [.. _requests];
+        }
+
+        await Task.WhenAll(requests).ConfigureAwait(false);
+        listener.Close();
+        _stop.Dispose();
     }
 
-    private static Task RejectInvalidOrigins(HttpContext context, Func<Task> next)
+    private async Task AcceptAsync(HttpListener listener)
     {
-        if (context.Request.Headers.TryGetValue("Origin", out var originValues))
+        while (!_stop.IsCancellationRequested)
         {
-            foreach (var origin in originValues)
+            HttpListenerContext context;
+            try
             {
-                if (!IsAllowedOrigin(origin))
+                context = await listener.GetContextAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Stop() ends the pending accept this way.
+                return;
+            }
+
+            var request = ServeAsync(context);
+            lock (_requestsLock)
+            {
+                _requests.Add(request);
+            }
+
+            _ = request.ContinueWith(
+                done =>
                 {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    return Task.CompletedTask;
+                    lock (_requestsLock)
+                    {
+                        _requests.Remove(done);
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+    }
+
+    private async Task ServeAsync(HttpListenerContext context)
+    {
+        // Free the accept loop before any request work.
+        await Task.Yield();
+        var response = context.Response;
+        try
+        {
+            await RespondAsync(context.Request, response, _stop.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The client went away, the server is stopping, or a handler failed after the headers were sent.
+            response.Abort();
+            return;
+        }
+
+        try
+        {
+            response.Close();
+        }
+        catch (Exception)
+        {
+            response.Abort();
+        }
+    }
+
+    private async Task RespondAsync(HttpListenerRequest request, HttpListenerResponse response, CancellationToken ct)
+    {
+        if (!string.Equals(request.Url?.AbsolutePath, Endpoint.AbsolutePath, StringComparison.Ordinal))
+        {
+            response.StatusCode = (int)HttpStatusCode.NotFound;
+            return;
+        }
+
+        if (!IsAllowedOrigin(request))
+        {
+            response.StatusCode = (int)HttpStatusCode.Forbidden;
+            return;
+        }
+
+        // Without sessions there is no stream to open with GET and no session to end with DELETE.
+        if (request.HttpMethod != "POST")
+        {
+            response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+            response.AddHeader("Allow", "POST");
+            return;
+        }
+
+        var version = request.Headers[ProtocolVersionHeader];
+        if (!string.IsNullOrEmpty(version) && !s_supportedProtocolVersions.Contains(version, StringComparer.Ordinal))
+        {
+            await WriteErrorAsync(
+                response,
+                HttpStatusCode.BadRequest,
+                $"Bad Request: The MCP-Protocol-Version header value '{version}' is not supported.",
+                ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!Accepts(request, "application/json") || !Accepts(request, "text/event-stream"))
+        {
+            await WriteErrorAsync(
+                response,
+                HttpStatusCode.NotAcceptable,
+                "Not Acceptable: Client must accept both application/json and text/event-stream",
+                ct).ConfigureAwait(false);
+            return;
+        }
+
+        JsonRpcMessage? message;
+        try
+        {
+            message = await JsonSerializer.DeserializeAsync(request.InputStream, s_messageTypeInfo, ct)
+                .ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            message = null;
+        }
+
+        if (message is null)
+        {
+            await WriteErrorAsync(
+                response,
+                HttpStatusCode.BadRequest,
+                "Bad Request: The POST body did not contain a valid JSON-RPC message.",
+                ct).ConfigureAwait(false);
+            return;
+        }
+
+        var transport = new StreamableHttpServerTransport { Stateless = true };
+        await using (transport.ConfigureAwait(false))
+        {
+            var server = McpServer.Create(transport, CreateOptions());
+            await using (server.ConfigureAwait(false))
+            {
+                using var requestEnd = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var run = server.RunAsync(requestEnd.Token);
+                try
+                {
+                    response.ContentType = "text/event-stream";
+                    response.AddHeader("Cache-Control", "no-cache,no-store");
+                    response.SendChunked = true;
+                    var wrote = await transport.HandlePostRequestAsync(message, response.OutputStream, ct)
+                        .ConfigureAwait(false);
+                    if (!wrote)
+                    {
+                        // A notification or a response gets no body.
+                        response.Headers.Remove("Content-Type");
+                        response.Headers.Remove("Cache-Control");
+                        response.SendChunked = false;
+                        response.ContentLength64 = 0;
+                        response.StatusCode = (int)HttpStatusCode.Accepted;
+                    }
+                }
+                finally
+                {
+                    await requestEnd.CancelAsync().ConfigureAwait(false);
+                    try
+                    {
+                        await run.ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
                 }
             }
         }
-
-        return next();
     }
 
-    private static bool IsAllowedOrigin(string? origin)
+    private McpServerOptions CreateOptions()
     {
-        if (string.IsNullOrWhiteSpace(origin))
+        var options = new McpServerOptions
         {
-            return false;
-        }
-
-        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
-        {
-            return false;
-        }
-
-        return uri.Scheme is "http" or "https" && IsLoopbackHost(uri.Host);
-    }
-
-    private static IPAddress ResolveEndpointAddress(Uri endpoint)
-    {
-        var ip = endpoint.Host switch
-        {
-            "localhost" => IPAddress.Loopback,
-            _ when IPAddress.TryParse(endpoint.Host, out var parsed) => parsed,
-            _ => throw new InvalidOperationException("The MCP endpoint must use a loopback host."),
+            ProtocolVersion = ProtocolVersion,
+            ServerInfo = new Implementation
+            {
+                Name = _identity.Name,
+                Title = _identity.Title,
+                Version = typeof(StarlingMcpServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
+            },
+            ServerInstructions = _identity.Instructions,
+            // The server does not outlive the request, so there is no service scope to open.
+            ScopeRequests = false,
         };
-        if (!IPAddress.IsLoopback(ip))
+        options.AddStarlingHandlers(_toolGroups, _resourceProviders, _promptProviders);
+        return options;
+    }
+
+    private static async Task WriteErrorAsync(
+        HttpListenerResponse response,
+        HttpStatusCode status,
+        string message,
+        CancellationToken ct)
+    {
+        var error = new JsonRpcError
         {
-            throw new InvalidOperationException("The MCP endpoint must use a loopback host.");
+            Error = new JsonRpcErrorDetail
+            {
+                Code = -32000,
+                Message = message,
+            },
+        };
+        var body = JsonSerializer.SerializeToUtf8Bytes(error, s_errorTypeInfo);
+        response.StatusCode = (int)status;
+        response.ContentType = "application/json";
+        response.ContentLength64 = body.Length;
+        await response.OutputStream.WriteAsync(body, ct).ConfigureAwait(false);
+    }
+
+    private static bool Accepts(HttpListenerRequest request, string mediaType)
+    {
+        foreach (var accepted in request.AcceptTypes ?? [])
+        {
+            var parameters = accepted.IndexOf(';', StringComparison.Ordinal);
+            var range = (parameters < 0 ? accepted : accepted[..parameters]).Trim();
+            if (range.Equals(mediaType, StringComparison.OrdinalIgnoreCase) || range == "*/*")
+            {
+                return true;
+            }
+
+            var slash = mediaType.IndexOf('/', StringComparison.Ordinal);
+            if (range.EndsWith("/*", StringComparison.Ordinal) &&
+                range.AsSpan(0, range.Length - 1).Equals(mediaType.AsSpan(0, slash + 1), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
 
-        return ip;
+        return false;
+    }
+
+    // A page in a browser can reach a loopback port. Its requests carry an Origin header, so one from any
+    // site that is not itself on loopback is refused.
+    private static bool IsAllowedOrigin(HttpListenerRequest request)
+    {
+        foreach (var origin in request.Headers.GetValues("Origin") ?? [])
+        {
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) ||
+                uri.Scheme is not ("http" or "https") ||
+                !IsLoopbackHost(uri.Host))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // HttpListener serves a request only when its Host header names a registered host. A localhost endpoint
+    // also registers 127.0.0.1, so a client that sends either name gets through.
+    private static IEnumerable<string> ListenHosts(Uri endpoint)
+    {
+        if (endpoint.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return "localhost";
+            yield return IPAddress.Loopback.ToString();
+            yield break;
+        }
+
+        yield return endpoint.Host;
     }
 
     private static void ValidateEndpoint(Uri endpoint)
     {
-        if (endpoint.Scheme != Uri.UriSchemeHttp)
+        if (!endpoint.IsAbsoluteUri || endpoint.Scheme != Uri.UriSchemeHttp)
         {
             throw new ArgumentException("MCP endpoint scheme must be http.", nameof(endpoint));
         }
@@ -193,5 +412,5 @@ public sealed class StarlingMcpServer : IAsyncDisposable
 
     private static bool IsLoopbackHost(string host)
         => host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-           IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip);
+           IPAddress.TryParse(host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip);
 }

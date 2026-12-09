@@ -1,6 +1,6 @@
 # Page sessions
 
-`Starling.Engine.PageSession` owns one live page without a window. Use it from a .NET app or a host that will expose commands. It handles navigation, input, page queries, logs and CPU frames. MCP and CLI integration is planned in the [roadmap](roadmap.md).
+`Starling.Engine.PageSession` owns one live page without a window. Use it from a .NET app or a host that will expose commands. It handles navigation, input, page queries, logs and CPU frames. One call lets an agent drive the session over the [Model Context Protocol](mcp.md). CLI integration is planned in the [roadmap](roadmap.md).
 
 ## Load, inspect and draw a page
 
@@ -65,6 +65,7 @@ For GUI input, see [the host feature matrix](gui-host-input.md).
 | Show or hide the page | `SetVisibilityAsync` |
 | Give or take system focus | `SetFocusAsync` |
 | Get viewport pixels | `RenderAsync` |
+| Get viewport pixels without showing them | `CaptureAsync` |
 | Set device pixels per CSS pixel | `SetDeviceScaleAsync` |
 | Read the next frame's pixel size, or whether it would change | `GetFrameSizeAsync`, `NeedsRenderAsync` |
 
@@ -72,7 +73,7 @@ Coordinates use viewport CSS pixels. Frames use device pixels: the viewport size
 
 After `ResizeAsync` the page gets `resize` on the window and on `visualViewport`. Then each `MediaQueryList` from `matchMedia` whose result flipped gets `change`. A scale change from `SetDeviceScaleAsync` fires the same `change` events. A `keydown` (other than Escape) or a `mousedown` that the session sends gives the page user activation. `navigator.userActivation.isActive` then stays true for 5 seconds of page time.
 
-`NeedsRenderAsync` returns false only when `RenderAsync` would repeat the last frame. It compares layout inputs, scroll offsets, device scale, canvas bitmaps and the documents that frames show with the last render. Layout inputs include DOM and stylesheet changes that can affect rendering, focus, hover state that a stylesheet can read, viewport size, web fonts and animations. A timer or animation-frame loop that changes none of these leaves the frame clean. Setting `document.title` normally leaves it clean too. A host loop can call `AdvanceAsync`, then render only when `NeedsRenderAsync` is true. `ScrollToAsync` uses absolute document offsets. Selector clicks target the first match and send mouse events at `(0, 0)` without scrolling it into view. Use coordinate clicks to test hit targets.
+`NeedsRenderAsync` returns false only when `RenderAsync` would repeat the last frame. It compares layout inputs, scroll offsets, device scale, canvas bitmaps and the documents that frames show with the last render. Layout inputs include DOM and stylesheet changes that can affect rendering, focus, hover state that a stylesheet can read, viewport size, web fonts and animations. A timer or animation-frame loop that changes none of these leaves the frame clean. Setting `document.title` normally leaves it clean too. A host loop can call `AdvanceAsync`, then render only when `NeedsRenderAsync` is true. `CaptureAsync` returns the same pixels as `RenderAsync` and leaves the `NeedsRenderAsync` answer as it was, so a screenshot for a tool does not hide a frame from the host. `ScrollToAsync` uses absolute document offsets.
 
 A load of a page with scripts returns at the page's first frame. That frame comes once the parser-blocking scripts, style sheets and fonts are done, before `defer`, `async` and module scripts, `DOMContentLoaded`, images and `load`. The rest of the load runs in later calls, and `PageState.Loading` is true until `load` fires or the load stops. The C interface reads it with `starling_loading`.
 

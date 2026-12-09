@@ -2,6 +2,8 @@
 using Starling.Common;
 using Starling.Common.Image;
 using Starling.Engine;
+using Starling.Mcp;
+using Starling.Mcp.Browser;
 
 namespace Starling.Native;
 
@@ -14,6 +16,8 @@ internal sealed unsafe class NativeSession(PageSession page)
     private NativeLoad? _load;
     private NativeFailure? _lastFailure;
     private LoadFrameCallback? _loadFrame;
+    private readonly Lock _mcpLock = new();
+    private StarlingMcpServer? _mcp;
 
     // Not disposed: a stop on another thread may still be cancelling it, and it owns no timer or wait handle.
     private sealed class NativeLoad
@@ -81,6 +85,31 @@ internal sealed unsafe class NativeSession(PageSession page)
         if (!Page.Stop())
         {
             current.Abandon.Cancel();
+        }
+    }
+
+    /// <summary>Starts the Model Context Protocol server for this page.</summary>
+    /// <exception cref="InvalidOperationException">The server is already running.</exception>
+    public void StartMcp(Uri endpoint)
+    {
+        lock (_mcpLock)
+        {
+            if (_mcp is not null)
+            {
+                throw new InvalidOperationException($"The MCP server is already running at {_mcp.Endpoint}.");
+            }
+
+            _mcp = PageMcpServer.StartAsync(Page, endpoint, CancellationToken.None).GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>Stops the server and cancels its tool calls in flight. Does nothing when it is not running.</summary>
+    public void StopMcp()
+    {
+        lock (_mcpLock)
+        {
+            _mcp?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            _mcp = null;
         }
     }
 

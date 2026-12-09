@@ -313,8 +313,7 @@ License: Apache-2.0.
 
 ## Model Context Protocol C# SDK
 
-Packages: `ModelContextProtocol`, `ModelContextProtocol.Core` and
-`ModelContextProtocol.AspNetCore`. `Starling.Mcp` uses them.
+Package: `ModelContextProtocol.Core`. `Starling.Mcp` uses it.
 
 Source: <https://github.com/modelcontextprotocol/csharp-sdk>
 

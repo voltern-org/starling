@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace Starling.Mcp;
 
@@ -35,66 +35,54 @@ public static class StarlingMcpSdkBridge
     private static readonly JsonElement EmptyObjectInputSchema = ParseSchema(
         """{"type":"object","additionalProperties":false}""");
 
-    public static IMcpServerBuilder WithStarlingToolGroups(
-        this IMcpServerBuilder builder,
-        IReadOnlyList<IMcpToolGroup> toolGroups)
+    /// <summary>Sets the tool, resource and prompt handlers of <paramref name="options"/> from the groups.
+    /// A capability with no group stays off.</summary>
+    public static void AddStarlingHandlers(
+        this McpServerOptions options,
+        IReadOnlyList<IMcpToolGroup> toolGroups,
+        IReadOnlyList<IMcpResourceProvider> resourceProviders,
+        IReadOnlyList<IMcpPromptProvider> promptProviders)
     {
-        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(toolGroups);
-
-        return builder
-            .WithListToolsHandler((_, _) =>
-                new ValueTask<ListToolsResult>(new ListToolsResult
-                {
-                    Tools = BuildTools(toolGroups),
-                }))
-            .WithCallToolHandler(async (context, ct) =>
-                await CallToolAsync(toolGroups, context.Params, ct).ConfigureAwait(false));
-    }
-
-    public static IMcpServerBuilder WithStarlingResourceProviders(
-        this IMcpServerBuilder builder,
-        IReadOnlyList<IMcpResourceProvider> resourceProviders)
-    {
-        ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(resourceProviders);
+        ArgumentNullException.ThrowIfNull(promptProviders);
 
-        if (resourceProviders.Count == 0)
+        var handlers = options.Handlers;
+        handlers.ListToolsHandler = (_, _) =>
+            new ValueTask<ListToolsResult>(new ListToolsResult
+            {
+                Tools = BuildTools(toolGroups),
+            });
+        handlers.CallToolHandler = async (context, ct) =>
+            await CallToolAsync(toolGroups, RequireParams(context.Params), ct).ConfigureAwait(false);
+
+        if (resourceProviders.Count > 0)
         {
-            return builder;
-        }
-
-        return builder
-            .WithListResourcesHandler((_, _) =>
+            handlers.ListResourcesHandler = (_, _) =>
                 new ValueTask<ListResourcesResult>(new ListResourcesResult
                 {
                     Resources = BuildResources(resourceProviders),
-                }))
-            .WithReadResourceHandler(async (context, ct) =>
-                await ReadResourceAsync(resourceProviders, context.Params, ct).ConfigureAwait(false));
-    }
-
-    public static IMcpServerBuilder WithStarlingPromptProviders(
-        this IMcpServerBuilder builder,
-        IReadOnlyList<IMcpPromptProvider> promptProviders)
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentNullException.ThrowIfNull(promptProviders);
-
-        if (promptProviders.Count == 0)
-        {
-            return builder;
+                });
+            handlers.ReadResourceHandler = async (context, ct) =>
+                await ReadResourceAsync(resourceProviders, RequireParams(context.Params), ct).ConfigureAwait(false);
         }
 
-        return builder
-            .WithListPromptsHandler((_, _) =>
+        if (promptProviders.Count > 0)
+        {
+            handlers.ListPromptsHandler = (_, _) =>
                 new ValueTask<ListPromptsResult>(new ListPromptsResult
                 {
                     Prompts = BuildPrompts(promptProviders),
-                }))
-            .WithGetPromptHandler(async (context, ct) =>
-                await GetPromptAsync(promptProviders, context.Params, ct).ConfigureAwait(false));
+                });
+            handlers.GetPromptHandler = async (context, ct) =>
+                await GetPromptAsync(promptProviders, RequireParams(context.Params), ct).ConfigureAwait(false);
+        }
     }
+
+    private static T RequireParams<T>(T? value)
+        where T : class
+        => value ?? throw new McpProtocolException("The request has no params.", McpErrorCode.InvalidParams);
 
     private static IList<Tool> BuildTools(IEnumerable<IMcpToolGroup> groups)
     {
@@ -166,12 +154,20 @@ public static class StarlingMcpSdkBridge
     private static CallToolResult ToCallToolResult(McpToolResult result)
     {
         var text = result.StructuredContent.ToJsonString();
+        List<ContentBlock> content = [new TextContentBlock { Text = text }];
+        if (result.Image is { } image)
+        {
+            content.Add(new ImageContentBlock
+            {
+                // The SDK takes the base64 text as UTF-8 bytes.
+                Data = System.Text.Encoding.ASCII.GetBytes(Convert.ToBase64String(image.Data.Span)),
+                MimeType = image.MimeType,
+            });
+        }
+
         return new CallToolResult
         {
-            Content =
-            [
-                new TextContentBlock { Text = text },
-            ],
+            Content = content,
             StructuredContent = ParseSchema(text),
             IsError = result.IsError,
         };
@@ -385,6 +381,7 @@ public static class StarlingMcpSdkBridge
             or "browser_network"
             or "browser_query"
             or "browser_computed_style"
+            or "browser_screenshot"
             or "browser_telemetry_traces"
             or "browser_telemetry_logs"
             or "browser_telemetry_metrics"

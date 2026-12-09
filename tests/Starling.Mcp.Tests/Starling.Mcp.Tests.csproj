@@ -9,6 +9,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Starling.Mcp\Starling.Mcp.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Mcp.Browser\Starling.Mcp.Browser.csproj" />
     <ProjectReference Include="..\..\src\Starling.Telemetry\Starling.Telemetry.csproj" />
   </ItemGroup>
 </Project>

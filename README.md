@@ -15,7 +15,7 @@ dotnet tool install --global Starling
 starling render https://example.com -o example.png
 ```
 
-The [Model Context Protocol (MCP) server](docs/mcp.md) exposes telemetry. Browser-control integration and a Chrome DevTools Protocol (CDP) server are planned.
+The [Model Context Protocol (MCP) server](docs/mcp.md) lets an agent drive a page that any host embeds, and exposes telemetry. A Chrome DevTools Protocol (CDP) server is planned.
 
 ## Quick start
 

@@ -48,10 +48,10 @@ internal static class StarlingDefaultPrompts
             {
                 "starling_inspect_page" => new McpPromptResult(
                     "Inspect the current Starling page.",
-                    "Use browser_inspect first. If the page has visible issues, use browser_screenshot_viewport and browser_query for the key selectors. Summarize URL, title, load state, visible content, console errors, and likely next action."),
+                    "Use browser_inspect first. If the page has visible issues, use browser_screenshot and browser_query for the key selectors. Summarize URL, title, load state, visible content, console errors, and likely next action."),
                 "starling_debug_render" => new McpPromptResult(
                     "Debug the current Starling render.",
-                    "Use browser_screenshot_viewport, browser_inspect, browser_computed_style, browser_console, and browser_network. Compare expected vs actual rendering. Name the smallest likely engine subsystem involved and the next test to add."),
+                    "Use browser_screenshot, browser_inspect, browser_computed_style, browser_console, and browser_network. Compare expected vs actual rendering. Name the smallest likely engine subsystem involved and the next test to add."),
                 _ => throw new ArgumentException($"Unknown prompt: {name}", nameof(name)),
             });
     }

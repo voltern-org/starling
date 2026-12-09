@@ -2,6 +2,8 @@
 using Starling.Common;
 using Starling.Common.Image;
 using Starling.Engine;
+using Starling.Mcp;
+using Starling.Mcp.Browser;
 
 namespace Starling.Samples.MauiBrowser;
 
@@ -26,10 +28,13 @@ internal sealed class BrowserHost : IAsyncDisposable
 {
     private static readonly TimeSpan ActiveFrameInterval = TimeSpan.FromMilliseconds(33);
     private static readonly TimeSpan IdleFrameInterval = TimeSpan.FromSeconds(1);
+    private static readonly string? s_mcpUrl =
+        Environment.GetEnvironmentVariable("STARLING_MCP_URL") is { Length: > 0 } url ? url : null;
 
     private readonly CancellationTokenSource _life = new();
     private BrowserInputQueue? _input;
     private PageSession? _session;
+    private StarlingMcpServer? _mcp;
     private Surface _surface = new(default, 1);
     private Surface _applied;
     private CancellationTokenSource? _navigation;
@@ -73,6 +78,11 @@ internal sealed class BrowserHost : IAsyncDisposable
             return;
         }
         _surface = surface;
+        if (_session is null && surface.Viewport.Width >= 1 && s_mcpUrl is not null)
+        {
+            await ServeAgentsAsync(s_mcpUrl);
+            return;
+        }
         if (!_hasPage || _resizing)
         {
             return;
@@ -132,11 +142,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         StatusChanged?.Invoke(this, new LoadStatus.Loading());
         try
         {
-            if (_session is null)
-            {
-                _applied = _surface;
-                _session = new PageSession(new RenderOptions(_applied.Viewport, 16) { DeviceScaleFactor = _applied.Scale });
-            }
+            EnsureSession();
             var result = await Run(s => load(s, navigation.Token));
             navigation.Token.ThrowIfCancellationRequested();
             if (result.IsErr)
@@ -144,11 +150,7 @@ internal sealed class BrowserHost : IAsyncDisposable
                 StatusChanged?.Invoke(this, new LoadStatus.Failed(result.Error.Message));
                 return;
             }
-            var state = result.Value;
-            _input ??= new BrowserInputQueue(_session, PublishAsync,
-                message => StatusChanged?.Invoke(this, new LoadStatus.Failed(message)), _life.Token);
-            _hasPage = true;
-            state = await ApplySurfaceAsync() ?? state;
+            var state = await ShowPageAsync(result.Value);
             StatusChanged?.Invoke(this, new LoadStatus.Idle());
             await PublishAsync(state);
             _frames ??= FrameLoopAsync(_life.Token);
@@ -196,8 +198,17 @@ internal sealed class BrowserHost : IAsyncDisposable
             while (true)
             {
                 await Task.Delay(_frameInterval, ct);
-                var state = await Run(s => s.AdvanceAsync(ct: ct));
-                await PublishAsync(state);
+                PageState state;
+                try
+                {
+                    state = await Run(s => s.AdvanceAsync(ct: ct));
+                }
+                catch (NoPageLoadedException)
+                {
+                    // The loop runs before the first page when agents are served.
+                    continue;
+                }
+                await PublishAsync(_hasPage ? state : await ShowPageAsync(state));
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -207,6 +218,41 @@ internal sealed class BrowserHost : IAsyncDisposable
         {
             StatusChanged?.Invoke(this, new LoadStatus.Failed(ex.Message));
         }
+    }
+
+    // An agent can load the first page, so the session and the frame loop start before any page.
+    private async Task ServeAgentsAsync(string url)
+    {
+        var session = EnsureSession();
+        try
+        {
+            _mcp = await PageMcpServer.StartAsync(session, new Uri(url), _life.Token);
+        }
+        catch (Exception ex) when (ex is UriFormatException or ArgumentException or System.Net.HttpListenerException)
+        {
+            StatusChanged?.Invoke(this, new LoadStatus.Failed($"MCP server: {ex.Message}"));
+            return;
+        }
+        _frames ??= FrameLoopAsync(_life.Token);
+    }
+
+    private PageSession EnsureSession()
+    {
+        if (_session is null)
+        {
+            _applied = _surface;
+            _session = new PageSession(new RenderOptions(_applied.Viewport, 16) { DeviceScaleFactor = _applied.Scale });
+        }
+        return _session;
+    }
+
+    // The first page, from the address bar or from an agent, starts input and takes the current surface.
+    private async Task<PageState> ShowPageAsync(PageState state)
+    {
+        _input ??= new BrowserInputQueue(EnsureSession(), PublishAsync,
+            message => StatusChanged?.Invoke(this, new LoadStatus.Failed(message)), _life.Token);
+        _hasPage = true;
+        return await ApplySurfaceAsync() ?? state;
     }
 
     private readonly record struct Surface(ViewportSize Viewport, double Scale);
@@ -227,6 +273,10 @@ internal sealed class BrowserHost : IAsyncDisposable
         if (_frames is { } frames)
         {
             await frames;
+        }
+        if (_mcp is { } mcp)
+        {
+            await mcp.DisposeAsync();
         }
         if (_session is { } session)
         {

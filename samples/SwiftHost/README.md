@@ -48,6 +48,8 @@ Set `STARLING_PLUGIN_URL` to show a second page in a 300-point sidebar on the le
 
 Set `STARLING_PLUGIN_WASM` to the path of a WebAssembly plugin to show it in the same sidebar instead. The plugin returns draw operations and Starling paints them, with no page. [ui.wit](../WasmDirectPlugin/Plugin/wit/ui.wit) defines the contract and [WasmDirectPlugin](../WasmDirectPlugin) is an example: a list of bookmarks. When the plugin calls `open-url`, the main page opens the address. The app exits with an error when both variables are set.
 
+Set `STARLING_MCP_URL` to a loopback URL such as `http://127.0.0.1:3078/mcp` to let an agent drive the main page over the [Model Context Protocol](../../docs/mcp.md). The app calls `starling_mcp_start` once at start.
+
 In both modes the main page opens only `http` and `https` addresses with a host. It ignores any other request.
 
 To run the app you built yourself with the example plugin, publish the plugin first:

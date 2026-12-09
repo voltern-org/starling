@@ -6,7 +6,7 @@ Starling is an embeddable web engine for .NET applications, agents and scripts. 
 
 - [PageSession](page-session.md) provides navigation, basic input, page queries, diagnostics and CPU frames. The host drives frame advances and displays the pixels.
 - The CLI renders pages and inspects HTML tokens. `parse`, `style`, `layout` and `js` remain stubs.
-- The [MCP server](mcp.md) exposes telemetry. Browser-control tools still need a host.
+- The [MCP server](mcp.md) lets an agent drive a `PageSession` in any host, from .NET or through the C interface. It also exposes telemetry. The CLI does not start it for a page yet.
 - The [JavaScript engine](javascript.md) targets ECMAScript, ECMA-402 and stage 3 proposals such as Temporal and ShadowRealm. Decorators run but cannot yet replace the decorated value or add initializers.
 
 The engine is experimental. It is not a sandbox or an HTML sanitizer. Embedding applications must set their own content and network trust policy.
@@ -15,7 +15,7 @@ The engine is experimental. It is not a sandbox or an HTML sanitizer. Embedding 
 
 | Order | Outcome | Acceptance |
 |---|---|---|
-| 1. MCP and CLI | Host the browser tools on `PageSession`, add matching CLI actions and implement the existing CLI stubs. | Exercise each tool and command against pages served by Aspire `sites`. |
+| 1. MCP and CLI | Start the browser tools from the CLI, add matching CLI actions and implement the existing CLI stubs. | Exercise each tool and command against pages served by Aspire `sites`. |
 | 2. Embedding samples | Minimal .NET MAUI, Uno and Avalonia applications that display CPU frames and forward input. | Each sample builds and can display a page, follow a link and send input. No browser chrome. |
 | 3. CDP | A Chrome DevTools Protocol server over the same page-session API. | A Puppeteer or Playwright script can navigate, evaluate and capture a page. |
 

@@ -2,9 +2,10 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using Starling.Telemetry;
 
-namespace Starling.Mcp.Telemetry;
+using Starling.Mcp;
+
+namespace Starling.Telemetry.Mcp;
 
 /// <summary>
 /// MCP tool group that delivers Starling's own OpenTelemetry

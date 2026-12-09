@@ -1,6 +1,7 @@
-using Starling.Telemetry;
 
-namespace Starling.Mcp.Telemetry;
+using Starling.Mcp;
+
+namespace Starling.Telemetry.Mcp;
 
 /// <summary>
 /// MCP resource provider for telemetry snapshots. Exposes three read-only

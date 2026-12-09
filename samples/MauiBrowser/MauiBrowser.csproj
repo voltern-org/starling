@@ -28,6 +28,7 @@
     <PackageReference Include="Microsoft.Maui.Controls" />
     <Compile Include="../BrowserInput/BrowserInputQueue.cs" Link="BrowserInputQueue.cs" />
     <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Mcp.Browser\Starling.Mcp.Browser.csproj" />
   </ItemGroup>
 
   <!-- Wasmtime ships no Mac Catalyst native library. Bundle the macOS arm64 build. -->

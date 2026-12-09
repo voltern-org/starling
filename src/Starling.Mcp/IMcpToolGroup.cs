@@ -38,4 +38,11 @@ public interface IMcpToolGroup
 /// shape (<c>{content: [{type: "text", text: ...}], structuredContent, isError}</c>),
 /// stringifying <see cref="StructuredContent"/> for the text channel.
 /// </summary>
-public sealed record McpToolResult(JsonNode StructuredContent, bool IsError = false);
+public sealed record McpToolResult(JsonNode StructuredContent, bool IsError = false)
+{
+    /// <summary>An image the result also carries, such as a screenshot. Null when the tool returns none.</summary>
+    public McpToolImage? Image { get; init; }
+}
+
+/// <summary>Encoded image bytes and their MIME type, such as <c>image/png</c>.</summary>
+public sealed record McpToolImage(ReadOnlyMemory<byte> Data, string MimeType);

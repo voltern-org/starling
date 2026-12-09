@@ -15,8 +15,7 @@
     <PackageVersion Include="SixLabors.ImageSharp.Drawing.WebGPU" Version="1.1.3" />
     <PackageVersion Include="SixLabors.Fonts" Version="3.2.1" />
 
-    <PackageVersion Include="ModelContextProtocol" Version="1.4.1" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="1.4.1" />
+    <PackageVersion Include="ModelContextProtocol.Core" Version="1.4.1" />
 
     <!-- Standalone telemetry daemon (Starling.Telemetry.Daemon): an OTLP
          receiver that ingests the browser's spans/metrics/logs over gRPC

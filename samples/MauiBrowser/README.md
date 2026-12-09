@@ -34,6 +34,16 @@ tools/run-maui-browser.sh --aot
 
 The script rebuilds when the sample, shared browser input, engine source or root build settings change. Otherwise it starts the existing app. A second run waits while another run builds.
 
+## Let an agent drive the page
+
+Set `STARLING_MCP_URL` to a loopback URL to start the [Model Context Protocol server](../../docs/mcp.md) on the page session:
+
+```bash
+STARLING_MCP_URL=http://127.0.0.1:3078/mcp tools/run-maui-browser.sh
+```
+
+The host calls `PageMcpServer.StartAsync` when the window first has a size, so an agent can load the first page.
+
 ## Native AOT
 
 The Native AOT publish excludes the iOS static libraries of the opt-in WebGPU backend and turns off Silk.NET's static SDL binding. Mac Catalyst would otherwise link those iOS libraries and fail. To drop the SDL symbols, the project edits `_ProcessedReferenceNativeSymbol`, a private item of the Mac Catalyst SDK. An SDK update can break this.

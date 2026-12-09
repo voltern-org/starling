@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
+    <ProjectReference Include="..\Starling.Mcp\Starling.Mcp.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Wired into the GUI (HostBuilder-shaped MauiAppBuilder) and the
@@ -12,5 +13,8 @@
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Starling.Mcp.Tests" />
   </ItemGroup>
 </Project>

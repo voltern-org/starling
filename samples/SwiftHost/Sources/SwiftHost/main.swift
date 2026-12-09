@@ -10,6 +10,9 @@ let session: EngineSession
 let plugin: Plugin?
 do {
     session = try EngineSession(width: Int(pageSize.width), height: Int(pageSize.height))
+    if let mcpURL = environment["STARLING_MCP_URL"], !mcpURL.isEmpty {
+        try session.startMCP(at: mcpURL)
+    }
     switch (environment["STARLING_PLUGIN_URL"], environment["STARLING_PLUGIN_WASM"]) {
     case (let url?, nil):
         plugin = .page(try EngineSession(width: pluginWidth, height: Int(pageSize.height)), url: url)

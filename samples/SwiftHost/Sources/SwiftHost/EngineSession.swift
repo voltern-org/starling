@@ -280,6 +280,16 @@ actor EngineSession {
         return StepResult(frame: frame, state: state, cursor: cursor, load: load, copied: copied, errors: errors)
     }
 
+    /// Lets an agent drive this page over the Model Context Protocol at `url`, an http URL on a loopback host.
+    /// The engine serves it on its own threads until the session ends.
+    nonisolated func startMCP(at url: String) throws(EngineError) {
+        guard starling_mcp_start(handle, url) == 0 else {
+            throw EngineError(
+                code: .other,
+                description: starling_last_error().map { String(cString: $0) } ?? "unknown engine failure")
+        }
+    }
+
     /// Cancels the load in flight. The engine allows this call from another thread while a load blocks.
     nonisolated func stop() {
         starling_stop(handle)

@@ -51,6 +51,8 @@ public static unsafe partial class NativeExports
 
         try
         {
+            // Tool calls in flight hold the page, so end them before the page closes.
+            native.StopMcp();
             // Once the session leaves the table no stop can reach its load, so end it here.
             native.Abandon();
             native.Page.DisposeAsync().AsTask().GetAwaiter().GetResult();

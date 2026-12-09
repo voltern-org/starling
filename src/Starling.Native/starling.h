@@ -271,6 +271,24 @@ int32_t starling_session_error_code(starling_session *session);
 int32_t starling_session_error(starling_session *session, char *buffer, size_t capacity, size_t *length);
 
 /*
+ * Starts a Model Context Protocol (MCP) server that lets an agent drive this session's page: load, click,
+ * type, scroll, query and take screenshots. url (UTF-8) is an http URL on a loopback host with a path, such
+ * as http://127.0.0.1:3078/mcp. The server speaks the Streamable HTTP transport without sessions. It runs on
+ * the library's own threads, and its calls take turns with the host's calls on the session, so keep calling
+ * starling_advance and starling_render as before. A request is refused unless its Host header names the
+ * url's host and its Origin header, when present, is a loopback origin. Any process on the machine can
+ * connect. starling_stop also stops a load that an agent started, and the agent's call then fails.
+ * Fails when the server is already running, the url is not as above, or the port is in use.
+ */
+int32_t starling_mcp_start(starling_session *session, const char *url);
+
+/*
+ * Stops the MCP server and cancels its tool calls in flight. Does nothing when it is not running.
+ * starling_session_destroy stops it too.
+ */
+int32_t starling_mcp_stop(starling_session *session);
+
+/*
  * One instance of a core WebAssembly module that implements the ui world of starling:plugin@0.1.0. The
  * module returns draw operations and Starling paints them; it runs no HTML, CSS or JavaScript. Use a plugin
  * from one thread at a time. Failures set starling_last_error only. After the module traps, every call that

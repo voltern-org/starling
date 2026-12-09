@@ -14,4 +14,14 @@ public static class PngOutput
         using var image = Image.WrapMemory<Rgba32>(bitmap.Rgba.AsMemory(), bitmap.Width, bitmap.Height);
         image.SaveAsPng(path);
     }
+
+    /// <summary>Encodes the rendered RGBA pixels as PNG bytes.</summary>
+    public static byte[] ToPng(this RenderedBitmap bitmap)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        using var image = Image.WrapMemory<Rgba32>(bitmap.Rgba.AsMemory(), bitmap.Width, bitmap.Height);
+        using var png = new MemoryStream();
+        image.SaveAsPng(png);
+        return png.ToArray();
+    }
 }

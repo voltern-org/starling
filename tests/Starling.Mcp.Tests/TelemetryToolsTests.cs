@@ -4,7 +4,7 @@ using System.Text.Json;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
 using Starling.Common.Diagnostics;
-using Starling.Mcp.Telemetry;
+using Starling.Telemetry.Mcp;
 using Starling.Telemetry;
 
 namespace Starling.Mcp.Tests;

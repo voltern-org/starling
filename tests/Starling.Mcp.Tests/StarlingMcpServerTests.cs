@@ -4,7 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
-using Starling.Mcp.Telemetry;
+using Starling.Telemetry.Mcp;
 using Starling.Telemetry;
 
 namespace Starling.Mcp.Tests;
@@ -263,10 +263,9 @@ public class StarlingMcpServerTests
             var telemetry = new TelemetryStream(logs, activities, metrics);
             var server = new StarlingMcpServer(
                 endpoint: endpoint,
+                identity: new McpServerIdentity("starling-test", "Starling Test Server", "Test instructions."),
                 toolGroups: [new TelemetryTools(telemetry)],
-                resourceProviders: [new TelemetryResources(telemetry)],
-                serverName: "starling-test",
-                serverTitle: "Starling Test Server");
+                resourceProviders: [new TelemetryResources(telemetry)]);
             await server.StartAsync();
             var http = new HttpClient { BaseAddress = endpoint };
             return new TestServerFixture(server, telemetry, http, endpoint);

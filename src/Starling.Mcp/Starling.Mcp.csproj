@@ -4,14 +4,9 @@
          on purpose (interchangeable result types across method arms — error vs.
          result objects). Matches the GUI's existing suppression. -->
     <NoWarn>$(NoWarn);CA1859</NoWarn>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="ModelContextProtocol" />
-    <PackageReference Include="ModelContextProtocol.AspNetCore" />
-    <ProjectReference Include="..\Starling.Telemetry\Starling.Telemetry.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <InternalsVisibleTo Include="Starling.Mcp.Tests" />
+    <PackageReference Include="ModelContextProtocol.Core" />
   </ItemGroup>
 </Project>
