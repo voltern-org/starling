@@ -23,7 +23,7 @@ public static class HtmlParser
     /// the html5lib conformance harness leaves it <c>false</c>.
     /// </param>
     public static Document Parse(string html, bool scriptingEnabled = false)
-        => HtmlParsing.Backend.Parse(html, scriptingEnabled);
+        => HtmlTreeBuilder.Parse(html, scriptingEnabled, allowDeclarativeShadowRoots: false);
 
     /// <summary>Parses the document that a navigation creates. Its "allow
     /// declarative shadow roots" is true (HTML §7.5.1), so a <c>template</c> with
@@ -32,5 +32,5 @@ public static class HtmlParser
     /// <param name="html">The HTML source to parse.</param>
     /// <param name="scriptingEnabled">The scripting flag, as for <see cref="Parse"/>.</param>
     public static Document ParseNavigatedDocument(string html, bool scriptingEnabled)
-        => HtmlParsing.Backend.ParseWithDeclarativeShadowRoots(html, scriptingEnabled);
+        => HtmlTreeBuilder.Parse(html, scriptingEnabled, allowDeclarativeShadowRoots: true);
 }

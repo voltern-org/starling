@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Starling.Dom;
+using Starling.Html.TreeBuilder;
 
 namespace Starling.Html;
 
@@ -33,7 +34,7 @@ public static class RangeFragmentParsing
                 element = document.CreateElement("body", Element.HtmlNamespace);
             }
 
-            return HtmlParsing.Backend.ParseFragment(markup, element, document);
+            return HtmlTreeBuilder.ParseFragment(markup, element, document, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
         }
     }
 }

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Dom;
+using Starling.Html.TreeBuilder;
 using Starling.Spec;
 
 namespace Starling.Html.Tests;
 
 /// <summary>
 /// HTML §4.12.3 / DOM §4.13.3 — <c>&lt;template&gt;</c> content fragment.
-/// Both parser backends must agree that template children land in the content
-/// fragment, not the normal tree, so these pin the Starling parser's behavior.
+/// Template children land in the content fragment, not the normal tree.
 /// </summary>
 [TestClass]
 public sealed class TemplateContentTests
@@ -85,7 +85,7 @@ public sealed class TemplateContentTests
         // innerHTML on a <template> parses the markup as template content.
         var doc = new Document();
         var tpl = (HtmlTemplateElement)doc.CreateElement("template");
-        var fragment = HtmlParsing.Backend.ParseFragment("<tr><td>c</td></tr>", tpl, doc);
+        var fragment = HtmlTreeBuilder.ParseFragment("<tr><td>c</td></tr>", tpl, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
 
         fragment.TextContent.Should().Be("c");
     }

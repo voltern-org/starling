@@ -3,7 +3,7 @@ using Starling.Css.Cssom;
 using Starling.Css.TypedOm;
 using Starling.Dom;
 using Starling.Dom.Editing;
-using Starling.Html;
+using Starling.Html.TreeBuilder;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
@@ -534,7 +534,7 @@ internal static partial class HtmlDomBindings
     };
 
     internal static DocumentFragment ParseEditingFragment(Element context, string markup) =>
-        HtmlParsing.Backend.ParseFragment(markup, context, context.OwnerDocument!);
+        HtmlTreeBuilder.ParseFragment(markup, context, context.OwnerDocument!, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
 
     private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string commandId) =>
         JsValue.Boolean(self.Editor.QueryCommandEnabled(commandId));

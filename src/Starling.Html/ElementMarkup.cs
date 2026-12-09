@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Html.TreeBuilder;
 
 namespace Starling.Html;
 
@@ -137,7 +138,7 @@ public static class ElementMarkup
         public static Document ParseHTMLUnsafe(string html)
         {
             ArgumentNullException.ThrowIfNull(html);
-            var document = HtmlParsing.Backend.ParseWithDeclarativeShadowRoots(html, scriptingEnabled: false);
+            var document = HtmlTreeBuilder.Parse(html, scriptingEnabled: false, allowDeclarativeShadowRoots: true);
             MarkScriptsStarted(document);
             document.ContentType = "text/html";
             return document;
@@ -149,7 +150,7 @@ public static class ElementMarkup
     private static void UnsafelySetHtml(Node target, Element context, string html)
     {
         using var reactions = new CustomElementReactionScope(context);
-        var fragment = HtmlParsing.Backend.ParseFragmentWithDeclarativeShadowRoots(html, context, context.OwnerDocument ?? new Document());
+        var fragment = HtmlTreeBuilder.ParseFragment(html, context, context.OwnerDocument ?? new Document(), scriptingEnabled: false, allowDeclarativeShadowRoots: true);
         MarkScriptsStarted(fragment);
         target.ReplaceChildren([fragment]);
     }
@@ -172,7 +173,7 @@ public static class ElementMarkup
 
     private static DocumentFragment ParseFragment(Element context, string markup)
     {
-        var fragment = HtmlParsing.Backend.ParseFragment(markup, context, context.OwnerDocument ?? new Document());
+        var fragment = HtmlTreeBuilder.ParseFragment(markup, context, context.OwnerDocument ?? new Document(), scriptingEnabled: false, allowDeclarativeShadowRoots: false);
         foreach (var node in fragment.Descendants())
         {
             if (node is Element { LocalName: "script" } script)

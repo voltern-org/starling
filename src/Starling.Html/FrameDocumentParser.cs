@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Html.TreeBuilder;
 
 namespace Starling.Html;
 
@@ -9,7 +10,7 @@ public static class FrameDocumentParser
     /// restricted by <paramref name="sandboxingFlags"/>.</summary>
     public static Document ParseIframeSrcdoc(string srcdoc, SandboxingFlagSet sandboxingFlags)
     {
-        var document = HtmlParsing.Backend.ParseIframeSrcdoc(srcdoc, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
+        var document = HtmlTreeBuilder.ParseIframeSrcdoc(srcdoc, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
         document.ApplySandboxingFlags(sandboxingFlags);
         document.CharacterSet = "UTF-8";
         return document;
