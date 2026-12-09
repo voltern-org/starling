@@ -29,10 +29,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+/// AppKit routes Command shortcuts through the main menu, so text fields need its Edit items to copy and paste.
+@MainActor
+func mainMenu() -> NSMenu {
+    func menu(_ title: String, _ items: [(String, Selector, String)]) -> NSMenuItem {
+        let submenu = NSMenu(title: title)
+        for (itemTitle, action, key) in items {
+            submenu.addItem(withTitle: itemTitle, action: action, keyEquivalent: key)
+        }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        return item
+    }
+    let bar = NSMenu()
+    bar.addItem(menu("SwiftHost", [("Quit SwiftHost", #selector(NSApplication.terminate(_:)), "q")]))
+    bar.addItem(menu("File", [("Close", #selector(NSWindow.performClose(_:)), "w")]))
+    bar.addItem(menu("Edit", [
+        ("Cut", #selector(NSText.cut(_:)), "x"),
+        ("Copy", #selector(NSText.copy(_:)), "c"),
+        ("Paste", #selector(NSText.paste(_:)), "v"),
+        ("Select All", #selector(NSText.selectAll(_:)), "a"),
+    ]))
+    return bar
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
+app.mainMenu = mainMenu()
 
 Theme.registerFonts()
 let browser = BrowserWindow(session: session, plugin: plugin, pageSize: pageSize)

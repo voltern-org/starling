@@ -108,6 +108,24 @@ int32_t starling_press_key(starling_session *session, const char *key);
 int32_t starling_press_key_with_modifiers(starling_session *session, const char *key, uint32_t modifiers);
 
 /*
+ * The session clipboard, which Control or Meta with C, X or V and navigator.clipboard use. It lives in memory and
+ * is never the operating system clipboard. To copy or cut, read the change count, press the key, and read the
+ * text when the count changed. To paste, set the text from the system clipboard, then press the key.
+ */
+
+/* Writes a count that changes on every write to the session clipboard. */
+int32_t starling_clipboard_change_count(starling_session *session, int64_t *count);
+
+/*
+ * Writes the clipboard's first text/plain item as starling_url writes the URL. Returns 1 when it wrote text, 0 with
+ * length 0 when the clipboard holds no text/plain, and -1 on failure.
+ */
+int32_t starling_clipboard_text(starling_session *session, char *buffer, size_t capacity, size_t *length);
+
+/* Replaces the clipboard with one UTF-8 text/plain item. NULL text empties the clipboard. */
+int32_t starling_set_clipboard_text(starling_session *session, const char *text);
+
+/*
  * Press and release a STARLING_BUTTON_* at viewport CSS pixel (x, y), with the modifiers held. Down dispatches
  * mousedown; a primary down also focuses a form control or tabindex element under the point. The button stays
  * held, and starling_pointer_move reports it in buttons, until up for the same button. Up dispatches mouseup,
@@ -224,7 +242,7 @@ const char *starling_last_error(void);
 #define STARLING_ERROR_STOPPED 2          /* starling_stop cancelled the load before its first frame. */
 #define STARLING_ERROR_NO_PAGE 3          /* The call needs a page and none has loaded. */
 #define STARLING_ERROR_NO_TEXT_FOCUS 4    /* starling_type_text sent its key events but found no focused text control. */
-#define STARLING_ERROR_BUFFER_TOO_SMALL 5 /* The buffer passed to starling_url, starling_title or starling_render was too small. */
+#define STARLING_ERROR_BUFFER_TOO_SMALL 5 /* The buffer passed to starling_url, starling_title, starling_clipboard_text or starling_render was too small. */
 
 /*
  * Code of the last call on this session that returned -1. A later success does not clear it. Any later

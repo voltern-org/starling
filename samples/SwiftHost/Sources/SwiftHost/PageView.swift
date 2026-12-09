@@ -129,6 +129,10 @@ final class PageView: NSView {
                     // AppKit applies a cursor rect only while the pointer is inside it and the window is key.
                     self.window?.invalidateCursorRects(for: self)
                 }
+                if let copied = result.copied {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(copied, forType: .string)
+                }
                 if let frame = result.frame {
                     self.layer?.show(frame)
                 } else if result.load?.kept == true, result.state?.url.isEmpty == true {
@@ -254,6 +258,24 @@ final class PageView: NSView {
         enqueue(.pointerMove(enginePoint(event)))
     }
 
+    // The Edit menu sends these, so Command with C, X, V or A arrives here, not in keyDown.
+    @objc func copy(_ sender: Any?) {
+        enqueue(.copy)
+    }
+
+    @objc func cut(_ sender: Any?) {
+        enqueue(.cut)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        // Read now, so the page pastes what the clipboard held when the user asked.
+        enqueue(.paste(NSPasteboard.general.string(forType: .string)))
+    }
+
+    override func selectAll(_ sender: Any?) {
+        enqueue(.key("a", .meta))
+    }
+
     override func scrollWheel(with event: NSEvent) {
         // AppKit deltas say how far the content moves. DOM deltas say how far the scroll offset moves.
         let scale = event.hasPreciseScrollingDeltas ? 1 : PageView.wheelLinePixels
@@ -268,10 +290,6 @@ final class PageView: NSView {
         let shortcut = !flags.isDisjoint(with: [.command, .control])
         // With Command or Control held, `characters` is a control code or empty, not the key's character.
         let characters = (shortcut ? event.charactersIgnoringModifiers : event.characters) ?? ""
-        if flags.contains(.command), PageView.appKitShortcuts.contains(characters.lowercased()) {
-            super.keyDown(with: event)
-            return
-        }
         if let name = PageView.domKeyNames[event.keyCode] {
             enqueue(.key(name, Modifiers(flags)))
             return
@@ -284,9 +302,6 @@ final class PageView: NSView {
         let composed = !shortcut && flags.contains(.option)
         enqueue(text.count == 1 && !composed ? .key(text, Modifiers(flags)) : .text(text))
     }
-
-    /// Quit and Close.
-    private static let appKitShortcuts: Set<String> = ["q", "w"]
 
     private static let middleButtonNumber = 2
 

@@ -65,11 +65,24 @@ enum Input: Sendable {
     case text(String)
     /// A DOM key name such as `Enter`, or one character.
     case key(String, Modifiers)
+    /// Meta+C. The step reports the text when the page writes some to the session clipboard.
+    case copy
+    /// Meta+X, reported as `copy` is.
+    case cut
+    /// Meta+V, after the session clipboard takes the system text. Nil empties the session clipboard.
+    case paste(String?)
 
     /// Whether the input replaces the page, so a failure belongs in the window, not the log.
     var isLoad: Bool {
         switch self {
         case .navigate, .back, .forward, .reload: true
+        default: false
+        }
+    }
+
+    var copies: Bool {
+        switch self {
+        case .copy, .cut: true
         default: false
         }
     }
@@ -153,6 +166,8 @@ struct StepResult: Sendable {
     let cursor: PageCursor?
     /// The outcome of the last load in the step. Nil when the step had no load.
     let load: LoadOutcome?
+    /// The text the last copy or cut in the step put on the session clipboard. Nil when none put text there.
+    let copied: String?
     let errors: [EngineError]
 }
 
@@ -203,7 +218,16 @@ actor EngineSession {
     func step(_ inputs: [Input]) -> StepResult {
         var errors: [EngineError] = []
         var load: LoadOutcome?
+        var copied: String?
         for input in inputs {
+            var changeCount: Int64?
+            if input.copies {
+                do throws(EngineError) {
+                    changeCount = try clipboardChangeCount()
+                } catch {
+                    errors.append(error)
+                }
+            }
             let failure = apply(input) == 0 ? nil : lastFailure()
             if input.isLoad {
                 load = switch failure?.code {
@@ -213,6 +237,16 @@ actor EngineSession {
                 }
             } else if let failure, !EngineSession.isRoutine(failure, of: input) {
                 errors.append(EngineError(code: failure.code, description: "\(input): \(failure)"))
+            }
+            if let changeCount {
+                // A page that cancels the copy and writes nothing leaves the count, so the system clipboard keeps its text.
+                do throws(EngineError) {
+                    if try clipboardChangeCount() != changeCount, let text = try clipboardText() {
+                        copied = text
+                    }
+                } catch {
+                    errors.append(error)
+                }
             }
         }
         if starling_advance(handle) != 0 {
@@ -241,7 +275,7 @@ actor EngineSession {
         } catch {
             errors.append(error)
         }
-        return StepResult(frame: frame, state: state, cursor: cursor, load: load, errors: errors)
+        return StepResult(frame: frame, state: state, cursor: cursor, load: load, copied: copied, errors: errors)
     }
 
     /// Cancels the load in flight. The engine allows this call from another thread while a load blocks.
@@ -287,6 +321,33 @@ actor EngineSession {
         return String(decoding: buffer.prefix(length).map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    private func clipboardChangeCount() throws(EngineError) -> Int64 {
+        var count: Int64 = 0
+        guard starling_clipboard_change_count(handle, &count) == 0 else {
+            throw lastFailure()
+        }
+        return count
+    }
+
+    /// Nil when the session clipboard holds no plain text.
+    private func clipboardText() throws(EngineError) -> String? {
+        var length = 0
+        var buffer = [CChar](repeating: 0, count: 1024)
+        var status = starling_clipboard_text(handle, &buffer, buffer.count, &length)
+        if status < 0, length >= buffer.count {
+            buffer = [CChar](repeating: 0, count: length + 1)
+            status = starling_clipboard_text(handle, &buffer, buffer.count, &length)
+        }
+        switch status {
+        case 0:
+            return nil
+        case 1:
+            return String(decoding: buffer.prefix(length).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        default:
+            throw lastFailure()
+        }
+    }
+
     private func apply(_ input: Input) -> Int32 {
         switch input {
         case .navigate(let url):
@@ -318,6 +379,15 @@ actor EngineSession {
             return starling_type_text(handle, text)
         case .key(let name, let modifiers):
             return starling_press_key_with_modifiers(handle, name, modifiers.rawValue)
+        case .copy:
+            return starling_press_key_with_modifiers(handle, "c", Modifiers.meta.rawValue)
+        case .cut:
+            return starling_press_key_with_modifiers(handle, "x", Modifiers.meta.rawValue)
+        case .paste(let text):
+            guard starling_set_clipboard_text(handle, text) == 0 else {
+                return -1
+            }
+            return starling_press_key_with_modifiers(handle, "v", Modifiers.meta.rawValue)
         }
     }
 

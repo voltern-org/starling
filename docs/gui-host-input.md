@@ -24,7 +24,7 @@ For a new feature, first try the operation through `PageSession`. If the session
 | Select a word or paragraph | Ready. The engine counts presses and selects the word on the second or the paragraph on the third. | Forward each press and release. Advance the session clock. | Ready |
 | Extend a selection | Ready for Shift-click in page text and Shift+arrows in editable text. | Forward Shift on the button press or keystroke. | Ready |
 | Select All | Add a Ctrl/Cmd+A default for ordinary page text. Text controls and editing hosts already handle it. Reuse `Editor.SelectAll()` for the document. | Forward the shortcut when the page has keyboard focus. | Modified keys already reach the engine. |
-| Copy, cut and paste plain text across apps | Ready for page events, editing and the session clipboard. | Forward the edit shortcut and exchange text with the system clipboard. | Add session clipboard access. The key calls already exist. |
+| Copy, cut and paste plain text across apps | Ready for page events, editing and the session clipboard. | Forward the edit shortcut and exchange text with the system clipboard. | Ready |
 | Show the mouse cursor on hover | Ready. `PageState.Cursor` holds the CSS cursor at the last pointer position. | Map each `PageCursor` to a native cursor, such as the I-beam for `Text`. Show the default cursor when the pointer leaves the view. | Ready. Read `starling_cursor` after each pointer call and each `starling_advance`. |
 | Compose text with an input method | Ready for composition start, update, commit and cancel. | Map the platform's text-input callbacks to the four composition operations. | Expose the composition operations. |
 
@@ -49,5 +49,7 @@ Keep the following command sequence in shared host code. Supply the system clipb
 
 - **Copy or cut.** Record `PageSession.Clipboard.ChangeCount`, then send the shortcut. If the count changes and `ReadText()` returns text, write it to the system clipboard. This preserves text supplied by a page's copy handler and leaves the system clipboard intact when the page writes nothing.
 - **Paste.** Read the current system text, load it into the session clipboard, then send the shortcut. If the system has no supported format, clear the session's items first so an earlier copy cannot be pasted.
+
+Native hosts make the same calls through `starling_clipboard_change_count`, `starling_clipboard_text` and `starling_set_clipboard_text`. The [Swift view](../samples/SwiftHost/Sources/SwiftHost/EngineSession.swift) follows this sequence for the Edit menu commands.
 
 Check both directions. Copy a page selection into another app. Then copy different text in that app and paste into a Starling text field. For HTML and other formats, use the [session clipboard items](page-session.md#copy-cut-and-paste).
