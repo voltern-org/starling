@@ -221,7 +221,8 @@ h2 {
   list-style: none;
   border-top: 1px solid var(--ink);
 }
-.gallery figure { margin: 0; }
+/* The name link stretches over the whole figure, so the capture is clickable too. */
+.gallery figure { position: relative; margin: 0; }
 /* The captures share the page's background colour, so each needs its own edge.
    One ratio for all: the widest capture's, so cover trims only the bottom. */
 .gallery img {
@@ -247,7 +248,9 @@ h2 {
   letter-spacing: -0.015em;
   text-decoration: none;
 }
-.gallery figcaption a:hover { text-decoration: underline; }
+.gallery figcaption a::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+.gallery figure:hover figcaption a { color: var(--blue); }
+.gallery figure:hover img { border-color: var(--blue); }
 .gallery .lang {
   justify-self: end;
   padding: 1px 8px;
