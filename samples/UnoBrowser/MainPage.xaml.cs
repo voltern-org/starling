@@ -9,13 +9,16 @@ public sealed partial class MainPage : Page
     private readonly BrowserHost _host = new();
     private readonly PageView _page = new();
     private readonly Window _window;
+    private string? _startUrl;
     private bool _loading;
     private bool _hasPage;
 
-    public MainPage(Window window)
+    /// <summary>Opens <paramref name="startUrl"/> once the page view has a size. Null or blank text opens nothing.</summary>
+    public MainPage(Window window, string? startUrl)
     {
         InitializeComponent();
         _window = window;
+        _startUrl = string.IsNullOrWhiteSpace(startUrl) ? null : startUrl.Trim();
 
         AutomationProperties.SetAutomationId(_page, "PageView");
         PageHost.Child = _page;
@@ -33,13 +36,18 @@ public sealed partial class MainPage : Page
                 _ = _host.ReloadAsync();
             }
         };
-        Address.Submitted += (_, text) =>
+        Address.Submitted += (_, text) => Navigate(text);
+        _page.SizeChanged += (_, _) =>
         {
-            var url = ToUrl(text);
-            Address.SetUrl(url);
-            _ = _host.NavigateAsync(url);
+            _ = _host.ResizeAsync(_page.ActualWidth, _page.ActualHeight);
+
+            // The host drops a navigation made before it has a viewport of at least one pixel.
+            if (_startUrl is { } text && _page.ActualWidth >= 1 && _page.ActualHeight >= 1)
+            {
+                _startUrl = null;
+                Navigate(text);
+            }
         };
-        _page.SizeChanged += (_, _) => _ = _host.ResizeAsync(_page.ActualWidth, _page.ActualHeight);
         _page.ScaleChanged += (_, scale) => _ = _host.SetScaleAsync(scale);
         _page.Input += (_, input) => _host.Send(input);
 
@@ -47,8 +55,23 @@ public sealed partial class MainPage : Page
         _host.Rendered += (_, frame) => _page.Present(frame);
         _host.StatusChanged += (_, status) => Show(status);
 
-        Loaded += (_, _) => Address.BeginEdit();
+        if (_startUrl is null)
+        {
+            Loaded += (_, _) => Address.BeginEdit();
+        }
+        else
+        {
+            Loaded += (_, _) => _page.Focus(FocusState.Programmatic);
+        }
+
         _window.Closed += (_, _) => _ = _host.DisposeAsync().AsTask();
+    }
+
+    private void Navigate(string text)
+    {
+        var url = ToUrl(text);
+        Address.SetUrl(url);
+        _ = _host.NavigateAsync(url);
     }
 
     private void Show(PageState state)

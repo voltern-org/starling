@@ -6,10 +6,10 @@ namespace Starling.Samples.UnoBrowser;
 internal static class Program
 {
     [STAThread]
-    public static void Main()
+    public static void Main(string[] args)
     {
         var host = UnoPlatformHostBuilder.Create()
-            .App(() => new App())
+            .App(() => new App(args.FirstOrDefault()))
             .UseX11()
             .UseLinuxFrameBuffer()
             .UseMacOS()

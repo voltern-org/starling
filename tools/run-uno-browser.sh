@@ -2,18 +2,21 @@
 # tools/run-uno-browser.sh — run the Uno browser sample on the Skia desktop target.
 # Builds it first when it is missing or older than its sources.
 #
-# Usage: tools/run-uno-browser.sh [--aot]
+# Usage: tools/run-uno-browser.sh [--aot] [url]
 #   (default)  Release build on CoreCLR, into artifacts/uno-browser/coreclr
 #   --aot      Native AOT publish, into artifacts/uno-browser/aot
+#   url        URL or absolute file path to open at start
 set -euo pipefail
 
 aot=false
-for arg in "$@"; do
-    case "$arg" in
-        --aot) aot=true ;;
-        *) echo "Usage: $0 [--aot]" >&2; exit 2 ;;
-    esac
-done
+if [[ "${1:-}" == --aot ]]; then
+    aot=true
+    shift
+fi
+if (( $# > 1 )) || [[ "${1:-}" == -* ]]; then
+    echo "Usage: $0 [--aot] [url]" >&2
+    exit 2
+fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 project="$root/samples/UnoBrowser/UnoBrowser.csproj"
@@ -92,4 +95,4 @@ if stale; then
 fi
 release_lock
 
-exec "$exe"
+exec "$exe" "$@"

@@ -10,6 +10,12 @@ The root [global.json](../../global.json) pins Uno.Sdk 7.0.22 under `msbuild-sdk
 dotnet run -c Release
 ```
 
+Pass a URL or an absolute file path to open it at start:
+
+```bash
+dotnet run -c Release -- https://example.com
+```
+
 A Debug build adds the Uno Studio toolbar in the top left corner. It sits over the back and forward buttons. Drag it aside.
 
 ## Run with the script
@@ -24,6 +30,12 @@ Publish and start a Native AOT build instead:
 
 ```bash
 tools/run-uno-browser.sh --aot
+```
+
+Either form takes a URL or an absolute file path as its last argument:
+
+```bash
+tools/run-uno-browser.sh https://example.com
 ```
 
 | Mode | Output | First build |
