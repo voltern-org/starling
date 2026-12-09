@@ -44,4 +44,4 @@ Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` W
 - `js/inspect.js` runs inspect mode. Press I, or use the Inspect button, to see layout boxes.
 - `fonts/` holds Schibsted Grotesk and JetBrains Mono, self-hosted under the SIL Open Font License.
 - `img/` holds the logo and the hero render.
-- `img/samples/` holds window captures of the sample browsers. Each one shows starlingbrowser.com.
+- `img/samples/` holds captures from running sample browsers against the local website preview. ImGui was captured on Linux; the other samples were captured on macOS.
