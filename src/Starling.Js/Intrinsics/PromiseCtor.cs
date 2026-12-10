@@ -360,6 +360,26 @@ public static class PromiseCtor
             return;
         }
 
+        if (reaction is NativeThenReaction native)
+        {
+            realm.Microtasks.Enqueue(() =>
+            {
+                JsValue result;
+                try
+                {
+                    result = native.Run(argument);
+                }
+                catch (JsThrow ex)
+                {
+                    RejectPromise(realm, native.Target, ex.Value);
+                    return;
+                }
+
+                ResolvePromise(realm, native.Target, result);
+            });
+            return;
+        }
+
         var then = (ThenReaction)reaction;
         realm.Microtasks.Enqueue(() =>
         {
@@ -868,11 +888,33 @@ public static class PromiseCtor
     /// reaction job and must not throw. Throws <see cref="JsThrow"/> when
     /// PromiseResolve is abrupt.</summary>
     internal static void AwaitThen(JsRealm realm, JsValue value, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
-    {
-        var promise = (JsPromise)PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
-        AddReactions(realm, promise,
+        => AwaitThen(realm, value,
             new AwaitReaction(PromiseReactionType.Fulfill, onFulfilled),
             new AwaitReaction(PromiseReactionType.Reject, onRejected));
+
+    /// <summary><see cref="AwaitThen(JsRealm, JsValue, Action{JsValue}, Action{JsValue})"/>
+    /// with reactions the caller reuses across awaits.</summary>
+    internal static void AwaitThen(JsRealm realm, JsValue value, AwaitReaction onFulfilled, AwaitReaction onRejected)
+    {
+        var promise = (JsPromise)PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
+        AddReactions(realm, promise, onFulfilled, onRejected);
+    }
+
+    /// <summary>PromiseResolve(%Promise%, <paramref name="value"/>), then
+    /// PerformPromiseThen with engine-code reactions, which settle their own
+    /// target promise. A primitive value queues the fulfill job at once: its
+    /// PromiseResolve would make a fulfilled promise and run no user code.</summary>
+    internal static void ResolveAndThenNative(JsRealm realm, JsValue value,
+        NativeThenReaction onFulfilled, NativeThenReaction onRejected)
+    {
+        if (!value.IsObject)
+        {
+            EnqueueReactionJob(realm, onFulfilled, value);
+            return;
+        }
+
+        var promise = (JsPromise)PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
+        AddReactions(realm, promise, onFulfilled, onRejected);
     }
 
     /// <summary>PromiseResolve(%Promise%, <paramref name="value"/>), then

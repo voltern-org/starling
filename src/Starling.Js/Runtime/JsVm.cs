@@ -7649,9 +7649,10 @@ public sealed partial class JsVm
     {
         try
         {
-            NativeAwait.Await(_runtime.Realm, state.Frame.YieldedValue,
-                v => ResumeAsync(state, v, withThrow: false),
-                r => ResumeAsync(state, r, withThrow: true));
+            var (onFulfilled, onRejected) = state.Frame.AwaitReactions ??= (
+                new AwaitReaction(PromiseReactionType.Fulfill, v => ResumeAsync(state, v, withThrow: false)),
+                new AwaitReaction(PromiseReactionType.Reject, r => ResumeAsync(state, r, withThrow: true)));
+            NativeAwait.Await(_runtime.Realm, state.Frame.YieldedValue, onFulfilled, onRejected);
         }
         catch (JsThrow e)
         {
@@ -7801,25 +7802,13 @@ public sealed partial class JsVm
     {
         var realm = _runtime.Realm;
         var close = done ? null : closeOnRejection;
-
-        var onFulfill = new JsNativeFunction("", (thisV, args) =>
-        {
-            var v = args.Length > 0 ? args[0] : JsValue.Undefined;
-            return IteratorIntrinsics.MakeResult(realm, v, done);
-        }, isConstructor: false);
-        var onReject = JsValue.Undefined;
-        if (close is { } closeRecord)
-        {
-            onReject = JsValue.Object(new JsNativeFunction("", (thisV, args) =>
-            {
-                AbstractOperations.IteratorClose(realm.ActiveVm, closeRecord, isThrowing: true);
-                throw new JsThrow(args.Length > 0 ? args[0] : JsValue.Undefined);
-            }, isConstructor: false));
-        }
-
+        var result = new JsPromise(realm.PromisePrototype);
         try
         {
-            return PromiseCtor.ResolveAndThen(realm, value, JsValue.Object(onFulfill), onReject);
+            PromiseCtor.ResolveAndThenNative(realm, value,
+                new AsyncFromSyncFulfill(result, realm, done),
+                new AsyncFromSyncReject(result, realm, close));
+            return result;
         }
         catch (JsThrow e)
         {
@@ -8021,9 +8010,10 @@ public sealed partial class JsVm
     {
         try
         {
-            NativeAwait.Await(_runtime.Realm, gen.Frame.YieldedValue,
-                v => AsyncGeneratorResume(gen, v, withThrow: false),
-                r => AsyncGeneratorResume(gen, r, withThrow: true));
+            var (onFulfilled, onRejected) = gen.Frame.AwaitReactions ??= (
+                new AwaitReaction(PromiseReactionType.Fulfill, v => AsyncGeneratorResume(gen, v, withThrow: false)),
+                new AwaitReaction(PromiseReactionType.Reject, r => AsyncGeneratorResume(gen, r, withThrow: true)));
+            NativeAwait.Await(_runtime.Realm, gen.Frame.YieldedValue, onFulfilled, onRejected);
         }
         catch (JsThrow e)
         {

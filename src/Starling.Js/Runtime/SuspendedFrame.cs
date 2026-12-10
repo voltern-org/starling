@@ -34,6 +34,10 @@ public sealed class SuspendedFrame
     internal ContinuationResumeAction ResumeAction { get; private set; }
     internal YieldDelegateContinuation? YieldDelegate { get; set; }
 
+    /// <summary>The await reactions of an async body, made at its first
+    /// await and reused until it completes.</summary>
+    internal (AwaitReaction Fulfill, AwaitReaction Reject)? AwaitReactions { get; set; }
+
     /// <summary>The sync generator that owns this frame, or null for an async
     /// function or async generator body.</summary>
     internal JsGenerator? Generator { get; set; }
@@ -117,6 +121,7 @@ public sealed class SuspendedFrame
         ReturnValue = value;
         Completed = true;
         ClearContinuation();
+        AwaitReactions = null;
     }
 
     internal void SetThrew(JsValue value)
@@ -125,6 +130,7 @@ public sealed class SuspendedFrame
         ReturnValue = value;
         Completed = true;
         ClearContinuation();
+        AwaitReactions = null;
     }
 
     public void Resume(JsValue value, bool withThrow = false, bool withReturn = false)

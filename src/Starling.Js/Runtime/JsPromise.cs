@@ -106,6 +106,21 @@ internal sealed record AwaitReaction(
     PromiseReactionType Type,
     Action<JsValue> Continuation) : PromiseReaction(Type);
 
+/// <summary>A reaction from PerformPromiseThen whose handler is engine code
+/// and whose capability is a new %Promise%. Its job settles
+/// <paramref name="Target"/> as that capability's resolving functions would:
+/// a normal completion of <see cref="Run"/> resolves it, a throw rejects it.</summary>
+/// <param name="Type">Fulfill vs. Reject — picks which handler slot to use.</param>
+/// <param name="Target">The capability's promise.</param>
+internal abstract record NativeThenReaction(
+    PromiseReactionType Type,
+    JsPromise Target) : PromiseReaction(Type)
+{
+    /// <summary>The handler. Throws <see cref="JsThrow"/> for an abrupt
+    /// completion.</summary>
+    internal abstract JsValue Run(JsValue argument);
+}
+
 internal enum PromiseReactionType : byte
 {
     Fulfill = 0,

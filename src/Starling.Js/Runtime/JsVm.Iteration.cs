@@ -335,3 +335,28 @@ internal enum ForOfStepOutcome : byte
     /// <summary>A parked generator is now the current frame.</summary>
     Resumed,
 }
+
+/// <summary>§27.1.6.4 AsyncFromSyncIteratorContinuation's onFulfilled: the
+/// awaited value becomes an iterator result.</summary>
+internal sealed record AsyncFromSyncFulfill(JsPromise Target, JsRealm Realm, bool Done)
+    : NativeThenReaction(PromiseReactionType.Fulfill, Target)
+{
+    internal override JsValue Run(JsValue argument) => IteratorIntrinsics.MakeResult(Realm, argument, Done);
+}
+
+/// <summary>§27.1.6.4 AsyncFromSyncIteratorContinuation's onRejected: closes
+/// the sync iterator when <see cref="Close"/> names one, then passes the
+/// rejection on.</summary>
+internal sealed record AsyncFromSyncReject(JsPromise Target, JsRealm Realm, IteratorRecord? Close)
+    : NativeThenReaction(PromiseReactionType.Reject, Target)
+{
+    internal override JsValue Run(JsValue argument)
+    {
+        if (Close is { } record)
+        {
+            AbstractOperations.IteratorClose(Realm.ActiveVm, record, isThrowing: true);
+        }
+
+        throw new JsThrow(argument);
+    }
+}

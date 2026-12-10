@@ -18,4 +18,9 @@ internal static class NativeAwait
     /// stack. The continuations must not throw.</summary>
     internal static void Await(JsRealm realm, JsValue value, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
         => PromiseCtor.AwaitThen(realm, value, onFulfilled, onRejected);
+
+    /// <summary><see cref="Await(JsRealm, JsValue, Action{JsValue}, Action{JsValue})"/>
+    /// with reactions the caller reuses across awaits.</summary>
+    internal static void Await(JsRealm realm, JsValue value, AwaitReaction onFulfilled, AwaitReaction onRejected)
+        => PromiseCtor.AwaitThen(realm, value, onFulfilled, onRejected);
 }
