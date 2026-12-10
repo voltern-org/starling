@@ -55,4 +55,4 @@ The Native AOT publish excludes the iOS static libraries of the opt-in WebGPU ba
 ## Limits
 
 - Wasmtime has no Mac Catalyst native library. The project bundles the macOS arm64 `libwasmtime.dylib`, so the app runs on Apple silicon only.
-- The host advances and paints the whole page on a timer. While frames stay the same, it slows to one frame a second.
+- The host advances the page about 30 times a second. It paints only when `NeedsRenderAsync` reports a changed frame.

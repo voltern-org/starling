@@ -24,8 +24,7 @@ internal abstract record LoadStatus
 /// </remarks>
 internal sealed class BrowserHost : IAsyncDisposable
 {
-    private static readonly TimeSpan ActiveFrameInterval = TimeSpan.FromMilliseconds(33);
-    private static readonly TimeSpan IdleFrameInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(33);
 
     private readonly CancellationTokenSource _life = new();
     private BrowserInputQueue? _input;
@@ -36,8 +35,6 @@ internal sealed class BrowserHost : IAsyncDisposable
     private Task? _frames;
     private bool _hasPage;
     private bool _resizing;
-    private byte[]? _shown;
-    private TimeSpan _frameInterval = ActiveFrameInterval;
 
     public event EventHandler<PageState>? StateChanged;
 
@@ -176,26 +173,24 @@ internal sealed class BrowserHost : IAsyncDisposable
     private async Task PublishAsync(PageState state)
     {
         StateChanged?.Invoke(this, state);
-        var frame = await Run(s => s.RenderAsync(_life.Token));
-        if (_shown is { } shown && shown.AsSpan().SequenceEqual(frame.Rgba))
+        if (!await Run(s => s.NeedsRenderAsync(_life.Token)))
         {
-            _frameInterval = TimeSpan.FromTicks(Math.Min(_frameInterval.Ticks * 2, IdleFrameInterval.Ticks));
             return;
         }
-        _shown = frame.Rgba;
-        _frameInterval = ActiveFrameInterval;
+        var frame = await Run(s => s.RenderAsync(_life.Token));
         Rendered?.Invoke(this, frame);
     }
 
-    // Timers, animation frames and late layout only reach the screen through this loop.
-    // Each tick lays out and paints the whole viewport, so the loop slows down while frames repeat.
+    // Timers, animation frames and late layout only reach the screen through this loop. Each tick is a
+    // rendering opportunity, so the rate stays steady and a tick that changes no pixels skips the paint.
     private async Task FrameLoopAsync(CancellationToken ct)
     {
         try
         {
+            using var ticks = new PeriodicTimer(FrameInterval);
             while (true)
             {
-                await Task.Delay(_frameInterval, ct);
+                await ticks.WaitForNextTickAsync(ct);
                 var state = await Run(s => s.AdvanceAsync(ct: ct));
                 await PublishAsync(state);
             }
