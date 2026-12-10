@@ -1008,8 +1008,37 @@ public sealed class PageSessionFrameTests
         scrolled.GetPixel(75, 8).Should().Be(White, "the thumb left the top");
     }
 
-    [TestMethod]
-    public async Task Full_height_body_that_scrolls_itself_shows_a_thumb_that_follows_its_scroll()
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Viewport_height_body_with_auto_overflow_shows_one_bar_at_the_right_edge()
+    {
+        using var files = new Pages();
+        var url = files.Write("vh.html", "<style>body{height:100vh;overflow:auto}</style><div style=\"height:300px\"></div>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+
+        var bars = 0;
+        var inBar = false;
+        for (var x = 40; x < 80; x++)
+        {
+            var painted = frame.GetPixel(x, 12) != White;
+            if (painted && !inBar)
+            {
+                bars++;
+            }
+
+            inBar = painted;
+        }
+
+        bars.Should().Be(1);
+        frame.GetPixel(75, 12).Should().NotBe(White, "the viewport bar shows the body's content");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Full_height_body_with_auto_overflow_scrolls_the_viewport_and_its_thumb_follows()
     {
         using var files = new Pages();
         var url = files.Write("shell.html", """
@@ -1019,11 +1048,12 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         using var rest = await session.RenderAsync();
-        await session.ScrollAsync(30, 30, 0, 100);
+        var state = await session.ScrollAsync(30, 30, 0, 100);
         using var scrolled = await session.RenderAsync();
 
+        state.ScrollY.Should().Be(100, "the body's auto applies to the viewport, and the body does not scroll itself");
         rest.GetPixel(10, 10).Should().Be(Red);
-        rest.GetPixel(75, 10).Should().NotBe(White, "the thumb sits at the top of the body's right edge");
+        rest.GetPixel(75, 10).Should().NotBe(White, "the thumb sits at the top of the viewport's right edge");
         scrolled.GetPixel(10, 10).Should().Be(White, "the content moved up");
         scrolled.GetPixel(75, 10).Should().Be(White, "the thumb left the top");
         scrolled.GetPixel(75, 26).Should().NotBe(White, "the thumb moved down");

@@ -36,8 +36,8 @@ public sealed partial class PageSession
     /// <summary>
     /// Turns the wheel at a viewport point. A cancelable <c>wheel</c> event fires at the element under the point
     /// first. Unless the page cancels it, the delta in CSS pixels scrolls the innermost scroll container under the
-    /// point that can move that way on each axis, then the page. The <c>scroll</c> events fire on the next
-    /// <see cref="AdvanceAsync"/>.
+    /// point that can move that way on each axis, then the page, unless the viewport's overflow on that axis is
+    /// <c>hidden</c>. The <c>scroll</c> events fire on the next <see cref="AdvanceAsync"/>.
     /// </summary>
     public Task<PageState> ScrollAsync(double x, double y, double deltaX, double deltaY, CancellationToken ct = default)
         => StateAsync(() =>

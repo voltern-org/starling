@@ -93,17 +93,13 @@ public sealed record ScrollbarStyle
 
     /// <summary>
     /// The bars of the viewport, whose <c>scrollbar-width</c> and <c>scrollbar-color</c> come from
-    /// <paramref name="rootStyle"/> and whose overflow comes from <paramref name="overflowStyle"/>,
-    /// the style the viewport takes its overflow from. Null when it shows none. [Spec] CSS Overflow 3
-    /// §3.3: <c>visible</c> on the viewport means <c>auto</c>.
+    /// <paramref name="rootStyle"/> and whose overflow is <paramref name="overflow"/>, the value layout
+    /// resolved for the viewport. Null when it shows none.
     /// </summary>
-    public static ScrollbarStyle? ForViewport(ComputedStyle rootStyle, ComputedStyle overflowStyle)
+    public static ScrollbarStyle? ForViewport(ComputedStyle rootStyle, ViewportOverflow overflow)
     {
         ArgumentNullException.ThrowIfNull(rootStyle);
-        ArgumentNullException.ThrowIfNull(overflowStyle);
-        var axes = new ScrollbarAxes(ViewportVisibility(overflowStyle.Get(PropertyId.OverflowX)),
-            ViewportVisibility(overflowStyle.Get(PropertyId.OverflowY)));
-        return Resolve(rootStyle, axes, ScrollbarSide.Right);
+        return Resolve(rootStyle, new ScrollbarAxes(ViewportVisibility(overflow.X), ViewportVisibility(overflow.Y)), ScrollbarSide.Right);
     }
 
     /// <summary>The track colour of an axis that shows its bar as <paramref name="visibility"/> says,
@@ -115,10 +111,12 @@ public sealed record ScrollbarStyle
         _ => null,
     };
 
-    private static ScrollbarVisibility ViewportVisibility(CssValue? overflow)
-        => overflow is CssKeyword { Name: var name } && name.Equals("visible", StringComparison.OrdinalIgnoreCase)
-            ? ScrollbarVisibility.WhenScrollable
-            : ScrollbarAxes.VisibilityOf(overflow);
+    private static ScrollbarVisibility ViewportVisibility(ViewportOverflowValue overflow) => overflow switch
+    {
+        ViewportOverflowValue.Scroll => ScrollbarVisibility.Always,
+        ViewportOverflowValue.Hidden => ScrollbarVisibility.Never,
+        _ => ScrollbarVisibility.WhenScrollable,
+    };
 
     // [Spec] CSS Scrollbars 1 §2 and §3: the first scrollbar-color colour paints the thumb and the
     // second the track; scrollbar-width: none shows no bar.

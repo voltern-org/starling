@@ -285,7 +285,8 @@ internal static class ScrollOverflowMeasurer
         }
         store.RecordRootGeometry(
             viewport.Width, viewport.Height,
-            Math.Max(viewport.Width, right), Math.Max(viewport.Height, bottom));
+            Math.Max(viewport.Width, right), Math.Max(viewport.Height, bottom),
+            root is BlockBox block ? block.ViewportOverflow : default);
     }
 
     /// <summary>Record one scroll container's scrollport + scrollable overflow.

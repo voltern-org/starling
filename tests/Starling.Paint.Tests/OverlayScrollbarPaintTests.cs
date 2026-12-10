@@ -312,12 +312,22 @@ public sealed class OverlayScrollbarPaintTests
 
     [SpecFact]
     [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
-    public void Body_that_scrolls_itself_paints_its_own_bar_and_the_viewport_bar()
+    public void Body_overflow_auto_paints_only_the_viewport_bar()
     {
         using var bitmap = Render("<body style='margin:0;width:60px;height:200px;overflow:auto'><div style='height:600px'></div></body>");
 
-        bitmap.GetPixel(95, 10).Should().NotBe(White, "the page is taller than the viewport");
-        bitmap.GetPixel(55, 10).Should().NotBe(White, "layout scrolls the body as its own scroll container");
+        bitmap.GetPixel(95, 10).Should().NotBe(White, "the body's auto applies to the viewport");
+        bitmap.GetPixel(55, 10).Should().Be(White, "the body's used overflow is visible, so it is not a scroll container");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public void Body_overflow_hidden_does_not_clip_the_body()
+    {
+        using var bitmap = Render("<body style='margin:0;height:20px;overflow:hidden'><div style='height:60px;width:40px;background:rgb(0,128,0)'></div></body>");
+
+        bitmap.GetPixel(10, 50).Should().Be(Green, "the body's used overflow is visible");
+        bitmap.GetPixel(95, 10).Should().Be(White, "the viewport's overflow is hidden");
     }
 
     [TestMethod]

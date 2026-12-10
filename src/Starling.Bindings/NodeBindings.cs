@@ -584,7 +584,7 @@ public static class NodeBindings
             return JsValue.Undefined;
         }
 
-        if (ElementScrolling.IsDocumentScroller(e))
+        if (ElementScrolling.ScrollsViewport(host, e))
         {
             var r = host.GetRootScrollMetrics();
             ParseScrollArgs(args, relative, r.ScrollLeft, r.ScrollTop, out var rx, out var ry);

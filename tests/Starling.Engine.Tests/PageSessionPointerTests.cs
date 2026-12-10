@@ -322,6 +322,107 @@ public sealed class PageSessionPointerTests
     }
 
     [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    [DataRow("body{margin:0;overflow:hidden}", DisplayName = "body hidden")]
+    [DataRow("body{margin:0;overflow-y:hidden}", DisplayName = "body hidden on the y axis")]
+    [DataRow("html{overflow:hidden}body{margin:0}", DisplayName = "root hidden")]
+    [DataRow("html{overflow:clip}body{margin:0}", DisplayName = "root clip")]
+    [DataRow("html,body{height:100%;margin:0}body{overflow:hidden}", DisplayName = "full-height body hidden")]
+    public async Task Wheel_does_not_scroll_a_viewport_whose_overflow_is_hidden(string style)
+    {
+        using var files = new Pages();
+        var url = files.Write("hidden-wheel.html", "<style>" + style + "</style><div style=\"height:600px\"></div>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        var state = await session.ScrollAsync(10, 10, 0, 100);
+
+        state.ScrollY.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    [DataRow("document.body.style.overflow", DisplayName = "inline style on body")]
+    [DataRow("document.body.className", DisplayName = "class on body")]
+    [DataRow("document.documentElement.className", DisplayName = "class on the root")]
+    public async Task Wheel_follows_an_overflow_that_script_changes_after_load(string target)
+    {
+        using var files = new Pages();
+        var url = files.Write("toggle-wheel.html", "<style>body{margin:0}.hidden{overflow:hidden}</style><div style=\"height:600px\"></div>"
+            + "<script>addEventListener('click', () => { " + target + " = " + target + " ? '' : 'hidden'; });</script>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(10, 10);
+        var locked = await session.ScrollAsync(10, 10, 0, 100);
+        await session.ClickAsync(10, 10);
+        var unlocked = await session.ScrollAsync(10, 10, 0, 100);
+
+        locked.ScrollY.Should().Be(0, "the viewport takes the hidden overflow the script set");
+        unlocked.ScrollY.Should().Be(100, "the viewport takes the visible overflow again");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-hidden", "3.1")]
+    [DataRow("body{margin:0;overflow:hidden}", DisplayName = "body hidden")]
+    [DataRow("html{overflow:hidden;height:100%}body{margin:0}", DisplayName = "full-height root hidden")]
+    public async Task Script_scrolls_a_viewport_whose_overflow_is_hidden(string style)
+    {
+        using var files = new Pages();
+        var url = files.Write("hidden-script.html", "<style>" + style + "</style><div style=\"height:600px\"></div>"
+            + "<script>window.scrollTo(0, 100); document.title = document.documentElement.scrollTop + ',' + document.body.scrollTop"
+            + " + ',' + getComputedStyle(document.body).overflowY;</script>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(url);
+
+        var bodyOverflow = style.StartsWith("body", StringComparison.Ordinal) ? "hidden" : "visible";
+        loaded.Value.Title.Should().Be("100,0," + bodyOverflow,
+            "the root reads the viewport offset, the body is not a scroll container, and its computed overflow does not change");
+        loaded.Value.ScrollY.Should().Be(100);
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrolltop", "6")]
+    public async Task Quirks_body_whose_overflow_propagates_scrolls_the_viewport()
+    {
+        using var files = new Pages();
+        var path = Path.Combine(files.Directory, "quirks.html");
+        File.WriteAllText(path, """
+            <html><body style="margin:0;overflow:hidden"><div style="height:600px"></div>
+            <script>document.body.scrollTop = 100;
+            document.title = scrollY + ',' + document.body.scrollTop + ',' + (document.scrollingElement === document.body);</script>
+            </body></html>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri);
+
+        loaded.Value.Title.Should().Be("100,100,true", "the body is not potentially scrollable, so it reads and scrolls the viewport");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Body_scrolls_itself_when_the_root_overflow_propagates()
+    {
+        using var files = new Pages();
+        var url = files.Write("root-hidden.html", """
+            <style>html{overflow:hidden;height:600px}body{margin:0;height:100px;overflow:auto}</style>
+            <div style="height:300px"></div>
+            <script>document.body.addEventListener('scroll', () => document.title = String(document.body.scrollTop));</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ScrollAsync(10, 10, 0, 500);
+        await session.ScrollAsync(10, 10, 0, 100);
+        var state = await session.AdvanceAsync(16);
+
+        state.Title.Should().Be("200", "the body scrolls to the end of its own range");
+        state.ScrollY.Should().Be(0, "the root's hidden reaches the viewport");
+    }
+
+    [SpecFact]
     [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-direction-property", "5.1")]
     public async Task Wheel_scrolls_a_reverse_flex_scroller_into_its_negative_range()
     {

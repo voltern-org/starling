@@ -122,7 +122,7 @@ public static class CssomViewQueries
             || host.GetComputedProperty(element, "visibility") is not ("hidden" or "collapse");
     }
 
-    private static bool IsPotentiallyScrollable(ILayoutHost? host, Element body) =>
+    internal static bool IsPotentiallyScrollable(ILayoutHost? host, Element body) =>
         host is not null
         && host.TryGetBoundingClientRect(body, out _)
         && body.ParentElement is { } parent

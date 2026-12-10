@@ -55,6 +55,24 @@ public sealed class PageSessionKeyboardScrollTests
         state.ScrollY.Should().Be(0);
     }
 
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-hidden", "3.1")]
+    [DataRow("PageDown")]
+    [DataRow("Space")]
+    [DataRow("End")]
+    [DataRow("ArrowDown")]
+    public async Task Keys_do_not_scroll_a_viewport_whose_overflow_is_hidden(string keys)
+    {
+        using var files = new Pages();
+        var url = files.Write("hidden.html", TallPage + "<style>body{overflow:hidden}</style>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        var state = await PressAsync(session, keys);
+
+        state.ScrollY.Should().Be(0);
+    }
+
     [TestMethod]
     [Spec("dom", "https://dom.spec.whatwg.org/#dom-event-preventdefault")]
     public async Task A_cancelled_keydown_does_not_scroll()

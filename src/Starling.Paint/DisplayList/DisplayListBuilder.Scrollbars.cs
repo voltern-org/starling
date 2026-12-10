@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Cascade;
-using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout;
@@ -55,10 +54,9 @@ public sealed partial class DisplayListBuilder
 
     /// <summary>
     /// Paints the viewport's scrollbars against <paramref name="canvas"/>, the viewport in page
-    /// coordinates. [Spec] CSS Overflow 3 §3.3: the viewport takes the root element's overflow,
-    /// or the body's when the root's is visible. [Spec] CSS
-    /// Scrollbars 1 §2 and §3: the root element's scrollbar-color and scrollbar-width apply to
-    /// the viewport, and the body's do not.
+    /// coordinates, for the viewport's overflow that layout recorded. [Spec] CSS Scrollbars 1 §2
+    /// and §3: the root element's scrollbar-color and scrollbar-width apply to the viewport, and
+    /// the body's do not.
     /// </summary>
     private void EmitViewportScrollbars(Box root, DisplayList list, Rect canvas, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
@@ -67,14 +65,7 @@ public sealed partial class DisplayListBuilder
             return;
         }
 
-        var overflowStyle = rootStyle;
-        if (IsVisible(rootStyle.Get(PropertyId.OverflowX)) && IsVisible(rootStyle.Get(PropertyId.OverflowY))
-            && root.Element is { LocalName: "html" } && FindBodyBox(root) is { } body && EffectiveStyle(body, styleOverride) is { } bodyStyle)
-        {
-            overflowStyle = bodyStyle;
-        }
-
-        if (ScrollbarStyle.ForViewport(rootStyle, overflowStyle) is { } bar)
+        if (ScrollbarStyle.ForViewport(rootStyle, store.ViewportOverflow) is { } bar)
         {
             EmitBars(list, ScrollbarGeometry.Of(canvas, store.Root, bar), bar, Matrix2D.Identity, cull);
         }
@@ -106,6 +97,4 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    private static bool IsVisible(CssValue? overflow)
-        => overflow is CssKeyword { Name: var name } && name.Equals("visible", StringComparison.OrdinalIgnoreCase);
 }

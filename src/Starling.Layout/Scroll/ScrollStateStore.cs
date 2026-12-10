@@ -116,6 +116,7 @@ public sealed class ScrollStateStore
     private readonly Dictionary<Element, StickyEntry> _sticky = new(ReferenceEqualityComparer.Instance);
     private readonly List<Element> _scratch = [];
     private Entry _root;
+    private ViewportOverflow _viewportOverflow;
     private int _generation;
     private int _layoutPassDepth;
     private long _geometryRecords;
@@ -140,6 +141,9 @@ public sealed class ScrollStateStore
     /// overflow = page extent, offset = root scroll position (synced from the
     /// shell's root scroller in v1).</summary>
     public ScrollState Root => Snapshot(in _root);
+
+    /// <summary>The viewport's overflow from the last layout: <c>auto</c> on both axes before one.</summary>
+    public ViewportOverflow ViewportOverflow => _viewportOverflow;
 
     /// <summary>Offset lookup shaped for the paint/hit-test scroll-offset
     /// funcs (<c>DisplayListBuilder.Build</c> et al.). (0,0) for non-scrollers.</summary>
@@ -336,6 +340,16 @@ public sealed class ScrollStateStore
     }
 
     /// <summary>
+    /// Scrolls the document scroller for user input, such as a wheel or a key. [Spec] CSS
+    /// Overflow 3 §3.1: the user cannot scroll an axis whose viewport overflow is
+    /// <c>hidden</c>, so that axis keeps its offset. Script scrolls through <see cref="WriteRoot"/>.
+    /// </summary>
+    public void UserScrollRoot(double x, double y)
+        => WriteRoot(
+            _viewportOverflow.X == ViewportOverflowValue.Hidden ? _root.X : x,
+            _viewportOverflow.Y == ViewportOverflowValue.Hidden ? _root.Y : y);
+
+    /// <summary>
     /// Bumps every time any stored offset actually moves — script/input writes,
     /// post-layout re-clamps, and entry drops alike. Readers that cache work
     /// derived from scroll offsets compare it to detect a stale cache.
@@ -469,15 +483,19 @@ public sealed class ScrollStateStore
         => painted != paints || (paints && geometryChanged);
 
     /// <summary>Record the document scroller's geometry (scrollport = viewport,
-    /// overflow = page extent).</summary>
-    internal void RecordRootGeometry(double scrollportWidth, double scrollportHeight, double overflowWidth, double overflowHeight)
+    /// overflow = page extent) and the viewport's overflow.</summary>
+    internal void RecordRootGeometry(double scrollportWidth, double scrollportHeight, double overflowWidth, double overflowHeight,
+        ViewportOverflow overflow)
     {
         var rangeX = ScrollRange.Of(0, overflowWidth - scrollportWidth);
         var rangeY = ScrollRange.Of(0, overflowHeight - scrollportHeight);
-        if (_root.PortW != scrollportWidth || _root.PortH != scrollportHeight || _root.RangeX != rangeX || _root.RangeY != rangeY)
+        if (_root.PortW != scrollportWidth || _root.PortH != scrollportHeight || _root.RangeX != rangeX || _root.RangeY != rangeY
+            || _viewportOverflow != overflow)
         {
             _rootGeometryAt = ++GeometryVersion;
         }
+
+        _viewportOverflow = overflow;
 
         _root.PortW = scrollportWidth;
         _root.PortH = scrollportHeight;

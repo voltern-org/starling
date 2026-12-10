@@ -13,6 +13,18 @@ public static class ElementScrolling
 {
     public static bool IsDocumentScroller(Element element) => ReferenceEquals(element.OwnerDocument?.DocumentElement, element);
 
+    /// <summary>True when <paramref name="element"/>'s scroll members read and scroll the viewport:
+    /// it is the root element, or, as CSSOM View §6 says for quirks mode, the body element when it is
+    /// not potentially scrollable.</summary>
+    public static bool ScrollsViewport(ILayoutHost host, Element element)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(element);
+        return IsDocumentScroller(element)
+            || (element.OwnerDocument is { Mode: QuirksMode.Quirks } document && ReferenceEquals(document.HtmlBody, element)
+                && !CssomViewQueries.IsPotentiallyScrollable(host, element));
+    }
+
     public static double ReadOffset(ILayoutHost? host, Element element, bool vertical)
     {
         if (host is null)
@@ -20,7 +32,7 @@ public static class ElementScrolling
             return 0;
         }
 
-        var metrics = IsDocumentScroller(element) ? host.GetRootScrollMetrics()
+        var metrics = ScrollsViewport(host, element) ? host.GetRootScrollMetrics()
             : host.TryGetScrollMetrics(element, out var box) ? box : default;
         return vertical ? metrics.ScrollTop : metrics.ScrollLeft;
     }
@@ -33,7 +45,7 @@ public static class ElementScrolling
         }
 
         value = double.IsFinite(value) ? value : 0;
-        if (IsDocumentScroller(element))
+        if (ScrollsViewport(host, element))
         {
             var metrics = host.GetRootScrollMetrics();
             host.SetRootScrollOffset(vertical ? metrics.ScrollLeft : value, vertical ? value : metrics.ScrollTop);
@@ -51,7 +63,7 @@ public static class ElementScrolling
             return 0;
         }
 
-        if (IsDocumentScroller(element))
+        if (ScrollsViewport(host, element))
         {
             var root = host.GetRootScrollMetrics();
             var size = vertical ? root.ScrollHeight : root.ScrollWidth;

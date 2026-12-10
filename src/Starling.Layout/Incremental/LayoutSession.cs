@@ -1794,7 +1794,8 @@ public sealed class LayoutSession
 
     private bool SpliceChildren(Element parent, double? nowMs, CascadeCache styles)
     {
-        if (!_elementMap.TryGetValue(parent, out var parentBox))
+        // A child of the root can be the body whose overflow the viewport takes.
+        if (parent.ParentNode is Document || !_elementMap.TryGetValue(parent, out var parentBox))
         {
             return false;
         }
@@ -1998,6 +1999,12 @@ public sealed class LayoutSession
         if (slot is null)
         {
             return false; // the root element — full rebuild is simpler
+        }
+
+        // The root box holds the viewport's overflow, which a full build resolves again.
+        if (Scroll.ViewportOverflowPropagation.CanChangeSource(element))
+        {
+            return false;
         }
 
         if (oldBox.InTopLayer)

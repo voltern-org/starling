@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
+using Starling.Dom;
+
+namespace Starling.Layout.Scroll;
+
+/// <summary>The overflow behavior of the viewport on one axis. The viewport reads
+/// <c>visible</c> as <c>auto</c> and <c>clip</c> as <c>hidden</c>, so no other value exists.</summary>
+public enum ViewportOverflowValue
+{
+    /// <summary>The initial value, which <c>visible</c> becomes on the viewport.</summary>
+    Auto = 0,
+
+    /// <summary>The user cannot scroll the axis. Script can.</summary>
+    Hidden,
+
+    Scroll,
+}
+
+/// <summary>The viewport's used overflow on each axis. The default is <c>auto</c> on both.</summary>
+public readonly record struct ViewportOverflow(ViewportOverflowValue X, ViewportOverflowValue Y);
+
+/// <summary>
+/// The viewport's overflow and the element it came from. That element has a used overflow of
+/// <c>visible</c>; <see cref="Source"/> is null when no element gave its overflow.
+/// </summary>
+internal readonly record struct ViewportOverflowPropagation(ViewportOverflow Overflow, Element? Source)
+{
+    /// <summary>
+    /// [Spec] CSS Overflow 3 §3.3: the root element's overflow applies to the viewport unless
+    /// the root's display is none. When the root is an HTML <c>html</c> element whose overflow
+    /// is visible on both axes, the overflow of its first <c>body</c> child whose display is not
+    /// none applies instead. [Spec] CSS Containment 1 §2: containment on either element keeps
+    /// the body's overflow on the body.
+    /// </summary>
+    internal static ViewportOverflowPropagation Resolve(Element root, ComputedStyle rootStyle, Func<Element, ComputedStyle> styleOf)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(rootStyle);
+        ArgumentNullException.ThrowIfNull(styleOf);
+
+        if (IsDisplayNone(rootStyle))
+        {
+            return default;
+        }
+
+        if (IsHtml(root, "html") && IsVisible(rootStyle.Get(PropertyId.OverflowX)) && IsVisible(rootStyle.Get(PropertyId.OverflowY))
+            && FirstRenderedBody(root, styleOf) is { } body && !IsContained(rootStyle) && !IsContained(body.Style))
+        {
+            return From(body.Element, body.Style);
+        }
+
+        return From(root, rootStyle);
+    }
+
+    /// <summary>True when restyling, inserting or removing <paramref name="element"/> can change
+    /// the source: it is the root element or a <c>body</c> child of an HTML <c>html</c> root.</summary>
+    internal static bool CanChangeSource(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return element.ParentNode is Document
+            || (IsHtml(element, "body") && element.ParentElement is { ParentNode: Document } parent && IsHtml(parent, "html"));
+    }
+
+    /// <summary>The overflow values of <paramref name="style"/> as used on the element that gave
+    /// them to the viewport: <c>visible</c> on both axes.</summary>
+    internal static ComputedStyle UsedStyleOfSource(ComputedStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        if (IsVisible(style.Get(PropertyId.OverflowX)) && IsVisible(style.Get(PropertyId.OverflowY)))
+        {
+            return style;
+        }
+
+        return style.WithOverrides(new Dictionary<PropertyId, CssValue>
+        {
+            [PropertyId.OverflowX] = Visible,
+            [PropertyId.OverflowY] = Visible,
+        });
+    }
+
+    private static readonly CssKeyword Visible = new("visible");
+
+    private static ViewportOverflowPropagation From(Element source, ComputedStyle style)
+        => new(new ViewportOverflow(ValueOf(style.Get(PropertyId.OverflowX)), ValueOf(style.Get(PropertyId.OverflowY))), source);
+
+    private static (Element Element, ComputedStyle Style)? FirstRenderedBody(Element root, Func<Element, ComputedStyle> styleOf)
+    {
+        foreach (var child in root.Children)
+        {
+            if (!IsHtml(child, "body"))
+            {
+                continue;
+            }
+
+            var style = styleOf(child);
+            if (!IsDisplayNone(style))
+            {
+                return (child, style);
+            }
+        }
+
+        return null;
+    }
+
+    private static ViewportOverflowValue ValueOf(CssValue? value) => value is CssKeyword { Name: var name } ? name switch
+    {
+        "hidden" or "clip" => ViewportOverflowValue.Hidden,
+        "scroll" => ViewportOverflowValue.Scroll,
+        _ => ViewportOverflowValue.Auto,
+    } : ViewportOverflowValue.Auto;
+
+    private static bool IsHtml(Element element, string localName)
+        => element.Namespace == Element.HtmlNamespace && element.LocalName == localName;
+
+    private static bool IsVisible(CssValue? value) => value is CssKeyword { Name: "visible" };
+
+    private static bool IsDisplayNone(ComputedStyle style) => style.Get(PropertyId.Display) is CssKeyword { Name: "none" };
+
+    // The used value of contain is not none when contain names a containment, or when
+    // content-visibility or a size container type turns containment on.
+    private static bool IsContained(ComputedStyle style)
+        => style.Get(PropertyId.Contain) is not CssKeyword { Name: "none" }
+           || style.Get(PropertyId.ContentVisibility) is not CssKeyword { Name: "visible" }
+           || NamesSizeContainer(style.Get(PropertyId.ContainerType));
+
+    private static bool NamesSizeContainer(CssValue? value) => value switch
+    {
+        CssKeyword { Name: "size" or "inline-size" } => true,
+        CssValueList list => list.Values.Any(NamesSizeContainer),
+        _ => false,
+    };
+}
