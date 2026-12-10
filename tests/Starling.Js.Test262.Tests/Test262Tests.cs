@@ -18,7 +18,7 @@ namespace Starling.Js.Test262.Tests;
 /// Config via environment variables:
 ///   STARLING_TEST262_FILTER  case-insensitive path substring filter
 ///   STARLING_TEST262_MAX     cap on number of files (0 = no cap)
-///   STARLING_TEST262_TIMEOUT_MS  per-scenario timeout (default 5000)
+///   STARLING_TEST262_TIMEOUT_MS  per-scenario timeout (default 5000; 20000 in a Debug build)
 ///   STARLING_TEST262_FLOOR   floor override, percent (applies to every bucket run)
 ///   STARLING_TEST262_DIRS    ad-hoc scope for Conformance_custom_scope only
 ///   STARLING_TEST262_UNSKIP  comma-separated feature tags to run despite the out-of-scope skip set
@@ -31,6 +31,15 @@ public class Test262Tests
     private static readonly string[] DefaultScope = ["language/expressions", "language/statements"];
     private const int DefaultWorkerChunkSize = 40;
     private const int DefaultMaxWorkers = 8;
+
+    // The timeout stops a scenario that hangs; it does not measure speed.
+    // Debug engine code runs about four times slower than Release, so a Debug
+    // build allows four times as long.
+#if DEBUG
+    private const int DefaultTimeoutMs = 20_000;
+#else
+    private const int DefaultTimeoutMs = 5_000;
+#endif
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -99,7 +108,7 @@ public class Test262Tests
 
         var filter = Environment.GetEnvironmentVariable("STARLING_TEST262_FILTER");
         var max = int.TryParse(Environment.GetEnvironmentVariable("STARLING_TEST262_MAX"), out var m) ? m : 0;
-        var timeout = int.TryParse(Environment.GetEnvironmentVariable("STARLING_TEST262_TIMEOUT_MS"), out var t) ? t : 5_000;
+        var timeout = int.TryParse(Environment.GetEnvironmentVariable("STARLING_TEST262_TIMEOUT_MS"), out var t) ? t : DefaultTimeoutMs;
         var floor = double.TryParse(Environment.GetEnvironmentVariable("STARLING_TEST262_FLOOR"), out var f) ? f : floorDefault;
         var workers = WorkerCount();
         var requireZeroFailures = ParseBool(Environment.GetEnvironmentVariable("STARLING_TEST262_ZERO")) ?? requireZeroFailuresDefault;
