@@ -423,13 +423,8 @@ public class JsObject
             }
         }
         // A relink changes the chain for any object whose prototype is this one,
-        // and migrating to dictionary mode drops this object's own shape so its
-        // own caches miss. Both keep inline caches correct across __proto__ swaps.
-        if (_shape is not null)
-        {
-            MigrateToDictionary();
-        }
-
+        // so it bumps the epoch. The object keeps its shape: every inline cache
+        // that depends on the chain also compares the receiver's prototype.
         BumpEpochIfPrototype();
         if (proto is not null)
         {

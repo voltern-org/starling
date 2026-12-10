@@ -341,6 +341,10 @@ public sealed class JsFunction : JsObject
                 break; // no prototype property
             case JsFunctionKind.Normal when template.IsMethodDefinition:
                 break; // methods/accessors/arrows have no prototype property
+            case JsFunctionKind.Normal when template.ConstructorKind != ClassConstructorKind.None:
+                // §15.7.14 ClassDefinitionEvaluation installs a class's own
+                // non-writable prototype; BuildClass does that.
+                break;
             default:
                 {
                     var protoObj = new JsObject(realm.ObjectPrototype);

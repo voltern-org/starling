@@ -749,6 +749,11 @@ public sealed partial class JsVm
             disposition: FrameDisposition.Construct);
     }
 
+    /// <summary>The shape of the last constructor whose own data property
+    /// <c>prototype</c> <see cref="ComputeConstructThis"/> read, and its slot.</summary>
+    private Shape? _prototypeShape;
+    private int _prototypeSlot;
+
     /// <summary>The <c>this</c> a [[Construct]] invocation binds at frame
     /// entry. A derived class constructor gets the uninitialized-this sentinel
     /// (§10.2.1.1: <c>this</c> is dead until <c>super(...)</c> runs;
@@ -762,7 +767,24 @@ public sealed partial class JsVm
             return JsValue.Object(_runtime.Realm.UninitializedThisSentinel);
         }
 
-        var protoSlot = newTarget.Get("prototype");
+        // §10.1.14 GetPrototypeFromConstructor step 2: Get(constructor,
+        // "prototype"). A shape fixes where an own data property lives, so
+        // the slot found last time answers for every constructor of that shape.
+        JsValue protoSlot;
+        var shape = newTarget.Shape;
+        if (shape is not null && ReferenceEquals(shape, _prototypeShape) && newTarget.SupportsInlineCache)
+        {
+            protoSlot = newTarget.ReadSlot(_prototypeSlot);
+        }
+        else
+        {
+            protoSlot = newTarget.Get("prototype");
+            if (shape is not null && newTarget.SupportsInlineCache && shape.TryGet("prototype", out var own))
+            {
+                _prototypeShape = shape;
+                _prototypeSlot = own.Slot;
+            }
+        }
         // §10.1.13/§7.3.25: a non-object `prototype` falls back to the
         // intrinsic of new.target's FUNCTION REALM; a revoked-proxy
         // new.target makes GetFunctionRealm throw.
