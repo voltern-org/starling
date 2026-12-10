@@ -534,7 +534,11 @@ public ref partial struct JsParser
         // node the compiler's rest-param handling already keys on). This also
         // covers the no-rest cases uniformly, but we only divert when an arrow
         // is certain so ordinary groupings/sequences are untouched.
+        // The probe walks to the matching `)`, which for a wrapper such as
+        // `(function () { … })()` is the whole wrapped source, so take it only
+        // when the token after `(` can begin ArrowFormalParameters (§15.3).
         if (_current.Kind == JsTokenKind.LParen
+            && MayBeginArrowParameters(_lex.Peek())
             && _lex.LookaheadIsArrowFromParen(_current.End.Offset))
         {
             var start = _current.Start;
@@ -757,6 +761,19 @@ public ref partial struct JsParser
         AssignmentPattern { Target: var target } => IsBindingPattern(target),
         SpreadElement { Argument: var inner } => IsBindingPattern(inner),
         RestElement { Argument: var inner } => IsBindingPattern(inner),
+        _ => false,
+    };
+
+    /// <summary>Can <paramref name="next"/>, the token after a <c>(</c>, begin
+    /// ArrowFormalParameters: a binding identifier followed by what may follow
+    /// one there, a binding pattern, a rest element or the closing <c>)</c>?
+    /// Keyword kinds count, since some are binding identifiers in sloppy code
+    /// (<c>yield</c>).</summary>
+    private bool MayBeginArrowParameters(in JsToken next) => next.Kind switch
+    {
+        JsTokenKind.LBracket or JsTokenKind.LBrace or JsTokenKind.Ellipsis or JsTokenKind.RParen => true,
+        JsTokenKind.Identifier or >= JsTokenKind.Break and <= JsTokenKind.Yield =>
+            _lex.MayFollowArrowParameterName(next.End.Offset),
         _ => false,
     };
 

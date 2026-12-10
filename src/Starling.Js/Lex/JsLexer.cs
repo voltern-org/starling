@@ -183,6 +183,35 @@ public ref struct JsLexer
         return LookaheadIsArrowFromParen(_i);
     }
 
+    /// <summary>Can the source after a binding identifier that ends at
+    /// <paramref name="offset"/> continue ArrowFormalParameters? Only <c>,</c>,
+    /// <c>)</c> or an initializer's <c>=</c> may follow it (§15.3). True when
+    /// unsure, as before a comment.</summary>
+    internal bool MayFollowArrowParameterName(int offset)
+    {
+        var i = offset;
+        var crossedLine = false;
+        while (i < _src.Length && (IsWhitespace(_src[i]) || IsLineTerminator(_src[i])))
+        {
+            crossedLine |= IsLineTerminator(_src[i]);
+            i++;
+        }
+
+        if (i >= _src.Length)
+        {
+            return false;
+        }
+
+        var next = i + 1 < _src.Length ? _src[i + 1] : '\0';
+        return _src[i] switch
+        {
+            ',' or ')' or '/' or '<' => true,
+            '=' => next is not ('=' or '>'),
+            '-' => crossedLine,
+            _ => false,
+        };
+    }
+
     /// <summary>Disambiguate a parenthesized arrow head from an ordinary
     /// grouping/sequence expression. Given the source offset just past an
     /// opening <c>(</c>, walk balanced parens to the matching <c>)</c> and
@@ -752,6 +781,28 @@ public ref struct JsLexer
     private JsToken ScanIdentifier(JsPosition start, bool precededByLT)
     {
         var begin = _i;
+
+        // Most names are plain ASCII: scan them without the escape and
+        // surrogate handling below. The caller checked the first character.
+        if (_src[begin] < 0x80 && _src[begin] != '\\')
+        {
+            var stop = begin + 1;
+            while (stop < _src.Length && _src[stop] < 0x80 && IsAsciiIdPart(_src[stop]))
+            {
+                stop++;
+            }
+
+            if (stop == _src.Length || (_src[stop] < 0x80 && _src[stop] != '\\'))
+            {
+                _col += stop - begin;
+                _i = stop;
+                var name = _src.Slice(begin, stop - begin);
+                var nameKind = KeywordLookup(name);
+                return MakeSourceToken(nameKind, begin, stop - begin, start, CurrentPos(), precededByLT,
+                    nameKind == JsTokenKind.BooleanLiteral ? (object?)name.SequenceEqual("true") : null);
+            }
+        }
+
         var containsEscape = false;
         StringBuilder? sb = null;
         var first = true;
@@ -923,7 +974,7 @@ public ref struct JsLexer
     };
 
     private static JsTokenKind KeywordLookup(ReadOnlySpan<char> s)
-        => s.Length switch
+        => s.Length is < 2 or > 10 || (uint)(s[0] - 'b') > 'y' - 'b' ? JsTokenKind.Identifier : s.Length switch
         {
             2 when s.SequenceEqual("do") => JsTokenKind.Do,
             2 when s.SequenceEqual("if") => JsTokenKind.If,
@@ -1577,6 +1628,27 @@ public ref struct JsLexer
     private JsToken ScanPunctuator(JsPosition start, bool precededByLT)
     {
         var c = _src[_i];
+
+        // These characters never begin a longer punctuator (§12.8).
+        var single = c switch
+        {
+            '{' => JsTokenKind.LBrace,
+            '}' => JsTokenKind.RBrace,
+            '(' => JsTokenKind.LParen,
+            ')' => JsTokenKind.RParen,
+            '[' => JsTokenKind.LBracket,
+            ']' => JsTokenKind.RBracket,
+            ';' => JsTokenKind.Semicolon,
+            ',' => JsTokenKind.Comma,
+            ':' => JsTokenKind.Colon,
+            '~' => JsTokenKind.Tilde,
+            _ => JsTokenKind.Invalid,
+        };
+        if (single != JsTokenKind.Invalid)
+        {
+            return Punct(single, 1, start, precededByLT);
+        }
+
         char p1 = _i + 1 < _src.Length ? _src[_i + 1] : '\0';
         char p2 = _i + 2 < _src.Length ? _src[_i + 2] : '\0';
 
@@ -1587,6 +1659,11 @@ public ref struct JsLexer
         if (c == '.' && p1 >= '0' && p1 <= '9')
         {
             return ScanLeadingDotNumber(start, precededByLT);
+        }
+
+        if (c == '.' && !(p1 == '.' && p2 == '.'))
+        {
+            return Punct(JsTokenKind.Dot, 1, start, precededByLT);
         }
 
         // 3-char punctuators
@@ -1826,6 +1903,10 @@ public ref struct JsLexer
     private void AdvanceRaw() { _i++; }
 
     private static bool IsAsciiDigit(char c) => c >= '0' && c <= '9';
+
+    /// <summary>An ASCII IdentifierPart: a letter, a digit, <c>$</c> or <c>_</c>.</summary>
+    private static bool IsAsciiIdPart(char c)
+        => (uint)((c | 0x20) - 'a') <= 'z' - 'a' || (uint)(c - '0') <= 9 || c is '$' or '_';
 
     private static bool IsHex(char c)
         => IsAsciiDigit(c) || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
