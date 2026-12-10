@@ -13,8 +13,10 @@ namespace Starling.JsEngineBench;
 /// Call-heavy scripts, compiled once and run on a fresh runtime per
 /// invocation. <see cref="Jit"/> false runs the same scripts in the
 /// interpreter only. <c>trycatch</c> is a control: a hot loop that calls a
-/// function containing <c>try</c>/<c>catch</c>. Each run must return the value
-/// Node.js returns for the script.
+/// function containing <c>try</c>/<c>catch</c>. <c>forof</c>, <c>globals</c>
+/// and <c>literals</c> are loops over an array with for-of, calls to a function
+/// that reads global variables, and object and array literals built in a loop.
+/// Each run must return the value Node.js returns for the script.
 /// </summary>
 [MemoryDiagnoser]
 public class JsCallBench
@@ -92,6 +94,32 @@ public class JsCallBench
               return total;
             })()
             """, 191840),
+        ["forof"] = new("""
+            (function () {
+              var a = [];
+              for (var i = 0; i < 1000; i++) a.push(i * 3);
+              var s = 0;
+              for (var r = 0; r < 1000; r++) { for (var x of a) s = (s + x) | 0; }
+              return s;
+            })()
+            """, 1498500000),
+        ["globals"] = new("""
+            var K = 7, M = 1000003;
+            function step(s, i) { return (s + i * K) ^ M; }
+            (function () { var s = 0; for (var i = 0; i < 3000000; i++) s = step(s, i); return s; })()
+            """, 224799456),
+        ["literals"] = new("""
+            (function () {
+              var s = 0, last = null;
+              for (var i = 0; i < 1000000; i++) {
+                var o = { x: i, y: 1, z: 2 };
+                var p = [o.x, o.z];
+                s = (s + p[0] + p[1] + o.y) | 0;
+                last = o;
+              }
+              return s + last.z;
+            })()
+            """, 1786293666),
         ["trycatch"] = new("""
             (function () {
               function guarded(x, k) { try { return (x ^ k) & 255; } catch (e) { return -1; } }
@@ -102,7 +130,7 @@ public class JsCallBench
             """, 123993856),
     }.ToFrozenDictionary();
 
-    [Params("calls", "challenge", "closures", "fib", "objects", "sieve", "trycatch")]
+    [Params("calls", "challenge", "closures", "fib", "forof", "globals", "literals", "objects", "sieve", "trycatch")]
     public string Name = "";
 
     [Params(true, false)]
