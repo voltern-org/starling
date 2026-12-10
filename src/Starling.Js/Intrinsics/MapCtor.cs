@@ -136,6 +136,7 @@ public static class MapCtor
             PropertyDescriptor.Data(JsValue.String("next"), writable: false, enumerable: false, configurable: true));
         iterProto.DefineOwnProperty("next",
             PropertyDescriptor.BuiltinMethod(JsValue.Object(iterNext)));
+        realm.MapIteratorNext = iterNext;
         iterProto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Map Iterator"), writable: false, enumerable: false, configurable: true));
 

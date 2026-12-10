@@ -2341,61 +2341,21 @@ public sealed partial class JsVm
                             break;
                         }
 
-                    case Opcode.IteratorStep:
+                    case Opcode.ForOfStep:
                         {
-                            // Pop the handle: the for-of loop reloads it from a local
-                            // every iteration, so leaving it on the operand stack would
-                            // leak one slot per step. Pushes either the iterator-result
-                            // object (done=false) or undefined (done=true) as the loop
-                            // sentinel.
-                            var top = Pop(stack, ref sp);
-                            if (!top.IsObject || top.AsObject is not Starling.Js.Intrinsics.JsIteratorRecordHandle handle)
+                            var handleSlot = ReadU16(code, ref ip);
+                            var doneOffset = ReadI32(code, ref ip);
+                            if (!ExecForOfStep(frame, locals[handleSlot], ref stack, ref sp, ref maxSp))
                             {
-                                throw new InvalidOperationException("IteratorStep expects an iterator-record handle on the stack");
+                                ip += doneOffset;
                             }
 
-                            var step = AbstractOperations.IteratorStep(_runtime.Realm, this, ref handle.Record);
-                            Push(frame, ref stack, ref sp, ref maxSp, step ?? JsValue.Undefined);
                             break;
                         }
-
 
                     case Opcode.IteratorBindNext:
-                        {
-                            // §8.6.3 IteratorBindingInitialization for a single array-
-                            // pattern element. Pop the record handle (the compiler reloads
-                            // it from a local for each element). Once the record is Done,
-                            // further elements bind undefined WITHOUT calling next() again.
-                            var top = Pop(stack, ref sp);
-                            if (!top.IsObject || top.AsObject is not Starling.Js.Intrinsics.JsIteratorRecordHandle handle)
-                            {
-                                throw new InvalidOperationException("IteratorBindNext expects an iterator-record handle on the stack");
-                            }
-
-                            if (handle.Record.Done)
-                            {
-                                Push(frame, ref stack, ref sp, ref maxSp, JsValue.Undefined);
-                            }
-                            else
-                            {
-                                var step = AbstractOperations.IteratorStep(_runtime.Realm, this, ref handle.Record);
-                                if (step is null)
-                                {
-                                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Undefined);
-                                }
-                                else
-                                {
-                                    // §8.5.3 — if IteratorValue (reading .value) throws,
-                                    // the iterator is considered closed: mark Done so a
-                                    // surrounding IteratorClose skips return().
-                                    JsValue v;
-                                    try { v = AbstractOperations.IteratorValue(this, step.Value); }
-                                    catch { handle.Record = handle.Record with { Done = true }; throw; }
-                                    Push(frame, ref stack, ref sp, ref maxSp, v);
-                                }
-                            }
-                            break;
-                        }
+                        ExecIteratorBindNext(frame, ref stack, ref sp, ref maxSp);
+                        break;
 
 
 
@@ -3612,29 +3572,10 @@ public sealed partial class JsVm
                     }
 
                     var rest = new JsArray(_runtime.Realm);
-                    var n = 0;
-                    while (!handle.Record.Done)
+                    while (!handle.Record.Done
+                        && IteratorSteps.StepValue(_runtime.Realm, this, ref handle.Record, out var element))
                     {
-                        var step = AbstractOperations.IteratorStep(_runtime.Realm, this, ref handle.Record);
-                        if (step is null)
-                        {
-                            break;
-                        }
-
-                        // §7.4.8 IteratorStepValue — an abrupt `value` read marks
-                        // the record Done, so the surrounding close skips return().
-                        JsValue v;
-                        try
-                        {
-                            v = AbstractOperations.IteratorValue(this, step.Value);
-                        }
-                        catch
-                        {
-                            handle.Record = handle.Record with { Done = true };
-                            throw;
-                        }
-                        rest.Set(n.ToString(System.Globalization.CultureInfo.InvariantCulture), v);
-                        n++;
+                        rest.Append(element);
                     }
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(rest));
                     break;
@@ -3864,15 +3805,9 @@ public sealed partial class JsVm
                     }
 
                     var record = AbstractOperations.GetIterator(_runtime.Realm, this, iterable);
-                    while (true)
+                    while (IteratorSteps.StepValue(_runtime.Realm, this, ref record, out var element))
                     {
-                        var step = AbstractOperations.IteratorStep(_runtime.Realm, this, ref record);
-                        if (step is null)
-                        {
-                            break;
-                        }
-
-                        targetArr.Append(AbstractOperations.IteratorValue(this, step.Value));
+                        targetArr.Append(element);
                     }
                     break;
                 }

@@ -211,6 +211,15 @@ public static class Disassembler
                         sb.Append("  ; → ").Append((i + offset).ToString("D4"));
                         break;
                     }
+                case Opcode.ForOfStep:
+                    {
+                        var slot = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
+                        var offset = BinaryPrimitives.ReadInt32LittleEndian(code.AsSpan(i + 2, 4));
+                        i += 6;
+                        sb.Append(op).Append(' ').Append(slot).Append(' ').Append(offset);
+                        sb.Append("  ; → ").Append((i + offset).ToString("D4"));
+                        break;
+                    }
                 case Opcode.EnterTry:
                     {
                         var catchOffset = BinaryPrimitives.ReadInt32LittleEndian(code.AsSpan(i, 4));

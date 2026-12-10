@@ -257,6 +257,12 @@ public sealed partial class JsRealm
     /// <summary>§27.1.3.1 the %Iterator% constructor object.</summary>
     public JsNativeFunction? IteratorConstructor { get; set; }
     public JsObject ArrayIteratorPrototype { get; internal set; }
+
+    /// <summary>The original <c>next</c> methods of the built-in iterator
+    /// prototypes and %GeneratorPrototype%. An iterator record whose cached
+    /// <c>next</c> is one of these steps its iterator without a call or a
+    /// result object (<see cref="IteratorSteps"/>).</summary>
+    internal JsObject? ArrayIteratorNext, StringIteratorNext, MapIteratorNext, SetIteratorNext, GeneratorNext;
     public JsObject StringIteratorPrototype { get; internal set; }
     public JsObject MapPrototype { get; internal set; }
     public JsObject MapIteratorPrototype { get; internal set; }

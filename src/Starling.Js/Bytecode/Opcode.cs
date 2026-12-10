@@ -351,7 +351,7 @@ public enum Opcode : byte
 
     // ----- Iterator protocol (B3-2) -----
     GetIterator,    // pop value, push an opaque iterator-record handle (a JsObject internal)
-    IteratorStep,   // pop iterator-record; push iterator-result object, or push undefined on done. Sets the "done" slot when finished.
+    ForOfStep,      // [u16 handleSlot][i32 doneOffset] §7.4.8 IteratorStepValue on the iterator record in the local: push the value, or jump by doneOffset when done (marks the record Done).
     IteratorClose,  // pop iterator-record; invoke .return() if present
     IteratorBindNext, // pop iterator-record; if already Done push undefined, else IteratorStep and push result.value (undefined on done, sets Done). §8.5.3 array-pattern element step.
     IteratorRest,   // pop iterator-record; collect remaining values into a fresh JsArray until Done, push the array. §8.5.3 BindingRestElement.

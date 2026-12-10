@@ -18,6 +18,7 @@ public static class GeneratorIntrinsics
             (thisV, args) => GeneratorNext(realm, thisV, args.Length > 0 ? args[0] : JsValue.Undefined),
             isConstructor: false);
         proto.DefineOwnProperty("next", PropertyDescriptor.BuiltinMethod(JsValue.Object(next)));
+        realm.GeneratorNext = next;
 
         var ret = new JsNativeFunction(realm, "return", 1,
             (thisV, args) => GeneratorReturn(realm, thisV, args.Length > 0 ? args[0] : JsValue.Undefined),
@@ -82,9 +83,25 @@ public static class GeneratorIntrinsics
             throw new JsThrow(realm.NewTypeError("Generator.prototype.next called on non-Generator"));
         }
 
+        return ResumeNext(realm, gen, sent, out var value) switch
+        {
+            GeneratorStep.Yield => IteratorIntrinsics.MakeResult(realm, value, done: false),
+            GeneratorStep.Done => IteratorIntrinsics.MakeResult(realm, value, done: true),
+            _ => value,
+        };
+    }
+
+    /// <summary>§27.5.3.3 GeneratorResume without the result object. For
+    /// <see cref="GeneratorStep.Yield"/> <paramref name="value"/> is the
+    /// yielded value, for <see cref="GeneratorStep.Done"/> the return value,
+    /// and for <see cref="GeneratorStep.Delegated"/> the inner iterator's
+    /// result object that <c>yield*</c> passes on unchanged.</summary>
+    internal static GeneratorStep ResumeNext(JsRealm realm, JsGenerator gen, JsValue sent, out JsValue value)
+    {
         if (gen.Done)
         {
-            return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+            value = JsValue.Undefined;
+            return GeneratorStep.Done;
         }
 
         if (!gen.TryEnterResume())
@@ -94,26 +111,32 @@ public static class GeneratorIntrinsics
 
         try
         {
+            var frame = gen.Frame;
             if (!gen.Started)
             {
                 gen.Started = true;
-                gen.Frame.Resume(JsValue.Undefined); // sent value on first call is ignored
+                frame.Resume(JsValue.Undefined); // sent value on first call is ignored
             }
             else
             {
-                gen.Frame.Resume(sent);
+                frame.Resume(sent);
             }
-            if (gen.Frame.Completed)
+            if (frame.Completed)
             {
                 gen.Done = true;
-                if (gen.Frame.ThrewUncaught)
+                if (frame.ThrewUncaught)
                 {
-                    throw new JsThrow(gen.Frame.ReturnValue);
+                    throw new JsThrow(frame.ReturnValue);
                 }
 
-                return IteratorIntrinsics.MakeResult(realm, gen.Frame.ReturnValue, done: true);
+                value = frame.ReturnValue;
+                return GeneratorStep.Done;
             }
-            return gen.Frame.YieldResult(realm);
+
+            value = frame.YieldedValue;
+            return frame.SuspendKind == SuspendedFrame.DelegatedResultKind
+                ? GeneratorStep.Delegated
+                : GeneratorStep.Yield;
         }
         finally
         {
@@ -290,4 +313,12 @@ public static class GeneratorIntrinsics
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: false, enumerable: false, configurable: true));
     }
 
+}
+
+/// <summary>How a generator resume ended; see <see cref="GeneratorIntrinsics.ResumeNext"/>.</summary>
+internal enum GeneratorStep
+{
+    Yield,
+    Done,
+    Delegated,
 }

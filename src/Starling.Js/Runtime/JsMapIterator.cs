@@ -25,31 +25,39 @@ public sealed class JsMapIterator : JsObject
     }
 
     public JsValue Next(JsRealm realm)
-    {
-        if (_done)
-        {
-            return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
-        }
+        => TryNext(realm, out var value)
+            ? IteratorIntrinsics.MakeResult(realm, value, done: false)
+            : IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
 
-        while (_nextIndex < _map.SlotCount)
+    /// <summary>The steps of %MapIteratorPrototype%.next without its result
+    /// object: false when the iterator is done.</summary>
+    internal bool TryNext(JsRealm realm, out JsValue value)
+    {
+        if (!_done)
         {
-            var index = _nextIndex++;
-            if (!_map.TryGetSlot(index, out var key, out var value))
+            while (_nextIndex < _map.SlotCount)
             {
-                continue;
+                var index = _nextIndex++;
+                if (!_map.TryGetSlot(index, out var key, out var element))
+                {
+                    continue;
+                }
+
+                value = _kind switch
+                {
+                    MapIteratorKind.Key => key,
+                    MapIteratorKind.Value => element,
+                    MapIteratorKind.KeyAndValue => MakePair(realm, key, element),
+                    _ => throw new InvalidOperationException($"unknown map iterator kind {_kind}"),
+                };
+                return true;
             }
 
-            return _kind switch
-            {
-                MapIteratorKind.Key => IteratorIntrinsics.MakeResult(realm, key, done: false),
-                MapIteratorKind.Value => IteratorIntrinsics.MakeResult(realm, value, done: false),
-                MapIteratorKind.KeyAndValue => IteratorIntrinsics.MakeResult(realm, MakePair(realm, key, value), done: false),
-                _ => throw new InvalidOperationException($"unknown map iterator kind {_kind}"),
-            };
+            _done = true;
         }
 
-        _done = true;
-        return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+        value = JsValue.Undefined;
+        return false;
     }
 
     private static JsValue MakePair(JsRealm realm, JsValue key, JsValue value)

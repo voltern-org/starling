@@ -3507,19 +3507,19 @@ public sealed partial class JsCompiler
             return;
         }
 
-        // §14.7.5.6 ForIn/OfBodyEvaluation — each iteration's body (the LHS
-        // binding + the statement) runs inside a synthetic
-        //   try { <bind value>; <body> } finally { IteratorClose-if-abrupt }
+        // §14.7.5.6 ForIn/OfBodyEvaluation — the loop runs inside one synthetic
+        //   try { loop: <step>; <bind value>; <body>; goto loop } finally { IteratorClose-if-abrupt }
         // so that EVERY abrupt completion out of the body — break (to this loop
         // or an outer one), `continue label` to an outer loop, `return`,
         // `throw`, or an error thrown while binding the LHS — runs the
         // iterator's `return()` exactly once before control leaves. A plain
-        // `continue` to THIS loop and a normal body completion are NOT abrupt:
-        // they re-step the iterator without closing it. The finalizer
-        // distinguishes the two via the try-frame's pending completion
-        // (IteratorCloseFinally skips Normal). break/continue/return/throw
-        // crossing the synthetic finally are handled by the existing
-        // BranchThroughFinally / DivertReturnThroughFinally machinery.
+        // `continue` to THIS loop stays inside the region and re-steps. The
+        // finalizer skips the close on a Normal pending completion (the loop
+        // ran out) and on a record that is already Done: a throw from next()
+        // or from reading `done`/`value` marks the record Done (§7.4.8
+        // IteratorStepValue), and such a throw must not close the iterator.
+        // break/continue/return/throw crossing the finally are handled by the
+        // existing BranchThroughFinally / DivertReturnThroughFinally machinery.
         //
         // The loop frame's break uses the OUTER try-depth (so a break crosses
         // the synthetic finally → closes); continue uses the INNER depth (so a
@@ -3537,34 +3537,20 @@ public sealed partial class JsCompiler
         // zero-iteration loop yields undefined.
         EmitCompletionReset();
 
-        var loopStart = _b.Position;
-        // step = IteratorStep(handle); if done goto jExit. Done OUTSIDE the try
-        // region: a normal exhaustion leaves the record Done and must NOT run
-        // the iterator-close finalizer.
-        _b.EmitSlot(Opcode.LoadLocal, handleSlot);
-        _b.Emit(Opcode.IteratorStep);
-        _b.Emit(Opcode.Dup);
-        _b.Emit(Opcode.LoadUndefined);
-        _b.Emit(Opcode.StrictEq);
-        var jExit = _b.EmitJump(Opcode.JumpIfTrue);
-
-        // §14.7.5.6 step 5.c — IteratorValue(nextResult). This runs OUTSIDE the
-        // protected region: per §7.4.8 an error while reading `.value` does NOT
-        // close the iterator (the abrupt next()/value result is treated as
-        // already closing it), so the finalizer must not fire for it. Stash the
-        // value in a temp so the protected region starts/ends stack-balanced.
-        _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant("value"));
-        var valueSlot = _b.ReserveLocal();
-        _b.EmitSlot(Opcode.StoreLocal, valueSlot);
-
-        // ---- per-iteration protected region (binding + body) ----
         _b.Emit(Opcode.EnterTry);
         _b.EmitI32Raw(-1);                  // no catch handler
         var finallyOperandPos = _b.Position;
         _b.EmitI32Raw(-1);
         _tryDepth++;
+        int jExit;
+        var loopStart = _b.Position;
         try
         {
+            // value = IteratorStepValue(handle); if done goto jExit.
+            _b.EmitSlot(Opcode.ForOfStep, handleSlot);
+            jExit = _b.Position;
+            _b.EmitI32Raw(0);
+
             // CreatePerIterationEnvironment — refresh let/const bindings before
             // the iteration's value is stored into them.
             if (perIterSlots is not null)
@@ -3577,7 +3563,6 @@ public sealed partial class JsCompiler
             // Bind the stepped value to LHS. A throw here (LHS reference /
             // destructuring / PutValue error) propagates to the finally, which
             // closes the iterator (§14.7.5.6 step 5.i / body-put / body-dstr).
-            _b.EmitSlot(Opcode.LoadLocal, valueSlot);
             EmitForOfBinding(fo.Left);
             EmitStatement(fo.Body);
         }
@@ -3585,37 +3570,26 @@ public sealed partial class JsCompiler
         {
             _tryDepth--;
         }
-        // continue / normal body finish → LeaveTry, which routes through the
-        // finalizer with a Normal pending completion (IteratorCloseFinally
-        // skips the close). After EndFinally the Normal completion FALLS
-        // THROUGH to the `goto loopStart` emitted just past the finalizer, so
-        // the iterator re-steps. Abrupt completions (break/continue-label/
-        // return/throw) instead re-route at EndFinally and never reach that
-        // jump.
-        var continueTarget = _b.Position;
+
         foreach (var p in NodeLists.Each(loop.ContinuePatches))
         {
-            PatchBackwardJump(p, continueTarget);
+            PatchBackwardJump(p, loopStart);
         }
 
+        var jBack = _b.EmitJump(Opcode.Jump);
+        PatchBackwardJump(jBack, loopStart);
+
+        // done: normal exhaustion leaves the region with a Normal completion,
+        // so the finalizer does not close the iterator.
+        _b.PatchJump(jExit);
         _b.Emit(Opcode.LeaveTry);
 
-        // finalizer: close the iterator only when leaving abruptly.
         var finallyTargetDelta = _b.Position - (finallyOperandPos + 4);
         _b.PatchI32(finallyOperandPos, finallyTargetDelta);
         _b.EmitSlot(Opcode.LoadLocal, handleSlot);
         _b.Emit(Opcode.IteratorCloseFinally);
         _b.Emit(Opcode.EndFinally);
 
-        // Normal completion resumes here (after EndFinally falls through):
-        // re-step the iterator.
-        var jBack = _b.EmitJump(Opcode.Jump);
-        PatchBackwardJump(jBack, loopStart);
-
-        // done: normal exhaustion. Pop the undefined sentinel left by
-        // IteratorStep; the record is already Done, so no close is needed.
-        _b.PatchJump(jExit);
-        _b.Emit(Opcode.Pop);
         // break-target: a break to THIS loop crosses the synthetic finally
         // (BranchThroughFinally), runs the close, then lands here.
         foreach (var p in NodeLists.Each(loop.BreakPatches))

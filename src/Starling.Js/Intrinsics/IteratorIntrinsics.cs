@@ -31,6 +31,7 @@ public static class IteratorIntrinsics
         arrIterProto.DefineOwnProperty("next",
             PropertyDescriptor.BuiltinMethod(JsValue.Object(arrayNext)));
         ((JsArray)realm.ArrayPrototype).SetIntrinsicIteratorNext(arrayNext);
+        realm.ArrayIteratorNext = arrayNext;
         arrIterProto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Array Iterator"), writable: false, enumerable: false, configurable: true));
 
@@ -40,6 +41,7 @@ public static class IteratorIntrinsics
             (thisV, _) => StringIteratorNext(realm, thisV), isConstructor: false);
         strIterProto.DefineOwnProperty("next",
             PropertyDescriptor.BuiltinMethod(JsValue.Object(stringNext)));
+        realm.StringIteratorNext = stringNext;
         strIterProto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("String Iterator"), writable: false, enumerable: false, configurable: true));
 
@@ -1318,12 +1320,16 @@ public static class IteratorIntrinsics
         return it.Next(realm);
     }
 
-    /// <summary>Build the iterator-result object <c>{value, done}</c>.</summary>
+    /// <summary>The shape two <c>CreateDataProperty</c> calls give a fresh
+    /// ordinary object: <c>value</c> in slot 0, then <c>done</c>.</summary>
+    private static readonly Shape ResultShape =
+        Shape.Root.Transition("value", Shape.DefaultData).Transition("done", Shape.DefaultData);
+
+    /// <summary>§7.4.14 CreateIteratorResultObject: <c>{value, done}</c>.</summary>
     internal static JsValue MakeResult(JsRealm realm, JsValue value, bool done)
     {
         var obj = realm.NewOrdinaryObject();
-        obj.DefineOwnProperty("value", PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("done", PropertyDescriptor.Data(JsValue.Boolean(done), writable: true, enumerable: true, configurable: true));
+        obj.AdoptShape(ResultShape, [value, JsValue.Boolean(done)]);
         return JsValue.Object(obj);
     }
 }
@@ -1374,10 +1380,18 @@ public sealed class JsArrayIterator : JsObject
     }
 
     public JsValue Next(JsRealm realm)
+        => TryNext(realm, out var value)
+            ? IteratorIntrinsics.MakeResult(realm, value, done: false)
+            : IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+
+    /// <summary>The steps of %ArrayIteratorPrototype%.next without its result
+    /// object: false when the iterator is done.</summary>
+    internal bool TryNext(JsRealm realm, out JsValue value)
     {
+        value = JsValue.Undefined;
         if (_done)
         {
-            return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+            return false;
         }
 
         // §23.1.5.1 step 6.b.i — a typed array that went out of bounds
@@ -1392,21 +1406,24 @@ public sealed class JsArrayIterator : JsObject
         if (_nextIndex >= len)
         {
             _done = true;
-            return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+            return false;
         }
         var index = _nextIndex;
         _nextIndex++;
         switch (_kind)
         {
             case ArrayIteratorKind.Key:
-                return IteratorIntrinsics.MakeResult(realm, JsValue.Number(index), done: false);
+                value = JsValue.Number(index);
+                return true;
             case ArrayIteratorKind.Value:
-                return IteratorIntrinsics.MakeResult(realm, GetElement(realm, _iterated, index), done: false);
+                value = GetElement(realm, _iterated, index);
+                return true;
             case ArrayIteratorKind.KeyAndValue:
                 var pair = new JsArray(realm);
                 pair.Push(JsValue.Number(index));
                 pair.Push(GetElement(realm, _iterated, index));
-                return IteratorIntrinsics.MakeResult(realm, JsValue.Object(pair), done: false);
+                value = JsValue.Object(pair);
+                return true;
             default:
                 throw new InvalidOperationException($"unknown array iterator kind {_kind}");
         }
@@ -1432,7 +1449,15 @@ public sealed class JsArrayIterator : JsObject
     }
 
     private static JsValue GetElement(JsRealm realm, JsObject obj, long index)
-        => AbstractOperations.Get(realm.ActiveVm, obj, index.ToString(CultureInfo.InvariantCulture));
+    {
+        // An own plain element is what [[Get]] returns, with no user code run.
+        if (obj is JsArray array && array.TryGetDense(index, out var element))
+        {
+            return element;
+        }
+
+        return AbstractOperations.Get(realm.ActiveVm, obj, index.ToString(CultureInfo.InvariantCulture));
+    }
 }
 
 /// <summary>§27.1.2.1 Iterator Helper instances — the generator-like objects
@@ -1505,16 +1530,24 @@ public sealed class JsStringIterator : JsObject
     }
 
     public JsValue Next(JsRealm realm)
+        => TryNext(out var value)
+            ? IteratorIntrinsics.MakeResult(realm, value, done: false)
+            : IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+
+    /// <summary>The steps of %StringIteratorPrototype%.next without its
+    /// result object: false when the iterator is done.</summary>
+    internal bool TryNext(out JsValue value)
     {
+        value = JsValue.Undefined;
         if (_done)
         {
-            return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+            return false;
         }
 
         if (_nextIndex >= _source.Length)
         {
             _done = true;
-            return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+            return false;
         }
         var first = _source[_nextIndex];
         string codePoint;
@@ -1528,6 +1561,7 @@ public sealed class JsStringIterator : JsObject
             codePoint = first.ToString();
             _nextIndex += 1;
         }
-        return IteratorIntrinsics.MakeResult(realm, JsValue.String(codePoint), done: false);
+        value = JsValue.String(codePoint);
+        return true;
     }
 }

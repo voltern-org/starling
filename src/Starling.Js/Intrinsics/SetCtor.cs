@@ -96,6 +96,7 @@ public static class SetCtor
             PropertyDescriptor.Data(JsValue.String("next"), writable: false, enumerable: false, configurable: true));
         iterProto.DefineOwnProperty("next",
             PropertyDescriptor.BuiltinMethod(JsValue.Object(iterNext)));
+        realm.SetIteratorNext = iterNext;
         iterProto.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("Set Iterator"), writable: false, enumerable: false, configurable: true));
 

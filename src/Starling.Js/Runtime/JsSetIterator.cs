@@ -25,30 +25,38 @@ public sealed class JsSetIterator : JsObject
     }
 
     public JsValue Next(JsRealm realm)
-    {
-        if (_done)
-        {
-            return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
-        }
+        => TryNext(realm, out var value)
+            ? IteratorIntrinsics.MakeResult(realm, value, done: false)
+            : IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
 
-        while (_nextIndex < _set.SlotCount)
+    /// <summary>The steps of %SetIteratorPrototype%.next without its result
+    /// object: false when the iterator is done.</summary>
+    internal bool TryNext(JsRealm realm, out JsValue value)
+    {
+        if (!_done)
         {
-            var index = _nextIndex++;
-            if (!_set.TryGetSlot(index, out var value))
+            while (_nextIndex < _set.SlotCount)
             {
-                continue;
+                var index = _nextIndex++;
+                if (!_set.TryGetSlot(index, out var element))
+                {
+                    continue;
+                }
+
+                value = _kind switch
+                {
+                    SetIteratorKind.Value => element,
+                    SetIteratorKind.KeyAndValue => MakePair(realm, element),
+                    _ => throw new InvalidOperationException($"unknown set iterator kind {_kind}"),
+                };
+                return true;
             }
 
-            return _kind switch
-            {
-                SetIteratorKind.Value => IteratorIntrinsics.MakeResult(realm, value, done: false),
-                SetIteratorKind.KeyAndValue => IteratorIntrinsics.MakeResult(realm, MakePair(realm, value), done: false),
-                _ => throw new InvalidOperationException($"unknown set iterator kind {_kind}"),
-            };
+            _done = true;
         }
 
-        _done = true;
-        return IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
+        value = JsValue.Undefined;
+        return false;
     }
 
     private static JsValue MakePair(JsRealm realm, JsValue value)
