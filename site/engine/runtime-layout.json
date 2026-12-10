@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 3,
+  "target": "wasm32",
+  "applicationStaticDataEnd": 3131204,
+  "managedExecutableEntryPoint": null,
+  "runtimeFeatures": [
+    "ephemeron-handles",
+    "finalization",
+    "local-time",
+    "object-clone",
+    "random-seed",
+    "shared-arrays",
+    "uninitialized-arrays",
+    "weak-handles"
+  ],
+  "nativeImports": [
+    {
+      "libraryName": "libc",
+      "entryPoint": "atan",
+      "parameters": [
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "atan2",
+      "parameters": [
+        "f64",
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "atan2f",
+      "parameters": [
+        "f32",
+        "f32"
+      ],
+      "returnType": "f32"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "cbrt",
+      "parameters": [
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "cos",
+      "parameters": [
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "cosf",
+      "parameters": [
+        "f32"
+      ],
+      "returnType": "f32"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "exp",
+      "parameters": [
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "log",
+      "parameters": [
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "log2",
+      "parameters": [
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "sin",
+      "parameters": [
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "sinf",
+      "parameters": [
+        "f32"
+      ],
+      "returnType": "f32"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "tan",
+      "parameters": [
+        "f64"
+      ],
+      "returnType": "f64"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "tanf",
+      "parameters": [
+        "f32"
+      ],
+      "returnType": "f32"
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "sincos",
+      "parameters": [
+        "f64",
+        "i32",
+        "i32"
+      ],
+      "returnType": null
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "sincosf",
+      "parameters": [
+        "f32",
+        "i32",
+        "i32"
+      ],
+      "returnType": null
+    },
+    {
+      "libraryName": "libc",
+      "entryPoint": "fmaf",
+      "parameters": [
+        "f32",
+        "f32",
+        "f32"
+      ],
+      "returnType": "f32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "BrotliDecoderDecompress",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "BrotliDecoderDestroyInstance",
+      "parameters": [
+        "i32"
+      ],
+      "returnType": null
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "BrotliDecoderCreateInstance",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "BrotliDecoderDecompressStream",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "BrotliDecoderIsFinished",
+      "parameters": [
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "CompressionNative_DeflateEnd",
+      "parameters": [
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "CompressionNative_InflateInit2_",
+      "parameters": [
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "CompressionNative_InflateReset2_",
+      "parameters": [
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "CompressionNative_Inflate",
+      "parameters": [
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "libSystem.IO.Compression.Native",
+      "entryPoint": "CompressionNative_InflateEnd",
+      "parameters": [
+        "i32"
+      ],
+      "returnType": "i32"
+    }
+  ],
+  "importModules": []
+}

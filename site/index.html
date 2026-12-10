@@ -14,6 +14,9 @@
 
   <link rel="icon" type="image/svg+xml" href="img/logo.svg">
   <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/hero.css">
+  <link rel="stylesheet" href="css/live.css">
+  <link rel="stylesheet" href="css/engines.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -25,6 +28,7 @@
     </a>
     <nav aria-label="Main">
       <a href="#uses">Uses</a>
+      <a href="#engines">Compare</a>
       <a href="#inside">Inside</a>
       <a href="docs/">Docs</a>
       <a href="https://github.com/voltern-org/starling">GitHub</a>
@@ -46,19 +50,51 @@
         </div>
       </div>
 
-      <figure class="hero-render">
-        <div class="frame">
-          <img src="img/render.png" width="1280" height="900" alt="This page as Starling draws it: the same headline, buttons, and sections, rendered to a PNG by the Starling engine.">
+      <figure class="live" aria-label="Starling engine, running in this tab">
+        <p class="live-callout">
+          <span>Live demo</span>
+          <svg viewBox="0 0 46 38" aria-hidden="true"><path d="M2 7c17-3 33 3 36 26"/><path d="M30 25l8 9 6-11"/></svg>
+        </p>
+        <div class="live-bar">
+          <span class="live-name">Starling</span>
+          <span class="live-state" data-state="loading" role="status">Loading</span>
+          <output class="live-size"></output>
         </div>
-        <figcaption>
-          <span>This page, drawn by Starling.</span>
-          <code>starling render starlingbrowser.com --viewport 1280x900</code>
-        </figcaption>
+        <div class="live-stage">
+          <div class="live-frame">
+            <canvas tabindex="0" aria-label="This page, drawn by Starling"></canvas>
+            <div class="live-scroll" role="scrollbar" aria-label="Scroll the drawn page" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" hidden><i></i></div>
+            <p class="live-status" hidden></p>
+            <div class="live-grip" role="slider" tabindex="0" aria-label="Viewport width" aria-valuemin="320" aria-valuemax="0" aria-valuenow="0"></div>
+          </div>
+        </div>
+        <dl class="live-readout">
+          <div><dt>start</dt><dd data-m="start">–</dd></div>
+          <div><dt>load</dt><dd data-m="load">–</dd></div>
+          <div><dt>paint</dt><dd data-m="paint">–</dd></div>
+          <div><dt>bitmap</dt><dd data-m="bitmap">–</dd></div>
+          <div><dt>paints</dt><dd data-m="paints">0</dd></div>
+        </dl>
+        <nav class="live-next" aria-label="More demos">
+          <span>More demos</span>
+          <svg viewBox="0 0 30 34" aria-hidden="true"><path d="M3 4c12-2 20 6 19 24"/><path d="M14 20l8 9 6-10"/></svg>
+          <a href="#tab">Edit a page</a>
+          <a href="#engines">Compare with your browser</a>
+        </nav>
       </figure>
     </section>
 
     <section id="uses" class="uses" aria-labelledby="uses-title">
       <h2 id="uses-title">Put it to work</h2>
+
+      <ol class="use-index">
+        <li><a href="#cli"><b>Terminal</b><span class="ui-how">starling browse</span></a></li>
+        <li><a href="#test"><b>Test process</b><span class="ui-how">.NET tests</span></a></li>
+        <li><a href="#embed"><b>Your app</b><span class="ui-how">Starling.Engine</span></a></li>
+        <li class="ui-live"><a href="#tab"><b>This tab</b><span class="ui-how">WebAssembly</span><span class="ui-state" data-state="idle">idle</span></a></li>
+        <li><a href="#agent"><b>An agent</b><span class="ui-how">MCP server</span></a></li>
+        <li><a href="#build"><b>Your browser</b><span class="ui-how">5 samples</span></a></li>
+      </ol>
 
       <article class="use" id="cli">
         <header>
@@ -77,23 +113,63 @@
           <h3>Test your pages</h3>
         </header>
         <div class="use-body">
-          <p>Load a page in a .NET test, then click, type, query the DOM, read the console, and take screenshots. The engine runs in the test process, with no browser to download. Page time moves only when the test advances it.</p>
+          <p>Load a page in a test, then click, type, query the DOM, read the console, and take screenshots. The engine runs in the test process, with no browser to download. Page time moves only when the test advances it.</p>
           <p class="more"><a href="docs/engine/#test">Show me</a></p>
         </div>
       </article>
 
-      <article class="use">
+      <article class="use" id="embed">
         <header>
           <h3>Embed it in your app</h3>
         </header>
         <div class="use-body">
           <p>Starling can be embedded using most programming languages. The engine runs in your process, with no separate browser to ship.</p>
-          <pre class="code" aria-label="Install the engine package"><code><span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>
           <p class="more"><a href="docs/engine/">Get started</a></p>
         </div>
       </article>
 
-      <article class="use">
+      <article class="use use-live" id="tab">
+        <header>
+          <h3>Run it in a browser tab</h3>
+        </header>
+        <div class="use-body">
+          <p>Compiled to WebAssembly, Starling parses, styles, lays out, and paints a page inside the tab, then puts the pixels on a canvas.</p>
+          <div class="sw" data-state="idle">
+            <div class="sw-bar">
+              <span class="sw-brand"><img src="img/logo.svg" alt="" width="14" height="15"><span>Starling</span></span>
+              <div class="sw-tabs" role="tablist" aria-label="Pages"></div>
+              <button class="sw-reload" type="button" title="Load and paint again" disabled>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3.2h-3.2"/></svg>
+                <span>Reload</span>
+              </button>
+            </div>
+            <div class="sw-view">
+              <div class="sw-viewport">
+                <canvas class="sw-canvas" role="img" aria-label="Page drawn by Starling"></canvas>
+                <span class="sw-width" aria-hidden="true"></span>
+              </div>
+              <p class="sw-status" role="status">Loading Starling</p>
+            </div>
+            <dl class="sw-meter" aria-live="off">
+              <div><dt>load</dt><dd data-m="load">–</dd></div>
+              <div><dt>paint</dt><dd data-m="paint">–</dd></div>
+              <div><dt>viewport</dt><dd data-m="viewport">–</dd></div>
+              <div><dt>document</dt><dd data-m="document">–</dd></div>
+              <div><dt>frames</dt><dd data-m="frames">0</dd></div>
+            </dl>
+          </div>
+          <div class="sw-controls">
+            <div class="sw-widths" role="group" aria-label="Viewport width"></div>
+            <button class="sw-edit" type="button" aria-expanded="false" aria-controls="sw-source">Edit HTML</button>
+          </div>
+          <div class="sw-source" id="sw-source" hidden>
+            <label for="sw-html">HTML</label>
+            <textarea id="sw-html" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+          </div>
+        </div>
+      </article>
+
+      <article class="use" id="agent">
         <header>
           <h3>Hand it to an agent</h3>
         </header>
@@ -150,28 +226,84 @@
       </article>
     </section>
 
+    <section id="engines" class="engines" aria-labelledby="engines-title">
+      <h2 id="engines-title">Compare with your browser</h2>
+
+      <div class="bench-tools">
+        <div class="seg" role="group" aria-label="Sample">
+          <button type="button" data-sample="ticket" aria-pressed="true">Ticket</button>
+          <button type="button" data-sample="grid" aria-pressed="false">Grid</button>
+          <button type="button" data-sample="type" aria-pressed="false">Type</button>
+        </div>
+        <div class="seg seg-mode" role="group" aria-label="View">
+          <button type="button" data-mode="wipe" aria-pressed="true">Wipe</button>
+          <button type="button" data-mode="side" aria-pressed="false">Side by side</button>
+        </div>
+        <button type="button" class="edit-toggle" aria-expanded="false" aria-controls="engines-editor">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5 2 10l5 5M13 5l5 5-5 5"/></svg>
+          Edit HTML
+        </button>
+      </div>
+
+      <div class="bench">
+      <div class="editor" id="engines-editor" hidden>
+        <textarea id="engines-html" aria-label="HTML" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      </div>
+      <div class="stage" data-mode="wipe" style="--split: 50%">
+        <div class="pane pane-browser">
+          <iframe sandbox="allow-same-origin" tabindex="-1"></iframe>
+          <p class="tag tag-browser"><b data-browser>This browser</b><span data-browser-engine></span></p>
+        </div>
+        <div class="pane pane-starling">
+          <canvas aria-label="Sample page, drawn by Starling"></canvas>
+          <p class="stage-status" role="status">Loading Starling</p>
+          <p class="tag tag-starling"><i class="tick" aria-hidden="true"></i><b>Starling</b></p>
+        </div>
+        <div class="split" role="slider" tabindex="0" aria-label="Divider between the two drawings" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+          <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 5 3 10l5 5M12 5l5 5-5 5"/></svg></span>
+        </div>
+      </div>
+      </div>
+
+      <dl class="readout" aria-label="Starling measurements">
+        <div><dt>Parse, style, layout</dt><dd data-out="load">—</dd></div>
+        <div><dt>Paint</dt><dd data-out="paint">—</dd></div>
+        <div><dt>Bitmap</dt><dd data-out="bitmap">—</dd></div>
+        <div><dt>Bytes painted</dt><dd data-out="bytes">—</dd></div>
+        <div><dt>Page height</dt><dd data-out="height">—</dd></div>
+        <div><dt>Frames</dt><dd data-out="frames">—</dd></div>
+        <div><dt>Engine start</dt><dd data-out="start">—</dd></div>
+        <div><dt>Module</dt><dd data-out="module">—</dd></div>
+      </dl>
+
+    </section>
+
     <section id="inside" class="inside" aria-labelledby="inside-title">
       <h2 id="inside-title">What's inside</h2>
       <ul class="parts">
-        <li>
+        <li class="ran">
           <h3>HTML</h3>
+          <a class="ran-tag" href="#engines">In this tab</a>
           <p>A tokenizer and a tree builder, written from the HTML Standard.</p>
+        </li>
+        <li class="ran">
+          <h3>CSS</h3>
+          <a class="ran-tag" href="#engines">In this tab</a>
+          <p>Selectors, the cascade, media and container queries, animations, and transforms.</p>
+        </li>
+        <li class="ran">
+          <h3>Layout</h3>
+          <a class="ran-tag" href="#engines">In this tab</a>
+          <p>Block, inline, flex, grid, and positioned boxes, with scrolling.</p>
+        </li>
+        <li class="ran">
+          <h3>Paint</h3>
+          <a class="ran-tag" href="#engines">In this tab</a>
+          <p>Paints each frame on the CPU, with Six Labors ImageSharp as the rasterizer.</p>
         </li>
         <li>
           <h3>DOM</h3>
           <p>Nodes, events, shadow roots, custom elements, forms, and selection.</p>
-        </li>
-        <li>
-          <h3>CSS</h3>
-          <p>Selectors, the cascade, media and container queries, animations, and transforms.</p>
-        </li>
-        <li>
-          <h3>Layout</h3>
-          <p>Block, inline, flex, grid, and positioned boxes, with scrolling.</p>
-        </li>
-        <li>
-          <h3>Paint</h3>
-          <p>Paints each frame on the CPU, with Six Labors ImageSharp as the rasterizer.</p>
         </li>
         <li>
           <h3>JavaScript</h3>
@@ -212,5 +344,8 @@
   </div>
 
   <script src="js/inspect.js" defer></script>
+  <script type="module" src="js/hero.js"></script>
+  <script type="module" src="js/live.js"></script>
+  <script type="module" src="js/engines.js"></script>
 </body>
 </html>

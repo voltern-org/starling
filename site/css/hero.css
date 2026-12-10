@@ -1,0 +1,226 @@
+/* ---------- Live hero frame ---------- */
+
+.live {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--ink);
+  background: var(--bone);
+  box-shadow: 0 28px 60px -30px rgba(21, 22, 26, 0.45);
+  font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+/* Points at the frame from above it, in both the two-column and the stacked hero. */
+.live { position: relative; }
+.live-callout {
+  position: absolute;
+  left: 2px;
+  bottom: calc(100% + 4px);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--blue);
+  font: 700 1.05rem/1 "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+.live-callout svg {
+  width: 46px;
+  height: 38px;
+  margin-top: 2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Takes no room in the layout, so showing it after the first interaction moves nothing. */
+.live-next {
+  position: absolute;
+  left: 2px;
+  right: 0;
+  top: calc(100% + 14px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font: 600 0.95rem/1.2 "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-10px);
+}
+.live-next.shown {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.35s ease, transform 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+.live-next span { color: var(--blue); font-weight: 700; font-size: 1.05rem; letter-spacing: -0.015em; }
+.live-next svg {
+  width: 26px;
+  height: 30px;
+  margin: 0 2px 0 -6px;
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.live-next.shown svg { animation: nudge 1.8s ease-in-out 0.45s infinite; }
+.live-next a { color: var(--ink); text-underline-offset: 3px; }
+.live-next a:hover { color: var(--blue); }
+@keyframes nudge {
+  0%, 55%, 100% { transform: none; }
+  25% { transform: translateY(7px); }
+  40% { transform: translateY(2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-next.shown { transition: none; }
+  .live-next.shown svg { animation: none; }
+}
+
+.live-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 9px 12px;
+  background: var(--ink);
+  color: var(--bone);
+}
+.live-name { font-weight: 500; }
+.live-size { margin-left: auto; color: #9bbcff; font-variant-numeric: tabular-nums; }
+
+.live-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 1px 8px 1px 7px;
+  border: 1px solid rgba(244, 242, 237, 0.4);
+  font-weight: 500;
+}
+.live-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.live-state[data-state="loading"]::before { animation: blink 1s steps(2, start) infinite; }
+.live-state[hidden] { display: none; }
+.live-state[data-state="stopped"] { border-color: #ff8a7a; color: #ff8a7a; }
+
+/* The stage is the room the viewport can grow into; the hatch shows what is outside it. */
+.live-stage {
+  position: relative;
+  background:
+    repeating-linear-gradient(135deg, transparent 0 7px, var(--rule) 7px 8px),
+    var(--bone);
+}
+
+.live-frame {
+  position: relative;
+  width: 100%;
+  background: #fff;
+  border-right: 1px solid var(--ink);
+}
+.live canvas { display: block; width: 100%; height: 400px; }
+
+.live-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+  color: #b3261e;
+  background: #fff;
+}
+.live-status[hidden] { display: none; }
+
+.live-grip {
+  position: absolute;
+  top: 0;
+  right: -9px;
+  bottom: 0;
+  width: 17px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.live-grip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  width: 7px;
+  height: 44px;
+  margin-top: -22px;
+  border: 1px solid var(--ink);
+  background: var(--bone);
+  transition: background 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
+}
+.live-grip:hover::after,
+.live.dragging .live-grip::after,
+.live-grip:focus-visible::after { background: var(--blue); border-color: var(--blue); }
+.live-grip:focus-visible { outline: none; }
+.live.dragging { cursor: ew-resize; user-select: none; }
+
+.live-readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  margin: 0;
+  padding: 9px 12px;
+  border-top: 1px solid var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.live-readout div { display: flex; gap: 7px; }
+.live-readout dt { color: var(--ink-3); }
+.live-readout dd { margin: 0; color: var(--ink); font-weight: 500; }
+
+.live canvas { cursor: grab; touch-action: pan-y; }
+.live canvas:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.live.panning, .live.panning canvas { cursor: grabbing; user-select: none; }
+
+.live-scroll {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  bottom: 6px;
+  width: 6px;
+}
+.live-scroll[hidden] { display: none; }
+.live-scroll i {
+  position: absolute;
+  left: -5px;
+  right: -5px;
+  min-height: 24px;
+  cursor: grab;
+  touch-action: none;
+}
+.live-scroll i::after {
+  content: "";
+  position: absolute;
+  inset: 0 5px;
+  background: rgba(21, 22, 26, 0.55);
+  transition: background 0.15s var(--ease-out);
+}
+.live-scroll i:hover::after, .live.panning .live-scroll i::after { background: var(--blue); }
+
+/* The hero gives the live frame the wider column. */
+.hero { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+
+@media (max-width: 960px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  /* Room for the callout between the buttons and the frame. */
+  .live { margin-top: 44px; margin-bottom: 40px; }
+}
+
+@media (max-width: 640px) {
+  .live canvas { height: 340px; }
+}

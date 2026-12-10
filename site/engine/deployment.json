@@ -1,0 +1,233 @@
+{
+  "schemaVersion": 1,
+  "semanticBuildId": "1c083f73fbb44543b5f7d83121aa26c82632e887679d55009f7d7a0f0810fda8",
+  "deploymentKind": "raw",
+  "profile": "netwasm0.1",
+  "target": "wasm32",
+  "featureSet": "none",
+  "executionContract": "netwasm:browser/jsexport@1.0.0",
+  "versions": {
+    "sdk": "0.16.1",
+    "compiler": "0.16.1",
+    "runtime": "0.16.1",
+    "runtimeAbi": "netwasm.runtime.v1",
+    "hosting": "0.16.1",
+    "toolchain": "0.16.1"
+  },
+  "buildFingerprint": "645234e8093b4b79c67fcdb28ca979ba525ad871f28e7eac40183f629082704a",
+  "runtimeFeatures": [
+    "local-time"
+  ],
+  "artifacts": [
+    {
+      "relativePath": "StarlingDemo.raw-adapter.mjs",
+      "role": "raw-adapter",
+      "mediaType": "text/javascript",
+      "sha256": "36d12a6127b03e737271e1884e6ccbdfada6e492e2b3ec9a72dc9824a16a449e",
+      "schemaVersion": null
+    },
+    {
+      "relativePath": "StarlingDemo.wasm",
+      "role": "application",
+      "mediaType": "application/wasm",
+      "sha256": "df59e9921cf560cb6399530432e39c22ce59a942a8afaa565784cb1fd83ef5aa",
+      "schemaVersion": null
+    },
+    {
+      "relativePath": "StarlingDemo.wasm.type-symbols",
+      "role": "type-symbols",
+      "mediaType": "application/vnd.netwasm.type-symbols;version=1",
+      "sha256": "20cdfe5ea51c8ccb0cbe5b53433197fd3d7f4cb060c074931e7bc1632ae95115",
+      "schemaVersion": 1
+    },
+    {
+      "relativePath": "interop.json",
+      "role": "interop-manifest",
+      "mediaType": "application/json",
+      "sha256": "ebcae34ae39865ad7e7fd78120deb86c39d02d020bec8f2a40597f090b28691d",
+      "schemaVersion": 1
+    },
+    {
+      "relativePath": "netwasm.page.mjs",
+      "role": "hosting-javascript",
+      "mediaType": "text/javascript",
+      "sha256": "838c46ce69b3f9123c97284876f27b10451bdaddc96d1a87efe92ea32e320491",
+      "schemaVersion": null
+    },
+    {
+      "relativePath": "runtime-layout.json",
+      "role": "runtime-layout",
+      "mediaType": "application/json",
+      "sha256": "503d3e244d9028c6b2617aebe2c792bf20e0b10e077dc6ea9b61287856203673",
+      "schemaVersion": 1
+    }
+  ],
+  "requiredImportModules": [
+    "wasi:cli/environment@0.3.2",
+    "wasi:cli/stderr@0.3.2",
+    "wasi:clocks/monotonic-clock@0.3.2",
+    "wasi:clocks/system-clock@0.3.2",
+    "wasi:filesystem/preopens@0.3.2",
+    "wasi:filesystem/types@0.3.2",
+    "wasi:random/random@0.3.2"
+  ],
+  "requiredImports": [
+    {
+      "interface": "wasi:cli/environment@0.3.2",
+      "name": "get-environment",
+      "parameters": [],
+      "results": [
+        "list\u003Ctuple\u003Cstring,string\u003E\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:cli/environment@0.3.2",
+      "name": "get-initial-cwd",
+      "parameters": [],
+      "results": [
+        "option\u003Cstring\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:cli/stderr@0.3.2",
+      "name": "write-via-stream",
+      "parameters": [
+        "stream\u003Cu8\u003E"
+      ],
+      "results": [
+        "future\u003Cresult\u003Cunit,wasi:cli/stderr@0.3.2#error-code\u003E\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:clocks/monotonic-clock@0.3.2",
+      "name": "now",
+      "parameters": [],
+      "results": [
+        "wasi:clocks/monotonic-clock@0.3.2#mark"
+      ]
+    },
+    {
+      "interface": "wasi:clocks/monotonic-clock@0.3.2",
+      "name": "wait-for",
+      "parameters": [
+        "wasi:clocks/monotonic-clock@0.3.2#duration"
+      ],
+      "results": []
+    },
+    {
+      "interface": "wasi:clocks/system-clock@0.3.2",
+      "name": "now",
+      "parameters": [],
+      "results": [
+        "wasi:clocks/system-clock@0.3.2#instant"
+      ]
+    },
+    {
+      "interface": "wasi:filesystem/preopens@0.3.2",
+      "name": "get-directories",
+      "parameters": [],
+      "results": [
+        "list\u003Ctuple\u003Cown\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E,string\u003E\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "name": "[method]descriptor.open-at",
+      "parameters": [
+        "borrow\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E",
+        "wasi:filesystem/types@0.3.2#path-flags",
+        "string",
+        "wasi:filesystem/types@0.3.2#open-flags",
+        "wasi:filesystem/types@0.3.2#descriptor-flags"
+      ],
+      "results": [
+        "result\u003Cown\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E,wasi:filesystem/types@0.3.2#error-code\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "name": "[method]descriptor.read-directory",
+      "parameters": [
+        "borrow\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E"
+      ],
+      "results": [
+        "tuple\u003Cstream\u003Cwasi:filesystem/types@0.3.2#directory-entry\u003E,future\u003Cresult\u003Cunit,wasi:filesystem/types@0.3.2#error-code\u003E\u003E\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "name": "[method]descriptor.read-via-stream",
+      "parameters": [
+        "borrow\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E",
+        "wasi:filesystem/types@0.3.2#filesize"
+      ],
+      "results": [
+        "tuple\u003Cstream\u003Cu8\u003E,future\u003Cresult\u003Cunit,wasi:filesystem/types@0.3.2#error-code\u003E\u003E\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "name": "[method]descriptor.stat",
+      "parameters": [
+        "borrow\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E"
+      ],
+      "results": [
+        "result\u003Cwasi:filesystem/types@0.3.2#descriptor-stat,wasi:filesystem/types@0.3.2#error-code\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "name": "[method]descriptor.stat-at",
+      "parameters": [
+        "borrow\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E",
+        "wasi:filesystem/types@0.3.2#path-flags",
+        "string"
+      ],
+      "results": [
+        "result\u003Cwasi:filesystem/types@0.3.2#descriptor-stat,wasi:filesystem/types@0.3.2#error-code\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "name": "[method]descriptor.unlink-file-at",
+      "parameters": [
+        "borrow\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E",
+        "string"
+      ],
+      "results": [
+        "result\u003Cunit,wasi:filesystem/types@0.3.2#error-code\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "name": "[method]descriptor.write-via-stream",
+      "parameters": [
+        "borrow\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E",
+        "stream\u003Cu8\u003E",
+        "wasi:filesystem/types@0.3.2#filesize"
+      ],
+      "results": [
+        "future\u003Cresult\u003Cunit,wasi:filesystem/types@0.3.2#error-code\u003E\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:random/random@0.3.2",
+      "name": "get-random-bytes",
+      "parameters": [
+        "u64"
+      ],
+      "results": [
+        "list\u003Cu8\u003E"
+      ]
+    },
+    {
+      "interface": "wasi:random/random@0.3.2",
+      "name": "get-random-u64",
+      "parameters": [],
+      "results": [
+        "u64"
+      ]
+    }
+  ],
+  "exports": []
+}

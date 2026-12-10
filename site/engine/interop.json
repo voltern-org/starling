@@ -1,0 +1,328 @@
+{
+  "version": 2,
+  "target": "wasm32",
+  "statusAbi": {
+    "successStatus": 0,
+    "hostFailureStatus": 1,
+    "scalarResultOffset": 0
+  },
+  "targetLayout": {
+    "managedReferenceSize": 4,
+    "stringLengthOffset": 4,
+    "stringDataOffset": 8,
+    "arrayLengthOffset": 4,
+    "arrayDataPointerOffset": 8,
+    "spanReferenceOffset": 0,
+    "spanLengthOffset": 4
+  },
+  "imports": [
+    {
+      "module": "netwasm.host.v1",
+      "name": "error_offer_export",
+      "parameters": [
+        "i32"
+      ],
+      "result": "void",
+      "call": "direct",
+      "asyncReturn": null,
+      "resolveExport": null,
+      "rejectExport": null,
+      "cancelExport": null,
+      "declaringAssembly": "NetWasm.CoreLib"
+    },
+    {
+      "module": "netwasm.host.v1",
+      "name": "error_pending_managed",
+      "parameters": [],
+      "result": "i64",
+      "call": "direct",
+      "asyncReturn": null,
+      "resolveExport": null,
+      "rejectExport": null,
+      "cancelExport": null,
+      "declaringAssembly": "NetWasm.CoreLib"
+    },
+    {
+      "module": "netwasm.host.v1",
+      "name": "error_pending_message",
+      "parameters": [],
+      "result": "string",
+      "call": "status",
+      "asyncReturn": null,
+      "resolveExport": null,
+      "rejectExport": null,
+      "cancelExport": null,
+      "declaringAssembly": "NetWasm.CoreLib"
+    },
+    {
+      "module": "netwasm.host.v1",
+      "name": "error_same",
+      "parameters": [
+        "i32",
+        "i32"
+      ],
+      "result": "bool",
+      "call": "direct",
+      "asyncReturn": null,
+      "resolveExport": null,
+      "rejectExport": null,
+      "cancelExport": null,
+      "declaringAssembly": "NetWasm.CoreLib"
+    },
+    {
+      "module": "netwasm.host.v1",
+      "name": "error_take",
+      "parameters": [],
+      "result": "i32",
+      "call": "direct",
+      "asyncReturn": null,
+      "resolveExport": null,
+      "rejectExport": null,
+      "cancelExport": null,
+      "declaringAssembly": "NetWasm.CoreLib"
+    },
+    {
+      "module": "netwasm.host.v1",
+      "name": "value_copy",
+      "parameters": [
+        "i32"
+      ],
+      "result": "i32",
+      "call": "direct",
+      "asyncReturn": null,
+      "resolveExport": null,
+      "rejectExport": null,
+      "cancelExport": null,
+      "declaringAssembly": "NetWasm.CoreLib"
+    },
+    {
+      "module": "netwasm.host.v1",
+      "name": "value_release",
+      "parameters": [
+        "i32"
+      ],
+      "result": "void",
+      "call": "direct",
+      "asyncReturn": null,
+      "resolveExport": null,
+      "rejectExport": null,
+      "cancelExport": null,
+      "declaringAssembly": "NetWasm.CoreLib"
+    }
+  ],
+  "exports": [
+    {
+      "name": "addFont",
+      "parameters": [
+        "string",
+        "string",
+        "string",
+        "bytes"
+      ],
+      "result": "bool",
+      "parameterNames": [
+        "family",
+        "weight",
+        "style",
+        "file"
+      ],
+      "nonNullableParameters": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    },
+    {
+      "name": "addPixels",
+      "parameters": [
+        "string",
+        "bytes",
+        "i32",
+        "i32"
+      ],
+      "result": "void",
+      "parameterNames": [
+        "url",
+        "rgba",
+        "width",
+        "height"
+      ],
+      "nonNullableParameters": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    },
+    {
+      "name": "addSvg",
+      "parameters": [
+        "string",
+        "string"
+      ],
+      "result": "void",
+      "parameterNames": [
+        "url",
+        "markup"
+      ],
+      "nonNullableParameters": [
+        true,
+        true
+      ],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    },
+    {
+      "name": "load",
+      "parameters": [
+        "string",
+        "f64",
+        "f64"
+      ],
+      "result": "f64",
+      "parameterNames": [
+        "html",
+        "width",
+        "height"
+      ],
+      "nonNullableParameters": [
+        true,
+        true,
+        true
+      ],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    },
+    {
+      "name": "missingImages",
+      "parameters": [],
+      "result": "string",
+      "parameterNames": [],
+      "nonNullableParameters": [],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    },
+    {
+      "name": "paint",
+      "parameters": [
+        "f64",
+        "f64"
+      ],
+      "result": "bytes",
+      "parameterNames": [
+        "scrollY",
+        "scale"
+      ],
+      "nonNullableParameters": [
+        true,
+        true
+      ],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    },
+    {
+      "name": "pixelHeight",
+      "parameters": [],
+      "result": "i32",
+      "parameterNames": [],
+      "nonNullableParameters": [],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    },
+    {
+      "name": "pixelWidth",
+      "parameters": [],
+      "result": "i32",
+      "parameterNames": [],
+      "nonNullableParameters": [],
+      "nonNullableResult": true,
+      "asyncReturn": null,
+      "statusExport": null,
+      "resultExport": null,
+      "completeExport": null,
+      "completionResult": null
+    }
+  ],
+  "callbacks": [],
+  "witImports": [
+    {
+      "interface": "wasi:cli/environment@0.3.2",
+      "function": "get-environment"
+    },
+    {
+      "interface": "wasi:cli/environment@0.3.2",
+      "function": "get-initial-cwd"
+    },
+    {
+      "interface": "wasi:cli/stderr@0.3.2",
+      "function": "write-via-stream"
+    },
+    {
+      "interface": "wasi:clocks/monotonic-clock@0.3.2",
+      "function": "now"
+    },
+    {
+      "interface": "wasi:clocks/system-clock@0.3.2",
+      "function": "now"
+    },
+    {
+      "interface": "wasi:filesystem/preopens@0.3.2",
+      "function": "get-directories"
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "function": "[method]descriptor.read-directory"
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "function": "[method]descriptor.read-via-stream"
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "function": "[method]descriptor.write-via-stream"
+    },
+    {
+      "interface": "wasi:filesystem/types@0.3.2",
+      "function": "[resource-drop]descriptor"
+    },
+    {
+      "interface": "wasi:random/random@0.3.2",
+      "function": "get-random-bytes"
+    }
+  ],
+  "importModules": [],
+  "moduleImports": []
+}

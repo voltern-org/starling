@@ -1,6 +1,6 @@
 # Starling website
 
-The static site for starlingbrowser.com. Plain HTML, CSS, and one small script. There is no build step.
+The static site for starlingbrowser.com. Plain HTML, CSS, and scripts. The deploy has no build step: `engine/` holds a WebAssembly module that is built by hand and committed.
 
 ## Website copy
 
@@ -16,9 +16,27 @@ python3 -m http.server --directory site 8090
 # then open http://localhost:8090
 ```
 
-## Regenerate the hero image
+## Rebuild the engine module
 
-The hero image is this page drawn by Starling. Each render nests the previous one, so run it a few times:
+The home page draws itself and its other demos with Starling, compiled to WebAssembly by NetWasm. [samples/SiteDemo](../samples/SiteDemo) holds the module's source. It compiles the engine's source from `src/`, so rebuild the module when a paint, layout, CSS, or HTML change should show on the site:
+
+```bash
+dotnet publish samples/SiteDemo/StarlingDemo -c Release -p:NetWasmPublishTarget=browser
+```
+
+```bash
+rsync -a --delete --exclude='*.d.mts' --exclude='*.type-symbols' samples/SiteDemo/StarlingDemo/bin/Release/net10.0-netwasm/publish/browser/ site/engine/
+```
+
+Run both from the repository root. The second command also removes files that the new build does not produce.
+
+The copy leaves out `StarlingDemo.wasm.type-symbols`, an 8 MB file of type names. Without it the page still draws. The browser console shows a 404 for the file, and an engine error names a type as `type#<id>`.
+
+The module cannot fetch. The page's scripts hand it the page's HTML with the style sheets inline, the font files, and each image. The browser decodes PNG files and Starling draws the pixels. Starling parses SVG itself.
+
+## Regenerate the link preview image
+
+`img/render.png` is the picture that link previews show. It is this page drawn by Starling. Each render nests the previous one, so run it a few times:
 
 ```bash
 for i in 1 2 3 4; do
@@ -46,7 +64,13 @@ Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` W
 - `llms.txt` describes the site for language models, in the format at llmstxt.org. It lists each docs page, so add a line when you add a page.
 - `css/styles.css` holds the styles.
 - `js/tabs.js` runs the language tabs on the engine docs page.
+- `css/hero.css`, `css/live.css`, and `css/engines.css` style the three live areas of the home page.
 - `js/inspect.js` runs inspect mode. Press I, or use the Inspect button, to see layout boxes.
-- `fonts/` holds Schibsted Grotesk and JetBrains Mono, self-hosted under the SIL Open Font License.
-- `img/` holds the logo and the hero render.
+- `js/engine.js` opens the WebAssembly module once and shares it between the three live areas.
+- `js/hero.js` draws the home page inside the hero frame.
+- `js/live.js` runs the "Run it in a browser tab" use. `js/pages.js` holds its ready pages.
+- `js/engines.js` runs "Compare with your browser". `js/samples.js` holds its sample pages.
+- `engine/` holds the WebAssembly module and the NetWasm runtime that loads it.
+- `fonts/` holds Schibsted Grotesk and JetBrains Mono, self-hosted under the SIL Open Font License. Geist, Geist Mono, and Open Sans are there for the pages that the live areas draw.
+- `img/` holds the logo and the link preview image.
 - `img/samples/` holds captures from running sample browsers against the local website preview. ImGui was captured on Linux; the other samples were captured on macOS.
