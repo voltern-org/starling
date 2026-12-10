@@ -3812,43 +3812,8 @@ public sealed partial class JsVm
                     break;
                 }
             case Opcode.RestObject:
-                {
-                    var excludedCount = ReadU16(code, ref ip);
-                    var excluded = new HashSet<JsPropertyKey>();
-                    for (var i = 0; i < excludedCount; i++)
-                    {
-                        excluded.Add(AbstractOperations.ToPropertyKey(this, Pop(stack, ref sp)));
-                    }
-                    var src = Pop(stack, ref sp);
-                    var result = _runtime.Realm.NewOrdinaryObject();
-                    // CopyDataProperties (§7.3.27) — walk [[OwnPropertyKeys]]
-                    // (strings AND symbols, proxy-trap order), consult each
-                    // key's own descriptor (an observable trap on proxies),
-                    // copy only enumerable ones, and invoke source getters via
-                    // AbstractOperations.Get rather than the data fast path.
-                    if (!src.IsNullish)
-                    {
-                        var srcObj = src.IsObject ? src.AsObject : AbstractOperations.ToObject(_runtime.Realm, src);
-                        foreach (var key in new List<JsPropertyKey>(srcObj.OwnPropertyKeys))
-                        {
-                            if (excluded.Contains(key))
-                            {
-                                continue;
-                            }
-
-                            var desc = srcObj.GetOwnPropertyDescriptor(key);
-                            if (desc is { Enumerable: true })
-                            {
-                                result.DefineOwnProperty(key,
-                                    PropertyDescriptor.Data(
-                                        AbstractOperations.Get(this, srcObj, key),
-                                        writable: true, enumerable: true, configurable: true));
-                            }
-                        }
-                    }
-                    Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(result));
-                    break;
-                }
+                ExecRestObject(frame, ReadU16(code, ref ip), ref stack, ref sp, ref maxSp);
+                break;
             case Opcode.LoadHomeObject:
                 {
                     if (frame.CurrentFunction?.HomeObject is null)
