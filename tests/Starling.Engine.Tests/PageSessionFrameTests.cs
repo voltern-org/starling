@@ -1113,6 +1113,30 @@ public sealed class PageSessionFrameTests
 
     [SpecFact]
     [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Overflow_restyle_of_a_body_in_the_top_layer_reaches_the_viewport()
+    {
+        using var files = new Pages();
+        var url = files.Write("top-layer.html", "<html style=\"height:300px\"><body popover style=\"margin:0;overflow:visible\"><div style=\"height:300px\"></div><script>"
+            + "const source = document.body; source.showPopover(); document.title = 'shown ' + source.matches(':popover-open');"
+            + "addEventListener('keydown', () => { source.style.overflow = source.style.overflow === 'hidden' ? 'visible' : 'hidden';"
+            + " document.title = source.style.overflow + ' ' + document.querySelector(':popover-open')?.localName; });"
+            + "</script></body></html>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("shown true");
+
+        await session.PressKeyAsync("a");
+        var hidden = await session.ScrollAsync(10, 10, 0, 100);
+        await session.PressKeyAsync("a");
+        var visible = await session.ScrollAsync(10, 10, 0, 100);
+
+        hidden.Title.Should().Be("hidden body");
+        hidden.ScrollY.Should().Be(0, "the source's hidden overflow reaches the viewport");
+        visible.Title.Should().Be("visible body");
+        visible.ScrollY.Should().BeGreaterThan(0);
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
     public async Task Body_whose_animation_sets_overflow_hidden_does_not_clip()
     {
         using var files = new Pages();

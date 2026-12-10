@@ -2026,85 +2026,97 @@ public sealed class LayoutSession
             return false; // the root element — full rebuild is simpler
         }
 
-        if (oldBox.InTopLayer)
-        {
-            return RebuildTopLayerElement(element, oldBox, nowMs, styles);
-        }
-
-        // Entries can name boxes of replaced or refused subtrees.
-        var index = slot.Children.IndexOf(oldBox);
-        if (index < 0 || !IsAttached(slot))
-        {
-            return false;
-        }
-
         var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
-        var newBox = builder.RebuildElementSubtree(element, slot.Style, BoxTreeBuilder.EstablishesFlexOrGridItems(slot.Style), styles);
-        if (newBox is null || !KeepsOverflowPropagation(builder, element, styles))
+        var splice = oldBox.InTopLayer
+            ? BuildTopLayerElement(element, oldBox, builder, styles)
+            : BuildInFlowElement(element, oldBox, slot, builder, styles);
+        if (splice is null || !KeepsOverflowPropagation(builder, element, styles))
         {
             return false;
         }
 
         _countersInUse |= builder.CountersRead;
         _needsRecount = true;
-
-        if (newBox.Kind != oldBox.Kind || BlockLayout.IsFloat(newBox.Style) != BlockLayout.IsFloat(oldBox.Style))
-        {
-            // A level change buckets the parent's children again, and so does
-            // a float change: a float joins the inline content around it.
-            var parentBox = slot.Kind == BoxKind.AnonymousBlock ? slot.Parent : slot;
-            if (parentBox is null || !builder.SpliceLevelChange(parentBox, oldBox, newBox, styles))
-            {
-                return false;
-            }
-
-            MarkDirtyPath(newBox);
-            return true;
-        }
-
-        newBox.Parent = slot;
-        slot.Children[index] = newBox;
-        oldBox.Parent = null; // detach, so IsAttached sees replaced subtrees as dead
-        MarkDirtyPath(newBox);
-        return true;
+        return splice();
     }
 
-    // Builds a top-layer element's boxes again in place of its old box and the ::backdrop box before it.
-    private bool RebuildTopLayerElement(Element element, Box.Box oldBox, double? nowMs, CascadeCache styles)
+    // Builds an in-flow element's boxes again; the result puts them in place of its old box.
+    private Func<bool>? BuildInFlowElement(Element element, Box.Box oldBox, Box.Box slot, BoxTreeBuilder builder, CascadeCache styles)
+    {
+        // Entries can name boxes of replaced or refused subtrees.
+        var index = slot.Children.IndexOf(oldBox);
+        if (index < 0 || !IsAttached(slot))
+        {
+            return null;
+        }
+
+        var newBox = builder.RebuildElementSubtree(element, slot.Style, BoxTreeBuilder.EstablishesFlexOrGridItems(slot.Style), styles);
+        if (newBox is null)
+        {
+            return null;
+        }
+
+        return () =>
+        {
+            if (newBox.Kind != oldBox.Kind || BlockLayout.IsFloat(newBox.Style) != BlockLayout.IsFloat(oldBox.Style))
+            {
+                // A level change buckets the parent's children again, and so does
+                // a float change: a float joins the inline content around it.
+                var parentBox = slot.Kind == BoxKind.AnonymousBlock ? slot.Parent : slot;
+                if (parentBox is null || !builder.SpliceLevelChange(parentBox, oldBox, newBox, styles))
+                {
+                    return false;
+                }
+
+                MarkDirtyPath(newBox);
+                return true;
+            }
+
+            newBox.Parent = slot;
+            slot.Children[index] = newBox;
+            oldBox.Parent = null; // detach, so IsAttached sees replaced subtrees as dead
+            MarkDirtyPath(newBox);
+            return true;
+        };
+    }
+
+    // Builds a top-layer element's boxes again; the result puts them in place of its old box
+    // and the ::backdrop box before it.
+    private Func<bool>? BuildTopLayerElement(Element element, Box.Box oldBox, BoxTreeBuilder builder, CascadeCache styles)
     {
         if (_root is not { } root || !ReferenceEquals(oldBox.Parent, root) || !ReferenceEquals(oldBox.Element, element)
             || root.Children.IndexOf(oldBox) is not (>= 0 and var index))
         {
-            return false;
+            return null;
         }
 
         var start = index > 0 && ReferenceEquals(root.Children[index - 1].BackdropOf, element) ? index - 1 : index;
         var parentFrame = FlatTree.InheritanceParent(element) is { } parent && _elementMap.TryGetValue(parent, out var parentBox)
             ? parentBox.Style
             : null;
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
         var boxes = builder.RebuildTopLayerElement(element, root, parentFrame, styles);
         if (boxes.Count(b => b.BackdropOf is null) != 1)
         {
-            return false;
+            return null;
         }
 
-        _countersInUse |= builder.CountersRead;
-        _needsRecount = true;
-        for (var i = start; i <= index; i++)
+        return () =>
         {
-            root.Children[i].Parent = null;
-        }
+            for (var i = start; i <= index; i++)
+            {
+                root.Children[i].Parent = null;
+            }
 
-        root.Children.RemoveRange(start, index - start + 1);
-        root.Children.InsertRange(start, boxes);
-        foreach (var box in boxes)
-        {
-            box.Parent = root;
-            MarkDirtyPath(box);
-        }
+            root.Children.RemoveRange(start, index - start + 1);
+            root.Children.InsertRange(start, boxes);
+            foreach (var box in boxes)
+            {
+                box.Parent = root;
+                MarkDirtyPath(box);
+            }
 
-        return true;
+            return true;
+        };
     }
 
     /// <summary>Mark <paramref name="box"/> and every ancestor up to the root as
