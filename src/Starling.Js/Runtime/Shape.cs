@@ -80,19 +80,71 @@ internal sealed class Shape
     /// same parent always yields the same child.</summary>
     public Shape Transition(string key, byte flags)
     {
+        // A child's key and flags are immutable, so the last child taken can
+        // be checked without the lock.
+        var last = _lastChild;
+        if (last is not null && last._flags == flags && string.Equals(last._key, key, System.StringComparison.Ordinal))
+        {
+            return last;
+        }
+
         var tk = new TransitionKey(key, flags);
         lock (_gate)
         {
             _transitions ??= new Dictionary<TransitionKey, Shape>();
-            if (_transitions.TryGetValue(tk, out var existing))
+            if (!_transitions.TryGetValue(tk, out var child))
             {
-                return existing;
+                child = new Shape(this, key, flags);
+                _transitions[tk] = child;
+                RecordDescendant(child.SlotCount, branched: _transitions.Count > 1);
             }
 
-            var child = new Shape(this, key, flags);
-            _transitions[tk] = child;
+            _lastChild = child;
             return child;
         }
+    }
+
+    /// <summary>The child that <see cref="Transition"/> returned last.</summary>
+    private Shape? _lastChild;
+
+    // Slot-capacity hint. Objects that reach this shape have so far gone no
+    // deeper than _deepestSlotCount, and while no shape in this subtree has
+    // two children, they all went down the same chain of keys. These fields
+    // only size slot arrays, so unsynchronized updates are harmless.
+    private int _deepestSlotCount;
+    private bool _subtreeBranched;
+
+    /// <summary>Most slots an object needs on its first slot-array
+    /// allocation, when the hint is too uncertain to follow further.</summary>
+    private const int MaxSlotCapacityHint = 8;
+
+    private void RecordDescendant(int slotCount, bool branched)
+    {
+        // Each ancestor's values cover its descendants', so the walk stops at
+        // the first ancestor that already covers this one.
+        for (var s = this; s is not null; s = s._parent)
+        {
+            if (s._deepestSlotCount >= slotCount && (s._subtreeBranched || !branched))
+            {
+                return;
+            }
+
+            s._deepestSlotCount = Math.Max(s._deepestSlotCount, slotCount);
+            s._subtreeBranched |= branched;
+        }
+    }
+
+    /// <summary>The slot-array length for an object that grows into this
+    /// shape from <paramref name="currentLength"/> slots.</summary>
+    public int SlotCapacity(int currentLength)
+    {
+        if (currentLength == 0 && !_subtreeBranched && _deepestSlotCount <= MaxSlotCapacityHint)
+        {
+            return Math.Max(SlotCount, _deepestSlotCount);
+        }
+
+        var cap = currentLength == 0 ? 4 : currentLength * 2;
+        return Math.Max(cap, SlotCount);
     }
 
     // ── Flattening heuristics ────────────────────────────────────────────

@@ -34,8 +34,38 @@ public class JsObject
 
     private PropertyMap? _properties;
 
-    // ----- Symbol-keyed storage (always a dictionary; lazily allocated) -----
-    private Dictionary<JsSymbol, PropertyDescriptor>? _symbolProperties;
+    /// <summary>Storage that most objects never use, kept out of line so
+    /// that every object is smaller. Allocated on first use.</summary>
+    private sealed class RareFields
+    {
+        /// <summary>Symbol-keyed properties; always a dictionary.</summary>
+        public Dictionary<JsSymbol, PropertyDescriptor>? Symbols;
+
+        public WeakMapEntries? WeakMapEntries;
+
+        /// <summary>Models the spec's per-object [[PrivateElements]] brand set: the
+        /// set of mangled private-name keys this object <em>itself</em> carries.
+        /// A private field adds its mangled key when defined; instance private
+        /// methods/accessors add their brands when the instance is initialized
+        /// (post-<c>super()</c> for derived classes); static private members brand
+        /// the constructor object only. The brand check for <c>obj.#x</c> /
+        /// <c>obj.#x = v</c> / <c>obj.#m()</c> / <c>#x in obj</c> consults THIS set
+        /// directly (never walking the prototype chain), so a subclass constructor
+        /// or a Proxy — which do not carry the brand — correctly throw a TypeError
+        /// per §13.3.4 PrivateGet/PrivateSet/PrivateElementFind.</summary>
+        public Dictionary<string, JsObject?>? PrivateBrands;
+
+        /// <summary>The spec's [[PrivateElements]] values, keyed by private brand name.
+        /// They are not properties: no internal method, Proxy trap or key list sees them,
+        /// and integrity levels do not change them.</summary>
+        public Dictionary<string, PropertyDescriptor>? PrivateElements;
+    }
+
+    private RareFields? _rare;
+
+    private RareFields Rare => _rare ??= new RareFields();
+
+    private Dictionary<JsSymbol, PropertyDescriptor>? SymbolProperties => _rare?.Symbols;
 
     /// <summary>The object's fast-mode hidden class, or <c>null</c> in
     /// dictionary mode. Read by the inline cache to validate a cached slot.</summary>
@@ -64,17 +94,18 @@ public class JsObject
     {
         if (_slots.Length < next.SlotCount)
         {
-            var cap = _slots.Length == 0 ? 4 : _slots.Length * 2;
-            if (cap < next.SlotCount)
-            {
-                cap = next.SlotCount;
-            }
-
-            System.Array.Resize(ref _slots, cap);
+            GrowSlots(next);
         }
         _slots[slot] = value;
         _shape = next;
         BumpEpochIfPrototype();
+    }
+
+    private void GrowSlots(Shape next)
+    {
+        var slots = new JsValue[next.SlotCapacity(_slots.Length)];
+        _slots.AsSpan().CopyTo(slots);
+        _slots = slots;
     }
 
     /// <summary>Install a precomputed fast-mode shape and a matching slot array
@@ -259,13 +290,7 @@ public class JsObject
         var next = _shape.Transition(name, flags);
         if (_slots.Length < next.SlotCount)
         {
-            var cap = _slots.Length == 0 ? 4 : _slots.Length * 2;
-            if (cap < next.SlotCount)
-            {
-                cap = next.SlotCount;
-            }
-
-            System.Array.Resize(ref _slots, cap);
+            GrowSlots(next);
         }
         _slots[next.AddedSlot] = value;
         _shape = next;
@@ -310,7 +335,11 @@ public class JsObject
 
     /// <summary>The entries of every WeakMap that has this object as a key;
     /// null until the first one.</summary>
-    internal WeakMapEntries? WeakMapEntries;
+    internal WeakMapEntries? WeakMapEntries => _rare?.WeakMapEntries;
+
+    /// <summary>The <see cref="WeakMapEntries"/> storage, for a caller that
+    /// adds an entry.</summary>
+    internal ref WeakMapEntries? WeakMapEntriesForWrite => ref Rare.WeakMapEntries;
 
     /// <summary>The [[Extensible]] internal slot. When false, new own properties
     /// are rejected. Virtual so exotic objects (notably <see cref="JsProxy"/>)
@@ -332,31 +361,18 @@ public class JsObject
     /// relies on instead of poking the poisoned <c>callee</c> accessor).</summary>
     public bool IsArgumentsExotic { get; internal set; }
 
-    /// <summary>Models the spec's per-object [[PrivateElements]] brand set: the
-    /// set of mangled private-name keys this object <em>itself</em> carries.
-    /// A private field adds its mangled key when defined; instance private
-    /// methods/accessors add their brands when the instance is initialized
-    /// (post-<c>super()</c> for derived classes); static private members brand
-    /// the constructor object only. The brand check for <c>obj.#x</c> /
-    /// <c>obj.#x = v</c> / <c>obj.#m()</c> / <c>#x in obj</c> consults THIS set
-    /// directly (never walking the prototype chain), so a subclass constructor
-    /// or a Proxy — which do not carry the brand — correctly throw a TypeError
-    /// per §13.3.4 PrivateGet/PrivateSet/PrivateElementFind. Null until the
-    /// first brand is added, to keep ordinary objects allocation-free.</summary>
-    private Dictionary<string, JsObject?>? _privateBrands;
-
     /// <summary>True iff this object itself carries the brand for the given
-    /// mangled private-name key (see <see cref="_privateBrands"/>). Does NOT
+    /// mangled private-name key. Does NOT
     /// walk the prototype chain — a derived/other-receiver constructor or a
     /// Proxy lacks the brand and must throw a TypeError on private access.</summary>
     public bool HasPrivateBrand(string mangledName)
-        => _privateBrands is not null && _privateBrands.ContainsKey(mangledName);
+        => _rare?.PrivateBrands is { } brands && brands.ContainsKey(mangledName);
 
     /// <summary>The object that holds the private method or accessor for this
     /// brand (the class prototype, or the constructor for a static member).
     /// Null for a private field, which is an own property of this object.</summary>
     internal JsObject? PrivateMethodHolder(string mangledName)
-        => _privateBrands is not null && _privateBrands.TryGetValue(mangledName, out var holder) ? holder : null;
+        => _rare?.PrivateBrands is { } brands && brands.TryGetValue(mangledName, out var holder) ? holder : null;
 
     /// <summary>Install the brand for a mangled private-name key on this object
     /// (idempotent). Called when a private field is defined and when an
@@ -367,18 +383,13 @@ public class JsObject
     /// <summary>Install a private method or accessor brand whose function lives
     /// on <paramref name="methodHolder"/> rather than on this object.</summary>
     internal void AddPrivateBrand(string mangledName, JsObject? methodHolder)
-        => (_privateBrands ??= new Dictionary<string, JsObject?>(StringComparer.Ordinal)).TryAdd(mangledName, methodHolder);
-
-    /// <summary>The spec's [[PrivateElements]] values, keyed by private brand name.
-    /// They are not properties: no internal method, Proxy trap or key list sees them,
-    /// and integrity levels do not change them.</summary>
-    private Dictionary<string, PropertyDescriptor>? _privateElements;
+        => (Rare.PrivateBrands ??= new Dictionary<string, JsObject?>(StringComparer.Ordinal)).TryAdd(mangledName, methodHolder);
 
     internal PropertyDescriptor? GetPrivateElement(string mangledName)
-        => _privateElements is not null && _privateElements.TryGetValue(mangledName, out var d) ? d : null;
+        => _rare?.PrivateElements is { } elements && elements.TryGetValue(mangledName, out var d) ? d : null;
 
     internal void SetPrivateElement(string mangledName, PropertyDescriptor element)
-        => (_privateElements ??= new Dictionary<string, PropertyDescriptor>(StringComparer.Ordinal))[mangledName] = element;
+        => (Rare.PrivateElements ??= new Dictionary<string, PropertyDescriptor>(StringComparer.Ordinal))[mangledName] = element;
 
     public JsObject() { }
 
@@ -497,7 +508,7 @@ public class JsObject
     {
         for (var o = this; o is not null; o = o.Prototype)
         {
-            if (o._symbolProperties is not null && o._symbolProperties.TryGetValue(symbol, out var desc))
+            if (o.SymbolProperties is not null && o.SymbolProperties.TryGetValue(symbol, out var desc))
             {
                 return desc.IsAccessor ? JsValue.Undefined : desc.Value;
             }
@@ -559,7 +570,7 @@ public class JsObject
 
     public virtual void Set(JsSymbol symbol, JsValue value)
     {
-        if (_symbolProperties is not null && _symbolProperties.TryGetValue(symbol, out var desc))
+        if (SymbolProperties is not null && SymbolProperties.TryGetValue(symbol, out var desc))
         {
             if (desc.IsAccessor)
             {
@@ -571,7 +582,7 @@ public class JsObject
                 return;
             }
 
-            _symbolProperties[symbol] = desc.WithValue(value);
+            SymbolProperties[symbol] = desc.WithValue(value);
             return;
         }
         if (!Extensible)
@@ -579,7 +590,7 @@ public class JsObject
             return;
         }
 
-        (_symbolProperties ??= new Dictionary<JsSymbol, PropertyDescriptor>())[symbol] = PropertyDescriptor.Data(value);
+        (Rare.Symbols ??= new Dictionary<JsSymbol, PropertyDescriptor>())[symbol] = PropertyDescriptor.Data(value);
     }
 
     public void Set(JsPropertyKey key, JsValue value)
@@ -626,7 +637,7 @@ public class JsObject
     public virtual bool HasOwn(string name)
         => _shape is not null ? _shape.Contains(name) : _properties!.ContainsKey(name);
     public virtual bool HasOwn(JsSymbol symbol)
-        => _symbolProperties is not null && _symbolProperties.ContainsKey(symbol);
+        => SymbolProperties is not null && SymbolProperties.ContainsKey(symbol);
     public bool HasOwn(JsPropertyKey key) => key.IsSymbol ? HasOwn(key.AsSymbol) : HasOwn(key.AsString);
 
     /// <summary>Returns the own descriptor, or <c>null</c> if no own property.</summary>
@@ -642,7 +653,7 @@ public class JsObject
         return _properties!.TryGetValue(name, out var d) ? d : null;
     }
     public virtual PropertyDescriptor? GetOwnPropertyDescriptor(JsSymbol symbol)
-        => _symbolProperties is not null && _symbolProperties.TryGetValue(symbol, out var d) ? d : null;
+        => SymbolProperties is not null && SymbolProperties.TryGetValue(symbol, out var d) ? d : null;
     public PropertyDescriptor? GetOwnPropertyDescriptor(JsPropertyKey key)
         => key.IsSymbol ? GetOwnPropertyDescriptor(key.AsSymbol) : GetOwnPropertyDescriptor(key.AsString);
 
@@ -704,7 +715,7 @@ public class JsObject
     }
 
     public virtual bool DefineOwnProperty(JsSymbol symbol, PropertyDescriptor desc)
-        => DefineOwnPropertyCore(_symbolProperties ??= new Dictionary<JsSymbol, PropertyDescriptor>(), symbol, desc);
+        => DefineOwnPropertyCore(Rare.Symbols ??= new Dictionary<JsSymbol, PropertyDescriptor>(), symbol, desc);
 
     public bool DefineOwnProperty(JsPropertyKey key, PropertyDescriptor desc)
         => key.IsSymbol ? DefineOwnProperty(key.AsSymbol, desc) : DefineOwnProperty(key.AsString, desc);
@@ -730,7 +741,7 @@ public class JsObject
     /// non-configurable data property's legal writable:true→false transition
     /// can be applied to a symbol-keyed slot too.</summary>
     internal void ForceDefineOwnProperty(JsSymbol symbol, PropertyDescriptor desc)
-        => (_symbolProperties ??= new Dictionary<JsSymbol, PropertyDescriptor>())[symbol] = desc;
+        => (Rare.Symbols ??= new Dictionary<JsSymbol, PropertyDescriptor>())[symbol] = desc;
 
     /// <summary>§10.1.6.3 ValidateAndApplyPropertyDescriptor restricted to what a
     /// partial <c>Object.defineProperty</c> / <c>Reflect.defineProperty</c>
@@ -961,7 +972,7 @@ public class JsObject
 
     public virtual bool Delete(JsSymbol symbol)
     {
-        if (_symbolProperties is null || !_symbolProperties.TryGetValue(symbol, out var desc))
+        if (SymbolProperties is null || !SymbolProperties.TryGetValue(symbol, out var desc))
         {
             return true;
         }
@@ -971,7 +982,7 @@ public class JsObject
             return false;
         }
 
-        return _symbolProperties.Remove(symbol);
+        return SymbolProperties.Remove(symbol);
     }
 
     public bool Delete(JsPropertyKey key) => key.IsSymbol ? Delete(key.AsSymbol) : Delete(key.AsString);
@@ -1026,7 +1037,7 @@ public class JsObject
     /// ascending, then other strings in creation order).</summary>
     public virtual IEnumerable<string> Keys => OrderedStringKeys();
     public IEnumerable<JsSymbol> SymbolKeys
-        => _symbolProperties is not null ? _symbolProperties.Keys : System.Linq.Enumerable.Empty<JsSymbol>();
+        => SymbolProperties is not null ? SymbolProperties.Keys : System.Linq.Enumerable.Empty<JsSymbol>();
     public virtual IEnumerable<JsPropertyKey> OwnPropertyKeys
     {
         get
@@ -1039,9 +1050,9 @@ public class JsObject
                 yield return JsPropertyKey.String(key);
             }
 
-            if (_symbolProperties is not null)
+            if (SymbolProperties is not null)
             {
-                foreach (var key in _symbolProperties.Keys)
+                foreach (var key in SymbolProperties.Keys)
                 {
                     yield return JsPropertyKey.Symbol(key);
                 }
@@ -1069,12 +1080,12 @@ public class JsObject
 
     public IEnumerable<JsSymbol> EnumerableSymbolKeys()
     {
-        if (_symbolProperties is null)
+        if (SymbolProperties is null)
         {
             yield break;
         }
 
-        foreach (var pair in _symbolProperties)
+        foreach (var pair in SymbolProperties)
         {
             if (pair.Value.Enumerable)
             {

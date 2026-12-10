@@ -84,19 +84,26 @@ public sealed class JsWeakMap : JsObject
 
     private void SetCore(WeakKey key, JsValue value)
     {
-        ref var entries = ref EntriesOf(key);
+        ref var entries = ref EntriesForWrite(key);
         entries ??= new WeakMapEntries();
         entries.Set(this, value);
     }
 
     private bool DeleteCore(WeakKey key) => EntriesOf(key) is { } entries && entries.Remove(this);
 
-    private static ref WeakMapEntries? EntriesOf(WeakKey key)
+    private static WeakMapEntries? EntriesOf(WeakKey key) => key.Target switch
+    {
+        JsObject obj => obj.WeakMapEntries,
+        JsSymbol symbol => symbol.WeakMapEntries,
+        _ => throw new UnreachableException(),
+    };
+
+    private static ref WeakMapEntries? EntriesForWrite(WeakKey key)
     {
         switch (key.Target)
         {
             case JsObject obj:
-                return ref obj.WeakMapEntries;
+                return ref obj.WeakMapEntriesForWrite;
             case JsSymbol symbol:
                 return ref symbol.WeakMapEntries;
             default:
