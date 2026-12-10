@@ -34,6 +34,10 @@ public sealed class SuspendedFrame
     internal ContinuationResumeAction ResumeAction { get; private set; }
     internal YieldDelegateContinuation? YieldDelegate { get; set; }
 
+    /// <summary>The sync generator that owns this frame, or null for an async
+    /// function or async generator body.</summary>
+    internal JsGenerator? Generator { get; set; }
+
     /// <summary>The result object a sync generator's <c>next</c>, <c>throw</c>
     /// or <c>return</c> gives for this suspension.</summary>
     internal JsValue YieldResult(JsRealm realm)
@@ -70,8 +74,14 @@ public sealed class SuspendedFrame
             return;
         }
 
-        // A parked frame must not keep the frames that resumed it alive.
-        frame.Caller = null;
+        // A parked frame must not keep the frames that resumed it alive. A
+        // frame resumed inside the dispatch loop returns to its caller first,
+        // and that path drops the link.
+        if (frame.Disposition == FrameDisposition.Call)
+        {
+            frame.Caller = null;
+        }
+
         Parked = frame;
         YieldedValue = yieldedValue;
         SuspendKind = suspendKind;

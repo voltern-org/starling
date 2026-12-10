@@ -9,19 +9,197 @@ namespace Starling.Js.Runtime;
 public sealed partial class JsVm
 {
     /// <summary><see cref="Bytecode.Opcode.ForOfStep"/>: steps the record in
-    /// the loop's handle local and pushes the next value. False when the
-    /// iterator is done.</summary>
+    /// the loop's handle local and pushes the next value. A parked generator
+    /// with the original <c>next</c> instead becomes the current frame, and
+    /// its next yield or return finishes the step.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool ExecForOfStep(CallFrame frame, JsValue handleValue, ref JsValue[] stack, ref int sp, ref int maxSp)
+    private ForOfStepOutcome ExecForOfStep(CallFrame frame, JsValue handleValue, int ip,
+        ref JsValue[] stack, ref int sp, ref int maxSp)
     {
         var handle = (JsIteratorRecordHandle)handleValue.AsObject;
-        if (!IteratorSteps.StepValue(_runtime.Realm, this, ref handle.Record, out var value))
+        var realm = _runtime.Realm;
+        if (handle.Record.Iterator.IsObject && handle.Record.Iterator.AsObject is JsGenerator gen
+            && handle.Record.NextMethod.IsObject && ReferenceEquals(handle.Record.NextMethod.AsObject, realm.GeneratorNext)
+            && TryResumeGeneratorInline(gen, JsValue.Undefined, frame, ip, sp, maxSp, FrameDisposition.InlineForOfStep))
+        {
+            return ForOfStepOutcome.Resumed;
+        }
+
+        if (!IteratorSteps.StepValue(realm, this, ref handle.Record, out var value))
+        {
+            return ForOfStepOutcome.Done;
+        }
+
+        Push(frame, ref stack, ref sp, ref maxSp, value);
+        return ForOfStepOutcome.Value;
+    }
+
+    /// <summary>A <c>CallMethod</c> of the realm's original
+    /// %GeneratorPrototype%.next on a parked generator: makes the generator's
+    /// frame current, as a trampolined call does. False, with nothing
+    /// consumed, when the call must take the native path.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryResumeGeneratorNext(JsValue receiver, JsValue[] args, CallFrame caller, int ip, int sp, int maxSp)
+    {
+        if (!receiver.IsObject || receiver.AsObject is not JsGenerator gen
+            || !TryResumeGeneratorInline(gen, args.Length > 0 ? args[0] : JsValue.Undefined,
+                caller, ip, sp, maxSp, FrameDisposition.InlineGeneratorNext))
         {
             return false;
         }
 
-        Push(frame, ref stack, ref sp, ref maxSp, value);
+        ReturnArgs(args);
         return true;
+    }
+
+    /// <summary>§27.5.3.3 GeneratorResume for a generator parked at a plain
+    /// <c>yield</c>: pushes <paramref name="sent"/> as the yield's value and
+    /// links the parked frame above <paramref name="caller"/>. The first
+    /// resume, a resume inside <c>yield*</c> and a generator another VM runs
+    /// take the native path, which also raises the already-running error.</summary>
+    private bool TryResumeGeneratorInline(JsGenerator gen, JsValue sent, CallFrame caller,
+        int ip, int sp, int maxSp, FrameDisposition disposition)
+    {
+        var suspension = gen.Frame;
+        if (gen.Done || !gen.Started || suspension.Parked is not { } parked
+            || suspension.ResumeAction != ContinuationResumeAction.PushResume
+            || !ReferenceEquals(suspension.Vm, this) || t_frameDepth >= MaxFrameDepth
+            || !gen.TryEnterResume())
+        {
+            return false;
+        }
+
+        suspension.ClearContinuation();
+        PushFrame(parked, sent);
+        caller.Ip = ip;
+        caller.Sp = sp;
+        caller.MaxSp = maxSp;
+        parked.Caller = caller;
+        parked.IsBarrier = false;
+        parked.Disposition = disposition;
+        parked.JitBase = Jit.JitFrameStack.Current?.Depth ?? 0;
+        t_current = parked;
+        t_frameDepth++;
+        return true;
+    }
+
+    /// <summary>A generator resumed inside the loop parked again: pops it and
+    /// pushes what its <c>next</c> step gives on the caller's stack. Returns
+    /// the caller. <paramref name="unwrapResult"/> is true when a
+    /// <c>yield*</c> passed on an inner result object for a
+    /// <see cref="Bytecode.Opcode.ForOfStep"/>; the caller reads it with
+    /// <see cref="UnwrapForOfResult"/>, since that can run user code.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private CallFrame LeaveParkedInline(CallFrame frame, CallFrame caller, out bool unwrapResult)
+    {
+        var suspension = frame.Suspension!;
+        var disposition = frame.Disposition;
+        frame.Caller = null;
+        frame.Disposition = FrameDisposition.Call;
+        t_frameDepth--;
+        t_current = caller;
+        suspension.Generator!.ExitResume();
+        unwrapResult = false;
+        if (disposition == FrameDisposition.InlineGeneratorNext)
+        {
+            PushFrame(caller, suspension.YieldResult(_runtime.Realm));
+        }
+        else
+        {
+            unwrapResult = suspension.SuspendKind == SuspendedFrame.DelegatedResultKind;
+            PushFrame(caller, suspension.YieldedValue);
+        }
+
+        return caller;
+    }
+
+    /// <summary>A generator resumed inside the loop returned
+    /// <paramref name="value"/>; its frame is already released. Completes the
+    /// generator and finishes the caller's step: <c>next</c> pushes the done
+    /// result, and <see cref="Bytecode.Opcode.ForOfStep"/> marks the record
+    /// done and takes its done jump.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CompleteInline(CallFrame popped, CallFrame caller, JsValue value)
+    {
+        var suspension = popped.Suspension!;
+        var gen = suspension.Generator!;
+        var disposition = popped.Disposition;
+        popped.Caller = null;
+        popped.Disposition = FrameDisposition.Call;
+        suspension.SetReturnValue(value);
+        gen.Done = true;
+        gen.ExitResume();
+        if (disposition == FrameDisposition.InlineGeneratorNext)
+        {
+            PushFrame(caller, IteratorIntrinsics.MakeResult(_runtime.Realm, value, done: true));
+            return;
+        }
+
+        var handle = ForOfHandle(caller);
+        handle.Record = handle.Record with { Done = true };
+        caller.Ip += ForOfDoneOffset(caller);
+    }
+
+    /// <summary>A throw left a generator resumed inside the loop; its frame is
+    /// already released. Completes the generator as thrown and, for
+    /// <see cref="Bytecode.Opcode.ForOfStep"/>, marks the record done so the
+    /// loop does not call <c>return</c> (§7.4.8).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void AbandonInline(CallFrame frame, JsValue thrown)
+    {
+        var suspension = frame.Suspension!;
+        var gen = suspension.Generator!;
+        var caller = frame.Caller!;
+        var disposition = frame.Disposition;
+        frame.Caller = null;
+        frame.Disposition = FrameDisposition.Call;
+        suspension.SetThrew(thrown);
+        gen.Done = true;
+        gen.ExitResume();
+        if (disposition == FrameDisposition.InlineForOfStep)
+        {
+            var handle = ForOfHandle(caller);
+            handle.Record = handle.Record with { Done = true };
+        }
+    }
+
+    /// <summary>Finishes a <see cref="Bytecode.Opcode.ForOfStep"/> whose
+    /// generator passed on an inner result object from <c>yield*</c>: pops it
+    /// and reads it as IteratorComplete and IteratorValue would. Runs in the
+    /// loop's frame, so a throw unwinds from there. False when the result is
+    /// done; the caller then takes the done jump.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool UnwrapForOfResult(CallFrame frame, ref JsValue[] stack, ref int sp, ref int maxSp)
+    {
+        var result = Pop(stack, ref sp);
+        var handle = ForOfHandle(frame);
+        try
+        {
+            if (AbstractOperations.IteratorComplete(this, result))
+            {
+                handle.Record = handle.Record with { Done = true };
+                return false;
+            }
+
+            Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.IteratorValue(this, result));
+            return true;
+        }
+        catch (JsThrow)
+        {
+            handle.Record = handle.Record with { Done = true };
+            throw;
+        }
+    }
+
+    // ForOfStep is [op][u16 handleSlot][i32 doneOffset]. The frame that ran
+    // it has its flushed ip just past the operands.
+    private static JsIteratorRecordHandle ForOfHandle(CallFrame frame)
+        => (JsIteratorRecordHandle)frame.Locals[frame.Code[frame.Ip - 6] | (frame.Code[frame.Ip - 5] << 8)].AsObject;
+
+    private static int ForOfDoneOffset(CallFrame caller)
+    {
+        var ip = caller.Ip - 4;
+        return ReadI32(caller.Code, ref ip);
     }
 
     /// <summary><see cref="Bytecode.Opcode.IteratorBindNext"/>: §8.6.3
@@ -147,4 +325,13 @@ public sealed partial class JsVm
 
         return handle;
     }
+}
+
+/// <summary>How <see cref="Bytecode.Opcode.ForOfStep"/> ended.</summary>
+internal enum ForOfStepOutcome : byte
+{
+    Done,
+    Value,
+    /// <summary>A parked generator is now the current frame.</summary>
+    Resumed,
 }

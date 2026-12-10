@@ -1966,6 +1966,15 @@ public sealed partial class JsVm
                                 LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                                 break;
                             }
+
+                            if (ReferenceEquals(callee.AsObject, _runtime.Realm.GeneratorNext)
+                                && TryResumeGeneratorNext(receiver, callArgs, frame, ip, sp, maxSp))
+                            {
+                                frame = t_current!;
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                break;
+                            }
+
                             var methodResult = AbstractOperations.Call(this, callee, receiver, callArgs);
                             ReturnArgs(callArgs);
                             Push(frame, ref stack, ref sp, ref maxSp, methodResult);
@@ -2274,6 +2283,13 @@ public sealed partial class JsVm
                             var popped = frame;
                             frame = popped.Caller!;
                             t_current = frame;
+                            if (popped.Disposition >= FrameDisposition.InlineGeneratorNext)
+                            {
+                                CompleteInline(popped, frame, rv);
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                break;
+                            }
+
                             LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                             Push(frame, ref stack, ref sp, ref maxSp, CoerceReturn(popped, rv));
                             break;
@@ -2294,6 +2310,13 @@ public sealed partial class JsVm
                             var popped = frame;
                             frame = popped.Caller!;
                             t_current = frame;
+                            if (popped.Disposition >= FrameDisposition.InlineGeneratorNext)
+                            {
+                                CompleteInline(popped, frame, JsValue.Undefined);
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                break;
+                            }
+
                             LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                             Push(frame, ref stack, ref sp, ref maxSp, CoerceReturn(popped, JsValue.Undefined));
                             break;
@@ -2377,6 +2400,13 @@ public sealed partial class JsVm
                                         var popped = frame;
                                         frame = popped.Caller!;
                                         t_current = frame;
+                                        if (popped.Disposition >= FrameDisposition.InlineGeneratorNext)
+                                        {
+                                            CompleteInline(popped, frame, rv);
+                                            LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                            break;
+                                        }
+
                                         LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                                         Push(frame, ref stack, ref sp, ref maxSp, CoerceReturn(popped, rv));
                                         break;
@@ -2437,9 +2467,15 @@ public sealed partial class JsVm
                         {
                             var handleSlot = ReadU16(code, ref ip);
                             var doneOffset = ReadI32(code, ref ip);
-                            if (!ExecForOfStep(frame, locals[handleSlot], ref stack, ref sp, ref maxSp))
+                            var stepOutcome = ExecForOfStep(frame, locals[handleSlot], ip, ref stack, ref sp, ref maxSp);
+                            if (stepOutcome == ForOfStepOutcome.Done)
                             {
                                 ip += doneOffset;
+                            }
+                            else if (stepOutcome == ForOfStepOutcome.Resumed)
+                            {
+                                frame = t_current!;
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                             }
 
                             break;
@@ -2627,8 +2663,19 @@ public sealed partial class JsVm
                                     kind: 1);
                             }
 
-                            return FlushAndSuspend(frame, ip, sp, maxSp,
-                                ContinuationResumeAction.PushResume, yielded, kind);
+                            if (frame.Disposition == FrameDisposition.Call)
+                            {
+                                return FlushAndSuspend(frame, ip, sp, maxSp,
+                                    ContinuationResumeAction.PushResume, yielded, kind);
+                            }
+
+                            // A generator resumed inside this loop yields to
+                            // its caller's frame.
+                            var yieldCaller = frame.Caller!;
+                            _ = FlushAndSuspend(frame, ip, sp, maxSp, ContinuationResumeAction.PushResume, yielded, kind);
+                            frame = LeaveParkedInline(frame, yieldCaller, out _);
+                            LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                            break;
                         }
                     case Opcode.PrologueEnd:
                         {
@@ -2654,17 +2701,39 @@ public sealed partial class JsVm
                             // Out-of-line for frame size. Parked means the inner
                             // iterator parked this frame — return without
                             // releasing the pooled stack (the parked frame keeps it).
+                            var ydCaller = frame.Caller;
                             var ydOutcome = ExecYieldDelegate(frame, ref stack, ref ip, ref sp, ref maxSp, out var ydResult);
                             if (ydOutcome == ResumeOutcome.Parked)
                             {
-                                return ydResult;
+                                if (frame.Disposition == FrameDisposition.Call)
+                                {
+                                    return ydResult;
+                                }
+
+                                frame = LeaveParkedInline(frame, ydCaller!, out var unwrap);
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
+                                if (unwrap && !UnwrapForOfResult(frame, ref stack, ref sp, ref maxSp))
+                                {
+                                    ip += ForOfDoneOffset(frame);
+                                }
+
+                                break;
                             }
 
                             if (ydOutcome == ResumeOutcome.Return
                                 && !DivertResumeReturn(frame, ydResult, ref ip))
                             {
                                 ReleaseFrame(frame, stack, maxSp);
-                                return ydResult;
+                                if (frame.Disposition == FrameDisposition.Call)
+                                {
+                                    return ydResult;
+                                }
+
+                                var ydPopped = frame;
+                                frame = ydPopped.Caller!;
+                                t_current = frame;
+                                CompleteInline(ydPopped, frame, ydResult);
+                                LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                             }
 
                             break;
@@ -2750,7 +2819,14 @@ public sealed partial class JsVm
                         rethrow = ex;
                         break;
                     }
+
+                    var unwound = frame;
                     frame = frame.Caller!;
+                    if (unwound.Disposition >= FrameDisposition.InlineGeneratorNext)
+                    {
+                        AbandonInline(unwound, ex.Value);
+                    }
+
                     t_current = frame;
                     LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                 }
@@ -7428,6 +7504,7 @@ public sealed partial class JsVm
         var realm = _runtime.Realm;
         var frame = new SuspendedFrame(this);
         var gen = new JsGenerator(realm, frame);
+        frame.Generator = gen;
         // Stamp own properties so duck-typing tests work.
         // Deep-copy: the caller's args array is pooled and reused after this
         // synchronous call returns, but the suspended frame keeps a reference to
@@ -8153,6 +8230,14 @@ internal enum FrameDisposition : byte
     Call,
     Construct,
     SuperCtor,
+    /// <summary>A parked sync generator resumed inside the dispatch loop by
+    /// an original %GeneratorPrototype%.next call. Its yield or return
+    /// pushes the iterator result on the caller's stack.</summary>
+    InlineGeneratorNext,
+    /// <summary>A parked sync generator resumed inside the dispatch loop by
+    /// <see cref="Bytecode.Opcode.ForOfStep"/>. Its yield pushes the value on
+    /// the caller's stack; its return takes the loop's done jump.</summary>
+    InlineForOfStep,
 }
 
 internal static partial class JsVmLog
