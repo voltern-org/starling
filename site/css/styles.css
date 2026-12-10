@@ -115,6 +115,7 @@ img { display: block; max-width: 100%; height: auto; }
 .bar nav { display: flex; gap: 24px; margin-left: auto; }
 .bar nav a { text-decoration: none; font-weight: 500; font-size: 0.95rem; color: var(--ink-2); }
 .bar nav a:hover { color: var(--blue); }
+.bar nav a[aria-current] { color: var(--blue); text-decoration: underline 2px; text-underline-offset: 6px; }
 
 .inspect-toggle {
   display: inline-flex;
