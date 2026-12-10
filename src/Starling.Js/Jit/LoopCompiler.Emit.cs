@@ -679,13 +679,7 @@ internal sealed partial class LoopCompiler
             case Opcode.ForOfStep:
                 return EmitForOfStep(insn);
             case Opcode.LoadComputed:
-                StoreIp(insn.Next);
-                _il.Emit(OpCodes.Ldarg, ArgVm);
-                EmitLoadValue(top - 1);
-                EmitLoadValue(top);
-                _il.Emit(OpCodes.Call, JitMembers.LoadComputed);
-                ReplaceTop(2, LocalKind.Value);
-                EmitInvalidateGlobals(_stack, insn.Next);
+                EmitLoadComputed(insn);
                 break;
             case Opcode.StoreComputed:
                 StoreIp(insn.Next);
@@ -2318,6 +2312,52 @@ internal sealed partial class LoopCompiler
     }
 
     private LocalBuilder? _stepState;
+
+    /// <summary>obj[key]. An int32 key of a dense array element reads it
+    /// inline; anything else calls the interpreter's implementation.</summary>
+    private void EmitLoadComputed(Insn insn)
+    {
+        var top = _stack.Count - 1;
+        var result = ValueLocal(top - 1);
+        var done = _il.DefineLabel();
+        var inline = _stack[top - 1] is InLocal { Kind: LocalKind.Value } && IsInt32(_stack[top]);
+
+        // Both paths: the globals invalidated below must be written back first.
+        StoreIp(insn.Next);
+        if (inline)
+        {
+            var slow = _il.DefineLabel();
+            var array = _arrayObjectTemp ??= _il.DeclareLocal(typeof(JsArray));
+            _il.Emit(OpCodes.Ldloca, result);
+            _il.Emit(OpCodes.Ldfld, JitMembers.ValueRef);
+            _il.Emit(OpCodes.Isinst, typeof(JsArray));
+            _il.Emit(OpCodes.Stloc, array);
+            _il.Emit(OpCodes.Ldloc, array);
+            _il.Emit(OpCodes.Brfalse, slow);
+            _il.Emit(OpCodes.Ldloc, array);
+            EmitLoadInt32(_stack[top], top);
+            _il.Emit(OpCodes.Conv_I8);
+            _il.Emit(OpCodes.Ldloca, ValueTemp());
+            _il.Emit(OpCodes.Call, JitMembers.ArrayTryGetDense);
+            _il.Emit(OpCodes.Brfalse, slow);
+            _il.Emit(OpCodes.Ldloc, ValueTemp());
+            _il.Emit(OpCodes.Stloc, result);
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(slow);
+        }
+
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        EmitLoadValue(top - 1);
+        EmitLoadValue(top);
+        _il.Emit(OpCodes.Call, JitMembers.LoadComputed);
+        _il.Emit(OpCodes.Stloc, result);
+        _il.MarkLabel(done);
+        _stack.RemoveRange(top - 1, 2);
+        _stack.Add(ValueEntry);
+        EmitInvalidateGlobals(_stack, insn.Next);
+    }
+
+    private LocalBuilder? _arrayObjectTemp;
 
     // ----- Locals, cells and upvalues -----
 

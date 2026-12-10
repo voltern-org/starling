@@ -284,6 +284,17 @@ public class BaselineJitTests
     }
 
     [TestMethod]
+    [Timeout(30_000)]
+    public void Global_loop_counter_stays_in_step_across_dense_array_reads()
+    {
+        AssertSameUnderJit("""
+            var a = ['z', 'y', 'x'], b = ['z', 'w', 'x'], diff = 0, last = -1;
+            for (var i = 0; i < 3; i++) { if (a[i] !== b[i]) { diff++; last = i; } }
+            var result = diff + ':' + last + ':' + i;
+            """).Should().Be("1:1:3");
+    }
+
+    [TestMethod]
     public void Property_inline_cache_paths_match()
     {
         var result = AssertSameUnderJit("""

@@ -38,6 +38,11 @@ internal sealed partial class LoopCompiler
     /// as the interpreter's slot does.</summary>
     private bool _realCells;
 
+    /// <summary>The <see cref="Cell"/> of each upvalue the function reads or
+    /// writes, by upvalue index, loaded once per call. A function's upvalue
+    /// table and its cells never change after the function is created.</summary>
+    private readonly Dictionary<int, LocalBuilder> _upvalueCells = [];
+
     /// <summary>The realm's uninitialized-this sentinel, when the code checks <c>this</c>.</summary>
     private LocalBuilder? _thisSentinel;
     private LocalBuilder? _deoptFrame;
@@ -414,6 +419,19 @@ internal sealed partial class LoopCompiler
             _il.Emit(OpCodes.Ldarg, ArgFn);
             _il.Emit(OpCodes.Callvirt, JitMembers.FunctionUpvalues);
             _il.Emit(OpCodes.Stloc, _upvalues);
+            foreach (var insn in ordered)
+            {
+                if (insn.Op is Opcode.LoadUpvalue or Opcode.LoadUpvalueChecked or Opcode.StoreUpvalue or Opcode.StoreUpvalueChecked
+                    && !_upvalueCells.ContainsKey(insn.A))
+                {
+                    var cell = _il.DeclareLocal(typeof(Cell));
+                    _il.Emit(OpCodes.Ldloc, _upvalues);
+                    _il.Emit(OpCodes.Ldc_I4, insn.A);
+                    _il.Emit(OpCodes.Call, JitMembers.UpvalueCellOrValue);
+                    _il.Emit(OpCodes.Stloc, cell);
+                    _upvalueCells.Add(insn.A, cell);
+                }
+            }
         }
 
         EmitCommonPrologue(usesTdz);
@@ -715,6 +733,24 @@ internal sealed partial class LoopCompiler
             case Opcode.MakeClosure:
             case Opcode.LoadFunction:
                 EmitMakeClosure(insn);
+                break;
+            case Opcode.LoadUpvalue:
+            case Opcode.LoadUpvalueChecked:
+                _il.Emit(OpCodes.Ldloc, _upvalueCells[insn.A]);
+                _il.Emit(OpCodes.Ldfld, JitMembers.CellValue);
+                PushResult(LocalKind.Value);
+                if (insn.Op == Opcode.LoadUpvalueChecked)
+                {
+                    EmitTdzCheck(ValueLocal(top + 1), insn);
+                }
+
+                break;
+            case Opcode.StoreUpvalue:
+                EmitStoreTop(() => _il.Emit(OpCodes.Ldloc, _upvalueCells[insn.A]), () => _il.Emit(OpCodes.Stfld, JitMembers.CellValue));
+                break;
+            case Opcode.StoreUpvalueChecked:
+                _il.Emit(OpCodes.Ldloc, _upvalueCells[insn.A]);
+                EmitCheckedCellStore(insn);
                 break;
             case Opcode.New:
                 EmitNew(insn);

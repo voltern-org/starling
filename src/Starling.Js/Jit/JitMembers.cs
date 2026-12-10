@@ -53,6 +53,7 @@ internal static class JitMembers
     public static readonly MethodInfo TdzSentinel = VmMethod(nameof(JsVm.JitTdzSentinel));
     public static readonly MethodInfo TdzError = VmMethod(nameof(JsVm.JitTdzError));
     public static readonly MethodInfo ReadUpvalue = VmMethod(nameof(JsVm.JitReadUpvalue), typeof(IReadOnlyList<JsValue>), typeof(int));
+    public static readonly MethodInfo UpvalueCellOrValue = VmMethod(nameof(JsVm.JitUpvalueCellOrValue), typeof(IReadOnlyList<JsValue>), typeof(int));
     public static readonly MethodInfo UpvalueCell = VmMethod(nameof(JsVm.JitUpvalueCell), typeof(IReadOnlyList<JsValue>), typeof(int));
     public static readonly MethodInfo NewObject = VmMethod(nameof(JsVm.JitNewObject));
     public static readonly MethodInfo NewArray = VmMethod(nameof(JsVm.JitNewArray));
@@ -77,6 +78,7 @@ internal static class JitMembers
     public static readonly MethodInfo ForOfStep = VmMethod(nameof(JsVm.JitForOfStep), typeof(JsValue), typeof(JsValue).MakeByRefType());
     public static readonly MethodInfo ArrayAppend = Required(typeof(JsArray).GetMethod(nameof(JsArray.Append), Instance, [typeof(JsValue)]));
     public static readonly MethodInfo ArrayAppendHole = Required(typeof(JsArray).GetMethod(nameof(JsArray.AppendHole), Instance, Type.EmptyTypes));
+    public static readonly MethodInfo ArrayTryGetDense = Required(typeof(JsArray).GetMethod(nameof(JsArray.TryGetDense), Instance, [typeof(long), typeof(JsValue).MakeByRefType()]));
     public static readonly MethodInfo LoadComputed = VmMethod(nameof(JsVm.JitLoadComputed), typeof(JsValue), typeof(JsValue));
     public static readonly MethodInfo StoreComputed = VmMethod(nameof(JsVm.JitStoreComputed), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(JsValue));
 
