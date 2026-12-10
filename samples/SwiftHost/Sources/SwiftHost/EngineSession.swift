@@ -261,6 +261,9 @@ actor EngineSession {
     /// The first frame of each load that has scripts, delivered while `step` still runs that load.
     nonisolated let loadFrames: AsyncStream<Frame>
 
+    /// Set when the page has work that `runTasks` would run.
+    nonisolated let wake = PageWake()
+
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     init(width: Int, height: Int) throws {
@@ -280,6 +283,18 @@ actor EngineSession {
         }
         // The session holds the sink strongly and destroys the engine session before releasing it.
         guard starling_set_load_frame_callback(handle, receive, Unmanaged.passUnretained(sink).toOpaque()) == 0 else {
+            let failure = starling_last_error().map { String(cString: $0) } ?? "unknown engine failure"
+            starling_session_destroy(handle)
+            throw EngineError(code: .other, description: failure)
+        }
+        let signal: starling_work_queued_callback = { context in
+            guard let context else {
+                return
+            }
+            Unmanaged<PageWake>.fromOpaque(context).takeUnretainedValue().signal()
+        }
+        // The session holds the wake strongly and destroys the engine session before releasing it.
+        guard starling_set_work_queued_callback(handle, signal, Unmanaged.passUnretained(wake).toOpaque()) == 0 else {
             let failure = starling_last_error().map { String(cString: $0) } ?? "unknown engine failure"
             starling_session_destroy(handle)
             throw EngineError(code: .other, description: failure)
@@ -356,6 +371,24 @@ actor EngineSession {
             errors.append(error)
         }
         return StepResult(frame: frame, state: state, cursor: cursor, load: load, copied: copied, errors: errors)
+    }
+
+    /// Runs the work queued for the page without a frame. It paints nothing; the next `step` renders.
+    func runTasks() -> StepResult {
+        var errors: [EngineError] = []
+        if starling_run_tasks(handle) != 0 {
+            let failure = lastFailure()
+            if failure.code != .noPage {
+                errors.append(EngineError(code: failure.code, description: "run tasks: \(failure)"))
+            }
+        }
+        var state: PageState?
+        do throws(EngineError) {
+            state = try readState()
+        } catch {
+            errors.append(error)
+        }
+        return StepResult(frame: nil, state: state, cursor: nil, load: nil, copied: nil, errors: errors)
     }
 
     /// Lets an agent drive this page over the Model Context Protocol at `url`, an http URL on a loopback host.
@@ -570,5 +603,79 @@ private final class LoadFrameSink: Sendable {
         let pixels = Data(bytes: rgba, count: Int(width) * Int(height) * 4)
         continuation.yield(Frame(
             width: Int(width), height: Int(height), scale: scale.withLock { $0 }, pixels: pixels))
+    }
+}
+
+/// Wakes the pump when the engine has queued work for the page. The engine signals from any of its threads.
+final class PageWake: Sendable {
+    private struct State {
+        var pending = false
+        var waiter: (id: Int, continuation: CheckedContinuation<Bool, Never>)?
+        var lastID = 0
+        var lastExpired = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// Resumes the waiting pump, or keeps the wake for its next wait.
+    func signal() {
+        let waiter = state.withLock { state in
+            guard let waiter = state.waiter else {
+                state.pending = true
+                return nil as CheckedContinuation<Bool, Never>?
+            }
+            state.waiter = nil
+            return waiter.continuation
+        }
+        waiter?.resume(returning: true)
+    }
+
+    /// Drops a wake that the next frame makes unneeded, because a frame runs the queued work too.
+    func clear() {
+        state.withLock { $0.pending = false }
+    }
+
+    /// True when woken, and false at `deadline`. Takes the wake it returns for.
+    @discardableResult
+    func wait(until deadline: ContinuousClock.Instant) async -> Bool {
+        let id = state.withLock { state in
+            state.lastID += 1
+            return state.lastID
+        }
+        let timer = Task { [self] in
+            guard (try? await Task.sleep(until: deadline, clock: .continuous)) != nil else {
+                return
+            }
+            expire(id)
+        }
+        defer { timer.cancel() }
+        return await withCheckedContinuation { continuation in
+            let now = state.withLock { state -> Bool? in
+                if state.pending {
+                    state.pending = false
+                    return true
+                }
+                if state.lastExpired >= id {
+                    return false
+                }
+                state.waiter = (id, continuation)
+                return nil
+            }
+            if let now {
+                continuation.resume(returning: now)
+            }
+        }
+    }
+
+    private func expire(_ id: Int) {
+        let waiter = state.withLock { state in
+            state.lastExpired = max(state.lastExpired, id)
+            guard let waiter = state.waiter, waiter.id == id else {
+                return nil as CheckedContinuation<Bool, Never>?
+            }
+            state.waiter = nil
+            return waiter.continuation
+        }
+        waiter?.resume(returning: false)
     }
 }
