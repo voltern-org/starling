@@ -63,6 +63,9 @@ public sealed partial class StarlingHttpClient : IDisposable
             ConnectTimeout = options.ConnectTimeout,
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(60),
             EnableMultipleHttp2Connections = true,
+            // Chromium's stream receive window. Cloudflare challenges the SETTINGS
+            // frame that the handler sends with its default window of 65535.
+            InitialHttp2StreamWindowSize = 6 * 1024 * 1024,
             ConnectCallback = _connector.ConnectAsync,
             PlaintextStreamFilter = Http10PersistenceStream.Filter,
         };
