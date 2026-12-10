@@ -96,6 +96,12 @@ public sealed partial class StarlingHttpClient
                 throw new OperationCanceledException(ct);
             }
 
+            // Disposal aborts the sockets that are connecting. That is not a failure.
+            if (_disposed)
+            {
+                return Result<WebSocketConnection, NetworkError>.Err(NetworkError.Canceled);
+            }
+
             var error = ex switch
             {
                 OperationCanceledException => NetworkError.RequestTimeout,
@@ -204,6 +210,12 @@ public sealed partial class StarlingHttpClient
             if (ct.IsCancellationRequested)
             {
                 throw new OperationCanceledException(ex.Message, ex, ct);
+            }
+
+            // Disposal cancels the requests in flight. That is not a failure.
+            if (_disposed)
+            {
+                return Result<HttpStreamResponse, NetworkError>.Err(NetworkError.Canceled);
             }
 
             RecordError(NetworkError.RequestTimeout);

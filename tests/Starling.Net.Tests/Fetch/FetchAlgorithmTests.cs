@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using AwesomeAssertions;
+using Starling.Common;
 using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
@@ -669,5 +670,38 @@ public sealed class FetchAlgorithmTests
         await release.CancelAsync();
 
         outcome.Which.CancellationToken.Should().Be(cancel.Token);
+    }
+
+    [TestMethod]
+    [DataRow("get")]
+    [DataRow("stream")]
+    [DataRow("socket")]
+    public async Task A_request_in_flight_when_its_client_is_disposed_ends_as_canceled(string kind)
+    {
+        using var release = new CancellationTokenSource();
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = FetchServer.Start(async ctx =>
+        {
+            reached.TrySetResult();
+            await Task.Delay(Timeout.Infinite, release.Token).ContinueWith(static _ => { }, TaskScheduler.Default);
+        });
+        var client = new StarlingHttpClient();
+        var url = UrlParser.Parse(server.Origin + "/slow").Value;
+        var socketUrl = UrlParser.Parse(server.Origin.Replace("http://", "ws://", StringComparison.Ordinal) + "/slow").Value;
+
+        var request = kind switch
+        {
+            "get" => ErrorOf(client.GetAsync(url, CancellationToken.None)),
+            "stream" => ErrorOf(client.OpenStreamAsync(HttpRequest.Get(url), includeCredentials: false, CancellationToken.None)),
+            _ => ErrorOf(client.ConnectWebSocketAsync(socketUrl, [], "null", NoPolicy(PageOrigin), CancellationToken.None)),
+        };
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        client.Dispose();
+        var error = await request.WaitAsync(TimeSpan.FromSeconds(30));
+        await release.CancelAsync();
+
+        error.Should().Be(NetworkError.Canceled);
+
+        static async Task<NetworkError> ErrorOf<T>(Task<Result<T, NetworkError>> pending) => (await pending).Error;
     }
 }
