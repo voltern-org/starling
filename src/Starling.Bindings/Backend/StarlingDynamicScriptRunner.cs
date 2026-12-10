@@ -68,6 +68,7 @@ internal sealed class StarlingDynamicScriptRunner
     // Module scripts whose document load waits for them, each with the step that continues the load.
     private readonly List<(PreparedScript.Module Script, Action Then)> _loadWaits = [];
     private readonly List<(Task Fetch, Action Then)> _fetchWaits = [];
+    private readonly Action? _workQueued;
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime,
@@ -76,6 +77,7 @@ internal sealed class StarlingDynamicScriptRunner
         Func<Net.LocalFileGuard> localFiles,
         Func<Element, ModuleEntry, PendingModuleScript?> startModule,
         ModuleLoader modules,
+        Action? workQueued,
         CancellationToken lifetime)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
@@ -87,6 +89,7 @@ internal sealed class StarlingDynamicScriptRunner
         _localFiles = localFiles;
         _startModule = startModule;
         _modules = modules;
+        _workQueued = workQueued;
         _lifetime = lifetime;
         _fetchScope = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
     }
@@ -187,7 +190,26 @@ internal sealed class StarlingDynamicScriptRunner
 
     /// <summary>Run <paramref name="then"/> from <see cref="RunReady"/> once
     /// <paramref name="fetch"/> has completed.</summary>
-    public void RunAfterFetch(Task fetch, Action then) => _fetchWaits.Add((fetch, then));
+    public void RunAfterFetch(Task fetch, Action then)
+    {
+        _fetchWaits.Add((fetch, then));
+        SignalWhenDone(fetch);
+    }
+
+    /// <summary>True when <see cref="RunReady"/> would run or prepare a script now.</summary>
+    public bool HasRunnable =>
+        _unprepared.Count > 0 || HasReady || _modules.HasCompletedFetches || _blockedParser is { Script.IsReady: true }
+        || _loadWaits.Exists(static wait => wait.Script.IsReady) || _fetchWaits.Exists(static wait => wait.Fetch.IsCompleted);
+
+    // The work a finished fetch makes ready runs in the next pump, which the host runs when told.
+    private void SignalWhenDone(Task fetch)
+    {
+        if (_workQueued is { } workQueued)
+        {
+            fetch.ContinueWith(static (_, state) => ((Action)state!)(), workQueued, CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
 
     /// <summary>Run the module script of <paramref name="pending"/>, whose
     /// graph has loaded, and log an uncaught error.</summary>
@@ -504,7 +526,9 @@ internal sealed class StarlingDynamicScriptRunner
     {
         try
         {
-            return _fetch(url, cors, Metadata(script), CspFor(script), DocumentReferrers.ForElement(script), _localFiles(), _fetchScope.Token);
+            var fetch = _fetch(url, cors, Metadata(script), CspFor(script), DocumentReferrers.ForElement(script), _localFiles(), _fetchScope.Token);
+            SignalWhenDone(fetch);
+            return fetch;
         }
         catch (OperationCanceledException)
         {

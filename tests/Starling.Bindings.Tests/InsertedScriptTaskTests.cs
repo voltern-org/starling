@@ -325,6 +325,7 @@ public sealed class InsertedScriptTaskTests
                 LoggerFactory: NullLoggerFactory.Instance)
             {
                 CanvasHost = null,
+                WorkQueued = null,
                 WindowState = WindowState.Create(Base + "index.html"),
                 DevicePixelRatio = 1,
             });

@@ -44,9 +44,9 @@ internal sealed partial class ImageFetcher
     /// </summary>
     public LiveImages AttachLive(
         Document document, ImageSourceContext context,
-        Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
+        Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy, Action? workQueued)
     {
-        _live = new LiveImages(this, document, context, sheets, honorLazy);
+        _live = new LiveImages(this, document, context, sheets, honorLazy, workQueued);
         HtmlImageElements.Attach(document, _live.Schedule);
         foreach (var image in document.GetElementsByTagName("img"))
         {
@@ -70,6 +70,8 @@ internal sealed partial class ImageFetcher
         private ImageSourceContext _context;
         private readonly Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> _sheets;
         private readonly bool _honorLazy;
+        // Tells the host that a fetch finished, so its load event can fire before the next frame.
+        private readonly Action? _workQueued;
         private readonly List<(string Raw, Task<FetchedImage?> Fetch)> _cssInFlight = [];
         private readonly ImageEnvironment _environment;
         private readonly List<Element> _scheduled = [];
@@ -82,9 +84,10 @@ internal sealed partial class ImageFetcher
 
         public LiveImages(
             ImageFetcher owner, Document document, ImageSourceContext context,
-            Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
+            Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy, Action? workQueued)
         {
             _owner = owner;
+            _workQueued = workQueued;
             _document = document;
             _context = context;
             _sheets = sheets;
@@ -223,7 +226,9 @@ internal sealed partial class ImageFetcher
                     var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _document.BaseUrl : _document.BaseUrl;
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
-                        _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._client.ReferrerPolicy.Value, _owner._liveScope.Token)));
+                        var fetch = _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._client.ReferrerPolicy.Value, _owner._liveScope.Token);
+                        HostWake.SignalWhenDone(_workQueued, fetch);
+                        _cssInFlight.Add((raw, fetch));
                     }
                 }
             }
@@ -331,8 +336,12 @@ internal sealed partial class ImageFetcher
             return resumed;
         }
 
-        private void Start(ImageUpdate.Fetch fetch) =>
-            _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._liveScope.Token), fetch.Density));
+        private void Start(ImageUpdate.Fetch fetch)
+        {
+            var load = _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._liveScope.Token);
+            HostWake.SignalWhenDone(_workQueued, load);
+            _inFlight.Add((fetch.Request, load, fetch.Density));
+        }
 
         /// <summary>Completes when the fetches in flight now have finished, whatever their outcome.</summary>
         public Task WhenFetchesSettle()

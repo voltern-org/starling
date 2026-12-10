@@ -120,6 +120,7 @@ public sealed class ModuleGraphFetchTests
                 LoggerFactory: NullLoggerFactory.Instance)
             {
                 CanvasHost = null,
+                WorkQueued = null,
                 WindowState = WindowState.Create(s_documentUrl.ToString()),
                 DevicePixelRatio = 1,
                 AbortToken = abortToken,

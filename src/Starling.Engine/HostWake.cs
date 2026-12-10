@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace Starling.Engine;
+
+/// <summary>
+/// Tells a host that sleeps between frames that its page has work another thread queued. It calls the host at
+/// most once between two session calls that run page work: <see cref="Rearm"/> at the start of such a call allows
+/// the next call. A source that queues work calls <see cref="Signal"/> after the work is visible to the pump.
+/// </summary>
+/// <remarks>
+/// No work is lost: work that arrives before a call rearms is run by that call, which runs every source after it
+/// rearms, or the call reports it as left over. Work that arrives after the rearm calls the host.
+/// </remarks>
+internal sealed class HostWake
+{
+    private Action? _callback;
+    // 1 while the next Signal may call the host.
+    private int _armed = 1;
+
+    /// <summary>The host's callback, or null for none. Readable and settable from any thread.</summary>
+    public Action? Callback
+    {
+        get => Volatile.Read(ref _callback);
+        set => Volatile.Write(ref _callback, value);
+    }
+
+    /// <summary>Calls the host unless it was called since the last <see cref="Rearm"/>. Safe from any thread.</summary>
+    public void Signal()
+    {
+        if (Volatile.Read(ref _callback) is { } callback && Interlocked.Exchange(ref _armed, 0) == 1)
+        {
+            callback();
+        }
+    }
+
+    /// <summary>Lets the next <see cref="Signal"/> call the host. Call before the session runs any work source.</summary>
+    public void Rearm() => Interlocked.Exchange(ref _armed, 1);
+
+    /// <summary>Signals when <paramref name="work"/> completes.</summary>
+    public static void SignalWhenDone(Action? signal, Task work)
+    {
+        if (signal is not null)
+        {
+            work.ContinueWith(static (_, state) => ((Action)state!)(), signal, CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+}

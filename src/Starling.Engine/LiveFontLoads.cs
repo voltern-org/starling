@@ -25,6 +25,7 @@ internal sealed class LiveFontLoads : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly List<(CssFontFace Face, Task<byte[]?> Data)> _inFlight = [];
     private readonly List<CssFontFace> _connected = [];
+    private readonly Action? _workQueued;
 
     // The requests and faces the last demand check saw; a frame with neither
     // changed skips the check.
@@ -33,8 +34,9 @@ internal sealed class LiveFontLoads : IDisposable
     private int _checkedEntryCount = -1;
     private bool _disposed;
 
-    public LiveFontLoads(FontFaceFetcher fetcher, FontFaceRegistry registry, Document document, BoxLayoutHost layout)
+    public LiveFontLoads(FontFaceFetcher fetcher, FontFaceRegistry registry, Document document, BoxLayoutHost layout, Action? workQueued)
     {
+        _workQueued = workQueued;
         _fetcher = fetcher;
         _registry = registry;
         _document = document;
@@ -168,7 +170,9 @@ internal sealed class LiveFontLoads : IDisposable
         }
 
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : _document.BaseUrl;
-        _inFlight.Add((face, FetchAsync(face, baseUrl)));
+        var fetch = FetchAsync(face, baseUrl);
+        HostWake.SignalWhenDone(_workQueued, fetch);
+        _inFlight.Add((face, fetch));
     }
 
     private Task<byte[]?> FetchAsync(CssFontFace face, StarlingUrl baseUrl) =>

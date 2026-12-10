@@ -288,6 +288,34 @@ public sealed class PageScripting : IDisposable
     }
 
     /// <summary>
+    /// HTML event loop processing model between rendering opportunities: completes the image, font and link
+    /// loads that finished, then runs the page's queued tasks and promise jobs and its ready inserted scripts, in
+    /// the page and its frames. Runs no scroll steps, timers, animation frames or observers, and does not move the
+    /// clock. Returns true when the DOM changed.
+    /// </summary>
+    public bool RunTasks()
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        var mutated = _images.Pump(FireImageEvent, nearViewport: null);
+        mutated |= _fonts.Pump();
+        if (_realm is Realm.Started started)
+        {
+            mutated |= started.Parts.Session.RunTasks();
+            mutated |= started.Parts.Links.CompleteFinished();
+        }
+
+        return mutated;
+    }
+
+    /// <summary>True when <see cref="RunTasks"/> has script work it could run now. Finished loads signal the host
+    /// themselves, so they do not count.</summary>
+    public bool HasRunnableTasks => !_disposed && _realm is Realm.Started started && started.Parts.Session.HasRunnableTasks;
+
+    /// <summary>
     /// "Run the scroll steps": drain every
     /// scroll target the store flagged since the last frame and dispatch their
     /// coalesced <c>scroll</c> events through the session. Runs from the frame

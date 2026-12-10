@@ -36,6 +36,9 @@ internal sealed class ScriptThread
         _depth++;
     }
 
+    /// <summary>True when the calling thread is inside.</summary>
+    public bool IsCurrentThreadInside => Volatile.Read(ref _thread) == Environment.CurrentManagedThreadId;
+
     public void Exit()
     {
         if (--_depth == 0)

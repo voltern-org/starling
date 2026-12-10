@@ -157,6 +157,20 @@ internal sealed class StarlingScriptSession : IScriptSession
         // the host. The jobs past the limit run at the next checkpoint.
         _runtime.Realm.Microtasks.CheckpointJobLimit = MicrotaskCheckpointJobLimit;
 
+        if (options.WorkQueued is { } workQueued)
+        {
+            // A job that the thread running the loop queues is seen by the pump that thread is in, which
+            // reports leftover work through HasRunnableTasks.
+            var runtime = _runtime;
+            _runtime.Realm.Microtasks.Enqueued = () =>
+            {
+                if (!runtime.IsCurrentThreadRunningLoop)
+                {
+                    workQueued();
+                }
+            };
+        }
+
         _traverseHistory = WindowBinding.Install(_runtime, _document, options.WindowState, new WindowInstallOptions(
             InnerWidth: options.ViewportWidth,
             InnerHeight: options.ViewportHeight,
@@ -208,6 +222,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             () => EnvironmentLocalFiles.Of(_runtime.Realm, _document),
             StartModuleScript,
             _moduleLoader,
+            options.WorkQueued,
             _lifetime.Token);
         _scriptSrcSet = PrepareInsertedScript;
         HtmlScriptElements.AttachSrcSteps(_document, _scriptSrcSet);
@@ -1519,6 +1534,55 @@ internal sealed class StarlingScriptSession : IScriptSession
         return _document.MutationVersion != before;
     }
 
+    public bool RunTasks()
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        using var scriptThread = _runtime.EnterScriptThread();
+        var before = _document.MutationVersion;
+
+        // The checkpoint runs the jobs other threads queued for every realm on this loop. Jobs left past its
+        // limit run before any task, as in PumpFrame.
+        _runtime.WithActiveVm(static () => { });
+        if (_runtime.Realm.Microtasks.PendingCount > 0)
+        {
+            return _document.MutationVersion != before;
+        }
+
+        _dynamicRunner.RunReady();
+        MessagingBinding.RunPendingTasks(_runtime, WindowTaskBudget);
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.RunFrameWindowTasks();
+        }
+
+        return _document.MutationVersion != before;
+    }
+
+    public bool HasRunnableTasks =>
+        !_disposed
+        && (_runtime.Realm.Microtasks.PendingCount > 0 || MessagingBinding.HasPendingTasks(_runtime.Realm) || _dynamicRunner.HasRunnable
+            || _frames.Exists(static frame => frame.HasRunnableTasks));
+
+    // The task steps of PumpLiveFrameWindow, without its rendering steps.
+    private void RunFrameWindowTasks()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _dynamicRunner.RunReady();
+        MessagingBinding.RunPendingTasks(_runtime);
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.RunFrameWindowTasks();
+        }
+    }
+
     public bool UpdateIntersectionObservations()
     {
         if (_disposed)
@@ -1554,6 +1618,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _frames.Clear();
+        _runtime.Realm.Microtasks.Enqueued = null;
         _runtime.LeaveEventLoop();
 
         // HTML "unloading document cleanup steps": a discarded document's

@@ -1003,7 +1003,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), ct);
+                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), options.WorkQueued, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         var loadStop = stop!;
@@ -1075,7 +1075,7 @@ public sealed partial class StarlingEngine
                             {
                                 var live = new PageScripting(
                                     new ScriptRealm(session.Session, session.Http, session.Fetcher, session.Links), session.Images,
-                                    new LiveFontLoads(new FontFaceFetcher(_loggerFactory, session.Http, client), webFonts, doc, progressiveHost), doc, scrollState, progressiveHost);
+                                    new LiveFontLoads(new FontFaceFetcher(_loggerFactory, session.Http, client), webFonts, doc, progressiveHost, options.WorkQueued), doc, scrollState, progressiveHost);
                                 sessionEnded = true;  // page.Dispose() tears the session down now
                                 scriptsDisposed = true;
                                 page.AttachScripting(live);
@@ -1093,7 +1093,7 @@ public sealed partial class StarlingEngine
                             onFirstPaint(page1);
                             if (steps is not null)
                             {
-                                await steps.HandBackAsync(ct).ConfigureAwait(false);
+                                await steps.YieldAsync(ct).ConfigureAwait(false);
                             }
 
                             Func<Task, Task>? waitForFetches = steps is null ? null : fetches => steps.WaitOutsideAsync(fetches, tail);
@@ -1202,9 +1202,9 @@ public sealed partial class StarlingEngine
                             var livePage = BuildPage();
                             var refreshInitiator = livePage.InitiatorFor(null) with { UserActivation = false };
                             var scripting = PageScripting.WithoutRealm(
-                                environment => StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages),
+                                environment => StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages, options.WorkQueued),
                                 new LateRealmEnvironment(options.Viewport.Width, options.Viewport.Height, options.DeviceScaleFactor, FrameMs: 0),
-                                liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc, layoutHost), doc, scrollState, layoutHost, windowState.History, InitialRefresh(doc, refreshInitiator, windowState.History),
+                                liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc, layoutHost, options.WorkQueued), doc, scrollState, layoutHost, windowState.History, InitialRefresh(doc, refreshInitiator, windowState.History),
                                 (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs), windowState.RequestNavigation);
                             livePage.AttachScripting(scripting);
                             httpHandedToPage = ownsHttp;
@@ -1699,7 +1699,7 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
         Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scriptFetcher));
 
-        var session = BeginParserScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, ct);
+        var session = BeginParserScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, workQueued: null, ct);
         try
         {
             await RunParserBlockingScriptsAsync(session, ct, CancellationToken.None).ConfigureAwait(false);
@@ -1719,7 +1719,7 @@ public sealed partial class StarlingEngine
         images.AttachLive(document,
             new ImageSourceContext(options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, document.Fonts.Media),
             () => EnumerateAuthorSheets(document, stylesheets),
-            honorLazy);
+            honorLazy, options.WorkQueued);
 
     // The images of a live page without a realm, up to its load event: each image that is not lazy, and each lazy
     // one near the initial viewport. No listener can hear their events yet.
@@ -1742,12 +1742,12 @@ public sealed partial class StarlingEngine
     private ScriptRealm StartLateRealm(
         LateRealmEnvironment environment, Document document, StarlingUrl baseUrl, StarlingHttpClient http, FetchClient client,
         StylesheetFetcher stylesheets, BoxLayoutHost layoutHost, WindowState windowState, ImageFetcher images, FontFaceRegistry webFonts,
-        ImageFetcher.LiveImages liveImages)
+        ImageFetcher.LiveImages liveImages, Action? workQueued)
     {
         var fetcher = new ScriptFetcher(_loggerFactory, http, client, _scripting, CancellationToken.None);
         var session = BeginScripts(document, baseUrl, fetcher, stylesheets, layoutHost,
             new LayoutSize(environment.ViewportWidth, environment.ViewportHeight), environment.DevicePixelRatio, windowState,
-            EngineCanvasHost.Create(images, webFonts, document, client), liveImages, environment.FrameMs, CancellationToken.None);
+            EngineCanvasHost.Create(images, webFonts, document, client), liveImages, environment.FrameMs, workQueued, CancellationToken.None);
         session.Links.AdoptLoadedDocument(document);
         return new ScriptRealm(session.Session, session.Http, fetcher, session.Links);
     }
@@ -1819,7 +1819,7 @@ public sealed partial class StarlingEngine
     private ScriptSession BeginScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CanvasHost canvasHost, ImageFetcher.LiveImages images, long? lateStartFrameMs, CancellationToken ct)
+        CanvasHost canvasHost, ImageFetcher.LiveImages images, long? lateStartFrameMs, Action? workQueued, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "begin_scripts");
         // A host can supply a separate script-client factory or a document client with other credentials.
@@ -1850,12 +1850,13 @@ public sealed partial class StarlingEngine
             AbortToken = ct,
             CanvasHost = canvasHost,
             LateStartFrameMs = lateStartFrameMs,
+            WorkQueued = workQueued,
         });
 
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles, scriptFetcher.Client.ReferrerPolicy), inner, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, new FetchClient(baseUrl, windowState.Origin, scriptFetcher.Client.Csp, scriptFetcher.Client.LocalFiles, scriptFetcher.Client.ReferrerPolicy), inner, workQueued, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -1919,10 +1920,10 @@ public sealed partial class StarlingEngine
     private ScriptSession BeginParserScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CanvasHost canvasHost, ImageFetcher.LiveImages images, CancellationToken ct)
+        CanvasHost canvasHost, ImageFetcher.LiveImages images, Action? workQueued, CancellationToken ct)
     {
         var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState,
-            canvasHost, images, lateStartFrameMs: null, ct);
+            canvasHost, images, lateStartFrameMs: null, workQueued, ct);
         session.Links.QueueParserLinks(document);
         session.Session.SetDocumentReadiness(DocumentReadyState.Loading);
         MarkParserScriptsStarted(session);
@@ -2724,6 +2725,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>The session's keepalive requests, which outlive their documents. Null for a one-shot load.</summary>
     internal Net.Fetch.KeepaliveFetches? Keepalive { get; init; }
+
+    /// <summary>Called from any thread when another thread queues work for a live page. Null for none.</summary>
+    internal Action? WorkQueued { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 

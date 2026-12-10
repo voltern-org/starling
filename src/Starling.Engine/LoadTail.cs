@@ -19,10 +19,22 @@ internal sealed class LoadTail
     private long _turnEnds;
     // What the load waits for outside its turn, such as a script fetch.
     private Task? _waitingOn;
+    private readonly Action? _workQueued;
+    private volatile bool _readyForTurn;
 
     /// <summary>Creates the turns of one load.</summary>
     /// <param name="abandoned">Cancelled when the host abandons the load. The load then ends without a turn.</param>
-    public LoadTail(CancellationToken abandoned) => _abandoned = abandoned;
+    /// <param name="workQueued">Called from any thread when the load can use a turn because something it waited
+    /// for outside its turn finished. Null for none.</param>
+    public LoadTail(CancellationToken abandoned, Action? workQueued)
+    {
+        _abandoned = abandoned;
+        _workQueued = workQueued;
+    }
+
+    /// <summary>True when the load handed its last turn back with work it can do at once: its budget ran out, or
+    /// it showed its first frame. False while it waits for the network or for the page's tasks.</summary>
+    public bool ReadyForTurn => _readyForTurn;
 
     /// <summary>True once the load has handed a turn back. The host has owned the page since then.</summary>
     public bool HandedBack { get; private set; }
@@ -66,10 +78,14 @@ internal sealed class LoadTail
     /// <summary>A step boundary: hands the turn back when it has ended. <paramref name="ct"/> is checked once
     /// the load has its turn again.</summary>
     public Task YieldIfDueAsync(CancellationToken ct)
-        => Stopwatch.GetTimestamp() < Volatile.Read(ref _turnEnds) ? Task.CompletedTask : HandBackAsync(null, ct);
+        => Stopwatch.GetTimestamp() < Volatile.Read(ref _turnEnds) ? Task.CompletedTask : HandBackAsync(null, ready: true, ct);
 
-    /// <summary>Hands the turn back and waits for the next one.</summary>
-    public Task HandBackAsync(CancellationToken ct) => HandBackAsync(null, ct);
+    /// <summary>Hands the turn back with work it can do at once, and waits for the next turn.</summary>
+    public Task YieldAsync(CancellationToken ct) => HandBackAsync(null, ready: true, ct);
+
+    /// <summary>Hands the turn back until the page's tasks change what the load waits for, and waits for the next
+    /// turn.</summary>
+    public Task HandBackAsync(CancellationToken ct) => HandBackAsync(null, ready: false, ct);
 
     /// <summary>Waits for <paramref name="work"/> outside the turn, then for the next turn. In a turn that runs
     /// the load to its end, it waits in the turn. A cancelled <paramref name="ct"/> also ends the wait.</summary>
@@ -81,15 +97,17 @@ internal sealed class LoadTail
             return;
         }
 
-        await HandBackAsync(work.WaitAsync(ct), ct).ConfigureAwait(false);
+        HostWake.SignalWhenDone(_workQueued, work);
+        await HandBackAsync(work.WaitAsync(ct), ready: false, ct).ConfigureAwait(false);
         await work.ConfigureAwait(false);
     }
 
-    private async Task HandBackAsync(Task? waitingOn, CancellationToken ct)
+    private async Task HandBackAsync(Task? waitingOn, bool ready, CancellationToken ct)
     {
         Task turn;
         lock (_lock)
         {
+            _readyForTurn = ready;
             _turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             turn = _turn.Task;
             _waitingOn = waitingOn;

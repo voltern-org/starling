@@ -50,6 +50,20 @@ public static unsafe partial class NativeExports
         }
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "starling_set_work_queued_callback")]
+    public static int SetWorkQueuedCallback(IntPtr session, delegate* unmanaged<IntPtr, void> callback, IntPtr context)
+    {
+        try
+        {
+            Get(session).SetWorkQueuedCallback(callback is null ? null : new WorkQueuedCallback(callback, context));
+            return Ok;
+        }
+        catch (Exception ex)
+        {
+            return Fail(session, NativeFailure.From(ex));
+        }
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "starling_needs_render")]
     public static int NeedsRender(IntPtr session)
     {

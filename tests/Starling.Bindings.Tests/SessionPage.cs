@@ -75,6 +75,7 @@ internal sealed class SessionPage : IDisposable
             WindowState = windowState,
             DevicePixelRatio = 1,
             AbortToken = abortToken,
+            WorkQueued = null,
             CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage, new PixelScope(pixels ?? new PixelBudget(DefaultPixelBytes)))
             {
                 DecodeImage = static bytes =>

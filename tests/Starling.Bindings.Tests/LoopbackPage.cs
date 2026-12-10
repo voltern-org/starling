@@ -44,6 +44,7 @@ internal sealed class LoopbackPage : IDisposable
             LoggerFactory: NullLoggerFactory.Instance)
         {
             CanvasHost = null,
+            WorkQueued = null,
             WindowState = WindowState.Create(url),
             DevicePixelRatio = 1,
             AbortToken = abortToken,

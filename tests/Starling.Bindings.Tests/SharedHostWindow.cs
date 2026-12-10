@@ -39,6 +39,7 @@ internal sealed class SharedHostWindow : IDisposable
             LoggerFactory: NullLoggerFactory.Instance)
         {
             CanvasHost = null,
+            WorkQueued = null,
             WindowState = new WindowState(localStorage, new WebStorage(), hub, locks, history, indexedDb, new SessionClipboard(),
                 NavigationTiming.StartNow(NavigationTimingType.Navigate)),
             DevicePixelRatio = 1,

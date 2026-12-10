@@ -19,9 +19,10 @@ namespace Starling.Engine;
 /// <summary>Owns one live page. Operations are serialized and need no UI dispatcher.</summary>
 /// <remarks>
 /// A navigation commits at the new page's first frame and returns. The rest of the load runs in later
-/// <see cref="AdvanceAsync"/> calls, or in <see cref="WhenLoadedAsync"/>. A load that fails or is cancelled before its
-/// first frame keeps the old page. A new navigation stops the shown page's load.
-/// Call AdvanceAsync to drive timers and animation frames. No background frame loop runs.
+/// <see cref="AdvanceAsync"/> and <see cref="RunTasksAsync"/> calls, or in <see cref="WhenLoadedAsync"/>. A load that
+/// fails or is cancelled before its first frame keeps the old page. A new navigation stops the shown page's load.
+/// No background loop runs. The host calls AdvanceAsync at each of its frames to drive timers and animation frames.
+/// A host that sleeps between frames sets <see cref="WorkQueued"/> and calls RunTasksAsync when it fires.
 /// Returned state, query results, logs and pixels are snapshots owned by the caller.
 /// A call that reads or changes the page throws <see cref="NoPageLoadedException"/> before the first page loads.
 /// </remarks>
@@ -35,6 +36,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly Starling.Net.Fetch.KeepaliveFetches _keepalive;
     private SessionHistory _history = new(SessionHistory.DefaultMaxEntries);
     private readonly Stopwatch _clock = new();
+    private readonly HostWake _wake = new();
     private RenderOptions _options;
     private LaidOutPage? _page;
     private DocumentNavigationRequest? _scriptNavigation;
@@ -148,7 +150,7 @@ public sealed partial class PageSession : IAsyncDisposable
     /// at once when <see cref="PageState.Loading"/> is false. Cancelling <paramref name="ct"/> stops the load, as
     /// <see cref="Stop"/> does, then throws <see cref="OperationCanceledException"/>.</summary>
     public Task<PageState> WhenLoadedAsync(CancellationToken ct = default)
-        => RunAsync(async () =>
+        => RunPumpingAsync(async () =>
         {
             for (var count = 0; count <= MaxPageNavigationsPerCall; count++)
             {
@@ -285,6 +287,40 @@ public sealed partial class PageSession : IAsyncDisposable
 
             return State();
         }, ct);
+
+    /// <summary>Runs the work that is queued for the page now, without a frame: the fetch, message, worker and
+    /// image completions and the promise jobs they start, the inserted scripts that arrived, and up to 8 ms of the
+    /// shown page's load. Runs no timers and no animation frame callbacks, does not move the frame clock and does
+    /// not lay the page out, so <see cref="NeedsRenderAsync"/> may then be true until the next
+    /// <see cref="AdvanceAsync"/>. Call it when <see cref="WorkQueued"/> fires; render only after AdvanceAsync.
+    /// </summary>
+    /// <exception cref="NoPageLoadedException">No page has loaded.</exception>
+    public Task<PageState> RunTasksAsync(CancellationToken ct = default)
+        => StateAsync(async () =>
+        {
+            Live(RequirePage()).RunTasks();
+            // After the tasks, so the load sees what they finished, such as the last fetch that delays load.
+            await StepLoadAsync(LoadStepBudget).ConfigureAwait(false);
+            return State();
+        }, ct);
+
+    /// <summary>
+    /// Called when work for the page is queued while the host is not running a session call that would run it: a
+    /// fetch, XMLHttpRequest, WebSocket or event stream completion, a message from a worker or another window, an
+    /// image, font or style sheet load, an inserted script's fetch, a finished <c>WebAssembly.compile</c>, work left
+    /// over by a call's budget, or the next step of the shown page's load. The host then calls
+    /// <see cref="RunTasksAsync"/>, or <see cref="AdvanceAsync"/> if its frame is due. Timers that come due later
+    /// do not call it; the host's frames run them.
+    /// </summary>
+    /// <remarks>It runs on any thread, including engine threads that hold locks, and at most once between two
+    /// session calls that run page script. It must not call the session or block: set a flag or signal the host
+    /// loop, and clear that flag before the call that runs the work. Null calls nothing. Settable from any
+    /// thread.</remarks>
+    public Action? WorkQueued
+    {
+        get => _wake.Callback;
+        set => _wake.Callback = value;
+    }
 
     public Task<RenderedBitmap> RenderAsync(CancellationToken ct = default)
         => ReadAsync(PaintFrame, ct);
@@ -462,7 +498,7 @@ public sealed partial class PageSession : IAsyncDisposable
         var navigation = new CancellationTokenSource();
         var callerCancel = ct.Register(navigation.Cancel);
         var loading = new LoadInProgress(navigation, new DocumentStop());
-        var steps = new LoadTail(navigation.Token);
+        var steps = new LoadTail(navigation.Token, _wake.Signal);
         var committedAtFirstFrame = false;
         lock (_stopLock)
         {
@@ -489,6 +525,7 @@ public sealed partial class PageSession : IAsyncDisposable
                 NavigationRequested = NavigationRequestsOf(document),
                 Stop = loading.Document,
                 Tail = steps,
+                WorkQueued = _wake.Signal,
             };
             // Supplying a callback keeps the script realm alive.
             var load = _engine.NavigateDocumentAsync(url, request, content, userActivation, options, _http, page =>
@@ -885,21 +922,21 @@ public sealed partial class PageSession : IAsyncDisposable
 
     // A call that can run page script. It then loads the documents the page navigated to.
     private Task<PageState> StateAsync(Func<PageState> work, CancellationToken ct)
-        => RunAsync(async () =>
+        => RunPumpingAsync(async () =>
         {
             var state = work();
             return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) ? State() : state;
         }, ct);
 
     private Task<PageState> StateAsync(Func<Task<PageState>> work, CancellationToken ct)
-        => RunAsync(async () =>
+        => RunPumpingAsync(async () =>
         {
             var state = await work().ConfigureAwait(false);
             return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) ? State() : state;
         }, ct);
 
     private Task<Result<PageState, RenderError>> NavigatingAsync(Func<Task<Result<PageState, RenderError>>> work, CancellationToken ct)
-        => RunAsync(async () =>
+        => RunPumpingAsync(async () =>
         {
             var result = await work().ConfigureAwait(false);
             return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) ? Result<PageState, RenderError>.Ok(State()) : result;
@@ -930,6 +967,26 @@ public sealed partial class PageSession : IAsyncDisposable
 
         return followed;
     }
+
+    // A call that runs page work. Work that arrives once it has started calls the host again, because the call may
+    // already have passed the source. Work the call leaves for later, such as tasks past its budget, calls the host
+    // at its end.
+    private Task<T> RunPumpingAsync<T>(Func<Task<T>> work, CancellationToken ct)
+        => RunAsync(async () =>
+        {
+            _wake.Rearm();
+            try
+            {
+                return await work().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (_page?.Scripting is { HasRunnableTasks: true } || _load is { Steps.ReadyForTurn: true })
+                {
+                    _wake.Signal();
+                }
+            }
+        }, ct);
 
     private async Task<T> RunAsync<T>(Func<Task<T>> work, CancellationToken ct)
     {

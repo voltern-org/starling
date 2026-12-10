@@ -434,6 +434,11 @@ public sealed partial class JsRuntime
         }
     }
 
+    /// <summary>True when the calling thread is the one running this runtime's
+    /// event loop, inside <see cref="WithActiveVm(Action)"/> or
+    /// <see cref="EnterScriptThread"/>.</summary>
+    public bool IsCurrentThreadRunningLoop => _scriptThread.IsCurrentThreadInside;
+
     /// <summary>Marks the calling thread as the one running this runtime's event
     /// loop until the scope is disposed, as <see cref="WithActiveVm(Action)"/>
     /// does. A host holds it across a pump that waits on other threads, so a

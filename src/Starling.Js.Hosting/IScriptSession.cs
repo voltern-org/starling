@@ -128,6 +128,11 @@ public sealed record ScriptSessionOptions(
     /// milliseconds. The session's clock starts no earlier, and its first live frame advances from it. Null for a
     /// session that loads its document.</summary>
     public long? LateStartFrameMs { get; init; }
+
+    /// <summary>Called when a thread other than the one running the page queues work for this window or its
+    /// frames: a task, a promise job, or a finished fetch of an inserted script. It may run on any thread, often
+    /// while that thread holds a lock, so it must only signal the host and return. Null calls nothing.</summary>
+    public required Action? WorkQueued { get; init; }
 }
 
 /// <summary>
@@ -334,6 +339,16 @@ public interface IScriptSession : IDisposable
     /// landed since the last call. Returns <c>true</c> when the DOM changed and
     /// the shell should re-render.</summary>
     bool PumpFrame(long elapsedMs);
+
+    /// <summary>HTML event loop processing model without a rendering opportunity: runs the promise jobs left by
+    /// a checkpoint that hit its job limit, then the inserted scripts that are ready and the queued tasks of the
+    /// page and its frames, as <see cref="PumpFrame"/> does. Runs no timer, animation frame callback, resize
+    /// observation or idle callback, and does not move the clock. Returns <c>true</c> when the DOM changed.</summary>
+    bool RunTasks();
+
+    /// <summary>True when <see cref="RunTasks"/> has work it could run now: promise jobs, queued tasks or ready
+    /// inserted scripts, in the page or a frame. Timers and animation frame callbacks do not count.</summary>
+    bool HasRunnableTasks { get; }
 
     /// <summary>Runs the IntersectionObserver "update intersection observations"
     /// step of a rendering update for the page and its frames, delivering

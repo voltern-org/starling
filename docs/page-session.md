@@ -61,6 +61,7 @@ For GUI input, see [the host feature matrix](gui-host-input.md).
 | Read diagnostics | `GetConsoleAsync`, `GetNetworkAsync` |
 | Read the shown document's `localStorage` or `sessionStorage` | `GetLocalStorageAsync`, `GetSessionStorageAsync` |
 | Run timers, scroll events and animation frames | `AdvanceAsync` |
+| Learn that work was queued between frames, and run it without a frame | `WorkQueued`, `RunTasksAsync` |
 | Wait for the image, style sheet and script fetches in flight, for `fetch` and XMLHttpRequest completions, and for beacons and keepalive fetches | `WaitForResourceFetchesAsync` |
 | Show or hide the page | `SetVisibilityAsync` |
 | Give or take system focus | `SetFocusAsync` |
@@ -77,7 +78,7 @@ After `ResizeAsync` the page gets `resize` on the window and on `visualViewport`
 
 A load of a page with scripts returns at the page's first frame. That frame comes once the parser-blocking scripts, style sheets and fonts are done, before `defer`, `async` and module scripts, `DOMContentLoaded`, images and `load`. The rest of the load runs in later calls, and `PageState.Loading` is true until `load` fires or the load stops. The C interface reads it with `starling_loading`.
 
-- Each `AdvanceAsync` call first runs the load for up to 8 ms, then pumps the page. A script, module graph fetch or layout in progress finishes first, so one step can take longer. While the load waits for the network, the call gives it no time.
+- Each `AdvanceAsync` call first runs the load for up to 8 ms, then pumps the page. Each `RunTasksAsync` call runs the page's queued tasks first, then the load for up to 8 ms. A script, module graph fetch or layout in progress finishes first, so one step can take longer. While the load waits for the network, the call gives it no time.
 - The page fires `load` in the first step in which no work delays it, as the WHATWG HTML Standard "the end" requires. There is no time limit. Timers and animation frames between steps follow the host's clock.
 - `WhenLoadedAsync` runs the rest of the load without frames, as a load did before it returned: until `load`, then up to two seconds more for the fetches the page starts, with an eight-second limit. It then does the same for the documents the page navigates to. Tests and tools that read the loaded page call it after each navigation.
 - A new navigation, reload or traversal stops the shown page's load first.
@@ -211,7 +212,44 @@ The composition methods report an input method's text. Each update fires `keydow
 
 `ResizeAsync` and `SetDeviceScaleAsync` work before the first navigation. The first page then loads with that viewport and scale, and `GetStateAsync` and `GetFrameSizeAsync` report them at once.
 
-There is no background frame loop. Call `AdvanceAsync()` from the host loop to use elapsed time, or pass an increasing millisecond timestamp for controlled tests. Time starts at zero after each navigation. Rendering does not advance time.
+No background loop runs. The host drives the page. Call `AdvanceAsync()` once per host frame to use elapsed time, or pass an increasing millisecond timestamp for controlled tests. Time starts at zero after each navigation. Rendering does not advance time.
+
+Each `AdvanceAsync` call is one rendering opportunity in the sense of the WHATWG HTML Standard event loop processing model (section 8.1.7.3). It runs one round of animation frame callbacks, so a host that calls it more often than its frame rate runs `requestAnimationFrame` callbacks more often. Between frames, work arrives from other threads: fetch and XMLHttpRequest completions, WebSocket and `EventSource` events, worker and cross-window messages, image, font, style sheet and inserted script loads, a finished `WebAssembly.compile`, and the next step of a page's load. `RunTasksAsync` runs that work without a rendering opportunity. It runs the queued tasks and their promise jobs and up to 8 ms of the load. It runs no timers or animation frame callbacks, does not move the clock, and does not lay the page out. Render only after `AdvanceAsync`.
+
+`WorkQueued` tells a sleeping host that such work is waiting. It runs on an engine thread, often while the engine holds a lock, so it must only set a flag or signal the host loop. It must not call the session. It fires at most once between two session calls that run page script, and again at the end of a call that left runnable work behind, such as tasks past the 8 ms budget. Work the page queues on its own thread during a call does not fire it, so a page with no work from other threads leaves the host asleep. Timers that come due later do not fire it either. The host's frames run them, so a sleeping host still needs its frame deadline.
+
+The host loop sleeps until its next frame is due or `WorkQueued` fires, whichever comes first:
+
+```csharp
+var wake = new SemaphoreSlim(0);
+session.WorkQueued = () => wake.Release();
+var frame = TimeSpan.FromMilliseconds(33);
+var deadline = Stopwatch.GetTimestamp();
+while (running)
+{
+    var left = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), deadline);
+    var woken = left > TimeSpan.Zero && await wake.WaitAsync(left);
+    while (wake.Wait(0))
+    {
+    }
+
+    if (woken)
+    {
+        await session.RunTasksAsync();
+        continue;
+    }
+
+    deadline = Stopwatch.GetTimestamp() + (long)(frame.TotalSeconds * Stopwatch.Frequency);
+    // Apply input here.
+    await session.AdvanceAsync();
+    if (await session.NeedsRenderAsync())
+    {
+        Show(await session.RenderAsync());
+    }
+}
+```
+
+Clear the wake before the call that runs the work, as the loop does, so work queued during the call wakes it again. The loop checks the frame deadline before it runs tasks, so a page that keeps queuing work still gets its frames and input. Each call stops after 8 ms of tasks and 8 ms of load. A missed wake costs at most one frame, because `AdvanceAsync` also runs everything that `RunTasksAsync` runs. The C interface has the same pair: `starling_set_work_queued_callback` and `starling_run_tasks`.
 
 During `WhenLoadedAsync` and a one-shot load, the engine drains script jobs and waits for the work that delays the `load` event: iframe documents, web fonts, images, style sheets and module scripts. Once `load` has fired, it waits at most two more seconds for pending `fetch`, XMLHttpRequest, WebSocket, `EventSource` and worker work, so short requests that start during load still finish before capture. A request that never answers, a stream that stays open or a worker that never idles ends that wait, not the navigation. A one-shot `starling render` snapshot waits for that work until the limit instead. Every iframe, including one the parser inserts, fetches its document off the page thread and loads it from a task on the page's event loop. The page fires `load` after each frame document and its style sheets, fonts and images have loaded. A `fetch` response body holds the page only while a read of it is in flight. A page loaded from a `file:` URL has an opaque origin, so its `fetch` and XMLHttpRequest calls to `http:` or `https:` URLs are cross-origin. Such a response reaches script only when the server sends CORS headers, such as `Access-Control-Allow-Origin: *`. Within that wait it also waits for a WebSocket opening or closing handshake, and for an `EventSource` request until its headers arrive. An open socket or event stream does not hold the page. Its messages arrive while the host keeps pumping. It settles immediately when no work remains, without a fixed idle delay. Repeating timers, timer chains and animation-frame loops never become idle. Load advances the simulated clock for them by at most two seconds, so short entrance timers and animations finish before capture, then `AdvanceAsync` runs them live. For a live page, load stops advancing the clock once `load` fires. Timers and animations that `load` listeners start then run in real time. A one-shot snapshot keeps advancing the clock after `load`, up to the same two seconds. While a request is in flight, the clock follows real time. `performance.now()`, `Date.now()`, timers and frame timestamps share this clock. The clock starts at the navigation start, so it already counts the document fetch and parse when the first script runs. The navigation entry and `performance.timing` report the measured fetch, connection and response times, and the times of the document's readiness, `DOMContentLoaded` and `load`. One eight-second limit, measured from the start of the load, bounds the whole settle, including waits for images and fonts. A pending `requestIdleCallback` counts as clock work and runs before the page settles. `document.readyState` is `loading` while parser-blocking scripts run, `interactive` from then until just before `load`, and `complete` after that. These rules also apply to headless snapshots.
 

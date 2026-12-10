@@ -88,11 +88,13 @@ internal sealed class LinkResourceLoader
     private readonly List<(Element Style, CssomStyleSheet Sheet)> _styleEvents = [];
     private Document? _document;
     private long _scannedVersion = -1;
+    private readonly Action? _workQueued;
 
     public LinkResourceLoader(
         StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingHttpClient http, FetchClient client, IScriptSession session,
-        CancellationToken ct)
+        Action? workQueued, CancellationToken ct)
     {
+        _workQueued = workQueued;
         _stylesheets = stylesheets;
         _scripts = scripts;
         _http = http;
@@ -362,6 +364,7 @@ internal sealed class LinkResourceLoader
             {
                 _current[link] = request;
                 _pending.Add(request);
+                HostWake.SignalWhenDone(_workQueued, request.Fetch);
             }
         }
 
@@ -555,6 +558,8 @@ internal sealed class LinkResourceLoader
             {
                 _imports.Add(load);
             }
+
+            HostWake.SignalWhenDone(_workQueued, load.Fetch);
         }
     }
 

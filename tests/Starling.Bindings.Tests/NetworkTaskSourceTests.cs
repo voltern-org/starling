@@ -111,6 +111,7 @@ public sealed class NetworkTaskSourceTests
                 LoggerFactory: NullLoggerFactory.Instance)
             {
                 CanvasHost = null,
+                WorkQueued = null,
                 WindowState = WindowState.Create(baseUrl),
                 DevicePixelRatio = 1,
             });

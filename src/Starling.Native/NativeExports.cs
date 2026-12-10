@@ -138,6 +138,10 @@ public static unsafe partial class NativeExports
     public static int Advance(IntPtr session)
         => Run(session, static page => page.AdvanceAsync());
 
+    [UnmanagedCallersOnly(EntryPoint = "starling_run_tasks")]
+    public static int RunTasks(IntPtr session)
+        => Run(session, static page => page.RunTasksAsync());
+
     [UnmanagedCallersOnly(EntryPoint = "starling_resize")]
     public static int Resize(IntPtr session, int width, int height)
         => Run(session, page => page.ResizeAsync(new ViewportSize(width, height)));
