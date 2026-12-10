@@ -223,6 +223,10 @@ public sealed class StarlingMcpServer : IAsyncDisposable
 
     private async Task RespondAsync(HttpListenerRequest request, HttpListenerResponse response, CancellationToken ct)
     {
+        // A response sent before the body is read leaves that body on the
+        // connection, where HttpListener would parse it as the next request.
+        // Such a connection closes; reading the body makes it reusable.
+        response.KeepAlive = false;
         if (!string.Equals(request.Url?.AbsolutePath, Endpoint.AbsolutePath, StringComparison.Ordinal))
         {
             response.StatusCode = (int)HttpStatusCode.NotFound;
@@ -278,6 +282,7 @@ public sealed class StarlingMcpServer : IAsyncDisposable
         {
             message = await JsonSerializer.DeserializeAsync(request.InputStream, s_messageTypeInfo, ct)
                 .ConfigureAwait(false);
+            response.KeepAlive = true;
         }
         catch (JsonException)
         {
