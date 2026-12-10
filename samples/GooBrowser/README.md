@@ -39,7 +39,7 @@ The times are with the engine projects already built. The script rebuilds when t
 
 ## Limits
 
-- The host advances and paints the whole page on a timer. While frames stay the same, it slows to one frame a second.
+- The host advances the page about 30 times a second. It paints only when `NeedsRenderAsync` reports a changed frame.
 - Each new frame is copied and uploaded to the GPU as a new image.
 - Wheel input scrolls 100 CSS pixels for each wheel unit Goo reports. This has not been tuned for trackpads.
 - Goo ships a .NET 10 library. The sample runs it on .NET 11.
