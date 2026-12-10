@@ -1001,7 +1001,7 @@ public sealed class RegexPikeVm
                 }
             }
 
-        // pc ran off the end without a Match instruction — treat as failure.
+            // pc ran off the end without a Match instruction — treat as failure.
         Fail:
             if (_choiceCount == choiceBase)
             {

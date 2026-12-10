@@ -684,8 +684,8 @@ public sealed partial class JsVm
             ip += 1;
             goto Next;
 
-        // A comparison result feeds a conditional jump right after it
-        // without a trip through the operand stack.
+            // A comparison result feeds a conditional jump right after it
+            // without a trip through the operand stack.
         Condition:
             {
                 var jump = (Opcode)code[ip];
