@@ -59,6 +59,25 @@ public readonly struct JsValue : IEquatable<JsValue>
     public static JsValue Boolean(bool b) => new(JsValueKind.Boolean, b ? 1 : 0);
 
     public static JsValue String(string s) => new(JsValueKind.String, 0, s);
+
+    /// <summary>One-code-unit strings for U+0000 to U+00FF, shared so that
+    /// <c>s[i]</c>, <c>charAt</c> and <c>fromCharCode</c> do not allocate.</summary>
+    private static readonly string[] Latin1Chars = CreateLatin1Chars();
+
+    private static string[] CreateLatin1Chars()
+    {
+        var chars = new string[256];
+        for (var i = 0; i < chars.Length; i++)
+        {
+            chars[i] = ((char)i).ToString();
+        }
+
+        return chars;
+    }
+
+    /// <summary>The one-code-unit String value <paramref name="c"/>.</summary>
+    internal static JsValue Char(char c)
+        => new(JsValueKind.String, 0, c < (char)Latin1Chars.Length ? Latin1Chars[c] : c.ToString());
     public static JsValue Object(JsObject o) => new(JsValueKind.Object, 0, o);
     /// <summary>Build a BigInt from a <see cref="BigInteger"/>. The integer
     /// is boxed once into the <c>_ref</c> slot; struct copies share it

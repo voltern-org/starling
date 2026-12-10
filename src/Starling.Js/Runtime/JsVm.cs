@@ -169,7 +169,7 @@ public sealed partial class JsVm
                 }
                 else if (obj.IsString && i < obj.StringLength)
                 {
-                    value = JsValue.String(obj.AsString[i].ToString());
+                    value = JsValue.Char(obj.AsString[i]);
                     return true;
                 }
             }
@@ -6207,6 +6207,11 @@ public sealed partial class JsVm
     /// Number throws TypeError per §13.10.4.</summary>
     private JsValue JsAdd(JsValue a, JsValue b)
     {
+        if (a.Kind == JsValueKind.String && b.Kind == JsValueKind.String)
+        {
+            return JsValue.Concat(a, b);
+        }
+
         a = AbstractOperations.ToPrimitive(this, a);
         b = AbstractOperations.ToPrimitive(this, b);
         if (a.IsSymbol || b.IsSymbol)

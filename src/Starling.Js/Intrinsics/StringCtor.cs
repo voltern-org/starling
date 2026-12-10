@@ -242,6 +242,11 @@ public static class StringCtor
 
     private static JsValue FromCharCode(JsRealm realm, JsValue[] args)
     {
+        if (args.Length == 1)
+        {
+            return JsValue.Char((char)ToUint16(realm, args[0]));
+        }
+
         var chars = new char[args.Length];
         for (var i = 0; i < args.Length; i++)
         {
@@ -306,14 +311,14 @@ public static class StringCtor
         var s = CoerceThisString(realm, thisV);
         var i = ToIntegerOrInfinity(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
         var k = i >= 0 ? i : s.Length + i;
-        return k < 0 || k >= s.Length ? JsValue.Undefined : JsValue.String(s[(int)k].ToString());
+        return k < 0 || k >= s.Length ? JsValue.Undefined : JsValue.Char(s[(int)k]);
     }
 
     private static JsValue CharAt(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var s = CoerceThisString(realm, thisV);
         var pos = ToIntegerOrInfinity(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        return pos < 0 || pos >= s.Length ? JsValue.String(string.Empty) : JsValue.String(s[(int)pos].ToString());
+        return pos < 0 || pos >= s.Length ? JsValue.String(string.Empty) : JsValue.Char(s[(int)pos]);
     }
 
     private static JsValue CharCodeAt(JsRealm realm, JsValue thisV, JsValue[] args)
@@ -775,7 +780,8 @@ public static class StringCtor
                 return JsValue.String(s);
             }
 
-            return JsValue.String(s[..pos] + ReplacementText(realm, replacement, replStr, search, pos, s) + s[(pos + search.Length)..]);
+            var text = ReplacementText(realm, replacement, replStr, search, pos, s);
+            return JsValue.String(string.Concat(s.AsSpan(0, pos), text, s.AsSpan(pos + search.Length)));
         }
 
         if (search.Length == 0)
@@ -823,6 +829,11 @@ public static class StringCtor
 
     private static string GetSubstitution(string replacement, string matched, int position, string whole)
     {
+        if (!replacement.Contains('$'))
+        {
+            return replacement;
+        }
+
         var sb = new StringBuilder();
         for (var i = 0; i < replacement.Length; i++)
         {
@@ -946,39 +957,44 @@ public static class StringCtor
         }
 
         var sep = ToStringArg(realm, separator);
-        var result = new List<JsValue>();
         if (limit == 0)
         {
-            return MakeArrayLike(realm, result);
+            return JsValue.Object(new JsArray(realm));
         }
 
         if (sep.Length == 0)
         {
-            for (var i = 0; i < s.Length && result.Count < limit; i++)
+            var count = (int)Math.Min(s.Length, limit);
+            var chars = new JsArray(realm, count);
+            for (var i = 0; i < count; i++)
             {
-                result.Add(JsValue.String(s[i].ToString()));
+                chars.Push(JsValue.Char(s[i]));
             }
 
-            return MakeArrayLike(realm, result);
+            return JsValue.Object(chars);
         }
+
+        var result = new JsArray(realm);
         var cursor = 0;
-        while (result.Count < limit)
+        while (result.Length < limit)
         {
-            var pos = s.IndexOf(sep, cursor, StringComparison.Ordinal);
+            var pos = sep.Length == 1
+                ? s.IndexOf(sep[0], cursor)
+                : s.IndexOf(sep, cursor, StringComparison.Ordinal);
             if (pos < 0)
             {
                 break;
             }
 
-            result.Add(JsValue.String(s[cursor..pos]));
+            result.Push(JsValue.String(s.Substring(cursor, pos - cursor)));
             cursor = pos + sep.Length;
         }
-        if (result.Count < limit)
+        if (result.Length < limit)
         {
-            result.Add(JsValue.String(s[cursor..]));
+            result.Push(JsValue.String(s.Substring(cursor)));
         }
 
-        return MakeArrayLike(realm, result);
+        return JsValue.Object(result);
     }
 
     private static JsValue StartsWith(JsRealm realm, JsValue thisV, JsValue[] args)
@@ -1179,7 +1195,7 @@ public static class StringCtor
     /// <summary>§7.1.5 ToIntegerOrInfinity with ±infinity mapped to
     /// long.MaxValue/long.MinValue sentinels.</summary>
     private static long ToIntegerOrInfinity(JsRealm realm, JsValue value)
-        => IntegerOrInfinityOf(ToNumberJs(realm, value));
+        => IntegerOrInfinityOf(value.IsNumber ? value.AsNumber : ToNumberJs(realm, value));
 
     private static long IntegerOrInfinityOf(double n)
     {

@@ -40,7 +40,7 @@ public sealed class JsStringObject : JsObject
     }
 
     private static PropertyDescriptor IndexDescriptor(char c) =>
-        PropertyDescriptor.Data(JsValue.String(c.ToString()),
+        PropertyDescriptor.Data(JsValue.Char(c),
             writable: false, enumerable: true, configurable: false);
 
     private PropertyDescriptor LengthDescriptor() =>
@@ -52,7 +52,7 @@ public sealed class JsStringObject : JsObject
         if (name.Length > 0 && name[0] >= '0' && name[0] <= '9'
             && TryIndex(name, out var idx))
         {
-            return JsValue.String(Text[idx].ToString());
+            return JsValue.Char(Text[idx]);
         }
 
         if (name == "length")
