@@ -96,6 +96,18 @@ img { display: block; max-width: 100%; height: auto; }
 }
 .brand img { width: 26px; height: auto; }
 
+/* Sits beside the brand, closer than the bar's gap. */
+.version {
+  margin-left: -18px;
+  padding: 1px 7px;
+  border: 1px solid var(--rule);
+  font: 500 0.76rem/1.5 "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.version:hover { border-color: var(--blue); color: var(--blue); }
+.version[hidden] { display: none; }
+
 .bar nav { display: flex; gap: 24px; margin-left: auto; }
 .bar nav a { text-decoration: none; font-weight: 500; font-size: 0.95rem; color: var(--ink-2); }
 .bar nav a:hover { color: var(--blue); }
@@ -445,6 +457,7 @@ html.inspecting main h3 { outline: 1px dashed rgba(29, 88, 216, 0.35); outline-o
   .tabs { grid-template-columns: 1fr; }
   body { font-size: 16px; }
   .bar { gap: 16px; padding-top: 14px; padding-bottom: 14px; }
+  .version { margin-left: -6px; }
   .bar nav { display: none; }
   .gallery { grid-template-columns: minmax(0, 1fr); }
   .gallery-more a { aspect-ratio: auto; align-items: center; padding: 16px 20px; }

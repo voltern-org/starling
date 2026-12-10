@@ -1,14 +1,13 @@
-// Shows the latest version of the Starling tool on NuGet in the hero line.
+// Shows the latest version of the Starling tool on NuGet beside the brand.
 
 const feed = "https://api.nuget.org/v3-flatcontainer/starling/index.json";
 const key = "starling-nuget-version";
 const maxAge = 15 * 60 * 1000;
-const slot = document.querySelector(".version");
-const link = slot?.querySelector("a");
+const tag = document.querySelector(".version");
 
 const show = (version) => {
-  link.textContent = `v${version}`;
-  slot.hidden = false;
+  tag.textContent = `v${version}`;
+  tag.hidden = false;
 };
 
 // Storage can be blocked. The page then asks NuGet on each load.
@@ -31,7 +30,7 @@ const latest = async () => {
   return stable.at(-1) ?? null;
 };
 
-if (slot && link) {
+if (tag) {
   const version = cached();
   if (version) {
     show(version);

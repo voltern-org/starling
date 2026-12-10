@@ -193,8 +193,8 @@ grip.addEventListener("keydown", (event) => {
 });
 
 new ResizeObserver(relayout).observe(stage);
-// The hero text can change after load, when the published version arrives.
-new MutationObserver(relayout).observe(document.querySelector(".hero-copy"), { subtree: true, childList: true, attributes: true });
+// The published version arrives after load and changes the header that this frame draws.
+new MutationObserver(relayout).observe(document.querySelector(".version"), { childList: true, attributes: true });
 
 // ---------- Scrolling the drawn page ----------
 // The wheel belongs to the site unless the canvas has focus, so the frame never traps a visitor.
