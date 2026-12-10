@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Starling.Js.Ast;
 using Starling.Js.Lex;
 
@@ -160,12 +161,12 @@ internal sealed class CaptureAnalysis
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in NodeLists.Each(parameters))
         {
-            AddBindingNames(p, names);
+            AddBindingNames(p, new NameSet(names));
         }
 
         foreach (var s in NodeLists.Each(body))
         {
-            CollectVarHoistedBindings(s, names);
+            CollectVarHoistedBindings(s, new NameSet(names));
             switch (s)
             {
                 case FunctionDeclaration fd:
@@ -177,7 +178,7 @@ internal sealed class CaptureAnalysis
                 case VariableDeclaration vd:
                     foreach (var d in NodeLists.Each(vd.Declarations))
                     {
-                        AddBindingNames(d.Id, names);
+                        AddBindingNames(d.Id, new NameSet(names));
                     }
 
                     break;
@@ -1619,40 +1620,47 @@ internal sealed class CaptureAnalysis
         _sawEvalCall = false;
 
         var free = new HashSet<string>(StringComparer.Ordinal);
-        var scopes = new Stack<HashSet<string>>();
-        scopes.Push(new HashSet<string>(StringComparer.Ordinal));
-        // Declare parameter bindings + hoisted function decls + var decls at
-        // function-top scope. let/const get added per-block.
-        foreach (var p in NodeLists.Each(parameters))
+        var scopes = RentChain();
+        try
         {
-            AddBindingNames(p, scopes.Peek());
-        }
-        // Hoisted function declarations are bound at function-top scope per §14.1.18.
-        foreach (var s in NodeLists.Each(body))
-        {
-            if (Parse.JsParser.Unlabel(s) is FunctionDeclaration fd)
+            scopes.Push();
+            // Declare parameter bindings + hoisted function decls + var decls at
+            // function-top scope. let/const get added per-block.
+            foreach (var p in NodeLists.Each(parameters))
             {
-                scopes.Peek().Add(fd.Name.Name);
+                AddBindingNames(p, scopes);
+            }
+            // Hoisted function declarations are bound at function-top scope per §14.1.18.
+            foreach (var s in NodeLists.Each(body))
+            {
+                if (Parse.JsParser.Unlabel(s) is FunctionDeclaration fd)
+                {
+                    scopes.Add(fd.Name.Name);
+                }
+            }
+            // var-hoisting: visit body and collect var names into function-top scope.
+            foreach (var s in NodeLists.Each(body))
+            {
+                CollectVarHoistedBindings(s, scopes);
+            }
+
+            // Walk inner body: any free identifier whose name isn't covered by
+            // any active scope frame is free in this function.
+            foreach (var s in NodeLists.Each(body))
+            {
+                InnerStatement(s, scopes, free);
+            }
+
+            foreach (var p in NodeLists.Each(parameters))
+            {
+                // Walk default-value expressions for params (the param identifier
+                // itself is bound; defaults can reference earlier params).
+                InnerExpression(p, scopes, free);
             }
         }
-        // var-hoisting: visit body and collect var names into function-top scope.
-        foreach (var s in NodeLists.Each(body))
+        finally
         {
-            CollectVarHoistedBindings(s, scopes.Peek());
-        }
-
-        // Walk inner body: any free identifier whose name isn't covered by
-        // any active scope frame is free in this function.
-        foreach (var s in NodeLists.Each(body))
-        {
-            InnerStatement(s, scopes, free);
-        }
-
-        foreach (var p in NodeLists.Each(parameters))
-        {
-            // Walk default-value expressions for params (the param identifier
-            // itself is bound; defaults can reference earlier params).
-            InnerExpression(p, scopes, free);
+            ReturnChain(scopes);
         }
 
         var facts = new FunctionFacts(free, _sawEvalCall);
@@ -1805,7 +1813,8 @@ internal sealed class CaptureAnalysis
         }
     }
 
-    private static void CollectVarHoistedBindings(Statement? s, HashSet<string> scope)
+    private static void CollectVarHoistedBindings<TNames>(Statement? s, TNames scope)
+        where TNames : IBindingNames
     {
         Parse.NestingGuard.Ensure(s);
         if (s is null)
@@ -1903,7 +1912,8 @@ internal sealed class CaptureAnalysis
         }
     }
 
-    private static void AddBindingNames(Expression? pattern, HashSet<string> scope)
+    private static void AddBindingNames<TNames>(Expression? pattern, TNames scope)
+        where TNames : IBindingNames
     {
         Parse.NestingGuard.Ensure(pattern);
         if (pattern is null)
@@ -1966,7 +1976,7 @@ internal sealed class CaptureAnalysis
         }
     }
 
-    private void InnerStatement(Statement? s, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
+    private void InnerStatement(Statement? s, ScopeChain scopes, HashSet<string> outerCaptured)
     {
         Parse.NestingGuard.Ensure(s);
         if (s is null)
@@ -1977,7 +1987,7 @@ internal sealed class CaptureAnalysis
         switch (s)
         {
             case BlockStatement b:
-                scopes.Push(new HashSet<string>(StringComparer.Ordinal));
+                scopes.Push();
                 // Hoist let/const + function decls at this block scope.
                 foreach (var s2 in NodeLists.Each(b.Body))
                 {
@@ -1985,16 +1995,16 @@ internal sealed class CaptureAnalysis
                     {
                         foreach (var d in NodeLists.Each(vd.Declarations))
                         {
-                            AddBindingNames(d.Id, scopes.Peek());
+                            AddBindingNames(d.Id, scopes);
                         }
                     }
                     else if (Parse.JsParser.Unlabel(s2) is FunctionDeclaration fd2)
                     {
-                        scopes.Peek().Add(fd2.Name.Name);
+                        scopes.Add(fd2.Name.Name);
                     }
                     else if (s2 is ClassDeclaration cd2)
                     {
-                        scopes.Peek().Add(cd2.Name.Name);
+                        scopes.Add(cd2.Name.Name);
                     }
                 }
                 foreach (var x in NodeLists.Each(b.Body))
@@ -2021,12 +2031,12 @@ internal sealed class CaptureAnalysis
                 InnerExpression(dw.Test, scopes, outerCaptured);
                 return;
             case ForStatement f:
-                scopes.Push(new HashSet<string>(StringComparer.Ordinal));
+                scopes.Push();
                 if (f.Init is VariableDeclaration fvd)
                 {
                     foreach (var d in NodeLists.Each(fvd.Declarations))
                     {
-                        AddBindingNames(d.Id, scopes.Peek());
+                        AddBindingNames(d.Id, scopes);
                     }
 
                     foreach (var d in NodeLists.Each(fvd.Declarations))
@@ -2062,12 +2072,12 @@ internal sealed class CaptureAnalysis
                 scopes.Pop();
                 return;
             case ForInStatement fi:
-                scopes.Push(new HashSet<string>(StringComparer.Ordinal));
+                scopes.Push();
                 if (fi.Left is VariableDeclaration vdfi)
                 {
                     foreach (var d in NodeLists.Each(vdfi.Declarations))
                     {
-                        AddBindingNames(d.Id, scopes.Peek());
+                        AddBindingNames(d.Id, scopes);
                         InnerPatternExpressions(d.Id, scopes, outerCaptured);
                     }
                 }
@@ -2081,12 +2091,12 @@ internal sealed class CaptureAnalysis
                 scopes.Pop();
                 return;
             case ForOfStatement fo:
-                scopes.Push(new HashSet<string>(StringComparer.Ordinal));
+                scopes.Push();
                 if (fo.Left is VariableDeclaration vdfo)
                 {
                     foreach (var d in NodeLists.Each(vdfo.Declarations))
                     {
-                        AddBindingNames(d.Id, scopes.Peek());
+                        AddBindingNames(d.Id, scopes);
                         InnerPatternExpressions(d.Id, scopes, outerCaptured);
                     }
                 }
@@ -2103,7 +2113,7 @@ internal sealed class CaptureAnalysis
                 InnerExpression(sw.Discriminant, scopes, outerCaptured);
                 // §14.12.4 — the case block is one scope. Without a frame, a
                 // declaration in a case would stay bound after the switch.
-                scopes.Push(new HashSet<string>(StringComparer.Ordinal));
+                scopes.Push();
                 foreach (var c in NodeLists.Each(sw.Cases))
                 {
                     if (c.Test is not null)
@@ -2123,10 +2133,10 @@ internal sealed class CaptureAnalysis
                 InnerStatement(tr.Block, scopes, outerCaptured);
                 if (tr.Handler is not null)
                 {
-                    scopes.Push(new HashSet<string>(StringComparer.Ordinal));
+                    scopes.Push();
                     if (tr.Handler.Param is not null)
                     {
-                        AddBindingNames(tr.Handler.Param, scopes.Peek());
+                        AddBindingNames(tr.Handler.Param, scopes);
                         InnerPatternExpressions(tr.Handler.Param, scopes, outerCaptured);
                     }
 
@@ -2154,7 +2164,7 @@ internal sealed class CaptureAnalysis
                 // hoisting); either way the name is now in scope.
                 foreach (var d in NodeLists.Each(vd.Declarations))
                 {
-                    AddBindingNames(d.Id, scopes.Peek());
+                    AddBindingNames(d.Id, scopes);
                     InnerPatternExpressions(d.Id, scopes, outerCaptured);
                     if (d.Init is not null)
                     {
@@ -2163,7 +2173,7 @@ internal sealed class CaptureAnalysis
                 }
                 return;
             case FunctionDeclaration fd:
-                scopes.Peek().Add(fd.Name.Name);
+                scopes.Add(fd.Name.Name);
                 // The nested-nested function is yet another walk; treat it
                 // as a free-name source against the SAME outerCaptured (any
                 // identifier it references that isn't shadowed in scopes
@@ -2171,7 +2181,7 @@ internal sealed class CaptureAnalysis
                 InnerNestedFunctionFreeNames(fd.Params, fd.Body, scopes, outerCaptured);
                 return;
             case ClassDeclaration cd:
-                scopes.Peek().Add(cd.Name.Name);
+                scopes.Add(cd.Name.Name);
                 foreach (var outer in ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body))
                 {
                     InnerExpression(outer, scopes, outerCaptured);
@@ -2187,7 +2197,7 @@ internal sealed class CaptureAnalysis
         }
     }
 
-    private void InnerExpression(Expression? e, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
+    private void InnerExpression(Expression? e, ScopeChain scopes, HashSet<string> outerCaptured)
     {
         Parse.NestingGuard.Ensure(e);
         if (e is null)
@@ -2198,7 +2208,7 @@ internal sealed class CaptureAnalysis
         switch (e)
         {
             case Identifier id:
-                if (!IsBoundIn(scopes, id.Name))
+                if (!scopes.Contains(id.Name))
                 {
                     outerCaptured.Add(id.Name);
                 }
@@ -2379,7 +2389,7 @@ internal sealed class CaptureAnalysis
     /// <summary>The defaults and computed keys of a declaration's binding
     /// pattern. The caller has bound the pattern's names, so the walk adds
     /// only what those expressions reference.</summary>
-    private void InnerPatternExpressions(Expression pattern, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
+    private void InnerPatternExpressions(Expression pattern, ScopeChain scopes, HashSet<string> outerCaptured)
     {
         if (pattern is not Identifier)
         {
@@ -2396,12 +2406,12 @@ internal sealed class CaptureAnalysis
     private void InnerNestedFunctionFreeNames(
         IReadOnlyList<Expression> parameters,
         IReadOnlyList<Statement> body,
-        Stack<HashSet<string>> scopes,
+        ScopeChain scopes,
         HashSet<string> outerCaptured)
     {
         foreach (var name in FreeNames(parameters, body))
         {
-            if (!IsBoundIn(scopes, name))
+            if (!scopes.Contains(name))
             {
                 outerCaptured.Add(name);
             }
@@ -2411,19 +2421,19 @@ internal sealed class CaptureAnalysis
     private void InnerNestedFunctionFreeNames(
         IReadOnlyList<Expression> parameters,
         FunctionBody body,
-        Stack<HashSet<string>> scopes,
+        ScopeChain scopes,
         HashSet<string> outerCaptured)
     {
         foreach (var name in FreeNames(parameters, body))
         {
-            if (!IsBoundIn(scopes, name))
+            if (!scopes.Contains(name))
             {
                 outerCaptured.Add(name);
             }
         }
     }
 
-    private void InnerClassBody(ClassBody body, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
+    private void InnerClassBody(ClassBody body, ScopeChain scopes, HashSet<string> outerCaptured)
     {
         if (body.Constructor is not null)
         {
@@ -2459,17 +2469,84 @@ internal sealed class CaptureAnalysis
         }
     }
 
-    private static bool IsBoundIn(Stack<HashSet<string>> scopes, string name)
+    /// <summary>The names that the scope frames around a walk's current node
+    /// bind. A name stays bound while any open frame binds it.</summary>
+    private sealed class ScopeChain : IBindingNames
     {
-        foreach (var frame in scopes)
+        // Each name with the count of its bindings in open frames; each frame
+        // starts at a mark in the list of names added.
+        private readonly Dictionary<string, int> _bound = new(StringComparer.Ordinal);
+        private readonly List<string> _added = [];
+        private readonly List<int> _frames = [];
+
+        public void Push() => _frames.Add(_added.Count);
+
+        public void Pop()
         {
-            if (frame.Contains(name))
+            var mark = _frames[^1];
+            _frames.RemoveAt(_frames.Count - 1);
+            for (var i = _added.Count - 1; i >= mark; i--)
             {
-                return true;
+                ref var count = ref CollectionsMarshal.GetValueRefOrNullRef(_bound, _added[i]);
+                if (--count == 0)
+                {
+                    _bound.Remove(_added[i]);
+                }
             }
+
+            _added.RemoveRange(mark, _added.Count - mark);
         }
 
-        return false;
+        public void Add(string name)
+        {
+            CollectionsMarshal.GetValueRefOrAddDefault(_bound, name, out _)++;
+            _added.Add(name);
+        }
+
+        public bool Contains(string name) => _bound.ContainsKey(name);
+
+        public void Clear()
+        {
+            _bound.Clear();
+            _added.Clear();
+            _frames.Clear();
+        }
+    }
+
+    // One chain per nesting level of FreeNames on this thread, reused by
+    // later walks.
+    [ThreadStatic]
+    private static List<ScopeChain>? t_chains;
+
+    [ThreadStatic]
+    private static int t_chainDepth;
+
+    private static ScopeChain RentChain()
+    {
+        var chains = t_chains ??= [];
+        if (t_chainDepth == chains.Count)
+        {
+            chains.Add(new ScopeChain());
+        }
+
+        return chains[t_chainDepth++];
+    }
+
+    private static void ReturnChain(ScopeChain chain)
+    {
+        chain.Clear();
+        t_chainDepth--;
+    }
+
+    /// <summary>A set of binding names that the walks add to.</summary>
+    private interface IBindingNames
+    {
+        void Add(string name);
+    }
+
+    private readonly struct NameSet(HashSet<string> names) : IBindingNames
+    {
+        public void Add(string name) => names.Add(name);
     }
 
     private sealed class FunctionKeyComparer : IEqualityComparer<(object Params, object Body)>

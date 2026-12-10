@@ -220,6 +220,13 @@ public ref partial struct JsParser
     private readonly HashSet<string> _names;
     private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _nameLookup;
 
+    /// <summary>Scratch collections for the early-error checks that run after
+    /// a scope or declaration is parsed. Each check clears them first, and no
+    /// check starts while another runs.</summary>
+    private Dictionary<string, JsPosition>? _scopeLexicalNames;
+
+    private HashSet<string>? _scratchNames;
+
     /// <summary>The token's text as a string shared by every token with the same text in this parse.</summary>
     private string Name(in JsToken token) => Intern(token.LexemeSpan);
 

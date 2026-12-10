@@ -1003,15 +1003,9 @@ public ref partial struct JsParser
         // the scope-level early-error pass.)
         if (kind is "let" or "const")
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var n in NodeLists.Each(BoundNamesOf(result)))
-            {
-                if (!seen.Add(n.Name))
-                {
-                    throw new JsParseException(
-                        $"'{n.Name}' has already been declared", n.Pos);
-                }
-            }
+            var seen = _scratchNames ??= new HashSet<string>(StringComparer.Ordinal);
+            seen.Clear();
+            VisitDeclarationNames(result, new UniqueSink(seen));
         }
         return result;
     }

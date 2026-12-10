@@ -30,8 +30,12 @@ public ref partial struct JsParser
     /// <summary>Check the lexical/var early errors for a statement-list scope.</summary>
     private void CheckScopeEarlyErrors(IReadOnlyList<Statement> body, ScopeKind kind)
     {
-        var lexical = new Dictionary<string, JsPosition>(StringComparer.Ordinal);
-        var varNames = new HashSet<string>(StringComparer.Ordinal);
+        // The two collections are reused by every scope of the parse; no check
+        // runs while another is in progress.
+        var lexical = _scopeLexicalNames ??= new Dictionary<string, JsPosition>(StringComparer.Ordinal);
+        var varNames = _scratchNames ??= new HashSet<string>(StringComparer.Ordinal);
+        lexical.Clear();
+        varNames.Clear();
         HashSet<string>? sloppyFunctionNames = null;
         var strict = _strict;
 
@@ -40,11 +44,7 @@ public ref partial struct JsParser
             switch (stmt)
             {
                 case VariableDeclaration vd when vd.Kind is "let" or "const":
-                    foreach (var name in NodeLists.Each(BoundNamesOf(vd)))
-                    {
-                        AddLexical(lexical, name.Name, name.Pos);
-                    }
-
+                    VisitDeclarationNames(vd, new LexicalSink(lexical));
                     break;
                 case ClassDeclaration cd:
                     AddLexical(lexical, cd.Name.Name, cd.Name.Start);
@@ -58,6 +58,12 @@ public ref partial struct JsParser
                     AddFunction(lfd);
                     break;
             }
+        }
+
+        // Only a lexically-declared name can collide with a var name.
+        if (lexical.Count == 0)
+        {
+            return;
         }
 
         // VarDeclaredNames across the whole scope (transitively, not crossing
@@ -166,28 +172,22 @@ public ref partial struct JsParser
     /// <c>for (let/const …; …; …)</c>) is a SyntaxError if any of its
     /// BoundNames also appears in the VarDeclaredNames of the loop body
     /// (<c>for (let x in y) { var x; }</c>).</summary>
-    private static void CheckForHeadLexicalVsBodyVar(AstNode? head, Statement body)
+    private void CheckForHeadLexicalVsBodyVar(AstNode? head, Statement body)
     {
         if (head is not VariableDeclaration vd || vd.Kind is not ("let" or "const"))
         {
             return;
         }
 
-        var bodyVars = new HashSet<string>(StringComparer.Ordinal);
+        var bodyVars = _scratchNames ??= new HashSet<string>(StringComparer.Ordinal);
+        bodyVars.Clear();
         CollectVarNames(body, bodyVars);
         if (bodyVars.Count == 0)
         {
             return;
         }
 
-        foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
-        {
-            if (bodyVars.Contains(n.Name))
-            {
-                throw new JsParseException(
-                    $"'{n.Name}' is already declared as a var binding", n.Pos);
-            }
-        }
+        VisitDeclarationNames(vd, new AbsentSink(bodyVars, "is already declared as a var binding"));
     }
 
     /// <summary>§15.2.1 / §15.3.1 etc. — a FormalParameter BindingIdentifier may
@@ -207,40 +207,43 @@ public ref partial struct JsParser
         // Collect the body's top-level LexicallyDeclaredNames (let/const/class;
         // function declarations are var-scoped at the body top level and may
         // legally shadow a parameter, so they are excluded).
-        HashSet<string>? lexical = null;
-        foreach (var stmt in OpenUsingScope(body.Body))
+        var lexical = _scratchNames ??= new HashSet<string>(StringComparer.Ordinal);
+        lexical.Clear();
+        foreach (var stmt in NodeLists.Each(body.Body))
         {
-            switch (stmt)
+            if (stmt is TryStatement { IsUsingScope: true } usingScope)
             {
-                case VariableDeclaration vd when vd.Kind is "let" or "const":
-                    foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
-                    {
-                        (lexical ??= new(StringComparer.Ordinal)).Add(n.Name);
-                    }
-
-                    break;
-                case ClassDeclaration cd:
-                    (lexical ??= new(StringComparer.Ordinal)).Add(cd.Name.Name);
-                    break;
+                foreach (var inner in NodeLists.Each(usingScope.Block.Body))
+                {
+                    AddTopLevelLexicalName(inner, lexical);
+                }
+            }
+            else
+            {
+                AddTopLevelLexicalName(stmt, lexical);
             }
         }
-        if (lexical is null || lexical.Count == 0)
+
+        if (lexical.Count == 0)
         {
             return;
         }
 
-        var paramNames = new List<(string Name, JsPosition Pos)>();
         foreach (var p in NodeLists.Each(@params))
         {
-            CollectPatternNames(p, paramNames);
+            VisitBoundNames(p, new AbsentSink(lexical, "is already declared as a parameter"));
         }
 
-        foreach (var (name, pos) in NodeLists.Each(paramNames))
+        static void AddTopLevelLexicalName(Statement stmt, HashSet<string> lexical)
         {
-            if (lexical.Contains(name))
+            switch (stmt)
             {
-                throw new JsParseException(
-                    $"'{name}' is already declared as a parameter", pos);
+                case VariableDeclaration vd when vd.Kind is "let" or "const":
+                    VisitDeclarationNames(vd, new SetSink(lexical));
+                    break;
+                case ClassDeclaration cd:
+                    lexical.Add(cd.Name.Name);
+                    break;
             }
         }
     }
@@ -372,10 +375,7 @@ public ref partial struct JsParser
         switch (stmt)
         {
             case VariableDeclaration vd when vd.Kind == "var":
-                foreach (var n in NodeLists.Each(BoundNamesOf(vd)))
-                {
-                    into.Add(n.Name);
-                }
+                VisitDeclarationNames(vd, new SetSink(into));
 
                 break;
             case BlockStatement block:
@@ -402,10 +402,7 @@ public ref partial struct JsParser
             case ForStatement f:
                 if (f.Init is VariableDeclaration fvd && fvd.Kind == "var")
                 {
-                    foreach (var n in NodeLists.Each(BoundNamesOf(fvd)))
-                    {
-                        into.Add(n.Name);
-                    }
+                    VisitDeclarationNames(fvd, new SetSink(into));
                 }
 
                 CollectVarNames(f.Body, into);
@@ -413,10 +410,7 @@ public ref partial struct JsParser
             case ForInStatement fin:
                 if (fin.Left is VariableDeclaration finvd && finvd.Kind == "var")
                 {
-                    foreach (var n in NodeLists.Each(BoundNamesOf(finvd)))
-                    {
-                        into.Add(n.Name);
-                    }
+                    VisitDeclarationNames(finvd, new SetSink(into));
                 }
 
                 CollectVarNames(fin.Body, into);
@@ -424,10 +418,7 @@ public ref partial struct JsParser
             case ForOfStatement fof:
                 if (fof.Left is VariableDeclaration fofvd && fofvd.Kind == "var")
                 {
-                    foreach (var n in NodeLists.Each(BoundNamesOf(fofvd)))
-                    {
-                        into.Add(n.Name);
-                    }
+                    VisitDeclarationNames(fofvd, new SetSink(into));
                 }
 
                 CollectVarNames(fof.Body, into);
@@ -536,21 +527,32 @@ public ref partial struct JsParser
     private static List<(string Name, JsPosition Pos)> BoundNamesOf(VariableDeclaration vd)
     {
         var result = new List<(string Name, JsPosition Pos)>();
-        foreach (var d in NodeLists.Each(vd.Declarations))
-        {
-            CollectPatternNames(d.Id, result);
-        }
-
+        VisitDeclarationNames(vd, new ListSink(result));
         return result;
     }
 
     private static void CollectPatternNames(Expression target, List<(string Name, JsPosition Pos)> into)
+        => VisitBoundNames(target, new ListSink(into));
+
+    private static void VisitDeclarationNames<TSink>(VariableDeclaration vd, TSink sink)
+        where TSink : struct, IBoundNameSink
+    {
+        foreach (var d in NodeLists.Each(vd.Declarations))
+        {
+            VisitBoundNames(d.Id, sink);
+        }
+    }
+
+    /// <summary>Give <paramref name="sink"/> each identifier that
+    /// <paramref name="target"/> binds, in source order.</summary>
+    private static void VisitBoundNames<TSink>(Expression target, TSink sink)
+        where TSink : struct, IBoundNameSink
     {
         NestingGuard.Ensure(target);
         switch (target)
         {
             case Identifier id:
-                into.Add((id.Name, id.Start));
+                sink.Add(id);
                 break;
             case ArrayPattern arr:
                 foreach (var el in NodeLists.Each(arr.Elements))
@@ -558,10 +560,10 @@ public ref partial struct JsParser
                     switch (el)
                     {
                         case ArrayPatternBindingElement be:
-                            CollectPatternNames(be.Target, into);
+                            VisitBoundNames(be.Target, sink);
                             break;
                         case ArrayPatternRestElement re:
-                            CollectPatternNames(re.Target, into);
+                            VisitBoundNames(re.Target, sink);
                             break;
                     }
                 }
@@ -569,21 +571,66 @@ public ref partial struct JsParser
             case ObjectPattern obj:
                 foreach (var p in NodeLists.Each(obj.Properties))
                 {
-                    CollectPatternNames(p.Target, into);
+                    VisitBoundNames(p.Target, sink);
                 }
 
                 if (obj.Rest is not null)
                 {
-                    CollectPatternNames(obj.Rest.Argument, into);
+                    VisitBoundNames(obj.Rest.Argument, sink);
                 }
 
                 break;
             case AssignmentPattern ap:
-                CollectPatternNames(ap.Target, into);
+                VisitBoundNames(ap.Target, sink);
                 break;
             case RestElement rest:
-                CollectPatternNames(rest.Argument, into);
+                VisitBoundNames(rest.Argument, sink);
                 break;
+        }
+    }
+
+    private interface IBoundNameSink
+    {
+        void Add(Identifier id);
+    }
+
+    private readonly struct ListSink(List<(string Name, JsPosition Pos)> list) : IBoundNameSink
+    {
+        public void Add(Identifier id) => list.Add((id.Name, id.Start));
+    }
+
+    private readonly struct SetSink(HashSet<string> set) : IBoundNameSink
+    {
+        public void Add(Identifier id) => set.Add(id.Name);
+    }
+
+    /// <summary>Adds each name to a scope's LexicallyDeclaredNames, which may not repeat.</summary>
+    private readonly struct LexicalSink(Dictionary<string, JsPosition> lexical) : IBoundNameSink
+    {
+        public void Add(Identifier id) => AddLexical(lexical, id.Name, id.Start);
+    }
+
+    /// <summary>Rejects a name that <paramref name="names"/> holds.</summary>
+    private readonly struct AbsentSink(HashSet<string> names, string message) : IBoundNameSink
+    {
+        public void Add(Identifier id)
+        {
+            if (names.Contains(id.Name))
+            {
+                throw new JsParseException($"'{id.Name}' {message}", id.Start);
+            }
+        }
+    }
+
+    /// <summary>Rejects a name already added; <paramref name="seen"/> collects them.</summary>
+    private readonly struct UniqueSink(HashSet<string> seen) : IBoundNameSink
+    {
+        public void Add(Identifier id)
+        {
+            if (!seen.Add(id.Name))
+            {
+                throw new JsParseException($"'{id.Name}' has already been declared", id.Start);
+            }
         }
     }
 }
