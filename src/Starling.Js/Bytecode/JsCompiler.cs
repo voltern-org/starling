@@ -7727,6 +7727,46 @@ public sealed partial class JsCompiler
         var handleSlot = _b.ReserveLocal();
         _b.EmitSlot(Opcode.StoreLocal, handleSlot);
 
+        // When every element stores to a local slot without a default, only
+        // the iterator can complete abruptly, and a throw from next() or from
+        // reading done or value marks the record Done (§7.4.8), so the
+        // finalizer would never close it.
+        var protect = false;
+        foreach (var elem in NodeLists.Each(elems))
+        {
+            protect |= elem.Kind != ArrayElemKind.Hole
+                && (elem.Default is not null || elem.Target is not Identifier id || !StoresToLocalSlot(id));
+        }
+
+        if (!protect)
+        {
+            foreach (var elem in NodeLists.Each(elems))
+            {
+                _b.EmitSlot(Opcode.LoadLocal, handleSlot);
+                if (elem.Kind == ArrayElemKind.Rest)
+                {
+                    _b.Emit(Opcode.IteratorRest);
+                    EmitPatternFromStack(elem.Target!, isDeclaration);
+                }
+                else
+                {
+                    _b.Emit(Opcode.IteratorBindNext);
+                    if (elem.Kind == ArrayElemKind.Hole)
+                    {
+                        _b.Emit(Opcode.Pop);
+                    }
+                    else
+                    {
+                        EmitPatternFromStack(elem.Target!, isDeclaration);
+                    }
+                }
+            }
+
+            _b.EmitSlot(Opcode.LoadLocal, handleSlot);
+            _b.Emit(Opcode.IteratorClose);
+            return;
+        }
+
         _b.Emit(Opcode.EnterTry);
         _b.EmitI32Raw(-1);              // no catch handler
         var finallyOperandPos = _b.Position;
@@ -7810,6 +7850,20 @@ public sealed partial class JsCompiler
         // (i.e. the pattern consumed fewer elements than the iterator yields).
         _b.EmitSlot(Opcode.LoadLocal, handleSlot);
         _b.Emit(Opcode.IteratorClose);
+    }
+
+    /// <summary>Whether storing a pattern leaf to <paramref name="id"/> is a
+    /// plain local or cell store, which cannot throw: not a <c>with</c> or
+    /// self-name store, and not a const or TDZ-checked lexical assignment.
+    /// Mirrors <see cref="StoreBindingIdentifier"/>.</summary>
+    private bool StoresToLocalSlot(Identifier id)
+    {
+        var name = id.Name;
+        return !_withResolvedLeaves.ContainsKey(id)
+            && (_inLexicalDeclInit || !ShouldRouteWith(name))
+            && !IsFnSelfName(name)
+            && TryResolveLocal(name, out _)
+            && (_inLexicalDeclInit || (!IsConstLocal(name) && !IsLexicalLocal(name)));
     }
 
     /// <summary>A destructuring member target whose reference was evaluated
