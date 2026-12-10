@@ -5,7 +5,8 @@ The static site for starlingbrowser.com. Plain HTML, CSS, and scripts. The deplo
 ## Website copy
 
 Describe Starling and its uses. Do not add readiness labels, roadmap details,
-versions, dates, or test percentages. Do not make unsupported claims about
+dates, or test percentages. The only version on the site is the published one
+that `js/version.js` reads from NuGet. Do not make unsupported claims about
 speed, customers, or production use. Use plain, short sentences without
 "we". Reserve monospace for code and identifiers.
 
@@ -66,6 +67,7 @@ Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` W
 - `js/tabs.js` runs the language tabs on the engine docs page.
 - `css/hero.css`, `css/live.css`, and `css/engines.css` style the three live areas of the home page.
 - `js/inspect.js` runs inspect mode. Press I, or use the Inspect button, to see layout boxes.
+- `js/version.js` puts the latest stable version of the `Starling` package on NuGet in the hero line. It keeps the answer in the browser for 15 minutes. The line shows no version when NuGet does not answer.
 - `js/engine.js` opens the WebAssembly module once and shares it between the three live areas.
 - `js/hero.js` draws the home page inside the hero frame.
 - `js/live.js` runs the "Run it in a browser tab" use. `js/pages.js` holds its ready pages.
