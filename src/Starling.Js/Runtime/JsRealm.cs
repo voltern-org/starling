@@ -263,6 +263,10 @@ public sealed partial class JsRealm
     /// <c>next</c> is one of these steps its iterator without a call or a
     /// result object (<see cref="IteratorSteps"/>).</summary>
     internal JsObject? ArrayIteratorNext, StringIteratorNext, MapIteratorNext, SetIteratorNext, GeneratorNext;
+
+    /// <summary>The last built-in iterator prototype whose chain was found to
+    /// have no <c>return</c> key (<see cref="IteratorSteps.LacksReturnMethod"/>).</summary>
+    internal NoReturnChain? NoReturnChain;
     public JsObject StringIteratorPrototype { get; internal set; }
     public JsObject MapPrototype { get; internal set; }
     public JsObject MapIteratorPrototype { get; internal set; }

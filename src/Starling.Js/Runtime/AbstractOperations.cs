@@ -1160,6 +1160,11 @@ public static class AbstractOperations
             return;
         }
 
+        if (vm is not null && IteratorSteps.LacksReturnMethod(vm.Realm, record.Iterator))
+        {
+            return;
+        }
+
         JsValue ret;
         try
         {

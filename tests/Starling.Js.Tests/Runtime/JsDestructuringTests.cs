@@ -382,6 +382,27 @@ public class JsDestructuringTests
             g;
             """).AsString.Should().Be("string:xy");
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-iteratorclose", "7.4.11 IteratorClose")]
+    public void Array_pattern_closes_with_a_return_method_added_after_earlier_closes()
+        => Eval("""
+            var log = [];
+            var pair = [1, 2, 3];
+            function take() { var [a] = pair; return a; }
+            var iteratorProto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+            take(); take();
+            iteratorProto.return = undefined;
+            take();
+            iteratorProto.return = function () { log.push("existing key"); return {}; };
+            take();
+            delete iteratorProto.return;
+            take();
+            Object.prototype.return = function () { log.push("added key"); return {}; };
+            take();
+            delete Object.prototype.return;
+            log.join();
+            """).AsString.Should().Be("existing key,added key");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

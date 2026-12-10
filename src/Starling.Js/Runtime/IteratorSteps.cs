@@ -42,6 +42,43 @@ internal static class IteratorSteps
         return hasValue;
     }
 
+    /// <summary>Whether §7.4.11 IteratorClose would find no <c>return</c>
+    /// method: the iterator is a built-in Array, Map, Set or String iterator
+    /// without own string-keyed properties, and no object on its prototype
+    /// chain has a <c>return</c> key. Adding a string key to an object used as
+    /// a prototype or relinking one bumps <see cref="JsObject.ProtoEpoch"/>,
+    /// so a chain checked at the current epoch still has no such key. Writes
+    /// to an existing key do not bump it, so the chain must lack the key, not
+    /// only hold undefined.</summary>
+    internal static bool LacksReturnMethod(JsRealm realm, JsValue iterator)
+    {
+        if (!iterator.IsObject
+            || iterator.AsObject is not (JsArrayIterator or JsMapIterator or JsSetIterator or JsStringIterator)
+            || iterator.AsObject.Shape is not { SlotCount: 0 }
+            || iterator.AsObject.Prototype is not { } proto)
+        {
+            return false;
+        }
+
+        var epoch = Volatile.Read(ref JsObject.ProtoEpoch);
+        if (realm.NoReturnChain is { } checkedChain && ReferenceEquals(checkedChain.Prototype, proto)
+            && checkedChain.Epoch == epoch)
+        {
+            return true;
+        }
+
+        for (var o = proto; o is not null; o = o.Prototype)
+        {
+            if (!o.SupportsInlineCache || o.HasUnshadowedNames || o.GetOwnPropertyDescriptor("return") is not null)
+            {
+                return false;
+            }
+        }
+
+        realm.NoReturnChain = new NoReturnChain(proto, epoch);
+        return true;
+    }
+
     private static bool GenericStep(JsRealm realm, JsVm? vm, IteratorRecord record, out JsValue value)
     {
         var result = AbstractOperations.IteratorNext(realm, vm, record);
@@ -102,3 +139,7 @@ internal static class IteratorSteps
         return false;
     }
 }
+
+/// <summary>A prototype whose chain had no <c>return</c> key at
+/// <see cref="Epoch"/>; see <see cref="IteratorSteps.LacksReturnMethod"/>.</summary>
+internal sealed record NoReturnChain(JsObject Prototype, int Epoch);
