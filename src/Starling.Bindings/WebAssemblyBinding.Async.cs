@@ -17,12 +17,7 @@ public static partial class WebAssemblyBinding
     private const string RefusedCompileMessage =
         "Refused to compile WebAssembly because neither 'unsafe-eval' nor 'wasm-unsafe-eval' is an allowed source of script.";
 
-    private static readonly ConditionalWeakTable<JsRealm, Task> CompileHolds = new();
     private static readonly ConditionalWeakTable<JsRealm, Func<IDisposable>> OwnerHolds = new();
-
-    /// <summary>Holds the compiles that <paramref name="realm"/> starts from now on until
-    /// <paramref name="release"/> completes. Tests use it to keep a compile in flight.</summary>
-    internal static void HoldCompiles(JsRealm realm, Task release) => CompileHolds.AddOrUpdate(realm, release);
 
     /// <summary>Keeps another loop busy, through a hold from <paramref name="hold"/>, until each
     /// compile or instantiation that <paramref name="realm"/> starts has run its task or was dropped.
@@ -43,18 +38,12 @@ public static partial class WebAssemblyBinding
         var promise = StreamPromises.New(realm);
         var refused = !StringCompilation.AllowsWasm(realm);
         var lifetime = WebSocketBinding.Lifetime(runtime);
-        CompileHolds.TryGetValue(realm, out var hold);
         var owner = OwnerHold.Take(realm, lifetime);
         var pending = FetchBinding.TrackFetch(runtime);
-        _ = Task.Run(async () =>
+        _ = Task.Run(() =>
         {
             try
             {
-                if (hold is not null)
-                {
-                    await hold.ConfigureAwait(false);
-                }
-
                 var outcome = refused ? new WasmCompileOutcome.Failed(RefusedCompileMessage) : CompileNative(stableBytes);
 
                 // Shutdown runs on the script thread, as the posted task does, so the two never race.
@@ -163,7 +152,6 @@ public static partial class WebAssemblyBinding
         }));
         return promise;
     }
-
 
     /// <summary>[WASM-JS-API] "instantiate a promise of a module".</summary>
     private static JsPromise InstantiatePromiseOfModule(

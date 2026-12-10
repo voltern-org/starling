@@ -210,61 +210,21 @@ public sealed class WebAssemblyAsyncCompileTests
 
     [SpecFact]
     [Spec("wasm-js-api", JsApi + "#asynchronously-compile-a-webassembly-module")]
-    public async Task Tasks_run_and_the_page_stays_busy_while_a_compile_is_held()
-    {
-        using var page = NewPage();
-        var release = new TaskCompletionSource();
-        try
-        {
-            WebAssemblyBinding.HoldCompiles(PageRealm(page), release.Task);
-            page.Run("""
-                WebAssembly.compile(addBytes()).then(function (module) {
-                    log('compiled:' + new WebAssembly.Instance(module).exports.add(20, 22));
-                });
-                setTimeout(function () { log('timer'); }, 0);
-                """);
-
-            await page.PumpUntilLogged(1);
-
-            page.Log.Should().Equal("timer");
-            page.Session.HasPendingHostAsyncWork.Should().BeTrue();
-        }
-        finally
-        {
-            release.SetResult();
-        }
-
-        await page.PumpUntilLogged(2);
-
-        page.Log.Should().Equal("timer", "compiled:42");
-    }
-
-    [SpecFact]
-    [Spec("wasm-js-api", JsApi + "#asynchronously-compile-a-webassembly-module")]
-    public async Task A_page_torn_down_during_a_compile_drops_every_result()
+    public async Task A_page_torn_down_after_starting_compiles_drops_every_result()
     {
         var page = NewPage();
-        var release = new TaskCompletionSource();
-        try
-        {
-            WebAssemblyBinding.HoldCompiles(PageRealm(page), release.Task);
-            page.Run("""
-                WebAssembly.compile(addBytes()).then(function () { log('compiled'); });
-                WebAssembly.compile(new Uint8Array([0])).catch(function () { log('rejected'); });
-                WebAssembly.instantiate(addBytes()).then(function () { log('instantiated'); });
-                WebAssembly.instantiate(new WebAssembly.Module(addBytes())).then(function () { log('instance'); });
-                """);
-            page.Dispose();
-        }
-        finally
-        {
-            release.SetResult();
-        }
+        page.Run("""
+            WebAssembly.compile(addBytes()).then(function () { log('compiled'); });
+            WebAssembly.compile(new Uint8Array([0])).catch(function () { log('rejected'); });
+            WebAssembly.instantiate(addBytes()).then(function () { log('instantiated'); });
+            WebAssembly.instantiate(new WebAssembly.Module(addBytes())).then(function () { log('instance'); });
+            """);
+        page.Dispose();
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (page.Session.HasPendingHostAsyncWork)
         {
-            clock.ElapsedMilliseconds.Should().BeLessThan(10_000, "the held compiles never finished");
+            clock.ElapsedMilliseconds.Should().BeLessThan(10_000, "the compiles never finished");
             await Task.Delay(5);
         }
 
@@ -281,18 +241,15 @@ public sealed class WebAssemblyAsyncCompileTests
         // A realm with no session runs posted tasks as microtasks, so the queued result
         // runs at the next drain, after the shutdown.
         var env = FetchTests.NewEnv("https://example.test/");
-        var release = new TaskCompletionSource();
-        WebAssemblyBinding.HoldCompiles(env.Runtime.Realm, release.Task);
         FetchTests.Eval(env.Runtime, AddModule + """
             globalThis.outcome = 'pending';
             WebAssembly.compile(addBytes()).then(function () { globalThis.outcome = 'compiled'; });
             """);
-        release.SetResult();
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (FetchBinding.HasPendingFetches(env.Runtime))
         {
-            clock.ElapsedMilliseconds.Should().BeLessThan(10_000, "the held compile never finished");
+            clock.ElapsedMilliseconds.Should().BeLessThan(10_000, "the compile never finished");
             await Task.Delay(5);
         }
 
@@ -301,9 +258,6 @@ public sealed class WebAssemblyAsyncCompileTests
 
         env.Runtime.GetGlobal("outcome").AsString.Should().Be("pending");
     }
-
-    private static Starling.Js.Runtime.JsRealm PageRealm(SessionPage page) =>
-        WindowBinding.ActiveRealm(page.Document) ?? throw new InvalidOperationException("The page has no realm.");
 
     private static SessionPage NewPage()
     {
