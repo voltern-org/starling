@@ -277,6 +277,84 @@ public sealed class PageSessionScrollbarPointerTests
     }
 
     [TestMethod]
+    public async Task A_selector_click_whose_point_lies_on_a_thumb_fails_without_pressing()
+    {
+        using var files = new Pages();
+        var url = files.Write("covered.html", """
+            <style>html,body{margin:0}</style>
+            <div id=sc style="overflow:auto;width:200px;height:100px"><div style="height:400px">
+            <span id=t style="float:right;width:6px;height:20px"></span><div id=other style="height:50px"></div></div></div>
+            <script>
+            var log = [];
+            for (const type of ['mousedown', 'click']) {
+              document.addEventListener(type, e => { log.push(type + '@' + e.target.id); document.title = log.join(' '); });
+            }
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        var result = await session.ClickAsync("#t");
+        var after = await session.ClickAsync(50, 30);
+
+        result.IsErr.Should().BeTrue();
+        result.Error.Message.Should().Be("A scrollbar covers the point (197, 10) to click for the element matching '#t'.");
+        after.Value.Title.Should().Be("mousedown@other click@other");
+    }
+
+    [TestMethod]
+    public async Task Releasing_a_thumb_hovers_the_content_under_the_pointer()
+    {
+        using var files = new Pages();
+        var url = files.Write("rehover.html", """
+            <style>html,body{margin:0}#sc{overflow:auto;width:100px;height:100px}.row{height:20px}</style>
+            <div id=sc><div class=row id=a></div><div class=row id=b></div><div class=row id=c></div><div class=row id=d></div>
+            <div class=row id=e></div><div class=row id=f></div><div class=row id=g></div><div class=row id=h></div></div>
+            <script>
+            var log = [];
+            for (const type of ['mouseover', 'mouseleave']) {
+              document.addEventListener(type, e => { log.push(type + '@' + e.target.id); document.title = log.join(' '); }, true);
+            }
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MoveAsync(95, 10);
+        await session.MouseDownAsync(95, 10, MouseButton.Primary);
+        await session.MoveAsync(95, 60);
+        var state = await session.MouseUpAsync(95, 60, MouseButton.Primary);
+
+        state.Value.Title.Should().Be("mouseover@a mouseleave@a mouseover@g");
+    }
+
+    [TestMethod]
+    public async Task A_new_press_after_a_lost_release_ends_the_drag_and_reaches_the_content()
+    {
+        using var files = new Pages();
+        var url = files.Write("lost.html", """
+            <style>html,body{margin:0}#sc{overflow:auto;width:100px;height:100px}#inner{height:500px}</style>
+            <div id=sc><div id=inner></div></div>
+            <script>
+            var box = document.getElementById('sc');
+            document.addEventListener('click', e => { document.title = e.target.id + ',' + box.scrollTop; });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MouseDownAsync(95, 10, MouseButton.Primary);
+        await session.MoveAsync(95, 60);
+        var clicked = await session.ClickAsync(50, 50);
+        await session.MoveAsync(95, 90);
+        var moved = await session.ClickAsync(50, 50);
+
+        var dragged = (50 * BoxRange / BoxThumbTravel).ToString(CultureInfo.InvariantCulture);
+        clicked.Value.Title.Should().Be("inner," + dragged);
+        moved.Value.Title.Should().Be("inner," + dragged);
+    }
+
+    [TestMethod]
     public async Task A_press_beside_the_bar_reaches_the_content()
     {
         using var files = new Pages();

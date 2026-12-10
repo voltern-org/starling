@@ -306,8 +306,14 @@ public sealed partial class PageInput
     {
         if (_scrollbarGesture is not null)
         {
-            Move(pointer);
-            return;
+            // Only a primary release ends a gesture, so a new primary press means the host lost that release.
+            if (pointer.Button != MouseButton.Primary)
+            {
+                Move(pointer);
+                return;
+            }
+
+            EndScrollbarGesture();
         }
 
         MoveIfElsewhere(pointer);

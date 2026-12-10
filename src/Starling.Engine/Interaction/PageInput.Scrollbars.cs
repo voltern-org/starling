@@ -32,16 +32,13 @@ public sealed partial class PageInput
         public sealed record Drag(PointerHit.Scrollbar Bar, double StartOffset, ScrollRange Range) : ScrollbarGesture;
     }
 
+    /// <summary>Whether a first primary press at a viewport point would go to a scrollbar rather than the page.</summary>
+    internal bool ScrollbarTakesPress(double x, double y) => PressableScrollbarAt(x, y) is not null;
+
     // Starts a scrollbar gesture when the press is a first primary press on a scrollbar part. Returns true when it did.
     private bool PressScrollbar(PointerInput pointer)
     {
-        if (pointer.Button != MouseButton.Primary || _heldButtons != 0 || ScrollbarAt(pointer.X, pointer.Y) is not { } bar)
-        {
-            return false;
-        }
-
-        // An inert scroll container takes no pointer input, so the press goes to the dialog that blocks it.
-        if (bar.Owner is ScrollbarOwner.ScrollContainer { Element: var element } && HtmlDialog.IsInert(element))
+        if (pointer.Button != MouseButton.Primary || _heldButtons != 0 || PressableScrollbarAt(pointer.X, pointer.Y) is not { } bar)
         {
             return false;
         }
@@ -65,6 +62,14 @@ public sealed partial class PageInput
         _scrollbarGesture = ScrollbarGesture.Track.Instance;
         return true;
     }
+
+    // The scrollbar part a press at a viewport point would take. An inert scroll container takes no pointer input, so
+    // the press goes to the dialog that blocks it.
+    private PointerHit.Scrollbar? PressableScrollbarAt(double x, double y)
+        => ScrollbarAt(x, y) is { } bar
+           && !(bar.Owner is ScrollbarOwner.ScrollContainer { Element: var element } && HtmlDialog.IsInert(element))
+            ? bar
+            : null;
 
     // The scrollbar part that paints topmost at a viewport point. The picker covers the page under it.
     private PointerHit.Scrollbar? ScrollbarAt(double x, double y)
@@ -109,10 +114,20 @@ public sealed partial class PageInput
 
         if (pointer.Button == MouseButton.Primary)
         {
-            _scrollbarGesture = null;
+            EndScrollbarGesture();
         }
 
         return true;
+    }
+
+    // The content under a still pointer may have scrolled during the gesture, so it becomes the hover target now.
+    private void EndScrollbarGesture()
+    {
+        _scrollbarGesture = null;
+        if (_pointerPosition is { } at)
+        {
+            Rehover(at.X, at.Y);
+        }
     }
 
     // The offset moves by the pointer's travel along the track, scaled so that the thumb follows the pointer.

@@ -240,6 +240,13 @@ public sealed partial class PageSession
                 : $"The point to click in the element matching '{selector}' is not in the viewport."));
         }
 
+        var where = string.Create(CultureInfo.InvariantCulture, $"({point.X:0.##}, {point.Y:0.##})");
+        if (_input.ScrollbarTakesPress(point.X, point.Y))
+        {
+            return Result<PageState, RenderError>.Err(new RenderError(
+                $"A scrollbar covers the point {where} to click for the element matching '{selector}'."));
+        }
+
         var hit = HitTarget(point.X, point.Y);
         var result = await ClickAtAsync(NewPointer(point.X, point.Y, MouseButton.Primary, EventModifiers.None))
             .ConfigureAwait(false);
@@ -248,7 +255,6 @@ public sealed partial class PageSession
             return result;
         }
 
-        var where = string.Create(CultureInfo.InvariantCulture, $"({point.X:0.##}, {point.Y:0.##})");
         var covering = hit is null ? "nothing" : Describe(hit);
         return Result<PageState, RenderError>.Err(new RenderError(
             $"The click at {where} for the element matching '{selector}' reached {covering}, which covers it."));
