@@ -51,7 +51,9 @@ internal static class TypingBench
     {
         var path = Path.Combine(dir, name + ".html");
         await File.WriteAllTextAsync(path, html).ConfigureAwait(false);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(1024, 768)));
+        // A manual clock: the session runs the page only in its calls, so each measured call holds all of its work and
+        // no real waiting.
+        await using var session = new PageSession(new ManualPageClock(), new RenderOptions(new ViewportSize(1024, 768)));
         var result = await session.NavigateAsync(new Uri(path).AbsoluteUri).ConfigureAwait(false);
         if (!result.IsOk)
         {

@@ -34,7 +34,8 @@ internal enum FrameClock
     Fixed,
 
     /// <summary>The page time is the wall-clock time since the first frame, with a frame about every 16 ms,
-    /// as a host drives a page.</summary>
+    /// as a host drives a page. The session runs the page's work between frames on its own threads, so a frame's
+    /// time does not include that work.</summary>
     Wall,
 }
 

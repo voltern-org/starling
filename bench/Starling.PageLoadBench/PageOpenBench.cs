@@ -60,7 +60,9 @@ internal static class PageOpenBench
         };
         ActivitySource.AddActivityListener(listener);
 
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(1024, 768)));
+        // A manual clock: the session runs the page only in its calls, so each measured call holds all of its work and
+        // no real waiting.
+        await using var session = new PageSession(new ManualPageClock(), new RenderOptions(new ViewportSize(1024, 768)));
         var times = new List<double>();
         for (var i = 0; i < Warmup + opens; i++)
         {
