@@ -84,15 +84,27 @@ internal sealed record PromiseCapability(JsObject Promise, JsValue Resolve, JsVa
 
 /// <summary>§27.2.1.1 PromiseReaction Record. One entry on a pending promise's
 /// reaction list; copied to the microtask queue at settlement.</summary>
+/// <param name="Type">Fulfill vs. Reject — picks which handler slot to use.</param>
+internal abstract record PromiseReaction(PromiseReactionType Type);
+
+/// <summary>A reaction from <c>then</c>: its outcome settles a chained promise.</summary>
 /// <param name="Capability">The chained promise's capability — the one that
 /// the reaction's outcome settles.</param>
 /// <param name="Type">Fulfill vs. Reject — picks which handler slot to use.</param>
 /// <param name="Handler">User-supplied callback (or <c>undefined</c> for the
 /// pass-through identity / thrower introduced by spec when omitted).</param>
-internal sealed record PromiseReaction(
+internal sealed record ThenReaction(
     PromiseCapability Capability,
     PromiseReactionType Type,
-    JsValue Handler);
+    JsValue Handler) : PromiseReaction(Type);
+
+/// <summary>A reaction from §27.7.5.3 Await: a [[Capability]] of undefined and
+/// a built-in handler that continues the awaiting code and cannot throw.</summary>
+/// <param name="Type">Fulfill vs. Reject — picks which handler slot to use.</param>
+/// <param name="Continuation">The rest of the awaiting algorithm.</param>
+internal sealed record AwaitReaction(
+    PromiseReactionType Type,
+    Action<JsValue> Continuation) : PromiseReaction(Type);
 
 internal enum PromiseReactionType : byte
 {

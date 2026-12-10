@@ -354,10 +354,17 @@ public static class PromiseCtor
     /// settles the chained promise with the outcome.</summary>
     private static void EnqueueReactionJob(JsRealm realm, PromiseReaction reaction, JsValue argument)
     {
+        if (reaction is AwaitReaction awaiting)
+        {
+            realm.Microtasks.Enqueue(() => awaiting.Continuation(argument));
+            return;
+        }
+
+        var then = (ThenReaction)reaction;
         realm.Microtasks.Enqueue(() =>
         {
-            var cap = reaction.Capability;
-            var handler = reaction.Handler;
+            var cap = then.Capability;
+            var handler = then.Handler;
             JsValue handlerResult;
             bool isThrow;
 
@@ -366,7 +373,7 @@ public static class PromiseCtor
                 // Pass-through: fulfill-reaction with no handler → identity;
                 // reject-reaction with no handler → re-throw.
                 handlerResult = argument;
-                isThrow = reaction.Type == PromiseReactionType.Reject;
+                isThrow = then.Type == PromiseReactionType.Reject;
             }
             else
             {
@@ -446,9 +453,17 @@ public static class PromiseCtor
         var fulfillHandler = AbstractOperations.IsCallable(onFulfilled) ? onFulfilled : JsValue.Undefined;
         var rejectHandler = AbstractOperations.IsCallable(onRejected) ? onRejected : JsValue.Undefined;
 
-        var fulfillReaction = new PromiseReaction(capability, PromiseReactionType.Fulfill, fulfillHandler);
-        var rejectReaction = new PromiseReaction(capability, PromiseReactionType.Reject, rejectHandler);
+        AddReactions(realm, self,
+            new ThenReaction(capability, PromiseReactionType.Fulfill, fulfillHandler),
+            new ThenReaction(capability, PromiseReactionType.Reject, rejectHandler));
+        return JsValue.Object(capability.Promise);
+    }
 
+    /// <summary>§27.2.5.4.1 PerformPromiseThen steps 9-12: queue the reactions
+    /// or, on a settled promise, their job, and mark the promise handled.</summary>
+    private static void AddReactions(JsRealm realm, JsPromise self,
+        PromiseReaction fulfillReaction, PromiseReaction rejectReaction)
+    {
         switch (self.State)
         {
             case PromiseState.Pending:
@@ -473,8 +488,6 @@ public static class PromiseCtor
         // §27.2.5.4.1 step 12 — the promise now has a handler regardless of
         // which callbacks were supplied.
         self.IsHandled = true;
-
-        return JsValue.Object(capability.Promise);
     }
 
     /// <summary>§27.2.5.3 Promise.prototype.finally — generic over any
@@ -847,6 +860,19 @@ public static class PromiseCtor
         }
 
         return resolve;
+    }
+
+    /// <summary>§27.7.5.3 Await steps 2-9: PromiseResolve(%Promise%,
+    /// <paramref name="value"/>), then PerformPromiseThen with built-in
+    /// handlers and no result capability. The continuation runs in the
+    /// reaction job and must not throw. Throws <see cref="JsThrow"/> when
+    /// PromiseResolve is abrupt.</summary>
+    internal static void AwaitThen(JsRealm realm, JsValue value, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
+    {
+        var promise = (JsPromise)PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
+        AddReactions(realm, promise,
+            new AwaitReaction(PromiseReactionType.Fulfill, onFulfilled),
+            new AwaitReaction(PromiseReactionType.Reject, onRejected));
     }
 
     /// <summary>PromiseResolve(%Promise%, <paramref name="value"/>), then
