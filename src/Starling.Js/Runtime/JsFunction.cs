@@ -12,9 +12,10 @@ namespace Starling.Js.Runtime;
 /// <remarks>
 /// <para>
 /// Closures use <em>live binding</em> semantics. At
-/// <see cref="Opcode.MakeClosure"/> time, the parent frame pushes references to
-/// the shared <see cref="Cell"/> objects that hold each captured binding's
-/// value. The VM constructs a fresh <see cref="JsFunction"/> whose
+/// <see cref="Opcode.MakeClosure"/> time, the VM reads the template's
+/// <see cref="Captures"/> from the creating frame: the shared
+/// <see cref="Cell"/> objects that hold each captured binding's value. It
+/// constructs a fresh <see cref="JsFunction"/> whose
 /// <see cref="Upvalues"/> array stores those cell references, wrapped as
 /// <c>JsValue.Object(cell)</c>. Reads and writes from both the outer and inner
 /// function go through the same cell.
@@ -88,6 +89,11 @@ public sealed class JsFunction : JsObject
     /// <see cref="Cell"/> aliases the same storage the owning scope reads
     /// and writes. Empty for plain (non-capturing) functions.</summary>
     public IReadOnlyList<JsValue> Upvalues { get; }
+
+    /// <summary>On a template: where the creating frame holds each cell that
+    /// becomes <see cref="Upvalues"/>, in upvalue order. Empty on instances
+    /// and on templates that capture nothing.</summary>
+    internal UpvalueRef[] Captures { get; set; } = [];
 
     /// <summary>Original source text for functions parsed from source. Used by
     /// Function.prototype.toString so feature probes that inspect function text

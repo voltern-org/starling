@@ -120,8 +120,8 @@ public sealed partial class JsCompiler
             MarkConst(name.Name);
         }
 
-        // Evaluate the base class first (if any) so it's on the stack before
-        // method upvalues.
+        // Evaluate the base class first (if any) so it's on the stack below
+        // the computed keys.
         if (baseExpr is not null)
         {
             EmitExpression(baseExpr);
@@ -147,9 +147,7 @@ public sealed partial class JsCompiler
             }
 
             // Compile the constructor template (synthesizing one if absent).
-            var ctorTemplate = CompileConstructorTemplate(name, baseExpr is not null, body, classId, out var ctorUpvalues);
-            // Push ctor upvalues.
-            EmitUpvaluePushes(ctorUpvalues);
+            var ctorTemplate = CompileConstructorTemplate(name, baseExpr is not null, body, classId);
 
             // Compile each method template.
             var methodEntries = new List<MethodEntry>();
@@ -167,20 +165,18 @@ public sealed partial class JsCompiler
             for (var i = 0; i < body.Methods.Count; i++)
             {
                 var md = body.Methods[i];
-                var (entry, methodUps) = CompileMethodTemplate(md, classId);
+                var entry = CompileMethodTemplate(md, classId);
                 methodEntries.Add(entry);
                 if (md.Computed && evaluatedKeySlots.TryGetValue(md.Key, out var evaluatedKeySlot))
                 {
                     _b.EmitSlot(Opcode.LoadLocal, evaluatedKeySlot);
                     accessorKeySlots[md.Key] = evaluatedKeySlot;
-                    EmitUpvaluePushes(methodUps);
                     continue;
                 }
 
                 // wp:M3-04f — for a computed key, evaluate + ToPropertyKey the
                 // key expression *now* (source order) and leave the coerced key
-                // on the stack below this method's upvalues so BuildClass pops
-                // upvalues first, then the key.
+                // on the stack for BuildClass.
                 if (md.Computed)
                 {
                     // An auto-accessor's getter and setter share one key node;
@@ -203,7 +199,6 @@ public sealed partial class JsCompiler
                         }
                     }
                 }
-                EmitUpvaluePushes(methodUps);
             }
 
             // Compile each field initializer (instance + static).
@@ -211,15 +206,14 @@ public sealed partial class JsCompiler
             for (var i = 0; i < body.Fields.Count; i++)
             {
                 var f = body.Fields[i];
-                var (entry, fieldUps) = CompileFieldEntry(f, classId);
+                var entry = CompileFieldEntry(f, classId);
                 fieldEntries.Add(entry);
                 if (f.Computed && evaluatedKeySlots.TryGetValue(f.Key, out var evaluatedFieldKeySlot))
                 {
                     _b.EmitSlot(Opcode.LoadLocal, evaluatedFieldKeySlot);
                 }
                 // wp:M3-04f — computed field key: evaluate + ToPropertyKey now
-                // (source order), leaving the coerced key below this field's
-                // upvalues for BuildClass to consume.
+                // (source order), leaving the coerced key for BuildClass.
                 else if (f.Computed)
                 {
                     EmitComputedKey(f.Key);
@@ -231,7 +225,6 @@ public sealed partial class JsCompiler
                     // and setter evaluated.
                     _b.EmitSlot(Opcode.LoadLocal, accessorKeySlots[f.AccessorKey!]);
                 }
-                EmitUpvaluePushes(fieldUps);
             }
 
             // Compile each static block.
@@ -239,10 +232,9 @@ public sealed partial class JsCompiler
             for (var i = 0; i < body.StaticBlocks.Count; i++)
             {
                 var block = body.StaticBlocks[i];
-                var (entry, sbUps) = CompileStaticBlockEntry(block);
+                var entry = CompileStaticBlockEntry(block);
                 var preceding = body.Fields.Count(f => f.IsStatic && f.Start.Offset < block.Start.Offset);
                 staticBlockEntries.Add(entry with { PrecedingStaticFields = preceding });
-                EmitUpvaluePushes(sbUps);
             }
 
             // §15.7.14 — an anonymous class from NamedEvaluation gets its
@@ -250,7 +242,6 @@ public sealed partial class JsCompiler
             var template = new ClassTemplate(
                 name?.Name ?? inferredName ?? "",
                 ctorTemplate,
-                ctorUpvalues.Count,
                 hasExtends: baseExpr is not null,
                 methodEntries,
                 fieldEntries,
@@ -485,8 +476,7 @@ public sealed partial class JsCompiler
     }
 
     private JsFunction CompileConstructorTemplate(
-        Identifier? className, bool hasExtends, ClassBody body, int classId,
-        out IReadOnlyList<UpvalueRef> upvalues)
+        Identifier? className, bool hasExtends, ClassBody body, int classId)
     {
         var sub = new JsCompiler(parent: this);
         sub._b.IsStrict = true; // §15.7 — class constructor bodies are strict
@@ -595,8 +585,8 @@ public sealed partial class JsCompiler
         {
             ConstructorKind = hasExtends ? ClassConstructorKind.Derived : ClassConstructorKind.Base,
             Source = body.SourceText,
+            Captures = [.. sub._upvalues],
         };
-        upvalues = sub._upvalues;
         return template;
     }
 
@@ -640,7 +630,7 @@ public sealed partial class JsCompiler
         _b.PrivateNameScope = FlattenPrivateScopes();
     }
 
-    private (MethodEntry Entry, IReadOnlyList<UpvalueRef> Upvalues) CompileMethodTemplate(
+    private MethodEntry CompileMethodTemplate(
         MethodDefinition md, int classId)
     {
         // wp:M3-04f — computed keys have no statically-known name; the
@@ -665,6 +655,7 @@ public sealed partial class JsCompiler
             Kind = ResolveFunctionKind(md.Async, md.Generator),
             Source = md.SourceText,
             IsMethodDefinition = md.Kind is not MethodKind.Constructor,
+            Captures = SourcesOf(scope),
         };
         var kind = md.Kind switch
         {
@@ -686,11 +677,10 @@ public sealed partial class JsCompiler
         {
             staticKey = keyName;
         }
-        var entry = new MethodEntry(staticKey, mangled, kind, md.IsStatic, template, scope.Captures.Length, md.Computed);
-        return (entry, SourcesOf(scope));
+        return new MethodEntry(staticKey, mangled, kind, md.IsStatic, template, md.Computed);
     }
 
-    private (FieldEntry Entry, IReadOnlyList<UpvalueRef> Upvalues) CompileFieldEntry(
+    private FieldEntry CompileFieldEntry(
         PropertyField field, int classId)
     {
         string? staticKey = null;
@@ -717,7 +707,7 @@ public sealed partial class JsCompiler
 
         if (field.Initializer is null)
         {
-            return (new FieldEntry(staticKey, mangled, field.IsStatic, null, 0, InitializerTakesKey: false, field.Computed), Array.Empty<UpvalueRef>());
+            return new FieldEntry(staticKey, mangled, field.IsStatic, null, InitializerTakesKey: false, field.Computed);
         }
 
         // §15.7.1 Static Semantics: Early Errors — "It is a Syntax Error if
@@ -804,11 +794,11 @@ public sealed partial class JsCompiler
         }
 
         var chunk = sub._b.Build($"#field-init:{(staticKey ?? mangled ?? "[computed]")}");
-        var initTemplate = new JsFunction("", chunk, 0);
-        return (new FieldEntry(staticKey, mangled, field.IsStatic, initTemplate, sub._upvalues.Count, takesKey, field.Computed), sub._upvalues);
+        var initTemplate = new JsFunction("", chunk, 0) { Captures = [.. sub._upvalues] };
+        return new FieldEntry(staticKey, mangled, field.IsStatic, initTemplate, takesKey, field.Computed);
     }
 
-    private (StaticBlockEntry Entry, IReadOnlyList<UpvalueRef> Upvalues) CompileStaticBlockEntry(BlockStatement block)
+    private StaticBlockEntry CompileStaticBlockEntry(BlockStatement block)
     {
         var sub = new JsCompiler(parent: this);
         sub._b.IsStrict = true; // §15.7 — static blocks are strict
@@ -837,25 +827,8 @@ public sealed partial class JsCompiler
         sub._b.PrivateNameScope = sub.FlattenPrivateScopes();
         sub._privateScopes.Pop();
         var chunk = sub._b.Build("#static-block");
-        var tmpl = new JsFunction("", chunk, 0);
-        return (new StaticBlockEntry(tmpl, sub._upvalues.Count), sub._upvalues);
-    }
-
-    private void EmitUpvaluePushes(IReadOnlyList<UpvalueRef> upvalues)
-    {
-        foreach (var u in NodeLists.Each(upvalues))
-        {
-            if (u.IsLocalCapture)
-            {
-                _b.EmitSlot(Opcode.LoadLocal, u.Index);
-            }
-            // Class elements can re-capture a binding that the enclosing chunk
-            // already sees as an upvalue. Pass the cell, not its current value.
-            else
-            {
-                _b.EmitUpvalue(Opcode.LoadUpvalueCell, u.Index);
-            }
-        }
+        var tmpl = new JsFunction("", chunk, 0) { Captures = [.. sub._upvalues] };
+        return new StaticBlockEntry(tmpl);
     }
 
     // -------------------------------------------------------------- super.x

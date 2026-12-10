@@ -1956,20 +1956,13 @@ public sealed partial class JsVm
                             break;
                         }
 
-                    // MakeClosure — pop N captured values and wrap a fresh
-                    // JsFunction over the template, with those values bound
-                    // as snapshot upvalues. §10.2.1 (closure-of-environment),
-                    // adapted to our snapshot-only semantics for M3-04c.
+                    // MakeClosure — wrap a fresh JsFunction over the template,
+                    // bound to the captured cells of this frame. §10.2.1
+                    // (closure-of-environment).
                     case Opcode.MakeClosure:
                         {
-                            var idx = ReadU16(code, ref ip);
-                            var nUpvalues = ReadU16(code, ref ip);
-                            var template = (JsFunction)constants[idx]!;
-                            var captured = new JsValue[nUpvalues];
-                            for (var i = nUpvalues - 1; i >= 0; i--)
-                            {
-                                captured[i] = Pop(stack, ref sp);
-                            }
+                            var template = (JsFunction)constants[ReadU16(code, ref ip)]!;
+                            var captured = CaptureCells(frame, locals, template);
                             // Per B2-2: closure also routes through CreateInstance so
                             // it inherits Function.prototype and gets a per-call
                             // `prototype` own-property.
@@ -4644,44 +4637,23 @@ public sealed partial class JsVm
                     var idx = ReadU16(code, ref ip);
                     var template = (Starling.Js.Bytecode.ClassTemplate)constants[idx]!;
 
-                    // Stack layout (top → bottom):
-                    //   [baseClass?]
-                    //   [ctor-upvalue0, ctor-upvalue1, …]
-                    //   [method0-upvalue0, …, methodK-upvalueN]
-                    //   [field0-upvalue0, …, fieldK-upvalueN]
-                    //   [staticBlock0-upvalue0, …, staticBlockK-upvalueN]
-                    // We pop in reverse declaration order so each consumer
-                    // sees its upvalues in the order it pushed them.
+                    // Stack layout (top → bottom): field computed keys (last
+                    // field first), method computed keys (last method first),
+                    // then [baseClass?]. Each element's captured cells come
+                    // from its template's Captures, not from the stack.
                     var staticBlocks = template.StaticBlocks;
                     var staticBlockUpvalues = new JsValue[staticBlocks.Count][];
-                    for (var i = staticBlocks.Count - 1; i >= 0; i--)
+                    for (var i = 0; i < staticBlocks.Count; i++)
                     {
-                        var n = staticBlocks[i].UpvalueCount;
-                        var ups = new JsValue[n];
-                        for (var k = n - 1; k >= 0; k--)
-                        {
-                            ups[k] = Pop(stack, ref sp);
-                        }
-
-                        staticBlockUpvalues[i] = ups;
+                        staticBlockUpvalues[i] = CaptureCells(frame, locals, staticBlocks[i].Template);
                     }
-                    // wp:M3-04f — computed keys were pushed (already ToPropertyKey-
-                    // coerced) below each member's upvalues, so pop upvalues first
-                    // then the key. Keys default to undefined for non-computed
-                    // members and are ignored there.
                     var fieldUpvalues = new JsValue[template.Fields.Count][];
                     var fieldComputedKeys = new JsValue[template.Fields.Count];
                     for (var i = template.Fields.Count - 1; i >= 0; i--)
                     {
-                        var n = template.Fields[i].UpvalueCount;
-                        var ups = new JsValue[n];
-                        for (var k = n - 1; k >= 0; k--)
-                        {
-                            ups[k] = Pop(stack, ref sp);
-                        }
-
-                        fieldUpvalues[i] = ups;
-                        fieldComputedKeys[i] = template.Fields[i].IsComputed || template.Fields[i].InitializerTakesKey
+                        var field = template.Fields[i];
+                        fieldUpvalues[i] = field.InitializerTemplate is { } init ? CaptureCells(frame, locals, init) : [];
+                        fieldComputedKeys[i] = field.IsComputed || field.InitializerTakesKey
                             ? Pop(stack, ref sp)
                             : JsValue.Undefined;
                     }
@@ -4689,21 +4661,10 @@ public sealed partial class JsVm
                     var methodComputedKeys = new JsValue[template.Methods.Count];
                     for (var i = template.Methods.Count - 1; i >= 0; i--)
                     {
-                        var n = template.Methods[i].UpvalueCount;
-                        var ups = new JsValue[n];
-                        for (var k = n - 1; k >= 0; k--)
-                        {
-                            ups[k] = Pop(stack, ref sp);
-                        }
-
-                        methodUpvalues[i] = ups;
+                        methodUpvalues[i] = CaptureCells(frame, locals, template.Methods[i].Template);
                         methodComputedKeys[i] = template.Methods[i].IsComputed ? Pop(stack, ref sp) : JsValue.Undefined;
                     }
-                    var ctorUps = new JsValue[template.ConstructorUpvalueCount];
-                    for (var k = template.ConstructorUpvalueCount - 1; k >= 0; k--)
-                    {
-                        ctorUps[k] = Pop(stack, ref sp);
-                    }
+                    var ctorUps = CaptureCells(frame, locals, template.ConstructorTemplate);
 
                     JsValue baseClassValue = JsValue.Undefined;
                     if (template.HasExtends)
@@ -5238,6 +5199,30 @@ public sealed partial class JsVm
         Finish(stack, maxSp, JsValue.Undefined);
         frame.Stack = grown;
         stack = grown;
+    }
+
+    /// <summary>Reads the cells that <paramref name="template"/> captures from
+    /// the creating frame, in upvalue order. A local capture's slot already
+    /// holds its cell; an upvalue capture holds the cell of an enclosing
+    /// frame. Reading them here, not through the operand stack, keeps the
+    /// capture count independent of <see cref="MaxStack"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue[] CaptureCells(CallFrame frame, JsValue[] locals, JsFunction template)
+    {
+        var captures = template.Captures;
+        if (captures.Length == 0)
+        {
+            return [];
+        }
+
+        var cells = new JsValue[captures.Length];
+        for (var i = 0; i < captures.Length; i++)
+        {
+            var c = captures[i];
+            cells[i] = c.IsLocalCapture ? locals[c.Index] : frame.Upvalues[c.Index];
+        }
+
+        return cells;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

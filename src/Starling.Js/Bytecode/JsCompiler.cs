@@ -124,20 +124,10 @@ public sealed partial class JsCompiler
     /// script, module-root and eval code, which nothing encloses.</summary>
     private readonly Enclosure? _enclosure;
 
-    /// <summary>
-    /// Description of a captured name as recorded in this function's
-    /// upvalue table. <see cref="IsLocalCapture"/> distinguishes the two
-    /// cases: when true, <see cref="Index"/> is a parent local slot;
-    /// when false, it's an index into the parent's upvalue table (i.e.
-    /// the capture chains through an intermediate function).
-    /// </summary>
-    private readonly record struct UpvalueRef(bool IsLocalCapture, int Index);
-
     /// <summary>Upvalue descriptors for the function this compiler is
     /// producing. Index in this list is the operand passed to
-    /// <see cref="Opcode.LoadUpvalue"/> inside the body, and is the order
-    /// in which the parent must push captured values before
-    /// <see cref="Opcode.MakeClosure"/>.</summary>
+    /// <see cref="Opcode.LoadUpvalue"/> inside the body; the list becomes
+    /// the function template's <see cref="Runtime.JsFunction.Captures"/>.</summary>
     private readonly List<UpvalueRef> _upvalues = [];
 
     /// <summary>Name → index in <see cref="_upvalues"/>, so repeated reads
@@ -1574,11 +1564,11 @@ public sealed partial class JsCompiler
 
     /// <summary>Materialize a function as either a plain template
     /// reference (no upvalues — emits <see cref="Opcode.LoadFunction"/>)
-    /// or as a closure-construction sequence: push each upvalue's
-    /// snapshot, then emit <see cref="Opcode.MakeClosure"/>. Leaves the
+    /// or a closure (<see cref="Opcode.MakeClosure"/>, which reads the
+    /// template's captured cells from the creating frame). Leaves the
     /// resulting function value on the top of the stack.</summary>
     private void EmitFunctionConstructor(
-        string name, FunctionCode body, int arity, IReadOnlyList<UpvalueRef> upvalues,
+        string name, FunctionCode body, int arity, UpvalueRef[] upvalues,
         Runtime.JsFunctionKind kind, ReadOnlyMemory<char> sourceText, bool isMethod)
     {
         var fn = new Runtime.JsFunction(name, body, arity, Array.Empty<JsValue>())
@@ -1586,44 +1576,10 @@ public sealed partial class JsCompiler
             Kind = kind,
             Source = sourceText,
             IsMethodDefinition = isMethod,
+            Captures = upvalues,
         };
         var fnIdx = _b.AddConstant(fn);
-
-        if (upvalues.Count == 0)
-        {
-            _b.EmitU16(Opcode.LoadFunction, fnIdx);
-            return;
-        }
-
-        if (upvalues.Count > 65535)
-        {
-            throw _b.TooLarge("more than 65535 captured variables");
-        }
-
-        // Push the captured cell, not its value, so the new closure aliases the
-        // same shared cell that the owning function reads and writes. Parent
-        // local slots already hold the cell as a JsValue (allocated by
-        // InitCellLocal / PromoteParamCell), so a plain LoadLocal pushes the
-        // cell. Parent upvalues are dereferenced by the default LoadUpvalue, so
-        // we need LoadUpvalueCell to push the cell intact.
-        foreach (var u in NodeLists.Each(upvalues))
-        {
-            if (u.IsLocalCapture)
-            {
-                // The parent's slot must already be a cell here (the
-                // static CaptureAnalysis seeded the parent's
-                // _capturedNames before any bytecode was emitted, and
-                // every declaration site honored that). Plain LoadLocal
-                // pushes the slot value — which is the cell.
-                _b.EmitSlot(Opcode.LoadLocal, u.Index);
-            }
-            else
-            {
-                _b.EmitUpvalue(Opcode.LoadUpvalueCell, u.Index);
-            }
-        }
-        _b.EmitU16(Opcode.MakeClosure, fnIdx);
-        _b.EmitU16Raw(upvalues.Count);
+        _b.EmitU16(upvalues.Length == 0 ? Opcode.LoadFunction : Opcode.MakeClosure, fnIdx);
     }
 
     private static int CountSimpleParams(IReadOnlyList<Expression> ps)

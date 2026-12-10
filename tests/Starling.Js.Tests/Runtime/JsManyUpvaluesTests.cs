@@ -117,6 +117,46 @@ public class JsManyUpvaluesTests
         Eval(sb.ToString()).AsNumber.Should().Be(5000);
     }
 
+    /// <summary>A closure that captures more bindings than one frame's operand
+    /// stack holds (1,024 slots) must still bind each captured cell to the
+    /// right variable. Large obfuscated scripts, such as Cloudflare's challenge
+    /// script, have closures like this.</summary>
+    [TestMethod]
+    public void Closure_capturing_1025_bindings_sees_each_in_order()
+    {
+        Eval(CaptureAll(1025, "function inner(){ return check(); }\n  return inner();"))
+            .AsString.Should().Be("1025 true");
+    }
+
+    /// <summary>Class elements capture through the same path as closures.</summary>
+    [TestMethod]
+    public void Class_method_capturing_1025_bindings_sees_each_in_order()
+    {
+        Eval(CaptureAll(1025, "class C { m(){ return check(); } }\n  return new C().m();"))
+            .AsString.Should().Be("1025 true");
+    }
+
+    /// <summary>Declares <c>v0</c>..<c>v{n-1}</c> with value i in
+    /// <c>outer</c>, then runs <paramref name="body"/>, where <c>check()</c>
+    /// (written inline so its enclosing function captures every binding) reports
+    /// the count and whether each binding holds its own index.</summary>
+    private static string CaptureAll(int n, string body)
+    {
+        var sb = new StringBuilder();
+        sb.Append("function outer(){\n");
+        for (var i = 0; i < n; i++)
+        {
+            sb.Append($"  var v{i} = {i};\n");
+        }
+
+        var all = string.Join(",", Enumerable.Range(0, n).Select(i => $"v{i}"));
+        var check = $"(function(a){{ return a.length + ' ' + a.every(function(x, i){{ return x === i; }}); }})([{all}])";
+        sb.Append("  ").Append(body.Replace("check()", check, StringComparison.Ordinal)).Append('\n');
+        sb.Append("}\n");
+        sb.Append("outer();\n");
+        return sb.ToString();
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

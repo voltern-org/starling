@@ -171,16 +171,15 @@ public static class Disassembler
                         sb.Append(']');
                         break;
                     }
-                // u16 + u16 — MakeClosure [fnIdx][nUpvalues]
+                // u16 — MakeClosure [fnIdx]
                 case Opcode.MakeClosure:
                     {
                         var idx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
                         i += 2;
-                        var n = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
-                        i += 2;
-                        sb.Append(op).Append(' ').Append(idx).Append(' ').Append(n);
-                        sb.Append("  ; template=").Append(FormatConstant(chunk.Constants[idx]))
-                          .Append(" upvalues=").Append(n);
+                        var template = chunk.Constants[idx];
+                        sb.Append(op).Append(' ').Append(idx);
+                        sb.Append("  ; template=").Append(FormatConstant(template))
+                          .Append(" upvalues=").Append((template as Runtime.JsFunction)?.Captures.Length ?? 0);
                         break;
                     }
                 // u16 + u16 + u16 — LoadRegExp [srcIdx][flagsIdx][cacheId]

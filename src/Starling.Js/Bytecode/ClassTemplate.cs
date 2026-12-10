@@ -42,10 +42,6 @@ public sealed class ClassTemplate
     public IReadOnlyList<MethodEntry> Methods { get; }
     public IReadOnlyList<FieldEntry> Fields { get; }
     public IReadOnlyList<StaticBlockEntry> StaticBlocks { get; }
-    /// <summary>Number of upvalue snapshots the parent frame must push for
-    /// the constructor itself (since the constructor is built first).</summary>
-    public int ConstructorUpvalueCount { get; }
-
     /// <summary>Class-unique id stamped into private-name keys so two
     /// classes that declare <c>#x</c> can't collide.</summary>
     public int ClassId { get; }
@@ -84,7 +80,6 @@ public sealed class ClassTemplate
     public ClassTemplate(
         string name,
         JsFunction constructorTemplate,
-        int constructorUpvalueCount,
         bool hasExtends,
         IReadOnlyList<MethodEntry> methods,
         IReadOnlyList<FieldEntry> fields,
@@ -93,7 +88,6 @@ public sealed class ClassTemplate
         bool bindNameToGlobal = false,
         int selfNameSlot = -1)
     {
-        ConstructorUpvalueCount = constructorUpvalueCount;
         Name = name ?? throw new ArgumentNullException(nameof(name));
         ConstructorTemplate = constructorTemplate ?? throw new ArgumentNullException(nameof(constructorTemplate));
         HasExtends = hasExtends;
@@ -120,7 +114,7 @@ public sealed class ClassTemplate
 /// methods (wp:M3-04f) leave both <see cref="StaticKey"/> and
 /// <see cref="MangledPrivateKey"/> null, set <see cref="IsComputed"/>, and
 /// rely on the parent frame pushing the already-coerced property key onto
-/// the stack (below this entry's upvalues) for <see cref="Opcode.BuildClass"/>
+/// the stack for <see cref="Opcode.BuildClass"/>
 /// to consume.</summary>
 public sealed record MethodEntry(
     string? StaticKey,
@@ -128,7 +122,6 @@ public sealed record MethodEntry(
     ClassMethodKind Kind,
     bool IsStatic,
     JsFunction Template,
-    int UpvalueCount,
     bool IsComputed = false);
 
 public enum ClassMethodKind
@@ -142,18 +135,17 @@ public enum ClassMethodKind
 /// are wrapped in zero-arg <see cref="JsFunction"/> bodies so they execute
 /// with <c>this</c> = instance (or constructor, for statics). When
 /// <see cref="InitializerTakesKey"/> is set, the element name is known only at
-/// run time: the parent frame pushes the coerced key below this entry's
-/// upvalues and the initializer receives it as its first argument to name an
+/// run time: the parent frame pushes the coerced key for BuildClass,
+/// and the initializer receives it as its first argument to name an
 /// anonymous function.</summary>
 public sealed record FieldEntry(
     string? StaticKey,           // null for private or computed
     string? MangledPrivateKey,   // non-null for private fields
     bool IsStatic,
     JsFunction? InitializerTemplate,  // null when the field has no initializer
-    int UpvalueCount,
     bool InitializerTakesKey,
     // wp:M3-04f — computed-key field. The already-coerced property key is
-    // pushed onto the stack (below this entry's upvalues) for BuildClass to
+    // pushed onto the stack for BuildClass to
     // consume. For computed fields the InitializerTemplate, when present,
     // simply evaluates the initializer expression (with `this` bound) and
     // *returns* the value rather than self-storing under a baked key.
@@ -163,7 +155,7 @@ public sealed record FieldEntry(
 /// zero-arg <see cref="JsFunction"/> whose <c>this</c> is the constructor.
 /// <see cref="PrecedingStaticFields"/> counts the static fields declared
 /// before the block, so blocks and static fields run in source order.</summary>
-public sealed record StaticBlockEntry(JsFunction Template, int UpvalueCount, int PrecedingStaticFields = 0);
+public sealed record StaticBlockEntry(JsFunction Template, int PrecedingStaticFields = 0);
 
 /// <summary>Decorators proposal: the decorators of a class and of its
 /// elements. Each list holds local slots in source order; the VM calls them

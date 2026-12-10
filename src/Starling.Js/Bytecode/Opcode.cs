@@ -17,7 +17,7 @@ public enum Opcode : byte
     Nop,
     LoadConst,      // [u16 idx] → push constant pool entry
     LoadFunction,   // [u16 idx] → push JsFunction template (no upvalues) from pool
-    MakeClosure,    // [u16 fnIdx][u16 nUpvalues] pop N values, build closure
+    MakeClosure,    // [u16 fnIdx] → build closure over the template's Captures read from this frame
     LoadUpvalue,    // [u16 idx] → push current frame's upvalue at idx
     LoadThis,       // → push the current frame's `this` binding
     NewObject,      // → push a fresh empty JsObject

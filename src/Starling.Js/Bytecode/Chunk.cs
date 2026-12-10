@@ -555,8 +555,7 @@ public sealed class ChunkBuilder
     }
 
     /// <summary>Emit a raw unsigned-8-bit byte. Used for opcodes with
-    /// composite operand layouts (e.g. <see cref="Opcode.MakeClosure"/>
-    /// = <c>[u16 idx][u8 count]</c>) where the typed
+    /// composite operand layouts where the typed
     /// <see cref="Emit(Opcode, byte)"/> doesn't apply.</summary>
     public void EmitU8Raw(int value)
     {
