@@ -67,6 +67,11 @@
          Controls reference under central package management. -->
     <PackageVersion Include="Microsoft.Maui.Controls" Version="11.0.0" />
 
+    <!-- Avalonia browser sample (samples/AvaloniaBrowser). -->
+    <PackageVersion Include="Avalonia" Version="12.2.1" />
+    <PackageVersion Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+
     <!-- Goo browser sample (samples/GooBrowser). -->
     <PackageVersion Include="Goo" Version="0.32.13" />
 

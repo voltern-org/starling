@@ -35,6 +35,7 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 - [MAUI browser sample](samples/MauiBrowser/README.md)
 - [Uno Platform browser sample](samples/UnoBrowser/README.md)
 - [Goo browser sample](samples/GooBrowser/README.md)
+- [Avalonia browser sample](samples/AvaloniaBrowser/README.md)
 - [MCP server](docs/mcp.md)
 - [JavaScript engine](docs/javascript.md)
 - [Roadmap](docs/roadmap.md)

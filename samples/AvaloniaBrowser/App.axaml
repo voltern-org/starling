@@ -1,0 +1,187 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Starling.Samples.AvaloniaBrowser.App"
+             RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#5fa37d" />
+    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#6db38b" />
+    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#5fa37d" />
+    <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="#3d3c41" />
+    <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#46454a" />
+    <SolidColorBrush x:Key="ToggleSwitchFillOffPressed" Color="#3d3c41" />
+    <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="Transparent" />
+    <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="Transparent" />
+    <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="Transparent" />
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#f4f3f1" />
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#f4f3f1" />
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#f4f3f1" />
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#f4f3f1" />
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#f4f3f1" />
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#f4f3f1" />
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+
+    <!-- Square chrome buttons: no fill at rest, a faint fill on hover and press. -->
+    <Style Selector="Button.chrome">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Width" Value="34" />
+      <Setter Property="Height" Value="34" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.chrome.small">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="Button.chrome.selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#247EC59E" />
+    </Style>
+    <Style Selector="Button.chrome:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#0AFFFFFF" />
+    </Style>
+    <Style Selector="Button.chrome:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#12FFFFFF" />
+    </Style>
+    <Style Selector="Button.chrome:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.chrome:disabled">
+      <Setter Property="Opacity" Value="0.35" />
+    </Style>
+
+    <!-- Text buttons in the MCP panel and the confirmation. -->
+    <Style Selector="Button.text">
+      <Setter Property="Background" Value="#232225" />
+      <Setter Property="BorderBrush" Value="#24FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="#ececec" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.text:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#2c2b2e" />
+      <Setter Property="BorderBrush" Value="#24FFFFFF" />
+      <Setter Property="Foreground" Value="#ececec" />
+    </Style>
+    <Style Selector="Button.text:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#333236" />
+      <Setter Property="BorderBrush" Value="#24FFFFFF" />
+      <Setter Property="Foreground" Value="#ececec" />
+    </Style>
+    <Style Selector="Button.text.primary">
+      <Setter Property="Background" Value="#7ec59e" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="#10241a" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.text.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#8ccfaa" />
+      <Setter Property="Foreground" Value="#10241a" />
+    </Style>
+    <Style Selector="Button.text.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#72b791" />
+      <Setter Property="Foreground" Value="#10241a" />
+    </Style>
+    <Style Selector="Button.text.danger">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="#80EF6F7A" />
+      <Setter Property="Foreground" Value="#f29aa2" />
+    </Style>
+    <Style Selector="Button.text.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#1AEF6F7A" />
+      <Setter Property="BorderBrush" Value="#80EF6F7A" />
+      <Setter Property="Foreground" Value="#f29aa2" />
+    </Style>
+
+    <!-- The Token and Anonymous segments. -->
+    <Style Selector="Button.segment">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="#b8b6b3" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.segment:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#0AFFFFFF" />
+      <Setter Property="Foreground" Value="#ececec" />
+    </Style>
+    <Style Selector="Button.segment.selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#3a393e" />
+      <Setter Property="Foreground" Value="#ececec" />
+    </Style>
+    <Style Selector="Button.segment.danger.selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#2EEF6F7A" />
+      <Setter Property="Foreground" Value="#f29aa2" />
+    </Style>
+
+    <!-- The address editor sits in the address bar's own well, so its template draws nothing. -->
+    <Style Selector="TextBox.address">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Foreground" Value="#ececec" />
+      <Setter Property="SelectionBrush" Value="#557ec59e" />
+    </Style>
+    <Style Selector="TextBox.address:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.address:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.address:focus">
+      <Setter Property="Foreground" Value="#ececec" />
+    </Style>
+
+    <!-- A tool group in the MCP panel: a flat row that opens to its tools. -->
+    <Style Selector="Expander.tools">
+      <Style.Resources>
+        <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver" Color="#0AFFFFFF" />
+        <SolidColorBrush x:Key="ExpanderHeaderBackgroundPressed" Color="#12FFFFFF" />
+        <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPointerOver" Color="Transparent" />
+        <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPressed" Color="Transparent" />
+        <SolidColorBrush x:Key="ExpanderHeaderForegroundPointerOver" Color="#ececec" />
+        <SolidColorBrush x:Key="ExpanderHeaderForegroundPressed" Color="#ececec" />
+        <SolidColorBrush x:Key="ExpanderChevronForeground" Color="#9a9894" />
+        <SolidColorBrush x:Key="ExpanderChevronForegroundPointerOver" Color="#ececec" />
+        <SolidColorBrush x:Key="ExpanderChevronForegroundPressed" Color="#ececec" />
+        <SolidColorBrush x:Key="ExpanderChevronBackgroundPointerOver" Color="Transparent" />
+        <SolidColorBrush x:Key="ExpanderChevronBackgroundPressed" Color="Transparent" />
+        <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="Transparent" />
+        <x:Double x:Key="ExpanderMinHeight">34</x:Double>
+        <Thickness x:Key="ExpanderHeaderPadding">8,0,4,0</Thickness>
+        <Thickness x:Key="ExpanderContentPadding">8,2,0,8</Thickness>
+      </Style.Resources>
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+
+    <Style Selector="ProgressBar.loading">
+      <Setter Property="Foreground" Value="#7ec59e" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="MinHeight" Value="2" />
+      <Setter Property="Height" Value="2" />
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
+  </Application.Styles>
+</Application>

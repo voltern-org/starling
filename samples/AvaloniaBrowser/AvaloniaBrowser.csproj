@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Starling.Samples.AvaloniaBrowser</RootNamespace>
+    <AssemblyName>Starling.AvaloniaBrowser</AssemblyName>
+    <!--
+      tools/run-avalonia-browser.sh passes StarlingAot for its Native AOT publish. A global PublishAot would also
+      turn on trim analysis in every engine library the sample references. Set here unconditionally, it would
+      apply its runtime switches to dotnet run.
+    -->
+    <PublishAot Condition="'$(StarlingAot)' == 'true'">true</PublishAot>
+    <!-- Report each trim and AOT warning at its call site, not one summary per assembly. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Mcp.Browser\Starling.Mcp.Browser.csproj" />
+  </ItemGroup>
+
+  <!-- The fonts the MAUI sample ships, embedded from that folder. -->
+  <ItemGroup>
+    <AvaloniaResource Include="..\MauiBrowser\Resources\Fonts\*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

@@ -82,7 +82,7 @@ A client takes its name from the `clientInfo` of its `initialize` request. The s
 
 ### In the samples
 
-The [Swift host](../samples/SwiftHost/README.md) and the [MAUI browser](../samples/MauiBrowser/README.md) have an MCP button at the right of the toolbar. It is green while the server is on. It opens a sidebar on the right of the page:
+The [Swift host](../samples/SwiftHost/README.md), the [MAUI browser](../samples/MauiBrowser/README.md) and the [Avalonia browser](../samples/AvaloniaBrowser/README.md) have an MCP button at the right of the toolbar. It is green while the server is on. It opens a sidebar on the right of the page:
 
 | Section | Content and controls |
 |---|---|

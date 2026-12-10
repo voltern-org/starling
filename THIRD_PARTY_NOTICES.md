@@ -337,7 +337,7 @@ Paths:
 
 - `src/Starling.Paint/Resources/Fonts/`: `Geist-Variable.ttf` and
   `GeistMono-Variable.ttf`, embedded in `Starling.Paint`
-- `samples/MauiBrowser/Resources/Fonts/`
+- `samples/MauiBrowser/Resources/Fonts/`, also embedded in `samples/AvaloniaBrowser`
 - `samples/UnoBrowser/Assets/Fonts/`
 - `testdata/fonts/weights/`: static instances of Geist at weights 300 to
   700, cut to Basic Latin and renamed Starling Weight Test
@@ -354,6 +354,16 @@ Packages: `Uno.Sdk` and the packages it brings in, such as `Uno.WinUI`. Only
 Source: <https://github.com/unoplatform/uno>
 
 License: Apache-2.0.
+
+## Avalonia
+
+Packages: `Avalonia`, `Avalonia.Desktop`, `Avalonia.Themes.Fluent` and the
+packages they bring in, such as SkiaSharp and HarfBuzzSharp. Only
+`samples/AvaloniaBrowser` uses them.
+
+Source: <https://github.com/AvaloniaUI/Avalonia>
+
+License: MIT.
 
 ## Goo
 
