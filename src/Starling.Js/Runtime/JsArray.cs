@@ -801,11 +801,16 @@ public sealed class JsArray : JsObject
         }
         else if (idx - count <= MaxDenseGap && idx < int.MaxValue)
         {
+            // A far-sparse element below idx keeps its bag entry and gets a
+            // placeholder slot; marking it a hole too would hide it.
             var holes = _holes ??= new HashSet<uint>();
             for (var j = count; j < idx; j++)
             {
                 _items.Add(JsValue.Undefined);
-                holes.Add(j);
+                if (!IsBag(j))
+                {
+                    holes.Add(j);
+                }
             }
 
             _items.Add(value);

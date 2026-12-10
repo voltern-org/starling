@@ -632,6 +632,19 @@ public class ArrayTests
         r.AsString.Should().Be("a3|truefalse|2false");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinaryownpropertykeys", "10.1.11.1 OrdinaryOwnPropertyKeys")]
+    [SpecFact]
+    public void Own_keys_keep_a_far_sparse_index_after_a_later_write_grows_the_array_past_it()
+    {
+        // a[100] lands far beyond the elements; a[101] then grows the array
+        // over index 100 while a[100] still exists.
+        var r = Eval(
+            "var a = []; a[100] = 1; a[40] = 1; a[101] = 2;" +
+            "var s = Object.keys(a).join() + '|' + Object.getOwnPropertyNames(a).join() + '|' + a[100];" +
+            "delete a[100]; s + '|' + Object.keys(a).join() + '|' + (100 in a);");
+        r.AsString.Should().Be("40,100,101|40,100,101,length|1|40,101|false");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-arrayaccumulation", "13.2.4.1 ArrayAccumulation")]
     [SpecFact]
     public void Spread_uses_a_replaced_array_iterator_next_after_earlier_spreads()
