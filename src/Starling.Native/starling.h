@@ -17,7 +17,8 @@ extern "C" {
  *
  * Between calls the engine runs the page on its own threads: the rest of a load, the work that the network,
  * sockets and workers queue, timers that come due and navigations the page starts. A call waits for at most
- * one short turn of that work. Once starling_session_destroy returns, none of it runs. The host loop, with
+ * one turn of that work. A turn aims at 8 ms, but a script, a layout or another step in progress finishes
+ * first, so a turn can take longer. Once starling_session_destroy returns, none of it runs. The host loop, with
  * frame_interval the display's frame period:
  *
  *     for (;;) {
@@ -84,7 +85,7 @@ int32_t starling_title(starling_session *session, char *buffer, size_t capacity,
 int32_t starling_click(starling_session *session, double x, double y);
 
 /*
- * One frame: runs up to 8 ms of the work queued for the page and the timers that came due, then scroll events,
+ * One frame: runs about 8 ms of the work queued for the page and the timers that came due, then scroll events,
  * one round of animation frame callbacks and layout. Call it once per display frame, then starling_render if
  * starling_needs_render returns 1. Page time is wall-clock time since the last navigation.
  */

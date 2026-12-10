@@ -1124,11 +1124,11 @@ public sealed partial class StarlingEngine
                                     var fonts = new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, progressiveHost);
                                     if (steps is null)
                                     {
-                                        await SettleAndFireLoadAsync(session, SettleMode.LivePage, fonts, tail).ConfigureAwait(false);
+                                        await SettleAndFireLoadAsync(session, SettleMode.LivePage, fonts, loadStop, tail).ConfigureAwait(false);
                                     }
                                     else
                                     {
-                                        await FireLoadInTurnsAsync(session, steps, fonts, tail).ConfigureAwait(false);
+                                        await FireLoadInTurnsAsync(session, steps, fonts, loadStop, tail).ConfigureAwait(false);
                                     }
                                 }
                             }
@@ -1706,7 +1706,7 @@ public sealed partial class StarlingEngine
         {
             await RunParserBlockingScriptsAsync(session, ct, CancellationToken.None).ConfigureAwait(false);
             await FinishParsingAsync(session, steps: null, ct).ConfigureAwait(false);
-            await SettleAndFireLoadAsync(session, SettleMode.Snapshot, fonts, ct).ConfigureAwait(false);
+            await SettleAndFireLoadAsync(session, SettleMode.Snapshot, fonts, loadStop: null, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -2100,6 +2100,7 @@ public sealed partial class StarlingEngine
         ScriptSession s,
         SettleMode mode,
         UsedFontFaceLoads fonts,
+        DocumentStop? loadStop,
         CancellationToken ct)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -2122,6 +2123,7 @@ public sealed partial class StarlingEngine
         // load event after subresources have settled, then one more drain pass
         // for listeners that schedule further work.
         ct.ThrowIfCancellationRequested();
+        loadStop?.LoadFiring();
         s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
         s.Session.FireLoad();
         clock.LoadFired();
@@ -2149,7 +2151,7 @@ public sealed partial class StarlingEngine
     /// ahead of real time, such a turn fires <c>load</c> at once, and the page settles after it in
     /// <see cref="PageSession.WhenLoadedAsync"/>.
     /// </summary>
-    private async Task FireLoadInTurnsAsync(ScriptSession s, LoadTail steps, UsedFontFaceLoads fonts, CancellationToken ct)
+    private async Task FireLoadInTurnsAsync(ScriptSession s, LoadTail steps, UsedFontFaceLoads fonts, DocumentStop loadStop, CancellationToken ct)
     {
         while (!steps.RunsToEnd)
         {
@@ -2173,9 +2175,10 @@ public sealed partial class StarlingEngine
         switch (steps.Clock)
         {
             case LoopClock.Stepped when steps.RunsToEnd:
-                await SettleAndFireLoadAsync(s, SettleMode.LivePage, fonts, ct).ConfigureAwait(false);
+                await SettleAndFireLoadAsync(s, SettleMode.LivePage, fonts, loadStop, ct).ConfigureAwait(false);
                 return;
             case LoopClock.Stepped or LoopClock.Wall:
+                loadStop.LoadFiring();
                 s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
                 s.Session.FireLoad();
                 await fonts.DisposeAsync().ConfigureAwait(false);

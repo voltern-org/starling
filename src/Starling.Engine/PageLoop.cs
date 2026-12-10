@@ -79,9 +79,8 @@ internal sealed class PageLoop
                 return;
             }
 
-            // Whole milliseconds, rounded up with one more, so the turn finds the timer due on a page clock that
-            // counts whole milliseconds.
-            var ms = (long)Math.Ceiling(Math.Max(0, wait.TotalMilliseconds)) + 1;
+            // Whole milliseconds, rounded up, so the turn finds the timer due.
+            var ms = (long)Math.Ceiling(Math.Max(0, wait.TotalMilliseconds));
             var at = Stopwatch.GetTimestamp() + ms * Stopwatch.Frequency / 1000;
             if (_armedFor != long.MaxValue && Math.Abs(at - _armedFor) < Stopwatch.Frequency / 1000)
             {

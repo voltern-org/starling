@@ -216,8 +216,9 @@ public sealed class PageLoopTests
         server.Hold("/held");
         server.Raw("/held", static () => ImageRouteServer.Response(200, "text/plain", "arrived"u8.ToArray()));
         server.Page("/after", "after");
-        server.Page("/page", "<title>start</title><script>"
-            + "fetch('/held').then(function (r) { return r.text(); }).then(function () { return fetch('/after'); });</script>");
+        // The page starts its fetch from a timer, so the request shows that the page runs between calls.
+        server.Page("/page", "<title>start</title><script>setTimeout(function () {"
+            + "fetch('/held').then(function (r) { return r.text(); }).then(function () { return fetch('/after'); }); }, 50);</script>");
         var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await server.Requested("/held").WaitAsync(HangGuard);

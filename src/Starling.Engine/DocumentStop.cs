@@ -13,6 +13,7 @@ internal sealed class DocumentStop
     private readonly Lock _lock = new();
     private Action? _abortFetches;
     private Action? _completeReadiness;
+    private bool _loadFiring;
 
     /// <summary>Cancelled once the document's load is stopped. A load that already fired <c>load</c> ignores
     /// it.</summary>
@@ -39,6 +40,31 @@ internal sealed class DocumentStop
         {
             _completeReadiness = null;
         }
+    }
+
+    /// <summary>The load is about to fire <c>load</c>, so <see cref="RequestUnlessLoadFired"/> no longer stops
+    /// it.</summary>
+    public void LoadFiring()
+    {
+        lock (_lock)
+        {
+            _loadFiring = true;
+        }
+    }
+
+    /// <summary>The stop of a host call that stops waiting for the load, from any thread. It stops the load only
+    /// while the load has not reached <c>load</c>; after that the page keeps running.</summary>
+    public void RequestUnlessLoadFired()
+    {
+        lock (_lock)
+        {
+            if (_loadFiring)
+            {
+                return;
+            }
+        }
+
+        Request();
     }
 
     /// <summary>A host stop, from any thread. The load applies it on the page thread at its next step, through

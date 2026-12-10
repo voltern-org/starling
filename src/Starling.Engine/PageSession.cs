@@ -21,7 +21,7 @@ namespace Starling.Engine;
 /// A navigation commits at the new page's first frame and returns. On the wall clock the session then runs the
 /// page by itself between host calls, on its own threads: the rest of the load, the tasks that fetches, sockets,
 /// workers and other sources queue, the timers that come due and the navigations the page starts. Each of its turns
-/// holds the session for a few milliseconds of tasks, so host calls interleave with it. The host calls
+/// aims at 8 ms and ends at the first step boundary after that, so host calls interleave with it. The host calls
 /// <see cref="AdvanceAsync"/> once per display frame for animation frame callbacks and rendering, and renders when
 /// <see cref="NeedsRenderAsync"/> is true. A host that shows nothing needs no frames. On a
 /// <see cref="ManualPageClock"/> nothing runs between host calls: AdvanceAsync and <see cref="WhenLoadedAsync"/> run
@@ -101,6 +101,27 @@ public sealed partial class PageSession : IAsyncDisposable
             }
 
             return true;
+        }
+    }
+
+    // A cancelled wait for the load stops the load as Stop does, until the load reaches load.
+    private void StopUnlessLoadFired()
+    {
+        lock (_stopLock)
+        {
+            if (_loading is not { } loading)
+            {
+                return;
+            }
+
+            if (loading.FirstFrameShown)
+            {
+                loading.Document.RequestUnlessLoadFired();
+            }
+            else
+            {
+                loading.Navigation.Cancel();
+            }
         }
     }
 
@@ -203,7 +224,7 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 if (_load is { } load)
                 {
-                    using (ct.Register(load.Loading.Document.Request))
+                    using (ct.Register(load.Loading.Document.RequestUnlessLoadFired))
                     {
                         await StepLoadAsync(budget: null).ConfigureAwait(false);
                     }
@@ -231,8 +252,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private async Task<PageState> WaitUntilSettledAsync(CancellationToken ct)
     {
-        // Stop does nothing once the shown page's load has fired load.
-        using var stopOnCancel = ct.Register(() => Stop());
+        using var stopOnCancel = ct.Register(StopUnlessLoadFired);
         for (var documents = 0; ; documents++)
         {
             var settle = await RunAsync(() => Task.FromResult(_settle), ct).ConfigureAwait(false);
