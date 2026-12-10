@@ -462,26 +462,35 @@ public class JsGeneratorTests
     }
 
     [TestMethod]
-    [Timeout(30_000)]
-    public void Abort_token_stops_a_loop_over_an_endless_generator()
+    [Timeout(60_000)]
+    public void Abort_token_stops_an_endless_generator_and_leaves_it_done()
     {
+        // Each source aborts inside the body of the generator in `it`: at its
+        // first resume, at a step a loop runs in place or compiled, and at a
+        // next() call in a compiled loop.
         string[] sources =
         [
-            "function* g() { for (let i = 0; ; i++) yield i; } var s = 0; for (const v of g()) s = (s + v) | 0;",
-            "function* g() { yield 0; let i = 0; for (;;) { i++; if (i < 0) yield i; } } for (const v of g()) { }",
+            "var it = (function* () { for (;;) { } })(); it.next();",
+            "var it = (function* () { for (;;) { } })(); for (const v of it) { }",
+            "var it = (function* () { yield 0; let i = 0; for (;;) { i++; if (i < 0) yield i; } })(); for (const v of it) { }",
+            "var it = (function* () { yield 0; yield 1; for (;;) { } })(); for (;;) { it.next(); }",
+            "function f(v) { return v; } var it = (function* () { for (let i = 0; ; i++) { if (i < 2) { yield f(i); } else { f(i); } } })(); for (;;) { it.next(); }",
         ];
         foreach (var source in sources)
         {
             foreach (var mode in new[] { JitMode.Off, JitMode.Eager })
             {
                 using var abort = new CancellationTokenSource();
-                var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram());
-                var vm = new JsVm(new JsRuntime { AbortToken = abort.Token }) { JitMode = mode };
+                var runtime = new JsRuntime { AbortToken = abort.Token };
+                var vm = new JsVm(runtime) { JitMode = mode };
                 abort.CancelAfter(TimeSpan.FromMilliseconds(100));
 
-                var run = () => vm.Run(chunk);
+                var run = () => vm.Run(JsCompiler.Compile(new JsParser(source).ParseProgram()));
 
                 run.Should().Throw<OperationCanceledException>($"{mode} must stop {source}");
+                runtime.AbortToken = CancellationToken.None;
+                vm.Run(JsCompiler.CompileForEval(new JsParser("JSON.stringify(it.next())").ParseProgram())).AsString
+                    .Should().Be("{\"done\":true}", $"{mode} must end the generator in {source}");
             }
         }
     }

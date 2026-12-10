@@ -859,6 +859,11 @@ public sealed partial class JsVm
             t_frameDepth++;
             return Dispatch(frame);
         }
+        catch (OperationCanceledException)
+        {
+            AbandonResumedBodies(prevCurrent);
+            throw;
+        }
         finally
         {
             t_barrierDepth--;

@@ -137,6 +137,21 @@ public sealed class SuspendedFrame
         AwaitReactions = null;
     }
 
+    /// <summary>Ends a body that an abort stopped mid-step. Its frame state is
+    /// gone, so it can never resume; a generator reports done and is no longer
+    /// running.</summary>
+    internal void Abandon()
+    {
+        Completed = true;
+        ClearContinuation();
+        AwaitReactions = null;
+        if (Generator is { } generator)
+        {
+            generator.Done = true;
+            generator.ExitResume();
+        }
+    }
+
     public void Resume(JsValue value, bool withThrow = false, bool withReturn = false)
     {
         if (Completed)
@@ -173,6 +188,11 @@ public sealed class SuspendedFrame
         {
             SetThrew(ex.Value);
             Thrown = ex;
+        }
+        catch (OperationCanceledException)
+        {
+            Abandon();
+            throw;
         }
         catch (Exception ex)
         {

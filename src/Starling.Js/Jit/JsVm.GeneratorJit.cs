@@ -80,7 +80,7 @@ public sealed partial class JsVm
         }
 
         // No finally: an abort leaves the thread's frame chain to the
-        // barrier that the host's run started, which restores it.
+        // barrier below it, which ends this generator and restores the chain.
         long result;
         try
         {

@@ -1019,6 +1019,11 @@ public sealed partial class JsVm
 
             return result;
         }
+        catch (OperationCanceledException)
+        {
+            AbandonResumedBodies(prevCurrent);
+            throw;
+        }
         finally
         {
             t_barrierDepth--;
@@ -1056,6 +1061,11 @@ public sealed partial class JsVm
             t_current = frame;
             t_frameDepth++;
             return Dispatch(frame);
+        }
+        catch (OperationCanceledException)
+        {
+            AbandonResumedBodies(prevCurrent);
+            throw;
         }
         finally
         {

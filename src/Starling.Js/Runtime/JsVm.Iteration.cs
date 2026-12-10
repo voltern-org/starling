@@ -166,6 +166,23 @@ public sealed partial class JsVm
         caller.Ip += ForOfDoneOffset(caller);
     }
 
+    /// <summary>An abort is unwinding a barrier whose caller was
+    /// <paramref name="barrierCaller"/>. Generators and async bodies that the
+    /// barrier resumed in place, or through compiled steps, are still linked
+    /// above it and marked running; ends each of them, so the abort reaches
+    /// the host as a cancellation and leaves no generator stuck running.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void AbandonResumedBodies(CallFrame? barrierCaller)
+    {
+        for (var frame = t_current; frame is not null && !ReferenceEquals(frame, barrierCaller); frame = frame.Caller)
+        {
+            if (frame.Suspension is { Completed: false } suspension)
+            {
+                suspension.Abandon();
+            }
+        }
+    }
+
     /// <summary>A throw left a generator resumed inside the loop; its frame is
     /// already released. Completes the generator as thrown and, for
     /// <see cref="Bytecode.Opcode.ForOfStep"/>, marks the record done so the
