@@ -50,6 +50,7 @@ Uno's macOS and Windows runtime assemblies report trim and AOT warnings. The pro
 ## Limits
 
 - The host advances and paints the whole page on a timer. While frames stay the same, it slows to one frame a second.
+- The scrollbar cannot be dragged or clicked.
 
 ## Agent tools
 

@@ -41,6 +41,46 @@ public class EngineRenderTests
     }
 
     [TestMethod]
+    public async Task Render_and_capture_of_an_overflowing_page_paint_no_scrollbars()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"starling-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var fixture = Path.Combine(dir, "page.html");
+        var rendered = Path.Combine(dir, "render.png");
+        var captured = Path.Combine(dir, "capture.png");
+
+        try
+        {
+            File.WriteAllText(fixture, """
+                <!doctype html><body style="margin:0;height:400px">
+                <div style="overflow:auto;width:60px;height:60px"><div style="height:300px"></div></div></body>
+                """);
+            var url = new Uri(fixture).AbsoluteUri;
+            var options = new RenderOptions(new ViewportSize(100, 80), 16f);
+            var engine = new StarlingEngine();
+
+            var result = await engine.RenderAsync(url, options, rendered);
+            var laid = await engine.LayoutPageAsync(url, options, CancellationToken.None);
+            laid.IsOk.Should().BeTrue(laid.IsErr ? laid.Error.Message : "");
+            using (var page = laid.Value)
+            {
+                engine.CaptureToPng(page, captured, fullPage: false);
+            }
+
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            foreach (var path in new[] { rendered, captured })
+            {
+                using var image = PngComparison.Load(path);
+                PngComparison.CountExact(image, (255, 255, 255, 255)).Should().Be(image.Width * image.Height, path);
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task Render_fetches_and_paints_local_image_via_file_url()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"starling-{Guid.NewGuid():N}");

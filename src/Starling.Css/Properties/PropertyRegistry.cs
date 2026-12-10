@@ -123,8 +123,7 @@ public static partial class PropertyRegistry
         PropertyId.PointerEvents,
         PropertyId.CaretColor,
         PropertyId.ColorScheme,
-        // CSS Scrollbars 1 §3/§4 — scrollbar-width and scrollbar-color are inherited.
-        PropertyId.ScrollbarWidth,
+        // CSS Scrollbars 1 §2: scrollbar-color is inherited. §3: scrollbar-width is not.
         PropertyId.ScrollbarColor,
         // CSS Lists 3 §2: list-style-* are inherited so a marker type set on
         // the list container applies to every list item descendant. `quotes`

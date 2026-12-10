@@ -75,7 +75,7 @@ public static class BoxHitTester
 
     /// <summary>
     /// Hit-test overload that also mirrors the painter's <c>position: sticky</c>
-    /// shift (scroll-model.md WP5): a sticky box's frame stays at its natural
+    /// shift: a sticky box's frame stays at its natural
     /// layout position, and <paramref name="stickyShifts"/> (the scroll store's
     /// <c>GetStickyShift</c>) supplies the paint-time translation, so a click
     /// on the stuck position lands on the sticky element. <paramref name="styleOf"/>
@@ -235,7 +235,7 @@ public static class BoxHitTester
             frameY = originY + box.Frame.Y;
         }
 
-        // Mirror the painter's sticky shift (scroll-model.md WP5): the frame
+        // Mirror the painter's sticky shift: the frame
         // is the natural layout position; the painted position adds the
         // store-computed shift, and so must the hit test.
         if (query.StickyShifts is not null && box.Element is { } stickyEl && BoxCoordinates.IsSticky(query.Frame.StyleOf(box)))
@@ -429,7 +429,7 @@ public static class BoxHitTester
                     continue;
                 }
 
-                if (kind is PaintStepKind.CollapsedTableBorders)
+                if (kind is PaintStepKind.CollapsedTableBorders or PaintStepKind.OverflowControls)
                 {
                     continue;
                 }

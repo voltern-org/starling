@@ -28,3 +28,13 @@ internal enum ScrollBoxFlags : byte
     /// scrolling area (CSS Overflow 3 §2.2).</summary>
     FixedPosition = 8,
 }
+
+/// <summary>The axes of a scroll container whose overflow is <c>auto</c> or <c>scroll</c>,
+/// on which a scrollbar can show (CSS Overflow 3 §3.1).</summary>
+[Flags]
+internal enum ScrollbarAxes : byte
+{
+    None = 0,
+    Horizontal = 1,
+    Vertical = 2,
+}

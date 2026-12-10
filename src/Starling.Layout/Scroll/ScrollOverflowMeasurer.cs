@@ -334,8 +334,33 @@ internal static class ScrollOverflowMeasurer
             rangeY = reverseY ? ScrollRange.Of(top, 0) : rangeY;
         }
 
-        store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY);
+        store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY, BarAxes(box));
     }
+
+    private static ScrollbarAxes BarAxes(Box.Box box)
+    {
+        if (box.Style is not { } style)
+        {
+            return ScrollbarAxes.None;
+        }
+
+        var axes = ScrollbarAxes.None;
+        if (IsUserScrollable(style.Get(PropertyId.OverflowX)))
+        {
+            axes |= ScrollbarAxes.Horizontal;
+        }
+
+        if (IsUserScrollable(style.Get(PropertyId.OverflowY)))
+        {
+            axes |= ScrollbarAxes.Vertical;
+        }
+
+        return axes;
+    }
+
+    private static bool IsUserScrollable(CssValue? value)
+        => value is CssKeyword { Name: var n }
+           && (n.Equals("auto", StringComparison.OrdinalIgnoreCase) || n.Equals("scroll", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The axes on which a flex container's start side is the right or bottom
