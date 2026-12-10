@@ -137,8 +137,6 @@ public sealed class PageSessionKeyboardScrollTests
     [DataRow("<input id=target type=color>", "Space")]
     [DataRow("<video id=target controls width=50 height=50></video>", "Space ArrowUp ArrowDown ArrowLeft ArrowRight")]
     [DataRow("<audio id=target controls></audio>", "Space ArrowUp ArrowDown ArrowLeft ArrowRight")]
-    [DataRow("<iframe id=target srcdoc=\"<p style='height:2000px'>x</p>\"></iframe>",
-        "ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space")]
     public async Task A_focused_control_keeps_each_navigation_key_from_the_page(string control, string keys)
     {
         using var files = new Pages();
@@ -160,6 +158,21 @@ public sealed class PageSessionKeyboardScrollTests
         }
 
         scrolled.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-keydown")]
+    public async Task PageDown_on_a_focused_iframe_scrolls_the_page()
+    {
+        using var files = new Pages();
+        var url = files.Write("frame.html", TallPage + "<iframe id=target srcdoc=\"<p style='height:2000px'>x</p>\"></iframe>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        var before = await session.FocusAsync("#target");
+
+        var state = await PressAsync(session, "PageDown");
+
+        state.ScrollY.Should().BeGreaterThan(before.ScrollY);
     }
 
     [TestMethod]

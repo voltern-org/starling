@@ -114,8 +114,9 @@ public static class HtmlKeyboard
 
     // The navigation keys that a focused element keeps from scrolling the page, even where the engine has no action
     // for them, because browsers use them there: to move an editing host's caret, a select's choice and a date or
-    // time input's fields, to activate a file or color input, to play, seek and set the volume of media with
-    // controls, and to scroll a frame's own document.
+    // time input's fields, to activate a file or color input, and to play, seek and set the volume of media with
+    // controls. A focused frame is not in the list: keys do not reach its document, so they scroll the page as the
+    // wheel over a frame does.
     private static bool KeepsNavigationKey(Document document, Element? element, string key)
     {
         var arrow = key is "ArrowUp" or "ArrowDown" or "ArrowLeft" or "ArrowRight";
@@ -137,7 +138,7 @@ public static class HtmlKeyboard
 
         return element.LocalName switch
         {
-            "select" or "iframe" or "frame" => true,
+            "select" => true,
             "input" => HtmlFormControls.InputType(element) switch
             {
                 "date" or "time" or "month" or "week" or "datetime-local" => true,
