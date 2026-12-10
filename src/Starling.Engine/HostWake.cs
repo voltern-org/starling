@@ -12,23 +12,40 @@ namespace Starling.Engine;
 /// </remarks>
 internal sealed class HostWake
 {
+    // Held across the host call, so a host that clears the callback knows no call is still running.
+    private readonly Lock _lock = new();
     private Action? _callback;
     // 1 while the next Signal may call the host.
     private int _armed = 1;
 
-    /// <summary>The host's callback, or null for none. Readable and settable from any thread.</summary>
+    /// <summary>The host's callback, or null for none. Readable and settable from any thread. Setting it waits
+    /// for a call in progress, so the old callback never runs once the setter returns.</summary>
     public Action? Callback
     {
         get => Volatile.Read(ref _callback);
-        set => Volatile.Write(ref _callback, value);
+        set
+        {
+            lock (_lock)
+            {
+                Volatile.Write(ref _callback, value);
+            }
+        }
     }
 
     /// <summary>Calls the host unless it was called since the last <see cref="Rearm"/>. Safe from any thread.</summary>
     public void Signal()
     {
-        if (Volatile.Read(ref _callback) is { } callback && Interlocked.Exchange(ref _armed, 0) == 1)
+        if (Volatile.Read(ref _callback) is null)
         {
-            callback();
+            return;
+        }
+
+        lock (_lock)
+        {
+            if (_callback is { } callback && Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                callback();
+            }
         }
     }
 

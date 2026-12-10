@@ -315,7 +315,7 @@ public sealed partial class PageSession : IAsyncDisposable
     /// <remarks>It runs on any thread, including engine threads that hold locks, and at most once between two
     /// session calls that run page script. It must not call the session or block: set a flag or signal the host
     /// loop, and clear that flag before the call that runs the work. Null calls nothing. Settable from any
-    /// thread.</remarks>
+    /// thread; the old callback does not run once the setter returns. Disposing the session clears it.</remarks>
     public Action? WorkQueued
     {
         get => _wake.Callback;
@@ -1009,6 +1009,8 @@ public sealed partial class PageSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // Cancelled loads complete their tasks, which would call the host after it has let go of the callback.
+        _wake.Callback = null;
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {

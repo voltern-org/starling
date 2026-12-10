@@ -95,7 +95,8 @@ typedef void (*starling_work_queued_callback)(void *context);
  * callback is NULL. Another thread queued it, a call left it over, or the page's load can take its next step. It
  * runs on any engine thread, possibly while the engine holds a lock, and at most once between two session calls
  * that run page script. It must not call the session or block: set a flag and wake the host loop. Timers that come
- * due later do not call it; the host's frames run them. Same thread rule as other calls.
+ * due later do not call it; the host's frames run them. Once a call that clears or replaces the callback returns,
+ * and once starling_session_destroy returns, the old callback does not run. Same thread rule as other calls.
  *
  * The host loop, with frame_interval the host's frame period:
  *

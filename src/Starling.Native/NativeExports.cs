@@ -51,6 +51,8 @@ public static unsafe partial class NativeExports
 
         try
         {
+            // Ending loads completes their tasks, which would otherwise call the host's callback after this returns.
+            native.SetWorkQueuedCallback(null);
             // Tool calls in flight hold the page, so end them before the page closes.
             native.StopMcp();
             // Once the session leaves the table no stop can reach its load, so end it here.
