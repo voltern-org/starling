@@ -1233,6 +1233,15 @@ public sealed partial class JsVm
                     _runtime.AbortToken.ThrowIfCancellationRequested();
                 }
 
+                // Simple opcodes run in RunFastOps, which keeps ip and sp in
+                // registers. It leaves the first opcode it cannot run for the
+                // switch below.
+                if (s_fastOps[code[ip]] != FastOp.None
+                    && RunFastOps(frame, code, stack, locals, ref ip, ref sp, ref maxSp, ref stepCount))
+                {
+                    goto NextOp;
+                }
+
                 var op = (Opcode)code[ip++];
                 switch (op)
                 {

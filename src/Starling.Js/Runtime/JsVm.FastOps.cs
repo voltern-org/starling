@@ -1,0 +1,667 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Js.Bytecode;
+
+namespace Starling.Js.Runtime;
+
+public sealed partial class JsVm
+{
+    /// <summary>The opcodes that <see cref="RunFastOps"/> may execute,
+    /// numbered densely so its switch compiles to one jump table. The opcode
+    /// values themselves are sparse, which splits a switch on them into
+    /// clusters joined by compare chains.</summary>
+    private enum FastOp : byte
+    {
+        None,
+        Nop,
+        LoadConst,
+        LoadTrue,
+        LoadFalse,
+        LoadNull,
+        LoadUndefined,
+        LoadZero,
+        DeclareLocal,
+        LoadLocal,
+        StoreLocal,
+        LoadCellLocal,
+        StoreCellLocal,
+        LoadUpvalue,
+        StoreUpvalue,
+        Pop,
+        Dup,
+        Dup2,
+        Swap,
+        Add,
+        Sub,
+        Mul,
+        Div,
+        Mod,
+        BitAnd,
+        BitOr,
+        BitXor,
+        Shl,
+        Shr,
+        Ushr,
+        Inc,
+        Dec,
+        StrictEq,
+        StrictNEq,
+        Lt,
+        LtEq,
+        Gt,
+        GtEq,
+        Not,
+        Jump,
+        JumpIfTrue,
+        JumpIfFalse,
+        JumpIfNotNullish,
+    }
+
+    /// <summary>The <see cref="FastOp"/> of each opcode byte, or
+    /// <see cref="FastOp.None"/>. Dispatch tests it before it calls out, so
+    /// other opcodes pay one load.</summary>
+    private static readonly FastOp[] s_fastOps = BuildFastOps();
+
+    private static FastOp[] BuildFastOps()
+    {
+        var table = new FastOp[256];
+        Opcode[] ops =
+        [
+            Opcode.Nop,
+            Opcode.LoadConst,
+            Opcode.LoadTrue,
+            Opcode.LoadFalse,
+            Opcode.LoadNull,
+            Opcode.LoadUndefined,
+            Opcode.LoadZero,
+            Opcode.DeclareLocal,
+            Opcode.LoadLocal,
+            Opcode.StoreLocal,
+            Opcode.LoadCellLocal,
+            Opcode.StoreCellLocal,
+            Opcode.LoadUpvalue,
+            Opcode.StoreUpvalue,
+            Opcode.Pop,
+            Opcode.Dup,
+            Opcode.Dup2,
+            Opcode.Swap,
+            Opcode.Add,
+            Opcode.Sub,
+            Opcode.Mul,
+            Opcode.Div,
+            Opcode.Mod,
+            Opcode.BitAnd,
+            Opcode.BitOr,
+            Opcode.BitXor,
+            Opcode.Shl,
+            Opcode.Shr,
+            Opcode.Ushr,
+            Opcode.Inc,
+            Opcode.Dec,
+            Opcode.StrictEq,
+            Opcode.StrictNEq,
+            Opcode.Lt,
+            Opcode.LtEq,
+            Opcode.Gt,
+            Opcode.GtEq,
+            Opcode.Not,
+            Opcode.Jump,
+            Opcode.JumpIfTrue,
+            Opcode.JumpIfFalse,
+            Opcode.JumpIfNotNullish,
+        ];
+        for (var i = 0; i < ops.Length; i++)
+        {
+            // The FastOp members follow the order of this list.
+            System.Diagnostics.Debug.Assert(((FastOp)(i + 1)).ToString() == ops[i].ToString());
+            table[(byte)ops[i]] = (FastOp)(i + 1);
+        }
+
+        return table;
+    }
+
+    /// <summary>Runs the simple opcodes that start at <paramref name="ipRef"/>
+    /// until one needs Dispatch: an opcode outside <see cref="FastOp"/>, an
+    /// operand outside its fast path (a non-Number operand for arithmetic, a
+    /// full operand stack, a non-Cell binding), or a back edge that the JIT
+    /// tier must observe. Such an opcode is left unexecuted at
+    /// <paramref name="ipRef"/>. Returns false when it executed nothing.</summary>
+    /// <remarks>Dispatch keeps ip, sp and the stack in memory because its
+    /// helpers take them by reference and its locals exceed what the JIT
+    /// tracks. This method holds them in registers. It never grows the stack,
+    /// switches frames, or runs code that can re-enter the VM, so it needs no
+    /// flush. Its frame exists only during the call, so it adds nothing to the
+    /// native cost of a barrier frame. Straight-line code always ends, so it
+    /// counts only back edges toward the abort check that Dispatch makes on
+    /// its step count. AggressiveOptimization compiles it optimized on first
+    /// call: cold scripts call it many times before tiering would promote it,
+    /// and NativeAOT code has no tiered profile either.</remarks>
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private bool RunFastOps(CallFrame frame, byte[] code, JsValue[] stack, JsValue[] locals,
+        ref int ipRef, ref int spRef, ref int maxSpRef, ref int stepRef)
+    {
+        const int AbortCheckMask = 0x3FF;
+        var ip = ipRef;
+        var sp = spRef;
+        var maxSp = maxSpRef;
+        var steps = stepRef;
+        bool condition;
+
+        while (true)
+        {
+            switch (s_fastOps[code[ip]])
+            {
+                case FastOp.Nop:
+                    ip += 1;
+                    break;
+
+                // ----- Constants -----
+                case FastOp.LoadConst:
+                    if (sp >= stack.Length)
+                    {
+                        goto Decline;
+                    }
+
+                    JsValue.Copy(in frame.Chunk.LiteralValues[code[ip + 1] | (code[ip + 2] << 8)], ref stack[sp++]);
+                    ip += 3;
+                    goto Pushed;
+                case FastOp.LoadTrue:
+                    if (sp >= stack.Length)
+                    {
+                        goto Decline;
+                    }
+
+                    stack[sp++] = JsValue.Boolean(true);
+                    ip += 1;
+                    goto Pushed;
+                case FastOp.LoadFalse:
+                    if (sp >= stack.Length)
+                    {
+                        goto Decline;
+                    }
+
+                    stack[sp++] = JsValue.Boolean(false);
+                    ip += 1;
+                    goto Pushed;
+                case FastOp.LoadNull:
+                    if (sp >= stack.Length)
+                    {
+                        goto Decline;
+                    }
+
+                    stack[sp++] = JsValue.Null;
+                    ip += 1;
+                    goto Pushed;
+                case FastOp.LoadUndefined:
+                    if (sp >= stack.Length)
+                    {
+                        goto Decline;
+                    }
+
+                    stack[sp++] = default;
+                    ip += 1;
+                    goto Pushed;
+                case FastOp.LoadZero:
+                    if (sp >= stack.Length)
+                    {
+                        goto Decline;
+                    }
+
+                    stack[sp++] = JsValue.Number(0);
+                    ip += 1;
+                    goto Pushed;
+
+                // ----- Locals -----
+                case FastOp.DeclareLocal:
+                    locals[code[ip + 1] | (code[ip + 2] << 8)] = default;
+                    ip += 3;
+                    break;
+                case FastOp.LoadLocal:
+                    {
+                        ref var local = ref locals[code[ip + 1] | (code[ip + 2] << 8)];
+                        if (sp >= stack.Length)
+                        {
+                            goto Decline;
+                        }
+
+                        JsValue.Copy(in local, ref stack[sp++]);
+                        ip += 3;
+                        goto Pushed;
+                    }
+                case FastOp.StoreLocal:
+                    JsValue.Copy(in stack[--sp], ref locals[code[ip + 1] | (code[ip + 2] << 8)]);
+                    ip += 3;
+                    break;
+                case FastOp.LoadCellLocal:
+                    {
+                        if (sp >= stack.Length
+                            || locals[code[ip + 1] | (code[ip + 2] << 8)].AsObjectOrNull is not Cell cell)
+                        {
+                            goto Decline;
+                        }
+
+                        JsValue.Copy(in cell.Value, ref stack[sp++]);
+                        ip += 3;
+                        goto Pushed;
+                    }
+                case FastOp.StoreCellLocal:
+                    {
+                        if (locals[code[ip + 1] | (code[ip + 2] << 8)].AsObjectOrNull is not Cell cell)
+                        {
+                            goto Decline;
+                        }
+
+                        JsValue.Copy(in stack[--sp], ref cell.Value);
+                        ip += 3;
+                        break;
+                    }
+                case FastOp.LoadUpvalue:
+                    {
+                        // Every upvalue is a Cell; Dispatch handles the rest.
+                        if (sp >= stack.Length
+                            || frame.Upvalues is not JsValue[] upvalues
+                            || upvalues[code[ip + 1] | (code[ip + 2] << 8)].AsObjectOrNull is not Cell cell)
+                        {
+                            goto Decline;
+                        }
+
+                        JsValue.Copy(in cell.Value, ref stack[sp++]);
+                        ip += 3;
+                        goto Pushed;
+                    }
+                case FastOp.StoreUpvalue:
+                    {
+                        if (frame.Upvalues is not JsValue[] upvalues
+                            || upvalues[code[ip + 1] | (code[ip + 2] << 8)].AsObjectOrNull is not Cell cell)
+                        {
+                            goto Decline;
+                        }
+
+                        JsValue.Copy(in stack[--sp], ref cell.Value);
+                        ip += 3;
+                        break;
+                    }
+
+                // ----- Stack manipulation -----
+                case FastOp.Pop:
+                    sp--;
+                    ip += 1;
+                    break;
+                case FastOp.Dup:
+                    if (sp >= stack.Length)
+                    {
+                        goto Decline;
+                    }
+
+                    JsValue.Copy(in stack[sp - 1], ref stack[sp]);
+                    sp++;
+                    ip += 1;
+                    goto Pushed;
+                case FastOp.Dup2:
+                    // (..., a, b) → (..., a, b, a, b)
+                    if (sp + 1 >= stack.Length)
+                    {
+                        goto Decline;
+                    }
+
+                    JsValue.Copy(in stack[sp - 2], ref stack[sp]);
+                    JsValue.Copy(in stack[sp - 1], ref stack[sp + 1]);
+                    sp += 2;
+                    ip += 1;
+                    goto Pushed;
+                case FastOp.Swap:
+                    {
+                        var b = stack[sp - 1];
+                        stack[sp - 1] = stack[sp - 2];
+                        stack[sp - 2] = b;
+                        ip += 1;
+                        break;
+                    }
+
+                // ----- Number arithmetic (§6.1.6.1) -----
+                // Bitwise operands go through ToInt32 (§7.1.6); shift counts
+                // use their low five bits.
+                case FastOp.Add:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(a + b);
+                        goto Binary;
+                    }
+                case FastOp.Sub:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(a - b);
+                        goto Binary;
+                    }
+                case FastOp.Mul:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(a * b);
+                        goto Binary;
+                    }
+                case FastOp.Div:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(a / b);
+                        goto Binary;
+                    }
+                case FastOp.Mod:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(NumberRemainder(a, b));
+                        goto Binary;
+                    }
+                case FastOp.BitAnd:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(NumberToInt32(a) & NumberToInt32(b));
+                        goto Binary;
+                    }
+                case FastOp.BitOr:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(NumberToInt32(a) | NumberToInt32(b));
+                        goto Binary;
+                    }
+                case FastOp.BitXor:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(NumberToInt32(a) ^ NumberToInt32(b));
+                        goto Binary;
+                    }
+                case FastOp.Shl:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(NumberToInt32(a) << (NumberToInt32(b) & 31));
+                        goto Binary;
+                    }
+                case FastOp.Shr:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number(NumberToInt32(a) >> (NumberToInt32(b) & 31));
+                        goto Binary;
+                    }
+                case FastOp.Ushr:
+                    {
+                        if (!Numbers(stack, sp, out var a, out var b))
+                        {
+                            goto Decline;
+                        }
+
+                        stack[sp - 2] = JsValue.Number((uint)NumberToInt32(a) >> (NumberToInt32(b) & 31));
+                        goto Binary;
+                    }
+                case FastOp.Inc:
+                case FastOp.Dec:
+                    {
+                        ref var top = ref stack[sp - 1];
+                        if (top.Kind != JsValueKind.Number)
+                        {
+                            goto Decline;
+                        }
+
+                        top = JsValue.Number(top.NumericPayload + ((Opcode)code[ip] == Opcode.Inc ? 1 : -1));
+                        ip += 1;
+                        break;
+                    }
+
+                // ----- Comparison -----
+                // §7.2.16 IsStrictlyEqual neither throws nor runs user code,
+                // so every operand pair stays here.
+                case FastOp.StrictEq:
+                case FastOp.StrictNEq:
+                    {
+                        ref readonly var a = ref stack[sp - 2];
+                        ref readonly var b = ref stack[sp - 1];
+                        bool equal;
+                        if (a.Kind == JsValueKind.Number && b.Kind == JsValueKind.Number)
+                        {
+                            // A NaN operand makes == false, as in JS.
+                            equal = a.NumericPayload == b.NumericPayload;
+                        }
+                        else
+                        {
+                            equal = JsValue.StrictEquals(a, b);
+                        }
+
+                        condition = equal == ((Opcode)code[ip] == Opcode.StrictEq);
+                        sp -= 2;
+                        ip += 1;
+                        goto Condition;
+                    }
+                case FastOp.Lt:
+                case FastOp.LtEq:
+                case FastOp.Gt:
+                case FastOp.GtEq:
+                    {
+                        ref readonly var a = ref stack[sp - 2];
+                        ref readonly var b = ref stack[sp - 1];
+                        if (a.Kind != JsValueKind.Number || b.Kind != JsValueKind.Number)
+                        {
+                            goto Decline;
+                        }
+
+                        // §7.2.13 IsLessThan: a NaN operand makes every C#
+                        // ordering false, as the undefined result does in JS.
+                        var x = a.NumericPayload;
+                        var y = b.NumericPayload;
+                        condition = (Opcode)code[ip] switch
+                        {
+                            Opcode.Lt => x < y,
+                            Opcode.LtEq => x <= y,
+                            Opcode.Gt => x > y,
+                            _ => x >= y,
+                        };
+                        sp -= 2;
+                        ip += 1;
+                        goto Condition;
+                    }
+                case FastOp.Not:
+                    {
+                        ref var top = ref stack[sp - 1];
+                        top = JsValue.Boolean(!ToBooleanFast(in top));
+                        ip += 1;
+                        break;
+                    }
+
+                // ----- Control flow -----
+                case FastOp.Jump:
+                    {
+                        var d = ReadI32At(code, ip + 1);
+                        if (d < 0 && JitMode != Jit.JitMode.Off)
+                        {
+                            goto Decline;
+                        }
+
+                        ip += 5 + d;
+                        if (d < 0)
+                        {
+                            goto BackEdge;
+                        }
+
+                        break;
+                    }
+                case FastOp.JumpIfTrue:
+                    {
+                        var d = ReadI32At(code, ip + 1);
+                        if (d < 0 && JitMode != Jit.JitMode.Off)
+                        {
+                            goto Decline;
+                        }
+
+                        if (!ToBooleanFast(in stack[--sp]))
+                        {
+                            ip += 5;
+                            break;
+                        }
+
+                        ip += 5 + d;
+                        if (d < 0)
+                        {
+                            goto BackEdge;
+                        }
+
+                        break;
+                    }
+                case FastOp.JumpIfFalse:
+                    {
+                        var d = ReadI32At(code, ip + 1);
+                        if (ToBooleanFast(in stack[--sp]))
+                        {
+                            ip += 5;
+                            break;
+                        }
+
+                        ip += 5 + d;
+                        if (d < 0)
+                        {
+                            goto BackEdge;
+                        }
+
+                        break;
+                    }
+                case FastOp.JumpIfNotNullish:
+                    {
+                        var d = ReadI32At(code, ip + 1);
+                        ip += stack[--sp].IsNullish ? 5 : 5 + d;
+                        break;
+                    }
+
+                default:
+                    goto Decline;
+            }
+
+            goto Next;
+
+        Binary:
+            sp--;
+            ip += 1;
+            goto Next;
+
+        // A comparison result feeds a conditional jump right after it
+        // without a trip through the operand stack.
+        Condition:
+            {
+                var jump = (Opcode)code[ip];
+                if (jump != Opcode.JumpIfFalse && jump != Opcode.JumpIfTrue)
+                {
+                    stack[sp++] = JsValue.Boolean(condition);
+                    goto Pushed;
+                }
+
+                var d = ReadI32At(code, ip + 1);
+                if (jump == Opcode.JumpIfTrue && d < 0 && JitMode != Jit.JitMode.Off)
+                {
+                    // Dispatch runs the jump and reports the back edge.
+                    stack[sp++] = JsValue.Boolean(condition);
+                    maxSp = Math.Max(maxSp, sp);
+                    goto Decline;
+                }
+
+                if (condition != (jump == Opcode.JumpIfTrue))
+                {
+                    ip += 5;
+                    goto Next;
+                }
+
+                ip += 5 + d;
+                if (d >= 0)
+                {
+                    goto Next;
+                }
+            }
+
+        BackEdge:
+            if ((++steps & AbortCheckMask) == 0)
+            {
+                _runtime.AbortToken.ThrowIfCancellationRequested();
+            }
+
+            goto Next;
+
+        Pushed:
+            if (sp > maxSp)
+            {
+                maxSp = sp;
+            }
+
+        Next:
+            continue;
+
+        Decline:
+            break;
+        }
+
+        var executed = ip != ipRef;
+        ipRef = ip;
+        spRef = sp;
+        maxSpRef = maxSp;
+        stepRef = steps;
+        return executed;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ReadI32At(byte[] code, int at) =>
+        code[at] | (code[at + 1] << 8) | (code[at + 2] << 16) | (code[at + 3] << 24);
+
+    /// <summary>§7.1.2 ToBoolean with the Boolean and Number cases inline. A
+    /// Number is false for ±0 and NaN, the only values whose magnitude is not
+    /// greater than 0; a Boolean payload is 1 or 0.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool ToBooleanFast(in JsValue v) =>
+        v.Kind is JsValueKind.Boolean or JsValueKind.Number
+            ? Math.Abs(v.NumericPayload) > 0
+            : JsValue.ToBoolean(v);
+
+    /// <summary>Reads the two operands on top of <paramref name="stack"/>
+    /// when both are Numbers.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Numbers(JsValue[] stack, int sp, out double a, out double b)
+    {
+        ref readonly var left = ref stack[sp - 2];
+        ref readonly var right = ref stack[sp - 1];
+        a = left.NumericPayload;
+        b = right.NumericPayload;
+        return left.Kind == JsValueKind.Number && right.Kind == JsValueKind.Number;
+    }
+}

@@ -189,6 +189,25 @@ public readonly struct JsValue : IEquatable<JsValue>
     /// Meaningless for other kinds.</summary>
     internal double NumericPayload => _num;
 
+    /// <summary>The Object value, or null for any other kind.</summary>
+    internal JsObject? AsObjectOrNull => Kind == JsValueKind.Object ? (JsObject)_ref! : null;
+
+    /// <summary>Writes <paramref name="source"/> to <paramref name="slot"/>.
+    /// Undefined, Null, Boolean and Number hold no reference, so their copy
+    /// skips the GC write barrier.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Copy(in JsValue source, ref JsValue slot)
+    {
+        if (source.Kind <= JsValueKind.Number)
+        {
+            slot = new JsValue(source.Kind, source._num);
+        }
+        else
+        {
+            slot = source;
+        }
+    }
+
     public bool AsBool => Kind == JsValueKind.Boolean
         ? _num != 0
         : throw new InvalidOperationException($"value is {Kind}, not Boolean");
