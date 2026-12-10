@@ -2,7 +2,7 @@
 
 A macOS AppKit app that shows one page drawn by the Starling engine. It calls the engine through the C interface in [starling.h](../../src/Starling.Native/starling.h).
 
-A bar sweeps along the top of the page until the page fires `load`. It also shows when any engine call takes longer than 150 ms. For a page with scripts, the engine returns at the page's first frame. Each frame of the app then runs up to 8 ms of the rest of the load, so input reaches the page while it loads. Between frames the app sleeps until the engine reports queued work, such as a network response or the load's next step, and runs it at once without a frame. The stop button stops the rest of the load. The mouse pointer takes the shape the page asks for, such as a hand over a link. Cut, Copy and Paste in the Edit menu, and their Command shortcuts, exchange plain text between the page and the macOS clipboard.
+A bar sweeps along the top of the page until the page fires `load`. It also shows when any engine call takes longer than 150 ms. For a page with scripts, the engine returns at the page's first frame and runs the rest of the load on its own threads, so input reaches the page while it loads. The app calls the engine once per frame, every 33 ms, to run animation frames and draws when the page changed. The stop button stops the rest of the load. The mouse pointer takes the shape the page asks for, such as a hand over a link. Cut, Copy and Paste in the Edit menu, and their Command shortcuts, exchange plain text between the page and the macOS clipboard.
 
 ## Run with the script
 
