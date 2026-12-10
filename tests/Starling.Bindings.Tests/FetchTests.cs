@@ -438,6 +438,47 @@ public sealed class FetchTests
 
     [Spec.SpecFact]
     [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#http-network-fetch", "HTTP-network fetch")]
+    public async Task A_body_reader_reads_bytes_that_arrived_while_the_body_stays_open()
+    {
+        var hold = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            ctx.Response.ContentLength64 = LargeBodyLength;
+            ctx.Response.OutputStream.Write(PatternBytes(1000));
+            await ctx.Response.OutputStream.FlushAsync().ConfigureAwait(false);
+            await hold.Task.ConfigureAwait(false);
+        });
+        var env = NewEnv(server.BaseUrl);
+        try
+        {
+            Eval(env.Runtime, CheckPattern + $$"""
+                globalThis.result = null;
+                fetch('{{server.BaseUrl}}/held').then(function (r) {
+                    var reader = r.body.getReader(), offset = 0;
+                    function next() {
+                        return reader.read().then(function (step) {
+                            var wrong = check(step.value, offset);
+                            offset += step.value.length;
+                            if (wrong !== null || offset >= 1000) { globalThis.result = offset + ':' + wrong; return; }
+                            return next();
+                        });
+                    }
+                    return next();
+                }).catch(function (e) { globalThis.result = 'rejected: ' + e; });
+                """);
+
+            await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("result").IsString);
+
+            env.Runtime.GetGlobal("result").AsString.Should().Be("1000:null");
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
+    }
+
+    [Spec.SpecFact]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#http-network-fetch", "HTTP-network fetch")]
     public async Task An_unread_body_does_not_hold_pending_fetch_work()
     {
         var body = PatternBytes(LargeBodyLength);
