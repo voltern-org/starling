@@ -80,7 +80,15 @@ internal static class JitMembers
     public static readonly Type[] FunctionDelegates =
         [typeof(JitFunction0), typeof(JitFunction1), typeof(JitFunction2), typeof(JitFunction3), typeof(JitFunction4)];
 
-    public static readonly MethodInfo[] FunctionInvokes = Array.ConvertAll(FunctionDelegates, t => Required(t.GetMethod("Invoke")));
+    // Each type is named here, not read from FunctionDelegates, so the trimmer keeps each Invoke.
+    public static readonly MethodInfo[] FunctionInvokes =
+    [
+        Required(typeof(JitFunction0).GetMethod("Invoke")),
+        Required(typeof(JitFunction1).GetMethod("Invoke")),
+        Required(typeof(JitFunction2).GetMethod("Invoke")),
+        Required(typeof(JitFunction3).GetMethod("Invoke")),
+        Required(typeof(JitFunction4).GetMethod("Invoke")),
+    ];
 
     public static readonly FieldInfo[] EntryBodies =
     [
