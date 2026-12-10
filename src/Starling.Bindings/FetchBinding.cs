@@ -388,6 +388,29 @@ public static class FetchBinding
         return new PendingLoadScope(all, load);
     }
 
+    /// <summary>Counts work that delays the document's <c>load</c> event while it is not on the network, such as
+    /// a queued task that loads a frame's document. Unlike <see cref="TrackLoadWork"/>, the fetches in flight do
+    /// not wait for it.</summary>
+    internal static IDisposable DelayLoad(JsRuntime runtime)
+    {
+        var load = PendingLoadWork.GetValue(runtime, static _ => new PendingFetchCounter());
+        load.Increment();
+        return new LoadDelayScope(load);
+    }
+
+    private sealed class LoadDelayScope(PendingFetchCounter load) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                load.Decrement();
+            }
+        }
+    }
+
     private sealed class PendingFetchCounter
     {
         private readonly Lock _lock = new();

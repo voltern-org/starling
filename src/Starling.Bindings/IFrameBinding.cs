@@ -479,7 +479,15 @@ public static partial class IFrameBinding
             ShowErrorDocument(EnsureContext(frame), sandboxingFlags);
             if (WindowEventLoop.For(parentRealm) is { } errorLoop)
             {
-                errorLoop.Post(() => FireLoad(parentRealm, frame));
+                // HTML: the frame delays its container's load event until its own load fires.
+                var errorLoad = WindowBinding.RuntimeForRealm(parentRealm) is { } errorRuntime ? FetchBinding.DelayLoad(errorRuntime) : null;
+                errorLoop.Post(() =>
+                {
+                    using (errorLoad)
+                    {
+                        FireLoad(parentRealm, frame);
+                    }
+                });
             }
             else
             {
@@ -508,7 +516,10 @@ public static partial class IFrameBinding
 
         // HTML runs the load as a navigation: the fetch runs on a worker, and only
         // its completion, posted as a task to the page's event loop, touches a realm.
+        // The frame delays its container's load event until its own load ends, including
+        // while that task waits in the queue.
         var pending = parentRuntime is null ? null : FetchBinding.TrackLoadWork(parentRuntime);
+        var loadDelay = parentRuntime is null ? null : FetchBinding.DelayLoad(parentRuntime);
         var load = Task.Run(async () =>
         {
             using var pendingFetch = pending;
@@ -540,9 +551,16 @@ public static partial class IFrameBinding
                     }
 
                     settled = true;
-                    if (fireLoad && !token.IsCancellationRequested)
+                    try
                     {
-                        FireLoad(parentRealm, frame);
+                        if (fireLoad && !token.IsCancellationRequested)
+                        {
+                            FireLoad(parentRealm, frame);
+                        }
+                    }
+                    finally
+                    {
+                        loadDelay?.Dispose();
                     }
 
                     EndFrameFetch(frame, fetch);
