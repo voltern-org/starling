@@ -231,6 +231,54 @@ public ref partial struct JsParser
     /// spares the thread-static read; a ref struct stays on one thread.</summary>
     private nint _deepestStackPassed;
 
+    private ListPool<Expression>? _expressionLists;
+    private ListPool<Statement>? _statementLists;
+    private ListPool<VariableDeclarator>? _declaratorLists;
+
+    private ListPool<Expression> ExpressionLists => _expressionLists ??= new();
+
+    private ListPool<Statement> StatementLists => _statementLists ??= new();
+
+    private ListPool<VariableDeclarator> DeclaratorLists => _declaratorLists ??= new();
+
+    /// <summary>Lists that the parser fills while it parses a construct and
+    /// then copies into an exact-size array for the tree. A list nested in
+    /// another takes its own; a finished list is cleared and reused.</summary>
+    private sealed class ListPool<T>
+    {
+        private readonly Stack<List<T>> _free = new();
+
+        public List<T> Rent() => _free.TryPop(out var list) ? list : [];
+
+        public T[] ToArray(List<T> list)
+        {
+            T[] items = list.Count == 0 ? [] : list.ToArray();
+            Return(list);
+            return items;
+        }
+
+        public void Return(List<T> list)
+        {
+            list.Clear();
+            _free.Push(list);
+        }
+    }
+
+    /// <summary>The statements of a block or body for the tree: the lowered
+    /// statements when it declares <c>using</c>, or else an exact-size copy.
+    /// Returns <paramref name="body"/> to the pool.</summary>
+    private IReadOnlyList<Statement> FinishStatementList(List<Statement> body)
+    {
+        var lowered = LowerUsingScope(body);
+        if (ReferenceEquals(lowered, body))
+        {
+            return StatementLists.ToArray(body);
+        }
+
+        StatementLists.Return(body);
+        return lowered;
+    }
+
     /// <summary>The token's text as a string shared by every token with the same text in this parse.</summary>
     private string Name(in JsToken token) => Intern(token.LexemeSpan);
 
@@ -1425,14 +1473,14 @@ public ref partial struct JsParser
         finally { _disallowInDepth = savedNoIn; }
     }
 
-    private List<Expression> ParseArgumentList()
+    private Expression[] ParseArgumentList()
     {
-        var args = new List<Expression>();
         if (Check(JsTokenKind.RParen))
         {
-            return args;
+            return [];
         }
 
+        var args = ExpressionLists.Rent();
         _callArgumentDepth++;
         try
         {
@@ -1443,7 +1491,7 @@ public ref partial struct JsParser
             _callArgumentDepth--;
         }
 
-        return args;
+        return ExpressionLists.ToArray(args);
     }
 
     private void ParseArguments(List<Expression> args)

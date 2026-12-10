@@ -362,7 +362,7 @@ public ref partial struct JsParser
 
         try
         {
-            var body = new List<Statement>();
+            var body = StatementLists.Rent();
             // The directive prologue can flip this body to strict.
             ScanDirectivePrologue(body, isProgram: false);
             while (!Check(JsTokenKind.RBrace) && !Check(JsTokenKind.EndOfFile))
@@ -375,7 +375,7 @@ public ref partial struct JsParser
             // §15.2.1 — the FunctionBody's own lexical/var early errors.
             CheckScopeEarlyErrors(body, ScopeKind.TopLevel);
             _lastBodyContainsUseStrict = _prologueHadUseStrict;
-            var block = new BlockStatement(LowerUsingScope(body), start, end);
+            var block = new BlockStatement(FinishStatementList(body), start, end);
             return new ParsedBody(new ParsedFunctionBody(block), _strict, _prologueHadUseStrict, entry);
         }
         finally

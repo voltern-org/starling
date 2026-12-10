@@ -274,7 +274,7 @@ public ref partial struct JsParser
         _disallowInDepth = 0;
         try
         {
-            var body = new List<Statement>();
+            var body = StatementLists.Rent();
             while (!Check(JsTokenKind.RBrace) && !Check(JsTokenKind.EndOfFile))
             {
                 body.Add(ParseStatement());
@@ -285,7 +285,7 @@ public ref partial struct JsParser
             // §14.2.1 — Block early errors: no duplicate LexicallyDeclaredNames
             // and no lexical/var collision.
             CheckScopeEarlyErrors(body, ScopeKind.Block);
-            return new BlockStatement(LowerUsingScope(body), start, end);
+            return new BlockStatement(FinishStatementList(body), start, end);
         }
         finally
         {
@@ -967,7 +967,7 @@ public ref partial struct JsParser
 
     private VariableDeclaration ParseVarBody(string kind, JsPosition start)
     {
-        var decls = new List<VariableDeclarator>();
+        var declarators = DeclaratorLists.Rent();
         while (true)
         {
             var dstart = _current.Start;
@@ -988,13 +988,14 @@ public ref partial struct JsParser
                 init = ParseAssignment();
             }
 
-            decls.Add(new VariableDeclarator(idNode, init, dstart,
+            declarators.Add(new VariableDeclarator(idNode, init, dstart,
                 (init ?? idNode).End));
             if (!Match(JsTokenKind.Comma))
             {
                 break;
             }
         }
+        var decls = DeclaratorLists.ToArray(declarators);
         var end = decls[^1].End;
         var result = new VariableDeclaration(kind, decls, start, end);
         // §14.3.1.1 — a single LexicalDeclaration's BoundNames must have no
