@@ -187,6 +187,12 @@ public static class ArrayCtor
     /// <summary>§7.1.20 LengthOfArrayLike — 0 … 2^53-1.</summary>
     private static long ToLength(JsRealm realm, JsObject obj)
     {
+        // An array's length is an own data property: reading it runs no code.
+        if (obj is JsArray array)
+        {
+            return array.LengthLong;
+        }
+
         var vm = realm.ActiveVm;
         var v = AbstractOperations.Get(vm, obj, "length");
         var prim = AbstractOperations.ToPrimitive(vm, v, "number");
@@ -297,6 +303,11 @@ public static class ArrayCtor
 
     private static void SetLengthThrow(JsRealm realm, JsObject obj, long len)
     {
+        if (obj is JsArray array && array.TrySetLength(len))
+        {
+            return;
+        }
+
         if (!AbstractOperations.Set(realm.ActiveVm, obj, "length", JsValue.Number(len)))
         {
             throw new JsThrow(realm.NewTypeError("Cannot assign to read only property 'length'"));
@@ -499,6 +510,11 @@ public static class ArrayCtor
 
     private static JsValue Pop(JsRealm realm, JsValue thisV)
     {
+        if (thisV.IsObject && thisV.AsObject is JsArray dense && dense.TryPopDense(out var last))
+        {
+            return last;
+        }
+
         var obj = ThisObject(realm, thisV);
         var len = ToLength(realm, obj);
         if (len == 0)
@@ -767,6 +783,11 @@ public static class ArrayCtor
             args[0] = a;
             args[1] = b;
             var r = AbstractOperations.Call(realm.ActiveVm, cmpFn, JsValue.Undefined, args);
+            if (r.IsNumber)
+            {
+                return double.IsNaN(r.AsNumber) ? 0 : r.AsNumber;
+            }
+
             var prim = AbstractOperations.ToPrimitive(realm.ActiveVm, r, "number");
             var n = JsValue.ToNumber(prim);
             return double.IsNaN(n) ? 0 : n;
@@ -986,6 +1007,14 @@ public static class ArrayCtor
                 throw new JsThrow(realm.NewTypeError("Concat result would exceed the maximum array-like length"));
             }
 
+            if (source is JsArray src && target is JsArray dst && !ReferenceEquals(src, dst)
+                && src.TryGetDenseSpan(out var items) && items.Length == len
+                && dst.TryCreateDenseRange(n, items))
+            {
+                n += len;
+                return;
+            }
+
             for (long i = 0; i < len; i++)
             {
                 if (TryGetElement(realm, source, i, out var el))
@@ -1027,6 +1056,16 @@ public static class ArrayCtor
         var end = args.Length > 1 && !args[1].IsUndefined ? ClampRelative(ToIntegerOrInfinity(realm, args[1]), len) : len;
         var result = SpeciesCreateArray(realm, obj, Math.Max(0, end - start));
         long to = 0;
+        // Every index in the range is an own plain element, so the reads run
+        // no code and skip nothing.
+        if (start < end && obj is JsArray src && result is JsArray dst && !ReferenceEquals(src, dst)
+            && src.TryGetDenseSpan(out var items) && end <= items.Length
+            && dst.TryCreateDenseRange(0, items[(int)start..(int)end]))
+        {
+            to = end - start;
+            start = end;
+        }
+
         for (var i = start; i < end; i++)
         {
             if (TryGetElement(realm, obj, i, out var v))
@@ -1191,6 +1230,14 @@ public static class ArrayCtor
         {
             from = fromEnd ? len - 1 : 0;
         }
+        // The coercions above may have run user code, so the array is checked
+        // now. Every index below length is then an own plain element.
+        if (obj is JsArray dense && dense.TryGetDenseSpan(out var items) && items.Length == len)
+        {
+            var found = fromEnd ? LastIndexOfStrict(items, target, from) : IndexOfStrict(items, target, from);
+            return JsValue.Number(found);
+        }
+
         if (fromEnd)
         {
             for (var i = from; i >= 0; i--)
@@ -1214,6 +1261,48 @@ public static class ArrayCtor
         return JsValue.Number(-1);
     }
 
+    /// <summary>IsStrictlyEqual search over plain elements from
+    /// <paramref name="from"/> up; -1 when absent.</summary>
+    private static long IndexOfStrict(ReadOnlySpan<JsValue> items, JsValue target, long from)
+    {
+        if (target.IsNumber)
+        {
+            var d = target.AsNumber;
+            for (var i = from; i < items.Length; i++)
+            {
+                if (items[(int)i].IsNumber && items[(int)i].AsNumber == d)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        for (var i = from; i < items.Length; i++)
+        {
+            if (JsValue.StrictEquals(items[(int)i], target))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static long LastIndexOfStrict(ReadOnlySpan<JsValue> items, JsValue target, long from)
+    {
+        for (var i = from; i >= 0; i--)
+        {
+            if (JsValue.StrictEquals(items[(int)i], target))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
     private static JsValue Includes(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var obj = ThisObject(realm, thisV);
@@ -1231,6 +1320,19 @@ public static class ArrayCtor
         }
 
         var from = n >= 0 ? (long)n : Math.Max(0, len + (long)Math.Max(n, -9007199254740991d));
+        if (obj is JsArray dense && dense.TryGetDenseSpan(out var items) && items.Length == len)
+        {
+            for (var i = from; i < len; i++)
+            {
+                if (AbstractOperations.SameValueZero(items[(int)i], target))
+                {
+                    return JsValue.True;
+                }
+            }
+
+            return JsValue.False;
+        }
+
         for (var i = from; i < len; i++)
         {
             if (AbstractOperations.SameValueZero(GetElement(realm, obj, i), target))
@@ -1266,11 +1368,28 @@ public static class ArrayCtor
         return (args[0], args.Length > 1 ? args[1] : JsValue.Undefined);
     }
 
+    /// <summary>One argument array for every call of <paramref name="fn"/>, or
+    /// null to allocate one per call. A normal JS function's frame does not
+    /// keep its argument array after it returns.</summary>
+    private static JsValue[]? ReusableArgs(JsValue fn, int count)
+        => fn.AsObject is JsFunction { Kind: JsFunctionKind.Normal } ? new JsValue[count] : null;
+
+    private static JsValue CallElementCallback(JsRealm realm, JsValue fn, JsValue thisArg, JsValue[]? reuse,
+        JsValue value, long index, JsObject obj)
+    {
+        var a = reuse ?? new JsValue[3];
+        a[0] = value;
+        a[1] = JsValue.Number(index);
+        a[2] = JsValue.Object(obj);
+        return AbstractOperations.Call(realm.ActiveVm, fn, thisArg, a);
+    }
+
     private static JsValue ForEach(JsRealm realm, JsValue thisV, JsValue[] args)
     {
         var obj = ThisObject(realm, thisV);
         var len = ToLength(realm, obj);
         var (fn, thisArg) = ParseCallback(realm, args, "forEach");
+        var reuse = ReusableArgs(fn, 3);
         for (long i = 0; i < len; i++)
         {
             if (!TryGetElement(realm, obj, i, out var v))
@@ -1278,7 +1397,7 @@ public static class ArrayCtor
                 continue; // true hole — skipped per §23.1.3.15 step 6.b
             }
 
-            AbstractOperations.Call(realm.ActiveVm, fn, thisArg, new[] { v, JsValue.Number(i), JsValue.Object(obj) });
+            CallElementCallback(realm, fn, thisArg, reuse, v, i, obj);
         }
         return JsValue.Undefined;
     }
@@ -1288,6 +1407,7 @@ public static class ArrayCtor
         var obj = ThisObject(realm, thisV);
         var len = ToLength(realm, obj);
         var (fn, thisArg) = ParseCallback(realm, args, "map");
+        var reuse = ReusableArgs(fn, 3);
         var result = SpeciesCreateArray(realm, obj, len);
         for (long i = 0; i < len; i++)
         {
@@ -1296,7 +1416,7 @@ public static class ArrayCtor
                 continue; // hole stays a hole in the result
             }
 
-            var mapped = AbstractOperations.Call(realm.ActiveVm, fn, thisArg, new[] { v, JsValue.Number(i), JsValue.Object(obj) });
+            var mapped = CallElementCallback(realm, fn, thisArg, reuse, v, i, obj);
             CreateIndexPropertyThrow(realm, result, i, mapped);
         }
 
@@ -1308,6 +1428,7 @@ public static class ArrayCtor
         var obj = ThisObject(realm, thisV);
         var len = ToLength(realm, obj);
         var (fn, thisArg) = ParseCallback(realm, args, "filter");
+        var reuse = ReusableArgs(fn, 3);
         var result = SpeciesCreateArray(realm, obj, 0);
         long to = 0;
         for (long i = 0; i < len; i++)
@@ -1317,7 +1438,7 @@ public static class ArrayCtor
                 continue;
             }
 
-            var keep = AbstractOperations.Call(realm.ActiveVm, fn, thisArg, new[] { v, JsValue.Number(i), JsValue.Object(obj) });
+            var keep = CallElementCallback(realm, fn, thisArg, reuse, v, i, obj);
             if (JsValue.ToBoolean(keep))
             {
                 CreateIndexPropertyThrow(realm, result, to++, v);
@@ -1336,6 +1457,7 @@ public static class ArrayCtor
         }
 
         var fn = args[0];
+        var reuse = ReusableArgs(fn, 4);
         var hasInitial = args.Length > 1;
         JsValue acc;
         long i;
@@ -1382,8 +1504,12 @@ public static class ArrayCtor
                     continue; // hole — not visited (§23.1.3.25 step 9.b)
                 }
 
-                acc = AbstractOperations.Call(realm.ActiveVm, fn, JsValue.Undefined,
-                    new[] { acc, v, JsValue.Number(i), JsValue.Object(obj) });
+                var ra = reuse ?? new JsValue[4];
+                ra[0] = acc;
+                ra[1] = v;
+                ra[2] = JsValue.Number(i);
+                ra[3] = JsValue.Object(obj);
+                acc = AbstractOperations.Call(realm.ActiveVm, fn, JsValue.Undefined, ra);
             }
         }
         else
@@ -1395,8 +1521,12 @@ public static class ArrayCtor
                     continue;
                 }
 
-                acc = AbstractOperations.Call(realm.ActiveVm, fn, JsValue.Undefined,
-                    new[] { acc, v, JsValue.Number(i), JsValue.Object(obj) });
+                var ra = reuse ?? new JsValue[4];
+                ra[0] = acc;
+                ra[1] = v;
+                ra[2] = JsValue.Number(i);
+                ra[3] = JsValue.Object(obj);
+                acc = AbstractOperations.Call(realm.ActiveVm, fn, JsValue.Undefined, ra);
             }
         }
         return acc;
@@ -1407,6 +1537,7 @@ public static class ArrayCtor
         var obj = ThisObject(realm, thisV);
         var len = ToLength(realm, obj);
         var (fn, thisArg) = ParseCallback(realm, args, "every");
+        var reuse = ReusableArgs(fn, 3);
         for (long i = 0; i < len; i++)
         {
             if (!TryGetElement(realm, obj, i, out var v))
@@ -1414,7 +1545,7 @@ public static class ArrayCtor
                 continue;
             }
 
-            var r = AbstractOperations.Call(realm.ActiveVm, fn, thisArg, new[] { v, JsValue.Number(i), JsValue.Object(obj) });
+            var r = CallElementCallback(realm, fn, thisArg, reuse, v, i, obj);
             if (!JsValue.ToBoolean(r))
             {
                 return JsValue.False;
@@ -1428,6 +1559,7 @@ public static class ArrayCtor
         var obj = ThisObject(realm, thisV);
         var len = ToLength(realm, obj);
         var (fn, thisArg) = ParseCallback(realm, args, "some");
+        var reuse = ReusableArgs(fn, 3);
         for (long i = 0; i < len; i++)
         {
             if (!TryGetElement(realm, obj, i, out var v))
@@ -1435,7 +1567,7 @@ public static class ArrayCtor
                 continue;
             }
 
-            var r = AbstractOperations.Call(realm.ActiveVm, fn, thisArg, new[] { v, JsValue.Number(i), JsValue.Object(obj) });
+            var r = CallElementCallback(realm, fn, thisArg, reuse, v, i, obj);
             if (JsValue.ToBoolean(r))
             {
                 return JsValue.True;
@@ -1450,12 +1582,13 @@ public static class ArrayCtor
         var len = ToLength(realm, obj);
         var name = fromEnd ? (indexOnly ? "findLastIndex" : "findLast") : (indexOnly ? "findIndex" : "find");
         var (fn, thisArg) = ParseCallback(realm, args, name);
+        var reuse = ReusableArgs(fn, 3);
         if (fromEnd)
         {
             for (var i = len - 1; i >= 0; i--)
             {
                 var v = GetElement(realm, obj, i);
-                var r = AbstractOperations.Call(realm.ActiveVm, fn, thisArg, new[] { v, JsValue.Number(i), JsValue.Object(obj) });
+                var r = CallElementCallback(realm, fn, thisArg, reuse, v, i, obj);
                 if (JsValue.ToBoolean(r))
                 {
                     return indexOnly ? JsValue.Number(i) : v;
@@ -1467,7 +1600,7 @@ public static class ArrayCtor
             for (long i = 0; i < len; i++)
             {
                 var v = GetElement(realm, obj, i);
-                var r = AbstractOperations.Call(realm.ActiveVm, fn, thisArg, new[] { v, JsValue.Number(i), JsValue.Object(obj) });
+                var r = CallElementCallback(realm, fn, thisArg, reuse, v, i, obj);
                 if (JsValue.ToBoolean(r))
                 {
                     return indexOnly ? JsValue.Number(i) : v;

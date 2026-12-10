@@ -22,11 +22,14 @@ namespace Starling.Js.Runtime;
 /// elision). <see cref="_bagIndices"/> marks indices whose authoritative
 /// property lives in the base bag: attribute-deviating (accessor,
 /// non-writable, …) or far-sparse elements. <see cref="_slow"/> is true when
-/// either set is non-empty, so the dense fast path stays one flag check.</para>
+/// either set is non-empty, so the dense fast path stays one flag check. A
+/// dense slot holds <see cref="JsValue.NoElement"/> exactly when its index is
+/// in one of the sets, so element access checks the slot, not the sets.</para>
 /// </remarks>
 public sealed class JsArray : JsObject
 {
-    private readonly ElementStore _items = new();
+    // A mutable struct: never copy it or mark the field readonly.
+    private ElementStore _items = new();
     private readonly JsRealm _realm;
     private uint _length;
 
@@ -164,9 +167,18 @@ public sealed class JsArray : JsObject
         }
         set
         {
-            if (index >= 0)
+            if (index < 0)
             {
-                SetIndexChecked((uint)index, value);
+                return;
+            }
+
+            if ((uint)index < (uint)_items.Count && IsPlainSlot((uint)index))
+            {
+                _items[index] = value;
+            }
+            else
+            {
+                Set(IndexToString((uint)index), value);
             }
         }
     }
@@ -214,26 +226,14 @@ public sealed class JsArray : JsObject
         var idx = (uint)index;
         if (idx < count)
         {
-            if (!_slow)
+            if (IsPlainSlot(idx))
             {
                 _items[(int)idx] = value;
                 return true;
             }
 
-            // A bag element can be an accessor or read-only, and an index can
-            // sit in both sets, so the bag check comes before the hole check.
-            if (IsBag(idx))
-            {
-                return false;
-            }
-
-            if (!IsHole(idx))
-            {
-                _items[(int)idx] = value;
-                return true;
-            }
-
-            if (!CanCreateIndexBySet(idx))
+            // A bag element can be an accessor or read-only.
+            if (IsBag(idx) || !CanCreateIndexBySet(idx))
             {
                 return false;
             }
@@ -270,7 +270,7 @@ public sealed class JsArray : JsObject
 
     /// <summary>For an index below the dense count: whether the slot holds an
     /// own writable, enumerable, configurable data element.</summary>
-    private bool IsPlainSlot(uint idx) => !_slow || (!IsHole(idx) && !IsBag(idx));
+    private bool IsPlainSlot(uint idx) => !_items[(int)idx].IsNoElement;
 
     /// <summary>Dense fast-path define: in-range overwrite or exact append on
     /// a hole-free, bag-free array (CreateDataProperty semantics — prototype
@@ -342,6 +342,59 @@ public sealed class JsArray : JsObject
         first = _items[0];
         _items.Splice(0, 1, default);
         _length--;
+        return true;
+    }
+
+    /// <summary>Array.prototype.pop on a plain dense array. Reading, deleting
+    /// the last own data element and shrinking a writable length consult no
+    /// prototype and run no user code.</summary>
+    internal bool TryPopDense(out JsValue last)
+    {
+        if (!IsPlainDense || _length == 0 || !_lengthWritable)
+        {
+            last = JsValue.Undefined;
+            return false;
+        }
+
+        last = _items.RemoveLast();
+        _length--;
+        return true;
+    }
+
+    /// <summary>Set(array, "length", <paramref name="len"/>, true) when it can
+    /// neither fail nor run user code: the length is writable and no bag
+    /// element can stop a shrink (§10.4.2.4 ArraySetLength).</summary>
+    internal bool TrySetLength(long len)
+    {
+        if (!_lengthWritable || (ulong)len > uint.MaxValue || _bagIndices is { Count: > 0 })
+        {
+            return false;
+        }
+
+        _ = ApplyLength((uint)len);
+        return true;
+    }
+
+    /// <summary>CreateDataPropertyOrThrow of <paramref name="values"/> at
+    /// <paramref name="index"/>, <paramref name="index"/> + 1, … on an array
+    /// with no element at or above <paramref name="index"/>. Defining an own
+    /// element consults no prototype. <paramref name="values"/> must not view
+    /// this array's storage.</summary>
+    internal bool TryCreateDenseRange(long index, ReadOnlySpan<JsValue> values)
+    {
+        if (_slow || index != _items.Count || !Extensible
+            || _items.Count > Array.MaxLength - values.Length
+            || (!_lengthWritable && index + values.Length > _length))
+        {
+            return false;
+        }
+
+        _items.Splice(_items.Count, 0, values);
+        if (_length < (uint)_items.Count)
+        {
+            _length = (uint)_items.Count;
+        }
+
         return true;
     }
 
@@ -572,7 +625,7 @@ public sealed class JsArray : JsObject
 
     private void MakeHole(uint idx)
     {
-        _items[(int)idx] = JsValue.Undefined;
+        _items[(int)idx] = JsValue.NoElement;
         (_holes ??= new HashSet<uint>()).Add(idx);
         _slow = true;
     }
@@ -761,6 +814,10 @@ public sealed class JsArray : JsObject
                 (_bagIndices ??= new HashSet<uint>()).Add(idx);
                 _slow = true;
                 _holes?.Remove(idx);
+                if (idx < (uint)_items.Count)
+                {
+                    _items[(int)idx] = JsValue.NoElement;
+                }
             }
 
             if (idx >= _length)
@@ -821,7 +878,7 @@ public sealed class JsArray : JsObject
             var holes = _holes ??= new HashSet<uint>();
             for (var j = count; j < idx; j++)
             {
-                _items.Add(JsValue.Undefined);
+                _items.Add(JsValue.NoElement);
                 if (!IsBag(j))
                 {
                     holes.Add(j);
@@ -1232,10 +1289,17 @@ public sealed class JsArray : JsObject
     /// free slots at both ends. Removing or inserting near either end moves
     /// the shorter side, so shift and unshift are amortized O(1) like push.
     /// Callers bound every index by <see cref="Count"/>.</summary>
-    private sealed class ElementStore
+    private struct ElementStore
     {
-        private JsValue[] _buf = [];
+        private JsValue[] _buf;
         private int _head;
+
+        public ElementStore()
+        {
+            _buf = [];
+            _head = 0;
+            Count = 0;
+        }
 
         public int Count { get; private set; }
 
@@ -1253,6 +1317,20 @@ public sealed class JsArray : JsObject
             {
                 ReserveTail(capacity - Count);
             }
+        }
+
+        public JsValue RemoveLast()
+        {
+            Count--;
+            ref var slot = ref _buf[_head + Count];
+            var last = slot;
+            slot = default;
+            if (Count == 0)
+            {
+                _head = 0;
+            }
+
+            return last;
         }
 
         public void Add(JsValue value)

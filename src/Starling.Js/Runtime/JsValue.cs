@@ -52,6 +52,14 @@ public readonly struct JsValue : IEquatable<JsValue>
     public static readonly JsValue NaN = new(JsValueKind.Number, double.NaN);
     public static readonly JsValue Zero = new(JsValueKind.Number, 0);
 
+    private static readonly object s_noElement = new();
+
+    /// <summary>Marks a dense array slot without an own plain element. Only
+    /// <see cref="JsArray"/> stores it; it reads as undefined if it escapes.</summary>
+    internal static readonly JsValue NoElement = new(JsValueKind.Undefined, 0, s_noElement);
+
+    internal bool IsNoElement => ReferenceEquals(_ref, s_noElement);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JsValue Number(double d) => new(JsValueKind.Number, d);
 
