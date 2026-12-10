@@ -21,15 +21,24 @@ public sealed class JsGenerator : JsObject
     /// Generators don't run their body until the first <c>.next()</c>.</summary>
     public bool Started { get; internal set; }
 
-    private int _running;
+    private bool _running;
 
     /// <summary>Enter a resume operation. Reentrant resume must throw instead
     /// of deadlocking or corrupting the parked frame.</summary>
+    /// <remarks>Only the thread that runs the generator's realm resumes it,
+    /// so a plain field suffices; compiled for-of loops check it per step.</remarks>
     internal bool TryEnterResume()
-        => Interlocked.CompareExchange(ref _running, 1, 0) == 0;
+    {
+        if (_running)
+        {
+            return false;
+        }
 
-    internal void ExitResume()
-        => Volatile.Write(ref _running, 0);
+        _running = true;
+        return true;
+    }
+
+    internal void ExitResume() => _running = false;
 
     public JsGenerator(JsRealm realm, SuspendedFrame frame)
         : base(realm.GeneratorPrototype)

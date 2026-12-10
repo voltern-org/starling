@@ -29,6 +29,10 @@ internal static class JitMembers
     public static readonly FieldInfo FrameLocals = Required(typeof(CallFrame).GetField(nameof(CallFrame.Locals), Instance));
     public static readonly FieldInfo FrameUpvalues = Required(typeof(CallFrame).GetField(nameof(CallFrame.Upvalues), Instance));
     public static readonly FieldInfo FrameLocalsEscaped = Required(typeof(CallFrame).GetField(nameof(CallFrame.LocalsEscaped), Instance));
+    public static readonly FieldInfo FrameStack = Required(typeof(CallFrame).GetField(nameof(CallFrame.Stack), Instance));
+    public static readonly FieldInfo FrameSp = Required(typeof(CallFrame).GetField(nameof(CallFrame.Sp), Instance));
+    public static readonly FieldInfo FrameMaxSp = Required(typeof(CallFrame).GetField(nameof(CallFrame.MaxSp), Instance));
+    public static readonly FieldInfo FrameJitIp = Required(typeof(CallFrame).GetField(nameof(CallFrame.JitIp), Instance));
     public static readonly FieldInfo FrameIp = Required(typeof(CallFrame).GetField(nameof(CallFrame.Ip), Instance));
     public static readonly FieldInfo FrameThis = Required(typeof(CallFrame).GetField(nameof(CallFrame.ThisV), Instance));
 
@@ -76,6 +80,9 @@ internal static class JitMembers
     public static readonly MethodInfo DefineDataProperty = VmMethod(nameof(JsVm.JitDefineDataProperty), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(int), typeof(int));
     public static readonly MethodInfo ForOfStepPlain = VmMethod(nameof(JsVm.JitForOfStepPlain), typeof(JsValue), typeof(JsValue).MakeByRefType());
     public static readonly MethodInfo ForOfStep = VmMethod(nameof(JsVm.JitForOfStep), typeof(JsValue), typeof(JsValue).MakeByRefType());
+    public static readonly MethodInfo ForOfStepGenerator = VmMethod(nameof(JsVm.JitForOfStepGenerator), typeof(CallFrame), typeof(JsValue), typeof(JsValue).MakeByRefType());
+    public static readonly MethodInfo IsScriptCallee = VmMethod(nameof(JsVm.JitIsScriptCallee), typeof(JsValue));
+    public static readonly MethodInfo TakeGeneratorThrow = VmMethod(nameof(JsVm.JitTakeGeneratorThrow));
     public static readonly MethodInfo ArrayAppend = Required(typeof(JsArray).GetMethod(nameof(JsArray.Append), Instance, [typeof(JsValue)]));
     public static readonly MethodInfo ArrayAppendHole = Required(typeof(JsArray).GetMethod(nameof(JsArray.AppendHole), Instance, Type.EmptyTypes));
     public static readonly MethodInfo ArrayTryGetDense = Required(typeof(JsArray).GetMethod(nameof(JsArray.TryGetDense), Instance, [typeof(long), typeof(JsValue).MakeByRefType()]));

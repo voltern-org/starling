@@ -531,16 +531,24 @@ public sealed partial class JsVm
 
     /// <summary>The ForOfStep miss: <see cref="IteratorSteps.StepValue"/> on
     /// a built-in Array iterator with the realm's original <c>next</c>, which
-    /// may read the prototype chain or throw. 1 with the value, 0 when done,
-    /// -1 with nothing changed for any other iterator, which the interpreter
-    /// steps.</summary>
+    /// may read the prototype chain or throw, or a compiled generator step
+    /// (<see cref="TryResumeCompiledGenerator"/>). 1 with the value, 0 when
+    /// done, -1 for any other step, which the interpreter runs. A generator
+    /// may then have run part of the step; it stays parked to finish it.</summary>
     internal int JitForOfStep(JsValue handle, out JsValue value)
     {
-        ref var record = ref ((JsIteratorRecordHandle)handle.AsObject).Record;
-        if (record.Iterator.IsObject && record.Iterator.AsObject is JsArrayIterator
-            && record.NextMethod.IsObject && ReferenceEquals(record.NextMethod.AsObject, _runtime.Realm.ArrayIteratorNext))
+        var loop = (JsIteratorRecordHandle)handle.AsObject;
+        ref var record = ref loop.Record;
+        if (record.Iterator.IsObject && record.NextMethod.IsObject)
         {
-            return IteratorSteps.StepValue(_runtime.Realm, this, ref record, out value) ? 1 : 0;
+            var next = record.NextMethod.AsObject;
+            switch (record.Iterator.AsObject)
+            {
+                case JsArrayIterator when ReferenceEquals(next, _runtime.Realm.ArrayIteratorNext):
+                    return IteratorSteps.StepValue(_runtime.Realm, this, ref record, out value) ? 1 : 0;
+                case JsGenerator gen when ReferenceEquals(next, _runtime.Realm.GeneratorNext):
+                    return TryResumeCompiledGenerator(gen, JsValue.Undefined, caller: null, loop, out value) ? 1 : -1;
+            }
         }
 
         value = default;

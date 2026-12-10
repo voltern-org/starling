@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection.Emit;
 using Starling.Js.Bytecode;
+using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Jit;
@@ -71,10 +72,30 @@ internal sealed partial class LoopCompiler
     /// <summary>Compiling the [[Construct]] body of a derived class constructor.</summary>
     private readonly bool _derived;
 
+    /// <summary>Compiling a sync generator body that resumes at its yields
+    /// (<see cref="TryCompileGenerator"/>) rather than a loop region.</summary>
+    private readonly bool _generator;
+
+    /// <summary>Handle slots of ForOfStep instructions whose record held a
+    /// generator with the original <c>next</c> when the code compiled.</summary>
+    private readonly HashSet<int> _generatorSteps = [];
+
+    /// <summary>The offsets after the plain yields a generator body reaches,
+    /// where it resumes.</summary>
+    private readonly SortedSet<int> _generatorEntries = [];
+
+    /// <summary>Where analysis starts, and the operand-stack depth there.</summary>
+    private readonly int _start;
+    private readonly int _startDepth;
+
     private LoopCompiler(Chunk chunk, int header, int end, int entrySp, int maxStack, LocalTyping typing,
-        bool function = false, int argc = 0, bool construct = false, bool derived = false)
+        bool function = false, int argc = 0, bool construct = false, bool derived = false,
+        bool generator = false, int start = -1, int startDepth = 0)
     {
         _function = function;
+        _generator = generator;
+        _start = start < 0 ? header : start;
+        _startDepth = startDepth;
         _argc = argc;
         _construct = construct;
         _derived = derived;
@@ -115,6 +136,8 @@ internal sealed partial class LoopCompiler
                 hasCalls |= !insn.IsExit && insn.Op is Opcode.Call or Opcode.CallMethod;
             }
 
+            compiler.FindGeneratorSteps(vm, frame);
+
             // Direct eval and a mapped arguments object read the frame's locals
             // while the loop runs; the compiled code guards LocalsEscaped again.
             if (!chunk.HasDirectEval && !frame.LocalsEscaped)
@@ -137,6 +160,75 @@ internal sealed partial class LoopCompiler
             return null;
         }
     }
+
+    /// <summary>Compiles the body of the sync generator parked in
+    /// <paramref name="frame"/> at a plain yield, which resumes at
+    /// <see cref="CallFrame.Ip"/> with the sent value pushed on its operand
+    /// stack. The code starts at every plain yield reachable from
+    /// there: it reads the entry from <see cref="CallFrame.Ip"/> and the
+    /// operand stack from the frame. A yield is an exit at its Suspend
+    /// instruction with the yielded value on top of the written stack.
+    /// <paramref name="entries"/> lists the offsets it can start at.</summary>
+    public static CompiledLoopBody? TryCompileGenerator(JsVm vm, CallFrame frame, int maxStack, LocalTyping typing,
+        out bool hasCalls, out int[] entries, out string? failure)
+    {
+        hasCalls = false;
+        entries = [];
+        try
+        {
+            var chunk = frame.Chunk;
+            var compiler = new LoopCompiler(chunk, 0, chunk.Code.Length, 0, maxStack, typing,
+                generator: true, start: frame.Ip, startDepth: frame.Sp + 1);
+            compiler._generatorEntries.Add(frame.Ip);
+            failure = compiler.Analyze();
+            if (failure is not null)
+            {
+                return null;
+            }
+
+            foreach (var insn in compiler._insns.Values)
+            {
+                hasCalls |= !insn.IsExit && insn.Op is Opcode.Call or Opcode.CallMethod;
+            }
+
+            compiler.FindGeneratorSteps(vm, frame);
+
+            if (!chunk.HasDirectEval && !frame.LocalsEscaped)
+            {
+                compiler.ChoosePromotedLocals(frame.Locals);
+            }
+
+            if (typing != LocalTyping.Values)
+            {
+                compiler.ChooseCachedGlobals(vm, frame);
+            }
+
+            compiler.WidenKinds();
+            entries = [.. compiler._generatorEntries];
+            return compiler.Emit();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or ArgumentException)
+        {
+            failure = ex.Message;
+            return null;
+        }
+    }
+
+    private void FindGeneratorSteps(JsVm vm, CallFrame frame)
+    {
+        foreach (var insn in _insns.Values)
+        {
+            if (!insn.IsExit && insn.Op == Opcode.ForOfStep && frame.Locals[insn.A] is { IsObject: true } value
+                && value.AsObject is JsIteratorRecordHandle { Record: { Iterator: { IsObject: true } iterator, NextMethod: { IsObject: true } next } }
+                && iterator.AsObject is JsGenerator && ReferenceEquals(next.AsObject, vm.JitRealm().GeneratorNext))
+            {
+                _generatorSteps.Add(insn.A);
+            }
+        }
+    }
+
+    /// <summary>A <c>yield</c> of a sync generator (Suspend with kind 0).</summary>
+    private bool IsPlainYield(Insn insn) => insn.Op == Opcode.Suspend && _code[insn.Ip + 1] == 0;
 
     // ----- Analysis -----
 
@@ -546,7 +638,7 @@ internal sealed partial class LoopCompiler
     private string? Analyze()
     {
         var work = new Stack<Insn>();
-        if (!Enqueue(work, _header, 0, null))
+        if (!Enqueue(work, _start, _startDepth, null))
         {
             return "inconsistent stack depth";
         }
@@ -555,6 +647,18 @@ internal sealed partial class LoopCompiler
         {
             if (insn.IsExit)
             {
+                // The code after a yield is another entry of a generator body,
+                // with the sent value in place of the yielded one.
+                if (_generator && IsPlainYield(insn))
+                {
+                    if (!Enqueue(work, insn.Ip + 2, insn.DepthIn, null))
+                    {
+                        return "inconsistent stack depth";
+                    }
+
+                    _generatorEntries.Add(insn.Ip + 2);
+                }
+
                 continue;
             }
 
@@ -595,12 +699,17 @@ internal sealed partial class LoopCompiler
             }
         }
 
-        if (!_function && (!_insns.TryGetValue(_end - 5, out var backEdge) || backEdge.IsExit || backEdge.Target != _header))
+        if (!_function && !_generator && (!_insns.TryGetValue(_end - 5, out var backEdge) || backEdge.IsExit || backEdge.Target != _header))
         {
             return "every path from the header exits before the back-edge";
         }
 
-        _insns[_header].IsLabel = true;
+        _insns[_start].IsLabel = true;
+        foreach (var entry in _generatorEntries)
+        {
+            _insns[entry].IsLabel = true;
+        }
+
         foreach (var insn in _insns.Values)
         {
             if (!insn.IsExit && insn.Target >= 0 && _insns.TryGetValue(insn.Target, out var target))

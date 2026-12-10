@@ -112,7 +112,7 @@ internal sealed partial class LoopCompiler
     private CompiledLoopBody Emit()
     {
         var method = new DynamicMethod(
-            "js-loop@" + _header.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            (_generator ? "js-gen:" + (_chunk.Name ?? "") : "js-loop@" + _header.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             typeof(long),
             [typeof(JsValue[]), typeof(JsVm), typeof(CallFrame), typeof(JitFrameStack)],
             typeof(LoopCompiler).Module,
@@ -126,10 +126,16 @@ internal sealed partial class LoopCompiler
 
         var ordered = PrepareInstructions(out var usesUpvalues, out var usesTdz);
 
-        _il.Emit(OpCodes.Ldarga, ArgClosure);
-        _il.Emit(OpCodes.Ldarga, ArgVm);
-        _il.Emit(OpCodes.Ldarga, ArgFrame);
-        _il.Emit(OpCodes.Call, JitMembers.KeepInFrame);
+        // A generator body runs one short step per call, so its parameters
+        // may as well stay in registers.
+        if (!_generator)
+        {
+            _il.Emit(OpCodes.Ldarga, ArgClosure);
+            _il.Emit(OpCodes.Ldarga, ArgVm);
+            _il.Emit(OpCodes.Ldarga, ArgFrame);
+            _il.Emit(OpCodes.Call, JitMembers.KeepInFrame);
+        }
+
         _il.Emit(OpCodes.Ldarg, ArgFrame);
         _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocals);
         _il.Emit(OpCodes.Stloc, _locals);
@@ -142,6 +148,11 @@ internal sealed partial class LoopCompiler
 
         EmitCommonPrologue(usesTdz);
         EmitEntryGuards();
+        if (_generator)
+        {
+            EmitGeneratorEntry();
+        }
+
         EmitInstructions(ordered);
 
         _il.MarkLabel(_exitTail);
@@ -228,7 +239,8 @@ internal sealed partial class LoopCompiler
     /// <summary>Emits the instructions in offset order, then the cold code.</summary>
     private void EmitInstructions(List<Insn> ordered)
     {
-        var fallsThrough = true;
+        // A generator body starts at its entries, not at its first instruction.
+        var fallsThrough = !_generator;
         foreach (var insn in ordered)
         {
             if (insn.IsLabel || !fallsThrough)
@@ -1058,6 +1070,17 @@ internal sealed partial class LoopCompiler
             return;
         }
 
+        if (_generator)
+        {
+            // No handler in a generator frame catches a throw from compiled
+            // code (see TryResumeCompiledGenerator), so its locals stay put.
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldc_I4, ip);
+            _il.Emit(OpCodes.Stfld, JitMembers.FrameJitIp);
+            EmitSyncGlobals();
+            return;
+        }
+
         _il.Emit(OpCodes.Ldarg, ArgFrame);
         _il.Emit(OpCodes.Ldc_I4, ip);
         _il.Emit(OpCodes.Stfld, JitMembers.FrameIp);
@@ -1080,7 +1103,11 @@ internal sealed partial class LoopCompiler
             return;
         }
 
-        if (entries.Count > 0)
+        if (_generator)
+        {
+            EmitGeneratorExitStack(entries);
+        }
+        else if (entries.Count > 0)
         {
             _il.Emit(OpCodes.Ldarg, ArgFrame);
             _il.Emit(OpCodes.Ldc_I4, _entrySp + entries.Count);
@@ -1098,6 +1125,89 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldc_I4, resumeIp);
         _il.Emit(OpCodes.Stloc, _resume);
         _il.Emit(OpCodes.Br, _exitTail);
+    }
+
+    /// <summary>Writes the whole operand stack of a generator body to its
+    /// frame, which it entered with that stack in locals. The frame's array
+    /// usually has room, so the code sets the depth itself.</summary>
+    private void EmitGeneratorExitStack(IReadOnlyList<Entry> entries)
+    {
+        var grow = _il.DefineLabel();
+        var write = _il.DefineLabel();
+        var count = entries.Count;
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldfld, JitMembers.FrameStack);
+        _il.Emit(OpCodes.Stloc, _arrayTemp);
+        _il.Emit(OpCodes.Ldloc, _arrayTemp);
+        _il.Emit(OpCodes.Ldlen);
+        _il.Emit(OpCodes.Conv_I4);
+        _il.Emit(OpCodes.Ldc_I4, count);
+        _il.Emit(OpCodes.Blt, grow);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, count);
+        _il.Emit(OpCodes.Stfld, JitMembers.FrameSp);
+        if (count > 0)
+        {
+            var high = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldfld, JitMembers.FrameMaxSp);
+            _il.Emit(OpCodes.Ldc_I4, count);
+            _il.Emit(OpCodes.Bge, high);
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldc_I4, count);
+            _il.Emit(OpCodes.Stfld, JitMembers.FrameMaxSp);
+            _il.MarkLabel(high);
+        }
+
+        _il.Emit(OpCodes.Br, write);
+        _il.MarkLabel(grow);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, count);
+        _il.Emit(OpCodes.Call, JitMembers.ExitStack);
+        _il.Emit(OpCodes.Stloc, _arrayTemp);
+        _il.MarkLabel(write);
+        for (var d = 0; d < count; d++)
+        {
+            _il.Emit(OpCodes.Ldloc, _arrayTemp);
+            _il.Emit(OpCodes.Ldc_I4, d);
+            EmitLoadValue(entries[d], d);
+            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+        }
+    }
+
+    /// <summary>Starts a generator body at the entry that
+    /// <see cref="CallFrame.Ip"/> names, with the frame's operand stack in
+    /// the value locals. The caller enters only at a compiled entry.</summary>
+    private void EmitGeneratorEntry()
+    {
+        var at = _il.DeclareLocal(typeof(int));
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldfld, JitMembers.FrameIp);
+        _il.Emit(OpCodes.Stloc, at);
+        var remaining = _generatorEntries.Count;
+        foreach (var ip in _generatorEntries)
+        {
+            var entry = _insns[ip];
+            var other = _il.DefineLabel();
+            if (--remaining > 0)
+            {
+                _il.Emit(OpCodes.Ldloc, at);
+                _il.Emit(OpCodes.Ldc_I4, ip);
+                _il.Emit(OpCodes.Bne_Un, other);
+            }
+
+            for (var d = 0; d < entry.DepthIn; d++)
+            {
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                _il.Emit(OpCodes.Ldfld, JitMembers.FrameStack);
+                _il.Emit(OpCodes.Ldc_I4, d);
+                _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+                _il.Emit(OpCodes.Stloc, ValueLocal(d));
+            }
+
+            _il.Emit(OpCodes.Br, entry.Label);
+            _il.MarkLabel(other);
+        }
     }
 
     /// <summary>Loads the promoted locals and the cached globals. Returns the
@@ -1160,7 +1270,17 @@ internal sealed partial class LoopCompiler
 
         _il.Emit(OpCodes.Br, start);
         _il.MarkLabel(bail);
-        _il.Emit(OpCodes.Ldc_I4, ~_header);
+        if (_generator)
+        {
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldfld, JitMembers.FrameIp);
+            _il.Emit(OpCodes.Not);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldc_I4, ~_header);
+        }
+
         _il.Emit(OpCodes.Stloc, _resume);
         _il.Emit(OpCodes.Br, _return);
         _il.MarkLabel(start);
@@ -2233,6 +2353,11 @@ internal sealed partial class LoopCompiler
     /// through to the next instruction.</summary>
     private bool EmitForOfStep(Insn insn)
     {
+        if (_generatorSteps.Contains(insn.A))
+        {
+            return EmitForOfGeneratorStep(insn);
+        }
+
         var d = _stack.Count;
         Entry[] before = [.. _stack];
         var state = _stepState ??= _il.DeclareLocal(typeof(int));
@@ -2294,6 +2419,55 @@ internal sealed partial class LoopCompiler
         }
 
         _stack.Add(ValueEntry);
+        return FallThrough(insn);
+    }
+
+    /// <summary>A ForOfStep whose loop stepped a generator when it compiled:
+    /// one call that runs the generator's compiled body to its next yield.
+    /// Any other step leaves to the interpreter before the instruction; the
+    /// generator may then have run part of the step and finishes it there.
+    /// A throw comes back as a result and is thrown here, after the
+    /// promoted locals are written back.</summary>
+    private bool EmitForOfGeneratorStep(Insn insn)
+    {
+        var d = _stack.Count;
+        Entry[] before = [.. _stack];
+        var state = _stepState ??= _il.DeclareLocal(typeof(int));
+        var threw = _il.DefineLabel();
+        var stepped = _il.DefineLabel();
+
+        // The generator cannot read this frame's promoted locals, so only a
+        // throw, which a handler in this frame may catch, writes them back.
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, insn.Next);
+        _il.Emit(OpCodes.Stfld, JitMembers.FrameIp);
+        EmitSyncGlobals();
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        EmitLoadSlotValue(insn.A);
+        _il.Emit(OpCodes.Ldloca, ValueLocal(d));
+        _il.Emit(OpCodes.Call, JitMembers.ForOfStepGenerator);
+        _il.Emit(OpCodes.Dup);
+        _il.Emit(OpCodes.Stloc, state);
+        _il.Emit(OpCodes.Brfalse, ColdExit(before, insn.Ip));
+        _il.Emit(OpCodes.Ldloc, state);
+        _il.Emit(OpCodes.Ldc_I4_1);
+        _il.Emit(OpCodes.Bne_Un, threw);
+        _il.MarkLabel(stepped);
+        _cold.Add(() =>
+        {
+            _il.MarkLabel(threw);
+            if (_frameMayCatch)
+            {
+                EmitWriteBackPromotedLocals();
+            }
+
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            _il.Emit(OpCodes.Call, JitMembers.TakeGeneratorThrow);
+            _il.Emit(OpCodes.Throw);
+        });
+        _stack.Add(ValueEntry);
+        EmitInvalidateGlobals(_stack, insn.Next);
         return FallThrough(insn);
     }
 
@@ -2554,6 +2728,10 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldc_I4, insn.Next);
                 _il.Emit(OpCodes.Stfld, JitMembers.RecordCallIp);
             }
+            else if (_generator)
+            {
+                EmitStoreCallIp(insn);
+            }
 
             _il.Emit(OpCodes.Ldloc, body);
             _il.Emit(OpCodes.Ldarg, ArgVm);
@@ -2597,6 +2775,19 @@ internal sealed partial class LoopCompiler
         }
         else
         {
+            if (_generator)
+            {
+                // The interpreter stores the position only for a call it
+                // runs on a trampolined frame.
+                var native = _il.DefineLabel();
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                EmitLoadValue(calleeDepth);
+                _il.Emit(OpCodes.Call, JitMembers.IsScriptCallee);
+                _il.Emit(OpCodes.Brfalse, native);
+                EmitStoreCallIp(insn);
+                _il.MarkLabel(native);
+            }
+
             var declined = ColdExit([.. _stack], insn.Ip);
             EmitLoadValue(calleeDepth);
             EmitReceiver(isMethod, first);
@@ -2613,6 +2804,16 @@ internal sealed partial class LoopCompiler
         _stack.Add(ValueEntry);
         EmitInvalidateGlobals(_stack, insn.Next);
         return FallThrough(insn);
+    }
+
+    /// <summary>Stores the offset after a call in a generator body's
+    /// <see cref="CallFrame.Ip"/>, where frame-chain readers find it, as the
+    /// interpreter does for a call of a script function.</summary>
+    private void EmitStoreCallIp(Insn insn)
+    {
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, insn.Next);
+        _il.Emit(OpCodes.Stfld, JitMembers.FrameIp);
     }
 
     private void EmitReceiver(bool isMethod, int first)

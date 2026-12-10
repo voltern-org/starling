@@ -8219,6 +8219,11 @@ internal sealed class CallFrame
     /// created: records at or above it run inside this frame's activation.</summary>
     public int JitBase;
 
+    /// <summary>While compiled code runs a generator body in this frame: the
+    /// offset a throw reports. <see cref="Ip"/> meanwhile holds what the
+    /// interpreter would have stored, which frame-chain readers report.</summary>
+    public int JitIp;
+
     /// <summary>How this frame was entered — governs the return coercion at
     /// pop (see <see cref="JsVm.CoerceReturn"/>).</summary>
     public FrameDisposition Disposition;

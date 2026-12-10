@@ -10,8 +10,9 @@ public sealed partial class JsVm
 {
     /// <summary><see cref="Bytecode.Opcode.ForOfStep"/>: steps the record in
     /// the loop's handle local and pushes the next value. A parked generator
-    /// with the original <c>next</c> instead becomes the current frame, and
-    /// its next yield or return finishes the step.</summary>
+    /// with the original <c>next</c> runs its compiled body when it has one,
+    /// or else becomes the current frame, and its next yield or return
+    /// finishes the step.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ForOfStepOutcome ExecForOfStep(CallFrame frame, JsValue handleValue, int ip,
         ref JsValue[] stack, ref int sp, ref int maxSp)
@@ -19,10 +20,19 @@ public sealed partial class JsVm
         var handle = (JsIteratorRecordHandle)handleValue.AsObject;
         var realm = _runtime.Realm;
         if (handle.Record.Iterator.IsObject && handle.Record.Iterator.AsObject is JsGenerator gen
-            && handle.Record.NextMethod.IsObject && ReferenceEquals(handle.Record.NextMethod.AsObject, realm.GeneratorNext)
-            && TryResumeGeneratorInline(gen, JsValue.Undefined, frame, ip, sp, maxSp, FrameDisposition.InlineForOfStep))
+            && handle.Record.NextMethod.IsObject && ReferenceEquals(handle.Record.NextMethod.AsObject, realm.GeneratorNext))
         {
-            return ForOfStepOutcome.Resumed;
+            frame.Ip = ip;
+            if (TryResumeCompiledGenerator(gen, JsValue.Undefined, frame, handle, out var yielded))
+            {
+                Push(frame, ref stack, ref sp, ref maxSp, yielded);
+                return ForOfStepOutcome.Value;
+            }
+
+            if (TryResumeGeneratorInline(gen, JsValue.Undefined, frame, ip, sp, maxSp, FrameDisposition.InlineForOfStep))
+            {
+                return ForOfStepOutcome.Resumed;
+            }
         }
 
         if (!IteratorSteps.StepValue(realm, this, ref handle.Record, out var value))

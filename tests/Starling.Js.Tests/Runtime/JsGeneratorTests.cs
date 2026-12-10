@@ -412,6 +412,79 @@ public class JsGeneratorTests
             + "|e:10,20,1,2,r|e2:10,20,1,2,r|f:finally|f:{\"done\":true}|g:finally|g:x|g:true|h:15:{\"value\":\"end\",\"done\":true}");
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Generator_bodies_resumed_by_compiled_code_match_native_resumes(bool compiled)
+    {
+        // Eager compiles a generator body at its first resume after a yield,
+        // so each case runs compiled steps that yield, throw, leave for the
+        // interpreter at a try or yield*, and change a value's type. Expected
+        // values come from Node.js.
+        var program = new JsParser("""
+            var log = [];
+            function* count(n) { for (let i = 0; i < n; i++) yield i; }
+            var s = 0; for (const v of count(50)) s += v; log.push('a:' + s);
+            function* bad(n) { for (let i = 0; i < n; i++) { if (i === 3) null.x; yield i; } }
+            var seen = [], b = bad(9);
+            try { for (const v of b) seen.push(v); } catch (e) { log.push('b:' + seen.join() + ':' + e.name + ':' + / at bad /.test(e.stack) + ':' + JSON.stringify(b.next())); }
+            function* mixed() { let x = 1; yield x; x = 'two'; yield x; x = { v: 3 }; yield x.v; x = 2.5; yield x; }
+            log.push('c:' + [...mixed()].join());
+            function* deep() { let a = 0; for (let i = 0; i < 4; i++) a = a + (yield i) * 2 + 1; return a; }
+            var d = deep(), dl = [], st = d.next(); while (!st.done) { dl.push(st.value); st = d.next(st.value + 10); } log.push('d:' + dl.join() + '=' + st.value);
+            var e = 0; for (const v of deep()) e += v; log.push('e:' + e);
+            function* tail() { yield 1; yield 2; try { yield 3; } finally { log.push('f:finally'); } yield 4; }
+            for (const v of tail()) { if (v === 3) break; }
+            var t = tail(); t.next(); t.next(); log.push('g:' + JSON.stringify(t.return(7)) + JSON.stringify(t.next()));
+            var u = count(10); u.next(); u.next(); try { u.throw(new RangeError('r')); } catch (err) { log.push('h:' + err.name + JSON.stringify(u.next())); }
+            var it2; function* re() { for (let i = 0; i < 3; i++) { if (i === 2) { try { it2.next(); } catch (err) { yield err.name; } } yield i; } }
+            it2 = re(); log.push('i:' + [...it2].join());
+            function* inner() { yield 'x'; yield 'y'; return 'z'; }
+            function* outer() { for (let i = 0; i < 2; i++) yield i; const r = yield* inner(); yield r; for (const v of count(2)) yield v * 10; }
+            log.push('j:' + [...outer()].join());
+            var [p, q, ...rest] = count(6); log.push('k:' + p + q + rest.join(''));
+            var G = 5, cell = 0; function* glob() { for (let i = 0; i < 4; i++) { G = G + i; cell++; yield G; } }
+            var gl = []; for (const v of glob()) gl.push(v); log.push('l:' + gl.join() + '/' + G + '/' + cell);
+            function boom(v) { if (v === 2) throw new TypeError('in ' + v); return v; }
+            function* calls(n) { for (let i = 0; i < n; i++) yield boom(i); }
+            try { for (const v of calls(5)) {} } catch (err) { log.push('m:' + err.message + ':' + / at calls /.test(err.stack)); }
+            var mi = count(5), ml = []; mi.next(); for (const v of mi) { ml.push(v); if (v === 2) ml.push('n' + mi.next().value); } log.push('o:' + ml.join());
+            var big = 0; for (const v of count(5000)) big = (big + v) | 0; log.push('p:' + big);
+            function* thisy() { for (let i = 0; i < 2; i++) yield this.k + i; }
+            log.push('q:' + [...thisy.call({ k: 'k' })].join());
+            log.join('|');
+            """).ParseProgram();
+        var result = new JsVm(new JsRuntime()) { JitMode = compiled ? JitMode.Eager : JitMode.Off }.Run(JsCompiler.CompileForEval(program));
+
+        result.AsString.Should().Be(
+            "a:1225|b:0,1,2:TypeError:true:{\"done\":true}|c:1,two,3,2.5|d:0,1,2,3=96|e:6|f:finally|g:{\"value\":7,\"done\":true}{\"done\":true}|h:RangeError{\"done\":true}|i:0,1,TypeError,2|j:0,1,x,y,z,0,10|k:012345|l:5,6,8,11/11/4|m:in 2:true|o:1,2,n3,4|p:12497500|q:k0,k1");
+    }
+
+    [TestMethod]
+    [Timeout(30_000)]
+    public void Abort_token_stops_a_loop_over_an_endless_generator()
+    {
+        string[] sources =
+        [
+            "function* g() { for (let i = 0; ; i++) yield i; } var s = 0; for (const v of g()) s = (s + v) | 0;",
+            "function* g() { yield 0; let i = 0; for (;;) { i++; if (i < 0) yield i; } } for (const v of g()) { }",
+        ];
+        foreach (var source in sources)
+        {
+            foreach (var mode in new[] { JitMode.Off, JitMode.Eager })
+            {
+                using var abort = new CancellationTokenSource();
+                var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram());
+                var vm = new JsVm(new JsRuntime { AbortToken = abort.Token }) { JitMode = mode };
+                abort.CancelAfter(TimeSpan.FromMilliseconds(100));
+
+                var run = () => vm.Run(chunk);
+
+                run.Should().Throw<OperationCanceledException>($"{mode} must stop {source}");
+            }
+        }
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

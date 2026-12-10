@@ -134,6 +134,21 @@ internal sealed class JitChunkState
         return Interlocked.CompareExchange(ref Function, created, null) ?? created;
     }
 
+    /// <summary>State of the chunk as a sync generator body, or null before
+    /// its first counted resume.</summary>
+    public GeneratorJitState? Generator;
+
+    public GeneratorJitState GeneratorState()
+    {
+        if (Volatile.Read(ref Generator) is { } state)
+        {
+            return state;
+        }
+
+        var created = new GeneratorJitState();
+        return Interlocked.CompareExchange(ref Generator, created, null) ?? created;
+    }
+
     public static JitChunkState For(Chunk chunk)
     {
         if (chunk.JitState is { } state)
@@ -182,5 +197,51 @@ internal sealed class JitChunkState
         }
 
         return null;
+    }
+}
+
+/// <summary>A sync generator chunk's compiled body and its tiering state.</summary>
+internal sealed class GeneratorJitState
+{
+    /// <summary>Compiles the body at most this often: again for a resume
+    /// point the code has no entry for, and one typing level lower after a
+    /// value did not fit.</summary>
+    public const int MaxCompilations = 6;
+
+    public CompiledGenerator? Compiled;
+
+    /// <summary>Resumes counted before the body compiles.</summary>
+    public int Resumes;
+
+    public int Compilations;
+
+    public LocalTyping Typing = LocalTyping.Int32;
+
+    /// <summary>The body stays interpreted for the rest of the chunk's life.</summary>
+    public bool Disabled;
+}
+
+/// <summary>Compiled code for a sync generator body; see
+/// <see cref="LoopCompiler.TryCompileGenerator"/>. Like a loop region, it
+/// holds only offsets, constants and cache ids of its chunk.</summary>
+internal sealed class CompiledGenerator(CompiledLoopBody body, bool hasCalls, int[] entries)
+{
+    public CompiledLoopBody Body { get; } = body;
+
+    public bool HasCalls { get; } = hasCalls;
+
+    /// <summary>Whether the code can start at <paramref name="ip"/>, the
+    /// offset after a plain yield.</summary>
+    public bool Starts(int ip)
+    {
+        foreach (var entry in entries)
+        {
+            if (entry == ip)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -122,6 +122,11 @@ internal static class IteratorSteps
                 case JsStringIterator str when ReferenceEquals(next, realm.StringIteratorNext):
                     return str.TryNext(out value);
                 case JsGenerator gen when ReferenceEquals(next, realm.GeneratorNext):
+                    if (vm is not null && vm.TryResumeCompiledGenerator(gen, JsValue.Undefined, caller: null, loop: null, out value))
+                    {
+                        return true;
+                    }
+
                     switch (GeneratorIntrinsics.ResumeNext(realm, gen, JsValue.Undefined, out value))
                     {
                         case GeneratorStep.Yield:
