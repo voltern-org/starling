@@ -356,6 +356,10 @@ internal sealed partial class ImageFetcher
                 static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
+        /// <summary>Starts the style sheet, font and image loads of the frame documents shown now, and completes when
+        /// they have finished.</summary>
+        public Task WhenFrameLoadsSettle() => _owner._frames?.WhenLoadsSettle() ?? Task.CompletedTask;
+
         /// <summary>True when a lazy image waits to near the viewport.</summary>
         public bool HasDeferred => _lazy.Count > 0;
 

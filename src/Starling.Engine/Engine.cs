@@ -2167,7 +2167,16 @@ public sealed partial class StarlingEngine
 
             if (!s.Session.HasPendingLoadDelayingWork && !s.Images.HasPendingWork && !s.Links.HasPendingFetches)
             {
-                break;
+                // HTML delays load for each child navigable's document. A frame document can commit after the
+                // page's own resource pass, so its style sheets, fonts and images start only here.
+                var frames = s.Images.WhenFrameLoadsSettle();
+                if (frames.IsCompleted)
+                {
+                    break;
+                }
+
+                await steps.WaitOutsideAsync(frames, ct).ConfigureAwait(false);
+                continue;
             }
 
             await steps.HandBackAsync(ct).ConfigureAwait(false);

@@ -96,6 +96,31 @@ public sealed class PageSessionFrameTests
         frame.GetPixel(10, 10).Should().Be(Blue);
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#the-end", "13.2.7")]
+    public async Task Frame_document_that_arrives_after_the_page_resource_pass_loads_its_style_sheet_before_load()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Page("/parent", """
+            <style>body{margin:0}iframe{display:block;border:0}video{display:none}</style>
+            <iframe src="/child" width="40" height="20"></iframe><video poster="/poster.svg"></video>
+            """);
+        server.Page("/child", """<link rel="stylesheet" href="/child.css">""");
+        server.Raw("/child.css", () => ImageRouteServer.Response(200, "text/css", "html{background:#0000ff}"u8.ToArray()));
+        server.Raw("/poster.svg", () => ImageRouteServer.Response(404, "text/plain", []));
+        server.Hold("/child");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(40, 20), 16));
+
+        // The page's own resource pass requests the poster, so the frame document commits after that pass.
+        var load = session.NavigateLoadedAsync(server.Origin + "/parent");
+        await server.Requested("/poster.svg").WaitAsync(TimeSpan.FromSeconds(10));
+        server.Release("/child");
+        (await load.WaitAsync(TimeSpan.FromSeconds(10))).IsOk.Should().BeTrue();
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(10, 10).Should().Be(Blue);
+    }
+
     private static void WritePng(string path, int size, (byte R, byte G, byte B, byte A) color)
     {
         PngComparison.WriteSolid(path, size, size, color);
