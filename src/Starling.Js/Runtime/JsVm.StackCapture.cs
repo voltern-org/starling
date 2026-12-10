@@ -14,12 +14,34 @@ public sealed partial class JsVm
     internal static List<(JsFunction? Function, JsStackFrame Frame)> CaptureCurrentFrames()
     {
         var frames = new List<(JsFunction?, JsStackFrame)>();
+        var jit = Jit.JitFrameStack.Current;
+        var top = jit?.Depth ?? 0;
         for (var frame = t_current; frame is not null; frame = frame.Caller)
         {
+            AddJitRecords(frames, jit, frame.JitBase, top);
+            top = Math.Min(top, frame.JitBase);
             frames.Add((frame.CurrentFunction, StackFrameAt(frame.Chunk, frame.Ip, frame.CurrentFunction)));
         }
 
+        AddJitRecords(frames, jit, 0, top);
         return frames;
+    }
+
+    /// <summary>Adds the compiled-function records in [<paramref name="from"/>,
+    /// <paramref name="to"/>), innermost first. A frame's records are those
+    /// pushed after it was created and before the next inner frame.</summary>
+    private static void AddJitRecords(List<(JsFunction?, JsStackFrame)> frames, Jit.JitFrameStack? jit, int from, int to)
+    {
+        if (jit is null)
+        {
+            return;
+        }
+
+        for (var i = to - 1; i >= from; i--)
+        {
+            var record = jit.Records[i];
+            frames.Add((record.Function, StackFrameAt(record.Function.Body, record.CallIp, record.Function)));
+        }
     }
 
     /// <summary>Appends one <c>    at name (source:line:column)</c> line per

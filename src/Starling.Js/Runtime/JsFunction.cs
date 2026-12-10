@@ -180,6 +180,11 @@ public sealed class JsFunction : JsObject
     /// bindings. Null outside eval code.</summary>
     internal EvalScope? CapturedEvalScope { get; set; }
 
+    /// <summary>The compiled entries of <see cref="Body"/>, set once this
+    /// instance may run compiled code (see <c>JsVm.TryAdmitFunction</c>).
+    /// Compiled call sites read it directly, so it is a field.</summary>
+    internal Jit.JitFunctionEntry? JitEntry;
+
     /// <summary>wp:M3-81 — true when this is an arrow closure created (directly or
     /// transitively through enclosing arrows) inside an initializer context: a
     /// non-arrow function's parameter default region or a class field/static

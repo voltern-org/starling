@@ -1037,6 +1037,7 @@ public sealed partial class JsVm
             EvalScope = evalScope,
             FrameVarStore = frameVarStore,
             Suspension = suspension,
+            JitBase = Jit.JitFrameStack.Current?.Depth ?? 0,
             // §14.15 try-frame stack — owns the catch/finally targets that the
             // in-loop catch(JsThrow) and the Return opcode handler consult.
             // Lazily created by EnterTry: most functions contain no try/catch,
@@ -5443,6 +5444,11 @@ public sealed partial class JsVm
                 : JsValue.Object(AbstractOperations.ToObject(_runtime.Realm, thisValue));
         }
 
+        if (JitMode != Jit.JitMode.Off)
+        {
+            CountInterpretedCall(fn, args);
+        }
+
         var callee_frame = CreateFrame(fn.Body, args, thisValue, fn.Upvalues, fn,
             newTarget: null, constructCallerRealm: null, suspension: null, evalScope: null,
             frameVarStore: fn.CapturedEvalVarStore); // wp:M3-73
@@ -8132,6 +8138,10 @@ internal sealed class CallFrame
     /// return it. Barrier frames never own their args — the native caller
     /// does.</summary>
     public bool ReleaseArgsOnPop;
+
+    /// <summary>The thread's compiled-frame record depth when the frame was
+    /// created: records at or above it run inside this frame's activation.</summary>
+    public int JitBase;
 
     /// <summary>How this frame was entered — governs the return coercion at
     /// pop (see <see cref="JsVm.CoerceReturn"/>).</summary>

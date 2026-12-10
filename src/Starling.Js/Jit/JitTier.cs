@@ -26,6 +26,9 @@ internal static class JitTier
     /// <summary>Back-edges a loop runs in the interpreter before it compiles.</summary>
     public const int DefaultThreshold = 1000;
 
+    /// <summary>Calls a function runs before its chunk compiles as a whole.</summary>
+    public const int FunctionThreshold = 500;
+
     public static JitMode DefaultMode { get; } = ReadMode(Environment.GetEnvironmentVariable("STARLING_JS_JIT"));
 
     /// <summary>True where System.Reflection.Emit code runs compiled. The

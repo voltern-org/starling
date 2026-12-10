@@ -52,8 +52,17 @@ internal sealed partial class LoopCompiler
     private readonly bool _allowInt32;
     private readonly Dictionary<int, Insn> _insns = [];
 
-    private LoopCompiler(Chunk chunk, int header, int end, int entrySp, int maxStack, LocalTyping typing)
+    /// <summary>Compiling a whole function chunk rather than a loop region.</summary>
+    private readonly bool _function;
+
+    /// <summary>The argument count a function body is compiled for.</summary>
+    private readonly int _argc;
+
+    private LoopCompiler(Chunk chunk, int header, int end, int entrySp, int maxStack, LocalTyping typing,
+        bool function = false, int argc = 0)
     {
+        _function = function;
+        _argc = argc;
         _chunk = chunk;
         _code = chunk.Code;
         _header = header;
@@ -72,8 +81,9 @@ internal sealed partial class LoopCompiler
     /// no narrower than <paramref name="typing"/> allows. Returns null, with
     /// the reason in <paramref name="failure"/>, when the region cannot compile.</summary>
     public static CompiledLoopBody? TryCompile(JsVm vm, CallFrame frame, int header, int end, int entrySp, int maxStack,
-        LocalTyping typing, out string? failure)
+        LocalTyping typing, out bool hasCalls, out string? failure)
     {
+        hasCalls = false;
         try
         {
             var chunk = frame.Chunk;
@@ -82,6 +92,11 @@ internal sealed partial class LoopCompiler
             if (failure is not null)
             {
                 return null;
+            }
+
+            foreach (var insn in compiler._insns.Values)
+            {
+                hasCalls |= !insn.IsExit && insn.Op is Opcode.Call or Opcode.CallMethod;
             }
 
             // Direct eval and a mapped arguments object read the frame's locals
@@ -425,7 +440,7 @@ internal sealed partial class LoopCompiler
                 }
             }
 
-            fallsThrough = !insn.IsExit && insn.Op != Opcode.Jump && _insns.ContainsKey(insn.Next);
+            fallsThrough = !insn.IsExit && !IsTerminator(insn.Op) && _insns.ContainsKey(insn.Next);
             if (insn.IsExit)
             {
                 continue;
@@ -533,7 +548,7 @@ internal sealed partial class LoopCompiler
                 return "operand stack too deep";
             }
 
-            if (insn.Op != Opcode.Jump && !Enqueue(work, insn.Next, depthOut))
+            if (!IsTerminator(insn.Op) && !Enqueue(work, insn.Next, depthOut))
             {
                 return "inconsistent stack depth";
             }
@@ -544,7 +559,7 @@ internal sealed partial class LoopCompiler
             }
         }
 
-        if (!_insns.TryGetValue(_end - 5, out var backEdge) || backEdge.IsExit || backEdge.Target != _header)
+        if (!_function && (!_insns.TryGetValue(_end - 5, out var backEdge) || backEdge.IsExit || backEdge.Target != _header))
         {
             return "every path from the header exits before the back-edge";
         }
@@ -581,6 +596,9 @@ internal sealed partial class LoopCompiler
         work.Push(insn);
         return true;
     }
+
+    /// <summary>An instruction after which control never reaches the next one.</summary>
+    private static bool IsTerminator(Opcode op) => op is Opcode.Jump or Opcode.Return or Opcode.ReturnUndefined;
 
     private int U16(int at) => BinaryPrimitives.ReadUInt16LittleEndian(_code.AsSpan(at, 2));
 
@@ -650,11 +668,9 @@ internal sealed partial class LoopCompiler
                 insn.IsExit = _chunk.Constants[insn.A] is JsBigIntPlaceholder;
                 break;
 
-            case Opcode.LoadLocal:
-            case Opcode.StoreLocal:
-            case Opcode.DeclareLocal:
-            case Opcode.DeclareLocalTdz:
-            case Opcode.LoadLocalChecked:
+            // A compiled function keeps its locals in IL locals, so it has no
+            // slot a cell could live in; a function that creates no closure
+            // has no captured local anyway.
             case Opcode.InitCellLocal:
             case Opcode.InitCellLocalTdz:
             case Opcode.LoadCellLocal:
@@ -662,6 +678,29 @@ internal sealed partial class LoopCompiler
             case Opcode.StoreCellLocal:
             case Opcode.StoreCellLocalChecked:
             case Opcode.RefreshLetBinding:
+            case Opcode.DeclareGlobalVar:
+                insn.A = U16(ip + 1);
+                insn.Next = ip + 3;
+                insn.IsExit = _function;
+                break;
+
+            case Opcode.BindCallee:
+                insn.A = U16(ip + 1);
+                insn.Next = ip + 3;
+                insn.IsExit = !_function;
+                break;
+
+            case Opcode.Return:
+            case Opcode.ReturnUndefined:
+                insn.Next = ip + 1;
+                insn.IsExit = !_function;
+                break;
+
+            case Opcode.LoadLocal:
+            case Opcode.StoreLocal:
+            case Opcode.DeclareLocal:
+            case Opcode.DeclareLocalTdz:
+            case Opcode.LoadLocalChecked:
             case Opcode.LoadUpvalue:
             case Opcode.LoadUpvalueChecked:
             case Opcode.LoadUpvalueCell:
@@ -670,7 +709,6 @@ internal sealed partial class LoopCompiler
             case Opcode.LoadGlobal:
             case Opcode.LoadGlobalChecked:
             case Opcode.StoreGlobal:
-            case Opcode.DeclareGlobalVar:
                 insn.A = U16(ip + 1);
                 insn.Next = ip + 3;
                 break;
@@ -709,7 +747,7 @@ internal sealed partial class LoopCompiler
     {
         Opcode.Nop or Opcode.Jump or Opcode.DeclareLocal or Opcode.DeclareLocalTdz
             or Opcode.InitCellLocal or Opcode.InitCellLocalTdz or Opcode.RefreshLetBinding
-            or Opcode.DeclareGlobalVar => (0, 0),
+            or Opcode.DeclareGlobalVar or Opcode.BindCallee or Opcode.ReturnUndefined => (0, 0),
         Opcode.LoadConst or Opcode.LoadTrue or Opcode.LoadFalse or Opcode.LoadNull or Opcode.LoadUndefined
             or Opcode.LoadZero or Opcode.LoadThis or Opcode.NewObject or Opcode.NewArray
             or Opcode.LoadLocal or Opcode.LoadLocalChecked or Opcode.LoadCellLocal or Opcode.LoadCellLocalChecked
@@ -717,7 +755,7 @@ internal sealed partial class LoopCompiler
             or Opcode.LoadGlobal or Opcode.LoadGlobalChecked => (0, 1),
         Opcode.StoreLocal or Opcode.StoreCellLocal or Opcode.StoreCellLocalChecked or Opcode.StoreUpvalue
             or Opcode.StoreUpvalueChecked or Opcode.StoreGlobal or Opcode.Pop
-            or Opcode.JumpIfTrue or Opcode.JumpIfFalse or Opcode.JumpIfNotNullish => (1, 0),
+            or Opcode.JumpIfTrue or Opcode.JumpIfFalse or Opcode.JumpIfNotNullish or Opcode.Return => (1, 0),
         Opcode.Dup => (1, 2),
         Opcode.Dup2 => (2, 4),
         Opcode.Swap => (2, 2),

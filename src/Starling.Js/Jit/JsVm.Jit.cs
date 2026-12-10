@@ -58,7 +58,7 @@ public sealed partial class JsVm
         long result;
         try
         {
-            result = compiled.Body(this, frame);
+            result = compiled.HasCalls ? RunCompiledLoopWithCalls(compiled.Body, frame) : compiled.Body(this, frame, null);
         }
         catch (InvalidProgramException)
         {
@@ -111,12 +111,13 @@ public sealed partial class JsVm
     {
         var end = previous is CompiledLoop old ? Math.Max(old.End, backEdgeEnd) : backEdgeEnd;
         CompiledLoopBody? body = null;
+        var hasCalls = false;
         if (RuntimeFeature.IsDynamicCodeSupported)
         {
             if (RuntimeFeature.IsDynamicCodeCompiled && region.Compilations < JitRegion.MaxCompilations)
             {
                 region.Compilations++;
-                body = LoopCompiler.TryCompile(this, frame, header, end, entrySp, MaxStack, region.Typing, out _);
+                body = LoopCompiler.TryCompile(this, frame, header, end, entrySp, MaxStack, region.Typing, out hasCalls, out _);
             }
         }
 
@@ -126,7 +127,7 @@ public sealed partial class JsVm
             return null;
         }
 
-        var compiled = new CompiledLoop(body, entrySp, end);
+        var compiled = new CompiledLoop(body, entrySp, end, hasCalls);
         region.Tier = compiled;
         return compiled;
     }
@@ -253,19 +254,7 @@ public sealed partial class JsVm
     internal JsValue JitToStringValue(JsValue v)
         => v.Kind == JsValueKind.String ? v : JsValue.String(AbstractOperations.ToStringJs(this, v));
 
-    /// <summary>True when the interpreter would make this call without pushing
-    /// a trampolined frame: a native, bound, Proxy or foreign-realm callable.
-    /// Compiled code calls those itself and leaves the rest to the interpreter.</summary>
-    internal bool JitCanCallDirect(JsValue callee) => IsCallableValue(callee) && !IsTrampolinable(callee, out _);
-
     internal static JsValue[] JitRentArgs(int count) => RentArgs(count);
-
-    internal JsValue JitCallDirect(JsValue callee, JsValue receiver, JsValue[] args)
-    {
-        var result = AbstractOperations.Call(this, callee, receiver, args);
-        ReturnArgs(args);
-        return result;
-    }
 
     // ----- Globals: one helper per opcode -----
 

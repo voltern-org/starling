@@ -12,8 +12,10 @@ namespace Starling.Js.Jit;
 /// value its representations cannot hold, such as a local whose type changed
 /// since compilation or an int32 result out of range.</summary>
 /// <remarks>Returning the count rather than writing it through a reference
-/// leaves the compiled method one more callee-saved register.</remarks>
-internal delegate long CompiledLoopBody(JsVm vm, CallFrame frame);
+/// leaves the compiled method one more callee-saved register.
+/// <paramref name="frames"/> is the thread's compiled-frame stack, which
+/// call sites use, or null when the region makes no calls.</remarks>
+internal delegate long CompiledLoopBody(JsVm vm, CallFrame frame, JitFrameStack? frames);
 
 /// <summary>How narrowly a region's compiled code represents values. A failed
 /// assumption recompiles the region one level lower.</summary>
@@ -63,9 +65,12 @@ internal abstract class LoopTier
 
 /// <summary>Compiled code for a loop region. It holds only offsets, constants
 /// and cache ids of its chunk, so any realm or VM that runs the chunk can run it.</summary>
-internal sealed class CompiledLoop(CompiledLoopBody body, int entrySp, int end) : LoopTier
+internal sealed class CompiledLoop(CompiledLoopBody body, int entrySp, int end, bool hasCalls) : LoopTier
 {
     public CompiledLoopBody Body { get; } = body;
+
+    /// <summary>Whether the region has call sites, which may run compiled functions.</summary>
+    public bool HasCalls { get; } = hasCalls;
 
     /// <summary>The interpreter's operand-stack depth at the loop header that
     /// the code was compiled for. Other depths stay in the interpreter.</summary>
@@ -113,6 +118,21 @@ internal sealed class JitChunkState
     private JitRegion[] _regions = [];
 
     public IReadOnlyList<JitRegion> Regions => Volatile.Read(ref _regions);
+
+    /// <summary>State of the chunk as a compiled function, or null before its
+    /// first counted call.</summary>
+    public JitFunctionState? Function;
+
+    public JitFunctionState FunctionState()
+    {
+        if (Volatile.Read(ref Function) is { } state)
+        {
+            return state;
+        }
+
+        var created = new JitFunctionState();
+        return Interlocked.CompareExchange(ref Function, created, null) ?? created;
+    }
 
     public static JitChunkState For(Chunk chunk)
     {

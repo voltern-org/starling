@@ -64,9 +64,7 @@ internal static class JitMembers
     public static readonly MethodInfo TypeOf = VmMethod(nameof(JsVm.JitTypeOf), typeof(CallFrame), typeof(JsValue));
     public static readonly MethodInfo Cold = VmMethod(nameof(JsVm.JitCold), typeof(CallFrame), typeof(Bytecode.Opcode), typeof(int), typeof(int), typeof(JsValue), typeof(JsValue));
     public static readonly MethodInfo ToStringValue = VmMethod(nameof(JsVm.JitToStringValue), typeof(JsValue));
-    public static readonly MethodInfo CanCallDirect = VmMethod(nameof(JsVm.JitCanCallDirect), typeof(JsValue));
     public static readonly MethodInfo RentArgs = VmMethod(nameof(JsVm.JitRentArgs), typeof(int));
-    public static readonly MethodInfo CallDirect = VmMethod(nameof(JsVm.JitCallDirect), typeof(JsValue), typeof(JsValue), typeof(JsValue[]));
     public static readonly MethodInfo LoadGlobal = VmMethod(nameof(JsVm.JitLoadGlobal), typeof(CallFrame), typeof(int));
     public static readonly MethodInfo LoadGlobalChecked = VmMethod(nameof(JsVm.JitLoadGlobalChecked), typeof(CallFrame), typeof(int));
     public static readonly MethodInfo StoreGlobal = VmMethod(nameof(JsVm.JitStoreGlobal), typeof(CallFrame), typeof(int), typeof(JsValue));
@@ -74,6 +72,47 @@ internal static class JitMembers
     public static readonly MethodInfo StoreProperty = VmMethod(nameof(JsVm.JitStoreProperty), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(int), typeof(int));
     public static readonly MethodInfo LoadComputed = VmMethod(nameof(JsVm.JitLoadComputed), typeof(JsValue), typeof(JsValue));
     public static readonly MethodInfo StoreComputed = VmMethod(nameof(JsVm.JitStoreComputed), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(JsValue));
+
+    public static readonly FieldInfo FunctionJitEntry = Required(typeof(JsFunction).GetField(nameof(JsFunction.JitEntry), Instance));
+    public static readonly MethodInfo FunctionRealm = Required(typeof(JsFunction).GetProperty(nameof(JsFunction.Realm))?.GetMethod);
+    public static readonly MethodInfo FunctionUpvalues = Required(typeof(JsFunction).GetProperty(nameof(JsFunction.Upvalues))?.GetMethod);
+
+    public static readonly Type[] FunctionDelegates =
+        [typeof(JitFunction0), typeof(JitFunction1), typeof(JitFunction2), typeof(JitFunction3), typeof(JitFunction4)];
+
+    public static readonly MethodInfo[] FunctionInvokes = Array.ConvertAll(FunctionDelegates, t => Required(t.GetMethod("Invoke")));
+
+    public static readonly FieldInfo[] EntryBodies =
+    [
+        Required(typeof(JitFunctionEntry).GetField(nameof(JitFunctionEntry.Arity0))),
+        Required(typeof(JitFunctionEntry).GetField(nameof(JitFunctionEntry.Arity1))),
+        Required(typeof(JitFunctionEntry).GetField(nameof(JitFunctionEntry.Arity2))),
+        Required(typeof(JitFunctionEntry).GetField(nameof(JitFunctionEntry.Arity3))),
+        Required(typeof(JitFunctionEntry).GetField(nameof(JitFunctionEntry.Arity4))),
+    ];
+
+    public static readonly FieldInfo FramesRecords = Required(typeof(JitFrameStack).GetField(nameof(JitFrameStack.Records)));
+    public static readonly FieldInfo FramesDepth = Required(typeof(JitFrameStack).GetField(nameof(JitFrameStack.Depth)));
+    public static readonly FieldInfo FramesLimit = Required(typeof(JitFrameStack).GetField(nameof(JitFrameStack.Limit)));
+    public static readonly FieldInfo FramesFloor = Required(typeof(JitFrameStack).GetField(nameof(JitFrameStack.Floor)));
+    public static readonly FieldInfo FramesCalls = Required(typeof(JitFrameStack).GetField(nameof(JitFrameStack.Calls)));
+    public static readonly FieldInfo RecordFunction = Required(typeof(JitFrameRecord).GetField(nameof(JitFrameRecord.Function)));
+    public static readonly FieldInfo RecordCallIp = Required(typeof(JitFrameRecord).GetField(nameof(JitFrameRecord.CallIp)));
+    public static readonly FieldInfo RecordIp = Required(typeof(JitFrameRecord).GetField(nameof(JitFrameRecord.Ip)));
+    public static readonly FieldInfo ClosureStrings = Required(typeof(JitFunctionClosure).GetField(nameof(JitFunctionClosure.Strings)));
+    public static readonly FieldInfo ClosureContext = Required(typeof(JitFunctionClosure).GetField(nameof(JitFunctionClosure.Context)));
+
+    public static readonly MethodInfo VmRealm = VmMethod(nameof(JsVm.JitRealm));
+    public static readonly MethodInfo CoerceThis = VmMethod(nameof(JsVm.JitCoerceThis), typeof(JsValue));
+    public static readonly MethodInfo CallSlow = VmMethod(nameof(JsVm.JitCallSlow), typeof(JitFrameStack), typeof(CallFrame),
+        typeof(int), typeof(bool), typeof(JsValue), typeof(JsValue), typeof(JsValue[]));
+    public static readonly MethodInfo LoopCall = VmMethod(nameof(JsVm.JitLoopCall), typeof(JitFrameStack), typeof(JsValue),
+        typeof(JsValue), typeof(JsValue[]), typeof(JsValue).MakeByRefType());
+    public static readonly MethodInfo DeoptBegin = VmMethod(nameof(JsVm.JitDeoptBegin), typeof(JitFunctionClosure), typeof(JitFrameStack),
+        typeof(int), typeof(JsFunction), typeof(JsValue), typeof(int));
+    public static readonly MethodInfo DeoptFinish = VmMethod(nameof(JsVm.JitDeoptFinish), typeof(JitFrameStack), typeof(CallFrame));
+    public static readonly MethodInfo EnterInterpreted = VmMethod(nameof(JsVm.JitEnterInterpreted), typeof(JitFunctionClosure),
+        typeof(JitFrameStack), typeof(JsFunction), typeof(JsValue), typeof(JsValue[]), typeof(bool), typeof(bool));
 
     private static MethodInfo VmMethod(string name, params Type[] parameters)
         => Required(typeof(JsVm).GetMethod(name, Instance | Static, parameters));

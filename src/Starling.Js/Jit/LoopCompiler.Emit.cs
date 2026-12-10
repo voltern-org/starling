@@ -9,10 +9,19 @@ internal sealed partial class LoopCompiler
 {
     private const int AbortCheckMask = 0x3FF;
 
-    // Parameters of the compiled method.
+    // Parameters of the compiled method. A loop region takes (closure, vm,
+    // frame, frames); a function body takes (closure, vm, frames, fn, this,
+    // arguments...), with its JitFunctionClosure as the closure.
     private const short ArgClosure = 0;
     private const short ArgVm = 1;
     private const short ArgFrame = 2;
+    private const short ArgLoopFrames = 3;
+    private const short ArgFunctionFrames = 2;
+    private const short ArgFn = 3;
+    private const short ArgThis = 4;
+    private const short ArgFirst = 5;
+
+    private short ArgFrames => _function ? ArgFunctionFrames : ArgLoopFrames;
 
     /// <summary>Where an operand-stack value lives within a block.</summary>
     private enum LocalKind
@@ -86,6 +95,15 @@ internal sealed partial class LoopCompiler
     private LocalBuilder? _lastGlobalLoad;
     private Label _return;
 
+    /// <summary>Whether the code has call sites.</summary>
+    private bool _usesCalls;
+
+    /// <summary>The VM's realm, which a compiled callee must have, when the code has call sites.</summary>
+    private LocalBuilder? _realm;
+
+    /// <summary>A compiled function's context frame (<see cref="JitFunctionClosure.Context"/>).</summary>
+    private LocalBuilder _context = null!;
+
     /// <summary>Where every exit goes after writing the operand stack: it
     /// writes back the values the loop holds in locals, then returns.</summary>
     private Label _exitTail;
@@ -95,24 +113,66 @@ internal sealed partial class LoopCompiler
         var method = new DynamicMethod(
             "js-loop@" + _header.ToString(System.Globalization.CultureInfo.InvariantCulture),
             typeof(long),
-            [typeof(JsValue[]), typeof(JsVm), typeof(CallFrame)],
+            [typeof(JsValue[]), typeof(JsVm), typeof(CallFrame), typeof(JitFrameStack)],
             typeof(LoopCompiler).Module,
             skipVisibility: true);
         _il = method.GetILGenerator();
         _locals = _il.DeclareLocal(typeof(JsValue[]));
-        _upvalues = _il.DeclareLocal(typeof(IReadOnlyList<JsValue>));
-        _tdz = _il.DeclareLocal(typeof(JsObject));
         _backEdgeCount = _il.DeclareLocal(typeof(int));
         _resume = _il.DeclareLocal(typeof(int));
-        _arrayTemp = _il.DeclareLocal(typeof(JsValue[]));
-        _cellTemp = _il.DeclareLocal(typeof(Cell));
         _return = _il.DefineLabel();
         _exitTail = _il.DefineLabel();
 
+        var ordered = PrepareInstructions(out var usesUpvalues, out var usesTdz);
+
+        _il.Emit(OpCodes.Ldarga, ArgClosure);
+        _il.Emit(OpCodes.Ldarga, ArgVm);
+        _il.Emit(OpCodes.Ldarga, ArgFrame);
+        _il.Emit(OpCodes.Call, JitMembers.KeepInFrame);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocals);
+        _il.Emit(OpCodes.Stloc, _locals);
+        if (usesUpvalues)
+        {
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldfld, JitMembers.FrameUpvalues);
+            _il.Emit(OpCodes.Stloc, _upvalues);
+        }
+
+        EmitCommonPrologue(usesTdz);
+        EmitEntryGuards();
+        EmitInstructions(ordered);
+
+        _il.MarkLabel(_exitTail);
+        EmitWriteBackPromotedLocals();
+        EmitSyncGlobals();
+        _il.MarkLabel(_return);
+        _il.Emit(OpCodes.Ldloc, _backEdgeCount);
+        _il.Emit(OpCodes.Conv_I8);
+        _il.Emit(OpCodes.Ldc_I4, 32);
+        _il.Emit(OpCodes.Shl);
+        _il.Emit(OpCodes.Ldloc, _resume);
+        _il.Emit(OpCodes.Conv_U8);
+        _il.Emit(OpCodes.Or);
+        _il.Emit(OpCodes.Ret);
+
+        return (CompiledLoopBody)method.CreateDelegate(typeof(CompiledLoopBody), _closure.ToArray());
+    }
+
+    /// <summary>Declares the shared locals and labels and returns the
+    /// instructions in offset order, with what the code reads besides its
+    /// operand stack.</summary>
+    private List<Insn> PrepareInstructions(out bool usesUpvalues, out bool usesTdz)
+    {
+        _upvalues = _il.DeclareLocal(typeof(IReadOnlyList<JsValue>));
+        _tdz = _il.DeclareLocal(typeof(JsObject));
+        _arrayTemp = _il.DeclareLocal(typeof(JsValue[]));
+        _cellTemp = _il.DeclareLocal(typeof(Cell));
+
         var ordered = new List<Insn>(_insns.Values);
         ordered.Sort((x, y) => x.Ip.CompareTo(y.Ip));
-        var usesUpvalues = false;
-        var usesTdz = false;
+        usesUpvalues = false;
+        usesTdz = false;
         foreach (var insn in ordered)
         {
             if (insn.IsLabel)
@@ -130,6 +190,7 @@ internal sealed partial class LoopCompiler
             usesTdz |= insn.Op is Opcode.DeclareLocalTdz or Opcode.InitCellLocalTdz or Opcode.LoadLocalChecked
                 or Opcode.LoadCellLocalChecked or Opcode.StoreCellLocalChecked or Opcode.LoadUpvalueChecked
                 or Opcode.StoreUpvalueChecked;
+            _usesCalls |= insn.Op is Opcode.Call or Opcode.CallMethod;
             if (insn.Op == Opcode.LoadLocal)
             {
                 _rawLoadedSlots.Add(insn.A);
@@ -141,20 +202,12 @@ internal sealed partial class LoopCompiler
             }
         }
 
-        _il.Emit(OpCodes.Ldarga, ArgClosure);
-        _il.Emit(OpCodes.Ldarga, ArgVm);
-        _il.Emit(OpCodes.Ldarga, ArgFrame);
-        _il.Emit(OpCodes.Call, JitMembers.KeepInFrame);
-        _il.Emit(OpCodes.Ldarg, ArgFrame);
-        _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocals);
-        _il.Emit(OpCodes.Stloc, _locals);
-        if (usesUpvalues)
-        {
-            _il.Emit(OpCodes.Ldarg, ArgFrame);
-            _il.Emit(OpCodes.Ldfld, JitMembers.FrameUpvalues);
-            _il.Emit(OpCodes.Stloc, _upvalues);
-        }
+        return ordered;
+    }
 
+    /// <summary>Loads what both kinds of compiled code keep in locals for the whole run.</summary>
+    private void EmitCommonPrologue(bool usesTdz)
+    {
         if (usesTdz)
         {
             _il.Emit(OpCodes.Ldarg, ArgVm);
@@ -162,8 +215,18 @@ internal sealed partial class LoopCompiler
             _il.Emit(OpCodes.Stloc, _tdz);
         }
 
-        EmitEntryGuards();
+        if (_usesCalls)
+        {
+            _realm = _il.DeclareLocal(typeof(JsRealm));
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            _il.Emit(OpCodes.Call, JitMembers.VmRealm);
+            _il.Emit(OpCodes.Stloc, _realm);
+        }
+    }
 
+    /// <summary>Emits the instructions in offset order, then the cold code.</summary>
+    private void EmitInstructions(List<Insn> ordered)
+    {
         var fallsThrough = true;
         foreach (var insn in ordered)
         {
@@ -195,21 +258,20 @@ internal sealed partial class LoopCompiler
         {
             _cold[i]();
         }
+    }
 
-        _il.MarkLabel(_exitTail);
-        EmitWriteBackPromotedLocals();
-        EmitSyncGlobals();
-        _il.MarkLabel(_return);
-        _il.Emit(OpCodes.Ldloc, _backEdgeCount);
-        _il.Emit(OpCodes.Conv_I8);
-        _il.Emit(OpCodes.Ldc_I4, 32);
-        _il.Emit(OpCodes.Shl);
-        _il.Emit(OpCodes.Ldloc, _resume);
-        _il.Emit(OpCodes.Conv_U8);
-        _il.Emit(OpCodes.Or);
-        _il.Emit(OpCodes.Ret);
-
-        return (CompiledLoopBody)method.CreateDelegate(typeof(CompiledLoopBody), _closure.ToArray());
+    /// <summary>Pushes the frame that helpers take: the loop's own frame, or
+    /// the context frame that stands for a compiled function's chunk.</summary>
+    private void EmitHelperFrame()
+    {
+        if (_function)
+        {
+            _il.Emit(OpCodes.Ldloc, _context);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+        }
     }
 
     /// <summary>Emits one instruction. Returns true when control falls through
@@ -251,8 +313,16 @@ internal sealed partial class LoopCompiler
                 _stack.Add(new Known(JsValue.Zero));
                 break;
             case Opcode.LoadThis:
-                _il.Emit(OpCodes.Ldarg, ArgFrame);
-                _il.Emit(OpCodes.Ldfld, JitMembers.FrameThis);
+                if (_function)
+                {
+                    _il.Emit(OpCodes.Ldarg, ArgThis);
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldarg, ArgFrame);
+                    _il.Emit(OpCodes.Ldfld, JitMembers.FrameThis);
+                }
+
                 PushResult(LocalKind.Value);
                 break;
             case Opcode.NewObject:
@@ -326,7 +396,7 @@ internal sealed partial class LoopCompiler
                 break;
             case Opcode.TypeOf:
                 _il.Emit(OpCodes.Ldarg, ArgVm);
-                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitHelperFrame();
                 EmitLoadValue(top);
                 _il.Emit(OpCodes.Call, JitMembers.TypeOf);
                 ReplaceTop(1, LocalKind.Value);
@@ -335,7 +405,7 @@ internal sealed partial class LoopCompiler
             case Opcode.In:
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
-                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitHelperFrame();
                 _il.Emit(OpCodes.Ldc_I4, (int)insn.Op);
                 EmitLoadValue(top - 1);
                 EmitLoadValue(top);
@@ -381,10 +451,32 @@ internal sealed partial class LoopCompiler
                     _il.Emit(OpCodes.Ldc_I4, insn.A);
                 }, () => _il.Emit(OpCodes.Stelem, typeof(JsValue)));
                 break;
-            case Opcode.DeclareLocal when _promoted.ContainsKey(insn.A):
-                EmitConstant(JsValue.Undefined);
+            case Opcode.DeclareLocal when _promoted.TryGetValue(insn.A, out var declaredKind):
+                // A typed slot of a compiled function is never read before a
+                // store, so its declaration only needs some value of its type.
+                EmitDefault(declaredKind);
                 _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
                 break;
+            case Opcode.DeclareLocalTdz when _function:
+                _il.Emit(OpCodes.Ldloc, _tdz);
+                _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                break;
+            case Opcode.BindCallee:
+                _il.Emit(OpCodes.Ldarg, ArgFn);
+                _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                break;
+            case Opcode.Return:
+                EmitLoadValue(top);
+                EmitPopRecord();
+                _il.Emit(OpCodes.Ret);
+                return false;
+            case Opcode.ReturnUndefined:
+                EmitConstant(JsValue.Undefined);
+                EmitPopRecord();
+                _il.Emit(OpCodes.Ret);
+                return false;
             case Opcode.DeclareLocal:
                 _il.Emit(OpCodes.Ldloc, _locals);
                 _il.Emit(OpCodes.Ldc_I4, insn.A);
@@ -485,7 +577,7 @@ internal sealed partial class LoopCompiler
 
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
-                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitHelperFrame();
                 _il.Emit(OpCodes.Ldc_I4, insn.A);
                 _il.Emit(OpCodes.Call, insn.Op == Opcode.LoadGlobal ? JitMembers.LoadGlobal : JitMembers.LoadGlobalChecked);
                 PushResult(LocalKind.Value);
@@ -504,7 +596,7 @@ internal sealed partial class LoopCompiler
             case Opcode.StoreGlobal:
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
-                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitHelperFrame();
                 _il.Emit(OpCodes.Ldc_I4, insn.A);
                 EmitLoadValue(top);
                 _il.Emit(OpCodes.Call, JitMembers.StoreGlobal);
@@ -515,7 +607,7 @@ internal sealed partial class LoopCompiler
             case Opcode.LoadProperty:
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
-                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitHelperFrame();
                 EmitLoadValue(top);
                 _il.Emit(OpCodes.Ldc_I4, insn.A);
                 _il.Emit(OpCodes.Ldc_I4, insn.B);
@@ -526,7 +618,7 @@ internal sealed partial class LoopCompiler
             case Opcode.StoreProperty:
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
-                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitHelperFrame();
                 EmitLoadValue(top - 1);
                 EmitLoadValue(top);
                 _il.Emit(OpCodes.Ldc_I4, insn.A);
@@ -547,7 +639,7 @@ internal sealed partial class LoopCompiler
             case Opcode.StoreComputed:
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
-                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitHelperFrame();
                 EmitLoadValue(top - 2);
                 EmitLoadValue(top - 1);
                 EmitLoadValue(top);
@@ -781,6 +873,11 @@ internal sealed partial class LoopCompiler
                 }
 
                 _il.Emit(OpCodes.Ldarg, ArgClosure);
+                if (_function)
+                {
+                    _il.Emit(OpCodes.Ldfld, JitMembers.ClosureStrings);
+                }
+
                 _il.Emit(OpCodes.Ldc_I4, slot);
                 _il.Emit(OpCodes.Ldelem, typeof(JsValue));
                 break;
@@ -907,6 +1004,14 @@ internal sealed partial class LoopCompiler
     /// promoted locals stay in registers between these points.</summary>
     private void StoreIp(int ip)
     {
+        if (_function)
+        {
+            EmitRecordAddress();
+            _il.Emit(OpCodes.Ldc_I4, ip);
+            _il.Emit(OpCodes.Stfld, JitMembers.RecordIp);
+            return;
+        }
+
         _il.Emit(OpCodes.Ldarg, ArgFrame);
         _il.Emit(OpCodes.Ldc_I4, ip);
         _il.Emit(OpCodes.Stfld, JitMembers.FrameIp);
@@ -919,6 +1024,12 @@ internal sealed partial class LoopCompiler
     /// interpreter.</summary>
     private void EmitExit(IReadOnlyList<Entry> entries, int resumeIp)
     {
+        if (_function)
+        {
+            EmitDeopt(entries, resumeIp);
+            return;
+        }
+
         if (entries.Count > 0)
         {
             _il.Emit(OpCodes.Ldarg, ArgFrame);
@@ -1139,7 +1250,7 @@ internal sealed partial class LoopCompiler
     private void EmitReadGlobalBinding(int index)
     {
         _il.Emit(OpCodes.Ldarg, ArgVm);
-        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        EmitHelperFrame();
         _il.Emit(OpCodes.Ldc_I4, index);
         _il.Emit(OpCodes.Ldloca, ValueTemp());
         _il.Emit(OpCodes.Call, JitMembers.ReadGlobalBinding);
@@ -1237,7 +1348,7 @@ internal sealed partial class LoopCompiler
             _il.Emit(OpCodes.Ldloc, dirty);
             _il.Emit(OpCodes.Brfalse, clean);
             _il.Emit(OpCodes.Ldarg, ArgVm);
-            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            EmitHelperFrame();
             _il.Emit(OpCodes.Ldc_I4, index);
             EmitLoadAsValue(_globalLocals[index], _cachedGlobals[index]);
             _il.Emit(OpCodes.Call, JitMembers.StoreGlobal);
@@ -1251,7 +1362,7 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldc_I4_0);
         _il.Emit(OpCodes.Blt, noted);
         _il.Emit(OpCodes.Ldarg, ArgVm);
-        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        EmitHelperFrame();
         _il.Emit(OpCodes.Ldloc, _lastGlobalLoad);
         _il.Emit(OpCodes.Call, JitMembers.NoteGlobalLoad);
         _il.Emit(OpCodes.Ldc_I4_M1);
@@ -1288,8 +1399,12 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldarg, ArgVm);
         _il.Emit(OpCodes.Call, JitMembers.AbortRequested);
         _il.Emit(OpCodes.Brfalse, skip);
-        EmitWriteBackPromotedLocals();
-        EmitSyncGlobals();
+        if (!_function)
+        {
+            EmitWriteBackPromotedLocals();
+            EmitSyncGlobals();
+        }
+
         _il.Emit(OpCodes.Ldarg, ArgVm);
         _il.Emit(OpCodes.Call, JitMembers.CheckAbort);
         _il.MarkLabel(skip);
@@ -1712,7 +1827,7 @@ internal sealed partial class LoopCompiler
         var d = entries.Length - arity;
         StoreIp(insn.Next);
         _il.Emit(OpCodes.Ldarg, ArgVm);
-        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        EmitHelperFrame();
         _il.Emit(OpCodes.Ldc_I4, (int)insn.Op);
         for (var i = 0; i < arity; i++)
         {
@@ -1863,7 +1978,7 @@ internal sealed partial class LoopCompiler
     {
         StoreIp(insn.Next);
         _il.Emit(OpCodes.Ldarg, ArgVm);
-        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        EmitHelperFrame();
         _il.Emit(OpCodes.Ldc_I4, (int)insn.Op);
         EmitLoadValue(entries[d], d);
         EmitLoadValue(entries[d + 1], d + 1);
@@ -1960,7 +2075,7 @@ internal sealed partial class LoopCompiler
         var first = _stack.Count - pops;
         StoreIp(insn.Next);
         _il.Emit(OpCodes.Ldarg, ArgVm);
-        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        EmitHelperFrame();
         _il.Emit(OpCodes.Ldc_I4, (int)insn.Op);
         _il.Emit(OpCodes.Ldc_I4, insn.Ip + 1);
         _il.Emit(OpCodes.Ldc_I4, pops);
@@ -2116,27 +2231,82 @@ internal sealed partial class LoopCompiler
 
     // ----- Calls -----
 
-    /// <summary>Calls a native, bound, Proxy or foreign-realm callee directly.
-    /// Any other callee exits before the call, so the interpreter runs it on a
-    /// trampolined frame (or throws the TypeError for a non-callable).</summary>
+    /// <summary>Emits a call. A callee that is a same-realm function with a
+    /// compiled body for this argument count runs through its delegate;
+    /// anything else goes through one slow helper. In a loop region the
+    /// helper may decline a call, which then exits to the interpreter before
+    /// the instruction.</summary>
     private bool EmitCall(Insn insn)
     {
         var argc = insn.A;
         var isMethod = insn.Op == Opcode.CallMethod;
         var first = _stack.Count - argc - (isMethod ? 2 : 1);
         var calleeDepth = isMethod ? first + 1 : first;
-        if (_stack[calleeDepth] is not InLocal { Kind: LocalKind.Value })
+        var result = ValueLocal(first);
+        var slow = _il.DefineLabel();
+        var done = _il.DefineLabel();
+        StoreIp(insn.Next);
+
+        if (argc <= JitFunctionEntry.MaxFixedArity && _stack[calleeDepth] is InLocal { Kind: LocalKind.Value })
         {
-            EmitExit(_stack, insn.Ip);
-            return false;
+            var callee = _calleeTemp ??= _il.DeclareLocal(typeof(JsFunction));
+            var entry = _entryTemp ??= _il.DeclareLocal(typeof(JitFunctionEntry));
+            var body = _bodyTemps[argc] ??= _il.DeclareLocal(JitMembers.FunctionDelegates[argc]);
+            _il.Emit(OpCodes.Ldloca, ValueLocal(calleeDepth));
+            _il.Emit(OpCodes.Ldfld, JitMembers.ValueRef);
+            _il.Emit(OpCodes.Isinst, typeof(JsFunction));
+            _il.Emit(OpCodes.Stloc, callee);
+            _il.Emit(OpCodes.Ldloc, callee);
+            _il.Emit(OpCodes.Brfalse, slow);
+            _il.Emit(OpCodes.Ldloc, callee);
+            _il.Emit(OpCodes.Ldfld, JitMembers.FunctionJitEntry);
+            _il.Emit(OpCodes.Stloc, entry);
+            _il.Emit(OpCodes.Ldloc, entry);
+            _il.Emit(OpCodes.Brfalse, slow);
+            _il.Emit(OpCodes.Ldloc, entry);
+            _il.Emit(OpCodes.Ldfld, JitMembers.EntryBodies[argc]);
+            _il.Emit(OpCodes.Stloc, body);
+            _il.Emit(OpCodes.Ldloc, body);
+            _il.Emit(OpCodes.Brfalse, slow);
+            _il.Emit(OpCodes.Ldloc, callee);
+            _il.Emit(OpCodes.Call, JitMembers.FunctionRealm);
+            _il.Emit(OpCodes.Ldloc, _realm!);
+            _il.Emit(OpCodes.Bne_Un, slow);
+            if (!_function)
+            {
+                // Past a limit the helper decides between the interpreter
+                // and an exit; a compiled callee's prologue would only
+                // take the interpreter.
+                _il.Emit(OpCodes.Ldarg, ArgFrames);
+                _il.Emit(OpCodes.Ldfld, JitMembers.FramesDepth);
+                _il.Emit(OpCodes.Ldarg, ArgFrames);
+                _il.Emit(OpCodes.Ldfld, JitMembers.FramesLimit);
+                _il.Emit(OpCodes.Bge, slow);
+            }
+
+            if (_function)
+            {
+                EmitRecordAddress();
+                _il.Emit(OpCodes.Ldc_I4, insn.Next);
+                _il.Emit(OpCodes.Stfld, JitMembers.RecordCallIp);
+            }
+
+            _il.Emit(OpCodes.Ldloc, body);
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            _il.Emit(OpCodes.Ldarg, ArgFrames);
+            _il.Emit(OpCodes.Ldloc, callee);
+            EmitReceiver(isMethod, first);
+            for (var i = 0; i < argc; i++)
+            {
+                EmitLoadValue(calleeDepth + 1 + i);
+            }
+
+            _il.Emit(OpCodes.Callvirt, JitMembers.FunctionInvokes[argc]);
+            _il.Emit(OpCodes.Stloc, result);
+            _il.Emit(OpCodes.Br, done);
         }
 
-        _il.Emit(OpCodes.Ldarg, ArgVm);
-        _il.Emit(OpCodes.Ldloc, ValueLocal(calleeDepth));
-        _il.Emit(OpCodes.Call, JitMembers.CanCallDirect);
-        _il.Emit(OpCodes.Brfalse, ColdExit([.. _stack], insn.Ip));
-
-        StoreIp(insn.Next);
+        _il.MarkLabel(slow);
         _il.Emit(OpCodes.Ldc_I4, argc);
         _il.Emit(OpCodes.Call, JitMembers.RentArgs);
         _il.Emit(OpCodes.Stloc, _arrayTemp);
@@ -2149,7 +2319,40 @@ internal sealed partial class LoopCompiler
         }
 
         _il.Emit(OpCodes.Ldarg, ArgVm);
-        _il.Emit(OpCodes.Ldloc, ValueLocal(calleeDepth));
+        _il.Emit(OpCodes.Ldarg, ArgFrames);
+        if (_function)
+        {
+            _il.Emit(OpCodes.Ldloc, _context);
+            _il.Emit(OpCodes.Ldc_I4, insn.Next);
+            _il.Emit(isMethod ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
+            EmitLoadValue(calleeDepth);
+            EmitReceiver(isMethod, first);
+            _il.Emit(OpCodes.Ldloc, _arrayTemp);
+            _il.Emit(OpCodes.Call, JitMembers.CallSlow);
+            _il.Emit(OpCodes.Stloc, result);
+        }
+        else
+        {
+            var declined = ColdExit([.. _stack], insn.Ip);
+            EmitLoadValue(calleeDepth);
+            EmitReceiver(isMethod, first);
+            _il.Emit(OpCodes.Ldloc, _arrayTemp);
+            _il.Emit(OpCodes.Ldloca, ValueTemp());
+            _il.Emit(OpCodes.Call, JitMembers.LoopCall);
+            _il.Emit(OpCodes.Brfalse, declined);
+            _il.Emit(OpCodes.Ldloc, ValueTemp());
+            _il.Emit(OpCodes.Stloc, result);
+        }
+
+        _il.MarkLabel(done);
+        _stack.RemoveRange(first, _stack.Count - first);
+        _stack.Add(ValueEntry);
+        EmitInvalidateGlobals(_stack, insn.Next);
+        return FallThrough(insn);
+    }
+
+    private void EmitReceiver(bool isMethod, int first)
+    {
         if (isMethod)
         {
             EmitLoadValue(first);
@@ -2158,11 +2361,9 @@ internal sealed partial class LoopCompiler
         {
             EmitConstant(JsValue.Undefined);
         }
-
-        _il.Emit(OpCodes.Ldloc, _arrayTemp);
-        _il.Emit(OpCodes.Call, JitMembers.CallDirect);
-        ReplaceTop(_stack.Count - first, LocalKind.Value);
-        EmitInvalidateGlobals(_stack, insn.Next);
-        return FallThrough(insn);
     }
+
+    private LocalBuilder? _calleeTemp;
+    private LocalBuilder? _entryTemp;
+    private readonly LocalBuilder?[] _bodyTemps = new LocalBuilder?[JitFunctionEntry.MaxFixedArity + 1];
 }
