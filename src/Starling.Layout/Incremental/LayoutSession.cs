@@ -918,9 +918,13 @@ public sealed class LayoutSession
     // animate, so they must be built again.
     private bool TrySwapStyle(Element element, ComputedStyle before, ComputedStyle after, PropertyChange change, double? nowMs)
     {
+        // A change below BoxTree keeps overflow, display and containment, so it keeps what
+        // reaches the viewport, and the source keeps its used style.
+        var holds = UsedStyle(element, before);
+        var used = UsedStyle(element, after);
         if (change == PropertyChange.BoxTree
             || !_elementMap.TryGetValue(element, out var box)
-            || !ReferenceEquals(box.Style, before)
+            || !ReferenceEquals(box.Style, holds)
             || box.Kind is not (BoxKind.BlockContainer or BoxKind.Inline)
             || box.IsInlineSplitPiece
             || box.Parent is null
@@ -935,7 +939,7 @@ public sealed class LayoutSession
         // The element's text boxes share its style and its anonymous boxes
         // inherit from it; its generated boxes inherit from it too, so they
         // are built again.
-        var replacements = new Dictionary<ComputedStyle, ComputedStyle>(ReferenceEqualityComparer.Instance) { [before] = after };
+        var replacements = new Dictionary<ComputedStyle, ComputedStyle>(ReferenceEqualityComparer.Instance) { [holds] = used };
         ComputedStyle? anonymous = null;
         var swaps = new List<(Box.Box Box, ComputedStyle Style)>();
         var walk = new Stack<Box.Box>();
@@ -956,7 +960,7 @@ public sealed class LayoutSession
 
                 if (child is MarkerBox marker)
                 {
-                    if (MarkerStyleAfter(element, marker, after, change) is not { } markerStyle)
+                    if (MarkerStyleAfter(element, marker, used, change) is not { } markerStyle)
                     {
                         return false;
                     }
@@ -971,7 +975,7 @@ public sealed class LayoutSession
                         return false;
                     }
 
-                    replacement = anonymous ??= after.ForAnonymousChild();
+                    replacement = anonymous ??= used.ForAnonymousChild();
                     replacements[held] = replacement;
                 }
 
@@ -980,8 +984,8 @@ public sealed class LayoutSession
             }
         }
 
-        box.Style = after;
-        box.Hints = Compositor.StackingContextResolver.Resolve(box, after);
+        box.Style = used;
+        box.Hints = Compositor.StackingContextResolver.Resolve(box, used);
         foreach (var (child, style) in swaps)
         {
             child.Style = style;
@@ -1003,6 +1007,17 @@ public sealed class LayoutSession
 
         return true;
     }
+
+    // The style the element's box holds for its computed style.
+    private ComputedStyle UsedStyle(Element element, ComputedStyle style)
+        => _root is { OverflowPropagation: var propagation } ? propagation.UsedStyle(element, style) : style;
+
+    // The root box holds what reaches the viewport. A rebuild that changes it, such as a
+    // restyle of the body's overflow, display or containment, needs a full build.
+    private bool KeepsOverflowPropagation(BoxTreeBuilder builder, Element element, CascadeCache styles)
+        => !Scroll.ViewportOverflowPropagation.CanChangeSource(element)
+           || (_root is { OverflowPropagation: var kept } && element.OwnerDocument?.DocumentElement is { } root
+               && builder.Propagation(root, styles) == kept);
 
     private static readonly Css.Selectors.PseudoElement[] s_boxPseudoElements =
     [
@@ -1892,6 +1907,16 @@ public sealed class LayoutSession
         // The parent's and the root's boxes hold their styles for this frame:
         // an element whose animation changes what it passes on builds its subtree again.
         var frame = _style.Compositor.Compose(element, staticStyle, nowMs, parentStyle, StyleEngine.RootFontOf(rootStyle));
+        if (_root is { OverflowPropagation: var propagation } && ReferenceEquals(propagation.Source, element))
+        {
+            if (Scroll.ViewportOverflowPropagation.OverflowOf(frame) != propagation.Overflow)
+            {
+                return false;
+            }
+
+            frame = Scroll.ViewportOverflowPropagation.UsedStyleOfSource(frame);
+        }
+
         if (!ReferenceEquals(frame.CustomProperties, old.CustomProperties)
             && !SameCustomProperties(frame.CustomProperties, old.CustomProperties))
         {
@@ -2001,12 +2026,6 @@ public sealed class LayoutSession
             return false; // the root element — full rebuild is simpler
         }
 
-        // The root box holds the viewport's overflow, which a full build resolves again.
-        if (Scroll.ViewportOverflowPropagation.CanChangeSource(element))
-        {
-            return false;
-        }
-
         if (oldBox.InTopLayer)
         {
             return RebuildTopLayerElement(element, oldBox, nowMs, styles);
@@ -2021,7 +2040,7 @@ public sealed class LayoutSession
 
         var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
         var newBox = builder.RebuildElementSubtree(element, slot.Style, BoxTreeBuilder.EstablishesFlexOrGridItems(slot.Style), styles);
-        if (newBox is null)
+        if (newBox is null || !KeepsOverflowPropagation(builder, element, styles))
         {
             return false;
         }

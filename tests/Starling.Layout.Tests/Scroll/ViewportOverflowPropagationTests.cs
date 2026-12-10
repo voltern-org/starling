@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Css.Cascade;
+using Starling.Css.Parser;
 using Starling.Css.PropertiesValues;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Incremental;
 using Starling.Layout.Scroll;
 using Starling.Layout.Text;
+using Starling.Layout.Verification;
 using Starling.Spec;
 
 namespace Starling.Layout.Tests.Scroll;
@@ -30,6 +32,87 @@ public sealed class ViewportOverflowPropagationTests
 
     private static void Relayout(LayoutSession session, Document doc)
         => session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+    private static (Document Doc, LayoutSession Session, ScrollStateStore Store, StyleEngine Style) LayWith(string css, string html, double? nowMs, bool frames = true)
+    {
+        var doc = HtmlParser.Parse(html);
+        doc.RecordLayoutMutations = true;
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var store = new ScrollStateStore();
+        var session = new LayoutSession(style) { ScrollState = store };
+        if (nowMs is { } t)
+        {
+            style.AnimationEngine.Tick(t);
+        }
+
+        if (frames)
+        {
+            session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs);
+        }
+        else
+        {
+            session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs);
+        }
+
+        return (doc, session, store, style);
+    }
+
+    private static Box.Box BodyBox(LayoutSession session, Document doc)
+        => session.Root!.Children.Single(b => ReferenceEquals(b.Element, doc.Body));
+
+    [TestMethod]
+    [DataRow("visible", DisplayName = "body overflow visible")]
+    [DataRow("hidden", DisplayName = "body overflow hidden")]
+    [DataRow("visible hidden", DisplayName = "body overflow-y hidden")]
+    public void Color_restyle_of_the_body_keeps_its_boxes(string overflow)
+    {
+        var css = $"body{{margin:0;overflow:{overflow}}} body:has(#t:checked){{color:rgb(255,0,0)}}";
+        var (doc, session, store, _) = LayWith(css, "<body><div id=c style='height:300px'>text <input id=t type=checkbox></div></body>", nowMs: null);
+        var root = session.Root;
+        var body = BodyBox(session, doc);
+        var overflowBefore = store.ViewportOverflow;
+
+        doc.GetElementById("t")!.SetAttribute("checked", "");
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        session.Root.Should().BeSameAs(root, "a color change keeps the box tree");
+        BodyBox(session, doc).Should().BeSameAs(body);
+        body.Style!.GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
+        body.Style.GetPropertyValue("overflow-y").Should().Be("visible");
+        store.ViewportOverflow.Should().Be(overflowBefore);
+        store.TryGet(doc.Body!, out _).Should().BeFalse("the body's used overflow stays visible");
+        store.Root.MaxOffsetY.Should().Be(200);
+        var full = new StyleEngine(new CustomPropertyRegistry());
+        full.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        LayoutVerifier.FindFirstDivergence(session.Root!, new LayoutEngine(full).LayoutDocument(doc, Viewport)).Should().BeNull();
+    }
+
+    [TestMethod]
+    [DataRow("visible", DisplayName = "body overflow visible")]
+    [DataRow("hidden", DisplayName = "body overflow hidden")]
+    public void Animation_frame_of_the_body_keeps_its_boxes(string overflow)
+    {
+        var (doc, session, store, style) = LayWith(
+            $"@keyframes pad {{ from {{ padding-top: 0px }} to {{ padding-top: 100px }} }} body{{margin:0;overflow:{overflow};animation:pad 1s linear infinite}}",
+            "<body><div id=c style='height:300px'></div></body>", nowMs: 0, frames: false);
+        style.AnimationEngine.Tick(100);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 100);
+        var root = session.Root;
+        var body = BodyBox(session, doc);
+        var overflowBefore = store.ViewportOverflow;
+
+        style.AnimationEngine.Tick(500);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 500);
+
+        session.Root.Should().BeSameAs(root, "a padding frame keeps the box tree");
+        BodyBox(session, doc).Should().BeSameAs(body);
+        body.Padding.Top.Should().Be(50);
+        body.Style!.GetPropertyValue("overflow-y").Should().Be("visible");
+        store.ViewportOverflow.Should().Be(overflowBefore);
+        store.TryGet(doc.Body!, out _).Should().BeFalse("the body's used overflow stays visible");
+        store.Root.MaxOffsetY.Should().Be(250, "the body's content and padding overflow into the document");
+    }
 
     [SpecFact]
     [Spec("css-overflow-3", Propagation, "3.3")]
@@ -109,6 +192,28 @@ public sealed class ViewportOverflowPropagationTests
 
         session.Root!.Children.Single(b => ReferenceEquals(b.Element, doc.Body)).Frame.Y
             .Should().Be(20, "the child's top margin collapses through the body");
+    }
+
+    [TestMethod]
+    [DataRow("overflow:scroll", ViewportOverflowValue.Scroll, false, DisplayName = "overflow")]
+    [DataRow("overflow:hidden;contain:paint", ViewportOverflowValue.Auto, true, DisplayName = "contain")]
+    [DataRow("overflow:hidden;content-visibility:auto", ViewportOverflowValue.Auto, true, DisplayName = "content-visibility")]
+    [DataRow("overflow:hidden;container-type:size", ViewportOverflowValue.Auto, true, DisplayName = "container-type")]
+    [DataRow("overflow:hidden;display:none", ViewportOverflowValue.Auto, false, DisplayName = "display none")]
+    public void Frame_restyle_of_the_body_that_changes_the_propagation_moves_it(string bodyStyle, ViewportOverflowValue viewportY, bool bodyScrolls)
+    {
+        const string Css = "body{margin:0;height:100px}";
+        var (doc, session, store, _) = LayWith(Css, "<body style='overflow:hidden'><div style='height:300px'></div></body>", nowMs: null);
+        store.ViewportOverflow.Y.Should().Be(ViewportOverflowValue.Hidden);
+
+        doc.Body!.SetAttribute("style", bodyStyle);
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        store.ViewportOverflow.Y.Should().Be(viewportY);
+        store.TryGet(doc.Body!, out _).Should().Be(bodyScrolls);
+        var full = new StyleEngine(new CustomPropertyRegistry());
+        full.AddStyleSheet(CssParser.ParseStyleSheet(Css));
+        LayoutVerifier.FindFirstDivergence(session.Root!, new LayoutEngine(full).LayoutDocument(doc, Viewport)).Should().BeNull();
     }
 
     [SpecFact]

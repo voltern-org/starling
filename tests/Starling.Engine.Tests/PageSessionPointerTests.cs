@@ -402,6 +402,68 @@ public sealed class PageSessionPointerTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrolltop", "6")]
+    public async Task Quirks_root_element_neither_reads_nor_scrolls_the_viewport()
+    {
+        using var files = new Pages();
+        var path = Path.Combine(files.Directory, "quirks-root.html");
+        File.WriteAllText(path, """
+            <html><body style="margin:0"><div style="height:600px"></div>
+            <script>const root = document.documentElement;
+            window.scrollTo(0, 50); const read = root.scrollTop + ',' + root.scrollLeft;
+            root.scrollTop = 100; root.scrollLeft = 10; const written = scrollY;
+            root.scrollTo(0, 150); root.scrollBy(0, 10); root.scroll(0, 20);
+            document.title = read + ',' + written + ',' + scrollY;</script>
+            </body></html>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri);
+
+        loaded.Value.Title.Should().Be("0,0,50,50");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollheight", "6")]
+    [DataRow("", "100,200", DisplayName = "quirks mode")]
+    [DataRow("<!doctype html>", "200,200", DisplayName = "no-quirks mode")]
+    public async Task Root_scroll_height_reads_the_viewport_outside_quirks_mode(string doctype, string expected)
+    {
+        using var files = new Pages();
+        var path = Path.Combine(files.Directory, "root-size.html");
+        File.WriteAllText(path, doctype + """
+            <html><body style="margin:0"><div style="height:100px"></div>
+            <script>document.title = document.documentElement.scrollHeight + ',' + innerHeight;</script>
+            </body></html>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri);
+
+        loaded.Value.Title.Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#potentially-scrollable", "2")]
+    public async Task Quirks_body_under_a_clipping_root_reads_the_viewport()
+    {
+        using var files = new Pages();
+        var path = Path.Combine(files.Directory, "quirks-clip.html");
+        File.WriteAllText(path, """
+            <html style="overflow:clip;height:1000px"><body style="margin:0;height:100px;overflow:auto"><div style="height:600px"></div>
+            <script>window.scrollTo(0, 50);
+            document.title = document.body.scrollTop + ',' + (document.scrollingElement === null);</script>
+            </body></html>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri);
+
+        loaded.Value.Title.Should().Be("50,true",
+            "clip on the parent keeps the body from being potentially scrollable, but scrollingElement reads that clip as hidden");
+    }
+
+    [SpecFact]
     [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
     public async Task Body_scrolls_itself_when_the_root_overflow_propagates()
     {

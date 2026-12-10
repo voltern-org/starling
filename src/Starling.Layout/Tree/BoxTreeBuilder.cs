@@ -138,7 +138,7 @@ internal sealed class BoxTreeBuilder
             rootStyle = ViewportOverflowPropagation.UsedStyleOfSource(rootStyle);
         }
 
-        var rootBox = new BlockBox(rootStyle, root) { ViewportOverflow = propagation.Overflow };
+        var rootBox = new BlockBox(rootStyle, root) { OverflowPropagation = propagation };
         if (_elementMap is not null)
         {
             _elementMap[root] = rootBox;
@@ -417,7 +417,8 @@ internal sealed class BoxTreeBuilder
         }
     }
 
-    private ViewportOverflowPropagation Propagation(Element root, CascadeCache cache)
+    /// <summary>The viewport's overflow for the styles of this build.</summary>
+    internal ViewportOverflowPropagation Propagation(Element root, CascadeCache cache)
         => _propagation ??= ViewportOverflowPropagation.Resolve(root, Compute(root, cache), element => Compute(element, cache));
 
     private void BuildElementBoxes(Element element, ComputedStyle elementStyle, string display, Box.Box parentBox, bool blockifyChildren, CascadeCache cache)

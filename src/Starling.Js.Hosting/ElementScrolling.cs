@@ -9,21 +9,49 @@ public enum ScrollAlign
     Start, Center, End, Nearest
 }
 
+/// <summary>What an element's scroll members act on.</summary>
+public enum ScrollTarget
+{
+    /// <summary>Nothing: the members read zero and do not scroll.</summary>
+    Unavailable = 0,
+
+    /// <summary>The viewport.</summary>
+    Viewport,
+
+    /// <summary>The element's own scrolling box.</summary>
+    Element,
+}
+
 public static class ElementScrolling
 {
     public static bool IsDocumentScroller(Element element) => ReferenceEquals(element.OwnerDocument?.DocumentElement, element);
 
-    /// <summary>True when <paramref name="element"/>'s scroll members read and scroll the viewport:
-    /// it is the root element, or, as CSSOM View §6 says for quirks mode, the body element when it is
-    /// not potentially scrollable.</summary>
-    public static bool ScrollsViewport(ILayoutHost host, Element element)
+    /// <summary>What <c>scroll()</c>, <c>scrollTo()</c> and <c>scrollBy()</c> on
+    /// <paramref name="element"/> scroll, as CSSOM View §6 says.</summary>
+    public static ScrollTarget ScrollTargetOf(ILayoutHost host, Element element)
+        => TargetOf(host, element, static axes => axes is (false, false));
+
+    // [Spec] CSSOM View §6: the scrollTop and scrollLeft steps send a quirks-mode body to the
+    // viewport when it is "not potentially scrollable in at least one axis".
+    private static ScrollTarget OffsetTargetOf(ILayoutHost host, Element element)
+        => TargetOf(host, element, static axes => !(axes.X && axes.Y));
+
+    private static ScrollTarget TargetOf(ILayoutHost host, Element element, Func<(bool X, bool Y), bool> bodyUsesViewport)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(element);
-        return IsDocumentScroller(element)
-            || (element.OwnerDocument is { Mode: QuirksMode.Quirks } document && ReferenceEquals(document.HtmlBody, element)
-                && !CssomViewQueries.IsPotentiallyScrollable(host, element));
+        var quirks = element.OwnerDocument is { Mode: QuirksMode.Quirks };
+        if (IsDocumentScroller(element))
+        {
+            return quirks ? ScrollTarget.Unavailable : ScrollTarget.Viewport;
+        }
+
+        return quirks && IsQuirksBody(element) && bodyUsesViewport(CssomViewQueries.PotentiallyScrollable(host, element, parentClipIsHidden: false))
+            ? ScrollTarget.Viewport
+            : ScrollTarget.Element;
     }
+
+    private static bool IsQuirksBody(Element element) => ReferenceEquals(element.OwnerDocument?.HtmlBody, element);
 
     public static double ReadOffset(ILayoutHost? host, Element element, bool vertical)
     {
@@ -32,8 +60,12 @@ public static class ElementScrolling
             return 0;
         }
 
-        var metrics = ScrollsViewport(host, element) ? host.GetRootScrollMetrics()
-            : host.TryGetScrollMetrics(element, out var box) ? box : default;
+        var metrics = OffsetTargetOf(host, element) switch
+        {
+            ScrollTarget.Viewport => host.GetRootScrollMetrics(),
+            ScrollTarget.Element when host.TryGetScrollMetrics(element, out var box) => box,
+            _ => default,
+        };
         return vertical ? metrics.ScrollTop : metrics.ScrollLeft;
     }
 
@@ -45,14 +77,15 @@ public static class ElementScrolling
         }
 
         value = double.IsFinite(value) ? value : 0;
-        if (ScrollsViewport(host, element))
+        switch (OffsetTargetOf(host, element))
         {
-            var metrics = host.GetRootScrollMetrics();
-            host.SetRootScrollOffset(vertical ? metrics.ScrollLeft : value, vertical ? value : metrics.ScrollTop);
-        }
-        else if (host.TryGetScrollMetrics(element, out var box))
-        {
-            host.SetScrollOffset(element, vertical ? box.ScrollLeft : value, vertical ? value : box.ScrollTop);
+            case ScrollTarget.Viewport:
+                var metrics = host.GetRootScrollMetrics();
+                host.SetRootScrollOffset(vertical ? metrics.ScrollLeft : value, vertical ? value : metrics.ScrollTop);
+                break;
+            case ScrollTarget.Element when host.TryGetScrollMetrics(element, out var box):
+                host.SetScrollOffset(element, vertical ? box.ScrollLeft : value, vertical ? value : box.ScrollTop);
+                break;
         }
     }
 
@@ -63,7 +96,14 @@ public static class ElementScrolling
             return 0;
         }
 
-        if (ScrollsViewport(host, element))
+        // [Spec] CSSOM View §6 scrollWidth and scrollHeight: the root reads the viewport only
+        // outside quirks mode, and a quirks-mode body only in an axis where it is not
+        // potentially scrollable.
+        var quirks = element.OwnerDocument is { Mode: QuirksMode.Quirks };
+        var usesViewport = IsDocumentScroller(element)
+            ? !quirks
+            : quirks && IsQuirksBody(element) && CssomViewQueries.PotentiallyScrollable(host, element, parentClipIsHidden: false) is var axes && !(vertical ? axes.Y : axes.X);
+        if (usesViewport)
         {
             var root = host.GetRootScrollMetrics();
             var size = vertical ? root.ScrollHeight : root.ScrollWidth;

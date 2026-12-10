@@ -1080,6 +1080,56 @@ public sealed class PageSessionFrameTests
     }
 
     [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    [DataRow(".on{color:rgb(255,0,0)}", "setTimeout(() => { document.body.className = 'on'; document.title = getComputedStyle(document.body).color; }, 0)", DisplayName = "color class toggle")]
+    [DataRow("@keyframes pad{to{padding-top:20px}}body{animation:pad 1s linear infinite}", "", DisplayName = "padding animation")]
+    public async Task Restyled_body_with_hidden_overflow_keeps_the_viewport_still_and_shows_no_bar(string css, string script)
+    {
+        using var files = new Pages();
+        var url = files.Write("restyled.html", "<style>body{margin:0;overflow:hidden}" + css + "</style><div style=\"height:300px\"></div>"
+            + "<script>" + script + "</script>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(100);
+
+        var state = await session.ScrollAsync(10, 10, 0, 100);
+        await session.AdvanceAsync(100);
+        using var frame = await session.RenderAsync();
+
+        state.ScrollY.Should().Be(0);
+        if (script.Length > 0)
+        {
+            state.Title.Should().Be("rgb(255, 0, 0)");
+        }
+
+        for (var y = 0; y < 60; y++)
+        {
+            for (var x = 0; x < 80; x++)
+            {
+                frame.GetPixel(x, y).Should().Be(White);
+            }
+        }
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Body_whose_animation_sets_overflow_hidden_does_not_clip()
+    {
+        using var files = new Pages();
+        var url = files.Write("animated-overflow.html", """
+            <style>@keyframes clip{from,to{overflow:hidden}}body{margin:0;height:20px;animation:clip 10s infinite}
+            #c{height:60px;width:40px;background:rgb(255,0,0)}</style><div id=c></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(100);
+
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(10, 50).Should().Be(Red, "the body's used overflow is visible");
+    }
+
+    [SpecFact]
     [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-auto", "3.1")]
     public async Task Overflowing_auto_box_shows_a_thumb_inside_its_right_padding_edge()
     {

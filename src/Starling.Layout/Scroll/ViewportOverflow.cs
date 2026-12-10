@@ -26,7 +26,7 @@ public readonly record struct ViewportOverflow(ViewportOverflowValue X, Viewport
 /// The viewport's overflow and the element it came from. That element has a used overflow of
 /// <c>visible</c>; <see cref="Source"/> is null when no element gave its overflow.
 /// </summary>
-internal readonly record struct ViewportOverflowPropagation(ViewportOverflow Overflow, Element? Source)
+public readonly record struct ViewportOverflowPropagation(ViewportOverflow Overflow, Element? Source)
 {
     /// <summary>
     /// [Spec] CSS Overflow 3 §3.3: the root element's overflow applies to the viewport unless
@@ -64,8 +64,18 @@ internal readonly record struct ViewportOverflowPropagation(ViewportOverflow Ove
             || (IsHtml(element, "body") && element.ParentElement is { ParentNode: Document } parent && IsHtml(parent, "html"));
     }
 
+    /// <summary><paramref name="style"/>, a style of <paramref name="element"/>, as the element uses
+    /// it: with <c>visible</c> overflow on both axes when the element is <see cref="Source"/>.</summary>
+    public ComputedStyle UsedStyle(Element element, ComputedStyle style)
+        => ReferenceEquals(element, Source) ? UsedStyleOfSource(style) : style;
+
+    /// <summary>The viewport's overflow when <paramref name="style"/> is the style of the source.</summary>
+    internal static ViewportOverflow OverflowOf(ComputedStyle style)
+        => new(ValueOf(style.Get(PropertyId.OverflowX)), ValueOf(style.Get(PropertyId.OverflowY)));
+
     /// <summary>The overflow values of <paramref name="style"/> as used on the element that gave
-    /// them to the viewport: <c>visible</c> on both axes.</summary>
+    /// them to the viewport: <c>visible</c> on both axes. One computed style always gives the
+    /// same used style, so a box that holds it can be matched to the style it came from.</summary>
     internal static ComputedStyle UsedStyleOfSource(ComputedStyle style)
     {
         ArgumentNullException.ThrowIfNull(style);
@@ -74,17 +84,18 @@ internal readonly record struct ViewportOverflowPropagation(ViewportOverflow Ove
             return style;
         }
 
-        return style.WithOverrides(new Dictionary<PropertyId, CssValue>
+        return s_usedStyles.GetValue(style, static computed => computed.WithOverrides(new Dictionary<PropertyId, CssValue>
         {
             [PropertyId.OverflowX] = Visible,
             [PropertyId.OverflowY] = Visible,
-        });
+        }));
     }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ComputedStyle, ComputedStyle> s_usedStyles = new();
 
     private static readonly CssKeyword Visible = new("visible");
 
-    private static ViewportOverflowPropagation From(Element source, ComputedStyle style)
-        => new(new ViewportOverflow(ValueOf(style.Get(PropertyId.OverflowX)), ValueOf(style.Get(PropertyId.OverflowY))), source);
+    private static ViewportOverflowPropagation From(Element source, ComputedStyle style) => new(OverflowOf(style), source);
 
     private static (Element Element, ComputedStyle Style)? FirstRenderedBody(Element root, Func<Element, ComputedStyle> styleOf)
     {
