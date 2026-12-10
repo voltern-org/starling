@@ -5607,32 +5607,6 @@ public sealed partial class JsVm
         return null;
     }
 
-    /// <summary>Snapshot the frame for a generator/async suspension. The caller
-    /// must have flushed the hot locals (Ip/Sp/MaxSp) to the frame first. The
-    /// pooled Stack array is NOT returned to the pool here — the suspended
-    /// continuation keeps it (and Locals) live until the body completes.</summary>
-    private static ContinuationFrameState SnapshotFrame(CallFrame frame) => new()
-    {
-        Chunk = frame.Chunk,
-        Stack = frame.Stack,
-        Locals = frame.Locals,
-        LocalsEscaped = frame.LocalsEscaped,
-        Upvalues = frame.Upvalues,
-        TryStack = frame.TryStack,
-        CurrentFunction = frame.CurrentFunction,
-        NewTarget = frame.NewTarget,
-        EvalScope = frame.EvalScope,
-        FrameVarStore = frame.FrameVarStore,
-        WithStack = frame.WithStack,
-        ThisValue = frame.ThisV,
-        Ip = frame.Ip,
-        Sp = frame.Sp,
-        MaxSp = frame.MaxSp,
-        InitDepth = frame.InitDepth,
-        ClassDefinitionDepth = frame.ClassDefinitionDepth,
-        ClassPrivateEnvironments = frame.ClassPrivateEnvironments,
-    };
-
     private static JsValue SuspendCurrent(CallFrame frame, ContinuationResumeAction action, JsValue yielded, int kind)
     {
         if (frame.Suspension is not { } suspension)
@@ -5640,7 +5614,7 @@ public sealed partial class JsVm
             throw new InvalidOperationException("Cannot suspend without a suspended frame");
         }
 
-        suspension.Suspend(SnapshotFrame(frame), yielded, kind, action);
+        suspension.Suspend(frame, yielded, kind, action);
         return JsValue.Undefined;
     }
 

@@ -10,6 +10,7 @@ namespace Starling.Js.Runtime;
 public sealed class SuspendedFrame
 {
     private Action? _body;
+    private ContinuationFrameState? _stateBuffer;
 
     public JsValue ResumeValue { get; private set; } = JsValue.Undefined;
     public bool ResumeWithThrow { get; private set; }
@@ -53,8 +54,12 @@ public sealed class SuspendedFrame
         _body = body ?? throw new ArgumentNullException(nameof(body));
     }
 
+    /// <summary>Park <paramref name="frame"/>. The caller must have flushed the
+    /// hot locals (Ip/Sp/MaxSp) to the frame first. The pooled Stack and Locals
+    /// arrays are not returned to the pool: the continuation keeps them until
+    /// the body completes.</summary>
     internal void Suspend(
-        ContinuationFrameState state,
+        CallFrame frame,
         JsValue yieldedValue,
         int suspendKind,
         ContinuationResumeAction resumeAction)
@@ -64,7 +69,28 @@ public sealed class SuspendedFrame
             return;
         }
 
-        State = state ?? throw new ArgumentNullException(nameof(state));
+        // One buffer serves every suspension: the resume copies it into a new
+        // CallFrame before the body can suspend again.
+        var state = _stateBuffer ??= new ContinuationFrameState();
+        state.Chunk = frame.Chunk;
+        state.Stack = frame.Stack;
+        state.Locals = frame.Locals;
+        state.LocalsEscaped = frame.LocalsEscaped;
+        state.Upvalues = frame.Upvalues;
+        state.TryStack = frame.TryStack;
+        state.CurrentFunction = frame.CurrentFunction;
+        state.NewTarget = frame.NewTarget;
+        state.EvalScope = frame.EvalScope;
+        state.FrameVarStore = frame.FrameVarStore;
+        state.WithStack = frame.WithStack;
+        state.ThisValue = frame.ThisV;
+        state.Ip = frame.Ip;
+        state.Sp = frame.Sp;
+        state.MaxSp = frame.MaxSp;
+        state.InitDepth = frame.InitDepth;
+        state.ClassDefinitionDepth = frame.ClassDefinitionDepth;
+        state.ClassPrivateEnvironments = frame.ClassPrivateEnvironments;
+        State = state;
         YieldedValue = yieldedValue;
         SuspendKind = suspendKind;
         ResumeAction = resumeAction;
@@ -99,6 +125,7 @@ public sealed class SuspendedFrame
         ReturnValue = value;
         Completed = true;
         ClearContinuation();
+        _stateBuffer = null;
     }
 
     internal void SetThrew(JsValue value)
@@ -107,6 +134,7 @@ public sealed class SuspendedFrame
         ReturnValue = value;
         Completed = true;
         ClearContinuation();
+        _stateBuffer = null;
     }
 
     public void Resume(JsValue value, bool withThrow = false, bool withReturn = false)
@@ -163,28 +191,28 @@ internal readonly record struct ResumeCompletion(ResumeCompletionKind Kind, JsVa
 
 internal sealed class ContinuationFrameState
 {
-    public required Chunk Chunk { get; init; }
-    public required JsValue[] Stack { get; init; }
-    public required JsValue[] Locals { get; init; }
+    public Chunk Chunk { get; set; } = null!;
+    public JsValue[] Stack { get; set; } = null!;
+    public JsValue[] Locals { get; set; } = null!;
     /// <summary>Carries <see cref="CallFrame.LocalsEscaped"/> across the
     /// suspension so the resumed frame still skips returning an escaped
     /// locals array to the pool at completion.</summary>
-    public required bool LocalsEscaped { get; init; }
-    public required IReadOnlyList<JsValue> Upvalues { get; init; }
+    public bool LocalsEscaped { get; set; }
+    public IReadOnlyList<JsValue> Upvalues { get; set; } = null!;
     /// <summary>Null when the frame never entered a try (lazily created).</summary>
-    public required Stack<TryFrame>? TryStack { get; init; }
-    public JsFunction? CurrentFunction { get; init; }
-    public JsObject? NewTarget { get; init; }
-    public EvalScope? EvalScope { get; init; }
+    public Stack<TryFrame>? TryStack { get; set; }
+    public JsFunction? CurrentFunction { get; set; }
+    public JsObject? NewTarget { get; set; }
+    public EvalScope? EvalScope { get; set; }
     public EvalVarStore? FrameVarStore { get; set; }
-    public List<JsObject>? WithStack { get; init; }
-    public JsValue ThisValue { get; init; }
-    public int Ip { get; init; }
-    public int Sp { get; init; }
-    public int MaxSp { get; init; }
-    public int InitDepth { get; init; }
-    public required int ClassDefinitionDepth { get; init; }
-    public required List<Dictionary<string, string>>? ClassPrivateEnvironments { get; init; }
+    public List<JsObject>? WithStack { get; set; }
+    public JsValue ThisValue { get; set; }
+    public int Ip { get; set; }
+    public int Sp { get; set; }
+    public int MaxSp { get; set; }
+    public int InitDepth { get; set; }
+    public int ClassDefinitionDepth { get; set; }
+    public List<Dictionary<string, string>>? ClassPrivateEnvironments { get; set; }
 }
 
 internal sealed class YieldDelegateContinuation
