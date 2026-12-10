@@ -160,7 +160,7 @@ public sealed class PageSessionTextareaTests
         var top = await Out(session);
         (await session.ClickAsync(1, 18)).IsOk.Should().BeTrue();
         var bottom = await Out(session);
-        (await session.ClickAsync(34, 18)).IsOk.Should().BeTrue();
+        (await session.ClickAsync(25, 18)).IsOk.Should().BeTrue();
 
         top.Should().Be("10-10/24");
         bottom.Should().Be("15-15/24");

@@ -116,7 +116,7 @@ public sealed partial class PageSession : IAsyncDisposable
         _options = _options with { Keepalive = _keepalive };
         _painter = new Painter(loggerFactory: _diagnostics);
         _engine = new StarlingEngine(_diagnostics, _painter, httpOptions);
-        _input = new PageInput(RequirePage, HitTarget, () =>
+        _input = new PageInput(RequirePage, HitTarget, PaintStyle, () =>
         {
             RelayoutIfNeeded();
             return RequirePage();

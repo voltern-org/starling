@@ -6,6 +6,7 @@ using Starling.Css.Values;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Layout.Scroll;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
 using DomElement = Starling.Dom.Element;
@@ -92,8 +93,43 @@ public static class BoxHitTester
         ArgumentNullException.ThrowIfNull(styleOf);
 
         var query = new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, AllHits: null) { Index = index };
-        var hit = HitStackingContext(root, query, originX: 0, originY: 0, clips: null);
-        return hit is null ? new HitResult(null, null) : new HitResult(hit, FindLinkAnchor(hit));
+        return HitStackingContext(root, query, originX: 0, originY: 0, clips: null) is PointerHit.Content { Box: var hit }
+            ? new HitResult(hit, FindLinkAnchor(hit))
+            : new HitResult(null, null);
+    }
+
+    /// <summary>
+    /// What a press at the page-coordinate point hits, by the rules of
+    /// <see cref="HitTest(BlockBox, double, double, double, double, Func{DomElement, ValueTuple{double, double}}?,
+    /// Func{DomElement, ValueTuple{double, double}}?, Func{Box, ComputedStyle?}, HitIndex?)"/>, with the overlay
+    /// scrollbars that <paramref name="scrollbars"/> places. A scroll container's bar is hit where it paints topmost,
+    /// in paint order and inside the clips around it, and the viewport's bar is hit over all content. Across its axis
+    /// a bar is hit in the strip <see cref="ScrollbarGeometry.Bar.HitArea"/> gives. Along it, the thumb is hit, and
+    /// the rest of the track only where the track paints. Null when the point hits nothing. <paramref name="viewportWidth"/> and <paramref name="viewportHeight"/>, in CSS px,
+    /// place the viewport's bars.
+    /// </summary>
+    internal static PointerHit? HitTestPointer(BlockBox root, double x, double y, double viewportX, double viewportY,
+        double viewportWidth, double viewportHeight, ScrollStateStore scrollbars,
+        Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts,
+        Func<Box, ComputedStyle?> styleOf)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(scrollbars);
+        ArgumentNullException.ThrowIfNull(styleOf);
+
+        // [Spec] CSS Scrollbars 1 §2 and §3: the root element's scrollbar-width and scrollbar-color apply to the viewport.
+        if (styleOf(root) is { } rootStyle && ScrollbarStyle.ForViewport(rootStyle, scrollbars.ViewportOverflow) is { } viewportBar
+            && BarAt(ScrollbarGeometry.Of(new Rect(0, 0, viewportWidth, viewportHeight), scrollbars.Root, viewportBar),
+                viewportBar, x - viewportX, y - viewportY, ScrollbarOwner.Viewport.Instance) is { } bar)
+        {
+            return bar;
+        }
+
+        var query = new HitQuery(x, y, viewportX, viewportY, new TransformInputs(styleOf, scrollOffsets), stickyShifts, AllHits: null)
+        {
+            Scrollbars = scrollbars,
+        };
+        return HitStackingContext(root, query, originX: 0, originY: 0, clips: null);
     }
 
     /// <summary>
@@ -112,7 +148,9 @@ public static class BoxHitTester
     }
 
     /// <summary>When <see cref="AllHits"/> is set, the walk records every hit
-    /// there and continues past the topmost one.</summary>
+    /// there and continues past the topmost one. <see cref="Scrollbars"/>, when
+    /// set, places the scroll containers' bars, which the walk then hits.
+    /// <see cref="Plane"/> maps the plane the point is in to page coordinates.</summary>
     private sealed record HitQuery(
         double X,
         double Y,
@@ -123,6 +161,10 @@ public static class BoxHitTester
         List<Box>? AllHits)
     {
         public HitIndex? Index { get; init; }
+
+        public ScrollStateStore? Scrollbars { get; init; }
+
+        public TransformMatrix? Plane { get; init; }
     }
 
     /// <summary>
@@ -218,7 +260,7 @@ public static class BoxHitTester
     /// the point in the coordinate space the context's parent paints in, and
     /// <paramref name="clips"/> the overflow clips that apply to the box there.
     /// </summary>
-    private static Box? HitStackingContext(Box box, HitQuery query, double originX, double originY, HitFrame? clips)
+    private static PointerHit? HitStackingContext(Box box, HitQuery query, double originX, double originY, HitFrame? clips)
     {
         double frameX, frameY;
         if (box.FixedToViewport)
@@ -271,7 +313,7 @@ public static class BoxHitTester
                 return null;
             }
 
-            query = query with { X = localX, Y = localY };
+            query = query with { X = localX, Y = localY, Plane = query.Plane is { } outer ? outer.Multiply(transform) : transform };
             clips = null;
         }
 
@@ -293,7 +335,7 @@ public static class BoxHitTester
     /// point wins. Planes are the root and every box that takes part, each
     /// with its matrix accumulated from the root.
     /// </summary>
-    private static Box? HitThreeDContext(Box root, HitQuery query, double frameX, double frameY)
+    private static PointerHit? HitThreeDContext(Box root, HitQuery query, double frameX, double frameY)
     {
         var frame = query.Frame;
         var planes = new List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix, IReadOnlyList<ThreeDOverflowClip> Clips)>();
@@ -336,8 +378,9 @@ public static class BoxHitTester
             for (var i = start; i < end; i++)
             {
                 var (index, _, localX, localY) = candidates[i];
-                var (box, x, y, _, _) = planes[index];
-                var hit = HitContents(box, query with { X = localX, Y = localY }, x, y, clips: null, participants);
+                var (box, x, y, matrix, _) = planes[index];
+                var plane = query.Plane is { } outer ? outer.Multiply(matrix) : matrix;
+                var hit = HitContents(box, query with { X = localX, Y = localY, Plane = plane }, x, y, clips: null, participants);
                 if (hit is not null && query.AllHits is null)
                 {
                     return hit;
@@ -414,8 +457,14 @@ public static class BoxHitTester
     /// from the topmost down, then its own content. Steps for boxes in
     /// <paramref name="planes"/> paint as separate planes and are skipped.
     /// </summary>
-    private static Box? HitContents(Box box, HitQuery query, double frameX, double frameY, HitFrame? clips, HashSet<Box>? planes)
+    private static PointerHit? HitContents(Box box, HitQuery query, double frameX, double frameY, HitFrame? clips, HashSet<Box>? planes)
     {
+        // A scroll container that is a stacking context paints its bars over its whole subtree.
+        if (HitBars(box, query, frameX, frameY, clips) is { } ownBar)
+        {
+            return ownBar;
+        }
+
         if (box.Children.Count > 0)
         {
             var steps = query.Index is { } index
@@ -429,13 +478,17 @@ public static class BoxHitTester
                     continue;
                 }
 
-                if (kind is PaintStepKind.CollapsedTableBorders or PaintStepKind.OverflowControls)
+                if (kind is PaintStepKind.CollapsedTableBorders)
                 {
                     continue;
                 }
 
-                Box? hit;
-                if (kind is PaintStepKind.StackingContext)
+                PointerHit? hit;
+                if (kind is PaintStepKind.OverflowControls)
+                {
+                    hit = HitBars(stepBox, query, state.OriginX + stepBox.Frame.X, state.OriginY + stepBox.Frame.Y, state.Clips);
+                }
+                else if (kind is PaintStepKind.StackingContext)
                 {
                     hit = HitStackingContext(stepBox, query, state.OriginX, state.OriginY, state.Clips);
                 }
@@ -459,15 +512,63 @@ public static class BoxHitTester
         return clips is not null && !ClipContains(clips, query.X, query.Y) ? null : HitOwnContent(box, query, frameX, frameY);
     }
 
-    private static Box? HitOwnContent(Box box, HitQuery query, double frameX, double frameY)
+    private static PointerHit.Content? HitOwnContent(Box box, HitQuery query, double frameX, double frameY)
     {
-        var hit = FindOwnContentHit(box, query, frameX, frameY);
-        if (hit is not null)
+        if (FindOwnContentHit(box, query, frameX, frameY) is not { } hit)
         {
-            query.AllHits?.Add(hit);
+            return null;
         }
 
-        return hit;
+        query.AllHits?.Add(hit);
+        return new PointerHit.Content(hit);
+    }
+
+    // The bars of the scroll container box, at frame (frameX, frameY) inside clips, as the painter places them.
+    private static PointerHit.Scrollbar? HitBars(Box box, HitQuery query, double frameX, double frameY, HitFrame? clips)
+    {
+        if (query.Scrollbars is not { } store || query.AllHits is not null || box.Element is not { } element
+            || element.ParentNode is Starling.Dom.Document || query.Frame.StyleOf(box) is not { } style || !IsHitTarget(style)
+            || !store.TryGet(element, out var scroll) || ScrollbarStyle.ForElement(style) is not { } bars
+            || (clips is not null && !ClipContains(clips, query.X, query.Y)))
+        {
+            return null;
+        }
+
+        var (scrollport, _) = OverflowClipShape.Of(box, style, frameX, frameY);
+        return BarAt(ScrollbarGeometry.Of(scrollport, scroll, bars), bars, query.X, query.Y,
+            new ScrollbarOwner.ScrollContainer(element, query.Plane));
+    }
+
+    private static PointerHit.Scrollbar? BarAt(ScrollbarGeometry geometry, ScrollbarStyle style, double x, double y, ScrollbarOwner owner)
+    {
+        if (geometry.Horizontal is { } horizontal && Contains(horizontal.HitArea, x, y))
+        {
+            return Part(owner, ScrollbarAxis.Horizontal, horizontal, style.PaintsHorizontalTrack, x, static rect => (rect.X, rect.Width));
+        }
+
+        if (geometry.Vertical is { } vertical && Contains(vertical.HitArea, x, y))
+        {
+            return Part(owner, ScrollbarAxis.Vertical, vertical, style.PaintsVerticalTrack, y, static rect => (rect.Y, rect.Height));
+        }
+
+        return null;
+
+        // Along the axis a press hits only what paints there: the thumb, or a painted track.
+        static PointerHit.Scrollbar? Part(ScrollbarOwner owner, ScrollbarAxis axis, ScrollbarGeometry.Bar bar, bool trackPaints,
+            double along, Func<Rect, (double Start, double Length)> span)
+        {
+            var (_, trackLength) = span(bar.Track);
+            if (bar.Thumb is not { } thumbRect)
+            {
+                return trackPaints ? new PointerHit.Scrollbar(owner, axis, ScrollbarPart.TrackBefore, along, ThumbTravel: 0) : null;
+            }
+
+            var (thumbStart, thumbLength) = span(thumbRect);
+            var part = along < thumbStart ? ScrollbarPart.TrackBefore
+                : along >= thumbStart + thumbLength ? ScrollbarPart.TrackAfter
+                : ScrollbarPart.Thumb;
+            return part is ScrollbarPart.Thumb || trackPaints ? new PointerHit.Scrollbar(owner, axis, part, along, trackLength - thumbLength) : null;
+        }
     }
 
     private static Box? FindOwnContentHit(Box box, HitQuery query, double frameX, double frameY)

@@ -10,9 +10,6 @@ namespace Starling.Engine;
 // the user agent; the steps follow desktop browsers.
 public sealed partial class PageInput
 {
-    // The part of the scrollport a page step moves, so that some content stays in view across the step.
-    private const double PageFraction = 0.875;
-
     private abstract record KeyScroll(bool Vertical, bool Forward)
     {
         public sealed record Line(bool Vertical, bool Forward) : KeyScroll(Vertical, Forward);
@@ -25,7 +22,7 @@ public sealed partial class PageInput
         public double Distance(ScrollState state) => this switch
         {
             Line => Signed(ScrollController.LinePixels),
-            Page => Signed(state.ScrollportHeight * PageFraction),
+            Page => Signed(state.ScrollportHeight * ScrollChain.PageFraction),
             Edge => (Forward ? state.MaxOffsetY : state.MinOffsetY) - state.OffsetY,
             _ => throw new InvalidOperationException("Unknown key scroll."),
         };

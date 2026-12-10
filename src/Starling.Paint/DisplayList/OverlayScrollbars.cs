@@ -74,6 +74,12 @@ public sealed record ScrollbarStyle
 
     public CssColor ThumbColor => Color is ScrollbarColor.Custom custom ? custom.Thumb : s_defaultThumb;
 
+    /// <summary>Whether the track of the horizontal bar paints, when that bar shows.</summary>
+    public bool PaintsHorizontalTrack => TrackColor(Axes.Horizontal) is not null;
+
+    /// <summary>Whether the track of the vertical bar paints, when that bar shows.</summary>
+    public bool PaintsVerticalTrack => TrackColor(Axes.Vertical) is not null;
+
     /// <summary>
     /// The bars of the scroll container whose style is <paramref name="style"/>. Null when it shows
     /// none. [Spec] CSS Overflow 3 §4.2 leaves the side of a scrollbar to the user agent; the
@@ -225,10 +231,13 @@ public readonly record struct ScrollbarGeometry
     private static Bar? VerticalBar(Rect scrollport, ScrollState scroll, ScrollbarStyle style, bool corner)
     {
         var thickness = style.ThicknessPx;
-        var x = style.VerticalSide is ScrollbarSide.Left ? scrollport.X + Inset : scrollport.Right - Inset - thickness;
+        var left = style.VerticalSide is ScrollbarSide.Left;
+        var x = left ? scrollport.X + Inset : scrollport.Right - Inset - thickness;
+        var stripX = left ? scrollport.X : scrollport.Right - StripThickness(thickness);
         return Span(scrollport.Height, scrollport.Width, thickness, corner, scroll.RangeY, scroll.OffsetY) is (var trackStart, var trackLength, var thumb)
             ? new Bar(new Rect(x, scrollport.Y + trackStart, thickness, trackLength),
-                thumb is (var thumbStart, var thumbLength) ? new Rect(x, scrollport.Y + thumbStart, thickness, thumbLength) : null)
+                thumb is (var thumbStart, var thumbLength) ? new Rect(x, scrollport.Y + thumbStart, thickness, thumbLength) : null,
+                new Rect(stripX, scrollport.Y + trackStart, StripThickness(thickness), trackLength))
             : null;
     }
 
@@ -240,9 +249,13 @@ public readonly record struct ScrollbarGeometry
         var shift = cornerAtStart ? thickness + Inset : 0;
         return Span(scrollport.Width, scrollport.Height, thickness, corner, scroll.RangeX, scroll.OffsetX) is (var trackStart, var trackLength, var thumb)
             ? new Bar(new Rect(scrollport.X + shift + trackStart, y, trackLength, thickness),
-                thumb is (var thumbStart, var thumbLength) ? new Rect(scrollport.X + shift + thumbStart, y, thumbLength, thickness) : null)
+                thumb is (var thumbStart, var thumbLength) ? new Rect(scrollport.X + shift + thumbStart, y, thumbLength, thickness) : null,
+                new Rect(scrollport.X + shift + trackStart, scrollport.Bottom - StripThickness(thickness), trackLength, StripThickness(thickness)))
             : null;
     }
+
+    // From the scrollport edge to the inner edge of the track, so a pointer can hit a thin thumb.
+    private static double StripThickness(double thickness) => thickness + (2 * Inset);
 
     // The track and thumb along one axis, from the scrollport's start edge before any corner shift.
     private static (double TrackStart, double TrackLength, (double Start, double Length)? Thumb)? Span(
@@ -267,15 +280,20 @@ public readonly record struct ScrollbarGeometry
     /// <summary>One bar. The thumb, when present, lies inside the track.</summary>
     public readonly record struct Bar
     {
-        internal Bar(Rect track, Rect? thumb)
+        internal Bar(Rect track, Rect? thumb, Rect hitArea)
         {
             Track = track;
             Thumb = thumb;
+            HitArea = hitArea;
         }
 
         public Rect Track { get; }
 
         /// <summary>Null when the axis has no scroll range.</summary>
         public Rect? Thumb { get; }
+
+        /// <summary>Where a pointer hits the bar: the track's extent along the axis, and across it the strip from
+        /// the scrollport edge to the inner edge of the track, both insets included.</summary>
+        public Rect HitArea { get; }
     }
 }

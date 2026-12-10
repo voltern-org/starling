@@ -611,13 +611,16 @@ public sealed class PageSessionPointerTests
     }
 
     [TestMethod]
-    public async Task Click_on_a_scrollbar_thumb_reaches_the_content_under_it()
+    public async Task Click_on_a_scrollbar_thumb_does_not_reach_the_content_under_it()
     {
         using var files = new Pages();
         var url = files.Write("thumb.html", """
             <style>body{margin:0}#sc{overflow:auto;width:60px;height:60px}#inner{height:300px}</style>
             <div id=sc><div id=inner></div></div>
-            <script>document.addEventListener('click', e => { document.title = e.target.id; });</script>
+            <script>
+            document.title = 'none';
+            document.addEventListener('click', e => { document.title = e.target.id; });
+            </script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
@@ -626,7 +629,7 @@ public sealed class PageSessionPointerTests
 
         var state = await session.ClickAsync(55, 10);
 
-        state.Value.Title.Should().Be("inner");
+        state.Value.Title.Should().Be("none");
     }
 
     private sealed class Pages : IDisposable

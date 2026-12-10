@@ -536,7 +536,8 @@ internal sealed class PageDriver : IDisposable
         if (_input is null || !ReferenceEquals(_inputDocument, open.Page.Document))
         {
             _inputDocument = open.Page.Document;
-            _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)), CurrentPage,
+            _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)),
+                static box => box.Style, CurrentPage,
                 () => _userClock.ElapsedMilliseconds, static _ => { }, _editing.ControlScrollX, _clipboard);
         }
 
