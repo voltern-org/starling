@@ -26,14 +26,71 @@ public sealed partial class JsVm
     // ----- Counting and compiling -----
 
     /// <summary>Counts an interpreted call of <paramref name="fn"/> and
-    /// compiles its chunk when the call makes it hot.</summary>
-    private void CountInterpretedCall(JsFunction fn, JsValue[] args)
+    /// compiles its chunk when the call makes it hot. True when the call can
+    /// run the compiled body through <see cref="TryRunCompiledFunction"/>.</summary>
+    /// <remarks>Only the outermost stub on a thread starts from the
+    /// interpreter. Compiled code that falls back to the interpreter, at its
+    /// stack budget for one, would otherwise start a new stub at each
+    /// recursion step and use native stack that the interpreter's own
+    /// trampolined calls do not.</remarks>
+    private bool CountInterpretedCall(JsFunction fn, JsValue[] args)
     {
         var state = JitChunkState.For(fn.Body).FunctionState();
-        if (!state.Disabled)
+        return !state.Disabled && PrepareCompiled(fn, state, args) is not null
+            && JitFrameStack.ForThread().Nest == 0;
+    }
+
+    /// <summary>The entry stub for a call from the interpreter or native code:
+    /// runs <paramref name="fn"/>'s compiled body when it has one for
+    /// <paramref name="args"/> and the native stack and nesting allow. Like a
+    /// barrier, it makes this VM the running one and counts as a JavaScript
+    /// execution context.</summary>
+    private bool TryRunCompiledFunction(JsFunction fn, JsValue thisValue, JsValue[] args, out JsValue result)
+    {
+        result = default;
+        if (fn.ConstructorKind != ClassConstructorKind.None
+            || (fn.Realm is { } realm && !ReferenceEquals(realm, _runtime.Realm)))
         {
-            PrepareCompiled(fn, state, args);
+            return false;
         }
+
+        var state = JitChunkState.For(fn.Body).FunctionState();
+        if (state.Disabled || PrepareCompiled(fn, state, args) is not { } entry)
+        {
+            return false;
+        }
+
+        var frames = JitFrameStack.ForThread();
+        if (frames.Nest >= JitFrameStack.MaxNest || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            return false;
+        }
+
+        var saved = frames.Enter(t_frameDepth, MaxFrameDepth, allowCalls: true);
+        var prevVm = _runtime.Realm.ActiveVm;
+        _runtime.Realm.ActiveVm = this;
+        var prevActiveOnThread = t_activeOnThread;
+        t_activeOnThread = this;
+        t_barrierDepth++;
+        JsThrow? thrown;
+        try
+        {
+            return TryInvokeCompiled(entry, state, frames, fn, thisValue, args, out result);
+        }
+        catch (JsThrow ex)
+        {
+            AppendJitRecords(ex, frames, saved.Depth);
+            thrown = ex;
+        }
+        finally
+        {
+            t_barrierDepth--;
+            t_activeOnThread = prevActiveOnThread;
+            _runtime.Realm.ActiveVm = prevVm;
+            frames.Leave(saved);
+        }
+
+        throw thrown;
     }
 
     /// <summary>Counts a call of <paramref name="fn"/> with
@@ -212,7 +269,7 @@ public sealed partial class JsVm
         var (savedDepth, savedCounted) = FoldJitRecords(frames);
         try
         {
-            return CallFunctionLocal(fn, thisV, args);
+            return CallFunctionLocal(fn, thisV, args, mayRunCompiled: false);
         }
         finally
         {
@@ -260,7 +317,7 @@ public sealed partial class JsVm
             var (savedDepth, savedCounted) = FoldJitRecords(frames);
             try
             {
-                return CallFunctionLocal(fn, thisV, args);
+                return CallFunctionLocal(fn, thisV, args, mayRunCompiled: false);
             }
             finally
             {

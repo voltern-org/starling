@@ -489,13 +489,17 @@ public class BaselineJitTests
                 var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram());
                 var vm = new JsVm(new JsRuntime { AbortToken = abort.Token }) { JitMode = mode };
                 abort.CancelAfter(TimeSpan.FromMilliseconds(200));
+                var callsBefore = JsVm.FunctionJitCountersOnThread.CompiledCalls;
 
                 var run = () => vm.Run(chunk);
 
                 run.Should().Throw<OperationCanceledException>();
                 if (mode == JitMode.Eager)
                 {
-                    CompiledEntries(chunk).Should().BePositive();
+                    // The loop runs in a compiled region, or in its whole
+                    // function when the function compiled.
+                    var compiledCalls = JsVm.FunctionJitCountersOnThread.CompiledCalls - callsBefore;
+                    (CompiledEntries(chunk) + compiledCalls).Should().BePositive();
                 }
 
                 // The global holds the count the loop reached, not its value

@@ -614,6 +614,12 @@ public sealed partial class JsVm
                                              : foreignVm.CallFunction(fn, thisValue, args));
 
     private JsValue CallFunctionLocal(JsFunction fn, JsValue thisValue, JsValue[] args)
+        => CallFunctionLocal(fn, thisValue, args, mayRunCompiled: true);
+
+    /// <summary>With <paramref name="mayRunCompiled"/> false, the call runs in
+    /// the interpreter even when the function has a compiled body: the
+    /// function JIT's own fallbacks, which have already tried it.</summary>
+    private JsValue CallFunctionLocal(JsFunction fn, JsValue thisValue, JsValue[] args, bool mayRunCompiled)
     {
         // §10.2.1 [[Call]] step 2 — a class constructor can only be invoked
         // via [[Construct]]; the TypeError comes from the FUNCTION'S realm.
@@ -638,6 +644,12 @@ public sealed partial class JsVm
             thisValue = thisValue.IsNullish
                 ? JsValue.Object(_runtime.Realm.GlobalObject)
                 : JsValue.Object(AbstractOperations.ToObject(_runtime.Realm, thisValue));
+        }
+
+        if (mayRunCompiled && JitMode != Jit.JitMode.Off && fn.Kind == JsFunctionKind.Normal
+            && TryRunCompiledFunction(fn, thisValue, args, out var compiled))
+        {
+            return compiled;
         }
 
         if (fn.Kind == JsFunctionKind.Generator)
@@ -1829,7 +1841,7 @@ public sealed partial class JsVm
                             }
                             // wp:M3-84 Stage B — ordinary same-realm JsFunction:
                             // push a trampolined frame, no native recursion.
-                            if (TryPushCall(callee, JsValue.Undefined, callArgs, frame, ip, sp, maxSp, out var pushed))
+                            if (TryPushCall(callee, JsValue.Undefined, callArgs, frame, ip, sp, maxSp, out var pushed, divert: true))
                             {
                                 frame = pushed;
                                 LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
@@ -1856,7 +1868,7 @@ public sealed partial class JsVm
                                 throw new JsThrow(_runtime.Realm.NewTypeError(AtPos(chunk, ip, $"not a function: {JsValue.ToStringValue(callee)} (method hint: '{_lastLoadName}')")));
                             }
 
-                            if (TryPushCall(callee, receiver, callArgs, frame, ip, sp, maxSp, out var pushed))
+                            if (TryPushCall(callee, receiver, callArgs, frame, ip, sp, maxSp, out var pushed, divert: true))
                             {
                                 frame = pushed;
                                 LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
@@ -5413,10 +5425,12 @@ public sealed partial class JsVm
     /// caller's hot fields are flushed and <paramref name="pushed"/> is the
     /// new current frame — the dispatch loop reloads its cache and continues.
     /// The callee frame owns <paramref name="args"/> and returns it to the
-    /// arg pool when it pops.</summary>
+    /// arg pool when it pops. With <paramref name="divert"/>, a callee whose
+    /// compiled body can run here also returns false, so the caller's
+    /// barrier path reaches <see cref="CallFunctionLocal(JsFunction, JsValue, JsValue[])"/>, which runs it.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool TryPushCall(JsValue callee, JsValue thisValue, JsValue[] args,
-        CallFrame caller, int ip, int sp, int maxSp, out CallFrame pushed)
+        CallFrame caller, int ip, int sp, int maxSp, out CallFrame pushed, bool divert = false)
     {
         pushed = null!;
         if (!IsTrampolinable(callee, out var fn))
@@ -5444,7 +5458,16 @@ public sealed partial class JsVm
                 : JsValue.Object(AbstractOperations.ToObject(_runtime.Realm, thisValue));
         }
 
-        if (JitMode != Jit.JitMode.Off)
+        if (JitMode != Jit.JitMode.Off && divert && CountInterpretedCall(fn, args))
+        {
+            // Frame-chain readers see the call site, as after a trampoline push.
+            caller.Ip = ip;
+            caller.Sp = sp;
+            caller.MaxSp = maxSp;
+            return false;
+        }
+
+        if (JitMode != Jit.JitMode.Off && !divert)
         {
             CountInterpretedCall(fn, args);
         }
