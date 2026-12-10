@@ -11,14 +11,21 @@ public sealed class JsBoundFunction : JsObject
 {
     public JsObject Target { get; }
     public JsValue BoundThis { get; }
-    public IReadOnlyList<JsValue> BoundArgs { get; }
+    public IReadOnlyList<JsValue> BoundArgs => BoundArgsArray;
+
+    internal JsValue[] BoundArgsArray { get; }
 
     public JsBoundFunction(JsObject target, JsValue boundThis, IReadOnlyList<JsValue> boundArgs, JsObject? prototype)
         : base(prototype)
     {
         Target = target ?? throw new ArgumentNullException(nameof(target));
         BoundThis = boundThis;
-        BoundArgs = boundArgs ?? Array.Empty<JsValue>();
+        BoundArgsArray = boundArgs switch
+        {
+            null => [],
+            JsValue[] array => array,
+            _ => [.. boundArgs],
+        };
     }
 
     /// <summary>B2-2: realm-aware constructor — sets

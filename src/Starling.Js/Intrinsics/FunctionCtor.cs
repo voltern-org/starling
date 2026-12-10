@@ -220,9 +220,18 @@ public static class FunctionCtor
             throw new JsThrow(realm.NewTypeError("Function.prototype.call called on non-callable"));
         }
 
-        var thisArg = args.Length > 0 ? args[0] : JsValue.Undefined;
-        var rest = args.Length > 1 ? args[1..] : Array.Empty<JsValue>();
-        return AbstractOperations.Call(realm.ActiveVm, thisV, thisArg, rest);
+        if (args.Length <= 1)
+        {
+            return AbstractOperations.Call(realm.ActiveVm, thisV, args.Length > 0 ? args[0] : JsValue.Undefined, []);
+        }
+
+        // The argument list lives only for this call, so it comes from the
+        // VM's argument pool, like the arguments of a call opcode.
+        var rest = JsVm.RentArgs(args.Length - 1);
+        args.AsSpan(1).CopyTo(rest);
+        var result = AbstractOperations.Call(realm.ActiveVm, thisV, args[0], rest);
+        JsVm.ReturnArgs(rest);
+        return result;
     }
 
     /// <summary>Spec 20.2.3.1 — Function.prototype.apply(thisArg, argsArray).</summary>
@@ -235,10 +244,29 @@ public static class FunctionCtor
 
         var thisArg = args.Length > 0 ? args[0] : JsValue.Undefined;
         var argsArrayV = args.Length > 1 ? args[1] : JsValue.Undefined;
-        var callArgs = argsArrayV.IsNullish
-            ? Array.Empty<JsValue>()
-            : CreateListFromArrayLike(realm, argsArrayV);
-        return AbstractOperations.Call(realm.ActiveVm, thisV, thisArg, callArgs);
+        if (argsArrayV.IsNullish)
+        {
+            return AbstractOperations.Call(realm.ActiveVm, thisV, thisArg, []);
+        }
+
+        // Each list is new and lives only for this call, so it goes back to
+        // the VM's argument pool after.
+        JsValue[] callArgs;
+        if (argsArrayV.IsObject && argsArrayV.AsObject is JsArray array && array.TryGetDenseSpan(out var items))
+        {
+            // §7.3.20 on an array whose elements are all own data properties:
+            // the `length` and element reads run no user code.
+            callArgs = JsVm.RentArgs(items.Length);
+            items.CopyTo(callArgs);
+        }
+        else
+        {
+            callArgs = CreateListFromArrayLike(realm, argsArrayV);
+        }
+
+        var result = AbstractOperations.Call(realm.ActiveVm, thisV, thisArg, callArgs);
+        JsVm.ReturnArgs(callArgs);
+        return result;
     }
 
     /// <summary>§7.3.20 CreateListFromArrayLike — the OBSERVABLE element walk

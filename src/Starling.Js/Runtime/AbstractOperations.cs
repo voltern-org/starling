@@ -785,11 +785,29 @@ public static class AbstractOperations
             JsFunction fn => vm is not null
                 ? vm.CallFunction(fn, thisValue, args)
                 : CallForeignRealm(fn, thisValue, args),
-            JsBoundFunction bf => Call(vm, JsValue.Object(bf.Target), bf.BoundThis,
-                ConcatBoundArgs(bf.BoundArgs, args)),
+            JsBoundFunction bf => CallBound(vm, bf, args),
             JsProxy proxy => proxy.ProxyCall(thisValue, args),
             _ => throw NotAFunction(vm, callee.AsObject.ToString() ?? "object"),
         };
+    }
+
+    /// <summary>§10.4.1.1 [[Call]] of a bound function. The joined argument
+    /// list lives only for the target call, so it comes from the VM's
+    /// argument pool, like the arguments of a call opcode.</summary>
+    private static JsValue CallBound(JsVm? vm, JsBoundFunction bf, JsValue[] args)
+    {
+        var bound = bf.BoundArgsArray;
+        if (bound.Length == 0)
+        {
+            return Call(vm, JsValue.Object(bf.Target), bf.BoundThis, args);
+        }
+
+        var combined = JsVm.RentArgs(bound.Length + args.Length);
+        bound.CopyTo(combined, 0);
+        args.CopyTo(combined, bound.Length);
+        var result = Call(vm, JsValue.Object(bf.Target), bf.BoundThis, combined);
+        JsVm.ReturnArgs(combined);
+        return result;
     }
 
     /// <summary>Native-to-native recursion guard. Pure native call chains
@@ -927,7 +945,7 @@ public static class AbstractOperations
             // §10.4.1.2 step 5 — `new bound()` forwards the TARGET as
             // new.target when new.target was the bound function itself.
             JsBoundFunction bf => Construct(vm, JsValue.Object(bf.Target),
-                ConcatBoundArgs(bf.BoundArgs, args),
+                ConcatBoundArgs(bf.BoundArgsArray, args),
                 ReferenceEquals(newTarget, bf) ? bf.Target : newTarget),
             JsProxy proxy => proxy.ProxyConstruct(vm, args, newTarget),
             _ => throw NotAConstructor(vm, ctor.AsObject.ToString() ?? "object"),
@@ -1232,20 +1250,16 @@ public static class AbstractOperations
             System.Globalization.CultureInfo.InvariantCulture, out _);
     }
 
-    private static JsValue[] ConcatBoundArgs(IReadOnlyList<JsValue> bound, JsValue[] extra)
+    private static JsValue[] ConcatBoundArgs(JsValue[] bound, JsValue[] extra)
     {
-        if (bound.Count == 0)
+        if (bound.Length == 0)
         {
             return extra;
         }
 
-        var combined = new JsValue[bound.Count + extra.Length];
-        for (var i = 0; i < bound.Count; i++)
-        {
-            combined[i] = bound[i];
-        }
-
-        Array.Copy(extra, 0, combined, bound.Count, extra.Length);
+        var combined = new JsValue[bound.Length + extra.Length];
+        bound.CopyTo(combined, 0);
+        extra.CopyTo(combined, bound.Length);
         return combined;
     }
 }

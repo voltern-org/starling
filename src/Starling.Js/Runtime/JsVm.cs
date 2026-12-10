@@ -99,7 +99,7 @@ public sealed partial class JsVm
     private const int MaxPooledArgc = 8;
     private const int ArgPoolDepth = 64;
 
-    private static JsValue[] RentArgs(int n)
+    internal static JsValue[] RentArgs(int n)
     {
         if (n == 0)
         {
@@ -116,7 +116,7 @@ public sealed partial class JsVm
         return pool is { Count: > 0 } ? pool.Pop() : new JsValue[n];
     }
 
-    private static void ReturnArgs(JsValue[] args)
+    internal static void ReturnArgs(JsValue[] args)
     {
         var n = args.Length;
         if (n == 0 || n > MaxPooledArgc)
