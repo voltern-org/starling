@@ -113,9 +113,11 @@ public static class MathObj
         IntrinsicHelpers.DefineMethod(realm, math, "max", 2, (_, args) =>
         {
             // Math.max() === -Infinity per spec. Every argument converts first.
+            var numbers = ToNumbersIfNeeded(realm, args);
             double best = double.NegativeInfinity;
-            foreach (var n in ToNumbers(realm, args))
+            for (var i = 0; i < args.Length; i++)
             {
+                var n = numbers is null ? args[i].AsNumber : numbers[i];
                 if (double.IsNaN(n))
                 {
                     return JsValue.NaN;
@@ -132,9 +134,11 @@ public static class MathObj
         IntrinsicHelpers.DefineMethod(realm, math, "min", 2, (_, args) =>
         {
             // Math.min() === +Infinity per spec.
+            var numbers = ToNumbersIfNeeded(realm, args);
             double best = double.PositiveInfinity;
-            foreach (var n in ToNumbers(realm, args))
+            for (var i = 0; i < args.Length; i++)
             {
+                var n = numbers is null ? args[i].AsNumber : numbers[i];
                 if (double.IsNaN(n))
                 {
                     return JsValue.NaN;
@@ -180,6 +184,21 @@ public static class MathObj
     }
 
     private static JsValue Arg(JsValue[] args, int index) => args.Length > index ? args[index] : JsValue.Undefined;
+
+    /// <summary>ToNumber of each argument, in order, or null when every
+    /// argument is already a Number and converts to itself.</summary>
+    private static double[]? ToNumbersIfNeeded(JsRealm realm, JsValue[] args)
+    {
+        foreach (var arg in args)
+        {
+            if (!arg.IsNumber)
+            {
+                return ToNumbers(realm, args);
+            }
+        }
+
+        return null;
+    }
 
     private static double[] ToNumbers(JsRealm realm, JsValue[] args)
     {
