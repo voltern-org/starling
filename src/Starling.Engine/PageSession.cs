@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Logging;
 using Starling.Common;
 using Starling.Common.Image;
@@ -23,7 +24,9 @@ namespace Starling.Engine;
 /// workers and other sources queue, the timers that come due and the navigations the page starts. Each of its turns
 /// aims at 8 ms and ends at the first step boundary after that, so host calls interleave with it. The host calls
 /// <see cref="AdvanceAsync"/> once per display frame for animation frame callbacks and rendering, and renders when
-/// <see cref="NeedsRenderAsync"/> is true. A host that shows nothing needs no frames. On a
+/// <see cref="NeedsRenderAsync"/> is true. A host that shows nothing needs no frames. Each call sees the layout of
+/// the page as the work before it left it. When that work fails inside the engine, the next call throws the failure
+/// and the page rests until then. On a
 /// <see cref="ManualPageClock"/> nothing runs between host calls: AdvanceAsync and <see cref="WhenLoadedAsync"/> run
 /// the page. A load that fails or is cancelled before its first frame keeps the old page. A new navigation stops the
 /// shown page's load. Returned state, query results, logs and pixels are snapshots owned by the caller. A call that
@@ -46,6 +49,10 @@ public sealed partial class PageSession : IAsyncDisposable
     private NavigationResult? _unreportedNavigation;
     // On the wall clock, the settle of the shown document; null before the first page and on a manual clock.
     private DocumentSettle? _settle;
+    // A loop turn ran page work and left the layout to the next host call, which may be the only one that reads it.
+    private bool _layoutPending;
+    // The failure of a loop turn, until the next host call throws it. The loop rests meanwhile.
+    private ExceptionDispatchInfo? _loopFault;
     private RenderOptions _options;
     private LaidOutPage? _page;
     private DocumentNavigationRequest? _scriptNavigation;
@@ -1128,6 +1135,21 @@ public sealed partial class PageSession : IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             PageSessionDiagnostics.Current.Value = _diagnostics;
             _lastNavigation = null;
+            if (_loopFault is { } fault)
+            {
+                _loopFault = null;
+                fault.Throw();
+            }
+
+            if (_layoutPending)
+            {
+                _layoutPending = false;
+                if (_page is not null)
+                {
+                    RelayoutIfNeeded();
+                }
+            }
+
             return await work().ConfigureAwait(false);
         }
         finally
@@ -1158,13 +1180,14 @@ public sealed partial class PageSession : IAsyncDisposable
         var previous = PageSessionDiagnostics.Current.Value;
         try
         {
-            if (_disposed)
+            if (_disposed || _loopFault is not null)
             {
                 return;
             }
 
             PageSessionDiagnostics.Current.Value = _diagnostics;
             _lastNavigation = null;
+            _layoutPending = true;
             try
             {
                 await RunLoopStepsAsync().ConfigureAwait(false);
@@ -1174,7 +1197,9 @@ public sealed partial class PageSession : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                _diagnostics.AddConsole(LogLevel.Warning, $"The page loop failed: {ex.GetBaseException().Message}");
+                _loopFault = ExceptionDispatchInfo.Capture(ex);
+                // A wait for the load takes the failure from its next step.
+                _settle?.Ended();
             }
 
             _unreportedNavigation = _lastNavigation ?? _unreportedNavigation;
@@ -1222,7 +1247,7 @@ public sealed partial class PageSession : IAsyncDisposable
     // work that a call leaves behind or for a timer that a call sets.
     private void ScheduleLoop()
     {
-        if (_disposed || _sessionClock is not SessionClock.Wall { Loop: var loop })
+        if (_disposed || _loopFault is not null || _sessionClock is not SessionClock.Wall { Loop: var loop })
         {
             return;
         }

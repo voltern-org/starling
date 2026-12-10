@@ -214,7 +214,7 @@ The composition methods report an input method's text. Each update fires `keydow
 
 `ResizeAsync` and `SetDeviceScaleAsync` work before the first navigation. The first page then loads with that viewport and scale, and `GetStateAsync` and `GetFrameSizeAsync` report them at once.
 
-No background loop runs. The host drives the page. Call `AdvanceAsync()` once per host frame. Rendering does not advance time.
+Call `AdvanceAsync()` once per host frame. It runs the animation frame callbacks and lays the page out. Rendering does not advance time.
 
 A session gets its clock when it is created and keeps it:
 
@@ -247,7 +247,9 @@ On the wall clock the session runs the page by itself between host calls. Work a
 
 The 8 ms budget is a target that the loop checks between steps. A step in progress always finishes, so a turn can take longer. These steps are not cut: a task, a microtask checkpoint, a script, a layout, the start of all of a document's frame loads, the wait of a module script or a deferred script for its fetch, and a navigation's fetch up to its first frame. A host call can wait behind one such step. On a page that adds 10,000 frames, starting the frame loads takes about half a second in one step. The windows of the page and its frames take turns going first, so no frame starves when another window never empties its queue. After a turn the loop releases the session, and a host call that waited for it runs before the next turn. When nothing is left, the loop sleeps until a signal or the next timer and uses no processor time. A page that never empties its task queue, such as one that posts a `MessageChannel` message to itself in each message, keeps the loop busy, as it keeps a browser busy.
 
-A navigation that the loop follows and that shows no document, such as a 204 response or a download, appears in the `Navigation` of the next `PageState` that a call returns, once. On a `ManualPageClock` nothing runs between host calls: there is no page loop.
+A turn does not lay the page out. The next host call does that before its own work, so a render, a hit test or a query sees the page as the loop left it. A change that the loop makes between a host's `AdvanceAsync` and its `RenderAsync` shows in that render, before an animation frame callback has run for it. When a turn fails inside the engine, the loop rests, and the next host call throws the failure.
+
+A navigation that the loop follows and that shows no document, such as a 204 response or a download, appears in the `Navigation` of the next `PageState` that a call returns, once. When the loop follows several navigations between two host calls, that state reports only the last. On a `ManualPageClock` nothing runs between host calls: there is no page loop.
 
 The host loop calls `AdvanceAsync` once per display frame and renders when `NeedsRenderAsync` is true:
 
