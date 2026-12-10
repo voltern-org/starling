@@ -24,6 +24,21 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     private readonly NetRegex _regex;
     private readonly bool _sticky;
 
+    // The pattern with each JS '.' left as the .NET '.', which excludes only
+    // \n. On an input without \r, U+2028 or U+2029 it matches exactly what
+    // _regex does, and .NET scans a '.' loop with a vectorized search where
+    // it tests the [^\n\r\u2028\u2029] class one character at a time.
+    // Null when the pattern has no '.' to rewrite.
+    private readonly string? _bareDotSource;
+    private NetRegex? _bareDotRegex;
+    private LineBreakScan? _lastScan;
+
+    private static readonly System.Buffers.SearchValues<char> s_otherLineTerminators =
+        System.Buffers.SearchValues.Create("\r\u2028\u2029");
+
+    /// <summary>Whether <see cref="Input"/> has a line terminator other than \n.</summary>
+    private sealed record LineBreakScan(string Input, bool HasOther);
+
     // JS group index (0-based array over groups 0..CaptureCount) → resolver.
     // .NET numbers named groups after unnamed; JS numbers strictly
     // left-to-right. We resolve each JS index by .NET group NAME for named
@@ -57,13 +72,14 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         }
 
         return global
-            ? _regex.Replace(input, literalReplacement)
-            : _regex.Replace(input, literalReplacement, 1);
+            ? RegexFor(input).Replace(input, literalReplacement)
+            : RegexFor(input).Replace(input, literalReplacement, 1);
     }
 
-    private DotNetRegexMatcher(NetRegex regex, bool sticky, string[] groupKey, CompiledRegex pikeForm)
+    private DotNetRegexMatcher(NetRegex regex, string? bareDotSource, bool sticky, string[] groupKey, CompiledRegex pikeForm)
     {
         _regex = regex;
+        _bareDotSource = bareDotSource;
         _sticky = sticky;
         _groupNumber = new int[groupKey.Length];
         for (var i = 0; i < groupKey.Length; i++)
@@ -96,7 +112,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             return null;
         }
 
-        var rewritten = RewriteForDotNet(source, flags, pikeForm.NamedCaptures.Count > 0);
+        var rewritten = RewriteForDotNet(source, flags, pikeForm.NamedCaptures.Count > 0, bareDot: false);
         if (rewritten is null)
         {
             return null;
@@ -126,7 +142,8 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
 
         var groupKey = BuildGroupKey(pikeForm);
         var sticky = (flags & RegexFlags.Sticky) != 0;
-        return new DotNetRegexMatcher(regex, sticky, groupKey, pikeForm);
+        var bareDot = RewriteForDotNet(pikeForm.Source, flags, pikeForm.NamedCaptures.Count > 0, bareDot: true);
+        return new DotNetRegexMatcher(regex, bareDot == source ? null : bareDot, sticky, groupKey, pikeForm);
     }
 
     private static bool HasDuplicateNames(CompiledRegex pikeForm)
@@ -340,7 +357,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     //   * '$' (non-multiline) also matches before a trailing \n
     // Rewrite those to exact JS-semantics equivalents; return null (fall back
     // to the Pike VM) for the spots a textual rewrite cannot express safely.
-    private static string? RewriteForDotNet(string source, RegexFlags flags, bool hasNamedGroups)
+    private static string? RewriteForDotNet(string source, RegexFlags flags, bool hasNamedGroups, bool bareDot)
     {
         bool multiline = (flags & RegexFlags.Multiline) != 0;
         bool dotAll = (flags & RegexFlags.DotAll) != 0;
@@ -473,7 +490,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                 continue;
             }
 
-            if (!inClass && c == '.' && !dotAll)
+            if (!inClass && c == '.' && !dotAll && !bareDot)
             {
                 sb.Append("[^\\n\\r\\u2028\\u2029]");
                 continue;
@@ -499,6 +516,25 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         return sb.ToString();
     }
 
+    /// <summary>The bare-'.' form when <paramref name="input"/> has no line
+    /// terminator other than \n, else the exact form. The scan is cached for
+    /// the last input, so a global loop over one string scans it once.</summary>
+    private NetRegex RegexFor(string input)
+    {
+        if (_bareDotSource is null)
+        {
+            return _regex;
+        }
+
+        var scan = _lastScan;
+        if (scan is null || !ReferenceEquals(scan.Input, input))
+        {
+            _lastScan = scan = new LineBreakScan(input, input.AsSpan().IndexOfAny(s_otherLineTerminators) >= 0);
+        }
+
+        return scan.HasOther ? _regex : (_bareDotRegex ??= new NetRegex(_bareDotSource, _regex.Options));
+    }
+
     // ------------------------------------------------------------------
     //                       Exec
     // ------------------------------------------------------------------
@@ -517,7 +553,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
 
         // Non-sticky: Match(input, start) scans forward from start, matching the
         // Pike VM contract. Sticky: scan, then reject unless anchored at start.
-        var m = _regex.Match(input, start);
+        var m = RegexFor(input).Match(input, start);
         if (!m.Success)
         {
             return null;
@@ -551,7 +587,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             // allocating a Match. EnumerateMatches(span, startat) runs the same
             // scan as Match(string, startat), with anchors and lookbehind
             // relative to the whole input.
-            foreach (var vm in _regex.EnumerateMatches(input, start))
+            foreach (var vm in RegexFor(input).EnumerateMatches(input, start))
             {
                 if (_sticky && vm.Index != start)
                 {
@@ -568,7 +604,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             return false;
         }
 
-        var m = _regex.Match(input, start);
+        var m = RegexFor(input).Match(input, start);
         if (!m.Success || (_sticky && m.Index != start))
         {
             matchStart = -1;
