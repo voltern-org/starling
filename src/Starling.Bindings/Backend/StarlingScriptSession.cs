@@ -37,6 +37,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 {
     private readonly JsRuntime _runtime;
     private readonly WebEventLoop _loop;
+    private readonly LoopClock _clock;
     // When the clock last took the real time that script used in its task.
     private long _taskTimeReadAt;
 
@@ -74,11 +75,14 @@ internal sealed class StarlingScriptSession : IScriptSession
     // The last frame time a frame window ran its animation frame callbacks at.
     private long _lastFrameMs = -1;
 
-    // Live-phase (post-load) clock tracking. The shell drives PumpFrame with a
-    // cumulative "ms since it began driving" stopwatch; we advance the loop's
-    // monotonic clock by the per-tick delta so timers scheduled past load fire.
+    // Live-phase clock tracking on a stepped clock. The host drives PumpFrame with a
+    // cumulative "ms since it began driving" stopwatch; the loop's clock moves by the
+    // per-tick delta so timers scheduled past load fire.
     private bool _liveStarted;
     private long _livePrevElapsedMs;
+
+    // The clock time at which this window's document fired load.
+    private long? _loadFiredMs;
 
     private Action<ConsoleLevel, string> _consoleSink = static (_, _) => { };
 
@@ -105,15 +109,16 @@ internal sealed class StarlingScriptSession : IScriptSession
         _fetcher = options.Fetcher;
         _loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingScriptSession>();
-        _loop = parent is null ? new WebEventLoop() : new WebEventLoop(() => parent._loop.NowMilliseconds);
-        if (parent is null && options.WindowState.Navigation.Fetch is not null)
+        _clock = options.Clock;
+        _loop = CreateLoop(options, parent);
+        if (_clock == LoopClock.Stepped && parent is null && options.WindowState.Navigation.Fetch is not null)
         {
             // HR Time 3 §4: the time origin is the navigation start, so the page
             // clock begins after the fetch and parse that came before this session.
             _loop.AdvanceBy((int)Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
         }
 
-        if (parent is null && options.LateStartFrameMs is { } frameMs)
+        if (_clock == LoopClock.Stepped && parent is null && options.LateStartFrameMs is { } frameMs)
         {
             // The page has been shown on the host's frame clock since it loaded, so this realm's clock continues
             // from that frame time.
@@ -123,7 +128,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _runtime = new JsRuntime { SourceCache = sourceCache };
-        _loop.TaskTime = TaskTime;
+        if (_clock == LoopClock.Stepped)
+        {
+            // A wall clock already counts the time script runs.
+            _loop.TaskTime = TaskTime;
+        }
         if (parent is not null)
         {
             _runtime.JoinEventLoop(parent.Root._runtime);
@@ -249,6 +258,34 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     private StarlingScriptSession Root => _parent?.Root ?? this;
+
+    // A frame's window reads its page's clock.
+    private static WebEventLoop CreateLoop(ScriptSessionOptions options, StarlingScriptSession? parent) => (options.Clock, parent) switch
+    {
+        (LoopClock.Stepped, null) => new WebEventLoop(),
+        (LoopClock.Stepped, { } page) => new WebEventLoop(() => page._loop.NowMilliseconds),
+        (LoopClock.Wall, null) => new WebEventLoop(SinceTimestamp(TimeOrigin(options))),
+        (LoopClock.Wall, { } page) => new WebEventLoop(() => page._loop.PreciseNowMilliseconds),
+        _ => throw new InvalidOperationException($"Unknown loop clock {options.Clock}."),
+    };
+
+    private static Func<double> SinceTimestamp(long origin) => () => System.Diagnostics.Stopwatch.GetElapsedTime(origin).TotalMilliseconds;
+
+    // HR Time 3 §4: the time origin of a fetched document is its navigation start, on the Stopwatch clock. A
+    // document created without a fetch starts its clock with its window. A window that starts after its document
+    // loaded continues from the host's frame time, which counts from the document's commit.
+    private static long TimeOrigin(ScriptSessionOptions options)
+    {
+        if (options.WindowState.Navigation.Fetch is not null)
+        {
+            return options.WindowState.Navigation.Start;
+        }
+
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        return options.LateStartFrameMs is { } frameMs
+            ? now - (long)(Math.Max(0, frameMs) / 1000.0 * System.Diagnostics.Stopwatch.Frequency)
+            : now;
+    }
 
     /// <summary>HTML "create a new browsing context and document" for a frame of this
     /// window: a window with its own realm, timers and tasks on this event loop.</summary>
@@ -906,6 +943,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     public void FireLoad()
     {
+        _loadFiredMs = _loop.NowMilliseconds;
         var performance = PerformanceBinding.For(_runtime.Realm);
         performance?.NavigationEntry.RecordLoadEventStart(performance.Now());
         _runtime.WithActiveVm(() => WindowBinding.FireLoad(_runtime));
@@ -1053,10 +1091,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         // Posted message tasks (MessageChannel, postMessage, rejection
-        // events) share the pump with the simulated clock: when both have
+        // events) share the pump with the clock: when both have
         // work, they alternate, so a scheduler that keeps posting to itself
         // cannot starve timers and timers cannot starve it.
-        var clockPending = HasClockWork;
+        var clockPending = ClockFrontPending;
         if (TaskFrontOpen && !(clockPending && _tasksRanLastPump))
         {
             _tasksRanLastPump = true;
@@ -1068,14 +1106,15 @@ internal sealed class StarlingScriptSession : IScriptSession
         _tasksRanLastPump = false;
         if (clockPending)
         {
-            _loop.AdvanceBy(SimulatedStepMs);
+            RunClockFront(SimulatedStepMs);
             return true;
         }
 
         // A target observed after this frame's resize update gets its initial
         // observation in the next frame. While a fetch or script load holds the
-        // update back, the pump reports idle so the host waits on real time.
-        if (unreported && settling)
+        // update back, the pump reports idle so the host waits on real time. A
+        // wall clock has no frame inside the pump.
+        if (unreported && settling && _clock == LoopClock.Stepped)
         {
             _loop.AdvanceBy(SimulatedStepMs);
             return true;
@@ -1083,6 +1122,32 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         return false;
     }
+
+    // A stepped clock moves ahead so the next timers and one frame run. A wall clock runs the timers whose delay
+    // has passed, as tasks, and never moves ahead of real time.
+    private bool ClockFrontPending => _clock switch
+    {
+        LoopClock.Stepped => HasClockWork,
+        LoopClock.Wall => HasDueTimer,
+        _ => throw new InvalidOperationException($"Unknown loop clock {_clock}."),
+    };
+
+    private void RunClockFront(int stepMs)
+    {
+        switch (_clock)
+        {
+            case LoopClock.Stepped:
+                _loop.AdvanceBy(stepMs);
+                break;
+            case LoopClock.Wall:
+                _runtime.WithActiveVm(() => _loop.RunUntilIdle());
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown loop clock {_clock}.");
+        }
+    }
+
+    private bool HasDueTimer => _loop.NextTimerDueMilliseconds is { } due && due <= _loop.NowMilliseconds;
 
     // A self-perpetuating message loop never empties the task queue. After
     // this many batches without the queue becoming empty, the load settle
@@ -1141,6 +1206,25 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     public long ClockMilliseconds => _loop.NowMilliseconds;
 
+    public long? NextTimerDueMilliseconds
+    {
+        get
+        {
+            var next = _disposed ? null : _loop.NextTimerDueMilliseconds;
+            foreach (var frame in _frames)
+            {
+                if (frame.NextTimerDueMilliseconds is { } due && (next is null || due < next))
+                {
+                    next = due;
+                }
+            }
+
+            return next;
+        }
+    }
+
+    public long? LoadFiredMilliseconds => _loadFiredMs;
+
     public bool HasPendingHostAsyncWork =>
         FetchBinding.HasPendingFetches(_runtime) || _moduleLoader.HasFetchesInFlight || _dynamicRunner.HasFetchesInFlight
         || _frames.Exists(static frame => frame.HasPendingHostAsyncWork);
@@ -1183,11 +1267,27 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var timerDue = _loop.NextTimerDueMilliseconds is { } due && due <= now;
-        var frameDue = now > _lastFrameMs && (_loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0);
-        if (timerDue || frameDue)
+        switch (_clock)
         {
-            RunFrameAt(now);
-            return true;
+            case LoopClock.Stepped:
+                var frameDue = now > _lastFrameMs && (_loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0);
+                if (timerDue || frameDue)
+                {
+                    RunFrameAt(now);
+                    return true;
+                }
+
+                break;
+            case LoopClock.Wall:
+                if (timerDue)
+                {
+                    _runtime.WithActiveVm(() => _loop.RunUntilIdle());
+                    return true;
+                }
+
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown loop clock {_clock}.");
         }
 
         foreach (var frame in _frames.ToArray())
@@ -1204,7 +1304,18 @@ internal sealed class StarlingScriptSession : IScriptSession
     private void RunFrameAt(long now)
     {
         _lastFrameMs = now;
-        _runtime.WithActiveVm(() => _loop.RunFrame(Math.Max(now, _loop.NowMilliseconds)));
+        switch (_clock)
+        {
+            case LoopClock.Stepped:
+                _runtime.WithActiveVm(() => _loop.RunFrame(Math.Max(now, _loop.NowMilliseconds)));
+                break;
+            case LoopClock.Wall:
+                // The clock reads the page's, which has moved on since now was read.
+                _runtime.WithActiveVm(() => _loop.RunFrame());
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown loop clock {_clock}.");
+        }
     }
 
     /// <summary>The live-phase frame of a frame window at the page's clock time.</summary>
@@ -1474,7 +1585,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             return false;
         }
 
-        if (!_liveStarted)
+        if (_clock == LoopClock.Stepped && !_liveStarted)
         {
             _liveStarted = true;
             // Anchor the cumulative stopwatch at zero so the FIRST tick advances
@@ -1499,17 +1610,37 @@ internal sealed class StarlingScriptSession : IScriptSession
             }
         }
 
-        // Scripts whose fetch finished since the last frame run before the
-        // clock advances, so a loader's watchdog timer cannot beat its script.
+        // Scripts whose fetch finished since the last frame run before any timer
+        // that came due meanwhile, so a loader's watchdog timer cannot beat its script.
         _dynamicRunner.RunReady();
+        switch (_clock)
+        {
+            case LoopClock.Stepped:
+                RunSteppedFrame(elapsedMs);
+                break;
+            case LoopClock.Wall:
+                // The frame runs at the real time, however long the host waited since the last one. Timers that
+                // came due meanwhile run once each, and a repeating timer starts its next delay from now.
+                _runtime.WithActiveVm(() => _loop.RunFrame());
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown loop clock {_clock}.");
+        }
 
-        // Clamp the per-tick clock advance. When the UI thread stalls (a heavy
-        // relayout on a script-busy page), the next tick would otherwise
-        // teleport the simulated clock by the whole stall — long watchdog
-        // timers (webpack arms a 120s timeout per injected chunk script) then
-        // fire before the async script drain ever runs, and every chunk load
-        // "times out". Browsers clamp/throttle timers across stalls the same
-        // way. Pending work catches up at up to 1s of simulated time per tick.
+        MessagingBinding.RunPendingTasks(_runtime, WindowTaskBudget);
+        Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling: false);
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.PumpLiveFrameWindow(_loop.NowMilliseconds);
+        }
+
+        return _document.MutationVersion != before;
+    }
+
+    // Moves the clock by the host's elapsed time since the last frame, at most 1 s per frame. The rest of a longer
+    // gap is dropped, so after it the page clock stays behind the host's frame time.
+    private void RunSteppedFrame(long elapsedMs)
+    {
         const long MaxTickAdvanceMs = 1_000;
         var nowElapsed = Math.Max(0, elapsedMs);
         var hostAdvance = Math.Clamp(nowElapsed - _livePrevElapsedMs, 0, MaxTickAdvanceMs);
@@ -1524,14 +1655,6 @@ internal sealed class StarlingScriptSession : IScriptSession
                 _loop.RunFrame(_loop.PreciseNowMilliseconds + Math.Max(0, hostAdvance - _loop.TakeTaskTime()));
             }
         });
-        MessagingBinding.RunPendingTasks(_runtime, WindowTaskBudget);
-        Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling: false);
-        foreach (var frame in _frames.ToArray())
-        {
-            frame.PumpLiveFrameWindow(_loop.NowMilliseconds);
-        }
-
-        return _document.MutationVersion != before;
     }
 
     public bool RunTasks()
@@ -1560,6 +1683,37 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         return _document.MutationVersion != before;
+    }
+
+    public bool RunDueTimers()
+    {
+        if (_disposed || _clock != LoopClock.Wall)
+        {
+            return false;
+        }
+
+        using var scriptThread = _runtime.EnterScriptThread();
+        var before = _document.MutationVersion;
+        RunWindowDueTimers();
+        return _document.MutationVersion != before;
+    }
+
+    private void RunWindowDueTimers()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (HasDueTimer)
+        {
+            _runtime.WithActiveVm(() => _loop.RunUntilIdle());
+        }
+
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.RunWindowDueTimers();
+        }
     }
 
     public bool HasRunnableTasks =>

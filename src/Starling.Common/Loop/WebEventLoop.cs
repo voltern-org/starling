@@ -32,7 +32,7 @@ public sealed class WebEventLoop
     private int _nextTimerId = 1;
     private int _nextRafId = 1;
     private int _nextIdleCallbackId = 1;
-    private readonly Func<long>? _clock;
+    private readonly Func<double>? _clock;
     private long _sequence;
     private int _runningTimerNestingLevel;
 
@@ -47,16 +47,16 @@ public sealed class WebEventLoop
     // keep the host inside one pass.
     private const int MaxTimerTasksPerPass = 10_000;
 
-    /// <summary>A loop whose clock moves only through <see cref="RunFrame"/>
+    /// <summary>A loop whose clock moves only through <see cref="RunFrame(double)"/>
     /// and <see cref="AdvanceBy"/>.</summary>
     public WebEventLoop()
     {
     }
 
     /// <summary>A loop whose clock follows <paramref name="clock"/>, in
-    /// milliseconds. Timers measure their delay from the clock's time when
-    /// they are set.</summary>
-    public WebEventLoop(Func<long> clock)
+    /// milliseconds, each time it is read. Timers measure their delay from the
+    /// clock's time when they are set, and run only in a step that runs them.</summary>
+    public WebEventLoop(Func<double> clock)
     {
         ArgumentNullException.ThrowIfNull(clock);
         _clock = clock;
@@ -302,6 +302,19 @@ public sealed class WebEventLoop
             throw new ArgumentOutOfRangeException(nameof(nowMs), "Cannot move event-loop time backwards.");
         }
 
+        RunFrameAt(nowMs);
+    }
+
+    /// <summary><see cref="RunFrame(double)"/> at the clock's time when the
+    /// call starts, for a loop whose clock follows a clock of its own.</summary>
+    public void RunFrame()
+    {
+        SyncClock();
+        RunFrameAt(_nowMs);
+    }
+
+    private void RunFrameAt(double nowMs)
+    {
         RunDueTimers(nowMs);
         SyncClock();
         _nowMs = Math.Max(_nowMs, nowMs);

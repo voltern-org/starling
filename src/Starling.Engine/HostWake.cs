@@ -17,6 +17,8 @@ internal sealed class HostWake
     private Action? _callback;
     // 1 while the next Signal may call the host.
     private int _armed = 1;
+    // Completes at the next Signal.
+    private TaskCompletionSource _signalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>The host's callback, or null for none. Readable and settable from any thread. Setting it waits
     /// for a call in progress, so the old callback never runs once the setter returns.</summary>
@@ -35,6 +37,7 @@ internal sealed class HostWake
     /// <summary>Calls the host unless it was called since the last <see cref="Rearm"/>. Safe from any thread.</summary>
     public void Signal()
     {
+        Interlocked.Exchange(ref _signalled, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
         if (Volatile.Read(ref _callback) is null)
         {
             return;
@@ -48,6 +51,10 @@ internal sealed class HostWake
             }
         }
     }
+
+    /// <summary>Completes at the first <see cref="Signal"/> after this call, whether or not that signal calls the
+    /// host. For a session call that sleeps until work arrives.</summary>
+    public Task NextSignal() => Volatile.Read(ref _signalled).Task;
 
     /// <summary>Lets the next <see cref="Signal"/> call the host. Call before the session runs any work source.</summary>
     public void Rearm() => Interlocked.Exchange(ref _armed, 1);

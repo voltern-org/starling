@@ -33,6 +33,7 @@ namespace Starling.Engine;
 /// </remarks>
 public sealed class PageScripting : IDisposable
 {
+    private readonly LoopClock _clock;
     private readonly ImageFetcher.LiveImages _images;
     private readonly LiveFontLoads _fonts;
     private readonly Document _document;
@@ -47,12 +48,19 @@ public sealed class PageScripting : IDisposable
     private bool _inScrollSteps;
     private bool _beforeUnloadFired;
     private bool _disposed;
+    // Wall clock: true once the document's load has settled; it never becomes false again.
+    private bool _settled;
+
+    /// <summary>On a wall clock, how long after <c>load</c> the load settle waits at most for work that does not
+    /// delay <c>load</c>, and the furthest after <c>load</c> a timer may be due for the settle to wait for it.</summary>
+    internal const long SettleBudgetMs = 2000;
 
     internal PageScripting(
-        ScriptRealm realm, ImageFetcher.LiveImages images, LiveFontLoads fonts,
+        ScriptRealm realm, LoopClock clock, ImageFetcher.LiveImages images, LiveFontLoads fonts,
         Document document, Starling.Layout.Scroll.ScrollStateStore? scrollState = null, BoxLayoutHost? layoutHost = null)
     {
         _realm = new Realm.Started(realm);
+        _clock = clock;
         _images = images;
         _fonts = fonts;
         _document = document;
@@ -61,10 +69,11 @@ public sealed class PageScripting : IDisposable
     }
 
     private PageScripting(
-        Realm.Unstarted realm, ImageFetcher.LiveImages images, LiveFontLoads fonts, Document document, Starling.Layout.Scroll.ScrollStateStore scrollState,
-        BoxLayoutHost layoutHost)
+        Realm.Unstarted realm, LoopClock clock, ImageFetcher.LiveImages images, LiveFontLoads fonts, Document document,
+        Starling.Layout.Scroll.ScrollStateStore scrollState, BoxLayoutHost layoutHost)
     {
         _realm = realm;
+        _clock = clock;
         _images = images;
         _fonts = fonts;
         _document = document;
@@ -77,12 +86,14 @@ public sealed class PageScripting : IDisposable
     /// read. <paramref name="refreshFor"/> makes the pending refresh of a refresh value, due after the given host
     /// frame time. <paramref name="requestNavigation"/> receives the page's refresh while it has no realm.</summary>
     internal static PageScripting WithoutRealm(
-        Func<LateRealmEnvironment, ScriptRealm> start, LateRealmEnvironment environment, ImageFetcher.LiveImages images, LiveFontLoads fonts,
-        Document document, Starling.Layout.Scroll.ScrollStateStore scrollState, BoxLayoutHost layoutHost, SessionHistory history,
-        PendingRefresh? refresh, Func<DeclarativeRefresh, long, PendingRefresh?> refreshFor, Action<DocumentNavigationRequest>? requestNavigation)
+        Func<LateRealmEnvironment, ScriptRealm> start, LoopClock clock, LateRealmEnvironment environment, ImageFetcher.LiveImages images,
+        LiveFontLoads fonts, Document document, Starling.Layout.Scroll.ScrollStateStore scrollState, BoxLayoutHost layoutHost,
+        SessionHistory history, PendingRefresh? refresh, Func<DeclarativeRefresh, long, PendingRefresh?> refreshFor,
+        Action<DocumentNavigationRequest>? requestNavigation)
     {
         var scripting = new PageScripting(
-            new Realm.Unstarted(start, environment, history, refresh, refreshFor, requestNavigation), images, fonts, document, scrollState, layoutHost);
+            new Realm.Unstarted(start, environment, history, refresh, refreshFor, requestNavigation), clock, images, fonts, document,
+            scrollState, layoutHost);
         scripting.WatchForScript();
         scripting.RunDueRefresh();
         return scripting;
@@ -262,11 +273,19 @@ public sealed class PageScripting : IDisposable
             return false;
         }
 
+        // On a wall clock the frame is the task step, then the rendering opportunity.
+        var mutated = _clock switch
+        {
+            LoopClock.Stepped => false,
+            LoopClock.Wall => RunTasks(),
+            _ => throw new InvalidOperationException($"Unknown loop clock {_clock}."),
+        };
+
         // HTML event loop ordering: the scroll steps run before this frame's
         // requestAnimationFrame callbacks (which fire inside the session's
         // pump below). A rAF scheduled by a scroll listener still lands in
         // this same frame's rAF phase, matching the spec.
-        var mutated = RunScrollSteps();
+        mutated |= RunScrollSteps();
         // Image events are tasks; the frame pump then drains their microtasks.
         mutated |= _images.Pump(FireImageEvent, nearViewport: null);
         mutated |= _fonts.Pump();
@@ -290,8 +309,9 @@ public sealed class PageScripting : IDisposable
     /// <summary>
     /// HTML event loop processing model between rendering opportunities: completes the image, font and link
     /// loads that finished, then runs the page's queued tasks and promise jobs and its ready inserted scripts, in
-    /// the page and its frames. Runs no scroll steps, timers, animation frames or observers, and does not move the
-    /// clock. Returns true when the DOM changed.
+    /// the page and its frames. On a wall clock it then runs the timers whose delay has passed; a stepped clock
+    /// runs timers only in frames. Runs no scroll steps, animation frames or observers. Returns true when the DOM
+    /// changed.
     /// </summary>
     public bool RunTasks()
     {
@@ -306,9 +326,63 @@ public sealed class PageScripting : IDisposable
         {
             mutated |= started.Parts.Session.RunTasks();
             mutated |= started.Parts.Links.CompleteFinished();
+            // After the completions that arrived, so a watchdog timer that came due meanwhile does not beat them.
+            mutated |= started.Parts.Session.RunDueTimers();
         }
 
         return mutated;
+    }
+
+    /// <summary>On a wall clock, one step of the load settle: the task step, then the lazy image loads near the
+    /// viewport and the intersection observations. Returns true when the DOM changed.</summary>
+    internal bool RunSettleStep(double viewportHeight) => RunTasks() | UpdateIntersectionObservations(viewportHeight);
+
+    /// <summary>On a wall clock, once the document's load has ended: true once the load has settled, which is when
+    /// <c>load</c> has fired and either the page has become quiet or <see cref="SettleBudgetMs"/> have passed on the
+    /// page clock since. A load that ended without firing <c>load</c> has settled. Quiet means no
+    /// task, promise job or ready inserted script is queued in the page or a frame, no frame document, fetch,
+    /// XMLHttpRequest, socket handshake, module or inserted script, image or link load is in flight, and no timer
+    /// is due before the budget ends. A document that has settled stays settled.</summary>
+    internal bool IsSettled
+    {
+        get
+        {
+            if (_settled || _disposed || Session is not { } session)
+            {
+                return true;
+            }
+
+            // The caller asks once the load has ended. One that ended without firing load, as a stopped load or
+            // the load of a page whose realm started later, has nothing to settle.
+            if (session.LoadFiredMilliseconds is not { } fired)
+            {
+                _settled = true;
+                return true;
+            }
+
+            var ends = fired + SettleBudgetMs;
+            var parts = ((Realm.Started)_realm).Parts;
+            _settled = session.ClockMilliseconds >= ends
+                || (!session.HasRunnableTasks
+                    && !(session.NextTimerDueMilliseconds <= ends)
+                    && !session.HasPendingHostAsyncWork
+                    && !session.HasPendingLoadDelayingWork
+                    && !_images.HasPendingWork
+                    && !parts.Links.HasPendingFetches);
+            return _settled;
+        }
+    }
+
+    /// <summary>How long a settle may wait before a timer of the page comes due, at most <paramref name="max"/>.</summary>
+    internal TimeSpan UntilNextTimer(TimeSpan max)
+    {
+        if (Session is not { } session || session.NextTimerDueMilliseconds is not { } due)
+        {
+            return max;
+        }
+
+        var until = TimeSpan.FromMilliseconds(Math.Max(0, due - session.ClockMilliseconds));
+        return until < max ? until : max;
     }
 
     /// <summary>True when <see cref="RunTasks"/> has script work it could run now. Finished loads signal the host

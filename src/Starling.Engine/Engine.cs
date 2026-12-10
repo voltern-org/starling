@@ -785,6 +785,7 @@ public sealed partial class StarlingEngine
             // Only a live page's load can stop and keep its document.
             var stop = onFirstPaint is null ? null : options.Stop ?? new DocumentStop();
             var steps = onFirstPaint is null ? null : options.Tail;
+            var loopClock = steps?.Clock ?? LoopClock.Stepped;
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched, stop);
             // The page's layout and script hooks capture options for the page's life, and the load hooks capture the
             // outgoing page.
@@ -1003,7 +1004,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), options.WorkQueued, ct);
+                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         var loadStop = stop!;
@@ -1074,7 +1075,7 @@ public sealed partial class StarlingEngine
                             LaidOutPage HandOff(LaidOutPage page)
                             {
                                 var live = new PageScripting(
-                                    new ScriptRealm(session.Session, session.Http, session.Fetcher, session.Links), session.Images,
+                                    new ScriptRealm(session.Session, session.Http, session.Fetcher, session.Links), loopClock, session.Images,
                                     new LiveFontLoads(new FontFaceFetcher(_loggerFactory, session.Http, client), webFonts, doc, progressiveHost, options.WorkQueued), doc, scrollState, progressiveHost);
                                 sessionEnded = true;  // page.Dispose() tears the session down now
                                 scriptsDisposed = true;
@@ -1202,7 +1203,8 @@ public sealed partial class StarlingEngine
                             var livePage = BuildPage();
                             var refreshInitiator = livePage.InitiatorFor(null) with { UserActivation = false };
                             var scripting = PageScripting.WithoutRealm(
-                                environment => StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages, options.WorkQueued),
+                                environment => StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages, loopClock, options.WorkQueued),
+                                loopClock,
                                 new LateRealmEnvironment(options.Viewport.Width, options.Viewport.Height, options.DeviceScaleFactor, FrameMs: 0),
                                 liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc, layoutHost, options.WorkQueued), doc, scrollState, layoutHost, windowState.History, InitialRefresh(doc, refreshInitiator, windowState.History),
                                 (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs), windowState.RequestNavigation);
@@ -1699,7 +1701,7 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
         Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scriptFetcher));
 
-        var session = BeginParserScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, workQueued: null, ct);
+        var session = BeginParserScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, LoopClock.Stepped, workQueued: null, ct);
         try
         {
             await RunParserBlockingScriptsAsync(session, ct, CancellationToken.None).ConfigureAwait(false);
@@ -1742,12 +1744,12 @@ public sealed partial class StarlingEngine
     private ScriptRealm StartLateRealm(
         LateRealmEnvironment environment, Document document, StarlingUrl baseUrl, StarlingHttpClient http, FetchClient client,
         StylesheetFetcher stylesheets, BoxLayoutHost layoutHost, WindowState windowState, ImageFetcher images, FontFaceRegistry webFonts,
-        ImageFetcher.LiveImages liveImages, Action? workQueued)
+        ImageFetcher.LiveImages liveImages, LoopClock clock, Action? workQueued)
     {
         var fetcher = new ScriptFetcher(_loggerFactory, http, client, _scripting, CancellationToken.None);
         var session = BeginScripts(document, baseUrl, fetcher, stylesheets, layoutHost,
             new LayoutSize(environment.ViewportWidth, environment.ViewportHeight), environment.DevicePixelRatio, windowState,
-            EngineCanvasHost.Create(images, webFonts, document, client), liveImages, environment.FrameMs, workQueued, CancellationToken.None);
+            EngineCanvasHost.Create(images, webFonts, document, client), liveImages, environment.FrameMs, clock, workQueued, CancellationToken.None);
         session.Links.AdoptLoadedDocument(document);
         return new ScriptRealm(session.Session, session.Http, fetcher, session.Links);
     }
@@ -1819,7 +1821,7 @@ public sealed partial class StarlingEngine
     private ScriptSession BeginScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CanvasHost canvasHost, ImageFetcher.LiveImages images, long? lateStartFrameMs, Action? workQueued, CancellationToken ct)
+        CanvasHost canvasHost, ImageFetcher.LiveImages images, long? lateStartFrameMs, LoopClock clock, Action? workQueued, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "begin_scripts");
         // A host can supply a separate script-client factory or a document client with other credentials.
@@ -1850,6 +1852,7 @@ public sealed partial class StarlingEngine
             AbortToken = ct,
             CanvasHost = canvasHost,
             LateStartFrameMs = lateStartFrameMs,
+            Clock = clock,
             WorkQueued = workQueued,
         });
 
@@ -1920,10 +1923,10 @@ public sealed partial class StarlingEngine
     private ScriptSession BeginParserScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CanvasHost canvasHost, ImageFetcher.LiveImages images, Action? workQueued, CancellationToken ct)
+        CanvasHost canvasHost, ImageFetcher.LiveImages images, LoopClock clock, Action? workQueued, CancellationToken ct)
     {
         var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState,
-            canvasHost, images, lateStartFrameMs: null, workQueued, ct);
+            canvasHost, images, lateStartFrameMs: null, clock, workQueued, ct);
         session.Links.QueueParserLinks(document);
         session.Session.SetDocumentReadiness(DocumentReadyState.Loading);
         MarkParserScriptsStarted(session);
@@ -2140,26 +2143,46 @@ public sealed partial class StarlingEngine
 
     /// <summary>
     /// HTML §13.2.7 "the end" in the turns of <paramref name="steps"/>: <c>load</c> fires in the first
-    /// turn in which nothing delays it. The host's frames run the page's event loop between turns. A turn that runs
-    /// the load to its end settles the page as <see cref="SettleAndFireLoadAsync"/> does.
+    /// turn in which nothing delays it. The host's calls run the page's event loop between turns. On a
+    /// <see cref="LoopClock.Stepped"/> clock, a turn that runs the load to its end settles the page as
+    /// <see cref="SettleAndFireLoadAsync"/> does. On a <see cref="LoopClock.Wall"/> clock, which nothing may move
+    /// ahead of real time, such a turn fires <c>load</c> at once, and the page settles after it in
+    /// <see cref="PageSession.WhenLoadedAsync"/>.
     /// </summary>
     private async Task FireLoadInTurnsAsync(ScriptSession s, LoadTail steps, UsedFontFaceLoads fonts, CancellationToken ct)
     {
         while (!steps.RunsToEnd)
         {
             ct.ThrowIfCancellationRequested();
+            // A wall clock fires load in this turn, so the imports of <style> sheets must have started and the
+            // finished ones completed first: they delay load.
+            if (steps.Clock == LoopClock.Wall)
+            {
+                s.Links.CompleteFinished();
+            }
+
             if (!s.Session.HasPendingLoadDelayingWork && !s.Images.HasPendingWork && !s.Links.HasPendingFetches)
             {
-                s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
-                s.Session.FireLoad();
-                await fonts.DisposeAsync().ConfigureAwait(false);
-                return;
+                break;
             }
 
             await steps.HandBackAsync(ct).ConfigureAwait(false);
         }
 
-        await SettleAndFireLoadAsync(s, SettleMode.LivePage, fonts, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        switch (steps.Clock)
+        {
+            case LoopClock.Stepped when steps.RunsToEnd:
+                await SettleAndFireLoadAsync(s, SettleMode.LivePage, fonts, ct).ConfigureAwait(false);
+                return;
+            case LoopClock.Stepped or LoopClock.Wall:
+                s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
+                s.Session.FireLoad();
+                await fonts.DisposeAsync().ConfigureAwait(false);
+                return;
+            default:
+                throw new InvalidOperationException($"Unknown loop clock {steps.Clock}.");
+        }
     }
 
     /// <summary>

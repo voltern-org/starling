@@ -67,6 +67,7 @@ public sealed class ViewportInnerSizeTests
             LoggerFactory: NullLoggerFactory.Instance)
         {
             CanvasHost = null,
+            Clock = LoopClock.Stepped,
             WorkQueued = null,
             WindowState = WindowState.Create(url.ToString()),
             DevicePixelRatio = 1,

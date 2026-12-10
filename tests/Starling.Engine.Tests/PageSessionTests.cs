@@ -776,7 +776,7 @@ public sealed class PageSessionTests
             });
             </script>
             """);
-        await using var session = new PageSession();
+        await using var session = new PageSession(new ManualPageClock());
 
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 

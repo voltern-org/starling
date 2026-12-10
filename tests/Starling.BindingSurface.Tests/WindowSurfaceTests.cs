@@ -148,6 +148,7 @@ public sealed class WindowSurfaceTests
             (_, _, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null), http, null, NullLoggerFactory.Instance)
         {
             CanvasHost = null,
+            Clock = LoopClock.Stepped,
             WorkQueued = null,
             WindowState = WindowState.Create(url),
             DevicePixelRatio = 1,

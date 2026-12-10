@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics;
+using Starling.Js.Hosting;
 
 namespace Starling.Engine;
 
@@ -26,11 +27,17 @@ internal sealed class LoadTail
     /// <param name="abandoned">Cancelled when the host abandons the load. The load then ends without a turn.</param>
     /// <param name="workQueued">Called from any thread when the load can use a turn because something it waited
     /// for outside its turn finished. Null for none.</param>
-    public LoadTail(CancellationToken abandoned, Action? workQueued)
+    /// <param name="clock">How the clock of the loading page's event loop moves.</param>
+    public LoadTail(CancellationToken abandoned, Action? workQueued, LoopClock clock)
     {
         _abandoned = abandoned;
         _workQueued = workQueued;
+        Clock = clock;
     }
+
+    /// <summary>How the clock of the loading page's event loop moves. A load without turns is always
+    /// <see cref="LoopClock.Stepped"/>.</summary>
+    public LoopClock Clock { get; }
 
     /// <summary>True when the load handed its last turn back with work it can do at once: its budget ran out, or
     /// it showed its first frame. False while it waits for the network or for the page's tasks.</summary>

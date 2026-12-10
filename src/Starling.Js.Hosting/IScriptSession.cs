@@ -124,6 +124,9 @@ public sealed record ScriptSessionOptions(
     /// <summary>Draws the page's canvases. Null makes <c>getContext('2d')</c> return null.</summary>
     public required CanvasHost? CanvasHost { get; init; }
 
+    /// <summary>How the clock of the page's event loop moves. A frame's window uses its page's.</summary>
+    public required LoopClock Clock { get; init; }
+
     /// <summary>For a session that starts after its document loaded, the host's frame time at its start in
     /// milliseconds. The session's clock starts no earlier, and its first live frame advances from it. Null for a
     /// session that loads its document.</summary>
@@ -240,9 +243,11 @@ public interface IScriptSession : IDisposable
 
     /// <summary>Advance the session one pump iteration: drive due timers, rAF
     /// callbacks, and promise jobs, and service any due runtime-injected /
-    /// <c>src</c>-triggered dynamic scripts. Returns <c>false</c> when nothing
-    /// is pending on any front (fully idle), so the engine's outer pump loop can
-    /// terminate.</summary>
+    /// <c>src</c>-triggered dynamic scripts. A <see cref="LoopClock.Stepped"/> clock moves ahead
+    /// so the next timers and one frame run. A <see cref="LoopClock.Wall"/> clock never moves
+    /// ahead: the iteration runs only the timers whose delay has passed, and no frame. Returns
+    /// <c>false</c> when nothing on any front could run now, so the engine's outer pump loop can
+    /// wait or terminate.</summary>
     bool PumpOnce();
 
     /// <summary>True while host-side asynchronous work can still enqueue JS
@@ -285,7 +290,7 @@ public interface IScriptSession : IDisposable
 
     /// <summary>True when the only in-realm work still pending is timers,
     /// <c>requestAnimationFrame</c> or <c>requestIdleCallback</c> callbacks, so the
-    /// next <see cref="PumpOnce"/> would only advance the simulated clock. Posted
+    /// next <see cref="PumpOnce"/> would only advance a stepped clock. Posted
     /// message tasks count as other work until their batch budget is spent. Host async work is reported
     /// separately by <see cref="HasPendingHostAsyncWork"/>. Repeating timers and
     /// self-rescheduling rAF loops never report idle, so the load-time pump uses
@@ -293,9 +298,16 @@ public interface IScriptSession : IDisposable
     /// the live <see cref="PumpFrame"/> phase.</summary>
     bool OnlyClockWorkPending { get; }
 
-    /// <summary>The simulated event-loop clock in milliseconds: the time base of
+    /// <summary>The event-loop clock in milliseconds: the time base of
     /// <c>performance.now()</c>, timers and rAF timestamps.</summary>
     long ClockMilliseconds { get; }
+
+    /// <summary>The clock time at which the earliest timer of the page or of a frame is due, or null when none is
+    /// pending.</summary>
+    long? NextTimerDueMilliseconds { get; }
+
+    /// <summary>The clock time at which the document fired <c>load</c>, or null before it fires.</summary>
+    long? LoadFiredMilliseconds { get; }
 
     /// <summary>Route a runtime-injected <c>&lt;script&gt;</c> that was just
     /// connected to the document: inline non-async scripts run synchronously,
@@ -332,19 +344,26 @@ public interface IScriptSession : IDisposable
     /// <summary>Update <c>window.devicePixelRatio</c>.</summary>
     void SetDevicePixelRatio(double ratio) { }
 
-    /// <summary>Advance the simulated event loop to fire any timers + one rAF
-    /// frame due within <paramref name="elapsedMs"/> real milliseconds of the
-    /// moment the live phase began, draining microtasks and servicing any
-    /// <c>fetch</c>/XHR completions and <c>src</c>-triggered dynamic scripts that
-    /// landed since the last call. Returns <c>true</c> when the DOM changed and
-    /// the shell should re-render.</summary>
+    /// <summary>One rendering opportunity: fire the due timers and one rAF frame, draining microtasks and
+    /// servicing any <c>fetch</c>/XHR completions and <c>src</c>-triggered dynamic scripts that landed since the
+    /// last call. On a <see cref="LoopClock.Stepped"/> clock the frame runs <paramref name="elapsedMs"/>, the host's
+    /// milliseconds since the live phase began, moving the clock by at most 1 s per call. On a
+    /// <see cref="LoopClock.Wall"/> clock it runs at the real time and ignores <paramref name="elapsedMs"/>.
+    /// Returns <c>true</c> when the DOM changed and the shell should re-render.</summary>
     bool PumpFrame(long elapsedMs);
 
     /// <summary>HTML event loop processing model without a rendering opportunity: runs the promise jobs left by
     /// a checkpoint that hit its job limit, then the inserted scripts that are ready and the queued tasks of the
-    /// page and its frames, as <see cref="PumpFrame"/> does. Runs no timer, animation frame callback, resize
-    /// observation or idle callback, and does not move the clock. Returns <c>true</c> when the DOM changed.</summary>
+    /// page and its frames, as <see cref="PumpFrame"/> does. Runs no timer (see <see cref="RunDueTimers"/>),
+    /// animation frame callback, resize observation or idle callback. Returns <c>true</c> when the DOM
+    /// changed.</summary>
     bool RunTasks();
+
+    /// <summary>HTML "run steps after a timeout" on a <see cref="LoopClock.Wall"/> clock: runs the timers of the page
+    /// and its frames whose delay has passed, in due order, as tasks without a rendering opportunity. Runs none on a
+    /// <see cref="LoopClock.Stepped"/> clock, whose timers run only in frames. Returns <c>true</c> when the DOM
+    /// changed.</summary>
+    bool RunDueTimers();
 
     /// <summary>True when <see cref="RunTasks"/> has work it could run now: promise jobs, queued tasks or ready
     /// inserted scripts, in the page or a frame. Timers and animation frame callbacks do not count.</summary>
