@@ -18,13 +18,16 @@ namespace Starling.Engine;
 
 /// <summary>Owns one live page. Operations are serialized and need no UI dispatcher.</summary>
 /// <remarks>
-/// A navigation commits at the new page's first frame and returns. The rest of the load runs in later
-/// <see cref="AdvanceAsync"/> and <see cref="RunTasksAsync"/> calls, or in <see cref="WhenLoadedAsync"/>. A load that
-/// fails or is cancelled before its first frame keeps the old page. A new navigation stops the shown page's load.
-/// No background loop runs. The host calls AdvanceAsync at each of its frames to drive timers and animation frames.
-/// A host that sleeps between frames sets <see cref="WorkQueued"/> and calls RunTasksAsync when it fires.
-/// Returned state, query results, logs and pixels are snapshots owned by the caller.
-/// A call that reads or changes the page throws <see cref="NoPageLoadedException"/> before the first page loads.
+/// A navigation commits at the new page's first frame and returns. On the wall clock the session then runs the
+/// page by itself between host calls, on its own threads: the rest of the load, the tasks that fetches, sockets,
+/// workers and other sources queue, the timers that come due and the navigations the page starts. Each of its turns
+/// holds the session for a few milliseconds of tasks, so host calls interleave with it. The host calls
+/// <see cref="AdvanceAsync"/> once per display frame for animation frame callbacks and rendering, and renders when
+/// <see cref="NeedsRenderAsync"/> is true. A host that shows nothing needs no frames. On a
+/// <see cref="ManualPageClock"/> nothing runs between host calls: AdvanceAsync and <see cref="WhenLoadedAsync"/> run
+/// the page. A load that fails or is cancelled before its first frame keeps the old page. A new navigation stops the
+/// shown page's load. Returned state, query results, logs and pixels are snapshots owned by the caller. A call that
+/// reads or changes the page throws <see cref="NoPageLoadedException"/> before the first page loads.
 /// </remarks>
 public sealed partial class PageSession : IAsyncDisposable
 {
@@ -36,11 +39,13 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly Starling.Net.Fetch.KeepaliveFetches _keepalive;
     private SessionHistory _history = new(SessionHistory.DefaultMaxEntries);
     private readonly Stopwatch _clock = new();
-    // Null when the session runs on the wall clock.
-    private readonly ManualPageClock? _manualClock;
-    // How the page's event loop clock moves, fixed with the session's clock.
-    private readonly LoopClock _loopClock;
-    private readonly HostWake _wake = new();
+    private readonly SessionClock _sessionClock;
+    // Cancels what a loop turn is doing when the session is disposed, such as a navigation it follows.
+    private readonly CancellationTokenSource _lifetime = new();
+    // A navigation that a loop turn followed, until a call that returns state reports it.
+    private NavigationResult? _unreportedNavigation;
+    // On the wall clock, the settle of the shown document; null before the first page and on a manual clock.
+    private DocumentSettle? _settle;
     private RenderOptions _options;
     private LaidOutPage? _page;
     private DocumentNavigationRequest? _scriptNavigation;
@@ -120,8 +125,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private PageSession(RenderOptions? options, ILoggerFactory? loggerFactory, ManualPageClock? manualClock)
     {
-        _manualClock = manualClock;
-        _loopClock = manualClock is null ? LoopClock.Wall : LoopClock.Stepped;
+        _sessionClock = manualClock is null ? new SessionClock.Wall(new PageLoop(RunLoopTurnAsync)) : new SessionClock.Manual(manualClock);
         _options = options ?? new RenderOptions(new ViewportSize(800, 600), 16);
         ValidateFrame(_options.Viewport, _options.DeviceScaleFactor, nameof(options));
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
@@ -147,8 +151,9 @@ public sealed partial class PageSession : IAsyncDisposable
         }, () => _frameTimeMs, SetHoverTarget, ControlScrollX, _engine.Clipboard);
     }
 
-    /// <summary>The page-started navigations to other documents that one session call follows. A page that keeps
-    /// navigating, such as one that reloads itself from an inline script, stops here.</summary>
+    /// <summary>The page-started navigations to other documents that one session call or one turn of the page loop
+    /// follows. The rest of a page that keeps navigating, such as one that reloads itself from an inline script, is
+    /// dropped with a console warning.</summary>
     public const int MaxPageNavigationsPerCall = PageNavigations.MaxPerCall;
 
     public Task<Result<PageState, RenderError>> NavigateAsync(string url, CancellationToken ct = default)
@@ -166,40 +171,44 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
 
-    /// <summary>Runs the shown page until its load has settled, without animation frames. It also loads the
-    /// documents the page navigates to, to the same point. Cancelling <paramref name="ct"/> stops a load that has
-    /// not fired <c>load</c>, as <see cref="Stop"/> does, then throws <see cref="OperationCanceledException"/>.
-    /// </summary>
+    /// <summary>Completes once the shown page's load has settled, and that of each document the page navigates to
+    /// meanwhile, without animation frames. Cancelling <paramref name="ct"/> stops a load that has not fired
+    /// <c>load</c>, as <see cref="Stop"/> does, then throws <see cref="OperationCanceledException"/>. It does not stop
+    /// a page that has fired <c>load</c>.</summary>
     /// <remarks>
     /// <para>On the wall clock a document's load has settled when <c>load</c> has fired and then either the page
     /// has become quiet or 2 s have passed since <c>load</c>. Quiet means no task, promise job or arrived inserted
     /// script waits in the page or its frames; no frame document, image, link, <c>fetch</c>, XMLHttpRequest,
-    /// socket handshake, module or inserted script is in flight; and no timer is due within 2 s of <c>load</c>.
-    /// The call runs the page as <see cref="RunTasksAsync"/> does, together with the lazy image loads and
-    /// intersection observations of a rendering update, and waits in real time for completions and for timers to
-    /// come due. The settle state belongs to the document: the call returns at once on a document that has
-    /// settled, and gives the same result whether its own steps or earlier calls fired <c>load</c>. A load still
-    /// running 8 s after the call starts fires <c>load</c> at once.</para>
+    /// socket handshake, worker message, module or inserted script is in flight; and no timer is due within 2 s of
+    /// <c>load</c>. The session's page loop runs the load and decides when the document settles, once per document;
+    /// this call waits for that without holding the session, so other calls run meanwhile. A document whose load has
+    /// not fired <c>load</c> 8 s after it committed fires it once this call reaches that point; until then a call
+    /// waits. The call completes at once on a document that has settled.</para>
     /// <para>On a <see cref="ManualPageClock"/> the call runs the rest of the load without frames between steps:
     /// until <c>load</c> fires or the load stops, then up to 2 s more for the fetches the page starts, and at most
     /// 8 s in all. Timers and animation frames run ahead of the clock's time within a 2 s clock budget. It
     /// completes at once when <see cref="PageState.Loading"/> is false.</para>
     /// </remarks>
-    public Task<PageState> WhenLoadedAsync(CancellationToken ct = default)
+    public Task<PageState> WhenLoadedAsync(CancellationToken ct = default) => _sessionClock switch
+    {
+        SessionClock.Manual => RunLoadsToEndAsync(ct),
+        SessionClock.Wall => WaitUntilSettledAsync(ct),
+        _ => throw new InvalidOperationException($"Unknown session clock {_sessionClock}."),
+    };
+
+    private Task<PageState> RunLoadsToEndAsync(CancellationToken ct)
         => RunPumpingAsync(async () =>
         {
             for (var count = 0; count <= MaxPageNavigationsPerCall; count++)
             {
-                switch (_loopClock)
+                if (_load is { } load)
                 {
-                    case LoopClock.Stepped:
-                        await RunLoadToEndAsync(ct).ConfigureAwait(false);
-                        break;
-                    case LoopClock.Wall:
-                        await SettleLoadAsync(ct).ConfigureAwait(false);
-                        break;
-                    default:
-                        throw new InvalidOperationException($"Unknown loop clock {_loopClock}.");
+                    using (ct.Register(load.Loading.Document.Request))
+                    {
+                        await StepLoadAsync(budget: null).ConfigureAwait(false);
+                    }
+
+                    ct.ThrowIfCancellationRequested();
                 }
 
                 if (_page is not null)
@@ -216,60 +225,82 @@ public sealed partial class PageSession : IAsyncDisposable
             return State();
         }, ct);
 
-    private async Task RunLoadToEndAsync(CancellationToken ct)
+    /// <summary>On the wall clock, how long after a document commits a waiting <see cref="WhenLoadedAsync"/> lets
+    /// its load run before it fires <c>load</c>.</summary>
+    private static readonly TimeSpan LoadWaitLimit = TimeSpan.FromSeconds(8);
+
+    private async Task<PageState> WaitUntilSettledAsync(CancellationToken ct)
     {
-        if (_load is { } load)
+        // Stop does nothing once the shown page's load has fired load.
+        using var stopOnCancel = ct.Register(() => Stop());
+        for (var documents = 0; ; documents++)
         {
-            using (ct.Register(load.Loading.Document.Request))
+            var settle = await RunAsync(() => Task.FromResult(_settle), ct).ConfigureAwait(false);
+            if (settle is not null && !settle.Done.IsCompleted)
             {
-                await StepLoadAsync(budget: null).ConfigureAwait(false);
+                var untilLimit = Stopwatch.GetElapsedTime(settle.CommittedAt, Stopwatch.GetTimestamp());
+                var wait = LoadWaitLimit - untilLimit;
+                if (wait > TimeSpan.Zero)
+                {
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    await Task.WhenAny(settle.Done, Task.Delay(wait, limit.Token)).ConfigureAwait(false);
+                    await limit.CancelAsync().ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                }
+
+                if (!settle.Done.IsCompleted)
+                {
+                    await RunAsync(async () =>
+                    {
+                        if (ReferenceEquals(_settle, settle))
+                        {
+                            await StepLoadAsync(budget: null).ConfigureAwait(false);
+                        }
+
+                        return true;
+                    }, ct).ConfigureAwait(false);
+                    await settle.Done.WaitAsync(ct).ConfigureAwait(false);
+                }
             }
 
-            ct.ThrowIfCancellationRequested();
+            var state = await RunPumpingAsync(async () =>
+            {
+                if (!ReferenceEquals(_settle, settle) && documents < MaxPageNavigationsPerCall)
+                {
+                    // The loop followed a navigation of the page: wait for the new document.
+                    return null;
+                }
+
+                if (_page is not null)
+                {
+                    RelayoutIfNeeded();
+                }
+
+                return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) && _load is not null && documents < MaxPageNavigationsPerCall
+                    ? null
+                    : State();
+            }, ct).ConfigureAwait(false);
+            if (state is not null)
+            {
+                return state;
+            }
         }
     }
 
-    /// <summary>The longest <see cref="WhenLoadedAsync"/> on the wall clock gives a load before it fires
-    /// <c>load</c>.</summary>
-    private static readonly TimeSpan LoadWaitLimit = TimeSpan.FromSeconds(8);
-
-    // The longest a settle sleeps without looking at the page, for work no wake reports.
-    private static readonly TimeSpan SettlePoll = TimeSpan.FromMilliseconds(20);
-
-    // The steps a host runs: a load turn and a task step, then a sleep until a wake or the next timer.
-    private async Task SettleLoadAsync(CancellationToken ct)
+    /// <summary>On the wall clock, the settle of one document: completes true once its load has settled, or false
+    /// when another document replaced it or the session ended first.</summary>
+    private sealed class DocumentSettle
     {
-        var started = Stopwatch.GetTimestamp();
-        // A cancel stops the shown page's load, if it has not fired load, whether it comes in a turn or a wait.
-        using var stopOnCancel = ct.Register(() => Stop());
-        while (true)
-        {
-            ct.ThrowIfCancellationRequested();
-            var wake = _wake.NextSignal();
-            if (_load is not null)
-            {
-                await StepLoadAsync(Stopwatch.GetElapsedTime(started) < LoadWaitLimit ? LoadStepBudget : null).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-            }
+        private readonly TaskCompletionSource<bool> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            if (_page?.Scripting is not { } scripting)
-            {
-                return;
-            }
+        /// <summary>The <see cref="Stopwatch"/> timestamp at which the document committed.</summary>
+        public long CommittedAt { get; } = Stopwatch.GetTimestamp();
 
-            scripting.RunSettleStep(_page.Viewport.Height);
-            if (_load is null && scripting.IsSettled)
-            {
-                return;
-            }
+        public Task<bool> Done => _done.Task;
 
-            if (scripting.HasRunnableTasks || _load is { Steps.ReadyForTurn: true })
-            {
-                continue;
-            }
+        public void Settled() => _done.TrySetResult(true);
 
-            await Task.WhenAny(wake, Task.Delay(scripting.UntilNextTimer(SettlePoll), ct)).ConfigureAwait(false);
-        }
+        public void Ended() => _done.TrySetResult(false);
     }
 
     /// <summary>Shows or hides the page, as a browser does when its tab is shown or hidden. The page's
@@ -347,8 +378,8 @@ public sealed partial class PageSession : IAsyncDisposable
         }, ct);
 
     /// <summary>Runs up to 8 ms of the shown page's load when it has not fired <c>load</c>, then one frame. On
-    /// the wall clock the frame is the task step of <see cref="RunTasksAsync"/> followed by a rendering opportunity
-    /// at the real time: the timers that came due meanwhile, the scroll steps and one round of animation frame
+    /// the wall clock the frame is a task step, up to 8 ms of the work queued for the page and the timers that came
+    /// due, followed by a rendering opportunity at the real time: the scroll steps and one round of animation frame
     /// callbacks. A session on a <see cref="ManualPageClock"/> runs the page's due timers, one animation frame, and
     /// the fetch and image completions at <see cref="ManualPageClock.ElapsedMs"/> as it is when this call starts:
     /// the time in milliseconds since the shown document committed, not the time since the last call. That clock
@@ -358,7 +389,7 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<PageState> AdvanceAsync(CancellationToken ct = default)
     {
         // Read at the call, as an argument would be, not when the call gets its turn.
-        var manualTime = _manualClock?.ElapsedMs;
+        var manualTime = (_sessionClock as SessionClock.Manual)?.Clock.ElapsedMs;
         return StateAsync(async () =>
         {
             var time = manualTime ?? Math.Max(_frameTimeMs, _clock.ElapsedMilliseconds);
@@ -387,41 +418,6 @@ public sealed partial class PageSession : IAsyncDisposable
 
             return State();
         }, ct);
-    }
-
-    /// <summary>Runs the work that is queued for the page now, without a frame: the fetch, message, worker and
-    /// image completions and the promise jobs they start, the inserted scripts that arrived, and up to 8 ms of the
-    /// shown page's load. On the wall clock it then runs the timers of the page and its frames whose delay has
-    /// passed, as HTML timer tasks. On a <see cref="ManualPageClock"/> it runs no timers. It runs no animation
-    /// frame callbacks and does not lay the page out, so <see cref="NeedsRenderAsync"/> may then be true until the
-    /// next <see cref="AdvanceAsync"/>. Call it when <see cref="WorkQueued"/> fires; render only after
-    /// AdvanceAsync.</summary>
-    /// <exception cref="NoPageLoadedException">No page has loaded.</exception>
-    public Task<PageState> RunTasksAsync(CancellationToken ct = default)
-        => StateAsync(async () =>
-        {
-            Live(RequirePage()).RunTasks();
-            // After the tasks, so the load sees what they finished, such as the last fetch that delays load.
-            await StepLoadAsync(LoadStepBudget).ConfigureAwait(false);
-            return State();
-        }, ct);
-
-    /// <summary>
-    /// Called when work for the page is queued while the host is not running a session call that would run it: a
-    /// fetch, XMLHttpRequest, WebSocket or event stream completion, a message from a worker or another window, an
-    /// image, font or style sheet load, an inserted script's fetch, a finished <c>WebAssembly.compile</c>, work left
-    /// over by a call's budget, or the next step of the shown page's load. The host then calls
-    /// <see cref="RunTasksAsync"/>, or <see cref="AdvanceAsync"/> if its frame is due. Timers that come due later
-    /// do not call it; the host's frames run them.
-    /// </summary>
-    /// <remarks>It runs on any thread, including engine threads that hold locks, and at most once between two
-    /// session calls that run page script. It must not call the session or block: set a flag or signal the host
-    /// loop, and clear that flag before the call that runs the work. Null calls nothing. Settable from any
-    /// thread; the old callback does not run once the setter returns. Disposing the session clears it.</remarks>
-    public Action? WorkQueued
-    {
-        get => _wake.Callback;
-        set => _wake.Callback = value;
     }
 
     public Task<RenderedBitmap> RenderAsync(CancellationToken ct = default)
@@ -492,8 +488,9 @@ public sealed partial class PageSession : IAsyncDisposable
     /// Completes when every image, CSS image and <c>&lt;link&gt;</c> fetch the
     /// page has started so far has finished, the inserted scripts being
     /// fetched have arrived, and each <c>fetch</c>, XMLHttpRequest and response
-    /// body read has queued its completion. The next <see cref="AdvanceAsync"/>
-    /// runs those scripts, completions and the image and link events. A deferred lazy image is not in flight until it nears the viewport.
+    /// body read has queued its completion. The page loop, or on a <see cref="ManualPageClock"/> the next
+    /// <see cref="AdvanceAsync"/>, runs those scripts, completions and the image and link events. A deferred lazy
+    /// image is not in flight until it nears the viewport.
     /// </summary>
     public async Task WaitForResourceFetchesAsync(CancellationToken ct = default)
     {
@@ -561,7 +558,8 @@ public sealed partial class PageSession : IAsyncDisposable
     /// <summary>Receives the first frame of each load of a document with scripts, before the load returns. The frame
     /// comes once parser-blocking scripts, style sheets and fonts are done. It comes before deferred and async scripts,
     /// images and the load event. The receiver runs on an engine thread while the session is locked, so it must not
-    /// call the session. It owns the bitmap. When the load then fails or its token is cancelled,
+    /// call the session. On the wall clock that includes the loads of navigations the page starts, which the session
+    /// follows while no host call is in progress. It owns the bitmap. When the load then fails or its token is cancelled,
     /// <see cref="NeedsRenderAsync"/> is true.
     /// Null paints no such frame. A load reads this property when it reaches its first frame.</summary>
     public Action<RenderedBitmap>? LoadFrame { get; set; }
@@ -600,7 +598,7 @@ public sealed partial class PageSession : IAsyncDisposable
         var navigation = new CancellationTokenSource();
         var callerCancel = ct.Register(navigation.Cancel);
         var loading = new LoadInProgress(navigation, new DocumentStop());
-        var steps = new LoadTail(navigation.Token, _wake.Signal, _loopClock);
+        var steps = new LoadTail(navigation.Token, _sessionClock.Signal, _sessionClock.LoopClock);
         var committedAtFirstFrame = false;
         lock (_stopLock)
         {
@@ -627,7 +625,7 @@ public sealed partial class PageSession : IAsyncDisposable
                 NavigationRequested = NavigationRequestsOf(document),
                 Stop = loading.Document,
                 Tail = steps,
-                WorkQueued = _wake.Signal,
+                WorkQueued = _sessionClock.Signal,
             };
             // Supplying a callback keeps the script realm alive.
             var load = _engine.NavigateDocumentAsync(url, request, content, userActivation, options, _http, page =>
@@ -738,6 +736,12 @@ public sealed partial class PageSession : IAsyncDisposable
         _activeDocument = document;
         _clock.Restart();
         _frameTimeMs = 0;
+        if (_sessionClock is SessionClock.Wall)
+        {
+            _settle?.Ended();
+            _settle = new DocumentSettle();
+        }
+
         StartScriptlessNavigation();
         _engine.PrepareAnimationFrame(_page, 0, advanceClock: false);
         AdoptScriptLayout();
@@ -844,6 +848,12 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private PageState State()
     {
+        if (_lastNavigation is null && _unreportedNavigation is { } unreported)
+        {
+            _lastNavigation = unreported;
+            _unreportedNavigation = null;
+        }
+
         var scroll = _page?.ScrollState.Root;
         return new PageState
         {
@@ -1070,22 +1080,20 @@ public sealed partial class PageSession : IAsyncDisposable
         return followed;
     }
 
-    // A call that runs page work. Work that arrives once it has started calls the host again, because the call may
-    // already have passed the source. Work the call leaves for later, such as tasks past its budget, calls the host
-    // at its end.
+    // A host call that can run page work. A load waiting for page tasks gets a turn after it, as the tasks the call
+    // ran may be what it waits for.
     private Task<T> RunPumpingAsync<T>(Func<Task<T>> work, CancellationToken ct)
         => RunAsync(async () =>
         {
-            _wake.Rearm();
             try
             {
                 return await work().ConfigureAwait(false);
             }
             finally
             {
-                if (_page?.Scripting is { HasRunnableTasks: true } || _load is { Steps.ReadyForTurn: true })
+                if (_load is not null)
                 {
-                    _wake.Signal();
+                    _sessionClock.Signal?.Invoke();
                 }
             }
         }, ct);
@@ -1104,15 +1112,134 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         finally
         {
-            PageSessionDiagnostics.Current.Value = previous;
-            _gate.Release();
+            try
+            {
+                ScheduleLoop();
+            }
+            finally
+            {
+                PageSessionDiagnostics.Current.Value = previous;
+                _gate.Release();
+            }
         }
     }
 
+    /// <summary>The longest one turn of the page loop runs tasks and timers after its first, before it gives the
+    /// shown page's load the rest of the turn or at least <see cref="MinLoadTurn"/>.</summary>
+    private static readonly TimeSpan LoopTurnBudget = TimeSpan.FromMilliseconds(8);
+
+    private static readonly TimeSpan MinLoadTurn = TimeSpan.FromMilliseconds(2);
+
+    // One turn of the page loop on the wall clock, between host calls: HTML event loop processing model without a
+    // rendering opportunity, then a step of the load, then the navigations the page asked for.
+    private async Task RunLoopTurnAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        var previous = PageSessionDiagnostics.Current.Value;
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            PageSessionDiagnostics.Current.Value = _diagnostics;
+            _lastNavigation = null;
+            try
+            {
+                await RunLoopStepsAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                _diagnostics.AddConsole(LogLevel.Warning, $"The page loop failed: {ex.GetBaseException().Message}");
+            }
+
+            _unreportedNavigation = _lastNavigation ?? _unreportedNavigation;
+            _lastNavigation = null;
+        }
+        finally
+        {
+            try
+            {
+                ScheduleLoop();
+            }
+            finally
+            {
+                PageSessionDiagnostics.Current.Value = previous;
+                _gate.Release();
+            }
+        }
+    }
+
+    private async Task RunLoopStepsAsync()
+    {
+        var started = Stopwatch.GetTimestamp();
+        var deadline = started + (long)(LoopTurnBudget.TotalSeconds * Stopwatch.Frequency);
+        if (_page?.Scripting is { } scripting)
+        {
+            scripting.RunDueRefresh(_clock.ElapsedMilliseconds);
+            if (_settle is { Done.IsCompleted: false })
+            {
+                scripting.RunSettleStep(_page.Viewport.Height, deadline);
+            }
+            else
+            {
+                scripting.RunTasks(deadline);
+            }
+        }
+
+        // After the tasks, so the load sees what they finished, such as the last fetch that delays load.
+        var left = LoopTurnBudget - Stopwatch.GetElapsedTime(started);
+        await StepLoadAsync(left > MinLoadTurn ? left : MinLoadTurn).ConfigureAwait(false);
+        await FollowPageNavigationsAsync(_lifetime.Token).ConfigureAwait(false);
+    }
+
+    // At the end of every call and loop turn, with the session held: settles the shown document when it is ready,
+    // queues a turn for work that is left and arms the loop for the next deadline. Nothing else wakes the loop for
+    // work that a call leaves behind or for a timer that a call sets.
+    private void ScheduleLoop()
+    {
+        if (_disposed || _sessionClock is not SessionClock.Wall { Loop: var loop })
+        {
+            return;
+        }
+
+        var scripting = _page?.Scripting;
+        if (_settle is { Done.IsCompleted: false } settle && _load is null && (scripting?.IsSettled ?? true))
+        {
+            settle.Settled();
+        }
+
+        if (_scriptNavigation is not null || _load is { Steps.ReadyForTurn: true }
+            || scripting is { HasRunnableTasks: true } or { HasLoadsToStart: true })
+        {
+            loop.Signal();
+        }
+
+        var next = scripting?.UntilNextTimer;
+        if (_settle is { Done.IsCompleted: false } && scripting?.UntilSettleBudgetEnds is { } settleEnds)
+        {
+            next = Earliest(next, settleEnds);
+        }
+
+        if (scripting?.RefreshDueMs is { } refreshDue)
+        {
+            next = Earliest(next, TimeSpan.FromMilliseconds(Math.Max(0, refreshDue - _clock.ElapsedMilliseconds)));
+        }
+
+        loop.WakeAfter(next);
+    }
+
+    private static TimeSpan Earliest(TimeSpan? a, TimeSpan b) => a is { } first && first < b ? first : b;
+
     public async ValueTask DisposeAsync()
     {
-        // Cancelled loads complete their tasks, which would call the host after it has let go of the callback.
-        _wake.Callback = null;
+        // No loop turn starts once the loop stops, and the one in progress, if any, ends before the gate is free.
+        (_sessionClock as SessionClock.Wall)?.Loop.Stop();
+        _lifetime.Cancel();
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -1139,6 +1266,7 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 ForgetShownDocument();
                 _page = null;
+                _settle?.Ended();
                 _http.Dispose();
                 _diagnostics.Dispose();
             }
@@ -1189,8 +1317,7 @@ public sealed record PageState
     /// pointer input on the shown document and after a pointer cancel.</summary>
     public required PageCursor Cursor { get; init; }
 
-    /// <summary>True while the shown page has not fired <c>load</c> and its load has not stopped. Each
-    /// <see cref="PageSession.AdvanceAsync"/> call runs part of it.</summary>
+    /// <summary>True while the shown page has not fired <c>load</c> and its load has not stopped.</summary>
     public required bool Loading { get; init; }
 }
 

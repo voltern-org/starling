@@ -218,7 +218,7 @@ public sealed class DynamicResourceLoadTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element", "4.12.1.1")]
-    public async Task An_inserted_script_runs_at_the_first_advance_after_its_fetch_settles()
+    public async Task An_inserted_script_runs_once_its_fetch_settles_after_the_task_that_inserted_it()
     {
         using var server = await ImageRouteServer.StartAsync();
         server.Raw("/chunk.js", () => ImageRouteServer.Response(200, "text/javascript",
@@ -238,14 +238,20 @@ public sealed class DynamicResourceLoadTests
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#out");
-        var fetches = session.WaitForResourceFetchesAsync();
         await server.Requested("/chunk.js").WaitAsync(TimeSpan.FromSeconds(10));
+        (await TextAsync(session, "#out")).Should().Be("waiting", "the script's response is held");
         server.Release("/chunk.js");
-        await fetches.WaitAsync(TimeSpan.FromSeconds(10));
-        (await TextAsync(session, "#out")).Should().Be("waiting");
 
-        await session.AdvanceAsync();
-        (await TextAsync(session, "#out")).Should().Be("ran:clicked");
+        // Only reads from here: the session's page loop runs the script. The guard is against a hang only.
+        var guard = System.Diagnostics.Stopwatch.StartNew();
+        var text = await TextAsync(session, "#out");
+        while (text == "waiting" && guard.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            await Task.Delay(5);
+            text = await TextAsync(session, "#out");
+        }
+
+        text.Should().Be("ran:clicked");
     }
 
     [SpecFact]

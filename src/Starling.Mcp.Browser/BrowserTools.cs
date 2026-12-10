@@ -16,8 +16,9 @@ namespace Starling.Mcp.Browser;
 /// calls, so a tool call and the host's frame loop may run at the same time.
 /// </summary>
 /// <remarks>
-/// The tools do not advance page time. The host's loop does, so timers and animations run only while the
-/// host calls <see cref="PageSession.AdvanceAsync"/>.
+/// On the wall clock the session runs the page's tasks, timers, loads and page-started navigations by itself, so
+/// the tools see a live page with no frame loop. Animation frame callbacks run only when the host calls
+/// <see cref="PageSession.AdvanceAsync"/>.
 /// </remarks>
 public sealed class BrowserTools : IMcpToolGroup
 {

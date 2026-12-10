@@ -395,23 +395,29 @@ internal static class MessagingBinding
         States.TryGetValue(realm, out var state) && state.Tasks is { Count: > 0 };
 
     /// <summary>Runs the window's tasks, each followed by a microtask checkpoint, including the tasks they queue, until
-    /// none is left or <paramref name="budget"/> has passed since the first started. At least one runs.</summary>
-    public static void RunPendingTasks(JsRuntime runtime, TimeSpan budget)
+    /// none is left or the <see cref="System.Diagnostics.Stopwatch"/> timestamp <paramref name="deadline"/> has passed.
+    /// When <paramref name="atLeastOne"/> is true the first task runs whatever the deadline. Returns true when a task
+    /// ran.</summary>
+    public static bool RunPendingTasks(JsRuntime runtime, long deadline, bool atLeastOne)
     {
         if (!States.TryGetValue(runtime.Realm, out var state) || state.Tasks is not { } tasks)
         {
-            return;
+            return false;
         }
 
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        while (tasks.TryDequeue(out var task))
+        var ran = false;
+        while ((!ran && atLeastOne) || System.Diagnostics.Stopwatch.GetTimestamp() < deadline)
         {
-            runtime.WithActiveVm(task);
-            if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= budget)
+            if (!tasks.TryDequeue(out var task))
             {
-                return;
+                break;
             }
+
+            runtime.WithActiveVm(task);
+            ran = true;
         }
+
+        return ran;
     }
 
     /// <summary>Run the tasks queued before this call, each followed by a

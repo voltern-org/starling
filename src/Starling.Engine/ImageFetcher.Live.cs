@@ -100,6 +100,10 @@ internal sealed partial class ImageFetcher
         public bool HasPendingWork => !_detached
             && (_scheduled.Count > 0 || _inFlight.Count > 0 || _cssInFlight.Count > 0 || !_owner._missedCssUrls.IsEmpty);
 
+        /// <summary>True when the next <see cref="Pump"/> would start a load: an update waits to run, or a paint
+        /// found a CSS image it has not fetched.</summary>
+        public bool HasLoadsToStart => !_detached && (_scheduled.Count > 0 || !_owner._missedCssUrls.IsEmpty);
+
         public void Schedule(Element image)
         {
             if (!_detached && _scheduledSet.Add(image))
@@ -227,7 +231,7 @@ internal sealed partial class ImageFetcher
                     if (ResolveAbsolute(raw, baseUrl) is { } absolute)
                     {
                         var fetch = _owner.FetchAndDecodeAsync(absolute, ImageCorsMode.NoCors, _owner._client.ReferrerPolicy.Value, _owner._liveScope.Token);
-                        HostWake.SignalWhenDone(_workQueued, fetch);
+                        PageLoop.SignalWhenDone(_workQueued, fetch);
                         _cssInFlight.Add((raw, fetch));
                     }
                 }
@@ -339,7 +343,7 @@ internal sealed partial class ImageFetcher
         private void Start(ImageUpdate.Fetch fetch)
         {
             var load = _owner.FetchAndDecodeAsync(fetch.Url, fetch.Cors, Js.Hosting.DocumentReferrers.ForElement(fetch.Request.Element), _owner._liveScope.Token);
-            HostWake.SignalWhenDone(_workQueued, load);
+            PageLoop.SignalWhenDone(_workQueued, load);
             _inFlight.Add((fetch.Request, load, fetch.Density));
         }
 

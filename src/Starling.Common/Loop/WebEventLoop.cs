@@ -370,7 +370,19 @@ public sealed class WebEventLoop
         RunDueTimers(_nowMs);
     }
 
-    private void RunDueTimers(double untilMs)
+    /// <summary>Drain microtasks, then run the timers due at the current time in expiry order, with a microtask
+    /// drain after each, until none is due or the <see cref="System.Diagnostics.Stopwatch"/> timestamp
+    /// <paramref name="deadline"/> has passed. The first due timer runs whatever the deadline. Timers that come due
+    /// during the pass wait for the next one. Returns true when a timer ran.</summary>
+    public bool RunDueTimersUntil(long deadline)
+    {
+        SyncClock();
+        return RunDueTimers(_nowMs, deadline) > 0;
+    }
+
+    private void RunDueTimers(double untilMs) => RunDueTimers(untilMs, long.MaxValue);
+
+    private int RunDueTimers(double untilMs, long deadline)
     {
         DrainMicrotasks();
         var ran = 0;
@@ -382,9 +394,16 @@ public sealed class WebEventLoop
                 continue;
             }
 
+            if (ran > 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= deadline)
+            {
+                break;
+            }
+
             RunTimer(_timers.Dequeue(), key.DueMilliseconds);
             ran++;
         }
+
+        return ran;
     }
 
     private void RunTimer(TimerTask task, double dueMilliseconds)

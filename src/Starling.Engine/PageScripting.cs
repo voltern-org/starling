@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Starling.Bindings;
 using Starling.Dom;
 using Starling.Dom.Events;
@@ -277,7 +278,7 @@ public sealed class PageScripting : IDisposable
         var mutated = _clock switch
         {
             LoopClock.Stepped => false,
-            LoopClock.Wall => RunTasks(),
+            LoopClock.Wall => RunTasks(Stopwatch.GetTimestamp() + (long)(FrameTaskBudget.TotalSeconds * Stopwatch.Frequency)),
             _ => throw new InvalidOperationException($"Unknown loop clock {_clock}."),
         };
 
@@ -306,14 +307,18 @@ public sealed class PageScripting : IDisposable
         return UpdateIntersectionObservations(viewportHeight) | mutated;
     }
 
+    /// <summary>The longest the task step of a frame on a wall clock runs tasks and timers after their first.</summary>
+    private static readonly TimeSpan FrameTaskBudget = TimeSpan.FromMilliseconds(8);
+
     /// <summary>
     /// HTML event loop processing model between rendering opportunities: completes the image, font and link
     /// loads that finished, then runs the page's queued tasks and promise jobs and its ready inserted scripts, in
-    /// the page and its frames. On a wall clock it then runs the timers whose delay has passed; a stepped clock
-    /// runs timers only in frames. Runs no scroll steps, animation frames or observers. Returns true when the DOM
-    /// changed.
+    /// the page and its frames. On a wall clock it then runs the timers whose delay has passed. A stepped clock runs
+    /// timers only in frames. Tasks and timers each stop once the <see cref="Stopwatch"/> timestamp
+    /// <paramref name="deadline"/> has passed, after their first. Runs no scroll steps, animation frames or
+    /// observers. Returns true when the DOM changed.
     /// </summary>
-    public bool RunTasks()
+    public bool RunTasks(long deadline)
     {
         if (_disposed)
         {
@@ -324,10 +329,10 @@ public sealed class PageScripting : IDisposable
         mutated |= _fonts.Pump();
         if (_realm is Realm.Started started)
         {
-            mutated |= started.Parts.Session.RunTasks();
+            mutated |= started.Parts.Session.RunTasks(deadline);
             mutated |= started.Parts.Links.CompleteFinished();
             // After the completions that arrived, so a watchdog timer that came due meanwhile does not beat them.
-            mutated |= started.Parts.Session.RunDueTimers();
+            mutated |= started.Parts.Session.RunDueTimers(deadline);
         }
 
         return mutated;
@@ -335,7 +340,35 @@ public sealed class PageScripting : IDisposable
 
     /// <summary>On a wall clock, one step of the load settle: the task step, then the lazy image loads near the
     /// viewport and the intersection observations. Returns true when the DOM changed.</summary>
-    internal bool RunSettleStep(double viewportHeight) => RunTasks() | UpdateIntersectionObservations(viewportHeight);
+    internal bool RunSettleStep(double viewportHeight, long deadline) => RunTasks(deadline) | UpdateIntersectionObservations(viewportHeight);
+
+    /// <summary>For a page without a realm, moves the host frame clock to <paramref name="elapsedMs"/> and runs a
+    /// refresh that has come due. A page with a realm runs its refresh as a timer.</summary>
+    internal void RunDueRefresh(long elapsedMs)
+    {
+        if (!_disposed && _realm is Realm.Unstarted unstarted)
+        {
+            unstarted.Environment = unstarted.Environment with { FrameMs = Math.Max(unstarted.Environment.FrameMs, elapsedMs) };
+            RunDueRefresh();
+        }
+    }
+
+    /// <summary>For a page without a realm, the host frame time at which its refresh comes due, or null.</summary>
+    internal long? RefreshDueMs => !_disposed && _realm is Realm.Unstarted { Refresh: { } refresh } ? refresh.DueMs : null;
+
+    /// <summary>True when the page has image or font loads that its next task step would start, such as a CSS image
+    /// or a font that the last layout or paint asked for.</summary>
+    internal bool HasLoadsToStart => !_disposed && (_images.HasLoadsToStart || _fonts.HasLoadsToStart);
+
+    /// <summary>The time until the next timer of the page or a frame comes due, zero when one is due, or null.</summary>
+    internal TimeSpan? UntilNextTimer => Session?.UntilNextTimer;
+
+    /// <summary>On a wall clock, for a document that has fired <c>load</c> and not settled, the time until the
+    /// settle budget ends; otherwise null.</summary>
+    internal TimeSpan? UntilSettleBudgetEnds
+        => !_settled && Session is { LoadFiredMilliseconds: { } fired } session
+            ? TimeSpan.FromMilliseconds(Math.Max(0, fired + SettleBudgetMs - session.ClockMilliseconds))
+            : null;
 
     /// <summary>On a wall clock, once the document's load has ended: true once the load has settled, which is when
     /// <c>load</c> has fired and either the page has become quiet or <see cref="SettleBudgetMs"/> have passed on the
@@ -373,20 +406,8 @@ public sealed class PageScripting : IDisposable
         }
     }
 
-    /// <summary>How long a settle may wait before a timer of the page comes due, at most <paramref name="max"/>.</summary>
-    internal TimeSpan UntilNextTimer(TimeSpan max)
-    {
-        if (Session is not { } session || session.NextTimerDueMilliseconds is not { } due)
-        {
-            return max;
-        }
-
-        var until = TimeSpan.FromMilliseconds(Math.Max(0, due - session.ClockMilliseconds));
-        return until < max ? until : max;
-    }
-
-    /// <summary>True when <see cref="RunTasks"/> has script work it could run now. Finished loads signal the host
-    /// themselves, so they do not count.</summary>
+    /// <summary>True when <see cref="RunTasks"/> has script work it could run now. Finished loads signal the page's
+    /// loop themselves, so they do not count.</summary>
     public bool HasRunnableTasks => !_disposed && _realm is Realm.Started started && started.Parts.Session.HasRunnableTasks;
 
     /// <summary>

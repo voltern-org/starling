@@ -178,6 +178,8 @@ internal sealed class StarlingScriptSession : IScriptSession
                     workQueued();
                 }
             };
+            // The settle and the load read these counts, which can drop after the completion's task has run.
+            FetchBinding.SignalOnRelease(_runtime, workQueued);
         }
 
         _traverseHistory = WindowBinding.Install(_runtime, _document, options.WindowState, new WindowInstallOptions(
@@ -1627,7 +1629,7 @@ internal sealed class StarlingScriptSession : IScriptSession
                 throw new InvalidOperationException($"Unknown loop clock {_clock}.");
         }
 
-        MessagingBinding.RunPendingTasks(_runtime, WindowTaskBudget);
+        MessagingBinding.RunPendingTasks(_runtime, System.Diagnostics.Stopwatch.GetTimestamp() + (long)(WindowTaskBudget.TotalSeconds * System.Diagnostics.Stopwatch.Frequency), atLeastOne: true);
         Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling: false);
         foreach (var frame in _frames.ToArray())
         {
@@ -1657,7 +1659,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         });
     }
 
-    public bool RunTasks()
+    public bool RunTasks(long deadline)
     {
         if (_disposed)
         {
@@ -1675,17 +1677,21 @@ internal sealed class StarlingScriptSession : IScriptSession
             return _document.MutationVersion != before;
         }
 
-        _dynamicRunner.RunReady();
-        MessagingBinding.RunPendingTasks(_runtime, WindowTaskBudget);
-        foreach (var frame in _frames.ToArray())
+        var ran = false;
+        foreach (var window in WindowsInTurn())
         {
-            frame.RunFrameWindowTasks();
+            if (ran && System.Diagnostics.Stopwatch.GetTimestamp() >= deadline)
+            {
+                break;
+            }
+
+            ran |= window.RunWindowTasks(deadline, atLeastOne: !ran);
         }
 
         return _document.MutationVersion != before;
     }
 
-    public bool RunDueTimers()
+    public bool RunDueTimers(long deadline)
     {
         if (_disposed || _clock != LoopClock.Wall)
         {
@@ -1694,47 +1700,94 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         using var scriptThread = _runtime.EnterScriptThread();
         var before = _document.MutationVersion;
-        RunWindowDueTimers();
+        var ran = false;
+        foreach (var window in WindowsInTurn())
+        {
+            if (ran && System.Diagnostics.Stopwatch.GetTimestamp() >= deadline)
+            {
+                break;
+            }
+
+            if (!window._disposed && window.HasDueTimer)
+            {
+                var loop = window._loop;
+                window._runtime.WithActiveVm(() => loop.RunDueTimersUntil(deadline));
+                ran = true;
+            }
+        }
+
         return _document.MutationVersion != before;
     }
 
-    private void RunWindowDueTimers()
+    public TimeSpan? UntilNextTimer
     {
-        if (_disposed)
+        get
         {
-            return;
-        }
+            TimeSpan? next = null;
+            foreach (var window in Windows())
+            {
+                if (!window._disposed && window._loop.NextTimerDueMilliseconds is { } due)
+                {
+                    var until = TimeSpan.FromMilliseconds(Math.Max(0, due - window._loop.PreciseNowMilliseconds));
+                    if (next is not { } earliest || until < earliest)
+                    {
+                        next = until;
+                    }
+                }
+            }
 
-        if (HasDueTimer)
-        {
-            _runtime.WithActiveVm(() => _loop.RunUntilIdle());
-        }
-
-        foreach (var frame in _frames.ToArray())
-        {
-            frame.RunWindowDueTimers();
+            return next;
         }
     }
+
+    // This window and its frames at every depth, in tree order.
+    private List<StarlingScriptSession> Windows()
+    {
+        var windows = new List<StarlingScriptSession>();
+        var pending = new Stack<StarlingScriptSession>();
+        pending.Push(this);
+        while (pending.TryPop(out var window))
+        {
+            windows.Add(window);
+            for (var i = window._frames.Count - 1; i >= 0; i--)
+            {
+                pending.Push(window._frames[i]);
+            }
+        }
+
+        return windows;
+    }
+
+    // The windows rotated by one place more than at the last call, so each goes first in turn.
+    private IEnumerable<StarlingScriptSession> WindowsInTurn()
+    {
+        var windows = Windows();
+        var start = (int)(unchecked((uint)_windowTurn++) % (uint)windows.Count);
+        for (var i = 0; i < windows.Count; i++)
+        {
+            yield return windows[(start + i) % windows.Count];
+        }
+    }
+
+    private int _windowTurn;
 
     public bool HasRunnableTasks =>
         !_disposed
         && (_runtime.Realm.Microtasks.PendingCount > 0 || MessagingBinding.HasPendingTasks(_runtime.Realm) || _dynamicRunner.HasRunnable
             || _frames.Exists(static frame => frame.HasRunnableTasks));
 
-    // The task steps of PumpLiveFrameWindow, without its rendering steps.
-    private void RunFrameWindowTasks()
+    // The task steps of one window, without its frames: its ready inserted scripts, then its queued tasks. Returns
+    // true when anything ran.
+    private bool RunWindowTasks(long deadline, bool atLeastOne)
     {
         if (_disposed)
         {
-            return;
+            return false;
         }
 
-        _dynamicRunner.RunReady();
-        MessagingBinding.RunPendingTasks(_runtime);
-        foreach (var frame in _frames.ToArray())
-        {
-            frame.RunFrameWindowTasks();
-        }
+        var ran = _dynamicRunner.RunReady();
+        ran |= MessagingBinding.RunPendingTasks(_runtime, deadline, atLeastOne && !ran);
+        return ran;
     }
 
     public bool UpdateIntersectionObservations()
@@ -1773,6 +1826,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _frames.Clear();
         _runtime.Realm.Microtasks.Enqueued = null;
+        FetchBinding.SignalOnRelease(_runtime, null);
         _runtime.LeaveEventLoop();
 
         // HTML "unloading document cleanup steps": a discarded document's

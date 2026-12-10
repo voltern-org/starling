@@ -59,6 +59,13 @@ internal sealed class LiveFontLoads : IDisposable
         return settled;
     }
 
+    /// <summary>True when the next <see cref="Pump"/> may start a fetch: layout asked for a face, or the faces or
+    /// the fonts that text uses changed since the last pump looked.</summary>
+    public bool HasLoadsToStart => !_disposed && (_layout.HasRequestedFonts
+        || _registry.RequestedCount != _checkedRequests
+        || !ReferenceEquals(_document.Fonts.Entries, _checkedEntries)
+        || _document.Fonts.Entries.Count != _checkedEntryCount);
+
     /// <summary>Completes when the fetches in flight now have finished.</summary>
     public Task WhenFetchesSettle()
     {
@@ -114,6 +121,15 @@ internal sealed class LiveFontLoads : IDisposable
         }
 
         var entries = _document.Fonts.Entries;
+        var requests = _registry.RequestedCount;
+        if (requests == _checkedRequests && ReferenceEquals(entries, _checkedEntries) && entries.Count == _checkedEntryCount)
+        {
+            return;
+        }
+
+        _checkedRequests = requests;
+        _checkedEntries = entries;
+        _checkedEntryCount = entries.Count;
         var anyUnloaded = false;
         foreach (var face in entries)
         {
@@ -124,16 +140,10 @@ internal sealed class LiveFontLoads : IDisposable
             }
         }
 
-        var requests = _registry.RequestedCount;
-        if (!anyUnloaded
-            || (requests == _checkedRequests && ReferenceEquals(entries, _checkedEntries) && entries.Count == _checkedEntryCount))
+        if (!anyUnloaded)
         {
             return;
         }
-
-        _checkedRequests = requests;
-        _checkedEntries = entries;
-        _checkedEntryCount = entries.Count;
 
         // Matching runs over every face of a family, loaded or not, so a
         // loaded face that wins keeps an unloaded one from loading.
@@ -171,7 +181,7 @@ internal sealed class LiveFontLoads : IDisposable
 
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : _document.BaseUrl;
         var fetch = FetchAsync(face, baseUrl);
-        HostWake.SignalWhenDone(_workQueued, fetch);
+        PageLoop.SignalWhenDone(_workQueued, fetch);
         _inFlight.Add((face, fetch));
     }
 

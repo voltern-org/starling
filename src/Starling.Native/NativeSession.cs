@@ -36,10 +36,6 @@ internal sealed unsafe class NativeSession(PageSession page)
         Page.LoadFrame = callback is null ? null : PublishLoadFrame;
     }
 
-    /// <summary>Null stops the calls.</summary>
-    public void SetWorkQueuedCallback(WorkQueuedCallback? callback)
-        => Page.WorkQueued = callback is null ? null : () => callback.Function(callback.Context);
-
     public NativeFailure? LastFailure => Volatile.Read(ref _lastFailure);
 
     public void Record(NativeFailure failure) => Volatile.Write(ref _lastFailure, failure);
@@ -129,7 +125,8 @@ internal sealed unsafe class NativeSession(PageSession page)
     /// <summary>Cancels the load in flight, at any stage. The previous page stays.</summary>
     public void Abandon() => Volatile.Read(ref _load)?.Abandon.Cancel();
 
-    // Runs on an engine thread while the session call that started the load is still blocked.
+    // Runs on an engine thread with the session held: in the call that started the load, or in a turn of the page
+    // loop that follows a navigation the page started.
     private void PublishLoadFrame(RenderedBitmap frame)
     {
         using (frame)
@@ -145,15 +142,6 @@ internal sealed unsafe class NativeSession(PageSession page)
             }
         }
     }
-}
-
-/// <summary>A host function and the context it passes back, set together so a call never pairs one with the other's
-/// predecessor.</summary>
-internal sealed unsafe class WorkQueuedCallback(delegate* unmanaged<IntPtr, void> function, IntPtr context)
-{
-    public delegate* unmanaged<IntPtr, void> Function { get; } = function;
-
-    public IntPtr Context { get; } = context;
 }
 
 /// <summary>A host function and the context it passes back, set together so a load never pairs one with the other's

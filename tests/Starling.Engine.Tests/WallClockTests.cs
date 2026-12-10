@@ -8,8 +8,9 @@ namespace Starling.Engine.Tests;
 
 /// <summary>
 /// A session on the wall clock: the page clock is the real time since the document's time origin at every step,
-/// timers are tasks that the task step runs, and <see cref="PageSession.WhenLoadedAsync"/> settles a document the
-/// same way whoever ran its load. The tests bracket page times with their own stopwatch and assert no speed.
+/// timers are tasks that the session's page loop runs, and <see cref="PageSession.WhenLoadedAsync"/> settles a
+/// document the same way whoever ran its load. After a trigger the tests only read the page until the outcome shows.
+/// They bracket page times with their own stopwatch and assert no speed.
 /// </summary>
 [TestClass]
 public sealed class WallClockTests
@@ -39,7 +40,7 @@ public sealed class WallClockTests
         await Task.Delay(300);
         held.Stop();
         server.Release("/data");
-        var state = await RunTasksUntilAsync(session, static state => state.Title != "start");
+        var state = await WaitForAsync(session, static state => state.Title != "start");
         outer.Stop();
 
         var parts = state.Title!.Split(' ');
@@ -55,7 +56,7 @@ public sealed class WallClockTests
     [SpecFact]
     [Spec("html", RunStepsAfterATimeout, "8.7")]
     [Spec("html", ProcessingModel, "8.1.7.3")]
-    public async Task A_zero_timeout_set_by_a_fetch_completion_runs_in_the_task_step_without_animation_frames()
+    public async Task A_zero_timeout_set_by_a_fetch_completion_runs_without_animation_frames()
     {
         using var server = await StartAsync();
         server.Page("/page", "<title>0</title><p id=out>start</p><button id=go>go</button><script>"
@@ -67,15 +68,15 @@ public sealed class WallClockTests
 
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
         server.Release("/data");
-        var after = await RunTasksUntilAsync(session, async () => (await session.QueryAsync("#out"))[0].Text == "timer");
+        var after = await WaitForAsync(session, async () => (await session.QueryAsync("#out"))[0].Text == "timer");
 
         (await session.QueryAsync("#out"))[0].Text.Should().Be("timer");
-        after.Title.Should().Be(before.Title, "the task step runs no animation frame callbacks");
+        after.Title.Should().Be(before.Title, "the page loop runs no animation frame callbacks");
     }
 
     [SpecFact]
     [Spec("html", RunStepsAfterATimeout, "8.7")]
-    public async Task A_timer_in_a_child_frame_runs_in_the_task_step()
+    public async Task A_timer_in_a_child_frame_runs_without_a_host_call()
     {
         using var server = await StartAsync();
         server.Page("/frame", "<script>window.go = function () { setTimeout(function () { parent.document.title = 'frame timer'; }, 0); };</script>");
@@ -84,7 +85,7 @@ public sealed class WallClockTests
         await using var session = await OpenAsync(server, "/page");
 
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
-        var state = await RunTasksUntilAsync(session, static state => state.Title == "frame timer");
+        var state = await WaitForAsync(session, static state => state.Title == "frame timer");
 
         state.Title.Should().Be("frame timer");
     }
@@ -123,12 +124,12 @@ public sealed class WallClockTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#the-end", "13.2.7")]
-    public async Task WhenLoadedAsync_after_task_steps_fired_load_settles_the_page_the_same_way()
+    public async Task WhenLoadedAsync_after_the_page_loop_fired_load_settles_the_page_the_same_way()
     {
         using var server = await StartSettlePageAsync();
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
-        await RunTasksUntilAsync(session, static state => !state.Loading);
+        await WaitForAsync(session, static state => !state.Loading);
 
         await session.WhenLoadedAsync();
 
@@ -148,7 +149,7 @@ public sealed class WallClockTests
         var outer = Stopwatch.StartNew();
         (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.WhenLoadedAsync();
-        await RunTasksUntilAsync(session, async () => (await session.QueryAsync("#timer"))[0].Text.Length > 0);
+        await WaitForAsync(session, async () => (await session.QueryAsync("#timer"))[0].Text.Length > 0);
         var load = double.Parse((await session.QueryAsync("#load"))[0].Text, CultureInfo.InvariantCulture);
         var fired = double.Parse((await session.QueryAsync("#timer"))[0].Text, CultureInfo.InvariantCulture);
         outer.Stop();
@@ -173,7 +174,7 @@ public sealed class WallClockTests
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
         await session.WaitForResourceFetchesAsync();
         await Task.Delay(300);
-        var state = await session.RunTasksAsync();
+        var state = await WaitForAsync(session, static state => state.Title != "start");
 
         state.Title.Should().Be("script");
     }
@@ -225,21 +226,21 @@ public sealed class WallClockTests
         return session;
     }
 
-    // A host that runs task steps, and nothing else, until the page shows the outcome or the guard runs out.
-    private static Task<PageState> RunTasksUntilAsync(PageSession session, Func<PageState, bool> done)
-        => RunTasksUntilAsync(session, done, static () => Task.FromResult(false));
+    // A host that only reads the page until it shows the outcome or the guard runs out.
+    private static Task<PageState> WaitForAsync(PageSession session, Func<PageState, bool> done)
+        => WaitForAsync(session, done, static () => Task.FromResult(false));
 
-    private static async Task<PageState> RunTasksUntilAsync(PageSession session, Func<Task<bool>> done)
-        => await RunTasksUntilAsync(session, static _ => false, done);
+    private static async Task<PageState> WaitForAsync(PageSession session, Func<Task<bool>> done)
+        => await WaitForAsync(session, static _ => false, done);
 
-    private static async Task<PageState> RunTasksUntilAsync(PageSession session, Func<PageState, bool> stateDone, Func<Task<bool>> pageDone)
+    private static async Task<PageState> WaitForAsync(PageSession session, Func<PageState, bool> stateDone, Func<Task<bool>> pageDone)
     {
         var guard = Stopwatch.StartNew();
-        var state = await session.RunTasksAsync();
+        var state = await session.GetStateAsync();
         while (!stateDone(state) && !await pageDone() && guard.Elapsed < HangGuard)
         {
             await Task.Delay(5);
-            state = await session.RunTasksAsync();
+            state = await session.GetStateAsync();
         }
 
         return state;

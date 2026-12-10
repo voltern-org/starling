@@ -6,9 +6,9 @@ namespace Starling.Engine;
 
 /// <summary>
 /// The part of a live page's load after its first frame: deferred and async scripts, <c>DOMContentLoaded</c>,
-/// images, frames and <c>load</c>. The load runs only in a turn that a host call gives it, so a host call and the
-/// load never touch the page at the same time. The navigate call gives the first turn, which ends at the first
-/// frame.
+/// images, frames and <c>load</c>. The load runs only in a turn under the session's gate, given by a host call or by
+/// the page loop, so nothing else touches the page at the same time. The navigate call gives the first turn, which
+/// ends at the first frame.
 /// </summary>
 internal sealed class LoadTail
 {
@@ -104,7 +104,7 @@ internal sealed class LoadTail
             return;
         }
 
-        HostWake.SignalWhenDone(_workQueued, work);
+        PageLoop.SignalWhenDone(_workQueued, work);
         await HandBackAsync(work.WaitAsync(ct), ready: false, ct).ConfigureAwait(false);
         await work.ConfigureAwait(false);
     }

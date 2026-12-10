@@ -364,7 +364,7 @@ internal sealed class LinkResourceLoader
             {
                 _current[link] = request;
                 _pending.Add(request);
-                HostWake.SignalWhenDone(_workQueued, request.Fetch);
+                PageLoop.SignalWhenDone(_workQueued, request.Fetch);
             }
         }
 
@@ -559,7 +559,7 @@ internal sealed class LinkResourceLoader
                 _imports.Add(load);
             }
 
-            HostWake.SignalWhenDone(_workQueued, load.Fetch);
+            PageLoop.SignalWhenDone(_workQueued, load.Fetch);
         }
     }
 

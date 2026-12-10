@@ -46,8 +46,7 @@ public sealed class PageSessionStopTests
         server.Hold("/held.svg");
         // The page stops only once its fetch is in flight at the server.
         server.Hold("/stop.js");
-        var clock = new ManualPageClock();
-        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(100, 60), 16));
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
 
         var navigate = session.NavigateAsync(server.Origin + "/page");
         await server.Requested("/held.txt").WaitAsync(Wait);
@@ -55,13 +54,21 @@ public sealed class PageSessionStopTests
         (await navigate.WaitAsync(Wait)).IsOk.Should().BeTrue();
         var load = Result<PageState, RenderError>.Ok(await session.WhenLoadedAsync().WaitAsync(Wait));
         await server.Aborted("/held.txt").WaitAsync(Wait);
-        await session.WaitForResourceFetchesAsync().WaitAsync(Wait);
-        var after = await session.AdvanceAsync(clock, 1000);
+
+        // Only reads from here. The guard is against a hang only.
+        var title = load.Value.Title ?? "";
+        for (var guard = System.Diagnostics.Stopwatch.StartNew(); !title.Contains("fetch:", StringComparison.Ordinal) && guard.Elapsed < Wait;)
+        {
+            await Task.Delay(5);
+            title = (await session.GetStateAsync()).Title ?? "";
+        }
 
         load.IsOk.Should().BeTrue();
-        load.Value.Title.Should().Be("rs:interactive deferred rs:complete");
-        after.Title.Should().Be("rs:interactive deferred rs:complete fetch:TypeError");
-        server.Requested("/held.svg").IsCompleted.Should().BeFalse();
+        title.Should().Be("rs:interactive deferred rs:complete fetch:TypeError", "no img load or error and no load event fire");
+        if (server.Requested("/held.svg").IsCompleted)
+        {
+            await server.Aborted("/held.svg").WaitAsync(Wait);
+        }
     }
 
     [TestMethod]

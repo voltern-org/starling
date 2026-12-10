@@ -411,11 +411,23 @@ public static class FetchBinding
         }
     }
 
+    /// <summary>Calls <paramref name="released"/>, on the releasing thread, each time work that
+    /// <see cref="HasPendingFetches"/> or <see cref="HasPendingLoadWork"/> counts for <paramref name="runtime"/> is
+    /// released, after the count has dropped. A release often follows the queuing of the work's completion, which a
+    /// page loop may already have run before the count dropped.</summary>
+    internal static void SignalOnRelease(JsRuntime runtime, Action? released)
+    {
+        PendingFetches.GetValue(runtime, static _ => new PendingFetchCounter()).Released = released;
+        PendingLoadWork.GetValue(runtime, static _ => new PendingFetchCounter()).Released = released;
+    }
+
     private sealed class PendingFetchCounter
     {
         private readonly Lock _lock = new();
         private int _count;
         private TaskCompletionSource? _idle;
+
+        public Action? Released { get; set; }
 
         public int Count => Volatile.Read(ref _count);
 
@@ -440,6 +452,7 @@ public static class FetchBinding
             }
 
             idle?.TrySetResult();
+            Released?.Invoke();
         }
 
         public Task WhenIdle()

@@ -92,78 +92,55 @@ final class PageView: NSView {
     }
 
     /// One engine call runs at a time. Inputs that arrive during a slow step wait in `pending`
-    /// and frames are skipped, so nothing queues behind a blocking call. Between frames the pump
-    /// sleeps until the next frame is due or the engine has queued work, which then runs at once.
+    /// and frames are skipped, so nothing queues behind a blocking call.
     private func startPump() {
         guard pump == nil else {
             return
         }
         pump = Task { [weak self, session] in
             let clock = ContinuousClock()
-            var deadline = clock.now
             while !Task.isCancelled {
-                if clock.now >= deadline {
-                    deadline = clock.now + PageView.frameInterval
-                    // The frame runs the queued work too.
-                    session.wake.clear()
-                    guard let inputs = self?.takePending(),
-                          let result = await self?.run({ await session.step(inputs) }) else {
-                        return
-                    }
-                    self?.report(result.errors)
-                    self?.show(result, loads: inputs.count(where: \.isLoad))
-                } else {
-                    guard let result = await self?.run({ await session.runTasks() }) else {
-                        return
-                    }
-                    // A clean task step says nothing about an input error a frame keeps reporting.
-                    if !result.errors.isEmpty {
-                        self?.report(result.errors)
-                    }
-                    self?.show(result, loads: 0)
+                let started = clock.now
+                guard let inputs = self?.takePending() else {
+                    return
                 }
-                await session.wake.wait(until: deadline)
+                let busy = Task { [weak self] in
+                    try? await Task.sleep(for: PageView.busyDelay)
+                    if !Task.isCancelled {
+                        self?.onBusy(true)
+                    }
+                }
+                self?.stepping = true
+                let result = await session.step(inputs)
+                busy.cancel()
+                guard let self else {
+                    return
+                }
+                self.stepping = false
+                self.onBusy(false)
+                self.report(result.errors)
+                self.finishLoads(inputs.count(where: \.isLoad), outcome: result.load)
+                if let state = result.state, state != self.lastState {
+                    self.lastState = state
+                    self.onState(state)
+                }
+                if let cursor = result.cursor, cursor != self.cursor {
+                    self.cursor = cursor
+                    // AppKit applies a cursor rect only while the pointer is inside it and the window is key.
+                    self.window?.invalidateCursorRects(for: self)
+                }
+                if let copied = result.copied {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(copied, forType: .string)
+                }
+                if let frame = result.frame {
+                    self.layer?.show(frame)
+                } else if result.load?.kept == true, result.state?.url.isEmpty == true {
+                    // No page loaded, so nothing repaints over the load frame.
+                    self.layer?.contents = nil
+                }
+                try? await clock.sleep(until: started + PageView.frameInterval)
             }
-        }
-    }
-
-    /// Runs one engine call and reports it busy while it runs longer than `busyDelay`.
-    private func run(_ call: () async -> StepResult) async -> StepResult {
-        let busy = Task { [weak self] in
-            try? await Task.sleep(for: PageView.busyDelay)
-            if !Task.isCancelled {
-                self?.onBusy(true)
-            }
-        }
-        stepping = true
-        let result = await call()
-        busy.cancel()
-        stepping = false
-        onBusy(false)
-        return result
-    }
-
-    /// Applies what a step reports. `loads` is how many of its inputs replaced the page.
-    private func show(_ result: StepResult, loads: Int) {
-        finishLoads(loads, outcome: result.load)
-        if let state = result.state, state != lastState {
-            lastState = state
-            onState(state)
-        }
-        if let cursor = result.cursor, cursor != self.cursor {
-            self.cursor = cursor
-            // AppKit applies a cursor rect only while the pointer is inside it and the window is key.
-            window?.invalidateCursorRects(for: self)
-        }
-        if let copied = result.copied {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(copied, forType: .string)
-        }
-        if let frame = result.frame {
-            layer?.show(frame)
-        } else if result.load?.kept == true, result.state?.url.isEmpty == true {
-            // No page loaded, so nothing repaints over the load frame.
-            layer?.contents = nil
         }
     }
 

@@ -133,8 +133,10 @@ public sealed record ScriptSessionOptions(
     public long? LateStartFrameMs { get; init; }
 
     /// <summary>Called when a thread other than the one running the page queues work for this window or its
-    /// frames: a task, a promise job, or a finished fetch of an inserted script. It may run on any thread, often
-    /// while that thread holds a lock, so it must only signal the host and return. Null calls nothing.</summary>
+    /// frames, or changes what the page's load or settle waits for: a task, a promise job, a finished fetch of an
+    /// inserted script, or the release of a fetch, socket, worker or frame load that the page counts. It may run on
+    /// any thread, often while that thread holds a lock, so it must only signal the page's loop and return. Null
+    /// calls nothing.</summary>
     public required Action? WorkQueued { get; init; }
 }
 
@@ -354,16 +356,26 @@ public interface IScriptSession : IDisposable
 
     /// <summary>HTML event loop processing model without a rendering opportunity: runs the promise jobs left by
     /// a checkpoint that hit its job limit, then the inserted scripts that are ready and the queued tasks of the
-    /// page and its frames, as <see cref="PumpFrame"/> does. Runs no timer (see <see cref="RunDueTimers"/>),
-    /// animation frame callback, resize observation or idle callback. Returns <c>true</c> when the DOM
-    /// changed.</summary>
-    bool RunTasks();
+    /// page and its frames, until none is left or the <see cref="System.Diagnostics.Stopwatch"/> timestamp
+    /// <paramref name="deadline"/> has passed. Windows take turns going first from one call to the next, and the
+    /// first task of the call runs whatever the deadline, so no window starves. Runs no timer (see
+    /// <see cref="RunDueTimers"/>), animation frame callback, resize observation or idle callback. Returns
+    /// <c>true</c> when the DOM changed.</summary>
+    bool RunTasks(long deadline);
 
-    /// <summary>HTML "run steps after a timeout" on a <see cref="LoopClock.Wall"/> clock: runs the timers of the page
-    /// and its frames whose delay has passed, in due order, as tasks without a rendering opportunity. Runs none on a
+    /// <summary>HTML "run steps after a timeout" on a <see cref="LoopClock.Wall"/> clock: runs the timers whose
+    /// delay has passed as tasks without a rendering opportunity, until none is left or the
+    /// <see cref="System.Diagnostics.Stopwatch"/> timestamp <paramref name="deadline"/> has passed. Within a window
+    /// they run in due order. The windows of the page and its frames take turns going first from one call to the
+    /// next, because each document's timers are a task source of their own, which HTML does not order against
+    /// another's. The first due timer of the call runs whatever the deadline. Runs none on a
     /// <see cref="LoopClock.Stepped"/> clock, whose timers run only in frames. Returns <c>true</c> when the DOM
     /// changed.</summary>
-    bool RunDueTimers();
+    bool RunDueTimers(long deadline);
+
+    /// <summary>The time until the next timer of the page or a frame comes due, zero when one is due, or null when
+    /// none is set.</summary>
+    TimeSpan? UntilNextTimer { get; }
 
     /// <summary>True when <see cref="RunTasks"/> has work it could run now: promise jobs, queued tasks or ready
     /// inserted scripts, in the page or a frame. Timers and animation frame callbacks do not count.</summary>

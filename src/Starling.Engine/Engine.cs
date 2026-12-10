@@ -2749,7 +2749,8 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <summary>The session's keepalive requests, which outlive their documents. Null for a one-shot load.</summary>
     internal Net.Fetch.KeepaliveFetches? Keepalive { get; init; }
 
-    /// <summary>Called from any thread when another thread queues work for a live page. Null for none.</summary>
+    /// <summary>Called from any thread when another thread queues work for a live page, or changes what its load
+    /// waits for, so the page's loop runs it. Null for none.</summary>
     internal Action? WorkQueued { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));

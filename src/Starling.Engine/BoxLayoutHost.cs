@@ -307,6 +307,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
     }
 
+    /// <summary>True when layout asked for faces that <see cref="TakeRequestedFonts"/> has not taken.</summary>
+    internal bool HasRequestedFonts => _requestedFonts is not null;
+
     // The getter starts the ready cycle on the script thread. The page's font loader owns the fetches.
     internal List<FontFace>? TakeRequestedFonts()
     {

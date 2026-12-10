@@ -51,8 +51,6 @@ public static unsafe partial class NativeExports
 
         try
         {
-            // Ending loads completes their tasks, which would otherwise call the host's callback after this returns.
-            native.SetWorkQueuedCallback(null);
             // Tool calls in flight hold the page, so end them before the page closes.
             native.StopMcp();
             // Once the session leaves the table no stop can reach its load, so end it here.
@@ -139,10 +137,6 @@ public static unsafe partial class NativeExports
     [UnmanagedCallersOnly(EntryPoint = "starling_advance")]
     public static int Advance(IntPtr session)
         => Run(session, static page => page.AdvanceAsync());
-
-    [UnmanagedCallersOnly(EntryPoint = "starling_run_tasks")]
-    public static int RunTasks(IntPtr session)
-        => Run(session, static page => page.RunTasksAsync());
 
     [UnmanagedCallersOnly(EntryPoint = "starling_resize")]
     public static int Resize(IntPtr session, int width, int height)

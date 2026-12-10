@@ -14,6 +14,20 @@ extern "C" {
  * except starling_stop, starling_session_error_code, starling_session_error, starling_mcp_set_token,
  * starling_mcp_set_anonymous and starling_mcp_status. Every int32_t call
  * returns 0, or -1 on failure with starling_last_error set, unless its comment says otherwise.
+ *
+ * Between calls the engine runs the page on its own threads: the rest of a load, the work that the network,
+ * sockets and workers queue, timers that come due and navigations the page starts. A call waits for at most
+ * one short turn of that work. Once starling_session_destroy returns, none of it runs. The host loop, with
+ * frame_interval the display's frame period:
+ *
+ *     for (;;) {
+ *         apply input; starling_advance(session);
+ *         if (starling_needs_render(session) == 1) starling_render(session, ...);
+ *         sleep until the next frame;
+ *     }
+ *
+ * starling_advance runs the animation frame callbacks and lays the page out for rendering. A host that shows
+ * nothing needs no loop.
  */
 typedef struct starling_session starling_session;
 
@@ -22,14 +36,15 @@ starling_session *starling_session_create(int32_t width, int32_t height);
 
 /*
  * Cancels a navigate, back, forward or reload in flight, which then returns -1 with STARLING_ERROR_STOPPED,
- * waits for any active call, then frees the session. NULL and a destroyed session are ignored.
+ * waits for any active call and for the engine's turn of page work in progress, then frees the session. After it
+ * returns, no page script and no callback runs for the session. NULL and a destroyed session are ignored.
  */
 void starling_session_destroy(starling_session *session);
 
 /*
- * Loads an http, https or file URL (UTF-8). A page with scripts returns at its first frame; each starling_advance
- * and starling_run_tasks then runs up to 8 ms of the rest of its load: deferred and async scripts,
- * DOMContentLoaded, images, frames and the load event. A new load stops the rest of the current page's load.
+ * Loads an http, https or file URL (UTF-8). A page with scripts returns at its first frame; the engine then runs
+ * the rest of its load between calls: deferred and async scripts, DOMContentLoaded, images, frames and the load
+ * event. A new load stops the rest of the current page's load.
  */
 int32_t starling_navigate(starling_session *session, const char *url);
 
@@ -54,10 +69,7 @@ void starling_stop(starling_session *session);
 int32_t starling_can_go_back(starling_session *session);
 int32_t starling_can_go_forward(starling_session *session);
 
-/*
- * Returns 1 while the shown page has not fired load and its load has not stopped, else 0, or -1 on failure.
- * Each starling_advance and starling_run_tasks runs part of that load.
- */
+/* Returns 1 while the shown page has not fired load and its load has not stopped, else 0, or -1 on failure. */
 int32_t starling_loading(starling_session *session);
 
 /*
@@ -72,52 +84,11 @@ int32_t starling_title(starling_session *session, char *buffer, size_t capacity,
 int32_t starling_click(starling_session *session, double x, double y);
 
 /*
- * One frame: runs the queued work that starling_run_tasks runs, then due timers, scroll events, one round of
- * animation frame callbacks and layout. Call it once per host frame, then starling_render if starling_needs_render
- * returns 1. Page time is wall-clock time since the last navigation.
+ * One frame: runs up to 8 ms of the work queued for the page and the timers that came due, then scroll events,
+ * one round of animation frame callbacks and layout. Call it once per display frame, then starling_render if
+ * starling_needs_render returns 1. Page time is wall-clock time since the last navigation.
  */
 int32_t starling_advance(starling_session *session);
-
-/*
- * Runs the work queued for the page now, without a frame: fetch, message, worker and image completions, the
- * promise jobs they start, inserted scripts that arrived, and up to 8 ms of the shown page's load. Runs no timers
- * or animation frame callbacks and does not lay the page out; render only after starling_advance. Call it when
- * the starling_set_work_queued_callback callback fired and the next frame is not yet due. Fails before the first
- * load.
- */
-int32_t starling_run_tasks(starling_session *session);
-
-/* Called when work is queued for the page. context is the value passed with the callback. */
-typedef void (*starling_work_queued_callback)(void *context);
-
-/*
- * Sets the callback that tells a host sleeping between frames that the page has work to run, or clears it when
- * callback is NULL. Another thread queued it, a call left it over, or the page's load can take its next step. It
- * runs on any engine thread, possibly while the engine holds a lock, and at most once between two session calls
- * that run page script. It must not call the session or block: set a flag and wake the host loop. Timers that come
- * due later do not call it; the host's frames run them. Once a call that clears or replaces the callback returns,
- * and once starling_session_destroy returns, the old callback does not run. Same thread rule as other calls.
- *
- * The host loop, with frame_interval the host's frame period:
- *
- *     deadline = now();
- *     for (;;) {
- *         wait until deadline, or until the callback set wake_flag;
- *         if (now() >= deadline) {
- *             deadline = now() + frame_interval;
- *             wake_flag = 0;
- *             apply input; starling_advance(session);
- *             if (starling_needs_render(session) == 1) starling_render(session, ...);
- *         } else {
- *             wake_flag = 0;
- *             starling_run_tasks(session);
- *         }
- *     }
- *
- * Clear the flag before the call, so work queued during the call wakes the loop again.
- */
-int32_t starling_set_work_queued_callback(starling_session *session, starling_work_queued_callback callback,
-                                          void *context);
 
 /*
  * Changes the viewport to width x height CSS pixels. Before the first load it sets the viewport the first
@@ -282,8 +253,9 @@ typedef void (*starling_load_frame_callback)(void *context, const uint8_t *rgba,
  * Sets the callback that receives the first frame of each load that brings in a document with scripts, or
  * clears it when callback is NULL. A load started by navigate, back, forward, reload or the page, such as a
  * link click, calls it once render-blocking styles, fonts and parser-blocking scripts are done, before
- * deferred and async scripts, images and the load event. It runs on an engine thread while the call that
- * started the load still blocks, so it must not call the session except starling_stop. When the load then
+ * deferred and async scripts, images and the load event. It runs on an engine thread: while the call that
+ * started the load still blocks, or, for a load the page started, while no call of the host is in progress. It
+ * must not call the session except starling_stop. When the load then
  * fails, starling_needs_render returns 1 if a page stayed loaded. Same thread rule as other calls.
  */
 int32_t starling_set_load_frame_callback(starling_session *session, starling_load_frame_callback callback,
