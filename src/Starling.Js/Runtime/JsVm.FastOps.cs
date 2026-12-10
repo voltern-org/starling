@@ -62,6 +62,36 @@ public sealed partial class JsVm
     /// other opcodes pay one load.</summary>
     private static readonly FastOp[] s_fastOps = BuildFastOps();
 
+    private enum NumberOpKind : byte
+    {
+        None,
+        Arithmetic,
+        Comparison,
+    }
+
+    /// <summary>The binary opcodes that <see cref="NumberArithmetic"/> and
+    /// <see cref="NumberComparison"/> evaluate, indexed by opcode byte.</summary>
+    private static readonly NumberOpKind[] s_numberOpKinds = BuildNumberOpKinds();
+
+    private static NumberOpKind[] BuildNumberOpKinds()
+    {
+        var table = new NumberOpKind[256];
+        foreach (var op in (ReadOnlySpan<Opcode>)[
+            Opcode.Add, Opcode.Sub, Opcode.Mul, Opcode.Div, Opcode.Mod,
+            Opcode.BitAnd, Opcode.BitOr, Opcode.BitXor, Opcode.Shl, Opcode.Shr, Opcode.Ushr])
+        {
+            table[(byte)op] = NumberOpKind.Arithmetic;
+        }
+
+        foreach (var op in (ReadOnlySpan<Opcode>)[
+            Opcode.StrictEq, Opcode.StrictNEq, Opcode.Lt, Opcode.LtEq, Opcode.Gt, Opcode.GtEq])
+        {
+            table[(byte)op] = NumberOpKind.Comparison;
+        }
+
+        return table;
+    }
+
     private static FastOp[] BuildFastOps()
     {
         var table = new FastOp[256];
@@ -218,7 +248,83 @@ public sealed partial class JsVm
                     break;
                 case FastOp.LoadLocal:
                     {
-                        ref var local = ref locals[code[ip + 1] | (code[ip + 2] << 8)];
+                        var slot = code[ip + 1] | (code[ip + 2] << 8);
+                        ref var local = ref locals[slot];
+
+                        // Two short sequences run without the operand stack.
+                        // Nothing jumps between their opcodes, so running them
+                        // as one step is the same as running them in order.
+                        switch ((Opcode)code[ip + 3])
+                        {
+                            // `x++` or `x--` as a statement:
+                            // LoadLocal s; Inc|Dec; StoreLocal s.
+                            case Opcode.Inc:
+                            case Opcode.Dec:
+                                if (local.Kind == JsValueKind.Number
+                                    && (Opcode)code[ip + 4] == Opcode.StoreLocal
+                                    && (code[ip + 5] | (code[ip + 6] << 8)) == slot)
+                                {
+                                    local = JsValue.Number(local.NumericPayload
+                                        + ((Opcode)code[ip + 3] == Opcode.Inc ? 1 : -1));
+                                    ip += 7;
+                                    goto Next;
+                                }
+
+                                break;
+
+                            // A Number operator on a local and a second
+                            // local or literal: LoadLocal a; LoadLocal|LoadConst
+                            // b; op. A comparison then feeds the jump after it.
+                            case Opcode.LoadLocal:
+                            case Opcode.LoadConst:
+                                {
+                                    var op = (Opcode)code[ip + 6];
+                                    var kind = s_numberOpKinds[(byte)op];
+                                    if (kind == NumberOpKind.None || sp >= stack.Length)
+                                    {
+                                        break;
+                                    }
+
+                                    var index = code[ip + 4] | (code[ip + 5] << 8);
+                                    ref readonly var right = ref (Opcode)code[ip + 3] == Opcode.LoadLocal
+                                        ? ref locals[index]
+                                        : ref frame.Chunk.LiteralValues[index];
+                                    if (local.Kind != JsValueKind.Number || right.Kind != JsValueKind.Number)
+                                    {
+                                        break;
+                                    }
+
+                                    ip += 7;
+                                    if (kind == NumberOpKind.Comparison)
+                                    {
+                                        condition = NumberComparison(op, local.NumericPayload, right.NumericPayload);
+                                        goto Condition;
+                                    }
+
+                                    stack[sp++] = JsValue.Number(NumberArithmetic(op, local.NumericPayload, right.NumericPayload));
+                                    goto Pushed;
+                                }
+
+                            // A local tested by a conditional jump.
+                            case Opcode.JumpIfFalse:
+                                {
+                                    var d = ReadI32At(code, ip + 4);
+                                    if (ToBooleanFast(in local))
+                                    {
+                                        ip += 8;
+                                        goto Next;
+                                    }
+
+                                    ip += 8 + d;
+                                    if (d < 0)
+                                    {
+                                        goto BackEdge;
+                                    }
+
+                                    goto Next;
+                                }
+                        }
+
                         if (sp >= stack.Length)
                         {
                             goto Decline;
@@ -652,6 +758,39 @@ public sealed partial class JsVm
         v.Kind is JsValueKind.Boolean or JsValueKind.Number
             ? Math.Abs(v.NumericPayload) > 0
             : JsValue.ToBoolean(v);
+
+    /// <summary>The result of a binary arithmetic or bitwise opcode on two
+    /// Numbers (§6.1.6.1). Bitwise operands go through ToInt32 (§7.1.6);
+    /// shift counts use their low five bits.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double NumberArithmetic(Opcode op, double a, double b) => op switch
+    {
+        Opcode.Add => a + b,
+        Opcode.Sub => a - b,
+        Opcode.Mul => a * b,
+        Opcode.Div => a / b,
+        Opcode.Mod => NumberRemainder(a, b),
+        Opcode.BitAnd => NumberToInt32(a) & NumberToInt32(b),
+        Opcode.BitOr => NumberToInt32(a) | NumberToInt32(b),
+        Opcode.BitXor => NumberToInt32(a) ^ NumberToInt32(b),
+        Opcode.Shl => NumberToInt32(a) << (NumberToInt32(b) & 31),
+        Opcode.Shr => NumberToInt32(a) >> (NumberToInt32(b) & 31),
+        _ => (uint)NumberToInt32(a) >> (NumberToInt32(b) & 31),
+    };
+
+    /// <summary>The result of a comparison opcode on two Numbers. A NaN
+    /// operand makes every C# comparison but != false, which matches
+    /// §7.2.13 IsLessThan and §6.1.6.1.13 Number::equal.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool NumberComparison(Opcode op, double a, double b) => op switch
+    {
+        Opcode.Lt => a < b,
+        Opcode.LtEq => a <= b,
+        Opcode.Gt => a > b,
+        Opcode.GtEq => a >= b,
+        Opcode.StrictEq => a == b,
+        _ => a != b,
+    };
 
     /// <summary>Reads the two operands on top of <paramref name="stack"/>
     /// when both are Numbers.</summary>

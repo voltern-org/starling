@@ -661,6 +661,28 @@ public class JsOperatorsGapTests
         }
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-toboolean", "7.1.2 ToBoolean")]
+    [SpecFact]
+    public void Function_locals_keep_operator_semantics_on_edge_values()
+    {
+        // Function locals, unlike globals, reach the interpreter's fused
+        // local paths: a local tested by a jump, `x++` on a local, and a
+        // Number operator on a local and a second local or literal.
+        Eval("""
+            (function () {
+              var nan = NaN, nz = -0, one = 1, s = "1", m = -1, r = [];
+              if (nan) r.push("nan");
+              if (nz) r.push("nz");
+              if (one) r.push("one");
+              while (nan) { r.push("loop"); break; }
+              s++;
+              r.push(typeof s, s, nan < one, nan >= one, nz === 0, one !== nan);
+              r.push(one - 2 >>> 0, m >>> 0, m << 31);
+              return r.join();
+            })()
+            """).AsString.Should().Be("one,number,2,false,false,true,true,4294967295,4294967295,-2147483648");
+    }
+
     // -----------------------------------------------------------------
     //                            Helpers
     // -----------------------------------------------------------------
