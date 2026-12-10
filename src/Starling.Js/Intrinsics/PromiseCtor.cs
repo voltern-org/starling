@@ -380,6 +380,12 @@ public static class PromiseCtor
             return;
         }
 
+        if (reaction is PromiseThenReaction direct)
+        {
+            realm.Microtasks.Enqueue(() => RunPromiseThenReaction(realm, direct, argument));
+            return;
+        }
+
         var then = (ThenReaction)reaction;
         realm.Microtasks.Enqueue(() =>
         {
@@ -419,6 +425,40 @@ public static class PromiseCtor
                 AbstractOperations.Call(realm.ActiveVm, cap.Resolve, JsValue.Undefined, new[] { handlerResult });
             }
         });
+    }
+
+    /// <summary>§27.2.2.1 NewPromiseReactionJob for a
+    /// <see cref="PromiseThenReaction"/>: the steps of the job, with the
+    /// capability's resolving functions replaced by the operations they
+    /// perform.</summary>
+    private static void RunPromiseThenReaction(JsRealm realm, PromiseThenReaction reaction, JsValue argument)
+    {
+        if (reaction.Handler.IsUndefined)
+        {
+            if (reaction.Type == PromiseReactionType.Reject)
+            {
+                RejectPromise(realm, reaction.Target, argument);
+            }
+            else
+            {
+                ResolvePromise(realm, reaction.Target, argument);
+            }
+
+            return;
+        }
+
+        JsValue result;
+        try
+        {
+            result = AbstractOperations.Call(realm.ActiveVm, reaction.Handler, JsValue.Undefined, [argument]);
+        }
+        catch (JsThrow ex)
+        {
+            RejectPromise(realm, reaction.Target, ex.Value);
+            return;
+        }
+
+        ResolvePromise(realm, reaction.Target, result);
     }
 
     // ====================================================================
@@ -462,6 +502,11 @@ public static class PromiseCtor
         // §27.2.5.4 step 3–4: the chained promise comes from the species
         // constructor, so subclass `then` yields subclass instances.
         var speciesC = AbstractOperations.SpeciesConstructor(realm, self, realm.PromiseConstructor!);
+        if (speciesC.IsObject && ReferenceEquals(speciesC.AsObject, realm.PromiseConstructor))
+        {
+            return JsValue.Object(PerformPromiseThen(realm, self, onFulfilled, onRejected));
+        }
+
         var capability = NewPromiseCapability(realm, speciesC);
         return PerformPromiseThen(realm, self, onFulfilled, onRejected, capability);
     }
@@ -924,9 +969,7 @@ public static class PromiseCtor
     internal static JsPromise ResolveAndThen(JsRealm realm, JsValue value, JsValue onFulfilled, JsValue onRejected)
     {
         var promise = (JsPromise)PromiseResolve(realm, JsValue.Object(realm.PromiseConstructor!), value).AsObject;
-        var capability = NewPromiseCapability(realm);
-        PerformPromiseThen(realm, promise, onFulfilled, onRejected, capability);
-        return (JsPromise)capability.Promise;
+        return PerformPromiseThen(realm, promise, onFulfilled, onRejected);
     }
 
     /// <summary>PerformPromiseThen into a new %Promise% capability, which it
@@ -936,9 +979,13 @@ public static class PromiseCtor
     {
         ArgumentNullException.ThrowIfNull(realm);
         ArgumentNullException.ThrowIfNull(promise);
-        var capability = NewPromiseCapability(realm);
-        PerformPromiseThen(realm, promise, onFulfilled, onRejected, capability);
-        return (JsPromise)capability.Promise;
+        var target = new JsPromise(realm.PromisePrototype);
+        AddReactions(realm, promise,
+            new PromiseThenReaction(PromiseReactionType.Fulfill, target,
+                AbstractOperations.IsCallable(onFulfilled) ? onFulfilled : JsValue.Undefined),
+            new PromiseThenReaction(PromiseReactionType.Reject, target,
+                AbstractOperations.IsCallable(onRejected) ? onRejected : JsValue.Undefined));
+        return target;
     }
 
     /// <summary>Sets [[PromiseIsHandled]] without adding a reaction, so a

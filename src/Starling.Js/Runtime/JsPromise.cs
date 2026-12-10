@@ -98,6 +98,19 @@ internal sealed record ThenReaction(
     PromiseReactionType Type,
     JsValue Handler) : PromiseReaction(Type);
 
+/// <summary>A reaction from <c>then</c> whose capability is a new %Promise%.
+/// JS code cannot reach that capability's resolving functions, so the job
+/// settles <paramref name="Target"/> directly instead of creating them: the
+/// handler's result resolves it and a throw rejects it.</summary>
+/// <param name="Type">Fulfill vs. Reject — picks which handler slot to use.</param>
+/// <param name="Target">The capability's promise.</param>
+/// <param name="Handler">The callable handler, or <c>undefined</c> for the
+/// pass-through identity / thrower.</param>
+internal sealed record PromiseThenReaction(
+    PromiseReactionType Type,
+    JsPromise Target,
+    JsValue Handler) : PromiseReaction(Type);
+
 /// <summary>A reaction from §27.7.5.3 Await: a [[Capability]] of undefined and
 /// a built-in handler that continues the awaiting code and cannot throw.</summary>
 /// <param name="Type">Fulfill vs. Reject — picks which handler slot to use.</param>
