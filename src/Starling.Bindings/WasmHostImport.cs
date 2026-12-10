@@ -88,32 +88,17 @@ internal sealed unsafe class WasmHostImport
         }
     }
 
-    // Every failure, memory syncs included, becomes the trap this returns.
+    // Every failure, the memory refresh included, becomes the trap this returns. Script
+    // that grows a memory refreshes it itself, so nothing needs a refresh on the way back.
     private IntPtr Run(IntPtr context, ReadOnlySpan<WasmtimeVal> args, Span<WasmtimeVal> results)
     {
-        IntPtr trap;
         try
         {
-            _state.SyncMemoryObjectsFromWasm();
-            trap = CallFunction(context, args, results);
+            _state.RefreshMemoryBuffersAfterWasm();
+            return CallFunction(context, args, results);
         }
         catch (Exception exception)
         {
-            return _state.FailHostCall(exception);
-        }
-
-        try
-        {
-            _state.SyncMemoryObjectsFromWasm();
-            return trap;
-        }
-        catch (Exception exception)
-        {
-            if (trap != IntPtr.Zero)
-            {
-                WasmtimeNative.wasm_trap_delete(trap);
-            }
-
             return _state.FailHostCall(exception);
         }
     }

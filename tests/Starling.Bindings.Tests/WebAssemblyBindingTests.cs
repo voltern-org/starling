@@ -505,28 +505,145 @@ public sealed class WebAssemblyBindingTests
         env.Runtime.GetGlobal("shape").AsString.Should().Be("1:true:function:42:10:1:3:true:true");
     }
 
-    [TestMethod]
-    public async Task Exported_memory_buffer_stays_live_after_wasm_growth()
+    [SpecFact]
+    [Spec(WasmJsApi, MemoryGrowInstructionUrl, "5.3 Memories")]
+    [Spec(WasmJsApi, RefreshMemoryBufferUrl, "refresh the Memory buffer")]
+    public void Wasm_memory_grow_in_an_export_detaches_the_old_buffer()
     {
         var env = FetchTests.NewEnv("https://example.test/");
         FetchTests.Eval(env.Runtime, $$"""
-            const bytes = new Uint8Array([{{ByteList(ExportedMemoryGrowModuleBytes())}}]);
-            globalThis.answer = null;
-            WebAssembly.instantiate(bytes).then(function (result) {
-                const exports = result.instance.exports;
-                const view = new Uint8Array(exports.memory.buffer);
-                const oldPages = exports.grow(1);
-                view[0] = 77;
-                globalThis.answer =
-                    oldPages + ':' +
-                    exports.memory.buffer.byteLength + ':' +
-                    exports.read0();
-            });
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(MemoryGrowthModuleBytes())}}]));
+            const e = new WebAssembly.Instance(module, { env: { observe() {} } }).exports;
+            const old = e.memory.buffer;
+            const oldView = new Uint8Array(old);
+            const oldData = new DataView(old);
+            const oldPages = e.grow(1);
+            const oldLength = old.byteLength;
+            const oldViewLength = oldView.length;
+            oldView[0] = 1;
+            const oldElement = String(oldView[0]);
+            let dataError = 'none';
+            try { oldData.getUint8(0); } catch (x) { dataError = x.constructor.name; }
+            const current = e.memory.buffer;
+            e.write(65541, 77);
+            globalThis.answer = [
+                oldPages, oldLength, oldViewLength, oldElement, dataError, current !== old, current.byteLength,
+                new Uint8Array(current)[0], new Uint8Array(current)[65541], e.memory.buffer === current
+            ].join();
         """);
 
-        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("answer").IsString);
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("1,0,0,undefined,TypeError,true,131072,0,77,true");
+    }
 
-        env.Runtime.GetGlobal("answer").AsString.Should().Be("1:131072:77");
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#grow-the-memory-buffer", "grow the memory buffer")]
+    [Spec(WasmJsApi, RefreshMemoryBufferUrl, "refresh the Memory buffer")]
+    public void Memory_grow_replaces_the_buffer_even_for_zero_pages_and_throws_RangeError_on_failure()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            const memory = new WebAssembly.Memory({ initial: 1, maximum: 3 });
+            const first = memory.buffer;
+            const firstView = new Uint8Array(first);
+            firstView[0] = 5;
+            const grown = memory.grow(1);
+            const second = memory.buffer;
+            const afterGrow = [grown, first.byteLength, firstView.length, second !== first, second.byteLength, new Uint8Array(second)[0]];
+            const unchanged = memory.grow(0);
+            const third = memory.buffer;
+            const afterZero = [unchanged, second.byteLength, third !== second, third.byteLength];
+            let failure = 'none';
+            try { memory.grow(5); } catch (x) { failure = x.constructor.name; }
+            const afterFailure = [failure, memory.buffer === third, third.byteLength];
+            globalThis.answer = [afterGrow.join(), afterZero.join(), afterFailure.join()].join('|');
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("1,0,0,true,131072,5|2,0,true,131072|RangeError,true,131072");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, MemoryGrowInstructionUrl, "5.3 Memories")]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#run-a-host-function", "run a host function")]
+    public void Import_called_after_wasm_growth_sees_the_new_buffer_and_can_grow_it_again()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(MemoryGrowthModuleBytes())}}]));
+            let captured;
+            let observed;
+            let last;
+            const e = new WebAssembly.Instance(module, { env: { observe() {
+                const inside = e.memory.buffer;
+                const before = [captured.byteLength, inside !== captured, inside.byteLength, new Uint8Array(inside)[65536]];
+                e.grow(1);
+                last = e.memory.buffer;
+                observed = [...before, inside.byteLength, last.byteLength];
+            } } }).exports;
+            captured = e.memory.buffer;
+            const oldPages = e.growWriteObserve(1);
+            globalThis.answer = [oldPages, ...observed, e.memory.buffer === last, e.memory.buffer.byteLength].join();
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("1,0,true,131072,99,0,196608,true,196608");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, MemoryGrowInstructionUrl, "5.3 Memories")]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#instantiate-the-core-of-a-webassembly-module", "instantiate the core of a WebAssembly module")]
+    public void Start_function_growth_detaches_the_imported_memory_buffer()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const grows = new WebAssembly.Module(new Uint8Array([{{ByteList(StartGrowsImportedMemoryModuleBytes())}}]));
+            const traps = new WebAssembly.Module(new Uint8Array([{{ByteList(StartGrowsImportedMemoryThenTrapsModuleBytes())}}]));
+            const memory = new WebAssembly.Memory({ initial: 1, maximum: 4 });
+            const before = memory.buffer;
+            new WebAssembly.Instance(grows, { env: { memory } });
+            const afterStart = memory.buffer;
+            let failure = 'none';
+            try { new WebAssembly.Instance(traps, { env: { memory } }); } catch (x) { failure = x.constructor.name; }
+            globalThis.answer = [
+                before.byteLength, afterStart !== before, failure, afterStart.byteLength,
+                memory.buffer !== afterStart, memory.buffer.byteLength
+            ].join();
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("0,true,RuntimeError,0,true,196608");
+    }
+
+    [SpecFact]
+    [Spec(WasmJsApi, "https://webassembly.github.io/spec/js-api/#dom-memory-buffer", "buffer")]
+    public void Memory_buffer_keeps_its_identity_while_nothing_grows()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(MemoryGrowthModuleBytes())}}]));
+            const e = new WebAssembly.Instance(module, { env: { observe() {} } }).exports;
+            const first = e.memory.buffer;
+            const repeated = e.memory.buffer === first;
+            e.write(3, 4);
+            const read = e.read(3);
+            const failed = e.grow(10);
+            globalThis.answer = [repeated, read, failed, e.memory.buffer === first, first.byteLength].join();
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("true,4,-1,true,65536");
+    }
+
+    [PendingFact("Wasmtime reports no memory.grow instruction. Starling sees growth only as a size change, so a wasm memory.grow of 0 pages keeps the old buffer.")]
+    [Spec(WasmJsApi, MemoryGrowInstructionUrl, "5.3 Memories")]
+    public void Wasm_memory_grow_of_zero_pages_replaces_the_buffer()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, $$"""
+            const module = new WebAssembly.Module(new Uint8Array([{{ByteList(MemoryGrowthModuleBytes())}}]));
+            const e = new WebAssembly.Instance(module, { env: { observe() {} } }).exports;
+            const old = e.memory.buffer;
+            const oldPages = e.grow(0);
+            globalThis.answer = [oldPages, old.byteLength, e.memory.buffer !== old].join();
+        """);
+
+        env.Runtime.GetGlobal("answer").AsString.Should().Be("1,0,true");
     }
 
     [TestMethod]
@@ -621,6 +738,10 @@ public sealed class WebAssemblyBindingTests
 
     private const string WasmJsApi = "wasm-js-api";
     private const string ToWebAssemblyValueUrl = "https://webassembly.github.io/spec/js-api/#towebassemblyvalue";
+
+    // The memory.grow instruction steps have no anchor of their own.
+    private const string MemoryGrowInstructionUrl = "https://webassembly.github.io/spec/js-api/#memories";
+    private const string RefreshMemoryBufferUrl = "https://webassembly.github.io/spec/js-api/#refresh-the-memory-buffer";
 
     private static string ByteList(byte[] bytes) =>
         string.Join(",", bytes.Select(b => "0x" + b.ToString("x2")));
@@ -781,13 +902,53 @@ public sealed class WebAssemblyBindingTests
         0x00,0x14,0x04,0x6e,0x61,0x6d,0x65,0x01,0x06,0x01,0x00,0x03,0x69,0x6e,0x63,0x04,0x05,0x01,0x00,0x02,0x74,0x30,
     ];
 
-    private static byte[] ExportedMemoryGrowModuleBytes() =>
+    // (module
+    //   (import "env" "observe" (func $observe))
+    //   (memory (export "memory") 1 4)
+    //   (func (export "grow") (param i32) (result i32) (memory.grow (local.get 0)))
+    //   (func (export "growWriteObserve") (param i32) (result i32)
+    //     (local $old i32)
+    //     (local.set $old (memory.grow (local.get 0)))
+    //     (i32.store8 (i32.const 65536) (i32.const 99))
+    //     (call $observe)
+    //     (local.get $old))
+    //   (func (export "read") (param i32) (result i32) (i32.load8_u (local.get 0)))
+    //   (func (export "write") (param i32 i32) (i32.store8 (local.get 0) (local.get 1))))
+    private static byte[] MemoryGrowthModuleBytes() =>
     [
-        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
-        0x01,0x0a,0x02,0x60,0x01,0x7f,0x01,0x7f,0x60,0x00,0x01,0x7f,
-        0x03,0x03,0x02,0x00,0x01,
-        0x05,0x04,0x01,0x01,0x01,0x02,
-        0x07,0x19,0x03,0x06,0x6d,0x65,0x6d,0x6f,0x72,0x79,0x02,0x00,0x04,0x67,0x72,0x6f,0x77,0x00,0x00,0x05,0x72,0x65,0x61,0x64,0x30,0x00,0x01,
-        0x0a,0x10,0x02,0x06,0x00,0x20,0x00,0x40,0x00,0x0b,0x07,0x00,0x41,0x00,0x2d,0x00,0x00,0x0b,
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x0e,0x03,0x60,0x00,0x00,0x60,0x01,
+        0x7f,0x01,0x7f,0x60,0x02,0x7f,0x7f,0x00,0x02,0x0f,0x01,0x03,0x65,0x6e,0x76,0x07,
+        0x6f,0x62,0x73,0x65,0x72,0x76,0x65,0x00,0x00,0x03,0x05,0x04,0x01,0x01,0x01,0x02,
+        0x05,0x04,0x01,0x01,0x01,0x04,0x07,0x33,0x05,0x06,0x6d,0x65,0x6d,0x6f,0x72,0x79,
+        0x02,0x00,0x04,0x67,0x72,0x6f,0x77,0x00,0x01,0x10,0x67,0x72,0x6f,0x77,0x57,0x72,
+        0x69,0x74,0x65,0x4f,0x62,0x73,0x65,0x72,0x76,0x65,0x00,0x02,0x04,0x72,0x65,0x61,
+        0x64,0x00,0x03,0x05,0x77,0x72,0x69,0x74,0x65,0x00,0x04,0x0a,0x33,0x04,0x06,0x00,
+        0x20,0x00,0x40,0x00,0x0b,0x18,0x01,0x01,0x7f,0x20,0x00,0x40,0x00,0x21,0x01,0x41,
+        0x80,0x80,0x04,0x41,0xe3,0x00,0x3a,0x00,0x00,0x10,0x00,0x20,0x01,0x0b,0x07,0x00,
+        0x20,0x00,0x2d,0x00,0x00,0x0b,0x09,0x00,0x20,0x00,0x20,0x01,0x3a,0x00,0x00,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "memory" (memory 1 4))
+    //   (func $start (drop (memory.grow (i32.const 1))))
+    //   (start $start))
+    private static byte[] StartGrowsImportedMemoryModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x04,0x01,0x60,0x00,0x00,0x02,0x10,
+        0x01,0x03,0x65,0x6e,0x76,0x06,0x6d,0x65,0x6d,0x6f,0x72,0x79,0x02,0x01,0x01,0x04,
+        0x03,0x02,0x01,0x00,0x08,0x01,0x00,0x0a,0x09,0x01,0x07,0x00,0x41,0x01,0x40,0x00,
+        0x1a,0x0b,
+    ];
+
+    // (module
+    //   (import "env" "memory" (memory 1 4))
+    //   (func $start (drop (memory.grow (i32.const 1))) unreachable)
+    //   (start $start))
+    private static byte[] StartGrowsImportedMemoryThenTrapsModuleBytes() =>
+    [
+        0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x04,0x01,0x60,0x00,0x00,0x02,0x10,
+        0x01,0x03,0x65,0x6e,0x76,0x06,0x6d,0x65,0x6d,0x6f,0x72,0x79,0x02,0x01,0x01,0x04,
+        0x03,0x02,0x01,0x00,0x08,0x01,0x00,0x0a,0x0a,0x01,0x08,0x00,0x41,0x01,0x40,0x00,
+        0x1a,0x00,0x0b,
     ];
 }

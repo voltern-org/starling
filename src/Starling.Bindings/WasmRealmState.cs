@@ -87,10 +87,13 @@ internal sealed unsafe class WasmRealmState
         _wasmCall = new WasmCall(thread, (_wasmCall?.Depth ?? 0) + 1);
     }
 
+    /// <summary>Ends a call that <see cref="EnterWasmCall"/> started. Script runs next, so
+    /// the memory buffers catch up with any growth in the call.</summary>
     public void ExitWasmCall()
     {
         var active = _wasmCall ?? throw new InvalidOperationException("No WebAssembly call is active in the store.");
         _wasmCall = active.Depth == 1 ? null : active with { Depth = active.Depth - 1 };
+        RefreshMemoryBuffersAfterWasm();
     }
 
     /// <summary>[WASM-JS-API] "get the JavaScript exception tag": allocated in the store on first use.</summary>
@@ -122,11 +125,13 @@ internal sealed unsafe class WasmRealmState
         return cached;
     }
 
-    public void SyncMemoryObjectsFromWasm()
+    /// <summary>Runs <see cref="WasmMemoryObject.RefreshAfterWasm"/> on every memory script
+    /// can see. Call it wherever control passes from wasm to script.</summary>
+    public void RefreshMemoryBuffersAfterWasm()
     {
         foreach (var memory in _memories.Values)
         {
-            memory.SyncFromWasm();
+            memory.RefreshAfterWasm();
         }
     }
 

@@ -115,14 +115,12 @@ public static unsafe class WebAssemblyBinding
         EventTargetBinding.DefineAccessor(realm, memoryProto, "buffer", (thisV, _) =>
         {
             var memory = RequireMemory(realm, thisV);
-            return JsValue.Object(memory.GetBuffer(realm.ArrayBufferPrototype));
+            return JsValue.Object(memory.Buffer);
         });
         EventTargetBinding.DefineMethod(realm, memoryProto, "grow", (thisV, args) =>
         {
             var memoryObject = RequireMemory(realm, thisV);
-            var oldPages = memoryObject.Grow((ulong)ToNonNegativeInt(realm, Arg(args, 0), "delta"));
-            memoryObject.SyncFromWasm();
-            return JsValue.Number(oldPages);
+            return JsValue.Number(memoryObject.Grow((ulong)ToNonNegativeInt(realm, Arg(args, 0), "delta")));
         }, length: 1);
 
         var tableCtor = new JsNativeFunction(realm, "Table", 1, (newTarget, args) =>
@@ -533,7 +531,6 @@ public static unsafe class WebAssemblyBinding
 
         var instance = WasmExecutionStack.Run(realm, () =>
             Instantiate(state, linker, module, linkErrorProto, runtimeErrorProto));
-        state.SyncMemoryObjectsFromWasm();
         var exports = BuildExports(state, realm, memoryProto, tableProto, module, instance);
         return new WasmInstanceObject(instanceProto, exports);
     }
@@ -957,7 +954,6 @@ public static unsafe class WebAssemblyBinding
         }
 
         var failure = TakeFailureMessage(error, trap);
-        state.SyncMemoryObjectsFromWasm();
         if (failure is not null)
         {
             // An exception that leaves wasm, or a value an import threw, reaches the
@@ -1188,6 +1184,7 @@ internal sealed class WasmInstanceObject : JsObject
 internal sealed unsafe class WasmMemoryObject : JsObject
 {
     private WasmtimeMemory _native;
+    private JsArrayBuffer? _buffer;
 
     public WasmMemoryObject(JsObject? prototype, WasmRealmState owner, WasmtimeMemory native) : base(prototype)
     {
@@ -1210,6 +1207,17 @@ internal sealed unsafe class WasmMemoryObject : JsObject
         }
     }
 
+    public int ByteLength
+    {
+        get
+        {
+            fixed (WasmtimeMemory* memory = &_native)
+            {
+                return checked((int)WasmtimeNative.wasmtime_memory_data_size(Owner.Context, memory));
+            }
+        }
+    }
+
     // Growing may move the memory, so each read asks for the current base and length.
     public Span<byte> Bytes
     {
@@ -1224,51 +1232,69 @@ internal sealed unsafe class WasmMemoryObject : JsObject
         }
     }
 
-    private JsArrayBuffer? Buffer { get; set; }
+    /// <summary>[WASM-JS-API] [[BufferObject]]: a fixed-length buffer over the whole memory
+    /// as it was at the last refresh.</summary>
+    public JsArrayBuffer Buffer
+    {
+        get
+        {
+            _buffer ??= NewBuffer();
+            return _buffer;
+        }
+    }
 
-    /// <summary>Grows by <paramref name="delta"/> pages and returns the old size in pages.</summary>
+    /// <summary>[WASM-JS-API] "grow the memory buffer": grows by <paramref name="delta"/>
+    /// pages, refreshes the buffer even for 0 pages, and returns the old size in pages.</summary>
+    /// <exception cref="JsThrow">A RangeError: the memory cannot grow that far.</exception>
     public ulong Grow(ulong delta)
     {
         ulong previous;
+        IntPtr error;
         fixed (WasmtimeMemory* memory = &_native)
         {
-            WasmtimeNative.ThrowIfError(
-                WasmtimeNative.wasmtime_memory_grow(Owner.Context, memory, delta, &previous), "Growing a memory");
+            error = WasmtimeNative.wasmtime_memory_grow(Owner.Context, memory, delta, &previous);
         }
 
+        if (error != IntPtr.Zero)
+        {
+            throw new JsThrow(Owner.Realm.NewRangeError(
+                $"WebAssembly.Memory could not grow: {WasmtimeNative.TakeErrorMessage(error)}"));
+        }
+
+        Refresh();
         return previous;
     }
 
-    public JsArrayBuffer GetBuffer(JsObject? prototype)
+    /// <summary>[WASM-JS-API] the steps after a memory.grow instruction. Wasmtime reports no
+    /// instruction, so this runs each time wasm returns control to script and refreshes the
+    /// buffer when the memory's size changed. A memory.grow of 0 pages goes unseen.</summary>
+    public void RefreshAfterWasm()
     {
-        if (Buffer is null)
+        if (_buffer is not null && _buffer.ByteLength != ByteLength)
         {
-            Buffer = JsArrayBuffer.Wrap(prototype, new WasmMemoryBufferStorage(this));
+            Refresh();
         }
-        else
-        {
-            Buffer.RefreshByteLength();
-        }
-
-        return Buffer;
     }
 
-    public void SyncFromWasm()
+    // [WASM-JS-API] "refresh the Memory buffer" for a fixed-length buffer. A buffer that
+    // script has not read yet has nothing to detach, and the next read makes it new.
+    private void Refresh()
     {
-        Buffer?.RefreshByteLength();
+        _buffer?.Detach();
+        _buffer = null;
     }
+
+    private JsArrayBuffer NewBuffer() =>
+        JsArrayBuffer.Wrap(Owner.Realm.ArrayBufferPrototype, new WasmMemoryBufferStorage(this, ByteLength));
 }
 
-internal sealed class WasmMemoryBufferStorage : IJsArrayBufferStorage
+/// <summary>The bytes of a memory up to <see cref="ByteLength"/>, its size when the buffer
+/// was made. A memory never shrinks, so the range stays valid as the memory grows.</summary>
+internal sealed class WasmMemoryBufferStorage(WasmMemoryObject memory, int byteLength) : IJsArrayBufferStorage
 {
-    private readonly WasmMemoryObject _memory;
+    public int ByteLength => byteLength;
 
-    public WasmMemoryBufferStorage(WasmMemoryObject memory)
-        => _memory = memory;
-
-    public int ByteLength => _memory.Bytes.Length;
-
-    public Span<byte> GetSpan() => _memory.Bytes;
+    public Span<byte> GetSpan() => memory.Bytes[..byteLength];
 }
 
 /// <summary>A table in <see cref="Owner"/>'s store. Every native call uses that store.</summary>

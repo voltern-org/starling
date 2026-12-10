@@ -115,12 +115,6 @@ public sealed class JsArrayBuffer : JsObject
         MaxByteLength = -1;
     }
 
-    /// <summary>Has no effect: <c>byteLength</c> is an accessor on
-    /// <c>ArrayBuffer.prototype</c> that reads the current storage.</summary>
-    public void RefreshByteLength()
-    {
-    }
-
     public override string ToString() => "[object ArrayBuffer]";
 }
 
