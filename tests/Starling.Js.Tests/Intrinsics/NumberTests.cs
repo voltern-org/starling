@@ -84,6 +84,13 @@ public class NumberTests
         Eval("(3).toFixed(1);").AsString.Should().Be("3.0");
         Eval("(3).toFixed(50);").AsString.Should().Be("3." + new string('0', 50));
         Eval("(3).toFixed(100);").AsString.Should().Be("3." + new string('0', 100));
+        // Ties round up; 1.005 is below its tie in binary. 17 and 18 digits
+        // straddle the exact-integer path and the general one.
+        Eval("[(2.5).toFixed(0), (-2.5).toFixed(0), (1.005).toFixed(2)].join();").AsString.Should().Be("3,-3,1.00");
+        Eval("(123.456).toFixed(17);").AsString.Should().Be("123.45600000000000307");
+        Eval("(123.456).toFixed(18);").AsString.Should().Be("123.456000000000003070");
+        Eval("(5e-324).toFixed(17);").AsString.Should().Be("0.00000000000000000");
+        Eval("(1e20 + 65536).toFixed(17);").AsString.Should().Be("100000000000000065536.00000000000000000");
         Eval("(3).toPrecision(1);").AsString.Should().Be("3");
         Eval("(3).toPrecision(50);").AsString.Should().Be("3." + new string('0', 49));
         Eval("(3).toPrecision(100);").AsString.Should().Be("3." + new string('0', 99));

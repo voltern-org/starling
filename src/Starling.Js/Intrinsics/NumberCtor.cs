@@ -89,7 +89,7 @@ public static class NumberCtor
         return JsValue.Number(ParseFloatString(TrimStartJs(input)));
     }
 
-    private static string TrimStartJs(string s)
+    private static ReadOnlySpan<char> TrimStartJs(string s)
     {
         var start = 0;
         while (start < s.Length && AbstractOperations.IsJsWhiteSpace(s[start]))
@@ -97,7 +97,7 @@ public static class NumberCtor
             start++;
         }
 
-        return s[start..];
+        return s.AsSpan(start);
     }
 
     private static double ToNumberAllowBigInt(JsRealm realm, JsValue value)
@@ -144,7 +144,7 @@ public static class NumberCtor
     }
 
     /// <summary>§19.2.5 parseInt steps 4 to 16 on a trimmed string and a ToInt32 radix.</summary>
-    private static double ParseIntString(string s, int radix)
+    private static double ParseIntString(ReadOnlySpan<char> s, int radix)
     {
         var pos = 0;
         var negative = false;
@@ -190,7 +190,11 @@ public static class NumberCtor
         if (radix == 10)
         {
             // Correctly rounded; the spec allows it for more than 20 significant digits.
-            value = double.Parse(s.AsSpan(start, pos - start), NumberStyles.None, CultureInfo.InvariantCulture);
+            var digits = s[start..pos];
+            if (!NumberConversion.TryParseDecimalFast(digits, out value))
+            {
+                value = double.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture);
+            }
         }
         else
         {
@@ -206,7 +210,7 @@ public static class NumberCtor
         return negative ? -value : value;
     }
 
-    private static double ParseFloatString(string s)
+    private static double ParseFloatString(ReadOnlySpan<char> s)
     {
         if (s.Length == 0)
         {
@@ -219,7 +223,7 @@ public static class NumberCtor
             pos++;
         }
 
-        if (pos + 8 <= s.Length && string.Equals(s.Substring(pos, 8), "Infinity", StringComparison.Ordinal))
+        if (s[pos..].StartsWith("Infinity", StringComparison.Ordinal))
         {
             return s[0] == '-' ? double.NegativeInfinity : double.PositiveInfinity;
         }
@@ -266,7 +270,12 @@ public static class NumberCtor
                 pos = expMark;
             }
         }
-        return double.TryParse(s[..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : double.NaN;
+        if (NumberConversion.TryParseDecimalFast(s[..pos], out var d))
+        {
+            return d;
+        }
+
+        return double.TryParse(s[..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d : double.NaN;
     }
 
     private static int DigitValue(char c) => c switch
@@ -353,6 +362,11 @@ public static class NumberCtor
         }
 
         var digits = (int)f;
+        if (digits <= MaxFastFixedDigits)
+        {
+            return ToFixedFast(x, digits);
+        }
+
         var sign = x < 0 ? "-" : "";
         var m = RoundScaled(Math.Abs(x), digits).ToString(CultureInfo.InvariantCulture);
         if (digits != 0)
@@ -366,6 +380,86 @@ public static class NumberCtor
         }
 
         return sign + m;
+    }
+
+    /// <summary>With |x| &lt; 1e21 &lt; 2^70 and 10^17 &lt; 2^57, the scaled
+    /// significand stays below 2^127, so UInt128 holds it exactly.</summary>
+    private const int MaxFastFixedDigits = 17;
+
+    /// <summary>§21.1.3.3 steps 10 to 13 for a finite |x| &lt; 1e21 and
+    /// f ≤ <see cref="MaxFastFixedDigits"/>: x = m × 2^e exactly, so n is
+    /// ⌊m × 10^f / 2^−e⌋ rounded half up, all in integer arithmetic.</summary>
+    private static string ToFixedFast(double x, int digits)
+    {
+        var bits = BitConverter.DoubleToInt64Bits(x);
+        var exponent = (int)((bits >> 52) & 0x7FF);
+        var fraction = (ulong)bits & 0xFFFFFFFFFFFFFUL;
+        var significand = exponent == 0 ? fraction : fraction | (1UL << 52);
+        var binaryExponent = exponent == 0 ? -1074 : exponent - 1075;
+        UInt128 num = significand;
+        if (binaryExponent > 0)
+        {
+            num <<= binaryExponent;
+        }
+
+        for (var i = 0; i < digits; i++)
+        {
+            num *= 10;
+        }
+
+        UInt128 n;
+        if (binaryExponent >= 0)
+        {
+            n = num;
+        }
+        else if (-binaryExponent >= 128)
+        {
+            // num < 2^127 ≤ 2^(k−1), so the quotient rounds down to 0.
+            n = 0;
+        }
+        else
+        {
+            var k = -binaryExponent;
+            n = num >> k;
+            var remainder = num - (n << k);
+            if (remainder >= (UInt128.One << (k - 1)))
+            {
+                n++;
+            }
+        }
+
+        // Sign, 22 integer digits at most, the point and 17 fraction digits.
+        Span<char> buffer = stackalloc char[48];
+        var pos = 0;
+        if (x < 0)
+        {
+            buffer[pos++] = '-';
+        }
+
+        Span<char> m = stackalloc char[40];
+        n.TryFormat(m, out var len, default, CultureInfo.InvariantCulture);
+        if (digits == 0)
+        {
+            m[..len].CopyTo(buffer[pos..]);
+            return new string(buffer[..(pos + len)]);
+        }
+
+        if (len <= digits)
+        {
+            // Left-pad with zeros to digits + 1 chars, as step 12.a.i says.
+            var pad = digits + 1 - len;
+            buffer.Slice(pos, pad).Fill('0');
+            m[..len].CopyTo(buffer[(pos + pad)..]);
+            len = digits + 1;
+            buffer.Slice(pos, len).CopyTo(m);
+        }
+
+        var intLen = len - digits;
+        m[..intLen].CopyTo(buffer[pos..]);
+        pos += intLen;
+        buffer[pos++] = '.';
+        m.Slice(intLen, digits).CopyTo(buffer[pos..]);
+        return new string(buffer[..(pos + digits)]);
     }
 
     private static JsValue ToPrecision(double x, JsValue precisionValue, JsRealm realm)

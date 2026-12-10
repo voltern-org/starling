@@ -396,7 +396,9 @@ public static class AbstractOperations
             return double.NaN;
         }
 
-        return double.Parse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture);
+        return NumberConversion.TryParseDecimalFast(s, out var fast)
+            ? fast
+            : double.Parse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>ECMAScript WhiteSpace and LineTerminator (§12.2, §12.3): unlike

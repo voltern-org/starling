@@ -301,88 +301,14 @@ public readonly struct JsValue : IEquatable<JsValue>
 
     private static string NumberToString(double d)
     {
-        if (double.IsNaN(d))
+        // Integers up to 2^53 print all their digits; -0 prints as "0".
+        if (d == Math.Truncate(d) && Math.Abs(d) <= 9007199254740992d)
         {
-            return "NaN";
+            return ((long)d).ToString(CultureInfo.InvariantCulture);
         }
 
-        if (double.IsPositiveInfinity(d))
-        {
-            return "Infinity";
-        }
-
-        if (double.IsNegativeInfinity(d))
-        {
-            return "-Infinity";
-        }
-
-        if (d == 0)
-        {
-            return "0";
-        }
-
-        var sign = string.Empty;
-        if (d < 0)
-        {
-            sign = "-";
-            d = -d;
-        }
-
-        // Integers up to 2^53 are exact, so all their digits are the shortest round-trip form.
-        // Larger ones take the "R" path, which prints 1000000000000000128 as 1000000000000000100.
-        if (d == Math.Truncate(d) && d <= 9007199254740992d)
-        {
-            return sign + ((long)d).ToString(CultureInfo.InvariantCulture);
-        }
-
-        var raw = d.ToString("R", CultureInfo.InvariantCulture);
-        var exponentPos = raw.IndexOf('E');
-        if (exponentPos < 0)
-        {
-            exponentPos = raw.IndexOf('e');
-        }
-
-        if (exponentPos < 0)
-        {
-            return sign + raw;
-        }
-
-        return sign + FormatEcmaScientific(raw, exponentPos);
-    }
-
-    private static string FormatEcmaScientific(string raw, int exponentPos)
-    {
-        var mantissa = raw[..exponentPos];
-        var exponent = int.Parse(raw[(exponentPos + 1)..],
-            NumberStyles.AllowLeadingSign,
-            CultureInfo.InvariantCulture);
-        var dot = mantissa.IndexOf('.');
-        var digits = dot < 0
-            ? mantissa
-            : mantissa[..dot] + mantissa[(dot + 1)..];
-        var decimalPoint = exponent + 1;
-
-        if (decimalPoint is > 0 and <= 21)
-        {
-            if (digits.Length <= decimalPoint)
-            {
-                return digits + new string('0', decimalPoint - digits.Length);
-            }
-
-            return digits[..decimalPoint] + "." + digits[decimalPoint..];
-        }
-
-        if (decimalPoint is <= 0 and > -6)
-        {
-            return "0." + new string('0', -decimalPoint) + digits;
-        }
-
-        var exponentText = exponent >= 0
-            ? "+" + exponent.ToString(CultureInfo.InvariantCulture)
-            : exponent.ToString(CultureInfo.InvariantCulture);
-        return digits.Length == 1
-            ? digits + "e" + exponentText
-            : digits[0] + "." + digits[1..] + "e" + exponentText;
+        Span<char> buffer = stackalloc char[NumberConversion.MaxFormattedLength];
+        return new string(buffer[..NumberConversion.FormatNumber(d, buffer)]);
     }
 
     /// <summary>Strict equality per §7.2.16 (no coercion).</summary>
