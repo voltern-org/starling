@@ -490,8 +490,9 @@ public sealed partial class PageInput
     }
 
     /// <summary>Presses and releases <paramref name="key"/>, a UI Events <c>key</c> value, and runs the default
-    /// actions <see cref="HtmlKeyboard"/> lists. <c>keydown</c> and <c>keyup</c> each target the element focused
-    /// when it fires, since listeners and defaults can move focus. Returns the element focused after
+    /// actions <see cref="HtmlKeyboard"/> lists. A navigation key that none of them used scrolls the scroll chain
+    /// of the focused element, as a wheel turn does. <c>keydown</c> and <c>keyup</c> each target the element
+    /// focused when it fires, since listeners and defaults can move focus. Returns the element focused after
     /// <c>keydown</c>'s listeners, which receives a typed character.</summary>
     public Element? PressKey(string key, EventModifiers modifiers)
     {
@@ -520,10 +521,15 @@ public sealed partial class PageInput
         }
         else
         {
-            HtmlKeyboard.KeyDown(document, downTarget, down, CaretLayout, Dispatch);
+            var used = HtmlKeyboard.KeyDown(document, downTarget, down, CaretLayout, Dispatch);
             if (!down.DefaultPrevented)
             {
                 TypeAheadClosed(document.FocusedElement, key, modifiers);
+            }
+
+            if (!used)
+            {
+                ScrollByKey(key, modifiers);
             }
         }
 

@@ -73,7 +73,7 @@ public static class ScrollController
         return (horizontal.Consumed ? 0 : dx, vertical.Consumed ? 0 : dy);
     }
 
-    private static (DomElement? Target, bool Consumed) FindScroller(ScrollStateStore store, LayoutBox? hitBox, double delta, bool vertical)
+    internal static (DomElement? Target, bool Consumed) FindScroller(ScrollStateStore store, LayoutBox? hitBox, double delta, bool vertical)
     {
         if (delta == 0)
         {
