@@ -15,6 +15,7 @@ internal sealed unsafe class NativeSession(PageSession page)
 {
     private NativeLoad? _load;
     private NativeFailure? _lastFailure;
+    private readonly Lock _loadFrameLock = new();
     private LoadFrameCallback? _loadFrame;
     private readonly Lock _mcpLock = new();
     private StarlingMcpServer? _mcp;
@@ -29,10 +30,15 @@ internal sealed unsafe class NativeSession(PageSession page)
 
     public PageSession Page { get; } = page;
 
-    /// <summary>Null stops load frames, so a load paints none.</summary>
+    /// <summary>Null stops load frames, so a load paints none. Returns once no call to the callback it replaces is
+    /// in progress, so the host may then free that callback's context.</summary>
     public void SetLoadFrameCallback(LoadFrameCallback? callback)
     {
-        _loadFrame = callback;
+        lock (_loadFrameLock)
+        {
+            _loadFrame = callback;
+        }
+
         Page.LoadFrame = callback is null ? null : PublishLoadFrame;
     }
 
@@ -131,14 +137,18 @@ internal sealed unsafe class NativeSession(PageSession page)
     {
         using (frame)
         {
-            if (_loadFrame is not { } callback)
+            // Held across the call, so a host that replaces the callback waits for it.
+            lock (_loadFrameLock)
             {
-                return;
-            }
+                if (_loadFrame is not { } callback)
+                {
+                    return;
+                }
 
-            fixed (byte* rgba = frame.Rgba)
-            {
-                callback.Function(callback.Context, rgba, frame.Width, frame.Height);
+                fixed (byte* rgba = frame.Rgba)
+                {
+                    callback.Function(callback.Context, rgba, frame.Width, frame.Height);
+                }
             }
         }
     }

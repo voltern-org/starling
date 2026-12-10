@@ -256,7 +256,8 @@ typedef void (*starling_load_frame_callback)(void *context, const uint8_t *rgba,
  * link click, calls it once render-blocking styles, fonts and parser-blocking scripts are done, before
  * deferred and async scripts, images and the load event. It runs on an engine thread: while the call that
  * started the load still blocks, or, for a load the page started, while no call of the host is in progress. It
- * must not call the session except starling_stop. When the load then
+ * must not call the session except starling_stop. Once a call that clears or replaces the callback returns, and
+ * once starling_session_destroy returns, the old callback does not run. When the load then
  * fails, starling_needs_render returns 1 if a page stayed loaded. Same thread rule as other calls.
  */
 int32_t starling_set_load_frame_callback(starling_session *session, starling_load_frame_callback callback,
