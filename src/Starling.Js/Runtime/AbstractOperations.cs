@@ -1047,6 +1047,11 @@ public static class AbstractOperations
         // prototype (e.g. String.prototype[@@iterator]). Box via ToObject;
         // the iterator method is called with the original primitive as `this`
         // (wrapper methods unbox as needed).
+        if (value.IsObject && value.AsObject is JsArray array && array.TryGetIntrinsicIterator(out var arrayRecord))
+        {
+            return arrayRecord;
+        }
+
         JsValue method;
         if (value.IsObject)
         {

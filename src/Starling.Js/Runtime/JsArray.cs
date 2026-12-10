@@ -465,22 +465,45 @@ public sealed class JsArray : JsObject
         return true;
     }
 
-    private bool UsesIntrinsicIteration()
+    private bool UsesIntrinsicIteration() => IntrinsicIterationRealm() is not null;
+
+    /// <summary>The realm of %Array.prototype.values% when this array iterates
+    /// with it and %ArrayIteratorPrototype%.next unmodified, else null.</summary>
+    private JsRealm? IntrinsicIterationRealm()
     {
         if (Prototype is not JsArray proto || proto._protoCache is not { ValuesFn: { } values, IteratorNext: { } next })
         {
-            return false;
+            return null;
         }
 
         if (GetOwnPropertyDescriptor(Intrinsics.SymbolCtor.Iterator) is not null)
         {
-            return false;
+            return null;
         }
 
         return proto.GetOwnPropertyDescriptor(Intrinsics.SymbolCtor.Iterator) is { IsAccessor: false } iter
             && iter.Value.IsObject && ReferenceEquals(iter.Value.AsObject, values)
             && proto._realm.ArrayIteratorPrototype.GetOwnPropertyDescriptor("next") is { IsAccessor: false } nx
-            && nx.Value.IsObject && ReferenceEquals(nx.Value.AsObject, next);
+            && nx.Value.IsObject && ReferenceEquals(nx.Value.AsObject, next)
+                ? proto._realm
+                : null;
+    }
+
+    /// <summary>§7.4.3 GetIterator(array, sync) when the array iterates with
+    /// the unmodified %Array.prototype.values% and
+    /// %ArrayIteratorPrototype%.next. Those lookups and the values() call run
+    /// no user code, so the record is a new array iterator and that next.</summary>
+    internal bool TryGetIntrinsicIterator(out IteratorRecord record)
+    {
+        if (IntrinsicIterationRealm() is not { } realm)
+        {
+            record = default;
+            return false;
+        }
+
+        var iterator = new Intrinsics.JsArrayIterator(realm, this, Intrinsics.ArrayIteratorKind.Value);
+        record = new IteratorRecord(JsValue.Object(iterator), JsValue.Object(realm.ArrayIteratorNext!), Done: false);
+        return true;
     }
 
     /// <summary>Record the intrinsic iteration functions on %Array.prototype%
