@@ -124,7 +124,28 @@ internal static class JitMembers
     public static readonly MethodInfo LoopCall = VmMethod(nameof(JsVm.JitLoopCall), typeof(JitFrameStack), typeof(JsValue),
         typeof(JsValue), typeof(JsValue[]), typeof(JsValue).MakeByRefType());
     public static readonly MethodInfo DeoptBegin = VmMethod(nameof(JsVm.JitDeoptBegin), typeof(JitFunctionClosure), typeof(JitFrameStack),
-        typeof(int), typeof(JsFunction), typeof(JsValue), typeof(int));
+        typeof(int), typeof(JsFunction), typeof(JsValue), typeof(JsObject), typeof(JsValue[]), typeof(int));
+    public static readonly MethodInfo DeoptTry = VmMethod(nameof(JsVm.JitDeoptTry), typeof(CallFrame), typeof(int), typeof(int),
+        typeof(int), typeof(int), typeof(JsValue));
+    public static readonly MethodInfo ConstructInterpreted = VmMethod(nameof(JsVm.JitConstructInterpreted), typeof(JitFunctionClosure),
+        typeof(JitFrameStack), typeof(JsFunction), typeof(JsValue), typeof(JsValue[]), typeof(JsObject), typeof(bool));
+    public static readonly MethodInfo New = VmMethod(nameof(JsVm.JitNew), typeof(JitFrameStack), typeof(CallFrame), typeof(int),
+        typeof(JsValue), typeof(JsValue[]));
+    public static readonly MethodInfo SuperConstruct = VmMethod(nameof(JsVm.JitSuperConstruct), typeof(JitFrameStack), typeof(JsObject),
+        typeof(JsValue), typeof(JsValue));
+    public static readonly MethodInfo ConstructResult = VmMethod(nameof(JsVm.JitConstructResult), typeof(JsFunction), typeof(JsValue), typeof(JsValue));
+    public static readonly MethodInfo ThisSentinel = VmMethod(nameof(JsVm.JitThisSentinel));
+    public static readonly MethodInfo ThisError = VmMethod(nameof(JsVm.JitThisError));
+    public static readonly MethodInfo BindThis = VmMethod(nameof(JsVm.JitBindThis), typeof(JsValue), typeof(JsValue));
+    public static readonly MethodInfo LexicalNewTarget = VmMethod(nameof(JsVm.JitLexicalNewTarget), typeof(JsFunction));
+    public static readonly MethodInfo SuperConstructor = VmMethod(nameof(JsVm.JitSuperConstructor), typeof(JsFunction));
+    public static readonly MethodInfo CallerArgs = VmMethod(nameof(JsVm.JitCallerArgs), typeof(JsValue[]));
+    public static readonly MethodInfo RunFieldInits = VmMethod(nameof(JsVm.JitRunFieldInits), typeof(JitFrameStack), typeof(JsFunction), typeof(JsValue));
+    public static readonly MethodInfo MakeClosure = VmMethod(nameof(JsVm.JitMakeClosure), typeof(CallFrame), typeof(JsFunction),
+        typeof(JsValue), typeof(JsObject), typeof(int), typeof(JsValue[]));
+    public static readonly MethodInfo SetFunctionName = VmMethod(nameof(JsVm.JitSetFunctionName), typeof(CallFrame), typeof(JsValue), typeof(int));
+    public static readonly MethodInfo NewThrow = VmMethod(nameof(JsVm.JitNewThrow), typeof(JsValue));
+    public static readonly MethodInfo Catch = VmMethod(nameof(JsVm.JitCatch), typeof(JitFrameStack), typeof(int), typeof(JsThrow));
     public static readonly MethodInfo DeoptFinish = VmMethod(nameof(JsVm.JitDeoptFinish), typeof(JitFrameStack), typeof(CallFrame));
     public static readonly MethodInfo EnterInterpreted = VmMethod(nameof(JsVm.JitEnterInterpreted), typeof(JitFunctionClosure),
         typeof(JitFrameStack), typeof(JsFunction), typeof(JsValue), typeof(JsValue[]), typeof(bool), typeof(bool));

@@ -214,4 +214,66 @@ public class FunctionJitInternalsTests
         JitFrameStack.Current!.Depth.Should().Be(0);
         JitFrameStack.Current.Nest.Should().Be(0);
     }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ecmascript-function-objects-construct-argumentslist", "10.2.2 [[Construct]] ( argumentsList, newTarget )")]
+    public void Constructors_closures_and_try_statements_run_compiled()
+    {
+        var compiled = AssertSame("""
+            class Vec {
+              constructor(x, y) { this.x = x; this.y = y; }
+              add(o) { return new Vec(this.x + o.x, this.y + o.y); }
+            }
+            class Vec3 extends Vec { constructor(x, y, z) { super(x, y); this.z = z; } }
+            globalThis.Vec = Vec;
+            globalThis.Vec3 = Vec3;
+            function makeCounter(step) { var n = 0; return function () { n += step; return n; }; }
+            function guarded(x, k) { try { return (x ^ k) & 255; } catch (e) { return -1; } finally { k++; } }
+            var p = new Vec(0, 0), acc = 0;
+            for (var i = 0; i < 2000; i++) {
+              p = p.add(new Vec3(1, 2, i));
+              acc = (acc + makeCounter(i)() + guarded(i, i & 7)) | 0;
+            }
+            p.x + ':' + p.y + ':' + acc;
+            """);
+        compiled.Result.Should().Be("2000:4000:2242008");
+        compiled.Activity.Deopts.Should().Be(0);
+        foreach (var name in new[] { "Vec", "Vec3", "makeCounter", "guarded" })
+        {
+            var fn = (JsFunction)compiled.Vm.Realm.GlobalObject.Get(name).AsObject;
+            fn.Body.JitState!.Function!.Disabled.Should().BeFalse($"{name} must compile");
+        }
+
+        // add, makeCounter and guarded run as calls; Vec and Vec3 as constructs.
+        compiled.Activity.CompiledCalls.Should().BeGreaterThanOrEqualTo(5 * 1999);
+    }
+
+    [TestMethod]
+    public void Records_of_compiled_constructs_and_caught_throws_do_not_keep_their_functions_alive()
+    {
+        var function = RunCompiledConstructsAndRelease();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        function.TryGetTarget(out _).Should().BeFalse("a popped record must not keep a navigated-away page alive");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<JsObject> RunCompiledConstructsAndRelease()
+    {
+        var outcome = Run("""
+            class P { constructor(x) { this.x = inner(x); } }
+            globalThis.P = P;
+            function inner(x) { if (x % 5 === 0) throw x; return x; }
+            function make(x) { try { return new P(x).x; } catch (e) { return -e; } }
+            var acc = 0;
+            for (var i = 0; i < 2000; i++) { acc = (acc + make(i)) | 0; }
+            acc;
+            """, JitMode.Eager);
+        outcome.Activity.CompiledCalls.Should().BePositive();
+        JitFrameStack.Current!.Depth.Should().Be(0);
+        return new WeakReference<JsObject>(outcome.Vm.Realm.GlobalObject.Get("P").AsObject);
+    }
 }

@@ -20,6 +20,7 @@ internal sealed partial class LoopCompiler
     private const short ArgFn = 3;
     private const short ArgThis = 4;
     private const short ArgFirst = 5;
+    private const short ArgNewTarget = 6;
 
     private short ArgFrames => _function ? ArgFunctionFrames : ArgLoopFrames;
 
@@ -186,7 +187,7 @@ internal sealed partial class LoopCompiler
             }
 
             usesUpvalues |= insn.Op is Opcode.LoadUpvalue or Opcode.LoadUpvalueChecked or Opcode.LoadUpvalueCell
-                or Opcode.StoreUpvalue or Opcode.StoreUpvalueChecked;
+                or Opcode.StoreUpvalue or Opcode.StoreUpvalueChecked or Opcode.MakeClosure;
             usesTdz |= insn.Op is Opcode.DeclareLocalTdz or Opcode.InitCellLocalTdz or Opcode.LoadLocalChecked
                 or Opcode.LoadCellLocalChecked or Opcode.StoreCellLocalChecked or Opcode.LoadUpvalueChecked
                 or Opcode.StoreUpvalueChecked;
@@ -284,9 +285,19 @@ internal sealed partial class LoopCompiler
             return false;
         }
 
+        if (_tryState is not null)
+        {
+            EmitTryState(insn);
+        }
+
         if (_function && EmitFunctionCellOp(insn))
         {
             return FallThrough(insn);
+        }
+
+        if (_function && EmitFunctionOp(insn, out var fallsThrough))
+        {
+            return fallsThrough;
         }
 
         var top = _stack.Count - 1;
@@ -318,6 +329,7 @@ internal sealed partial class LoopCompiler
                 _stack.Add(new Known(JsValue.Zero));
                 break;
             case Opcode.LoadThis:
+            case Opcode.LoadThisChecked:
                 if (_function)
                 {
                     _il.Emit(OpCodes.Ldarg, ArgThis);
@@ -329,6 +341,11 @@ internal sealed partial class LoopCompiler
                 }
 
                 PushResult(LocalKind.Value);
+                if (insn.Op == Opcode.LoadThisChecked)
+                {
+                    EmitThisCheck(ValueLocal(top + 1), insn);
+                }
+
                 break;
             case Opcode.NewObject:
                 _il.Emit(OpCodes.Ldarg, ArgVm);
@@ -467,20 +484,30 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
                 _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
                 break;
+            case Opcode.BindCallee when _realCells && _cellSlots.Contains(insn.A):
+                // A closure captures the name: write through its cell.
+                EmitSlotCell(_slotLocals[insn.A]);
+                _il.Emit(OpCodes.Ldarg, ArgFn);
+                _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+                _il.Emit(OpCodes.Stfld, JitMembers.CellValue);
+                break;
             case Opcode.BindCallee:
                 _il.Emit(OpCodes.Ldarg, ArgFn);
                 _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
                 _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
                 break;
             case Opcode.Return:
-                EmitLoadValue(top);
-                EmitPopRecord();
-                _il.Emit(OpCodes.Ret);
+                var returned = _stack[top];
+                _stack.RemoveAt(top);
+                if (_stack.Count > 0 && FinallyForReturn(insn.Context) is not null)
+                {
+                    throw new InvalidOperationException("return through finally with values on the operand stack");
+                }
+
+                EmitReturn(() => EmitLoadValue(returned, top), insn.Context);
                 return false;
             case Opcode.ReturnUndefined:
-                EmitConstant(JsValue.Undefined);
-                EmitPopRecord();
-                _il.Emit(OpCodes.Ret);
+                EmitReturn(() => EmitConstant(JsValue.Undefined), insn.Context);
                 return false;
             case Opcode.DeclareLocal:
                 _il.Emit(OpCodes.Ldloc, _locals);

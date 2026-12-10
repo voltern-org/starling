@@ -21,6 +21,12 @@ internal delegate JsValue JitFunction4(JsVm vm, JitFrameStack frames, JsFunction
 /// not keep <paramref name="args"/>; the caller may reuse it on return.</summary>
 internal delegate JsValue JitFunctionN(JsVm vm, JitFrameStack frames, JsFunction fn, JsValue thisV, JsValue[] args);
 
+/// <summary>A compiled [[Construct]] body for calls with one argument count.
+/// <paramref name="thisV"/> is the object the construct allocated, or the
+/// uninitialized-this sentinel of a derived constructor. The body applies the
+/// construct return coercion. The callee does not keep <paramref name="args"/>.</summary>
+internal delegate JsValue JitConstructBody(JsVm vm, JitFrameStack frames, JsFunction fn, JsValue thisV, JsValue[] args, JsObject newTarget);
+
 /// <summary>The compiled entries of one function chunk, by argument count. A
 /// null entry runs the call through the slow call helper. Instances of the
 /// chunk that may run compiled code point here through
@@ -126,7 +132,13 @@ internal sealed class JitFunctionState
     /// <summary>Bytecode length a compiled function may have.</summary>
     public const int MaxCodeLength = 4096;
 
+    /// <summary>Argument counts a compiled construct body may take.</summary>
+    public const int MaxConstructArity = 8;
+
     public JitFunctionEntry Entry { get; } = new();
+
+    /// <summary>Compiled [[Construct]] bodies, by argument count.</summary>
+    public JitConstructBody?[] Constructs { get; } = new JitConstructBody?[MaxConstructArity + 1];
 
     /// <summary>The frame helpers receive for this chunk. Set at the first compilation.</summary>
     public CallFrame? Context { get; set; }
@@ -142,6 +154,16 @@ internal sealed class JitFunctionState
 
     /// <summary>True when the chunk cannot compile or deoptimized too often.</summary>
     public bool Disabled;
+
+    /// <summary>Drops every compiled body, for calls and constructs.</summary>
+    public void ClearBodies()
+    {
+        Entry.Clear();
+        for (var i = 0; i < Constructs.Length; i++)
+        {
+            Volatile.Write(ref Constructs[i], null);
+        }
+    }
 
     /// <summary>A frame that stands for <paramref name="chunk"/> in helper calls.</summary>
     public static CallFrame NewContext(Chunk chunk) => new()

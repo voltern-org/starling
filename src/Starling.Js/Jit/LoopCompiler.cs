@@ -65,11 +65,19 @@ internal sealed partial class LoopCompiler
     /// no write-back of the promoted locals.</summary>
     private readonly bool _frameMayCatch;
 
+    /// <summary>Compiling a function body for [[Construct]] rather than [[Call]].</summary>
+    private readonly bool _construct;
+
+    /// <summary>Compiling the [[Construct]] body of a derived class constructor.</summary>
+    private readonly bool _derived;
+
     private LoopCompiler(Chunk chunk, int header, int end, int entrySp, int maxStack, LocalTyping typing,
-        bool function = false, int argc = 0)
+        bool function = false, int argc = 0, bool construct = false, bool derived = false)
     {
         _function = function;
         _argc = argc;
+        _construct = construct;
+        _derived = derived;
         _frameMayCatch = Array.IndexOf(chunk.Code, (byte)Opcode.EnterTry) >= 0;
         _chunk = chunk;
         _code = chunk.Code;
@@ -156,6 +164,13 @@ internal sealed partial class LoopCompiler
 
         /// <summary>Compiled as a return to the interpreter at <see cref="Ip"/>.</summary>
         public bool IsExit { get; set; }
+
+        /// <summary>Control never reaches <see cref="Next"/> from this instruction.</summary>
+        public bool Ends { get; set; }
+
+        /// <summary>The innermost try statement part that encloses the
+        /// instruction in a compiled function, or null.</summary>
+        public TryContext? Context { get; set; }
 
         public bool IsLabel { get; set; }
 
@@ -448,7 +463,7 @@ internal sealed partial class LoopCompiler
                 }
             }
 
-            fallsThrough = !insn.IsExit && !IsTerminator(insn.Op) && _insns.ContainsKey(insn.Next);
+            fallsThrough = !insn.IsExit && !insn.Ends && _insns.ContainsKey(insn.Next);
             if (insn.IsExit)
             {
                 continue;
@@ -531,7 +546,7 @@ internal sealed partial class LoopCompiler
     private string? Analyze()
     {
         var work = new Stack<Insn>();
-        if (!Enqueue(work, _header, 0))
+        if (!Enqueue(work, _header, 0, null))
         {
             return "inconsistent stack depth";
         }
@@ -556,16 +571,27 @@ internal sealed partial class LoopCompiler
                 return "operand stack too deep";
             }
 
-            if (!IsTerminator(insn.Op) && !Enqueue(work, insn.Next, depthOut))
+            var next = insn.Context;
+            insn.Ends = insn.Op is Opcode.Jump or Opcode.Return or Opcode.ReturnUndefined or Opcode.Throw;
+            if (insn.Op is Opcode.EnterTry or Opcode.LeaveTry or Opcode.EndFinally)
             {
-                return "inconsistent stack depth";
+                var failure = AnalyzeTry(work, insn, depthOut, ref next);
+                if (failure is not null)
+                {
+                    return failure;
+                }
+            }
+
+            if (!insn.Ends && !Enqueue(work, insn.Next, depthOut, next))
+            {
+                return "inconsistent stack depth or try nesting";
             }
 
             // ForOfStep pushes its value only when it does not jump.
             var targetDepth = insn.Op == Opcode.ForOfStep ? insn.DepthIn : depthOut;
-            if (insn.Target >= 0 && !Enqueue(work, insn.Target, targetDepth))
+            if (insn.Target >= 0 && !Enqueue(work, insn.Target, targetDepth, insn.Op == Opcode.LeaveTry ? insn.Context!.Try.Finally : next))
             {
-                return "inconsistent stack depth";
+                return "inconsistent stack depth or try nesting";
             }
         }
 
@@ -583,12 +609,26 @@ internal sealed partial class LoopCompiler
             }
         }
 
+        foreach (var info in _tries)
+        {
+            if (info.CatchPc >= 0)
+            {
+                _insns[info.CatchPc].IsLabel = true;
+            }
+
+            if (info.FinallyPc >= 0)
+            {
+                _insns[info.FinallyPc].IsLabel = true;
+            }
+        }
+
         return null;
     }
 
     /// <summary>Queues the instruction at <paramref name="ip"/> with the given
-    /// entry depth. False when it was already reached with another depth.</summary>
-    private bool Enqueue(Stack<Insn> work, int ip, int depth)
+    /// entry depth and try context. False when it was already reached with
+    /// another depth or context.</summary>
+    private bool Enqueue(Stack<Insn> work, int ip, int depth, TryContext? context)
     {
         if (!InRegion(ip))
         {
@@ -597,18 +637,16 @@ internal sealed partial class LoopCompiler
 
         if (_insns.TryGetValue(ip, out var seen))
         {
-            return seen.DepthIn == depth;
+            return seen.DepthIn == depth && seen.Context == context;
         }
 
         var insn = Decode(ip);
         insn.DepthIn = depth;
+        insn.Context = context;
         _insns.Add(ip, insn);
         work.Push(insn);
         return true;
     }
-
-    /// <summary>An instruction after which control never reaches the next one.</summary>
-    private static bool IsTerminator(Opcode op) => op is Opcode.Jump or Opcode.Return or Opcode.ReturnUndefined;
 
     private int U16(int at) => BinaryPrimitives.ReadUInt16LittleEndian(_code.AsSpan(at, 2));
 
@@ -672,6 +710,43 @@ internal sealed partial class LoopCompiler
             case Opcode.ArrayAppend:
             case Opcode.ArrayAppendHole:
                 insn.Next = ip + 1;
+                break;
+
+            // Function bodies only: each needs the activation's own state.
+            case Opcode.Throw:
+            case Opcode.LeaveTry:
+            case Opcode.EndFinally:
+            case Opcode.LoadThisChecked:
+            case Opcode.LoadNewTarget:
+            case Opcode.BindThis:
+            case Opcode.LoadSuperConstructor:
+            case Opcode.CallSuperCtor:
+            case Opcode.RunFieldInits:
+            case Opcode.LoadCallerArgs:
+                insn.Next = ip + 1;
+                insn.IsExit = !_function;
+                break;
+
+            case Opcode.EnterTry:
+                insn.Next = ip + 9;
+                insn.A = I32(ip + 1) is var catchOffset && catchOffset == -1 ? -1 : insn.Next + catchOffset;
+                insn.B = I32(ip + 5) is var finallyOffset && finallyOffset == -1 ? -1 : insn.Next + finallyOffset;
+                insn.IsExit = !_function;
+                break;
+
+            case Opcode.MakeClosure:
+            case Opcode.LoadFunction:
+            case Opcode.PromoteParamCell:
+            case Opcode.SetFunctionName:
+                insn.A = U16(ip + 1);
+                insn.Next = ip + 3;
+                insn.IsExit = !_function;
+                break;
+
+            case Opcode.New:
+                insn.A = _code[ip + 1];
+                insn.Next = ip + 2;
+                insn.IsExit = !_function;
                 break;
 
             case Opcode.LoadConst:
@@ -763,29 +838,36 @@ internal sealed partial class LoopCompiler
     {
         Opcode.Nop or Opcode.Jump or Opcode.DeclareLocal or Opcode.DeclareLocalTdz
             or Opcode.InitCellLocal or Opcode.InitCellLocalTdz or Opcode.RefreshLetBinding
-            or Opcode.DeclareGlobalVar or Opcode.BindCallee or Opcode.ReturnUndefined => (0, 0),
+            or Opcode.DeclareGlobalVar or Opcode.BindCallee or Opcode.ReturnUndefined
+            or Opcode.EnterTry or Opcode.LeaveTry or Opcode.EndFinally or Opcode.RunFieldInits
+            or Opcode.PromoteParamCell => (0, 0),
         Opcode.LoadConst or Opcode.LoadTrue or Opcode.LoadFalse or Opcode.LoadNull or Opcode.LoadUndefined
             or Opcode.LoadZero or Opcode.LoadThis or Opcode.NewObject or Opcode.NewArray
+            or Opcode.LoadThisChecked or Opcode.LoadNewTarget or Opcode.LoadSuperConstructor or Opcode.LoadCallerArgs
+            or Opcode.MakeClosure or Opcode.LoadFunction
             or Opcode.LoadLocal or Opcode.LoadLocalChecked or Opcode.LoadCellLocal or Opcode.LoadCellLocalChecked
             or Opcode.LoadUpvalue or Opcode.LoadUpvalueChecked or Opcode.LoadUpvalueCell
             or Opcode.LoadGlobal or Opcode.LoadGlobalChecked or Opcode.ForOfStep => (0, 1),
         Opcode.StoreLocal or Opcode.StoreCellLocal or Opcode.StoreCellLocalChecked or Opcode.StoreUpvalue
             or Opcode.StoreUpvalueChecked or Opcode.StoreGlobal or Opcode.Pop
-            or Opcode.JumpIfTrue or Opcode.JumpIfFalse or Opcode.JumpIfNotNullish or Opcode.Return => (1, 0),
+            or Opcode.JumpIfTrue or Opcode.JumpIfFalse or Opcode.JumpIfNotNullish or Opcode.Return
+            or Opcode.Throw or Opcode.BindThis => (1, 0),
         Opcode.Dup => (1, 2),
         Opcode.Dup2 => (2, 4),
         Opcode.Swap => (2, 2),
         Opcode.Neg or Opcode.UnaryPlus or Opcode.ToNumeric or Opcode.ToStringValue or Opcode.Inc or Opcode.Dec
-            or Opcode.BitNot or Opcode.Not or Opcode.TypeOf or Opcode.LoadProperty or Opcode.ArrayAppendHole => (1, 1),
+            or Opcode.BitNot or Opcode.Not or Opcode.TypeOf or Opcode.LoadProperty or Opcode.ArrayAppendHole or Opcode.SetFunctionName => (1, 1),
         Opcode.Add or Opcode.Sub or Opcode.Mul or Opcode.Div or Opcode.Mod or Opcode.Pow
             or Opcode.BitOr or Opcode.BitAnd or Opcode.BitXor or Opcode.Shl or Opcode.Shr or Opcode.Ushr
             or Opcode.Eq or Opcode.NEq or Opcode.StrictEq or Opcode.StrictNEq
             or Opcode.Lt or Opcode.LtEq or Opcode.Gt or Opcode.GtEq
             or Opcode.Instanceof or Opcode.In or Opcode.LoadComputed or Opcode.StoreProperty
-            or Opcode.ForInKeyExists or Opcode.DeleteProperty or Opcode.DefineDataProperty or Opcode.ArrayAppend => (2, 1),
+            or Opcode.ForInKeyExists or Opcode.DeleteProperty
+            or Opcode.CallSuperCtor or Opcode.ArrayAppend or Opcode.DefineDataProperty => (2, 1),
         Opcode.StoreComputed => (3, 1),
         Opcode.Call => (insn.A + 1, 1),
         Opcode.CallMethod => (insn.A + 2, 1),
+        Opcode.New => (insn.A + 1, 1),
         _ => throw new InvalidOperationException($"no stack effect for {insn.Op}"),
     };
 }

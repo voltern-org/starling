@@ -732,22 +732,35 @@ public sealed partial class JsVm
         });
 
     // constructCallerRealm is the realm of a cross-realm caller, or null when
-    // the caller runs in this VM's realm.
+    // the caller runs in this VM's realm. With mayRunCompiled false the body
+    // runs in the interpreter: the function JIT's own fallbacks.
     private JsValue ConstructFunctionLocal(JsFunction fn, JsValue[] args, JsObject newTarget,
-        JsRealm? constructCallerRealm)
+        JsRealm? constructCallerRealm, bool mayRunCompiled = true)
     {
+        if (mayRunCompiled && constructCallerRealm is null && JitMode != Jit.JitMode.Off
+            && TryRunCompiledConstruct(fn, args, newTarget, out var compiled))
+        {
+            return compiled;
+        }
+
         // wp:M3-84 Stage B — the [[Construct]] return-value coercion (and the
         // derived-class DerivedThis rules) now run at frame pop (see
         // CoerceConstructReturn), keyed off the frame's Disposition. This
         // keeps the barrier path and the trampolined New/CallSuperCtor path
         // on one code path.
         var thisVal = ComputeConstructThis(fn, newTarget);
-        return RunBarrier(fn.Body, args, thisVal, fn.Upvalues,
+        return ConstructInterpreted(fn, args, newTarget, thisVal, constructCallerRealm);
+    }
+
+    /// <summary>Runs <paramref name="fn"/>'s [[Construct]] body in the
+    /// interpreter with <paramref name="thisVal"/> already allocated.</summary>
+    private JsValue ConstructInterpreted(JsFunction fn, JsValue[] args, JsObject newTarget, JsValue thisVal,
+        JsRealm? constructCallerRealm)
+        => RunBarrier(fn.Body, args, thisVal, fn.Upvalues,
             drainMicrotasks: false, currentFunction: fn, newTarget: newTarget,
             constructCallerRealm: constructCallerRealm, inheritedPrivateNameMap: null,
             frameVarStore: fn.CapturedEvalVarStore, // wp:M3-73
             disposition: FrameDisposition.Construct);
-    }
 
     /// <summary>The shape of the last constructor whose own data property
     /// <c>prototype</c> <see cref="ComputeConstructThis"/> read, and its slot.</summary>
@@ -4633,60 +4646,12 @@ public sealed partial class JsVm
                     break;
                 }
             case Opcode.RunFieldInits:
-                {
-                    // §10.2.1.3 InitializeInstanceElements — for a derived class
-                    // this runs only after super() returns, so the instance's
-                    // private brands appear at exactly the spec-correct moment;
-                    // private access before this point throws a TypeError.
-                    // Install instance private method/accessor brands first: their
-                    // bodies live on the shared prototype, but each instance must
-                    // carry the brand in its own [[PrivateElements]] set.
-                    var fieldFn = DerivedCtorFrame(frame).CurrentFunction;
-                    if (fieldFn?.InstancePrivateBrands is { } brands && frame.ThisV.IsObject)
-                    {
-                        var brandObj = frame.ThisV.AsObject;
-                        // One IsExtensible(obj) for all private methods, before any is added.
-                        if (!brandObj.Extensible)
-                        {
-                            throw new JsThrow(_runtime.Realm.NewTypeError(
-                                "Cannot add a private method to a non-extensible object"));
-                        }
-
-                        foreach (var b in brands)
-                        {
-                            // §7.3.31 PrivateMethodOrAccessorAdd steps 2-4.
-                            if (brandObj.HasPrivateBrand(b))
-                            {
-                                throw new JsThrow(_runtime.Realm.NewTypeError(
-                                    "Cannot initialize the same private member twice on the same object"));
-                            }
-
-                            brandObj.AddPrivateBrand(b, fieldFn!.HomeObject);
-                        }
-                    }
-                    var inits = fieldFn?.InstanceFieldInitializers;
-                    if (inits is not null)
-                    {
-                        foreach (var init in inits)
-                        {
-                            var value = AbstractOperations.Call(
-                                this, JsValue.Object(init.Thunk), frame.ThisV, init.ThunkArguments);
-                            // wp:M3-04f — computed-key instance fields: the thunk
-                            // returns the initializer value; define the own data
-                            // property under the key resolved at class-definition
-                            // time (CreateDataPropertyOrThrow per §10.2.4.1 /
-                            // §15.7.10). Non-computed thunks self-store and return
-                            // undefined — nothing to do here.
-                            if (init.ComputedKey is { } ck && frame.ThisV.IsObject
-                                && !frame.ThisV.AsObject.DefineOwnProperty(ck,
-                                    PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true)))
-                            {
-                                throw new JsThrow(_runtime.Realm.NewTypeError("Cannot define a class field"));
-                            }
-                        }
-                    }
-                    break;
-                }
+                // §10.2.1.3 InitializeInstanceElements — for a derived class
+                // this runs only after super() returns, so the instance's
+                // private brands appear at exactly the spec-correct moment;
+                // private access before this point throws a TypeError.
+                RunFieldInitializers(DerivedCtorFrame(frame).CurrentFunction, frame.ThisV);
+                break;
             case Opcode.EnterClassDefinition:
                 frame.ClassDefinitionDepth++;
                 frame.FrameStrict = true;
@@ -5562,6 +5527,16 @@ public sealed partial class JsVm
         }
 
         newTarget ??= fn;
+        // A constructor whose compiled body can run here takes the caller's
+        // barrier path, which reaches ConstructFunctionLocal.
+        if (JitMode != Jit.JitMode.Off && CountInterpretedConstruct(fn, args))
+        {
+            caller.Ip = ip;
+            caller.Sp = sp;
+            caller.MaxSp = maxSp;
+            return false;
+        }
+
         var thisVal = ComputeConstructThis(fn, newTarget);
         var callee_frame = CreateFrame(fn.Body, args, thisVal, fn.Upvalues, fn,
             newTarget, constructCallerRealm: null, suspension: null, evalScope: null,
@@ -6175,6 +6150,59 @@ public sealed partial class JsVm
         else
         {
             sb.Append(name).Append(": ").Append(message);
+        }
+    }
+
+    /// <summary>§10.2.1.3 InitializeInstanceElements for the constructor
+    /// <paramref name="fieldFn"/> on <paramref name="thisV"/>. Install instance
+    /// private method/accessor brands first: their bodies live on the shared
+    /// prototype, but each instance must carry the brand in its own
+    /// [[PrivateElements]] set.</summary>
+    internal void RunFieldInitializers(JsFunction? fieldFn, JsValue thisV)
+    {
+        if (fieldFn?.InstancePrivateBrands is { } brands && thisV.IsObject)
+        {
+            var brandObj = thisV.AsObject;
+            // One IsExtensible(obj) for all private methods, before any is added.
+            if (!brandObj.Extensible)
+            {
+                throw new JsThrow(_runtime.Realm.NewTypeError(
+                    "Cannot add a private method to a non-extensible object"));
+            }
+
+            foreach (var b in brands)
+            {
+                // §7.3.31 PrivateMethodOrAccessorAdd steps 2-4.
+                if (brandObj.HasPrivateBrand(b))
+                {
+                    throw new JsThrow(_runtime.Realm.NewTypeError(
+                        "Cannot initialize the same private member twice on the same object"));
+                }
+
+                brandObj.AddPrivateBrand(b, fieldFn!.HomeObject);
+            }
+        }
+
+        var inits = fieldFn?.InstanceFieldInitializers;
+        if (inits is not null)
+        {
+            foreach (var init in inits)
+            {
+                var value = AbstractOperations.Call(
+                    this, JsValue.Object(init.Thunk), thisV, init.ThunkArguments);
+                // wp:M3-04f — computed-key instance fields: the thunk
+                // returns the initializer value; define the own data
+                // property under the key resolved at class-definition
+                // time (CreateDataPropertyOrThrow per §10.2.4.1 /
+                // §15.7.10). Non-computed thunks self-store and return
+                // undefined — nothing to do here.
+                if (init.ComputedKey is { } ck && thisV.IsObject
+                    && !thisV.AsObject.DefineOwnProperty(ck,
+                        PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true)))
+                {
+                    throw new JsThrow(_runtime.Realm.NewTypeError("Cannot define a class field"));
+                }
+            }
         }
     }
 

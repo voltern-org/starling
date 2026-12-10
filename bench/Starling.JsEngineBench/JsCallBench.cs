@@ -12,9 +12,9 @@ namespace Starling.JsEngineBench;
 /// <summary>
 /// Call-heavy scripts, compiled once and run on a fresh runtime per
 /// invocation. <see cref="Jit"/> false runs the same scripts in the
-/// interpreter only. <c>trycatch</c> is a control: a hot loop that calls a
-/// function containing <c>try</c>/<c>catch</c>. <c>forof</c>, <c>globals</c>
-/// and <c>literals</c> are loops over an array with for-of, calls to a function
+/// interpreter only. <c>trycatch</c> is a hot loop that calls a function
+/// containing <c>try</c>/<c>catch</c>. <c>forof</c>, <c>globals</c> and
+/// <c>literals</c> are loops over an array with for-of, calls to a function
 /// that reads global variables, and object and array literals built in a loop.
 /// Each run must return the value Node.js returns for the script.
 /// </summary>

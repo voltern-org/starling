@@ -577,4 +577,137 @@ public class FunctionJitTests
         result.Should().EndWith("|8000|2000|4000");
         result.Should().Contain("TypeError: ");
     }
+
+    // ---- Constructs, closures and try statements ---------------------------
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ecmascript-function-objects-construct-argumentslist", "10.2.2 [[Construct]] ( argumentsList, newTarget )")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
+    public void Constructs_of_functions_base_and_derived_classes_match()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            class A { constructor(x) { this.x = x; } }
+            class B extends A { constructor(x, y) { super(x); this.y = y; } }
+            class C extends A { }
+            class D extends B { z = 5; #p = 3; constructor(a) { super(a, a + 1); this.w = this.#p + this.z; } }
+            function F(a, b) { this.a = a; this.b = b; this.nt = new.target === F; }
+            function G() { return { g: 1 }; }
+            function H() { this.h = 1; return 5; }
+            class R extends A { constructor() { return { r: 1 }; } }
+            class Bad extends A { constructor() { return 5; } }
+            class NoSuper extends A { constructor() { } }
+            class Twice extends A { constructor() { super(1); super(2); } }
+            class Early extends A { constructor() { this.q = 1; super(1); } }
+            class NT { constructor() { this.t = new.target === NT; } }
+            class NT2 extends NT { }
+            function run() {
+              for (var i = 0; i < 2000; i++) {
+                var k = i & 3, b = new B(k, 2), d = new D(k), f = new F(k, 'q');
+                note('b ' + (b.x + b.y) + ' ' + (Object.getPrototypeOf(b) === B.prototype) + ' ' + (b instanceof A));
+                note('c ' + new C(k).x + ' d ' + d.w + ':' + d.x + ':' + d.y + ' f ' + f.a + f.b + f.nt);
+                note('g ' + new G().g + ' h ' + new H().h + ' r ' + new R().r + ' nt ' + new NT().t + new NT2().t);
+                try { new Bad(); } catch (e) { note(e.name + ': ' + e.message); }
+                try { new NoSuper(); } catch (e) { note(e.name + ': ' + e.message); }
+                try { new Twice(); } catch (e) { note(e.name + ': ' + e.message); }
+                try { new Early(); } catch (e) { note(e.name + ': ' + e.message); }
+                try { new k(); } catch (e) { note(e.name); }
+                try { new b.constructor.prototype.constructor.apply(); } catch (e) { note(e.name); }
+              }
+            }
+            run();
+            var result = tally();
+            """);
+        result.Should().Contain("string:b 2 true true=500;");
+        result.Should().Contain("string:g 1 h 1 r 1 nt truefalse=2000;");
+        result.Should().Contain("string:ReferenceError: Super constructor may only be called once=2000;");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5 InstantiateOrdinaryFunctionExpression")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-arrow-function-definitions-runtime-semantics-evaluation", "15.3.4 Runtime Semantics: InstantiateArrowFunctionExpression")]
+    public void Closures_created_by_compiled_functions_share_their_bindings()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            function makeCounter(step) { var n = 0; return function () { n += step; return n; }; }
+            function adders(k) { var fs = []; for (let i = 0; i < 3; i++) { fs.push(() => i + k); } return fs.map(f => f()).join(''); }
+            function thisArrow() { return (() => this && this.v)(); }
+            function ntArrow() { return (() => new.target === ntArrow)(); }
+            function named(x) { return function self(y) { return y > 0 ? self(y - 1) + x : 0; }(3); }
+            function capParam(a, b) { var g = function () { a++; return a + b; }; g(); return g() + ':' + a; }
+            function tdz(x) { try { return (() => z)(); let z = x; } catch (e) { return e.name; } }
+            function obj(x) { return { a: x, ['c' + x]: 1, get g() { return x; } }; }
+            function arr(x) { return [x, x + 1, ...[x + 2]].join('-'); }
+            var c3 = makeCounter(3), last = 0;
+            for (var i = 0; i < 2000; i++) {
+              var k = i & 3, o = obj(k);
+              last = c3();
+              note(makeCounter(k)() + ' ' + adders(k) + ' ' + thisArrow.call({ v: k }) + ' ' + ntArrow() + ' ' + (new ntArrow() instanceof ntArrow));
+              note(named(k) + ' ' + capParam(k, 1) + ' ' + tdz(k) + ' ' + (o.a + o['c' + k] + o.g) + ' ' + arr(k));
+            }
+            var result = tally() + '|' + last;
+            """);
+        result.Should().EndWith("|6000");
+        result.Should().Contain("string:3 345 3 false true=500;");
+        result.Should().Contain("string:6 5:4 ReferenceError 5 2-3-4=500;");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression", "15.2.5 InstantiateOrdinaryFunctionExpression")]
+    public void Named_function_expression_name_captured_by_an_arrow_matches()
+    {
+        AssertSameUnderJit("""
+            var same = 0, errors = '';
+            for (var i = 0; i < 50; i++) {
+              var ref = function self() { (() => { try { self = 1; } catch (e) { errors = e.name; } })(); return self; };
+              if (ref() === ref) { same++; }
+            }
+            var result = same + ':' + errors;
+            """).Should().Be("50:");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-try-statement-runtime-semantics-evaluation", "14.15.3 Runtime Semantics: Evaluation")]
+    public void Try_catch_finally_completions_and_stacks_match()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            var log = '';
+            function a(x) { try { if (x & 1) throw x; return 'r' + x; } catch (e) { return 'c' + e; } finally { log += 'f'; } }
+            function nest(x) { try { try { throw x; } finally { x = x + 1; } } catch (q) { return q + ':' + x; } }
+            function over(x) { try { return x; } finally { if (x > 1) return 'override'; } }
+            function inner(x) { if (x % 3 === 0) null.p; return x; }
+            function viaCatch(x) { try { return inner(x); } catch (e) { return e.message + '|' + e.stack; } }
+            function rethrow(x) { try { throw x; } catch (e) { throw e + 'b'; } finally { log += 'r'; } }
+            function outer(x) { try { return rethrow(x); } catch (e) { return e; } }
+            function loopBreak(x) { for (var i = 0; i < 3; i++) { try { if (i === x) break; continue; } finally { x++; } } return x; }
+            function overflow(a) { var s = 0; try { s = a + 2147483600; if (a > 2) throw s; } catch (e) { s = e + 1; } finally { s += 1; } return s; }
+            for (var i = 0; i < 2000; i++) {
+              var k = i & 3;
+              note(a(k) + ' ' + nest(k) + ' ' + over(k) + ' ' + outer(k) + ' ' + loopBreak(k) + ' ' + overflow(k));
+              note(viaCatch(k));
+            }
+            var result = tally() + '|' + log.length;
+            """);
+        result.Should().EndWith("|4000");
+        result.Should().Contain("at inner (<script>:");
+        result.Should().Contain("string:c1 1:2 1 1b 4 2147483602=500;");
+    }
+
+    [TestMethod]
+    [DataRow(0, DisplayName = "default thread")]
+    [DataRow(OneMegabyte, DisplayName = "1 MB thread")]
+    public void Recursive_constructs_and_finally_blocks_hit_the_same_limit(int stackBytes)
+    {
+        AssertSameUnderJit("""
+            class Node1 { constructor(n) { this.next = n > 0 ? new Node1(n - 1) : null; } }
+            function length(o) { var d = 0; while (o) { d++; o = o.next; } return d; }
+            function guard(n) { try { return n === 0 ? 0 : guard(n - 1) + 1; } finally { } }
+            function catcher(n) { try { return n === 0 ? 0 : catcher(n - 1) + 1; } catch (e) { return e.name; } }
+            var r = [];
+            for (var k = 0; k < 3; k++) { r.push(length(new Node1(k === 2 ? 9989 : 5)), guard(k === 2 ? 9990 : 5)); }
+            try { new Node1(10010); r.push('none'); } catch (e) { r.push(e.name); }
+            try { guard(10010); r.push('none'); } catch (e) { r.push(e.name); }
+            r.push(String(catcher(10010)).slice(0, 10));
+            var result = r.join(',');
+            """, stackBytes).Should().Be("6,5,6,5,9990,9990,RangeError,RangeError,RangeError");
+    }
 }

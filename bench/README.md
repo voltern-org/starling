@@ -14,14 +14,13 @@ dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsLoo
 dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsCallBench*'
 ```
 
-`JsCallBench` runs six call-heavy scripts on a fresh runtime per invocation:
-`calls`, `challenge`, `closures`, `fib`, `objects` and `sieve`. `Jit=False`
-runs each script in the interpreter only. The `trycatch` script is a control:
+`JsCallBench` runs seven call-heavy scripts on a fresh runtime per invocation:
+`calls`, `challenge`, `closures`, `fib`, `objects`, `sieve` and `trycatch`,
 a hot loop that calls a function containing `try`/`catch`. Three loop scripts
 time other opcodes in compiled code: `forof` iterates an array with for-of,
 `globals` calls a function that reads global variables, and `literals` builds
-object and array literals. Each run fails unless the script returns the value
-that Node.js returns.
+object and array literals. `Jit=False` runs each script in the interpreter
+only. Each run fails unless the script returns the value that Node.js returns.
 
 `PaintBench` measures display-list build, not raster. `BackgroundPaintBench`
 times CPU raster of one full-viewport background at a 2x device scale: a 20px

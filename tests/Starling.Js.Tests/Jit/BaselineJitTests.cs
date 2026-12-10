@@ -75,7 +75,7 @@ public class BaselineJitTests
         var compiled = Run(source, JitMode.Eager);
         compiled.Result.Should().Be(interpreted.Result);
         interpreted.CompiledEntries.Should().Be(0);
-        compiled.CompiledEntries.Should().BePositive("the eager run must execute compiled loop code");
+        compiled.CompiledEntries.Should().BePositive("the eager run must execute compiled code");
         return compiled.Result;
     }
 

@@ -107,7 +107,7 @@ public sealed partial class JsVm
                 return null;
             }
 
-            if (!CompileFunction(state, fn.Body, args))
+            if (!CompileFunction(state, fn, args, construct: false))
             {
                 return null;
             }
@@ -122,8 +122,12 @@ public sealed partial class JsVm
         return ReferenceEquals(fn.JitEntry, entry) ? entry : null;
     }
 
-    private bool CompileFunction(JitFunctionState state, Bytecode.Chunk chunk, JsValue[] args)
+    /// <summary>Compiles <paramref name="fn"/>'s chunk for calls, or with
+    /// <paramref name="construct"/> for [[Construct]], with
+    /// <paramref name="args"/>'s length.</summary>
+    private bool CompileFunction(JitFunctionState state, JsFunction fn, JsValue[] args, bool construct)
     {
+        var chunk = fn.Body;
         if (state.Disabled || JitMode == JitMode.Off)
         {
             return false;
@@ -136,19 +140,28 @@ public sealed partial class JsVm
             {
                 state.Compilations++;
                 state.Context ??= JitFunctionState.NewContext(chunk);
-                body = LoopCompiler.TryCompileFunction(chunk, state, args, out _);
+                body = LoopCompiler.TryCompileFunction(chunk, state, args, construct,
+                    construct && fn.ConstructorKind == ClassConstructorKind.Derived, out _);
             }
         }
 
         if (body is null)
         {
             state.Disabled = true;
-            state.Entry.Clear();
+            state.ClearBodies();
             return false;
         }
 
         t_functionCompilations++;
-        state.Entry.Set(args.Length, body);
+        if (construct)
+        {
+            Volatile.Write(ref state.Constructs[args.Length], (JitConstructBody)body);
+        }
+        else
+        {
+            state.Entry.Set(args.Length, body);
+        }
+
         return true;
     }
 
@@ -161,7 +174,7 @@ public sealed partial class JsVm
         if (++state.Deopts >= JitFunctionState.MaxDeopts)
         {
             state.Disabled = true;
-            state.Entry.Clear();
+            state.ClearBodies();
             return;
         }
 
@@ -172,7 +185,7 @@ public sealed partial class JsVm
                 state.Typing--;
             }
 
-            state.Entry.Clear();
+            state.ClearBodies();
         }
     }
 
@@ -368,7 +381,7 @@ public sealed partial class JsVm
         {
             // Raised by the JIT before the body's first instruction runs.
             state.Disabled = true;
-            state.Entry.Clear();
+            state.ClearBodies();
         }
 
         result = default;
@@ -391,6 +404,361 @@ public sealed partial class JsVm
         return saved;
     }
 
+    // ----- Construct -----
+
+    /// <summary>Counts an interpreted [[Construct]] of <paramref name="fn"/>
+    /// and compiles its construct body when the call makes it hot. True when
+    /// the construct can run the compiled body through
+    /// <see cref="TryRunCompiledConstruct"/>.</summary>
+    private bool CountInterpretedConstruct(JsFunction fn, JsValue[] args)
+        => ConstructState(fn, args) is { } state && PrepareConstruct(fn, state, args) is not null
+            && JitFrameStack.ForThread().Nest == 0;
+
+    /// <summary>The JIT state of <paramref name="fn"/> when a compiled body may
+    /// run its [[Construct]] with <paramref name="args"/>, else null. The
+    /// conditions are those of <see cref="PrepareCompiled"/> for a constructor.</summary>
+    private JitFunctionState? ConstructState(JsFunction fn, JsValue[] args)
+    {
+        if (args.Length > JitFunctionState.MaxConstructArity || fn.Kind != JsFunctionKind.Normal
+            || fn.IsArrow || fn.IsMethodDefinition || fn.CapturedWith is not null
+            || fn.CapturedEvalVarStore is not null || fn.CapturedEvalScope is not null
+            || (fn.Realm is { } realm && !ReferenceEquals(realm, _runtime.Realm)))
+        {
+            return null;
+        }
+
+        var state = JitChunkState.For(fn.Body).FunctionState();
+        return state.Disabled ? null : state;
+    }
+
+    /// <summary>Counts a [[Construct]] of <paramref name="fn"/> and compiles
+    /// its construct body for <paramref name="args"/>'s length when it is hot.</summary>
+    private JitConstructBody? PrepareConstruct(JsFunction fn, JitFunctionState state, JsValue[] args)
+    {
+        if (Volatile.Read(ref state.Constructs[args.Length]) is { } body)
+        {
+            return body;
+        }
+
+        if (JitMode != JitMode.Eager && ++state.Calls < JitTier.FunctionThreshold)
+        {
+            return null;
+        }
+
+        return CompileFunction(state, fn, args, construct: true) ? state.Constructs[args.Length] : null;
+    }
+
+    /// <summary>The entry stub for a [[Construct]] from the interpreter or
+    /// native code; see <see cref="TryRunCompiledFunction"/>.</summary>
+    private bool TryRunCompiledConstruct(JsFunction fn, JsValue[] args, JsObject newTarget, out JsValue result)
+    {
+        result = default;
+        if (ConstructState(fn, args) is not { } state || PrepareConstruct(fn, state, args) is not { } body)
+        {
+            return false;
+        }
+
+        var frames = JitFrameStack.ForThread();
+        if (frames.Nest >= JitFrameStack.MaxNest || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            return false;
+        }
+
+        var thisV = ComputeConstructThis(fn, newTarget);
+        var saved = frames.Enter(t_frameDepth, MaxFrameDepth, allowCalls: true);
+        var prevVm = _runtime.Realm.ActiveVm;
+        _runtime.Realm.ActiveVm = this;
+        var prevActiveOnThread = t_activeOnThread;
+        t_activeOnThread = this;
+        t_barrierDepth++;
+        JsThrow? thrown;
+        try
+        {
+            result = InvokeConstruct(body, state, frames, fn, thisV, args, newTarget);
+            return true;
+        }
+        catch (JsThrow ex)
+        {
+            AppendJitRecords(ex, frames, saved.Depth);
+            thrown = ex;
+        }
+        finally
+        {
+            t_barrierDepth--;
+            t_activeOnThread = prevActiveOnThread;
+            _runtime.Realm.ActiveVm = prevVm;
+            frames.Leave(saved);
+        }
+
+        throw thrown;
+    }
+
+    /// <summary>Runs a compiled construct body with <paramref name="thisV"/>
+    /// already allocated. When the runtime rejects its IL, which disables the
+    /// chunk, the interpreter runs the body instead.</summary>
+    private JsValue InvokeConstruct(JitConstructBody body, JitFunctionState state, JitFrameStack frames,
+        JsFunction fn, JsValue thisV, JsValue[] args, JsObject newTarget)
+    {
+        try
+        {
+            return body(this, frames, fn, thisV, args, newTarget);
+        }
+        catch (InvalidProgramException)
+        {
+            // Raised by the JIT before the body's first instruction runs.
+            state.Disabled = true;
+            state.ClearBodies();
+        }
+
+        var (savedDepth, savedCounted) = FoldJitRecords(frames);
+        try
+        {
+            return ConstructInterpreted(fn, args, newTarget, thisV, constructCallerRealm: null);
+        }
+        finally
+        {
+            t_frameDepth = savedDepth;
+            frames.Counted = savedCounted;
+        }
+    }
+
+    /// <summary>The New instruction of a compiled function. Takes ownership
+    /// of <paramref name="args"/>. <paramref name="context"/> and
+    /// <paramref name="ip"/> place the TypeError for a primitive callee, as
+    /// the interpreter's New arm does.</summary>
+    internal JsValue JitNew(JitFrameStack frames, CallFrame context, int ip, JsValue ctor, JsValue[] args)
+    {
+        try
+        {
+            if (!ctor.IsObject)
+            {
+                throw new JsThrow(_runtime.Realm.NewTypeError(AtPos(context.Chunk, ip,
+                    $"not a constructor: {JsValue.ToStringValue(ctor)} (new hint: '{_lastLoadName}')")));
+            }
+
+            return ConstructFromCompiled(frames, ctor, args, ctor.AsObject);
+        }
+        finally
+        {
+            ReturnArgs(args);
+        }
+    }
+
+    /// <summary>The CallSuperCtor instruction of a compiled derived
+    /// constructor: constructs <paramref name="superCtor"/> with the
+    /// arguments in <paramref name="argsArray"/> and the activation's
+    /// <paramref name="newTarget"/>.</summary>
+    internal JsValue JitSuperConstruct(JitFrameStack frames, JsObject newTarget, JsValue superCtor, JsValue argsArray)
+    {
+        var args = ExtractApplyArgs(argsArray);
+        try
+        {
+            if (!AbstractOperations.IsConstructor(superCtor))
+            {
+                throw new JsThrow(_runtime.Realm.NewTypeError("Super constructor is not a constructor"));
+            }
+
+            return ConstructFromCompiled(frames, superCtor, args, newTarget);
+        }
+        finally
+        {
+            ReturnArgs(args);
+        }
+    }
+
+    /// <summary>Constructs <paramref name="ctor"/> from compiled code: through
+    /// its compiled construct body when it has one for the arguments and the
+    /// limits allow, else the interpreter through a barrier. A new.target
+    /// that is not a script function, such as a proxy, may run script when
+    /// the construct reads its <c>prototype</c>, so it takes the barrier.</summary>
+    private JsValue ConstructFromCompiled(JitFrameStack frames, JsValue ctor, JsValue[] args, JsObject newTarget)
+    {
+        if (ctor.AsObject is JsFunction fn && newTarget is JsFunction && ConstructState(fn, args) is { } state
+            && PrepareConstruct(fn, state, args) is { } body
+            && (frames.Depth < frames.Limit || frames.TryGrow()) && frames.HasStackRoom())
+        {
+            return InvokeConstruct(body, state, frames, fn, ComputeConstructThis(fn, newTarget), args, newTarget);
+        }
+
+        var (savedDepth, savedCounted) = FoldJitRecords(frames);
+        try
+        {
+            return IsTrampolinable(ctor, out var plain) && !plain.IsArrow && !plain.IsMethodDefinition
+                ? ConstructFunctionLocal(plain, args, newTarget, constructCallerRealm: null, mayRunCompiled: false)
+                : AbstractOperations.Construct(this, ctor, args, newTarget);
+        }
+        finally
+        {
+            t_frameDepth = savedDepth;
+            frames.Counted = savedCounted;
+        }
+    }
+
+    /// <summary>Runs a [[Construct]] whose compiled body cannot run it here;
+    /// see <see cref="JitEnterInterpreted"/>. <paramref name="thisV"/> is
+    /// already allocated.</summary>
+    internal JsValue JitConstructInterpreted(JitFunctionClosure closure, JitFrameStack frames, JsFunction fn,
+        JsValue thisV, JsValue[] args, JsObject newTarget, bool mismatch)
+    {
+        if (mismatch)
+        {
+            NoteDeopt(closure.State, retype: true);
+        }
+        else if (frames.TryGrow() && frames.HasStackRoom()
+            && Volatile.Read(ref closure.State.Constructs[args.Length]) is { } body)
+        {
+            return body(this, frames, fn, thisV, args, newTarget);
+        }
+
+        var (savedDepth, savedCounted) = FoldJitRecords(frames);
+        try
+        {
+            return ConstructInterpreted(fn, args, newTarget, thisV, constructCallerRealm: null);
+        }
+        finally
+        {
+            t_frameDepth = savedDepth;
+            frames.Counted = savedCounted;
+        }
+    }
+
+    /// <summary>§10.2.2 [[Construct]] steps 10-15 for a compiled body that
+    /// returned <paramref name="returned"/> with <paramref name="thisV"/>
+    /// bound. Mirrors <see cref="CoerceConstructReturn"/>.</summary>
+    internal JsValue JitConstructResult(JsFunction fn, JsValue thisV, JsValue returned)
+    {
+        if (returned.IsObject)
+        {
+            return returned;
+        }
+
+        if (fn.ConstructorKind != ClassConstructorKind.Derived)
+        {
+            return thisV;
+        }
+
+        if (!returned.IsUndefined)
+        {
+            throw new JsThrow(_runtime.Realm.NewTypeError("Derived constructors may only return object or undefined"));
+        }
+
+        if (thisV.IsObject && ReferenceEquals(thisV.AsObject, _runtime.Realm.UninitializedThisSentinel))
+        {
+            throw new JsThrow(_runtime.Realm.NewReferenceError(
+                "Must call super constructor in derived class before returning from derived constructor"));
+        }
+
+        return thisV;
+    }
+
+    internal JsObject JitThisSentinel() => _runtime.Realm.UninitializedThisSentinel;
+
+    internal JsThrow JitThisError()
+        => new(_runtime.Realm.NewReferenceError("Must call super constructor in derived class before accessing 'this'"));
+
+    /// <summary>The BindThis instruction of a compiled derived constructor
+    /// whose <c>this</c> is <paramref name="current"/>: returns the new binding.</summary>
+    internal JsValue JitBindThis(JsValue current, JsValue bound)
+    {
+        if (!current.IsObject || !ReferenceEquals(current.AsObject, _runtime.Realm.UninitializedThisSentinel))
+        {
+            throw new JsThrow(_runtime.Realm.NewReferenceError("Super constructor may only be called once"));
+        }
+
+        return bound;
+    }
+
+    /// <summary>new.target in an arrow function called from compiled code.</summary>
+    internal static JsValue JitLexicalNewTarget(JsFunction fn)
+        => fn.LexicalNewTarget is { } target ? JsValue.Object(target) : JsValue.Undefined;
+
+    /// <summary>§13.3.7.1 GetSuperConstructor of a compiled derived constructor.</summary>
+    internal static JsValue JitSuperConstructor(JsFunction fn)
+        => fn.Prototype is { } parent ? JsValue.Object(parent) : JsValue.Null;
+
+    /// <summary>The RunFieldInits instruction of a compiled constructor. The
+    /// initializers run script, so the compiled records count as frames.</summary>
+    internal void JitRunFieldInits(JitFrameStack frames, JsFunction fn, JsValue thisV)
+    {
+        var (savedDepth, savedCounted) = FoldJitRecords(frames);
+        try
+        {
+            RunFieldInitializers(fn, thisV);
+        }
+        finally
+        {
+            t_frameDepth = savedDepth;
+            frames.Counted = savedCounted;
+        }
+    }
+
+    internal JsValue JitCallerArgs(JsValue[] args)
+    {
+        var array = new JsArray(_runtime.Realm);
+        foreach (var a in args)
+        {
+            array.Push(a);
+        }
+
+        return JsValue.Object(array);
+    }
+
+    // ----- Closures, literals and exceptions -----
+
+    /// <summary>The MakeClosure and LoadFunction instructions of a compiled
+    /// function <paramref name="current"/>, whose activation has
+    /// <paramref name="thisV"/> and, when constructing,
+    /// <paramref name="newTarget"/>. Mirrors those arms of Dispatch for a
+    /// frame without with-objects, eval state or class definitions; a derived
+    /// constructor that creates arrows does not compile.</summary>
+    internal JsValue JitMakeClosure(CallFrame context, JsFunction current, JsValue thisV, JsObject? newTarget,
+        int index, JsValue[]? captured)
+    {
+        var template = (JsFunction)context.Constants[index]!;
+        var closure = JsFunction.CreateInstance(_runtime.Realm, template, captured ?? []);
+        closure.PrivateNameMap = current.PrivateNameMap;
+        if (template.IsArrow)
+        {
+            var chunk = context.Chunk;
+            if (current.HomeObject is { } home)
+            {
+                closure.HomeObject = home;
+            }
+
+            closure.LexicalNewTarget = newTarget ?? (chunk.IsArrow ? current.LexicalNewTarget : null);
+            closure.LexicalThis = current.IsArrow ? current.LexicalThis : thisV;
+            closure.LexicalCtorFrame = current.LexicalCtorFrame;
+            if (chunk.IsInitializer || (chunk.IsArrow && current.InInitializer))
+            {
+                closure.InInitializer = true;
+            }
+        }
+
+        return JsValue.Object(closure);
+    }
+
+    internal static void JitSetFunctionName(CallFrame context, JsValue value, int nameIndex)
+        => StampInferredFunctionName(value, (string)context.Constants[nameIndex]!);
+
+    internal static JsThrow JitNewThrow(JsValue value) => new(value);
+
+    /// <summary>Catches <paramref name="ex"/> in the compiled activation at
+    /// <paramref name="record"/>: adds it and the compiled frames the throw
+    /// unwound to the throw's stack, as the interpreter's unwinder does, pops
+    /// those frames and returns the thrown value.</summary>
+    internal JsValue JitCatch(JitFrameStack frames, int record, JsThrow ex)
+    {
+        for (var i = frames.Depth - 1; i >= record; i--)
+        {
+            var entry = frames.Records[i];
+            ex.AddStackFrame(StackFrameAt(entry.Function.Body, entry.Ip, entry.Function));
+        }
+
+        AttachGeneratedStack(ex);
+        frames.Depth = record + 1;
+        return ex.Value;
+    }
+
     // ----- Deoptimization -----
 
     /// <summary>Starts finishing a compiled activation in the interpreter:
@@ -398,22 +766,43 @@ public sealed partial class JsVm
     /// chunk that resumes at <paramref name="resume"/> (complemented when a
     /// value did not fit its typing). The compiled code then writes its locals
     /// and operand stack to the frame and calls <see cref="JitDeoptFinish"/>.</summary>
+    /// <remarks>A [[Construct]] activation passes its <paramref name="newTarget"/>
+    /// and <paramref name="args"/>; a call passes null for both.</remarks>
     internal CallFrame JitDeoptBegin(JitFunctionClosure closure, JitFrameStack frames, int record,
-        JsFunction fn, JsValue thisV, int resume)
+        JsFunction fn, JsValue thisV, JsObject? newTarget, JsValue[]? args, int resume)
     {
         NoteDeopt(closure.State, resume < 0);
         frames.Depth = record;
-        if (!fn.IsStrict)
+        if (newTarget is null && !fn.IsStrict)
         {
             thisV = JitCoerceThis(thisV);
         }
 
-        var frame = CreateFrame(fn.Body, [], thisV, fn.Upvalues, fn, newTarget: null, constructCallerRealm: null,
+        var frame = CreateFrame(fn.Body, args ?? [], thisV, fn.Upvalues, fn, newTarget, constructCallerRealm: null,
             suspension: null, evalScope: null, frameVarStore: fn.CapturedEvalVarStore);
         frame.Ip = resume < 0 ? ~resume : resume;
-        frame.Disposition = FrameDisposition.Call;
+        frame.Disposition = newTarget is null ? FrameDisposition.Call : FrameDisposition.Construct;
+        if (newTarget is not null && fn.ConstructorKind == ClassConstructorKind.Derived
+            && !(thisV.IsObject && ReferenceEquals(thisV.AsObject, _runtime.Realm.UninitializedThisSentinel)))
+        {
+            frame.DerivedThis = thisV;
+        }
+
         return frame;
     }
+
+    /// <summary>Gives a frame from <see cref="JitDeoptBegin"/> a try statement
+    /// that encloses where it resumes. Called outermost first.</summary>
+    internal static void JitDeoptTry(CallFrame frame, int catchPc, int finallyPc, int phase, int pending, JsValue pendingValue)
+        => (frame.TryStack ??= new Stack<TryFrame>()).Push(new TryFrame
+        {
+            CatchPc = catchPc,
+            FinallyPc = finallyPc,
+            StackBase = 0,
+            Phase = (TryPhase)phase,
+            Pending = (PendingCompletion)pending,
+            PendingValue = pendingValue,
+        });
 
     /// <summary>Runs <paramref name="frame"/> from <see cref="JitDeoptBegin"/>
     /// to completion as a barrier and returns the activation's result.</summary>
@@ -422,7 +811,7 @@ public sealed partial class JsVm
         var (savedDepth, savedCounted) = FoldJitRecords(frames);
         try
         {
-            return RunPreparedBarrier(frame);
+            return CoerceReturn(frame, RunPreparedBarrier(frame));
         }
         finally
         {
