@@ -1473,9 +1473,14 @@ public sealed partial class JsVm
                         }
                     case Opcode.Sub:
                     case Opcode.Mul:
+                    case Opcode.Div:
                     case Opcode.Mod:
                     case Opcode.BitAnd:
                     case Opcode.BitOr:
+                    case Opcode.BitXor:
+                    case Opcode.Shl:
+                    case Opcode.Shr:
+                    case Opcode.Ushr:
                         if (TryNumberBinary(op, stack, sp))
                         {
                             sp--;
@@ -1501,16 +1506,11 @@ public sealed partial class JsVm
                     // Numeric/bitwise operators — executed out-of-line so
                     // their per-arm locals stay off this frame (see ExecArith;
                     // same reasoning as DispatchCold).
-                    case Opcode.Div:
                     case Opcode.Pow:
                     case Opcode.Neg:
                     case Opcode.UnaryPlus:
                     case Opcode.ToNumeric:
-                    case Opcode.BitXor:
                     case Opcode.BitNot:
-                    case Opcode.Shl:
-                    case Opcode.Shr:
-                    case Opcode.Ushr:
                         ExecArith(op, frame, ref stack, ref sp, ref maxSp);
                         break;
 
@@ -4742,6 +4742,9 @@ public sealed partial class JsVm
             case Opcode.Mul:
                 left = JsValue.Number(a * b);
                 break;
+            case Opcode.Div:
+                left = JsValue.Number(a / b);
+                break;
             case Opcode.Mod:
                 left = JsValue.Number(NumberRemainder(a, b));
                 break;
@@ -4750,6 +4753,18 @@ public sealed partial class JsVm
                 break;
             case Opcode.BitOr:
                 left = JsValue.Number(NumberToInt32(a) | NumberToInt32(b));
+                break;
+            case Opcode.BitXor:
+                left = JsValue.Number(NumberToInt32(a) ^ NumberToInt32(b));
+                break;
+            case Opcode.Shl:
+                left = JsValue.Number(NumberToInt32(a) << (NumberToInt32(b) & 31));
+                break;
+            case Opcode.Shr:
+                left = JsValue.Number(NumberToInt32(a) >> (NumberToInt32(b) & 31));
+                break;
+            case Opcode.Ushr:
+                left = JsValue.Number((uint)NumberToInt32(a) >> (NumberToInt32(b) & 31));
                 break;
             // A NaN operand makes every C# comparison but != false, as in JS.
             case Opcode.StrictEq:
