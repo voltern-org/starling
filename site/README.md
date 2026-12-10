@@ -42,6 +42,7 @@ Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` W
 - `index.html` is the home page.
 - `docs/cli/index.html` is the reference for the `starling` command. It repeats [the tool's NuGet readme](../docs/packages/Starling.md), so change both together.
 - `docs/engine/index.html` shows how to embed the engine and test with it. It repeats [the engine's NuGet readme](../docs/packages/Starling.Engine.md), so change both together.
+- `llms.txt` describes the site for language models, in the format at llmstxt.org. It lists each docs page, so add a line when you add a page.
 - `css/styles.css` holds the styles.
 - `js/tabs.js` runs the language tabs on the engine docs page.
 - `js/inspect.js` runs inspect mode. Press I, or use the Inspect button, to see layout boxes.

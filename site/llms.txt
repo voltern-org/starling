@@ -1,0 +1,42 @@
+# Starling
+
+> Starling is a web browser engine written in .NET. It loads real web pages and draws them. No Chromium, WebKit, or Gecko inside. Run it from the command line, test pages with it in .NET, embed it in an app from most programming languages, hand it to an agent through its Model Context Protocol (MCP) server, or build a browser on it.
+
+- Starling is not a sandbox. Load only pages you trust.
+- The engine runs in the host process. A page session has no window. The host shows the frames it renders.
+- Page time moves only when the host advances it. There is no background frame loop.
+- Install the command with `dotnet tool install --global Starling`. It needs the .NET SDK, version 10 or later.
+- Add the engine to a .NET project with `dotnet add package Starling.Engine`. The package targets .NET 11.
+- Other languages call the engine through the C interface in `starling.h`.
+- Starling has its own HTML parser, DOM, CSS, layout, CPU paint and JavaScript engine. WebAssembly modules run on Wasmtime.
+
+## Docs
+
+- [The starling command](https://starlingbrowser.com/docs/cli/): install, commands, options, browse keys, shell completion and exit codes
+- [Embed the engine](https://starlingbrowser.com/docs/engine/): load a page from .NET or C, and test pages in a .NET test
+- [Page sessions](https://raw.githubusercontent.com/voltern-org/starling/main/docs/page-session.md): every `PageSession` call, who owns each result, and the current limits
+- [Model Context Protocol server](https://raw.githubusercontent.com/voltern-org/starling/main/docs/mcp.md): let an agent load pages, send input, read the page and take screenshots
+- [C interface](https://raw.githubusercontent.com/voltern-org/starling/main/src/Starling.Native/starling.h): each call's result, errors and thread rules
+- [JavaScript engine](https://raw.githubusercontent.com/voltern-org/starling/main/docs/javascript.md): language features and their limits
+
+## Packages
+
+- [Starling](https://raw.githubusercontent.com/voltern-org/starling/main/docs/packages/Starling.md): the `starling` .NET tool
+- [Starling.Engine](https://raw.githubusercontent.com/voltern-org/starling/main/docs/packages/Starling.Engine.md): the engine for .NET apps and tests
+- [Starling.Mcp.Browser](https://raw.githubusercontent.com/voltern-org/starling/main/docs/packages/Starling.Mcp.Browser.md): the MCP server for a page session
+
+## Samples
+
+- [MauiBrowser](https://github.com/voltern-org/starling/tree/main/samples/MauiBrowser): .NET MAUI browser, C#
+- [UnoBrowser](https://github.com/voltern-org/starling/tree/main/samples/UnoBrowser): Uno Platform browser, C#
+- [GooBrowser](https://github.com/voltern-org/starling/tree/main/samples/GooBrowser): Goo browser, C#
+- [ImGuiHost](https://github.com/voltern-org/starling/tree/main/samples/ImGuiHost): Dear ImGui host, C++
+- [SwiftHost](https://github.com/voltern-org/starling/tree/main/samples/SwiftHost): AppKit host, Swift
+- [GpuiHost](https://github.com/voltern-org/starling/tree/main/samples/GpuiHost): gpui host, Rust
+- [NativeHost](https://github.com/voltern-org/starling/tree/main/samples/NativeHost): C host
+
+## Build from source
+
+- [Source code](https://github.com/voltern-org/starling): the repository, under the Apache 2.0 license
+- [Build and check Starling](https://raw.githubusercontent.com/voltern-org/starling/main/docs/development.md): build, test and runtime checks
+- [Contributing](https://raw.githubusercontent.com/voltern-org/starling/main/CONTRIBUTING.md): Contributor License Agreement, generated code and third-party notices
