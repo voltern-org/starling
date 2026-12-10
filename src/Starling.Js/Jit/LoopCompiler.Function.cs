@@ -24,6 +24,12 @@ internal sealed partial class LoopCompiler
     private const int MaxFunctionStack = 256;
 
     private LocalBuilder _record = null!;
+
+    /// <summary>Slots the bytecode treats as captured, holding a
+    /// <see cref="Cell"/>. A compiled function creates no closure, so nothing
+    /// else can reach such a cell: its value lives in the slot's IL local, and
+    /// a deoptimization puts it in a new cell.</summary>
+    private readonly HashSet<int> _cellSlots = [];
     private LocalBuilder? _deoptFrame;
 
     /// <summary>Compiles <paramref name="chunk"/> as a whole for calls with
@@ -93,6 +99,13 @@ internal sealed partial class LoopCompiler
             if (ordered[i].Op is Opcode.DeclareLocalTdz or Opcode.LoadLocalChecked or Opcode.BindCallee)
             {
                 forced.Add(ordered[i].A);
+            }
+
+            if (ordered[i].Op is Opcode.InitCellLocal or Opcode.InitCellLocalTdz or Opcode.LoadCellLocal
+                or Opcode.LoadCellLocalChecked or Opcode.StoreCellLocal or Opcode.StoreCellLocalChecked or Opcode.RefreshLetBinding)
+            {
+                forced.Add(ordered[i].A);
+                _cellSlots.Add(ordered[i].A);
             }
         }
 
@@ -259,13 +272,24 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldarg, ArgFunctionFrames);
         _il.Emit(OpCodes.Ldfld, JitMembers.FramesFloor);
         _il.Emit(OpCodes.Blt_Un, limit);
+        // A call site that runs in a loop finds its callee in the record
+        // already; comparing first skips the GC write barrier of the store.
+        var record = _il.DeclareLocal(typeof(JitFrameRecord).MakeByRefType());
+        var same = _il.DefineLabel();
         EmitRecordAddress();
+        _il.Emit(OpCodes.Stloc, record);
+        _il.Emit(OpCodes.Ldloc, record);
+        _il.Emit(OpCodes.Ldfld, JitMembers.RecordFunction);
+        _il.Emit(OpCodes.Ldarg, ArgFn);
+        _il.Emit(OpCodes.Beq, same);
+        _il.Emit(OpCodes.Ldloc, record);
         _il.Emit(OpCodes.Ldarg, ArgFn);
         _il.Emit(OpCodes.Stfld, JitMembers.RecordFunction);
-        EmitRecordAddress();
-        _il.Emit(OpCodes.Ldc_I4_0);
-        _il.Emit(OpCodes.Stfld, JitMembers.RecordIp);
-        EmitRecordAddress();
+        _il.MarkLabel(same);
+
+        // Ip needs no reset: every throw through this activation comes from
+        // a call or helper that stores it first.
+        _il.Emit(OpCodes.Ldloc, record);
         _il.Emit(OpCodes.Ldc_I4_0);
         _il.Emit(OpCodes.Stfld, JitMembers.RecordCallIp);
         _il.Emit(OpCodes.Ldarg, ArgFunctionFrames);
@@ -381,6 +405,51 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Stfld, JitMembers.FramesDepth);
     }
 
+    /// <summary>Emits a cell opcode of a compiled function on the slot's IL
+    /// local (see <see cref="_cellSlots"/>). Returns false for any other opcode.</summary>
+    private bool EmitFunctionCellOp(Insn insn)
+    {
+        var top = _stack.Count - 1;
+        switch (insn.Op)
+        {
+            case Opcode.InitCellLocal:
+                EmitConstant(JsValue.Undefined);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                return true;
+            case Opcode.InitCellLocalTdz:
+                _il.Emit(OpCodes.Ldloc, _tdz);
+                _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                return true;
+            case Opcode.LoadCellLocal:
+            case Opcode.LoadCellLocalChecked:
+                _il.Emit(OpCodes.Ldloc, _slotLocals[insn.A]);
+                PushResult(LocalKind.Value);
+                if (insn.Op == Opcode.LoadCellLocalChecked)
+                {
+                    EmitTdzCheck(ValueLocal(top + 1), insn);
+                }
+
+                return true;
+            case Opcode.StoreCellLocalChecked:
+                EmitTdzCheck(_slotLocals[insn.A], insn);
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                _stack.RemoveAt(top);
+                return true;
+            case Opcode.StoreCellLocal:
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                _stack.RemoveAt(top);
+                return true;
+            case Opcode.RefreshLetBinding:
+                // Only a closure could hold the old cell.
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Pushes undefined for a JsValue, else zero of the representation.</summary>
     private void EmitDefault(LocalKind kind)
     {
@@ -421,6 +490,12 @@ internal sealed partial class LoopCompiler
             _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocals);
             _il.Emit(OpCodes.Ldc_I4, slot);
             EmitLoadAsValue(_slotLocals[slot], kind);
+            if (_cellSlots.Contains(slot))
+            {
+                _il.Emit(OpCodes.Newobj, JitMembers.NewCell);
+                _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+            }
+
             _il.Emit(OpCodes.Stelem, typeof(JsValue));
         }
 

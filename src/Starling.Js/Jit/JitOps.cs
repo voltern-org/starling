@@ -38,11 +38,19 @@ internal static class JitOps
     /// <summary>Whether <paramref name="d"/> is an int32 other than -0.</summary>
     public static bool IsInt32(double d) => IsExactInt32(d, Truncate(d));
 
-    /// <summary>§7.1.6 ToInt32. A double in the int32 range truncates
-    /// directly; NaN, infinities and the rest take the full modulo path.</summary>
+    /// <summary>§7.1.6 ToInt32. A finite double below 2^63 in magnitude
+    /// truncates to 64 bits, whose low 32 bits are the result; NaN,
+    /// infinities and the rest take the full modulo path.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int ToInt32(double d)
     {
+        if (Sse2.X64.IsSupported)
+        {
+            // The conversion yields long.MinValue for NaN and out-of-range values.
+            var wide = Sse2.X64.ConvertToInt64WithTruncation(Vector128.CreateScalarUnsafe(d));
+            return wide != long.MinValue ? unchecked((int)wide) : JsVm.JitToInt32(d);
+        }
+
         var truncated = Truncate(d);
         return truncated != int.MinValue ? truncated : JsVm.JitToInt32(d);
     }

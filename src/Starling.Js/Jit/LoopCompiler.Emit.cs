@@ -284,6 +284,11 @@ internal sealed partial class LoopCompiler
             return false;
         }
 
+        if (_function && EmitFunctionCellOp(insn))
+        {
+            return FallThrough(insn);
+        }
+
         var top = _stack.Count - 1;
         switch (insn.Op)
         {
@@ -999,9 +1004,10 @@ internal sealed partial class LoopCompiler
     // ----- Control flow -----
 
     /// <summary>Prepares for a helper call that can throw: the interpreter's
-    /// handler reads the throwing instruction from the frame and the locals
-    /// from the frame's slots. The method has no exception handler, so the
-    /// promoted locals stay in registers between these points.</summary>
+    /// handler reads the throwing instruction from the frame and, in a frame
+    /// with a try, the locals from the frame's slots. The method has no
+    /// exception handler, so the promoted locals stay in registers between
+    /// these points. A compiled function only records the instruction.</summary>
     private void StoreIp(int ip)
     {
         if (_function)
@@ -1015,7 +1021,11 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldarg, ArgFrame);
         _il.Emit(OpCodes.Ldc_I4, ip);
         _il.Emit(OpCodes.Stfld, JitMembers.FrameIp);
-        EmitWriteBackPromotedLocals();
+        if (_frameMayCatch)
+        {
+            EmitWriteBackPromotedLocals();
+        }
+
         EmitSyncGlobals();
     }
 

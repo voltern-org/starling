@@ -114,7 +114,17 @@ internal sealed class JitFrameStack
         Limit = saved.Limit;
         LogicalLimit = saved.LogicalLimit;
         Floor = saved.Floor;
-        Nest--;
+        if (--Nest == 0)
+        {
+            // Popped records would keep their functions, and so a page that
+            // was navigated away from, alive. Records are pushed contiguously
+            // and cleared here, so the first empty slot ends the used ones.
+            var records = Records;
+            for (var i = Depth; i < records.Length && records[i].Function is not null; i++)
+            {
+                records[i] = default;
+            }
+        }
     }
 
     /// <summary>Grows the record array when <see cref="Depth"/> reached its

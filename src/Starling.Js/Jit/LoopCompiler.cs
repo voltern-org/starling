@@ -58,11 +58,19 @@ internal sealed partial class LoopCompiler
     /// <summary>The argument count a function body is compiled for.</summary>
     private readonly int _argc;
 
+    /// <summary>Whether a throw may stop in the frame and let it read its
+    /// locals again: the chunk may enter a try. A byte search over the code
+    /// can also match an operand, which only costs the write-back below.
+    /// Without a try, a throw unwinds the whole frame, so a helper call needs
+    /// no write-back of the promoted locals.</summary>
+    private readonly bool _frameMayCatch;
+
     private LoopCompiler(Chunk chunk, int header, int end, int entrySp, int maxStack, LocalTyping typing,
         bool function = false, int argc = 0)
     {
         _function = function;
         _argc = argc;
+        _frameMayCatch = Array.IndexOf(chunk.Code, (byte)Opcode.EnterTry) >= 0;
         _chunk = chunk;
         _code = chunk.Code;
         _header = header;
@@ -668,16 +676,6 @@ internal sealed partial class LoopCompiler
                 insn.IsExit = _chunk.Constants[insn.A] is JsBigIntPlaceholder;
                 break;
 
-            // A compiled function keeps its locals in IL locals, so it has no
-            // slot a cell could live in; a function that creates no closure
-            // has no captured local anyway.
-            case Opcode.InitCellLocal:
-            case Opcode.InitCellLocalTdz:
-            case Opcode.LoadCellLocal:
-            case Opcode.LoadCellLocalChecked:
-            case Opcode.StoreCellLocal:
-            case Opcode.StoreCellLocalChecked:
-            case Opcode.RefreshLetBinding:
             case Opcode.DeclareGlobalVar:
                 insn.A = U16(ip + 1);
                 insn.Next = ip + 3;
@@ -701,6 +699,13 @@ internal sealed partial class LoopCompiler
             case Opcode.DeclareLocal:
             case Opcode.DeclareLocalTdz:
             case Opcode.LoadLocalChecked:
+            case Opcode.InitCellLocal:
+            case Opcode.InitCellLocalTdz:
+            case Opcode.LoadCellLocal:
+            case Opcode.LoadCellLocalChecked:
+            case Opcode.StoreCellLocal:
+            case Opcode.StoreCellLocalChecked:
+            case Opcode.RefreshLetBinding:
             case Opcode.LoadUpvalue:
             case Opcode.LoadUpvalueChecked:
             case Opcode.LoadUpvalueCell:

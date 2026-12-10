@@ -78,7 +78,6 @@ public sealed partial class JsVm
             if (RuntimeFeature.IsDynamicCodeCompiled && state.Compilations < JitFunctionState.MaxCompilations)
             {
                 state.Compilations++;
-                t_functionCompilations++;
                 state.Context ??= JitFunctionState.NewContext(chunk);
                 body = LoopCompiler.TryCompileFunction(chunk, state, args, out _);
             }
@@ -91,6 +90,7 @@ public sealed partial class JsVm
             return false;
         }
 
+        t_functionCompilations++;
         state.Entry.Set(args.Length, body);
         return true;
     }
