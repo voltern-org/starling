@@ -18,10 +18,16 @@ public static partial class WebAssemblyBinding
         "Refused to compile WebAssembly because neither 'unsafe-eval' nor 'wasm-unsafe-eval' is an allowed source of script.";
 
     private static readonly ConditionalWeakTable<JsRealm, Task> CompileHolds = new();
+    private static readonly ConditionalWeakTable<JsRealm, Func<IDisposable>> OwnerHolds = new();
 
     /// <summary>Holds the compiles that <paramref name="realm"/> starts from now on until
     /// <paramref name="release"/> completes. Tests use it to keep a compile in flight.</summary>
     internal static void HoldCompiles(JsRealm realm, Task release) => CompileHolds.AddOrUpdate(realm, release);
+
+    /// <summary>Keeps another loop busy, through a hold from <paramref name="hold"/>, until each
+    /// compile or instantiation that <paramref name="realm"/> starts has run its task or was dropped.
+    /// A worker's page counts its tasks only while they are queued from the page.</summary>
+    internal static void HoldOwnerWhileBusy(JsRealm realm, Func<IDisposable> hold) => OwnerHolds.AddOrUpdate(realm, hold);
 
     /// <summary>[WASM-JS-API] "asynchronously compile a WebAssembly module". A compile in flight
     /// counts as pending fetch work of <paramref name="runtime"/>. When the runtime's page or
@@ -38,6 +44,7 @@ public static partial class WebAssemblyBinding
         var refused = !StringCompilation.AllowsWasm(realm);
         var lifetime = WebSocketBinding.Lifetime(runtime);
         CompileHolds.TryGetValue(realm, out var hold);
+        var owner = OwnerHold.Take(realm, lifetime);
         var pending = FetchBinding.TrackFetch(runtime);
         _ = Task.Run(async () =>
         {
@@ -60,20 +67,27 @@ public static partial class WebAssemblyBinding
                 WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
                 {
                     registration.Dispose();
-                    if (lifetime.IsCancellationRequested)
+                    try
                     {
-                        outcome.Release();
-                        return;
-                    }
+                        if (lifetime.IsCancellationRequested)
+                        {
+                            outcome.Release();
+                            return;
+                        }
 
-                    switch (outcome)
+                        switch (outcome)
+                        {
+                            case WasmCompileOutcome.Compiled compiled:
+                                StreamPromises.Resolve(realm, promise, JsValue.Object(new WasmModuleObject(moduleProto, compiled.Module)));
+                                break;
+                            case WasmCompileOutcome.Failed failed:
+                                StreamPromises.Reject(realm, promise, NewWasmError(compileErrorProto, failed.Message));
+                                break;
+                        }
+                    }
+                    finally
                     {
-                        case WasmCompileOutcome.Compiled compiled:
-                            StreamPromises.Resolve(realm, promise, JsValue.Object(new WasmModuleObject(moduleProto, compiled.Module)));
-                            break;
-                        case WasmCompileOutcome.Failed failed:
-                            StreamPromises.Reject(realm, promise, NewWasmError(compileErrorProto, failed.Message));
-                            break;
+                        owner.ReleaseAfterTask(realm);
                     }
                 }));
             }
@@ -123,29 +137,33 @@ public static partial class WebAssemblyBinding
         }
 
         var lifetime = WebSocketBinding.Lifetime(runtime);
+        var owner = OwnerHold.Take(realm, lifetime);
         var registration = lifetime.Register(linker.Dispose);
         WindowEventLoop.Post(realm, () => runtime.WithActiveVm(() =>
         {
             registration.Dispose();
             using (linker)
             {
-                if (lifetime.IsCancellationRequested)
-                {
-                    return;
-                }
-
                 try
                 {
-                    StreamPromises.Resolve(realm, promise, JsValue.Object(instantiate(linker)));
+                    if (!lifetime.IsCancellationRequested)
+                    {
+                        StreamPromises.Resolve(realm, promise, JsValue.Object(instantiate(linker)));
+                    }
                 }
                 catch (Exception ex)
                 {
                     StreamPromises.Reject(realm, promise, RejectionReason(realm, ex));
                 }
+                finally
+                {
+                    owner.ReleaseAfterTask(realm);
+                }
             }
         }));
         return promise;
     }
+
 
     /// <summary>[WASM-JS-API] "instantiate a promise of a module".</summary>
     private static JsPromise InstantiatePromiseOfModule(
@@ -167,6 +185,42 @@ public static partial class WebAssemblyBinding
 
     private static JsValue RejectionReason(JsRealm realm, Exception ex) =>
         ex is JsThrow thrown ? thrown.Value : realm.NewTypeError(ex.Message);
+
+    /// <summary>A hold from <see cref="HoldOwnerWhileBusy"/>. It ends once: after the task that
+    /// settles the promise and that task's microtasks, or when the realm's lifetime ends.</summary>
+    private sealed class OwnerHold
+    {
+        private static readonly OwnerHold None = new(null, CancellationToken.None);
+
+        private IDisposable? _hold;
+        private readonly CancellationTokenRegistration _shutdown;
+
+        private OwnerHold(IDisposable? hold, CancellationToken lifetime)
+        {
+            _hold = hold;
+            _shutdown = hold is null ? default : lifetime.Register(Release);
+        }
+
+        public static OwnerHold Take(JsRealm realm, CancellationToken lifetime) =>
+            OwnerHolds.TryGetValue(realm, out var hold) ? new OwnerHold(hold(), lifetime) : None;
+
+        public void ReleaseAfterTask(JsRealm realm)
+        {
+            if (Volatile.Read(ref _hold) is not null)
+            {
+                WindowEventLoop.Post(realm, Release);
+            }
+        }
+
+        private void Release()
+        {
+            if (Interlocked.Exchange(ref _hold, null) is { } hold)
+            {
+                _shutdown.Unregister();
+                hold.Dispose();
+            }
+        }
+    }
 
     /// <summary>The result of compiling bytes off the script thread.</summary>
     private abstract record WasmCompileOutcome

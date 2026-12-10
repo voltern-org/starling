@@ -267,6 +267,7 @@ internal sealed class DedicatedWorkerScope
         CryptoBinding.Install(_runtime);
         FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _origin);
         WebAssemblyBinding.Install(_runtime);
+        WebAssemblyBinding.HoldOwnerWhileBusy(realm, _owner.HoldPage);
         // Violation events fire only in windows.
         StringCompilation.Install(realm, () => Policies, static _ => { });
         TrustedTypesBindings.Install(realm);

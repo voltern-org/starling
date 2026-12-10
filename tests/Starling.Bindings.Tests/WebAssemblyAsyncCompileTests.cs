@@ -106,7 +106,7 @@ public sealed class WebAssemblyAsyncCompileTests
                 0x01,0x04,0x01,0x60,0x00,0x00,
                 0x02,0x09,0x01,0x03,0x65,0x6e,0x76,0x01,0x66,0x00,0x00
             ]));
-            WebAssembly.instantiate(module, {}).catch(function (error) {
+            WebAssembly.instantiate(module, { env: {} }).catch(function (error) {
                 log('rejected:' + (error instanceof WebAssembly.LinkError));
             });
             """);
@@ -114,6 +114,35 @@ public sealed class WebAssemblyAsyncCompileTests
         page.PumpUntilIdle();
 
         page.Log.Should().Equal("rejected:true");
+    }
+
+    [SpecFact]
+    [Spec("wasm-js-api", JsApi + "#asynchronously-instantiate-a-webassembly-module")]
+    public async Task Instantiations_in_flight_together_each_link_their_own_imports()
+    {
+        using var page = NewPage();
+        // (module (import "env" "f" (func (result i32))) (func (export "g") (result i32) call 0))
+        page.Run("""
+            var module = new WebAssembly.Module(new Uint8Array([
+                0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,
+                0x01,0x05,0x01,0x60,0x00,0x01,0x7f,
+                0x02,0x09,0x01,0x03,0x65,0x6e,0x76,0x01,0x66,0x00,0x00,
+                0x03,0x02,0x01,0x00,
+                0x07,0x05,0x01,0x01,0x67,0x00,0x01,
+                0x0a,0x06,0x01,0x04,0x00,0x10,0x00,0x0b
+            ]));
+            Promise.all([
+                WebAssembly.instantiate(module, { env: { f: function () { return 1; } } }),
+                WebAssembly.instantiate(module, { env: { f: function () { return 2; } } }),
+                WebAssembly.instantiate(addBytes()),
+            ]).then(function (results) {
+                log([results[0].exports.g(), results[1].exports.g(), results[2].instance.exports.add(1, 1)].join(','));
+            });
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("1,2,2");
     }
 
     [SpecFact]
@@ -243,6 +272,34 @@ public sealed class WebAssemblyAsyncCompileTests
 
         page.Log.Should().BeEmpty();
         page.Errors.Should().BeEmpty();
+    }
+
+    [SpecFact]
+    [Spec("wasm-js-api", JsApi + "#asynchronously-compile-a-webassembly-module")]
+    public async Task A_result_already_queued_when_its_realm_shuts_down_is_dropped()
+    {
+        // A realm with no session runs posted tasks as microtasks, so the queued result
+        // runs at the next drain, after the shutdown.
+        var env = FetchTests.NewEnv("https://example.test/");
+        var release = new TaskCompletionSource();
+        WebAssemblyBinding.HoldCompiles(env.Runtime.Realm, release.Task);
+        FetchTests.Eval(env.Runtime, AddModule + """
+            globalThis.outcome = 'pending';
+            WebAssembly.compile(addBytes()).then(function () { globalThis.outcome = 'compiled'; });
+            """);
+        release.SetResult();
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (FetchBinding.HasPendingFetches(env.Runtime))
+        {
+            clock.ElapsedMilliseconds.Should().BeLessThan(10_000, "the held compile never finished");
+            await Task.Delay(5);
+        }
+
+        WebSocketBinding.Shutdown(env.Runtime);
+        await FetchTests.PumpUntil(env.Runtime, static () => false, timeoutMs: 100);
+
+        env.Runtime.GetGlobal("outcome").AsString.Should().Be("pending");
     }
 
     private static Starling.Js.Runtime.JsRealm PageRealm(SessionPage page) =>
