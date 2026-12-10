@@ -1157,6 +1157,7 @@ public static class RegExpCtor
             {
                 sb.Append(s, nextSourcePosition, position - nextSourcePosition);
                 sb.Append(replacementText);
+                StringCtor.CheckLength(realm, sb);
                 nextSourcePosition = position + matchLength;
             }
         }
@@ -1200,7 +1201,9 @@ public static class RegExpCtor
         // do a single-pass whole-string replace (the .NET engine): delegate the
         // whole operation, skipping the per-match scan and its allocations. The
         // Pike VM returns null here so its (already light) scan runs below.
-        if (!functional && replStr is not null && replStr.IndexOf('$') < 0)
+        // A result that could pass the longest string runs the checked scan.
+        if (!functional && replStr is not null && replStr.IndexOf('$') < 0
+            && (long)(s.Length + 1) * replStr.Length + s.Length <= JsValue.MaxStringLength)
         {
             var whole = re.Compiled.TryReplaceLiteral(s, replStr, global);
             if (whole is not null)
@@ -1230,7 +1233,8 @@ public static class RegExpCtor
                     // Forward scan ⇒ matchStart >= nextSourcePosition always.
                     sb ??= new StringBuilder(s.Length + 16);
                     sb.Append(s, nextSourcePosition, matchStart - nextSourcePosition);
-                    sb.Append(GetSubstitutionFast(replStr!, s, matchStart, matchEnd, spans, captureCount));
+                    sb.Append(GetSubstitutionFast(realm, replStr!, s, matchStart, matchEnd, spans, captureCount));
+                    StringCtor.CheckLength(realm, sb);
                     nextSourcePosition = matchStart + matchLen;
                 }
 
@@ -1254,6 +1258,7 @@ public static class RegExpCtor
                     sb ??= new StringBuilder(s.Length + 16);
                     sb.Append(s, nextSourcePosition, m[0] - nextSourcePosition);
                     sb.Append(replacementText);
+                    StringCtor.CheckLength(realm, sb);
                     nextSourcePosition = m[1];
                 }
             }
@@ -1296,7 +1301,7 @@ public static class RegExpCtor
     // §22.2.6.11.1 GetSubstitution working directly off match spans + the source
     // string (no captures list, no exec-result object). $<name> is treated as
     // literal — the fast path only runs when the regex has no named captures.
-    private static string GetSubstitutionFast(string replacement, string str, int matchStart, int matchEnd, int[] spans, int captureCount)
+    private static string GetSubstitutionFast(JsRealm realm, string replacement, string str, int matchStart, int matchEnd, int[] spans, int captureCount)
     {
         // No '$' ⇒ the replacement is literal (the common case, e.g. "0"); skip
         // the StringBuilder entirely.
@@ -1305,24 +1310,41 @@ public static class RegExpCtor
             return replacement;
         }
 
+        // Measure first: each token can copy the whole subject, so a short
+        // replacement can ask for more than the longest string.
+        var length = SubstituteFast(null, replacement, str, matchStart, matchEnd, spans, captureCount);
+        if (length > JsValue.MaxStringLength)
+        {
+            throw new JsThrow(realm.NewRangeError("Invalid string length"));
+        }
+
+        var sb = new StringBuilder((int)length);
+        SubstituteFast(sb, replacement, str, matchStart, matchEnd, spans, captureCount);
+        return sb.ToString();
+    }
+
+    /// <summary>Appends the substitution to <paramref name="sb"/>, or only
+    /// measures it when <paramref name="sb"/> is null. Returns its length.</summary>
+    private static long SubstituteFast(StringBuilder? sb, string replacement, string str, int matchStart, int matchEnd, int[] spans, int captureCount)
+    {
+        long length = 0;
         int position = matchStart;
         int tailPos = matchEnd;
-        var sb = new StringBuilder(replacement.Length + 8);
         for (var i = 0; i < replacement.Length; i++)
         {
-            if (replacement[i] != '$' || i + 1 >= replacement.Length) { sb.Append(replacement[i]); continue; }
+            if (replacement[i] != '$' || i + 1 >= replacement.Length) { Put(sb, ref length, replacement, i, 1); continue; }
             var next = replacement[i + 1];
             switch (next)
             {
-                case '$': sb.Append('$'); i++; break;
-                case '&': sb.Append(str, matchStart, matchEnd - matchStart); i++; break;
-                case '`': sb.Append(str, 0, position); i++; break;
-                case '\'': sb.Append(str, tailPos, str.Length - tailPos); i++; break;
+                case '$': Put(sb, ref length, replacement, i, 1); i++; break;
+                case '&': Put(sb, ref length, str, matchStart, matchEnd - matchStart); i++; break;
+                case '`': Put(sb, ref length, str, 0, position); i++; break;
+                case '\'': Put(sb, ref length, str, tailPos, str.Length - tailPos); i++; break;
                 // No named captures here, so $<name> is literal $<name> (GetSubstitution
                 // §22.2.6.11.1: refReplacement is "$<" when namedCaptures is undefined).
                 // Emit "$<" and let the loop copy the rest of the token verbatim — emitting
                 // only "$" would drop the "<" and corrupt the replacement (e.g. "$<x>"→"$x>").
-                case '<': sb.Append('$').Append('<'); i++; break;
+                case '<': Put(sb, ref length, replacement, i, 2); i++; break;
                 default:
                     if (next >= '0' && next <= '9')
                     {
@@ -1338,18 +1360,25 @@ public static class RegExpCtor
                             int cs = spans[2 * n], ce = spans[2 * n + 1];
                             if (cs >= 0)
                             {
-                                sb.Append(str, cs, ce - cs);
+                                Put(sb, ref length, str, cs, ce - cs);
                             }
 
                             i += consumed;
                         }
-                        else { sb.Append('$').Append(next); i++; }
+                        else { Put(sb, ref length, replacement, i, 2); i++; }
                     }
-                    else { sb.Append('$').Append(next); i++; }
+                    else { Put(sb, ref length, replacement, i, 2); i++; }
                     break;
             }
         }
-        return sb.ToString();
+
+        return length;
+    }
+
+    private static void Put(StringBuilder? sb, ref long length, string source, int start, int count)
+    {
+        length += count;
+        sb?.Append(source, start, count);
     }
 
     private static double ToLengthLocal(JsValue v)
@@ -1446,6 +1475,8 @@ public static class RegExpCtor
                     }
                     break;
             }
+
+            StringCtor.CheckLength(realm, sb);
         }
         return sb.ToString();
     }

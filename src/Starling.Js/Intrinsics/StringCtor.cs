@@ -18,6 +18,16 @@ public static class StringCtor
     // a RangeError instead of a .NET exception.
     private const int MaxRepeatLength = 1 << 28;
 
+    /// <summary>Stops a result that has grown past the longest string the
+    /// engine holds, so a builder that a replacement expands stops growing.</summary>
+    internal static void CheckLength(JsRealm realm, StringBuilder sb)
+    {
+        if (sb.Length > JsValue.MaxStringLength)
+        {
+            throw new JsThrow(realm.NewRangeError("Invalid string length"));
+        }
+    }
+
     public static void Install(JsRealm realm)
     {
         ArgumentNullException.ThrowIfNull(realm);
@@ -781,6 +791,11 @@ public static class StringCtor
             }
 
             var text = ReplacementText(realm, replacement, replStr, search, pos, s);
+            if ((long)s.Length - search.Length + text.Length > JsValue.MaxStringLength)
+            {
+                throw new JsThrow(realm.NewRangeError("Invalid string length"));
+            }
+
             return JsValue.String(string.Concat(s.AsSpan(0, pos), text, s.AsSpan(pos + search.Length)));
         }
 
@@ -790,6 +805,7 @@ public static class StringCtor
             for (var i = 0; i <= s.Length; i++)
             {
                 sbEmpty.Append(ReplacementText(realm, replacement, replStr, search, i, s));
+                CheckLength(realm, sbEmpty);
                 if (i < s.Length)
                 {
                     sbEmpty.Append(s[i]);
@@ -810,6 +826,7 @@ public static class StringCtor
 
             sb.Append(s, cursor, pos - cursor);
             sb.Append(ReplacementText(realm, replacement, replStr, search, pos, s));
+            CheckLength(realm, sb);
             cursor = pos + search.Length;
         }
         sb.Append(s, cursor, s.Length - cursor);
@@ -824,10 +841,10 @@ public static class StringCtor
                 new[] { JsValue.String(matched), JsValue.Number(position), JsValue.String(whole) });
             return ToStringArg(realm, result);
         }
-        return GetSubstitution(replStr, matched, position, whole);
+        return GetSubstitution(realm, replStr, matched, position, whole);
     }
 
-    private static string GetSubstitution(string replacement, string matched, int position, string whole)
+    private static string GetSubstitution(JsRealm realm, string replacement, string matched, int position, string whole)
     {
         if (!replacement.Contains('$'))
         {
@@ -853,6 +870,8 @@ public static class StringCtor
                     sb.Append('$').Append(next);
                     break;
             }
+
+            CheckLength(realm, sb);
         }
         return sb.ToString();
     }

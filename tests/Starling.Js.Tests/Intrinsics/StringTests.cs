@@ -270,6 +270,18 @@ public class StringTests
             .AsString.Should().Be("RangeError");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getsubstitution", "GetSubstitution")]
+    public void Replacement_tokens_substitute_and_stop_at_the_longest_string()
+    {
+        // 2^15 "$1" tokens that each copy 2^20 code units ask for 2^35 code
+        // units. Expected values come from Node.js.
+        Eval("var x = '1'.repeat(2 ** 20); try { x.replace(/(.+)/g, '$1'.repeat(2 ** 15)); 'no throw'; } catch (e) { e.constructor.name; }")
+            .AsString.Should().Be("RangeError");
+        Eval("'xabcy'.replace(/(b)(c)?/g, '[$1$2$&$`$\\'$$$<n>$9]') + '|' + 'aXbXc'.replace(/X/g, '$`')")
+            .AsString.Should().Be("xa[bcbcxay$$<n>$9]y|aabaXbc");
+    }
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

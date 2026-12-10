@@ -103,7 +103,7 @@ public readonly struct JsValue : IEquatable<JsValue>
 
     /// <summary>The largest .NET string; above it <see cref="string.Concat(string, string)"/>
     /// throws, as before concatenation nodes existed.</summary>
-    private const int MaxStringLength = 0x3FFFFFDF;
+    internal const int MaxStringLength = 0x3FFFFFDF;
 
     /// <summary>ToString(a) + ToString(b) for primitives (§13.15.3 step for
     /// string concatenation). String operands are linked without copying.</summary>
