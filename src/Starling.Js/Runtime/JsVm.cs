@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -992,16 +991,16 @@ public sealed partial class JsVm
             Chunk = chunk,
             Code = chunk.Code,
             Constants = chunk.Constants,
-            // Operand stack rented from the shared array pool. Rented small
+            // Operand stack rented from FrameArrayPool. Rented small
             // (InitialStackSlots) and grown by GrowStack when a Push runs out
             // of room, up to the MaxStack logical ceiling. It is returned
             // via Finish at every normal exit; a suspended frame keeps its
             // (possibly grown) stack until completion. MaxSp tracks the
             // high-water slot so Finish clears only the touched region.
-            Stack = restored?.Stack ?? ArrayPool<JsValue>.Shared.Rent(InitialStackSlots),
+            Stack = restored?.Stack ?? FrameArrayPool.Rent(InitialStackSlots),
             Sp = restored?.Sp ?? 0,
             MaxSp = restored?.MaxSp ?? 0,
-            // Locals rented from the same shared pool as the operand stack
+            // Locals rented from the same pool as the operand stack
             // (measured ~358 MB/page-load of JsValue[] churn on x.com). The
             // rented array is OVERSIZED: every consumer must bound itself by
             // chunk.LocalCount, never Locals.Length. Returned by ReleaseFrame /
@@ -5210,7 +5209,7 @@ public sealed partial class JsVm
             throw new StackOverflowException("JS stack overflow");
         }
 
-        var grown = ArrayPool<JsValue>.Shared.Rent(Math.Min(stack.Length * 2, MaxStack));
+        var grown = FrameArrayPool.Rent(Math.Min(stack.Length * 2, MaxStack));
         System.Array.Copy(stack, grown, sp);
         Finish(stack, maxSp, JsValue.Undefined);
         frame.Stack = grown;
@@ -5276,11 +5275,11 @@ public sealed partial class JsVm
             System.Array.Clear(stack, 0, maxSp);
         }
 
-        ArrayPool<JsValue>.Shared.Return(stack);
+        FrameArrayPool.Return(stack);
         return result;
     }
 
-    /// <summary>Rent a frame's locals array from the shared pool (sized ≥
+    /// <summary>Rent a frame's locals array from FrameArrayPool (sized ≥
     /// <paramref name="localCount"/>, so OVERSIZED — consumers bound by
     /// <see cref="Chunk.LocalCount"/>, never by Length). No clear on rent:
     /// every pool return path (<see cref="Finish"/>, <see cref="ReleaseLocals"/>)
@@ -5289,7 +5288,7 @@ public sealed partial class JsVm
     /// like the <c>new JsValue[]</c> it replaces.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue[] RentLocals(int localCount)
-        => ArrayPool<JsValue>.Shared.Rent(Math.Max(localCount, 1));
+        => FrameArrayPool.Rent(localCount);
 
     /// <summary>Return a popping frame's pooled locals array, clearing the
     /// addressed region (slots 0..LocalCount) so the pool never pins JS
@@ -5312,7 +5311,7 @@ public sealed partial class JsVm
             System.Array.Clear(locals, 0, n);
         }
 
-        ArrayPool<JsValue>.Shared.Return(locals);
+        FrameArrayPool.Return(locals);
     }
 
     // ---- wp:M3-84 Stage B — trampoline push/pop helpers ---------------------
