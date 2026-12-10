@@ -1,0 +1,57 @@
+<Project Sdk="NetWasm.Sdk/0.16.1">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net10.0-netwasm</TargetFramework>
+    <LangVersion>15.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <EngineSource>$(MSBuildThisFileDirectory)../../../src/</EngineSource>
+    <SixLaborsLicenseFile>$(MSBuildThisFileDirectory)../../../sixlabors.lic</SixLaborsLicenseFile>
+    <BackendSource>$(EngineSource)Starling.Paint/Backend/ImageSharpBackend.cs</BackendSource>
+    <BackendForWasm>$(MSBuildThisFileDirectory)obj/ImageSharpBackend.wasm.cs</BackendForWasm>
+    <EngineExclude>$(BackendSource);$(EngineSource)**/obj/**;$(EngineSource)**/bin/**</EngineExclude>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(EngineSource)Starling.Common/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Common" />
+    <Compile Include="$(EngineSource)Starling.Url/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Url" />
+    <Compile Include="$(EngineSource)Starling.RegExp/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.RegExp" />
+    <Compile Include="$(EngineSource)Starling.Dom/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Dom" />
+    <Compile Include="$(EngineSource)Starling.Css/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Css" />
+    <Compile Include="$(EngineSource)Starling.Html/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Html" />
+    <Compile Include="$(EngineSource)Starling.Layout/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Layout" />
+    <Compile Include="$(EngineSource)Starling.Codecs/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Codecs" />
+    <Compile Include="$(EngineSource)Starling.Paint/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Paint" />
+    <EmbeddedResource Include="$(EngineSource)Starling.Paint/Resources/Fonts/**/*.ttf" />
+    <EmbeddedResource Include="$(EngineSource)Starling.Codecs/Probes/probe.avif" LogicalName="Starling.Codecs.Probes.probe.avif" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.9" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="4.1.4" />
+    <PackageReference Include="SixLabors.Fonts" Version="3.2.2-alpha.0.7" />
+    <PackageReference Include="SixLabors.ImageSharp.Drawing" Version="3.1.3" />
+    <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" Version="1.1.3" />
+  </ItemGroup>
+
+  <!-- The module has no WebGPU, and the NetWasm compiler rejects two expressions in the paint backend,
+       so the build compiles an edited copy of that one file. -->
+  <Target Name="EditBackendForWasm" BeforeTargets="CoreCompile" Inputs="$(BackendSource);$(MSBuildThisFileFullPath)" Outputs="$(BackendForWasm)">
+    <PropertyGroup>
+      <_Backend>$([System.IO.File]::ReadAllText('$(BackendSource)'))</_Backend>
+      <_Backend>$([System.Text.RegularExpressions.Regex]::Replace($(_Backend), `private static readonly Lazy.WebGPUEnvironmentError. _webGpuAvailability = [^\n]*\n`, ``))</_Backend>
+      <_Backend>$(_Backend.Replace(`_webGpuAvailability.Value`, `WebGPUEnvironment.ProbeAvailability()`))</_Backend>
+      <_Backend>$(_Backend.Replace(`return _useWebGpu`, `return false`))</_Backend>
+      <_Backend>$(_Backend.Replace(`(pixels).Fill`, `(pixels.AsSpan()).Fill`))</_Backend>
+    </PropertyGroup>
+    <Error Condition="$(_Backend.Contains(`_webGpuAvailability`)) or !$(_Backend.Contains(`return false`)) or !$(_Backend.Contains(`(pixels.AsSpan()).Fill`))"
+           Text="$(BackendSource) no longer has the lines that EditBackendForWasm replaces." />
+    <WriteLinesToFile File="$(BackendForWasm)" Lines="$([MSBuild]::Escape($(_Backend)))" Overwrite="true" />
+  </Target>
+  <Target Name="CompileBackendForWasm" BeforeTargets="CoreCompile" DependsOnTargets="EditBackendForWasm">
+    <ItemGroup>
+      <Compile Include="$(BackendForWasm)" />
+    </ItemGroup>
+  </Target>
+</Project>
