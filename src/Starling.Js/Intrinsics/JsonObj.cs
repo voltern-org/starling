@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -226,10 +227,34 @@ public static class JsonObj
 
     private sealed class JsonParser
     {
+        /// <summary>Chars that end the plain run of a string token.</summary>
+        private static readonly SearchValues<char> StringStops = SearchValues.Create(
+            "\"\\\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F" +
+            "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
+
+        // Keys and short values repeat across the records of a document, so
+        // each distinct short text is allocated once per parse.
+        private const int MaxCachedStringLength = 32;
+        private const int MaxCachedStrings = 4096;
+
+        // An object takes its final shape at once when it has at most this
+        // many members; the duplicate-key check below is quadratic in it.
+        private const int MaxBulkMembers = 32;
+
         private readonly string _src;
         private readonly JsRealm _realm;
         private bool _withRecords;
         private int _pos;
+
+        // Members of the containers still open, innermost last. A container
+        // builds from its own range when it closes.
+        private string[] _keys = new string[64];
+        private JsValue[] _values = new JsValue[64];
+        private int _top;
+
+        private Dictionary<string, string>? _strings;
+        private Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> _stringLookup;
+        private StringBuilder? _escaped;
 
         public JsonParser(string src, JsRealm realm)
         {
@@ -375,13 +400,30 @@ public static class JsonObj
             }
 
             var lex = _src.AsSpan(start, _pos - start);
-            return JsValue.Number(double.Parse(lex, NumberStyles.Float, CultureInfo.InvariantCulture));
+            return JsValue.Number(NumberConversion.TryParseDecimalFast(lex, out var fast)
+                ? fast
+                : double.Parse(lex, NumberStyles.Float, CultureInfo.InvariantCulture));
         }
 
         private string ParseString()
         {
             _pos++; // '"'
-            var sb = new StringBuilder();
+            var rest = _src.AsSpan(_pos);
+            var stop = rest.IndexOfAny(StringStops);
+            if (stop >= 0 && rest[stop] == '"')
+            {
+                _pos += stop + 1;
+                return CachedString(rest[..stop]);
+            }
+
+            var sb = _escaped ??= new StringBuilder();
+            sb.Clear();
+            if (stop > 0)
+            {
+                sb.Append(rest[..stop]);
+                _pos += stop;
+            }
+
             while (_pos < _src.Length)
             {
                 var c = _src[_pos++];
@@ -397,7 +439,12 @@ public static class JsonObj
 
                 if (c != '\\')
                 {
-                    sb.Append(c);
+                    // Copy the plain run up to the next quote, escape or control char.
+                    var run = _src.AsSpan(_pos - 1);
+                    var end = run[1..].IndexOfAny(StringStops);
+                    var take = end < 0 ? run.Length : end + 1;
+                    sb.Append(run[..take]);
+                    _pos += take - 1;
                     continue;
                 }
 
@@ -440,24 +487,66 @@ public static class JsonObj
             throw Syntax("Unterminated string");
         }
 
+        private string CachedString(ReadOnlySpan<char> text)
+        {
+            if (text.IsEmpty)
+            {
+                return string.Empty;
+            }
+
+            if (text.Length > MaxCachedStringLength)
+            {
+                return new string(text);
+            }
+
+            if (_strings is null)
+            {
+                _strings = new Dictionary<string, string>(StringComparer.Ordinal);
+                _stringLookup = _strings.GetAlternateLookup<ReadOnlySpan<char>>();
+            }
+
+            if (_stringLookup.TryGetValue(text, out var cached))
+            {
+                return cached;
+            }
+
+            var s = new string(text);
+            if (_strings.Count < MaxCachedStrings)
+            {
+                _strings.Add(s, s);
+            }
+
+            return s;
+        }
+
+        private void PushMember(string? key, JsValue value)
+        {
+            if (_top == _values.Length)
+            {
+                Array.Resize(ref _values, _top * 2);
+                Array.Resize(ref _keys, _top * 2);
+            }
+
+            _keys[_top] = key!;
+            _values[_top++] = value;
+        }
+
         private JsValue ParseArray(out ParseRecord? record)
         {
             EnsureStackForNesting(_realm);
             _pos++; // '['
-            var arr = new JsArray(_realm);
-            var value = JsValue.Object(arr);
+            var start = _top;
             var elements = _withRecords ? new List<ParseRecord>() : null;
-            record = elements is null ? null : new ArrayRecord(value, elements);
             SkipWhitespace();
             if (_pos < _src.Length && _src[_pos] == ']')
             {
                 _pos++;
-                return value;
+                return CloseArray(start, elements, out record);
             }
 
             while (true)
             {
-                arr.Push(ParseValue(out var elementRecord));
+                PushMember(null, ParseValue(out var elementRecord));
                 elements?.Add(Recorded(elementRecord));
                 SkipWhitespace();
                 if (_pos >= _src.Length)
@@ -468,7 +557,7 @@ public static class JsonObj
                 var c = _src[_pos++];
                 if (c == ']')
                 {
-                    return value;
+                    return CloseArray(start, elements, out record);
                 }
 
                 if (c != ',')
@@ -478,19 +567,35 @@ public static class JsonObj
             }
         }
 
+        // No script runs while the parser builds, so creating each container
+        // when it closes, rather than when it opens, is not observable.
+        private JsValue CloseArray(int start, List<ParseRecord>? elements, out ParseRecord? record)
+        {
+            var count = _top - start;
+            var arr = new JsArray(_realm, count);
+            for (var i = start; i < _top; i++)
+            {
+                arr.Push(_values[i]);
+            }
+
+            Array.Clear(_values, start, count);
+            _top = start;
+            var value = JsValue.Object(arr);
+            record = elements is null ? null : new ArrayRecord(value, elements);
+            return value;
+        }
+
         private JsValue ParseObject(out ParseRecord? record)
         {
             EnsureStackForNesting(_realm);
             _pos++; // '{'
-            var obj = _realm.NewOrdinaryObject();
-            var value = JsValue.Object(obj);
+            var start = _top;
             var entries = _withRecords ? new Dictionary<string, ParseRecord>(StringComparer.Ordinal) : null;
-            record = entries is null ? null : new ObjectRecord(value, entries);
             SkipWhitespace();
             if (_pos < _src.Length && _src[_pos] == '}')
             {
                 _pos++;
-                return value;
+                return CloseObject(start, entries, out record);
             }
 
             while (true)
@@ -510,10 +615,7 @@ public static class JsonObj
 
                 _pos++;
                 var member = ParseValue(out var memberRecord);
-                // CreateDataProperty: a later duplicate key replaces the value,
-                // and "__proto__" is an own property, not the prototype.
-                obj.DefineOwnProperty(key,
-                    PropertyDescriptor.Data(member, writable: true, enumerable: true, configurable: true));
+                PushMember(key, member);
                 if (entries is not null)
                 {
                     entries[key] = Recorded(memberRecord);
@@ -528,7 +630,7 @@ public static class JsonObj
                 var c = _src[_pos++];
                 if (c == '}')
                 {
-                    return value;
+                    return CloseObject(start, entries, out record);
                 }
 
                 if (c != ',')
@@ -536,6 +638,61 @@ public static class JsonObj
                     throw Syntax($"Expected ',' or '}}' but got '{c}'");
                 }
             }
+        }
+
+        private JsValue CloseObject(int start, Dictionary<string, ParseRecord>? entries, out ParseRecord? record)
+        {
+            var obj = _realm.NewOrdinaryObject();
+            var count = _top - start;
+            var keys = _keys.AsSpan(start, count);
+            var values = _values.AsSpan(start, count);
+            if (count > 0 && count <= MaxBulkMembers && AllDistinct(keys))
+            {
+                // The shape that count CreateDataProperty calls with these
+                // distinct keys reach on a fresh object, adopted at once.
+                var shape = Shape.Root;
+                var slots = new JsValue[count];
+                for (var i = 0; i < count; i++)
+                {
+                    shape = shape.Transition(keys[i], Shape.DefaultData);
+                    slots[i] = values[i];
+                }
+
+                obj.AdoptShape(shape, slots);
+            }
+            else
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    // CreateDataProperty: a later duplicate key replaces the value,
+                    // and "__proto__" is an own property, not the prototype.
+                    obj.DefineOwnProperty(keys[i],
+                        PropertyDescriptor.Data(values[i], writable: true, enumerable: true, configurable: true));
+                }
+            }
+
+            keys.Clear();
+            values.Clear();
+            _top = start;
+            var value = JsValue.Object(obj);
+            record = entries is null ? null : new ObjectRecord(value, entries);
+            return value;
+        }
+
+        private static bool AllDistinct(ReadOnlySpan<string> keys)
+        {
+            for (var i = 1; i < keys.Length; i++)
+            {
+                for (var j = 0; j < i; j++)
+                {
+                    if (string.Equals(keys[i], keys[j], StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
         }
 
         private void SkipWhitespace()
@@ -561,6 +718,9 @@ public static class JsonObj
         private readonly List<string>? _propertyList;    // replacer-array allow list
         private readonly string _gap;
         private readonly HashSet<JsObject> _stack = new(ReferenceEqualityComparer.Instance);
+        // Enumerable keys and slots per shape of ordinary objects, or null
+        // when the shape has an array-index key, which reorders the keys.
+        private readonly Dictionary<Shape, KeyPlan?> _plans = new(ReferenceEqualityComparer.Instance);
         // Indent strings are built when a level is joined, not kept for each
         // open level: a deep structure would otherwise hold gap × depth² chars.
         private int _level;
@@ -652,9 +812,14 @@ public static class JsonObj
         /// One builder serves the whole call: copying each child's text into its parent
         /// made deep indented output quadratic in depth.</summary>
         public bool SerializeProperty(string key, JsObject holder, StringBuilder sb)
-        {
-            var value = AbstractOperations.Get(Vm, holder, key);
+            => SerializeValue(key, 0, holder, AbstractOperations.Get(Vm, holder, key), sb);
 
+        /// <summary>SerializeJSONProperty steps 2 to 12, given the value step 1
+        /// read. <paramref name="key"/> is null for an array element; its key
+        /// text is made from <paramref name="index"/> only when toJSON or the
+        /// replacer needs it.</summary>
+        private bool SerializeValue(string? key, long index, JsObject holder, JsValue value, StringBuilder sb)
+        {
             if (value.IsObject || value.IsBigInt)
             {
                 var toJson = value.IsObject
@@ -662,12 +827,14 @@ public static class JsonObj
                     : AbstractOperations.Get(Vm, _realm.BigIntPrototype, "toJSON", value);
                 if (AbstractOperations.IsCallable(toJson))
                 {
+                    key ??= IndexKey(index);
                     value = AbstractOperations.Call(Vm, toJson, value, new[] { JsValue.String(key) });
                 }
             }
 
             if (AbstractOperations.IsCallable(_replacer))
             {
+                key ??= IndexKey(index);
                 value = AbstractOperations.Call(Vm, _replacer, JsValue.Object(holder),
                     new[] { JsValue.String(key), value });
             }
@@ -710,7 +877,7 @@ public static class JsonObj
                     AppendQuoted(sb, value.AsString);
                     return true;
                 case JsValueKind.Number:
-                    sb.Append(double.IsFinite(value.AsNumber) ? JsValue.ToStringValue(value) : "null");
+                    AppendNumber(sb, value.AsNumber);
                     return true;
                 case JsValueKind.BigInt:
                     throw new JsThrow(_realm.NewTypeError("Do not know how to serialize a BigInt"));
@@ -734,6 +901,13 @@ public static class JsonObj
         {
             EnterContainer(obj);
             _level++;
+            if (_propertyList is null && obj.GetType() == typeof(JsObject) && obj.Shape is { } shape
+                && PlanFor(shape) is { } plan)
+            {
+                SerializeShaped(obj, shape, plan, sb);
+                return;
+            }
+
             var keys = _propertyList ?? (IEnumerable<string>)obj.EnumerableKeys().ToArray();
             sb.Append('{');
             var any = false;
@@ -759,16 +933,88 @@ public static class JsonObj
             _level--;
         }
 
+        private KeyPlan? PlanFor(Shape shape)
+        {
+            if (_plans.TryGetValue(shape, out var plan))
+            {
+                return plan;
+            }
+
+            var keys = shape.OrderedKeys();
+            var props = shape.OrderedProps();
+            var planKeys = new List<string>(keys.Count);
+            var planSlots = new List<int>(keys.Count);
+            for (var i = 0; i < keys.Count; i++)
+            {
+                if (JsArray.IsArrayIndex(keys[i], out _))
+                {
+                    _plans[shape] = null;
+                    return null;
+                }
+
+                if (props[i].Enumerable)
+                {
+                    planKeys.Add(keys[i]);
+                    planSlots.Add(props[i].Slot);
+                }
+            }
+
+            plan = new KeyPlan(planKeys.ToArray(), planSlots.ToArray());
+            _plans[shape] = plan;
+            return plan;
+        }
+
+        /// <summary>SerializeJSONObject for an ordinary object in shape mode.
+        /// The plan is the EnumerableOwnProperties snapshot of step 5. A data
+        /// property's [[Get]] is its slot value while the object keeps that
+        /// shape; once toJSON or the replacer changes the object, each key
+        /// takes the full [[Get]].</summary>
+        private void SerializeShaped(JsObject obj, Shape shape, KeyPlan plan, StringBuilder sb)
+        {
+            sb.Append('{');
+            var any = false;
+            for (var i = 0; i < plan.Keys.Length; i++)
+            {
+                var k = plan.Keys[i];
+                var value = ReferenceEquals(obj.Shape, shape)
+                    ? obj.ReadSlot(plan.Slots[i])
+                    : AbstractOperations.Get(Vm, obj, k);
+                var mark = sb.Length;
+                AppendSeparator(sb, any);
+                AppendQuoted(sb, k);
+                sb.Append(_gap.Length == 0 ? ":" : ": ");
+                if (SerializeValue(k, 0, obj, value, sb))
+                {
+                    any = true;
+                    CheckLength(sb);
+                }
+                else
+                {
+                    sb.Length = mark;
+                }
+            }
+
+            Close(sb, any, '}');
+            _stack.Remove(obj);
+            _level--;
+        }
+
         private void SerializeArray(JsObject arr, StringBuilder sb)
         {
             EnterContainer(arr);
             _level++;
-            var len = LengthOfArrayLike(_realm, arr);
+            // An array's length is an own data property, which [[Get]] returns.
+            var dense = arr as JsArray;
+            var len = dense is not null ? dense.LengthLong : LengthOfArrayLike(_realm, arr);
             sb.Append('[');
             for (long i = 0; i < len; i++)
             {
                 AppendSeparator(sb, i > 0);
-                if (!SerializeProperty(IndexKey(i), arr, sb))
+                // A plain dense slot is an own data property, which [[Get]] returns.
+                var value = dense is not null && dense.TryGetDense(i, out var element)
+                    ? element
+                    : AbstractOperations.Get(Vm, arr, IndexKey(i));
+                if (!SerializeValue(null, i, arr, value, sb))
                 {
                     sb.Append("null");
                 }
@@ -838,13 +1084,57 @@ public static class JsonObj
         }
     }
 
+    private sealed record KeyPlan(string[] Keys, int[] Slots);
+
+    private static void AppendNumber(StringBuilder sb, double d)
+    {
+        if (!double.IsFinite(d))
+        {
+            sb.Append("null");
+            return;
+        }
+
+        Span<char> buffer = stackalloc char[NumberConversion.MaxFormattedLength];
+        sb.Append(buffer[..NumberConversion.FormatNumber(d, buffer)]);
+    }
+
+    /// <summary>Chars that QuoteJSONString may rewrite: '"', '\\', controls
+    /// and surrogates.</summary>
+    private static readonly SearchValues<char> QuoteStops = CreateQuoteStops();
+
+    private static SearchValues<char> CreateQuoteStops()
+    {
+        var chars = new List<char> { '"', '\\' };
+        for (var c = 0; c < 0x20; c++)
+        {
+            chars.Add((char)c);
+        }
+
+        for (var c = 0xD800; c <= 0xDFFF; c++)
+        {
+            chars.Add((char)c);
+        }
+
+        return SearchValues.Create(chars.ToArray());
+    }
+
     /// <summary>§25.5.4.3 QuoteJSONString. Lone surrogates are escaped so
     /// the output is well-formed Unicode.</summary>
     private static void AppendQuoted(StringBuilder sb, string s)
     {
         sb.Append('"');
-        for (var i = 0; i < s.Length; i++)
+        var i = 0;
+        while (true)
         {
+            var stop = s.AsSpan(i).IndexOfAny(QuoteStops);
+            if (stop < 0)
+            {
+                sb.Append(s.AsSpan(i));
+                break;
+            }
+
+            sb.Append(s.AsSpan(i, stop));
+            i += stop;
             var c = s[i];
             switch (c)
             {
@@ -871,6 +1161,8 @@ public static class JsonObj
 
                     break;
             }
+
+            i++;
         }
 
         sb.Append('"');
