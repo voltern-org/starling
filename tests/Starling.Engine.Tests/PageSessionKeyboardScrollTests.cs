@@ -127,6 +127,42 @@ public sealed class PageSessionKeyboardScrollTests
     }
 
     [TestMethod]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-keydown")]
+    [DataRow("<input id=target type=date>", "ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space")]
+    [DataRow("<input id=target type=time>", "ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space")]
+    [DataRow("<input id=target type=month>", "ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space")]
+    [DataRow("<input id=target type=week>", "ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space")]
+    [DataRow("<input id=target type=datetime-local>", "ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space")]
+    [DataRow("<input id=target type=file>", "Space")]
+    [DataRow("<input id=target type=color>", "Space")]
+    [DataRow("<video id=target controls width=50 height=50></video>", "Space ArrowUp ArrowDown ArrowLeft ArrowRight")]
+    [DataRow("<audio id=target controls></audio>", "Space ArrowUp ArrowDown ArrowLeft ArrowRight")]
+    [DataRow("<iframe id=target srcdoc=\"<p style='height:2000px'>x</p>\"></iframe>",
+        "ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space")]
+    public async Task A_focused_control_keeps_each_navigation_key_from_the_page(string control, string keys)
+    {
+        using var files = new Pages();
+        var url = files.Write("keeps.html", TallPage + control);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        // Focus scrolls a control wider than the viewport into view.
+        var before = await session.FocusAsync("#target");
+
+        var scrolled = new List<string>();
+        foreach (var key in keys.Split(' '))
+        {
+            var state = await PressAsync(session, key);
+            if (state.ScrollX != before.ScrollX || state.ScrollY != before.ScrollY)
+            {
+                scrolled.Add(key);
+                before = state;
+            }
+        }
+
+        scrolled.Should().BeEmpty();
+    }
+
+    [TestMethod]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#activation", "6.4")]
     public async Task Space_on_a_focused_button_clicks_it_and_does_not_scroll()
     {

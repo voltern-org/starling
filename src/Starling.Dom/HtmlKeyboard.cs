@@ -112,11 +112,42 @@ public static class HtmlKeyboard
         return pressed || typed || KeepsNavigationKey(document, element, key);
     }
 
-    // Browsers move a select's choice and an editing host's caret with these keys, so neither scrolls past them,
-    // even where it has no action for the key.
+    // The navigation keys that a focused element keeps from scrolling the page, even where the engine has no action
+    // for them, because browsers use them there: to move an editing host's caret, a select's choice and a date or
+    // time input's fields, to activate a file or color input, to play, seek and set the volume of media with
+    // controls, and to scroll a frame's own document.
     private static bool KeepsNavigationKey(Document document, Element? element, string key)
-        => key is "ArrowUp" or "ArrowDown" or "ArrowLeft" or "ArrowRight" or "PageUp" or "PageDown" or "Home" or "End" or " "
-            && (element is { LocalName: "select", Namespace: Element.HtmlNamespace } || EditingHost.ForInput(document) is not null);
+    {
+        var arrow = key is "ArrowUp" or "ArrowDown" or "ArrowLeft" or "ArrowRight";
+        var navigation = arrow || key is "PageUp" or "PageDown" or "Home" or "End" or " ";
+        if (!navigation)
+        {
+            return false;
+        }
+
+        if (EditingHost.ForInput(document) is not null)
+        {
+            return true;
+        }
+
+        if (element is not { Namespace: Element.HtmlNamespace })
+        {
+            return false;
+        }
+
+        return element.LocalName switch
+        {
+            "select" or "iframe" or "frame" => true,
+            "input" => HtmlFormControls.InputType(element) switch
+            {
+                "date" or "time" or "month" or "week" or "datetime-local" => true,
+                "file" or "color" => key == " ",
+                _ => false,
+            },
+            "video" or "audio" => element.HasAttribute("controls") && (arrow || key == " "),
+            _ => false,
+        };
+    }
 
     /// <summary>Runs the default action of <paramref name="keyup"/> after the host dispatched it at
     /// <paramref name="target"/>: Space released at the button, checkbox, radio button or summary that its
