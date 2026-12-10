@@ -3357,10 +3357,11 @@ public sealed partial class JsCompiler
         return slots;
     }
 
-    /// <summary>Whether a closure may capture a binding of a <c>for (let|const …)</c>
-    /// head: a nested function names it, or the loop or a nested function
-    /// names <c>eval</c>, whose code can create such a closure.</summary>
-    private bool ForLetBindingsMayBeCaptured(ForStatement f, VariableDeclaration vd)
+    /// <summary>Whether a closure may capture a binding of a <c>for</c> or
+    /// <c>for-of</c> <c>let</c>/<c>const</c> head: a nested function names it,
+    /// or the loop or a nested function names <c>eval</c>, whose code can
+    /// create such a closure.</summary>
+    private bool ForLetBindingsMayBeCaptured(Statement f, VariableDeclaration vd)
     {
         if (_capturedNames.Contains("eval")
             || CaptureAnalysis.ReferencesFreeName("eval", Array.Empty<Expression>(), [f]))
@@ -3484,25 +3485,24 @@ public sealed partial class JsCompiler
         // to the parent scope. Per §14.7.4.4, let/const bindings get per-
         // iteration semantics: allocate Cell-backed slots and refresh each
         // iteration so closures in the body capture an iteration-local cell.
-        List<int>? perIterSlots = null;
-        if (fo.Left is VariableDeclaration vd0)
+        // Only a closure, possibly one a direct eval creates, can tell a fresh
+        // per-iteration binding from one reused slot, so the bindings live in
+        // cells only then.
+        ForOfHeadBindings? head = null;
+        if (fo.Left is VariableDeclaration { Kind: "let" or "const" } vd0)
         {
-            if (vd0.Kind == "let" || vd0.Kind == "const")
-            {
-                perIterSlots = ReserveForOfLetSlots(vd0, perIterationCells: true);
-            }
-            else
-            {
-                // `var` loop-head bindings are function-scoped and were
-                // already hoisted. Declaring them again in this synthetic loop
-                // scope would shadow the hoisted binding, so assignment from
-                // the pattern must resolve through StoreBindingIdentifier.
-            }
+            var cells = ForLetBindingsMayBeCaptured(fo, vd0);
+            head = new ForOfHeadBindings(ReserveForOfLetSlots(vd0, cells), cells,
+                vd0.Declarations is [{ Id: not Identifier }]);
         }
+        // `var` loop-head bindings are function-scoped and were already
+        // hoisted. Declaring them again in this synthetic loop scope would
+        // shadow the hoisted binding, so assignment from the pattern must
+        // resolve through StoreBindingIdentifier.
 
         if (fo.Await)
         {
-            EmitForOfAwait(fo, handleSlot, perIterSlots, label);
+            EmitForOfAwait(fo, handleSlot, head, label);
             PopScope();
             return;
         }
@@ -3551,15 +3551,7 @@ public sealed partial class JsCompiler
             jExit = _b.Position;
             _b.EmitI32Raw(0);
 
-            // CreatePerIterationEnvironment — refresh let/const bindings before
-            // the iteration's value is stored into them.
-            if (perIterSlots is not null)
-            {
-                foreach (var slot in NodeLists.Each(perIterSlots))
-                {
-                    _b.EmitSlot(Opcode.RefreshLetBinding, slot);
-                }
-            }
+            EmitForOfIterationBindings(head);
             // Bind the stepped value to LHS. A throw here (LHS reference /
             // destructuring / PutValue error) propagates to the finally, which
             // closes the iterator (§14.7.5.6 step 5.i / body-put / body-dstr).
@@ -3605,7 +3597,7 @@ public sealed partial class JsCompiler
     /// pre-existing IteratorStep/await structure (the synchronous synthetic
     /// try/finally would tangle with Suspend/await); abrupt-completion
     /// IteratorClose for the async loop is the prior behavior.</summary>
-    private void EmitForOfAwait(ForOfStatement fo, int handleSlot, List<int>? perIterSlots, string? label)
+    private void EmitForOfAwait(ForOfStatement fo, int handleSlot, ForOfHeadBindings? head, string? label)
     {
         var loop = new LoopFrame { TryDepthAtEntry = _tryDepth, Label = label };
         _loops.Push(loop);
@@ -3623,13 +3615,7 @@ public sealed partial class JsCompiler
         _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant("done"));
         var jExit = _b.EmitJump(Opcode.JumpIfTrue);
 
-        if (perIterSlots is not null)
-        {
-            foreach (var slot in NodeLists.Each(perIterSlots))
-            {
-                _b.EmitSlot(Opcode.RefreshLetBinding, slot);
-            }
-        }
+        EmitForOfIterationBindings(head);
 
         _b.EmitProperty(Opcode.LoadProperty, _b.AddConstant("value"));
         EmitForOfBinding(fo.Left);
@@ -3655,6 +3641,31 @@ public sealed partial class JsCompiler
 
         _b.PatchJump(jPastNormal);
         _loops.Pop();
+    }
+
+    /// <summary>The slots of a for-of <c>let</c>/<c>const</c> head. With
+    /// <see cref="Cells"/> each slot holds a Cell. <see cref="IsPattern"/>
+    /// marks a destructuring head, whose defaults can read a binding before
+    /// the pattern initializes it.</summary>
+    private sealed record ForOfHeadBindings(List<int> Slots, bool Cells, bool IsPattern);
+
+    /// <summary>§14.7.5.7 ForIn/OfBodyEvaluation step 6.g — each iteration
+    /// gets new, uninitialized bindings. A captured binding gets a fresh TDZ
+    /// cell so closures of earlier iterations keep theirs. A plain slot needs
+    /// a reset only when a pattern default could read it before the pattern
+    /// initializes it; a single identifier is initialized before any code
+    /// runs.</summary>
+    private void EmitForOfIterationBindings(ForOfHeadBindings? head)
+    {
+        if (head is null || (!head.Cells && !head.IsPattern))
+        {
+            return;
+        }
+
+        foreach (var slot in NodeLists.Each(head.Slots))
+        {
+            _b.EmitSlot(head.Cells ? Opcode.InitCellLocalTdz : Opcode.DeclareLocalTdz, slot);
+        }
     }
 
     /// <summary>wp:M3-04g — emit the IteratorClose for a for-of cleanup path.

@@ -27,6 +27,38 @@ public class ForOfForInSemanticsTests
         v.AsString.Should().Be("1,2,3");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset", "14.7.5.7 ForIn/OfBodyEvaluation")]
+    [SpecFact]
+    public void ForOf_lexical_bindings_start_each_iteration_uninitialized()
+    {
+        // The second iteration's default reads `b` before its binding is
+        // initialized, which must throw rather than see the first iteration's 1.
+        // The closure in `captured` makes its bindings captured; `plain` keeps
+        // them local.
+        var v = Eval(@"
+            function plain() {
+                var out = [];
+                try {
+                    for (const [a = b, b] of [[0, 1], [undefined, 2]]) { out.push(a + ':' + b); }
+                } catch (e) { out.push(e.constructor.name); }
+                return out.join(',');
+            }
+            function captured() {
+                var out = [];
+                try {
+                    for (const [a = b, b] of [[0, 1], [undefined, 2]]) {
+                        out.push(a + ':' + b);
+                        out.push(function () { return b; });
+                        out.pop();
+                    }
+                } catch (e) { out.push(e.constructor.name); }
+                return out.join(',');
+            }
+            plain() + '|' + captured();
+        ");
+        v.AsString.Should().Be("0:1,ReferenceError|0:1,ReferenceError");
+    }
+
     [TestMethod]
     public void ForIn_let_binding_is_per_iteration_for_closures()
     {
