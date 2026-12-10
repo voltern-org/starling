@@ -58,7 +58,7 @@ The token is an RFC 6750 `b64token`, such as 32 random bytes as base64url text. 
 
 ### What the host keeps doing
 
-The server runs on its own threads. The page session runs one call at a time, so the agent's calls and the host's calls take turns. The host keeps its frame loop: `AdvanceAsync` or `starling_advance`, then a render when `NeedsRenderAsync` or `starling_needs_render` says the frame changed. That loop runs the page's timers and shows what the agent did. A `browser_screenshot` does not clear that flag.
+The server runs on its own threads. The page session runs one call at a time, so the agent's calls and the host's calls take turns. The host keeps its frame loop: `AdvanceAsync` or `starling_advance`, then a render when `NeedsRenderAsync` or `starling_needs_render` says the frame changed. That loop runs the page's animation frames and shows what the agent did. The engine runs the page's timers, loads and network work by itself between calls. A `browser_screenshot` does not clear that flag.
 
 A host that starts the server before its first load must run its frame loop before a page exists. `AdvanceAsync` throws `NoPageLoadedException` until then, and `starling_advance` fails with `STARLING_ERROR_NO_PAGE`.
 

@@ -1239,7 +1239,15 @@ public sealed partial class PageSession : IAsyncDisposable
         // After the tasks, so the load sees what they finished, such as the last fetch that delays load.
         var left = LoopTurnBudget - Stopwatch.GetElapsedTime(started);
         await StepLoadAsync(left > MinLoadTurn ? left : MinLoadTurn).ConfigureAwait(false);
-        await FollowPageNavigationsAsync(_lifetime.Token).ConfigureAwait(false);
+        try
+        {
+            await FollowPageNavigationsAsync(_lifetime.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
+        {
+            // The host stopped a navigation that the page started. The shown page stays, and no call asked for the
+            // navigation, so none gets the cancellation.
+        }
     }
 
     // At the end of every call and loop turn, with the session held: settles the shown document when it is ready,

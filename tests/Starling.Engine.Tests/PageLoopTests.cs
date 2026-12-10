@@ -262,6 +262,39 @@ public sealed class PageLoopTests
         (await session.NeedsRenderAsync()).Should().BeFalse();
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#stop-loading", "7.6")]
+    [DataRow(false, DisplayName = "Stop")]
+    [DataRow(true, DisplayName = "a cancelled wait for the load")]
+    public async Task Stopping_a_navigation_the_page_started_keeps_the_page_and_fails_no_later_call(bool cancelWait)
+    {
+        using var server = await StartAsync();
+        server.Hold("/next");
+        server.Page("/next", "<title>next</title>");
+        server.Page("/page", "<title>start</title><script>setTimeout(function () { location.href = '/next'; }, 100);</script>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await server.Requested("/next").WaitAsync(HangGuard);
+
+        if (cancelWait)
+        {
+            using var cancel = new CancellationTokenSource();
+            var wait = session.WhenLoadedAsync(cancel.Token);
+            await cancel.CancelAsync();
+            await FluentActions.Awaiting(() => wait.WaitAsync(HangGuard)).Should().ThrowAsync<OperationCanceledException>();
+        }
+        else
+        {
+            session.Stop();
+        }
+
+        var state = await session.GetStateAsync().WaitAsync(HangGuard);
+        server.Release("/next");
+
+        state.Url.Should().Be(server.Origin + "/page");
+        state.Title.Should().Be("start");
+    }
+
     private static async Task<ImageRouteServer> StartAsync()
     {
         var server = await ImageRouteServer.StartAsync();
