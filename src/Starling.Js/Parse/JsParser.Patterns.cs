@@ -7,7 +7,7 @@ public ref partial struct JsParser
 {
     private Expression ParseBindingTarget()
     {
-        NestingGuard.Ensure(_current.Start);
+        NestingGuard.Ensure(ref _deepestStackPassed, _current.Start);
         if (Check(JsTokenKind.LBracket))
         {
             return ParseArrayBindingPattern();

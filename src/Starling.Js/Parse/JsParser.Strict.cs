@@ -325,7 +325,7 @@ public ref partial struct JsParser
     /// <param name="runsNow">The function is expected to be called during the load.</param>
     private ParsedBody ParseFunctionBody(bool arrow, bool runsNow)
     {
-        NestingGuard.Ensure(_current.Start);
+        NestingGuard.Ensure(ref _deepestStackPassed, _current.Start);
         if (TrySkipKnownBody(out var known))
         {
             _strict = known.Outcome.Strict;

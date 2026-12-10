@@ -158,7 +158,7 @@ public ref partial struct JsParser
     // -----------------------------------------------------------------------
     private Statement ParseStatement()
     {
-        NestingGuard.Ensure(_current.Start);
+        NestingGuard.Ensure(ref _deepestStackPassed, _current.Start);
         // §12.7.2 — an escaped reserved word is never the keyword. `yield` has
         // its own token kind but is an identifier outside generators and strict
         // code, where the expression parser decides.

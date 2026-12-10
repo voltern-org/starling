@@ -227,6 +227,10 @@ public ref partial struct JsParser
 
     private HashSet<string>? _scratchNames;
 
+    /// <summary>The parser's own <see cref="NestingGuard"/> position, which
+    /// spares the thread-static read; a ref struct stays on one thread.</summary>
+    private nint _deepestStackPassed;
+
     /// <summary>The token's text as a string shared by every token with the same text in this parse.</summary>
     private string Name(in JsToken token) => Intern(token.LexemeSpan);
 
@@ -331,7 +335,7 @@ public ref partial struct JsParser
     // AssignmentExpression
     private Expression ParseAssignment()
     {
-        NestingGuard.Ensure(_current.Start);
+        NestingGuard.Ensure(ref _deepestStackPassed, _current.Start);
         var precededBy = _previousKind;
         // B1b-2c — `yield` / `yield expr` / `yield* expr`. §14.4 restricts the
         // YieldExpression to generator bodies; OUTSIDE a generator `yield` is
@@ -1009,7 +1013,7 @@ public ref partial struct JsParser
     // Unary prefix: typeof, void, delete, !, ~, +, -, ++, --, await.
     private Expression ParseUnary()
     {
-        NestingGuard.Ensure(_current.Start);
+        NestingGuard.Ensure(ref _deepestStackPassed, _current.Start);
         switch (_current.Kind)
         {
             case JsTokenKind.Typeof:
@@ -1146,7 +1150,7 @@ public ref partial struct JsParser
 
     private Expression ParseNew()
     {
-        NestingGuard.Ensure(_current.Start);
+        NestingGuard.Ensure(ref _deepestStackPassed, _current.Start);
         var start = _current.Start;
         RejectEscapedKeyword(_current);
         Advance(); // 'new'
@@ -1475,7 +1479,7 @@ public ref partial struct JsParser
     // -----------------------------------------------------------------------
     private Expression ParsePrimary()
     {
-        NestingGuard.Ensure(_current.Start);
+        NestingGuard.Ensure(ref _deepestStackPassed, _current.Start);
         // A `/` or `/=` token at the start of a primary expression must be the
         // opening of a regex literal — the lexer is intentionally
         // context-free for these punctuators (§11.6 division-vs-regex
