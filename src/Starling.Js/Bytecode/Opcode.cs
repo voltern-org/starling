@@ -556,7 +556,7 @@ public enum Opcode : byte
     /// async-iterator-record handle. Used by <c>for await (… of …)</c>.</summary>
     GetAsyncIterator,
 
-    /// <summary>wp:M3-04g — peek the async-iterator-record handle and call its
+    /// <summary>wp:M3-04g — pop the async-iterator-record handle and call its
     /// <c>next()</c>; push the returned promise (to be <c>await</c>ed by a
     /// following <see cref="Suspend"/> kind=1). The awaited result object's
     /// <c>done</c>/<c>value</c> are then read by the loop.</summary>

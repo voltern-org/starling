@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -409,6 +410,24 @@ public class JsAsyncAwaitTests
                 function(e) { globalThis.r = 'err:' + e });
         ");
         runtime.GetGlobal("r").AsString.Should().Be("12|no");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset", "14.7.5.7 ForIn/OfBodyEvaluation")]
+    [SpecFact]
+    public void For_await_runs_more_iterations_than_one_frame_has_stack_slots()
+    {
+        var (runtime, _) = Eval(@"
+            const values = [];
+            for (let i = 0; i < 3000; i++) { values.push(i); }
+            (async function() {
+                let sum = 0;
+                for await (const x of values) { sum += x; }
+                return sum;
+            })().then(
+                function(v) { globalThis.r = v; },
+                function(e) { globalThis.r = 'err:' + e; });
+        ");
+        runtime.GetGlobal("r").AsNumber.Should().Be(4498500);
     }
 
     private static (JsRuntime runtime, JsValue result) Eval(string src)

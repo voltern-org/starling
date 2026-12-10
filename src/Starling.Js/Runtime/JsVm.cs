@@ -3685,8 +3685,8 @@ public sealed partial class JsVm
                 }
             case Opcode.AsyncIteratorNext:
                 {
-                    // Peek the record handle (loop keeps it across iterations).
-                    var top = stack[sp - 1];
+                    // The loop reloads the handle from a local each iteration.
+                    var top = Pop(stack, ref sp);
                     if (!top.IsObject || top.AsObject is not Starling.Js.Intrinsics.JsIteratorRecordHandle handle)
                     {
                         throw new InvalidOperationException("AsyncIteratorNext expects an async-iterator-record handle");
