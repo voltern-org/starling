@@ -475,6 +475,29 @@ public sealed partial class JsCompiler
         }
     }
 
+    /// <summary>Whether §7.3.33 InitializeInstanceElements has work for this
+    /// class: an instance field, or an instance private method or accessor.</summary>
+    private static bool HasInstanceElements(ClassBody body)
+    {
+        foreach (var field in body.Fields)
+        {
+            if (!field.IsStatic)
+            {
+                return true;
+            }
+        }
+
+        foreach (var method in body.Methods)
+        {
+            if (!method.IsStatic && !method.Computed && method.Key is PrivateNameExpression)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private JsFunction CompileConstructorTemplate(
         Identifier? className, bool hasExtends, ClassBody body, int classId)
     {
@@ -518,8 +541,11 @@ public sealed partial class JsCompiler
         sub.RunCaptureAnalysisForFunction(parameters, bodyBlock.Body);
         // §10.2.2 [[Construct]] step 6 — a base constructor runs
         // InitializeInstanceElements before its parameter defaults. A derived
-        // constructor runs them right after super(...).
-        if (!hasExtends)
+        // constructor runs them right after super(...). A class without
+        // instance elements has nothing to initialize: BuildClass sets no
+        // initializers or brands, and decorators cannot add any.
+        var hasInstanceElements = HasInstanceElements(body);
+        if (!hasExtends && hasInstanceElements)
         {
             sub._b.Emit(Opcode.RunFieldInits);
         }
@@ -538,7 +564,11 @@ public sealed partial class JsCompiler
             sub._b.Emit(Opcode.CallSuperCtor);
             sub._b.Emit(Opcode.Dup);
             sub._b.Emit(Opcode.BindThis);
-            sub._b.Emit(Opcode.RunFieldInits);
+            if (hasInstanceElements)
+            {
+                sub._b.Emit(Opcode.RunFieldInits);
+            }
+
             sub._b.Emit(Opcode.Pop);
         }
         else
