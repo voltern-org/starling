@@ -19,6 +19,7 @@ public class InlineSvgBench
     private PageSession _animated = null!;
     private bool _hovered;
     private long _frameMs;
+    private readonly ManualPageClock _animatedClock = new();
 
     [GlobalSetup]
     public async Task Setup()
@@ -30,8 +31,9 @@ public class InlineSvgBench
         _url = new Uri(path).AbsoluteUri;
 
         _hover = await Open();
-        _animated = await Open();
-        await _animated.AdvanceAsync(0);
+        _animated = await Open(_animatedClock);
+        _animatedClock.ElapsedMs = 0;
+        await _animated.AdvanceAsync();
     }
 
     [GlobalCleanup]
@@ -63,14 +65,16 @@ public class InlineSvgBench
     public async Task<int> AnimateOneShape()
     {
         _frameMs += 16;
-        await _animated.AdvanceAsync(_frameMs);
+        _animatedClock.ElapsedMs = _frameMs;
+        await _animated.AdvanceAsync();
         using var frame = await _animated.RenderAsync();
         return frame.Width;
     }
 
-    private async Task<PageSession> Open()
+    private async Task<PageSession> Open(ManualPageClock? clock = null)
     {
-        var session = new PageSession(new RenderOptions(new ViewportSize(1024, 820), 16));
+        var options = new RenderOptions(new ViewportSize(1024, 820), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         if (!(await session.NavigateAsync(_url)).IsOk)
         {
             throw new InvalidOperationException("The bench page did not load.");

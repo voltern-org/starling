@@ -16,10 +16,11 @@ public sealed class CssImportTests
     private static void Sheet(ImageRouteServer server, string path, string css, string? headers = null) =>
         server.Raw(path, () => ImageRouteServer.Response(200, "text/css", System.Text.Encoding.UTF8.GetBytes(css), headers));
 
-    private static async Task<PageSession> OpenAsync(ImageRouteServer server, string body)
+    private static async Task<PageSession> OpenAsync(ImageRouteServer server, string body, ManualPageClock? clock = null)
     {
         server.Page("/page", "<style>html,body{margin:0}</style><p id=out>waiting</p>" + body);
-        var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var options = new RenderOptions(new ViewportSize(80, 80), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return session;
     }
@@ -199,6 +200,7 @@ public sealed class CssImportTests
             @font-face { font-family: Imported; src: url(missing.woff2); }
             @keyframes fade { from { background-color: rgb(0, 0, 255) } to { background-color: rgb(0, 0, 255) } }
             """);
+        var clock = new ManualPageClock();
         await using var session = await OpenAsync(server, """
             <style>@import url(/defs.css); #a { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background-color: rgb(255, 0, 0); animation: fade 100s }</style><div id=a></div>
             <script>
@@ -208,10 +210,10 @@ public sealed class CssImportTests
                 document.getElementById('out').textContent = families.join(',');
               };
             </script>
-            """);
+            """, clock);
 
         (await SettleAsync(session)).Should().Be("Imported");
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         using var frame = await session.RenderAsync();
         var i = (5 * frame.Width + 5) * 4;
         $"{frame.Rgba[i]},{frame.Rgba[i + 1]},{frame.Rgba[i + 2]}".Should().Be("0,0,255");

@@ -87,11 +87,12 @@ public sealed class FrameDocumentKindTests
             };
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
         await session.NavigateLoadedAsync(site.Url("/"));
         await session.WaitForResourceFetchesAsync();
-        var state = await session.AdvanceAsync(1000);
+        var state = await session.AdvanceAsync(clock, 1000);
 
         site.RequestCount("/second").Should().Be(1);
         state.Title.Should().Be("/first|text/html|<p>first</p>|1");

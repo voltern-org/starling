@@ -34,10 +34,11 @@ public sealed class PageSessionFrameScriptTests
         var parent = origins.OnA("/parent.html", ParentLog + """
             <iframe src="/child.html" onload="note('iframe-load')"></iframe>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
 
         var loaded = await session.NavigateLoadedAsync(parent);
-        var advanced = await AdvanceTo(session, 0, 6000);
+        var advanced = await AdvanceTo(session, clock, 0, 6000);
 
         loaded.Value.Title.Should().Be("script dcl load iframe-load frame");
         advanced.Title.Should().Be("script dcl load iframe-load frame timeout");
@@ -67,10 +68,11 @@ public sealed class PageSessionFrameScriptTests
             </script>
             <iframe src="/child.html" onload="note('iframe-load')"></iframe>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
 
         await session.NavigateLoadedAsync(parent);
-        var advanced = await AdvanceTo(session, 0, 2000);
+        var advanced = await AdvanceTo(session, clock, 0, 2000);
 
         advanced.Title.Should().Be("ping module dcl load iframe-load");
     }
@@ -185,13 +187,14 @@ public sealed class PageSessionFrameScriptTests
             <iframe src="/child.html"></iframe>
             <script>var frameCount = 0;</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
-        var ticking = await AdvanceTo(session, 0, 8000);
+        var ticking = await AdvanceTo(session, clock, 0, 8000);
         var framesBeforeRemoval = await FrameCount(session);
         await session.ClickAsync("button");
-        var removed = await AdvanceTo(session, 8000, 16000);
+        var removed = await AdvanceTo(session, clock, 8000, 16000);
 
         ticking.Title.Should().StartWith("tick tick");
         removed.Title.Should().Be(ticking.Title, "the removed frame's interval no longer runs");
@@ -252,11 +255,12 @@ public sealed class PageSessionFrameScriptTests
             </script>
             """);
         var parent = origins.OnA("/parent.html", "<iframe src=\"/child.html\"></iframe>");
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
 
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         var loaded = await FrameCount(session);
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(clock, 16);
 
         loaded.Should().BeGreaterThan(0);
         (await FrameCount(session)).Should().BeGreaterThan(loaded);
@@ -284,12 +288,12 @@ public sealed class PageSessionFrameScriptTests
     }
 
     // The live clock moves at most one second per advance, so step through the interval.
-    private static async Task<PageState> AdvanceTo(PageSession session, long from, long to)
+    private static async Task<PageState> AdvanceTo(PageSession session, ManualPageClock clock, long from, long to)
     {
-        var state = await session.AdvanceAsync(from);
+        var state = await session.AdvanceAsync(clock, from);
         for (var time = from + 500; time <= to; time += 500)
         {
-            state = await session.AdvanceAsync(time);
+            state = await session.AdvanceAsync(clock, time);
         }
 
         return state;

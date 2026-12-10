@@ -32,22 +32,22 @@ public sealed class LocalFileSubresourceTests
 
     private string FileUrl(string name) => new Uri(Path.Combine(_directory, name)).AbsoluteUri;
 
-    private static async Task<(ImageRouteServer Server, PageSession Session)> OpenAsync(string html)
+    private static async Task<(ImageRouteServer Server, PageSession Session)> OpenAsync(string html, ManualPageClock clock)
     {
         var server = await ImageRouteServer.StartAsync();
         server.Page("/page", """<style>html,body{margin:0;background:#fff} #box{width:40px;height:40px}</style><div id=box></div><p id=out>waiting</p>""" + html);
-        var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return (server, session);
     }
 
-    private static async Task<string> SettleAsync(PageSession session)
+    private static async Task<string> SettleAsync(PageSession session, ManualPageClock clock)
     {
         var text = "";
         for (var step = 0; step < 20 && (text = (await session.QueryAsync("#out")).Single().Text) == "waiting"; step++)
         {
             await session.WaitForResourceFetchesAsync();
-            await session.AdvanceAsync((step + 1) * 50);
+            await session.AdvanceAsync(clock, (step + 1) * 50);
         }
 
         return text;
@@ -57,6 +57,7 @@ public sealed class LocalFileSubresourceTests
     [Spec("fetch", SchemeFetch, "4.3")]
     public async Task An_http_page_cannot_load_a_file_stylesheet()
     {
+        var clock = new ManualPageClock();
         var (server, session) = await OpenAsync($$"""
             <link id=parsed rel=stylesheet href="{{FileUrl("leak.css")}}">
             <script>
@@ -72,12 +73,12 @@ public sealed class LocalFileSubresourceTests
                 document.head.appendChild(late);
               };
             </script>
-            """);
+            """, clock);
         using (server)
         {
             await using (session)
             {
-                (await SettleAsync(session)).Should().Be("parsed:error late:error");
+                (await SettleAsync(session, clock)).Should().Be("parsed:error late:error");
                 (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().NotBe("rgb(255, 0, 0)");
             }
         }
@@ -87,6 +88,7 @@ public sealed class LocalFileSubresourceTests
     [Spec("fetch", SchemeFetch, "4.3")]
     public async Task An_http_page_cannot_load_a_file_script_module_or_import()
     {
+        var clock = new ManualPageClock();
         var (server, session) = await OpenAsync($$"""
             <script>var events = [];</script>
             <script src="{{FileUrl("leak.js")}}" onload="events.push('classic:load')" onerror="events.push('classic:error')"></script>
@@ -106,12 +108,12 @@ public sealed class LocalFileSubresourceTests
                 document.getElementById('out').textContent = [events.join(' '), window.leaked, last].join('|');
               }
             </script>
-            """);
+            """, clock);
         using (server)
         {
             await using (session)
             {
-                (await SettleAsync(session)).Should().Be("classic:error module:error inserted:error||import:rejected");
+                (await SettleAsync(session, clock)).Should().Be("classic:error module:error inserted:error||import:rejected");
             }
         }
     }
@@ -120,6 +122,7 @@ public sealed class LocalFileSubresourceTests
     [Spec("css-fonts", "https://drafts.csswg.org/css-fonts-4/#font-fetching-requirements", "4.8.2")]
     public async Task An_http_page_cannot_load_a_file_font()
     {
+        var clock = new ManualPageClock();
         var (server, session) = await OpenAsync($$"""
             <style>@font-face { font-family: Leak; src: url("{{FileUrl("leak.ttf")}}"); } #box { font-family: Leak }</style>
             <div style="font-family: Leak">text</div>
@@ -132,12 +135,12 @@ public sealed class LocalFileSubresourceTests
                   function () { document.getElementById('out').textContent = rule + '|rejected'; });
               };
             </script>
-            """);
+            """, clock);
         using (server)
         {
             await using (session)
             {
-                (await SettleAsync(session)).Should().Be("error|rejected");
+                (await SettleAsync(session, clock)).Should().Be("error|rejected");
             }
         }
     }
@@ -146,6 +149,7 @@ public sealed class LocalFileSubresourceTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-preload", "4.6.7.15")]
     public async Task An_http_page_cannot_preload_a_file()
     {
+        var clock = new ManualPageClock();
         var (server, session) = await OpenAsync($$"""
             <script>
               var events = [];
@@ -165,12 +169,12 @@ public sealed class LocalFileSubresourceTests
                 if (events.length === 4) { document.getElementById('out').textContent = events.sort().join(' '); }
               }
             </script>
-            """.Replace("__DIR__", Path.GetFileName(_directory), StringComparison.Ordinal));
+            """.Replace("__DIR__", Path.GetFileName(_directory), StringComparison.Ordinal), clock);
         using (server)
         {
             await using (session)
             {
-                (await SettleAsync(session)).Should().Be("fetch:error font:error script:error style:error");
+                (await SettleAsync(session, clock)).Should().Be("fetch:error font:error script:error style:error");
             }
         }
     }
@@ -187,6 +191,7 @@ public sealed class LocalFileSubresourceTests
             new Image().src = '{{beacon.Origin}}/beacon';
             </script>
             """);
+        var clock = new ManualPageClock();
         var (server, session) = await OpenAsync($$"""
             <iframe id=frame src="{{FileUrl("leak.html")}}" style="position:absolute;top:0;left:0;width:60px;height:60px;border:0"></iframe>
             <script>
@@ -201,12 +206,12 @@ public sealed class LocalFileSubresourceTests
               }, 100);
             });
             </script>
-            """);
+            """, clock);
         using (server)
         {
             await using (session)
             {
-                var outcome = await SettleAsync(session);
+                var outcome = await SettleAsync(session, clock);
                 using var frame = await session.RenderAsync();
                 var i = (20 * frame.Width + 20) * 4;
 
@@ -235,16 +240,18 @@ public sealed class LocalFileSubresourceTests
             });
             </script>
             """;
-        var (existingServer, existing) = await OpenAsync($"<iframe id=frame src='{FileUrl("leak.html")}'></iframe>" + script);
-        var (missingServer, missing) = await OpenAsync($"<iframe id=frame src='{FileUrl("missing.html")}'></iframe>" + script);
+        var existingClock = new ManualPageClock();
+        var (existingServer, existing) = await OpenAsync($"<iframe id=frame src='{FileUrl("leak.html")}'></iframe>" + script, existingClock);
+        var missingClock = new ManualPageClock();
+        var (missingServer, missing) = await OpenAsync($"<iframe id=frame src='{FileUrl("missing.html")}'></iframe>" + script, missingClock);
         using (existingServer)
         using (missingServer)
         {
             await using (existing)
             await using (missing)
             {
-                var existingOutcome = await SettleAsync(existing);
-                var missingOutcome = await SettleAsync(missing);
+                var existingOutcome = await SettleAsync(existing, existingClock);
+                var missingOutcome = await SettleAsync(missing, missingClock);
 
                 existingOutcome.Should().Be(missingOutcome);
                 existingOutcome.Should().Be("1,true,1,false");
@@ -263,11 +270,12 @@ public sealed class LocalFileSubresourceTests
             <script>addEventListener('message', function (e) { document.getElementById('out').textContent = e.data; });</script>
             <iframe src="child.html"></iframe>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
 
         (await session.NavigateLoadedAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
 
-        (await SettleAsync(session)).Should().Be("ran");
+        (await SettleAsync(session, clock)).Should().Be("ran");
     }
 
     private static byte[] BundledFontBytes(string suffix)
@@ -295,10 +303,11 @@ public sealed class LocalFileSubresourceTests
               sheet.onerror = function () { document.getElementById('out').textContent = 'error'; };
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
-        (await SettleAsync(session)).Should().Be("error");
+        (await SettleAsync(session, clock)).Should().Be("error");
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().NotBe("rgb(255, 0, 0)");
         server.Hits("/hop.css").Should().Be(1);
     }
@@ -325,12 +334,13 @@ public sealed class LocalFileSubresourceTests
               document.head.appendChild(l);
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
 
         var shown = await Task.Run(async () =>
         {
             (await session.NavigateLoadedAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
-            return await SettleAsync(session);
+            return await SettleAsync(session, clock);
         }).WaitAsync(TimeSpan.FromSeconds(10));
 
         shown.Should().Be(outcome);
@@ -364,10 +374,11 @@ public sealed class LocalFileSubresourceTests
               }
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
-        (await SettleAsync(session)).Should().Be("/big.css:error /fits.css:load");
+        (await SettleAsync(session, clock)).Should().Be("/big.css:error /fits.css:load");
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().NotBe("rgb(255, 0, 0)");
     }
 
@@ -394,10 +405,11 @@ public sealed class LocalFileSubresourceTests
               function report(last) { document.getElementById('out').textContent = window.ran + last; }
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
-        (await SettleAsync(session)).Should().Be("classic closed:error open import:rejected");
+        (await SettleAsync(session, clock)).Should().Be("classic closed:error open import:rejected");
     }
 
     [SpecFact]
@@ -427,10 +439,11 @@ public sealed class LocalFileSubresourceTests
               }
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
 
-        (await SettleAsync(session)).Should().Be("img:load sheet:load");
+        (await SettleAsync(session, clock)).Should().Be("img:load sheet:load");
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().Be("rgb(0, 0, 255)");
     }
 
@@ -464,10 +477,11 @@ public sealed class LocalFileSubresourceTests
               };
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
-        (await SettleAsync(session)).Should().Be("classic module inserted ");
+        (await SettleAsync(session, clock)).Should().Be("classic module inserted ");
         // A sheet added by a load handler loads in the background, so it
         // applies on a frame after its fetch settles.
         await session.WaitForResourceFetchesAsync();

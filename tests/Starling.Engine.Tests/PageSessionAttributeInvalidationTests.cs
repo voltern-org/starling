@@ -25,14 +25,15 @@ public sealed class PageSessionAttributeInvalidationTests
               setInterval(function(){ document.getElementById('box').setAttribute('{{attribute}}', String(++n)); }, 100);
             });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
         using var before = await session.RenderAsync();
 
         foreach (var time in new long[] { 150, 250, 350 })
         {
-            await session.AdvanceAsync(time);
+            await session.AdvanceAsync(clock, time);
             (await session.NeedsRenderAsync()).Should().BeFalse($"no rule or engine code reads {attribute}");
         }
 
@@ -65,12 +66,13 @@ public sealed class PageSessionAttributeInvalidationTests
               setTimeout(function(){ document.getElementById('box').setAttribute('data-x', '2'); }, 100);
             });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
         using var before = await session.RenderAsync();
 
-        await session.AdvanceAsync(150);
+        await session.AdvanceAsync(clock, 150);
 
         (await session.NeedsRenderAsync()).Should().BeTrue();
         using var after = await session.RenderAsync();
@@ -164,13 +166,14 @@ public sealed class PageSessionAttributeInvalidationTests
               setTimeout(function(){ document.getElementById('item').setAttribute('slot', 'b'); }, 100);
             });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
         using var before = await session.RenderAsync();
         before.GetPixel(10, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the item starts in the first slot");
 
-        await session.AdvanceAsync(150);
+        await session.AdvanceAsync(clock, 150);
 
         (await session.NeedsRenderAsync()).Should().BeTrue();
         using var after = await session.RenderAsync();
@@ -188,13 +191,14 @@ public sealed class PageSessionAttributeInvalidationTests
               setTimeout(function(){ document.getElementById('box').setAttribute('data-w', '90px'); }, 100);
             });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
         using var before = await session.RenderAsync();
         before.GetPixel(60, 10).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255), "the box starts 20px wide");
 
-        await session.AdvanceAsync(150);
+        await session.AdvanceAsync(clock, 150);
 
         (await session.NeedsRenderAsync()).Should().BeTrue();
         using var after = await session.RenderAsync();
@@ -221,12 +225,13 @@ public sealed class PageSessionAttributeInvalidationTests
               setTimeout(function(){ box.setAttribute('data-x', '2'); }, 100);
             });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
         using var before = await session.RenderAsync();
 
-        await session.AdvanceAsync(150);
+        await session.AdvanceAsync(clock, 150);
 
         (await session.NeedsRenderAsync()).Should().BeTrue();
         using var after = await session.RenderAsync();
@@ -398,13 +403,14 @@ public sealed class PageSessionAttributeInvalidationTests
               setTimeout(function(){ var r = document.getElementById('r'); {{write}}; }, 100);
             });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(110, 110);
         using var before = await session.RenderAsync();
         before.GetPixel(30, 10).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255), "the rect starts 10px wide");
 
-        await session.AdvanceAsync(150);
+        await session.AdvanceAsync(clock, 150);
 
         (await session.NeedsRenderAsync()).Should().BeTrue();
         using var after = await session.RenderAsync();

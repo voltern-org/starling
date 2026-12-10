@@ -97,13 +97,14 @@ public sealed class PageSessionPointerTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync(10, 10);
         await session.ClickAsync(12, 11);
         await session.ClickAsync(12, 11);
-        await session.AdvanceAsync(1000);
+        await session.AdvanceAsync(clock, 1000);
         await session.ClickAsync(12, 11);
         await session.ClickAsync(40, 40);
         await session.MouseDownAsync(40, 40, MouseButton.Auxiliary);
@@ -283,13 +284,14 @@ public sealed class PageSessionPointerTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ScrollAsync(10, 10, 0, 40);
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ScrollAsync(10, 10, 0, 40);
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         var state = await session.ScrollAsync(10, 10, 0, -100);
 
         (await session.QueryAsync("#log")).Single().Text.Should().Be(
@@ -338,15 +340,16 @@ public sealed class PageSessionPointerTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ScrollAsync(10, 10, 0, -40);
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ScrollAsync(10, 10, 0, -500);
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ScrollAsync(10, 10, 0, 30);
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
 
         (await session.QueryAsync("#log")).Single().Text.Should().Be("-40 -200 -170");
     }

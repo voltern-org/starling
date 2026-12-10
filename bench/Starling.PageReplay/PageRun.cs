@@ -274,7 +274,8 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
 
     private async Task<double> RunSessionAsync(CancellationToken ct)
     {
-        await using var session = new PageSession(RenderOptions());
+        var frameClock = options.Clock == FrameClock.Fixed ? new ManualPageClock() : null;
+        await using var session = frameClock is null ? new PageSession(RenderOptions()) : new PageSession(frameClock, RenderOptions());
         var navigated = await session.NavigateAsync(options.Url, ct).ConfigureAwait(false);
         if (navigated.IsErr)
         {
@@ -308,7 +309,12 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
             _frames++;
             _pageMs = options.Clock == FrameClock.Fixed ? (long)_frames * options.StepMs : Math.Max(_pageMs, sinceFirstFrame.ElapsedMilliseconds);
             clock.NowMs = _pageMs;
-            var state = await session.AdvanceAsync(options.Clock == FrameClock.Fixed ? _pageMs : null, ct).ConfigureAwait(false);
+            if (frameClock is not null)
+            {
+                frameClock.ElapsedMs = _pageMs;
+            }
+
+            var state = await session.AdvanceAsync(ct).ConfigureAwait(false);
             var advanceMs = Stopwatch.GetElapsedTime(frameStart).TotalMilliseconds;
             _advanceMs.Add(advanceMs);
             if (advanceMs > _longestAdvanceMs)

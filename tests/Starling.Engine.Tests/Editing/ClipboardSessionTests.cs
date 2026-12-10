@@ -106,7 +106,8 @@ public sealed class ClipboardSessionTests
     [Spec("clipboard-apis", "https://w3c.github.io/clipboard-apis/#clipboard-event-paste", "8.3")]
     public async Task Pasted_markup_runs_no_script_and_keeps_no_handler_or_script_URL()
     {
-        await using var session = await Open("<div id=host contenteditable></div>");
+        var clock = new ManualPageClock();
+        await using var session = await Open("<div id=host contenteditable></div>", clock);
         Seed(session, ("text/plain", "x"), ("text/html", """
             <p onclick="log('ran 1')">a<script>log('ran 2')</script><img src=missing.png onerror="log('ran 3')">
             <a href="  java&#10;script:log('ran 4')">link</a><iframe src="javascript:parent.log('ran 5')"></iframe><custom>kept</custom></p>
@@ -114,7 +115,7 @@ public sealed class ClipboardSessionTests
 
         await session.ClickAsync("#host");
         await session.PressKeyAsync("v", ctrl: true);
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         await session.ClickAsync("#host a");
 
         var html = await Html(session, "#host");
@@ -153,6 +154,7 @@ public sealed class ClipboardSessionTests
     [Spec("clipboard-apis", "https://w3c.github.io/clipboard-apis/#override-copy", "6.1")]
     public async Task A_cancelled_copy_writes_what_its_listener_set_and_a_plaintext_host_takes_only_text()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open("""
             <p id=source>abc</p><div id=host contenteditable=plaintext-only></div>
             <script>
@@ -168,12 +170,12 @@ public sealed class ClipboardSessionTests
               setTimeout(() => log('later=' + later.getData('text/plain') + '/' + later.types.length));
             });
             </script>
-            """);
+            """, clock);
 
         await session.PressKeyAsync("c", ctrl: true);
         await session.ClickAsync("#host");
         await session.PressKeyAsync("v", ctrl: true);
-        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(clock, 10);
 
         (await Html(session, "#host")).Should().Be("<div id=\"host\" contenteditable=\"plaintext-only\">custom</div>");
         (await Out(session)).Should().Be("copy@source trusted=true|paste@host trusted=true text=custom|"
@@ -220,11 +222,12 @@ public sealed class ClipboardSessionTests
 
     private static async Task<string?> Value(PageSession session, string selector) => (await session.QueryAsync(selector)).Single().Value;
 
-    private static async Task<PageSession> Open(string body)
+    private static async Task<PageSession> Open(string body, ManualPageClock? clock = null)
     {
         var path = Path.Combine(Path.GetTempPath(), "starling-clipboard-" + Guid.NewGuid() + ".html");
         await File.WriteAllTextAsync(path, "<!doctype html><html><body>" + Log + body + "</body></html>");
-        var session = new PageSession(new RenderOptions(new ViewportSize(400, 300), 16));
+        var options = new RenderOptions(new ViewportSize(400, 300), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         try
         {
             (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();

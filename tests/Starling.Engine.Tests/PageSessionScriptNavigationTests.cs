@@ -162,12 +162,12 @@ public sealed class PageSessionScriptNavigationTests
     }
 
     // The session moves the page clock by at most one second per frame.
-    private static async Task<PageState> StepClockAsync(PageSession session, long fromMs, long toMs)
+    private static async Task<PageState> StepClockAsync(PageSession session, ManualPageClock clock, long fromMs, long toMs)
     {
         PageState? state = null;
         for (var time = fromMs; time <= toMs; time += 1000)
         {
-            state = await session.AdvanceAsync(time);
+            state = await session.AdvanceAsync(clock, time);
         }
 
         return state!;
@@ -278,12 +278,13 @@ public sealed class PageSessionScriptNavigationTests
         var start = server.Page("/start", "<p>start</p>");
         var waiting = server.Page("/waiting", "<meta http-equiv=refresh content=\"10; url='/done'\"><p>waiting</p>");
         var done = server.Page("/done", "<title>done</title>");
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(start)).IsOk.Should().BeTrue();
         (await session.NavigateLoadedAsync(waiting)).IsOk.Should().BeTrue();
 
-        var early = await StepClockAsync(session, 1000, 4000);
-        var late = await StepClockAsync(session, 5000, 15000);
+        var early = await StepClockAsync(session, clock, 1000, 4000);
+        var late = await StepClockAsync(session, clock, 5000, 15000);
 
         early.Url.Should().Be(waiting);
         late.Url.Should().Be(done);
@@ -409,12 +410,13 @@ public sealed class PageSessionScriptNavigationTests
             navigator.locks.request('held', { ifAvailable: true }, lock => { document.title = lock ? 'free' : 'held'; });
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(old)).IsOk.Should().BeTrue();
 
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
         var state = await session.WhenLoadedAsync();
-        await StepClockAsync(session, 1000, 3000);
+        await StepClockAsync(session, clock, 1000, 3000);
         server.Page("/report", "<title></title><script>document.title = String(sessionStorage.channel)</script>");
         var report = (await session.NavigateLoadedAsync(server.Url("/report"))).Value;
 
@@ -543,10 +545,11 @@ public sealed class PageSessionScriptNavigationTests
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", $"<title>page</title><meta http-equiv=refresh content=\"{content}\">");
         server.Page("/next", "<title>next</title>");
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
-        var state = await StepClockAsync(session, 1000, 5000);
+        var state = await StepClockAsync(session, clock, 1000, 5000);
 
         state.Url.Should().Be(page);
         state.Title.Should().Be("page");
@@ -571,12 +574,13 @@ public sealed class PageSessionScriptNavigationTests
             """);
         server.Page("/next", "<title></title><script>document.title = sessionStorage.beforeunload</script>");
         server.Redirect("/loop", "/loop");
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
 
         (await session.ClickAsync("#loop")).Value.Url.Should().Be(page);
         var before = (await session.GetStateAsync()).Title;
-        var ticking = await StepClockAsync(session, 1000, 3000);
+        var ticking = await StepClockAsync(session, clock, 1000, 3000);
         var next = (await session.ClickAsync("#next")).Value;
 
         int.Parse(ticking.Title!).Should().BeGreaterThan(int.Parse(before!));
@@ -602,14 +606,15 @@ public sealed class PageSessionScriptNavigationTests
             </script>
             """);
         server.Page("/new", "<title></title><script>sessionStorage.removeItem('worker')</script>");
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(old)).IsOk.Should().BeTrue();
         await server.FirstHit("/worker-ran").WaitAsync(TimeSpan.FromSeconds(30));
-        var working = await session.AdvanceAsync(1000);
+        var working = await session.AdvanceAsync(clock, 1000);
 
         (await session.ClickAsync("#go")).Value.Url.Should().Be(server.Url("/new"));
         release.SetResult();
-        await StepClockAsync(session, 3000, 6000);
+        await StepClockAsync(session, clock, 3000, 6000);
         server.Page("/report", "<title></title><script>document.title = [sessionStorage.fetched, sessionStorage.worker].join(',')</script>");
         var report = (await session.NavigateLoadedAsync(server.Url("/report"))).Value;
 
@@ -633,13 +638,14 @@ public sealed class PageSessionScriptNavigationTests
             </script>
             """);
         server.Page("/new", "<title></title><script>sessionStorage.removeItem('frames'); sessionStorage.removeItem('observed'); sessionStorage.atLoad = sessionStorage.ticks;</script>");
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(old)).IsOk.Should().BeTrue();
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
 
-        await StepClockAsync(session, 1000, 3000);
+        await StepClockAsync(session, clock, 1000, 3000);
         await session.ScrollToAsync(0, 10);
-        await StepClockAsync(session, 4000, 10000);
+        await StepClockAsync(session, clock, 4000, 10000);
         server.Page("/report", "<title></title><script>document.title = [sessionStorage.ticks === sessionStorage.atLoad, sessionStorage.late, sessionStorage.frames, sessionStorage.observed].join(' ')</script>");
         var report = (await session.NavigateLoadedAsync(server.Url("/report"))).Value;
 

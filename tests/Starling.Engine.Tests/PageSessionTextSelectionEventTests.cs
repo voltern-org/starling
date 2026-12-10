@@ -50,13 +50,14 @@ public sealed class PageSessionTextSelectionEventTests
             });
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         foreach (var key in new[] { "F3", "F4", "F5", "F6" })
         {
             await session.PressKeyAsync(key);
-            await session.AdvanceAsync(10);
+            await session.AdvanceAsync(clock, 10);
             await session.PressKeyAsync("F2");
         }
 
@@ -71,20 +72,21 @@ public sealed class PageSessionTextSelectionEventTests
     {
         using var files = new Pages();
         var url = files.Write("user.html", "<textarea id=f>ab</textarea>" + Log);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#f");
-        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(clock, 10);
         await session.PressKeyAsync("F2");
 
         await session.PressKeyAsync("ArrowLeft");
-        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(clock, 10);
         await session.PressKeyAsync("F2");
         await session.PressKeyAsync("ArrowLeft", shift: true);
-        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(clock, 10);
         await session.PressKeyAsync("F2");
         await session.TypeTextAsync("x");
-        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(clock, 10);
         await session.PressKeyAsync("F2");
 
         (await Text(session)).Should().Be(

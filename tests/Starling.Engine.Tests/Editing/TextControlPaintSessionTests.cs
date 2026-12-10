@@ -37,11 +37,12 @@ public sealed class TextControlPaintSessionTests
     [Spec("css-ui-4", "https://drafts.csswg.org/css-ui-4/#caret-color", "6.2")]
     public async Task A_focused_input_paints_its_caret_after_the_typed_text()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <input id=field><span id=target>abc</span>
             <script>document.addEventListener('keyup', function () { document.getElementById('out').textContent = width(3); });</script>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#field");
         await session.TypeTextAsync("abc");
         var caretX = await Out(session);
@@ -56,8 +57,9 @@ public sealed class TextControlPaintSessionTests
     [Spec("css-ui-4", "https://drafts.csswg.org/css-ui-4/#caret-color", "6.2")]
     public async Task An_empty_focused_textarea_paints_its_caret_at_the_content_start()
     {
-        await using var session = await Open(Base + "<textarea id=field></textarea>");
-        await session.AdvanceAsync(1_000_000);
+        var clock = new ManualPageClock();
+        await using var session = await Open(Base + "<textarea id=field></textarea>", clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#field");
 
         using var frame = await session.RenderAsync();
@@ -95,10 +97,11 @@ public sealed class TextControlPaintSessionTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#the-input-element", "4.10.5")]
     public async Task Typing_past_the_end_of_a_narrow_input_scrolls_its_text_to_keep_the_caret_visible()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <input id=field style='width: 60px; overflow: hidden'><span id=target>a</span>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#field");
         await session.TypeTextAsync("abcdefghijkl");
 
@@ -133,13 +136,14 @@ public sealed class TextControlPaintSessionTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#password-state-(type=password)", "4.10.5.1.6")]
     public async Task A_password_input_paints_and_places_its_caret_on_mask_characters_while_its_value_stays_real()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <style>.serif, #target.serif { font-family: serif }</style>
             <input id=field type=password class=serif><input id=shown class=serif value="•••">
             <span id=target class=serif>•••</span>
             <script>document.addEventListener('keyup', function () { document.getElementById('out').textContent = width(3); });</script>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#field");
         await session.TypeTextAsync("WWW");
         var caretX = await Out(session);
@@ -157,13 +161,14 @@ public sealed class TextControlPaintSessionTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#password-state-(type=password)", "4.10.5.1.6")]
     public async Task A_password_input_masks_a_surrogate_pair_with_one_character()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <style>.serif, #target.serif { font-family: serif }</style>
             <input id=field type=password class=serif><input id=shown class=serif value="•••">
             <span id=target class=serif>•••</span>
             <script>document.addEventListener('keyup', function () { document.getElementById('out').textContent = width(3); });</script>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#field");
         await session.TypeTextAsync("W\U0001F600W");
         var caretX = await Out(session);
@@ -214,11 +219,12 @@ public sealed class TextControlPaintSessionTests
     private static async Task<int> Out(PageSession session)
         => int.Parse((await session.QueryAsync("#out")).Single().Text, CultureInfo.InvariantCulture);
 
-    private static async Task<PageSession> Open(string body)
+    private static async Task<PageSession> Open(string body, ManualPageClock? clock = null)
     {
         var path = Path.Combine(Path.GetTempPath(), "starling-control-paint-" + Guid.NewGuid() + ".html");
         await File.WriteAllTextAsync(path, "<!doctype html><html><body>" + body + "</body></html>");
-        var session = new PageSession(new RenderOptions(new ViewportSize(300, 120), 16));
+        var options = new RenderOptions(new ViewportSize(300, 120), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         try
         {
             (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();

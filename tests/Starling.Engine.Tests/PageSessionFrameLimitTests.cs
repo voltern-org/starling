@@ -31,13 +31,14 @@ public sealed class PageSessionFrameLimitTests
             }
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var pageClock = new ManualPageClock();
+        await using var session = new PageSession(pageClock, new RenderOptions(new ViewportSize(200, 200), 16));
         var before = GC.GetTotalMemory(forceFullCollection: true);
         var clock = Stopwatch.StartNew();
 
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         await session.WaitForResourceFetchesAsync();
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(pageClock, 16);
         await session.RenderAsync();
         clock.Stop();
         var after = GC.GetTotalMemory(forceFullCollection: true);
@@ -72,7 +73,8 @@ public sealed class PageSessionFrameLimitTests
             }
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var pageClock = new ManualPageClock();
+        await using var session = new PageSession(pageClock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         long time = 0;
         var peak = (Windows: 0, Painted: 0);
@@ -87,7 +89,7 @@ public sealed class PageSessionFrameLimitTests
             var advances = 0;
             do
             {
-                await session.AdvanceAsync(time += 16);
+                await session.AdvanceAsync(pageClock, time += 16);
                 await session.RenderAsync();
                 counts = await session.CountFramesAsync();
             }
@@ -101,7 +103,7 @@ public sealed class PageSessionFrameLimitTests
         }
 
         await session.ClickAsync("#clear");
-        await session.AdvanceAsync(time += 16);
+        await session.AdvanceAsync(pageClock, time += 16);
         await session.RenderAsync();
         var final = await session.CountFramesAsync();
         var end = GC.GetTotalMemory(forceFullCollection: true);
@@ -130,15 +132,16 @@ public sealed class PageSessionFrameLimitTests
                 <iframe onload="if (this.src) document.body.setAttribute('data-loaded', 'yes')"></iframe>
                 """);
         });
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var pageClock = new ManualPageClock();
+        await using var session = new PageSession(pageClock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync($"http://127.0.0.1:{server.Port}/")).IsOk.Should().BeTrue();
 
         await session.ClickAsync("button");
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(pageClock, 16);
         var whileHeld = await Attribute(session, "data-loaded");
         release.Set();
         await session.WaitForResourceFetchesAsync();
-        await session.AdvanceAsync(32);
+        await session.AdvanceAsync(pageClock, 32);
 
         whileHeld.Should().BeNull();
         (await Attribute(session, "data-loaded")).Should().Be("yes");
@@ -168,7 +171,8 @@ public sealed class PageSessionFrameLimitTests
             }
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var pageClock = new ManualPageClock();
+        await using var session = new PageSession(pageClock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
         await session.ClickAsync("#self");
@@ -176,7 +180,7 @@ public sealed class PageSessionFrameLimitTests
         await session.NavigateLoadedAsync(parent);
         await session.ClickAsync("#deny");
         await session.WaitForResourceFetchesAsync();
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(pageClock, 16);
         var afterDeny = await Attribute(session, "data-doc");
 
         afterSelf.Should().Be("null", "a self-framing load shows an opaque error document");

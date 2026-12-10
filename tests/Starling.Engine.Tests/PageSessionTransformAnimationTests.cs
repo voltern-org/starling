@@ -31,10 +31,11 @@ public sealed class PageSessionTransformAnimationTests
             @keyframes k{from{transform:{{{transform}}}}to{transform:{{{transform}}}}}</style>
             <div></div>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
 
         using var frame = await session.RenderAsync();
         frame.GetPixel(left - 2, 5).Should().Be(Blue, $"the box starts at {left}px");
@@ -59,10 +60,11 @@ public sealed class PageSessionTransformAnimationTests
             @keyframes k{from{{{{keyframe}}}}to{{{{keyframe}}}}}</style>
             <section><div></div></section>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
 
         using var frame = await session.RenderAsync();
         frame.GetPixel(57, 5).Should().Be(Red, "the box is 60px wide");
@@ -88,10 +90,11 @@ public sealed class PageSessionTransformAnimationTests
             @keyframes k{from{{{{keyframe}}}}to{{{{keyframe}}}}}</style>
             <section><div></div></section>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
 
         using var frame = await session.RenderAsync();
         frame.GetPixel(57, 5).Should().Be(Red, "the box is 60px wide");
@@ -117,9 +120,10 @@ public sealed class PageSessionTransformAnimationTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
 
         await session.ClickAsync(5, 5);
 
@@ -139,10 +143,11 @@ public sealed class PageSessionTransformAnimationTests
             <section><div></div></section>
             <script>document.addEventListener('click', function(){ document.querySelector('section').className = 'big'; });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         (await session.ClickAsync(5, 5)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 500);
 
         // Halfway, the font is 20px, so the box is 60px wide.
         using var frame = await session.RenderAsync();
@@ -164,10 +169,11 @@ public sealed class PageSessionTransformAnimationTests
             document.addEventListener('click', function(e){ document.title = e.target.localName; });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(0);
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 0);
+        await session.AdvanceAsync(clock, 500);
 
         using (var frame = await session.RenderAsync())
         {
@@ -199,10 +205,11 @@ public sealed class PageSessionTransformAnimationTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(0);
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 0);
+        await session.AdvanceAsync(clock, 500);
         using (var frame = await session.RenderAsync())
         {
             frame.GetPixel(50, 5).Should().Be(Red, "the box is halfway, at 40..60");

@@ -22,7 +22,7 @@ public class AnimationFrameRasterBench
 
     private string _directory = null!;
     private PageSession _session = null!;
-    private long _clock;
+    private readonly ManualPageClock _clock = new();
 
     [GlobalSetup]
     public void Setup()
@@ -57,14 +57,14 @@ public class AnimationFrameRasterBench
         Directory.CreateDirectory(_directory);
         var path = Path.Combine(_directory, "page.html");
         File.WriteAllText(path, html.ToString());
-        _session = new PageSession(new RenderOptions(new ViewportSize(1024, 768), 16));
+        _session = new PageSession(_clock, new RenderOptions(new ViewportSize(1024, 768), 16));
         if (!_session.NavigateAsync(new Uri(path).AbsoluteUri).GetAwaiter().GetResult().IsOk)
         {
             throw new InvalidOperationException("The bench page did not load.");
         }
 
         _session.WhenLoadedAsync().GetAwaiter().GetResult();
-        _clock = 0;
+        _clock.ElapsedMs = 0;
         Frame();
     }
 
@@ -78,8 +78,8 @@ public class AnimationFrameRasterBench
     [Benchmark]
     public int Frame()
     {
-        _clock += FrameMs;
-        _session.AdvanceAsync(_clock).GetAwaiter().GetResult();
+        _clock.ElapsedMs += FrameMs;
+        _session.AdvanceAsync().GetAwaiter().GetResult();
         using var bitmap = _session.RenderAsync().GetAwaiter().GetResult();
         return bitmap.Width;
     }

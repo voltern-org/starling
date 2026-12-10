@@ -71,11 +71,12 @@ public sealed class PageSessionFrameSandboxTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
 
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(250);
-        var state = await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 250);
+        var state = await session.AdvanceAsync(clock, 500);
 
         state.Title.Should().Be(
             "true#parent-listener#inject:ok|injectSrc:ok|injectModule:ok|click:ok|timer:ok|functionTimer:ok|parentTimer:ok|javascriptUrl:ok|write:ok");
@@ -99,11 +100,12 @@ public sealed class PageSessionFrameSandboxTests
             <iframe sandbox src="/child.html"></iframe>
             <script>addEventListener('load', function () { setTimeout(function () { parent.postMessage('done', '*'); }, 100); });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
 
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(150);
-        var state = await session.AdvanceAsync(300);
+        await session.AdvanceAsync(clock, 150);
+        var state = await session.AdvanceAsync(clock, 300);
 
         state.Title.Should().Be("done");
         origins.Requests.Should().Contain("/nested.html").And.NotContain("/beacon.js");

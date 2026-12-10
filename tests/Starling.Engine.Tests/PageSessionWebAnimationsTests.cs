@@ -44,12 +44,13 @@ public sealed class PageSessionWebAnimationsTests
             ];
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 40), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         await session.ClickAsync(5, 5);
-        await session.AdvanceAsync(200);
-        await session.AdvanceAsync(600);
+        await session.AdvanceAsync(clock, 200);
+        await session.AdvanceAsync(clock, 600);
 
         await session.ClickAsync(5, 5);
         var running = (await session.GetStateAsync()).Title;
@@ -82,20 +83,21 @@ public sealed class PageSessionWebAnimationsTests
             ];
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 40), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ClickAsync(5, 5);
         var described = (await session.GetStateAsync()).Title;
 
-        await session.AdvanceAsync(1_000);
+        await session.AdvanceAsync(clock, 1_000);
         using (var paused = await session.RenderAsync())
         {
             paused.GetPixel(5, 5).Should().Be(Red, "the paused animation still applies after its 300 ms duration");
         }
 
         await session.ClickAsync(5, 5);
-        await session.AdvanceAsync(1_050);
+        await session.AdvanceAsync(clock, 1_050);
         using var canceled = await session.RenderAsync();
 
         described.Should().Be("true:hold");
@@ -123,11 +125,12 @@ public sealed class PageSessionWebAnimationsTests
             ];
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 40), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ClickAsync(5, 5);
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         await session.ClickAsync(5, 5);
         var described = (await session.GetStateAsync()).Title;
         using (var running = await session.RenderAsync())
@@ -136,7 +139,7 @@ public sealed class PageSessionWebAnimationsTests
         }
 
         await session.ClickAsync(5, 5);
-        await session.AdvanceAsync(150);
+        await session.AdvanceAsync(clock, 150);
         using var finished = await session.RenderAsync();
 
         described.Should().Be("true:background-color");
@@ -167,15 +170,16 @@ public sealed class PageSessionWebAnimationsTests
             ];
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 40), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ClickAsync(5, 5);
-        await session.AdvanceAsync(100);
-        await session.AdvanceAsync(300);
+        await session.AdvanceAsync(clock, 100);
+        await session.AdvanceAsync(clock, 300);
         var afterFinish = (await session.GetStateAsync()).Title;
         await session.ClickAsync(5, 5);
-        await session.AdvanceAsync(400);
+        await session.AdvanceAsync(clock, 400);
         var afterCancel = (await session.GetStateAsync()).Title;
 
         afterFinish.Should().Be("ready,finished,finish");
@@ -208,11 +212,12 @@ public sealed class PageSessionWebAnimationsTests
             ];
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 40), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ClickAsync(5, 5);
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         await session.ClickAsync(5, 5);
 
         (await session.GetStateAsync()).Title.Should().Be(
@@ -245,9 +250,10 @@ public sealed class PageSessionWebAnimationsTests
             ];
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 40), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ClickAsync(5, 5);
 
         (await session.GetStateAsync()).Title.Should().Be("1:true:1,0:0:idle", "reverting the class before the transition moves cancels it");
@@ -282,9 +288,10 @@ public sealed class PageSessionWebAnimationsTests
             ];
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 40), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ClickAsync(5, 5);
 
         (await session.GetStateAsync()).Title.Should().Be("fade:paused:0,running,paused,0.25");
@@ -316,12 +323,13 @@ public sealed class PageSessionWebAnimationsTests
             ];
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 80), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 80), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
         await session.ClickAsync(30, 5);
-        await session.AdvanceAsync(100);
-        await session.AdvanceAsync(150);
+        await session.AdvanceAsync(clock, 100);
+        await session.AdvanceAsync(clock, 150);
         await session.ClickAsync(30, 5);
         using var frame = await session.RenderAsync();
 

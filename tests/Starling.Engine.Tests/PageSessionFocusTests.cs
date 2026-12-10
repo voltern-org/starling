@@ -32,10 +32,11 @@ public sealed class PageSessionFocusTests
             }, 10);
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
 
         (await Text(session, "#log")).Should().Be("rgb(0, 128, 0)");
         (await session.GetComputedStyleAsync("#a", PropertyId.Color)).Should().Be("rgb(0, 128, 0)");
@@ -92,12 +93,13 @@ public sealed class PageSessionFocusTests
             a.addEventListener('input', function () { setTimeout(function () { a.blur(); }, 0); });
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#a");
 
         await session.TypeTextAsync("x");
-        await session.AdvanceAsync(20);
+        await session.AdvanceAsync(clock, 20);
 
         (await Text(session, "#log")).Should().Be("change blur");
         (await Ids(session, ":focus")).Should().BeEmpty();
@@ -117,10 +119,11 @@ public sealed class PageSessionFocusTests
             document.addEventListener('keydown', function () { far.blur(); far.focus(); });
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        var prevented = await session.AdvanceAsync(20);
+        var prevented = await session.AdvanceAsync(clock, 20);
         var scrolled = await session.PressKeyAsync("Shift", shift: true);
 
         prevented.ScrollY.Should().Be(0);
@@ -175,12 +178,13 @@ public sealed class PageSessionFocusTests
             document.getElementById('b').addEventListener('click', function () { setTimeout(focusOther, 0); });
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync(10, 10);
         var pointer = await Ids(session, ":focus-visible");
-        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(clock, 10);
         var scriptAfterPointer = await Ids(session, ":focus-visible");
         await session.ClickAsync(10, 110);
         var textEntry = await Ids(session, ":focus-visible");
@@ -297,10 +301,11 @@ public sealed class PageSessionFocusTests
             });
             </script>
             """ + FocusLog);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#i");
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
 
         var type = () => session.TypeTextAsync("x");
 
@@ -323,12 +328,13 @@ public sealed class PageSessionFocusTests
             });
             </script>
             """ + FocusLog);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#i");
 
-        await session.AdvanceAsync(100);
-        await session.AdvanceAsync(116);
+        await session.AdvanceAsync(clock, 100);
+        await session.AdvanceAsync(clock, 116);
 
         (await session.QueryAsync("#log")).Single().Text.Should().Be(
             "focus@i>null:i focusin@i>null:i blur@i>null:body focusout@i>null:body");

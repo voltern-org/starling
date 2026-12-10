@@ -36,9 +36,10 @@ public sealed class CrossOriginNavigationTests
         using var server = RoutedHttpServer.Start();
         server.Page("/frame", Frame);
         var parent = server.Page("/parent", Parent($"http://localhost:{server.Port}/frame", attack));
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
-        var state = await Run(session, parent);
+        var state = await Run(session, clock, parent);
 
         state.Title.Should().Be($"parent|frame http://localhost:{server.Port}/frame frame");
     }
@@ -50,9 +51,10 @@ public sealed class CrossOriginNavigationTests
         using var server = RoutedHttpServer.Start();
         var frame = server.Page("/frame", Frame);
         var parent = server.Page("/parent", Parent(frame, "w.location = js;"));
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
-        var state = await Run(session, parent);
+        var state = await Run(session, clock, parent);
 
         state.Title.Should().Be($"parent|ran|frame {frame} changed");
     }
@@ -85,9 +87,10 @@ public sealed class CrossOriginNavigationTests
             f.src = {{Js($"http://localhost:{server.Port}/frame")}};
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
-        var state = await Run(session, parent);
+        var state = await Run(session, clock, parent);
 
         state.Title.Should().Be($"parent|frame http://localhost:{server.Port}/frame frame");
     }
@@ -116,20 +119,21 @@ public sealed class CrossOriginNavigationTests
             </script>
             """);
         var parentOrigin = new Uri(parent).GetLeftPart(UriPartial.Authority);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
-        var state = await Run(session, parent);
+        var state = await Run(session, clock, parent);
 
         state.Title.Should().Be("parent|" + (origin == "parent" ? parentOrigin : origin));
     }
 
-    private static async Task<PageState> Run(PageSession session, string url)
+    private static async Task<PageState> Run(PageSession session, ManualPageClock clock, string url)
     {
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var state = await session.AdvanceAsync();
         for (var i = 0; i < 4; i++)
         {
-            state = await session.AdvanceAsync(250);
+            state = await session.AdvanceAsync(clock, 250);
         }
 
         return state;

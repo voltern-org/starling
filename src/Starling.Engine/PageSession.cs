@@ -36,6 +36,8 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly Starling.Net.Fetch.KeepaliveFetches _keepalive;
     private SessionHistory _history = new(SessionHistory.DefaultMaxEntries);
     private readonly Stopwatch _clock = new();
+    // Null when the session runs on the wall clock.
+    private readonly ManualPageClock? _manualClock;
     private readonly HostWake _wake = new();
     private RenderOptions _options;
     private LaidOutPage? _page;
@@ -95,11 +97,28 @@ public sealed partial class PageSession : IAsyncDisposable
         }
     }
 
-    /// <summary>Creates a session with no page loaded.</summary>
+    /// <summary>Creates a session with no page loaded that runs on the wall clock: each
+    /// <see cref="AdvanceAsync"/> call runs its frame at the real time since the shown document committed.</summary>
     /// <param name="options">The viewport and render settings, or null for an 800 by 600 viewport.</param>
     /// <param name="loggerFactory">Receives engine and page console logs.</param>
     public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null)
+        : this(options, loggerFactory, manualClock: null)
     {
+    }
+
+    /// <summary>Creates a session with no page loaded that runs on <paramref name="clock"/> for its whole life:
+    /// each <see cref="AdvanceAsync"/> call runs its frame at the clock's time when the call starts.</summary>
+    /// <param name="clock">The clock the caller moves.</param>
+    /// <param name="options">The viewport and render settings, or null for an 800 by 600 viewport.</param>
+    /// <param name="loggerFactory">Receives engine and page console logs.</param>
+    public PageSession(ManualPageClock clock, RenderOptions? options = null, ILoggerFactory? loggerFactory = null)
+        : this(options, loggerFactory, clock ?? throw new ArgumentNullException(nameof(clock)))
+    {
+    }
+
+    private PageSession(RenderOptions? options, ILoggerFactory? loggerFactory, ManualPageClock? manualClock)
+    {
+        _manualClock = manualClock;
         _options = options ?? new RenderOptions(new ViewportSize(800, 600), 16);
         ValidateFrame(_options.Viewport, _options.DeviceScaleFactor, nameof(options));
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
@@ -253,18 +272,22 @@ public sealed partial class PageSession : IAsyncDisposable
         }, ct);
 
     /// <summary>Runs up to 8 ms of the shown page's load when it has not fired <c>load</c>, then the page's due
-    /// timers, one animation frame, and the fetch and image completions at <paramref name="elapsedMs"/>, the frame
-    /// time in milliseconds since the shown document committed, not the time since the last call. Null uses the
-    /// wall-clock time since the commit.</summary>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="elapsedMs"/> is less than the last frame
+    /// timers, one animation frame, and the fetch and image completions at the frame time: the time in milliseconds
+    /// since the shown document committed, not the time since the last call. A wall-clock session uses the real
+    /// time since the commit. A session on a <see cref="ManualPageClock"/> uses
+    /// <see cref="ManualPageClock.ElapsedMs"/> as it is when this call starts.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The manual clock's time is less than the last frame
     /// time.</exception>
-    public Task<PageState> AdvanceAsync(long? elapsedMs = null, CancellationToken ct = default)
-        => StateAsync(async () =>
+    public Task<PageState> AdvanceAsync(CancellationToken ct = default)
+    {
+        // Read at the call, as an argument would be, not when the call gets its turn.
+        var manualTime = _manualClock?.ElapsedMs;
+        return StateAsync(async () =>
         {
-            var time = elapsedMs ?? Math.Max(_frameTimeMs, _clock.ElapsedMilliseconds);
+            var time = manualTime ?? Math.Max(_frameTimeMs, _clock.ElapsedMilliseconds);
             if (time < _frameTimeMs)
             {
-                throw new ArgumentOutOfRangeException(nameof(elapsedMs), "The frame clock cannot move backwards.");
+                throw new ArgumentOutOfRangeException(nameof(ManualPageClock.ElapsedMs), "The frame clock cannot move backwards.");
             }
 
             await StepLoadAsync(LoadStepBudget).ConfigureAwait(false);
@@ -287,6 +310,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
             return State();
         }, ct);
+    }
 
     /// <summary>Runs the work that is queued for the page now, without a frame: the fetch, message, worker and
     /// image completions and the promise jobs they start, the inserted scripts that arrived, and up to 8 ms of the

@@ -58,14 +58,15 @@ public sealed class RemovedNodeRetentionTests
             {style}<body><p>page</p>
             <script>document.body.offsetHeight;</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(320, 240), 16f));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(320, 240), 16f));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var held = new List<WeakReference<Element>>();
 
         for (var round = 0; round < Rounds; round++)
         {
             ReplaceNodes((await session.PageAsync()).Document, held);
-            await session.AdvanceAsync((round + 1) * 16);
+            await session.AdvanceAsync(clock, (round + 1) * 16);
         }
 
         Collect();

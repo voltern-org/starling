@@ -18,10 +18,11 @@ public sealed class InlineSvgComputedStyleTests
     private static readonly (byte, byte, byte, byte) Blue = (0, 0, 255, 255);
     private static readonly (byte, byte, byte, byte) White = (255, 255, 255, 255);
 
-    private static async Task<PageSession> OpenAsync(Pages files, string body)
+    private static async Task<PageSession> OpenAsync(Pages files, string body, ManualPageClock? clock = null)
     {
         var url = files.Write("svg.html", "<style>body{margin:0;background:#fff}svg{display:block}</style>" + body);
-        var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        var options = new RenderOptions(new ViewportSize(120, 120), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }
@@ -215,20 +216,21 @@ public sealed class InlineSvgComputedStyleTests
     public async Task A_class_change_that_changes_fill_repaints()
     {
         using var files = new Pages();
+        var clock = new ManualPageClock();
         await using var session = await OpenAsync(files, """
             <style>rect{fill:#ff0000}rect.on{fill:#0000ff}</style>
             <svg width="100" height="100"><rect id=r width="100" height="100"/></svg>
             <script>document.addEventListener('click', function(){
               setTimeout(function(){ document.getElementById('r').classList.add('on'); }, 50);
             });</script>
-            """);
+            """, clock);
         await session.ClickAsync(50, 50);
         using (var before = await session.RenderAsync())
         {
             before.GetPixel(50, 50).Should().Be(Red);
         }
 
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
 
         using var after = await session.RenderAsync();
         after.GetPixel(50, 50).Should().Be(Blue);
@@ -259,19 +261,20 @@ public sealed class InlineSvgComputedStyleTests
     public async Task A_fill_animation_paints_the_interpolated_color_each_frame()
     {
         using var files = new Pages();
+        var clock = new ManualPageClock();
         await using var session = await OpenAsync(files, """
             <style>rect{animation:k 1s linear forwards}@keyframes k{from{fill:#000000}to{fill:#ffffff}}</style>
             <svg width="100" height="100"><rect width="100" height="100"/></svg>
-            """);
-        await session.AdvanceAsync(0);
+            """, clock);
+        await session.AdvanceAsync(clock, 0);
 
-        await session.AdvanceAsync(250);
+        await session.AdvanceAsync(clock, 250);
         using (var quarter = await session.RenderAsync())
         {
             ((int)quarter.GetPixel(50, 50).Item1).Should().BeCloseTo(64, 8);
         }
 
-        await session.AdvanceAsync(750);
+        await session.AdvanceAsync(clock, 750);
         using var threeQuarters = await session.RenderAsync();
         ((int)threeQuarters.GetPixel(50, 50).Item1).Should().BeCloseTo(191, 8);
     }
@@ -281,13 +284,14 @@ public sealed class InlineSvgComputedStyleTests
     public async Task A_shape_animation_starts_at_load_like_a_box_animation()
     {
         using var files = new Pages();
+        var clock = new ManualPageClock();
         await using var session = await OpenAsync(files, """
             <style>.a{animation:k 1s linear forwards}@keyframes k{from{fill:#000000;background:#000000}to{fill:#ffffff;background:#ffffff}}
             div{width:20px;height:20px}</style>
             <div class="a"></div><svg width="100" height="20"><rect class="a" width="100" height="20"/></svg>
-            """);
+            """, clock);
 
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 500);
 
         using var frame = await session.RenderAsync();
         var box = frame.GetPixel(10, 10).Item1;
@@ -300,18 +304,19 @@ public sealed class InlineSvgComputedStyleTests
     public async Task A_stroke_width_transition_paints_each_frame()
     {
         using var files = new Pages();
+        var clock = new ManualPageClock();
         await using var session = await OpenAsync(files, """
             <style>line{stroke:#ff0000;stroke-width:2px;transition:stroke-width 1s linear}line.wide{stroke-width:42px}</style>
             <svg width="100" height="100"><line id=l x1="0" y1="50" x2="100" y2="50"/></svg>
             <script>document.addEventListener('click', function(){ document.getElementById('l').classList.add('wide'); });</script>
-            """);
+            """, clock);
         using (await session.RenderAsync())
         {
         }
 
         await session.ClickAsync(50, 50);
 
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 500);
 
         using var frame = await session.RenderAsync();
         frame.GetPixel(50, 50 - 9).Should().Be(Red, "halfway the stroke is about 22px wide");

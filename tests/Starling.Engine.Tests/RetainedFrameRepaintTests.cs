@@ -64,7 +64,8 @@ public sealed class RetainedFrameRepaintTests
             _ => "",
         });
         await File.WriteAllTextAsync(path, html.ToString());
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
+        var pageClock = new ManualPageClock();
+        await using var session = new PageSession(pageClock, new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
         try
         {
             (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
@@ -85,7 +86,7 @@ public sealed class RetainedFrameRepaintTests
             await session.MoveAsync(20, y);
             if (advanceMs > 0)
             {
-                await session.AdvanceAsync(advanceMs);
+                await session.AdvanceAsync(pageClock, advanceMs);
             }
 
             using var frame = await session.RenderAsync();
@@ -238,7 +239,8 @@ public sealed class RetainedFrameRepaintTests
         html.Append("</select>").Append(twist == "dialog" ? "</dialog><script>document.getElementById('top').showModal()</script>" : "");
         var path = Path.Combine(Path.GetTempPath(), "starling-picker-repaint-" + Guid.NewGuid() + ".html");
         await File.WriteAllTextAsync(path, html.ToString());
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
+        var pageClock = new ManualPageClock();
+        await using var session = new PageSession(pageClock, new RenderOptions(new ViewportSize(300, 300), 16) { DeviceScaleFactor = scale });
         try
         {
             (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
@@ -274,7 +276,7 @@ public sealed class RetainedFrameRepaintTests
             if (twist is "animation" or "transform" or "opacity")
             {
                 clock += 16;
-                await session.AdvanceAsync(clock);
+                await session.AdvanceAsync(pageClock, clock);
             }
 
             using var frame = await session.RenderAsync();

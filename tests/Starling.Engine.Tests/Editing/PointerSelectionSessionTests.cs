@@ -63,14 +63,15 @@ public sealed class PointerSelectionSessionTests
     [Spec("selection-api", "https://w3c.github.io/selection-api/#selectstart-event", "6")]
     public async Task A_drag_selects_from_the_press_to_the_pointer_and_Shift_click_extends_it()
     {
-        await using var session = await Open("<p>abcdefghij</p><p>klmnopqrst</p>");
+        var clock = new ManualPageClock();
+        await using var session = await Open("<p>abcdefghij</p><p>klmnopqrst</p>", clock);
 
         await session.MouseDownAsync(2 * 12, 10, MouseButton.Primary);
         await session.MoveAsync(5 * 12, 10);
         await session.MoveAsync(3 * 12, 33);
         await session.MouseUpAsync(3 * 12, 33, MouseButton.Primary);
         var dragged = await Out(session);
-        await session.AdvanceAsync(10_000);
+        await session.AdvanceAsync(clock, 10_000);
         await session.MouseDownAsync(8 * 12, 33, MouseButton.Primary, shift: true);
         await session.MouseUpAsync(8 * 12, 33, MouseButton.Primary, shift: true);
 
@@ -116,14 +117,15 @@ public sealed class PointerSelectionSessionTests
     [Spec("uievents", "https://w3c.github.io/uievents/#event-type-dblclick", "4.3.3")]
     public async Task Double_and_triple_clicks_and_drags_select_in_a_text_input()
     {
-        await using var session = await Open("<input id=field value='one two three'>");
+        var clock = new ManualPageClock();
+        await using var session = await Open("<input id=field value='one two three'>", clock);
 
         await session.ClickAsync(5 * 12, 10);
         await session.ClickAsync(5 * 12, 10);
         var word = await Out(session);
         await session.ClickAsync(5 * 12, 10);
         var all = await Out(session);
-        await session.AdvanceAsync(10_000);
+        await session.AdvanceAsync(clock, 10_000);
         await session.MouseDownAsync(1 * 12, 10, MouseButton.Primary);
         await session.MoveAsync(6 * 12, 10);
         await session.MouseUpAsync(6 * 12, 10, MouseButton.Primary);
@@ -135,11 +137,12 @@ public sealed class PointerSelectionSessionTests
 
     private static async Task<string> Out(PageSession session) => (await session.QueryAsync("#out")).Single().Text;
 
-    private static async Task<PageSession> Open(string body)
+    private static async Task<PageSession> Open(string body, ManualPageClock? clock = null)
     {
         var path = Path.Combine(Path.GetTempPath(), "starling-pointer-selection-" + Guid.NewGuid() + ".html");
         await File.WriteAllTextAsync(path, "<!doctype html><html><body>" + body + Base + "</body></html>");
-        var session = new PageSession(new RenderOptions(new ViewportSize(300, 120), 16));
+        var options = new RenderOptions(new ViewportSize(300, 120), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         try
         {
             (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();

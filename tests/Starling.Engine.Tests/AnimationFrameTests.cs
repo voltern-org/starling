@@ -54,26 +54,28 @@ public sealed class AnimationFrameTests
             <div>ab</div><div><span>cd</span></div><span></span>
             {{script}}
             """);
-        await using var live = await Open(url);
+        var liveClock = new ManualPageClock();
+        await using var live = await Open(url, liveClock);
         if (transition)
         {
-            await live.AdvanceAsync(5);
+            await live.AdvanceAsync(liveClock, 5);
             await live.ClickAsync(1, 1);
         }
 
         foreach (var time in Times)
         {
-            await live.AdvanceAsync(time);
+            await live.AdvanceAsync(liveClock, time);
             using var frame = await live.RenderAsync();
 
-            await using var fresh = await Open(url);
+            var freshClock = new ManualPageClock();
+            await using var fresh = await Open(url, freshClock);
             if (transition)
             {
-                await fresh.AdvanceAsync(5);
+                await fresh.AdvanceAsync(freshClock, 5);
                 await fresh.ClickAsync(1, 1);
             }
 
-            await fresh.AdvanceAsync(time);
+            await fresh.AdvanceAsync(freshClock, time);
             using var reference = await fresh.RenderAsync();
             frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue($"the frame at {time} ms paints as a render from scratch");
         }
@@ -108,14 +110,16 @@ public sealed class AnimationFrameTests
             </style>
             <div id=a>x</div><p>static one</p><p>static two</p><p>static three</p><p>static four</p><p>static five</p>
             """);
-        await using var live = await Open(url);
+        var liveClock = new ManualPageClock();
+        await using var live = await Open(url, liveClock);
         for (var time = 16L; time <= 400; time += 48)
         {
-            await live.AdvanceAsync(time);
+            await live.AdvanceAsync(liveClock, time);
             using var frame = await live.RenderAsync();
 
-            await using var fresh = await Open(url);
-            await fresh.AdvanceAsync(time);
+            var freshClock = new ManualPageClock();
+            await using var fresh = await Open(url, freshClock);
+            await fresh.AdvanceAsync(freshClock, time);
             using var reference = await fresh.RenderAsync();
             frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue($"the frame at {time} ms paints as a render from scratch");
         }
@@ -151,25 +155,27 @@ public sealed class AnimationFrameTests
             <div></div><div></div><span></span>
             <script>document.addEventListener('click', function () { {{onClick}}; });</script>
             """);
-        await using var live = await Open(url);
-        await live.AdvanceAsync(100);
+        var liveClock = new ManualPageClock();
+        await using var live = await Open(url, liveClock);
+        await live.AdvanceAsync(liveClock, 100);
         using (await live.RenderAsync())
         {
         }
 
         await live.ClickAsync(1, 1);
-        await live.AdvanceAsync(120);
+        await live.AdvanceAsync(liveClock, 120);
         using (await live.RenderAsync())
         {
         }
 
-        await live.AdvanceAsync(250);
+        await live.AdvanceAsync(liveClock, 250);
         using var frame = await live.RenderAsync();
 
-        await using var fresh = await Open(url);
-        await fresh.AdvanceAsync(100);
+        var freshClock = new ManualPageClock();
+        await using var fresh = await Open(url, freshClock);
+        await fresh.AdvanceAsync(freshClock, 100);
         await fresh.ClickAsync(1, 1);
-        await fresh.AdvanceAsync(250);
+        await fresh.AdvanceAsync(freshClock, 250);
         using var reference = await fresh.RenderAsync();
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the change paints as a render from scratch");
     }
@@ -187,14 +193,15 @@ public sealed class AnimationFrameTests
             + "</style><div id=a></div><div></div>"
             + "<script>document.getElementById('a').addEventListener('animationend', function (e) { document.title = e.type + ':' + e.animationName; });</script>");
         var still = files.Write("still.html", "<style>" + Base + " #a { " + held + " }</style><div id=a></div><div></div>");
-        await using var live = await Open(url);
-        await live.AdvanceAsync(100);
+        var liveClock = new ManualPageClock();
+        await using var live = await Open(url, liveClock);
+        await live.AdvanceAsync(liveClock, 100);
         using (await live.RenderAsync())
         {
         }
 
-        await live.AdvanceAsync(250);
-        await live.AdvanceAsync(400);
+        await live.AdvanceAsync(liveClock, 250);
+        await live.AdvanceAsync(liveClock, 400);
         using var frame = await live.RenderAsync();
 
         await using var fresh = await Open(still);
@@ -239,16 +246,17 @@ public sealed class AnimationFrameTests
             });
             </script>
             """);
-        await using var live = await Open(url);
-        await live.AdvanceAsync(100);
-        await live.AdvanceAsync(250);
+        var liveClock = new ManualPageClock();
+        await using var live = await Open(url, liveClock);
+        await live.AdvanceAsync(liveClock, 100);
+        await live.AdvanceAsync(liveClock, 250);
         using (await live.RenderAsync())
         {
         }
 
         await live.ClickAsync(1, 1);
-        await live.AdvanceAsync(300);
-        await live.AdvanceAsync(350);
+        await live.AdvanceAsync(liveClock, 300);
+        await live.AdvanceAsync(liveClock, 350);
         using (await live.RenderAsync())
         {
         }
@@ -272,20 +280,22 @@ public sealed class AnimationFrameTests
             <div id="s"><div></div><div></div><div></div><div></div></div>
             <script>document.addEventListener('click', function () { document.getElementById('s').scrollTop = 30; });</script>
             """);
-        await using var live = await Open(url);
-        await live.AdvanceAsync(100);
+        var liveClock = new ManualPageClock();
+        await using var live = await Open(url, liveClock);
+        await live.AdvanceAsync(liveClock, 100);
         using (await live.RenderAsync())
         {
         }
 
         await live.ClickAsync(5, 5);
-        await live.AdvanceAsync(250);
+        await live.AdvanceAsync(liveClock, 250);
         using var frame = await live.RenderAsync();
 
-        await using var fresh = await Open(url);
-        await fresh.AdvanceAsync(100);
+        var freshClock = new ManualPageClock();
+        await using var fresh = await Open(url, freshClock);
+        await fresh.AdvanceAsync(freshClock, 100);
         await fresh.ClickAsync(5, 5);
-        await fresh.AdvanceAsync(250);
+        await fresh.AdvanceAsync(freshClock, 250);
         using var reference = await fresh.RenderAsync();
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the scroll paints as a render from scratch");
     }
@@ -304,13 +314,14 @@ public sealed class AnimationFrameTests
             </style><section><div></div></section>
             """);
         var still = files.Write("still.html", "<style>" + style + "div { transform: translateY(300px) }</style><section><div></div></section>");
-        await using var live = await Open(url);
-        await live.AdvanceAsync(50);
+        var liveClock = new ManualPageClock();
+        await using var live = await Open(url, liveClock);
+        await live.AdvanceAsync(liveClock, 50);
         using (await live.RenderAsync())
         {
         }
 
-        await live.AdvanceAsync(400);
+        await live.AdvanceAsync(liveClock, 400);
         using (await live.RenderAsync())
         {
         }
@@ -324,9 +335,10 @@ public sealed class AnimationFrameTests
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the scroll reaches the box the animation moved");
     }
 
-    private static async Task<PageSession> Open(string url)
+    private static async Task<PageSession> Open(string url, ManualPageClock? clock = null)
     {
-        var session = new PageSession(new RenderOptions(new ViewportSize(160, 120), 16));
+        var options = new RenderOptions(new ViewportSize(160, 120), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }

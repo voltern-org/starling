@@ -35,7 +35,8 @@ public sealed class CanvasFrameTests
               });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         using (var frame = await session.RenderAsync())
@@ -46,7 +47,7 @@ public sealed class CanvasFrameTests
         }
 
         await session.ClickAsync(15, 10);
-        await session.AdvanceAsync(150);
+        await session.AdvanceAsync(clock, 150);
 
         (await session.NeedsRenderAsync()).Should().BeTrue("the bitmap changed without a layout change");
         using var redrawn = await session.RenderAsync();

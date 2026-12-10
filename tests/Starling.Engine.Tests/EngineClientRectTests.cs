@@ -364,17 +364,18 @@ public sealed class EngineClientRectTests
             document.addEventListener('click', function () { window.scrollTo(0, 3900); });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(0);
+        await session.AdvanceAsync(clock, 0);
         (await session.GetStateAsync()).Title.Should().Be("host:false script:false");
 
         await session.ScrollToAsync(0, 1900);
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(clock, 16);
         (await session.GetStateAsync()).Title.Should().Be("host:false script:false host:true");
 
         await session.ClickAsync(10, 10);
-        await session.AdvanceAsync(32);
+        await session.AdvanceAsync(clock, 32);
         (await session.GetStateAsync()).Title.Should().Be("host:false script:false host:true host:false script:true");
     }
 
@@ -406,9 +407,10 @@ public sealed class EngineClientRectTests
             ['part', 'hidden', 'escape'].forEach(function (id) { io.observe(document.getElementById(id)); });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(300, 300), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(clock, 16);
 
         // part (45..85) is cut to clip's 5..55 box; hidden sits below clip's
         // bottom; escape's containing block is the root, so clip does not cut
@@ -740,9 +742,10 @@ public sealed class EngineClientRectTests
             document.addEventListener('click', function () { document.title = 'events=' + events; });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(800, 600), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
 
         (await session.GetStateAsync()).Title.Should().Be(
             "row=300,0,-200 min=-200,0,r3 max=0 by=-30 into=-100 col=300,-200");
@@ -854,9 +857,10 @@ public sealed class EngineClientRectTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(300, 300), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(clock, 16);
         (await session.GetStateAsync()).Title.Should().Be("away:false:1000 sw=350");
 
         var clicked = await session.ClickAsync(250, 250);
@@ -890,12 +894,13 @@ public sealed class EngineClientRectTests
               at(3, 303), at(50, 350), at(153, 303), at(200, 350)].join(' ');
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(800, 600), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(800, 600), 16));
         var loaded = await session.NavigateLoadedAsync(url);
         loaded.IsOk.Should().BeTrue();
         loaded.Value.Title.Should().Be("BODY inner scaled BODY BODY pad BODY round BODY child");
 
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(clock, 16);
         var clicked = await session.ClickAsync(5, 5);
         clicked.Value.Title.Should().Be("down=BODY io=false");
     }
@@ -930,9 +935,10 @@ public sealed class EngineClientRectTests
             var io = observer('px', { scrollMargin: '0px 0px 40px' });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(300, 300), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(clock, 16);
 
         // The target starts 30px below the 100px scrollport. A 40px bottom
         // margin, or 40% of the port height, reaches 10px into it.
@@ -963,11 +969,12 @@ public sealed class EngineClientRectTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 100), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(300, 100), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(250, 80);
-        await session.AdvanceAsync(16);
-        await session.AdvanceAsync(400);
+        await session.AdvanceAsync(clock, 16);
+        await session.AdvanceAsync(clock, 400);
 
         var title = (await session.GetStateAsync()).Title!;
         var left = double.Parse(title["raf=".Length..], System.Globalization.CultureInfo.InvariantCulture);
@@ -975,7 +982,7 @@ public sealed class EngineClientRectTests
         (await RedLeftEdgeAsync(session)).Should().BeApproximately(left, 1, "the rect read in the frame matches that frame's pixels");
 
         (await session.ClickAsync(250, 80)).Value.Title.Should().Be("click=50");
-        await session.AdvanceAsync(416);
+        await session.AdvanceAsync(clock, 416);
         (await RedLeftEdgeAsync(session)).Should().BeApproximately(50, 1);
     }
 

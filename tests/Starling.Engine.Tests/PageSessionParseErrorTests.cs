@@ -47,10 +47,11 @@ public sealed class PageSessionParseErrorTests
             <script type="module" src="/root.js"></script>
             """);
         var logs = new WarningRecorder();
-        await using var session = new PageSession(loggerFactory: logs);
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, loggerFactory: logs);
 
         var loaded = await session.NavigateLoadedAsync(page);
-        var state = await session.AdvanceAsync(16);
+        var state = await session.AdvanceAsync(clock, 16);
 
         loaded.IsOk.Should().BeTrue();
         state.Title.Should().Be("bad.js:2:7:true:true dep.js:1:14:true:true inserted.js:1:5:true:true page:2:9:true:true"
@@ -70,14 +71,15 @@ public sealed class PageSessionParseErrorTests
             w.onerror = function (e) { document.title = [e.filename.split('/').pop(), e.lineno, e.message.indexOf('SyntaxError') >= 0].join(':'); e.preventDefault(); };
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         await session.NavigateLoadedAsync(page);
 
         var title = "";
         for (var frame = 1; frame <= 200 && title.Length == 0; frame++)
         {
             await session.WaitForResourceFetchesAsync();
-            title = (await session.AdvanceAsync(frame * 16)).Title ?? "";
+            title = (await session.AdvanceAsync(clock, frame * 16)).Title ?? "";
         }
 
         title.Should().Be("worker.js:2:true");

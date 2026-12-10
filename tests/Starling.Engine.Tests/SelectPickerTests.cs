@@ -43,7 +43,9 @@ public sealed class SelectPickerTests
     {
         var path = Path.Combine(Path.GetTempPath(), "starling-picker-" + Guid.NewGuid() + ".html");
         await File.WriteAllTextAsync(path, Page.Replace("TOP", top.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal) + extra);
-        var session = new PageSession(new RenderOptions(new ViewportSize(300, viewportHeight), 16));
+        var clock = new ManualPageClock();
+        var session = new PageSession(clock, new RenderOptions(new ViewportSize(300, viewportHeight), 16));
+        Clocks.Add(session, clock);
         try
         {
             (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
@@ -57,13 +59,13 @@ public sealed class SelectPickerTests
     }
 
     // AdvanceAsync takes the frame time, not a step, so each session keeps its own clock.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PageSession, System.Runtime.CompilerServices.StrongBox<long>> Clocks = [];
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PageSession, ManualPageClock> Clocks = [];
 
     private static Task<PageState> Advance(PageSession session, long ms)
     {
-        var clock = Clocks.GetOrCreateValue(session);
-        clock.Value += ms;
-        return session.AdvanceAsync(clock.Value);
+        Clocks.TryGetValue(session, out var clock).Should().BeTrue();
+        clock!.ElapsedMs += ms;
+        return session.AdvanceAsync();
     }
 
     private static async Task<string> State(PageSession session)

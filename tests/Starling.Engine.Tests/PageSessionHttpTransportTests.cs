@@ -48,14 +48,15 @@ public sealed class PageSessionHttpTransportTests
             socket.onerror = () => document.title = 'error';
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16) { HttpTransport = transport });
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(100, 60), 16) { HttpTransport = transport });
 
         (await session.NavigateAsync("http://page.test/").WaitAsync(Wait)).IsOk.Should().BeTrue();
         var state = await session.WhenLoadedAsync().WaitAsync(Wait);
         for (var frame = 1; state.Title == "start" && frame <= 200; frame++)
         {
             await Task.Delay(10);
-            state = await session.AdvanceAsync(frame * 16).WaitAsync(Wait);
+            state = await session.AdvanceAsync(clock, frame * 16).WaitAsync(Wait);
         }
 
         state.Title.Should().Be("error");

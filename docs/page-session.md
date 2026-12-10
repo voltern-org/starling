@@ -212,7 +212,24 @@ The composition methods report an input method's text. Each update fires `keydow
 
 `ResizeAsync` and `SetDeviceScaleAsync` work before the first navigation. The first page then loads with that viewport and scale, and `GetStateAsync` and `GetFrameSizeAsync` report them at once.
 
-No background loop runs. The host drives the page. Call `AdvanceAsync()` once per host frame to use elapsed time, or pass an increasing millisecond timestamp for controlled tests. Time starts at zero after each navigation. Rendering does not advance time.
+No background loop runs. The host drives the page. Call `AdvanceAsync()` once per host frame. Rendering does not advance time.
+
+A session gets its clock when it is created and keeps it:
+
+| Constructor | Frame time of each `AdvanceAsync` call |
+|---|---|
+| `new PageSession(options)` | Wall clock: the real time since the shown document committed |
+| `new PageSession(clock, options)` with a `ManualPageClock` | `clock.ElapsedMs` when the call starts; the caller sets it, for example in a test |
+
+The frame time is in milliseconds since the shown document committed, and it starts at zero after each navigation. The session never changes a `ManualPageClock`. After a navigation, the caller sets times measured from the new commit, which can be less than the times before it. Within one document, `AdvanceAsync` throws `ArgumentOutOfRangeException` for a manual time less than the last frame time. An equal time is allowed.
+
+```csharp
+var clock = new ManualPageClock();
+await using var session = new PageSession(clock, options);
+await session.NavigateAsync(url);
+clock.ElapsedMs = 100;
+await session.AdvanceAsync();
+```
 
 Each `AdvanceAsync` call is one rendering opportunity in the sense of the WHATWG HTML Standard event loop processing model (section 8.1.7.3). It runs one round of animation frame callbacks, so a host that calls it more often than its frame rate runs `requestAnimationFrame` callbacks more often. Between frames, work arrives from other threads: fetch and XMLHttpRequest completions, WebSocket and `EventSource` events, worker and cross-window messages, image, font, style sheet and inserted script loads, a finished `WebAssembly.compile`, and the next step of a page's load. `RunTasksAsync` runs that work without a rendering opportunity. It runs the queued tasks and their promise jobs and up to 8 ms of the load. It runs no timers or animation frame callbacks, does not move the clock, and does not lay the page out. Render only after `AdvanceAsync`.
 

@@ -706,7 +706,8 @@ public sealed class PageSessionTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 100), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 100), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.MoveAsync(10, 10);
         (await session.GetComputedStyleAsync("#hover", Starling.Css.Properties.PropertyId.Width)).Should().Be("60px");
@@ -714,10 +715,10 @@ public sealed class PageSessionTests
         hover.GetPixel(50, 10).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
         await session.ClickAsync("#hover");
         (await session.QueryAsync("#timer")).Single().Text.Should().Be("waiting");
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         (await session.QueryAsync("#timer")).Single().Text.Should().Be("fired");
         using var early = await session.RenderAsync();
-        await session.AdvanceAsync(900);
+        await session.AdvanceAsync(clock, 900);
         using var late = await session.RenderAsync();
         early.GetPixel(30, 40).R.Should().BeGreaterThan(early.GetPixel(30, 40).B);
         late.GetPixel(30, 40).B.Should().BeGreaterThan(late.GetPixel(30, 40).R);
@@ -742,7 +743,8 @@ public sealed class PageSessionTests
     {
         using var files = new Pages();
         var url = files.Write("interval.html", ElapsedClockScript);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
         var wall = System.Diagnostics.Stopwatch.StartNew();
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
@@ -752,7 +754,7 @@ public sealed class PageSessionTests
         var loaded = await PageSecondsAsync(session);
         loaded.Should().BeInRange(0.1, 2.5);
 
-        await session.AdvanceAsync(300);
+        await session.AdvanceAsync(clock, 300);
         (await PageSecondsAsync(session)).Should().BeApproximately(loaded + 0.3, 0.15);
     }
 
@@ -801,15 +803,16 @@ public sealed class PageSessionTests
             }, { once: true });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
 
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var introAfterLoad = (await session.QueryAsync("#layer.intro")).Count;
-        await session.AdvanceAsync(0);
-        await session.AdvanceAsync(600);
+        await session.AdvanceAsync(clock, 0);
+        await session.AdvanceAsync(clock, 600);
         var introAfterAnimation = (await session.QueryAsync("#layer.intro")).Count;
         using var afterAnimation = await session.RenderAsync();
-        await session.AdvanceAsync(1000);
+        await session.AdvanceAsync(clock, 1000);
         var introAfterTimer = (await session.QueryAsync("#layer.intro")).Count;
 
         introAfterLoad.Should().Be(1);
@@ -833,17 +836,18 @@ public sealed class PageSessionTests
             fetch('/data').then(r => r.text()).then(t => document.getElementById('data').textContent = t);
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await server.Requested("/data");
         // Far past the session's real clock, so each advance below moves the page clock by exactly its step.
         const long Base = 10_000_000;
-        await session.AdvanceAsync(Base);
+        await session.AdvanceAsync(clock, Base);
 
-        var whileHeld = await TicksOverAsync(session, Base, 10);
+        var whileHeld = await TicksOverAsync(session, clock, Base, 10);
         server.Release("/data");
-        var data = await ReadBodyAsync(session, Base + 1000);
-        var afterResponse = await TicksOverAsync(session, Base + 1000, 10);
+        var data = await ReadBodyAsync(session, clock, Base + 1000);
+        var afterResponse = await TicksOverAsync(session, clock, Base + 1000, 10);
 
         whileHeld.Should().Be(10);
         data.Should().Be("loaded");
@@ -852,13 +856,13 @@ public sealed class PageSessionTests
 
     // Each read of the response body starts when the page takes up the previous one, so each round waits for the reads
     // in flight and then runs a frame at nowMs, which does not move the clock. The rounds end when the text is in.
-    private static async Task<string> ReadBodyAsync(PageSession session, long nowMs)
+    private static async Task<string> ReadBodyAsync(PageSession session, ManualPageClock clock, long nowMs)
     {
         var text = "";
         for (var round = 0; round < 10 && text != "loaded"; round++)
         {
             await session.WaitForResourceFetchesAsync();
-            await session.AdvanceAsync(nowMs);
+            await session.AdvanceAsync(clock, nowMs);
             text = (await session.QueryAsync("#data")).Single().Text;
         }
 
@@ -866,12 +870,12 @@ public sealed class PageSessionTests
     }
 
     // The interval ticks over steps 100 ms advances of the session clock from fromMs.
-    private static async Task<int> TicksOverAsync(PageSession session, long fromMs, int steps)
+    private static async Task<int> TicksOverAsync(PageSession session, ManualPageClock clock, long fromMs, int steps)
     {
         var before = int.Parse((await session.QueryAsync("#ticks")).Single().Text, System.Globalization.CultureInfo.InvariantCulture);
         for (var i = 1; i <= steps; i++)
         {
-            await session.AdvanceAsync(fromMs + i * 100);
+            await session.AdvanceAsync(clock, fromMs + i * 100);
         }
 
         return int.Parse((await session.QueryAsync("#ticks")).Single().Text, System.Globalization.CultureInfo.InvariantCulture) - before;
@@ -914,14 +918,15 @@ public sealed class PageSessionTests
             function post() { channel.port2.postMessage(0); }
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync("#go");
 
         PageState state = null!;
         for (var frame = 1; frame <= 5; frame++)
         {
-            state = await session.AdvanceAsync(frame * 16);
+            state = await session.AdvanceAsync(clock, frame * 16);
         }
 
         // One message per frame would be 5; all of them would be 1000.
@@ -1220,7 +1225,8 @@ public sealed class PageSessionTests
             }, 0);
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var hops = await CountAsync(session, "#hops");
@@ -1232,7 +1238,7 @@ public sealed class PageSessionTests
         ticks.Should().BeInRange(hops - 1, hops + 1);
 
         // At most one timer per 4 ms of the 100 ms advance.
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         (await CountAsync(session, "#hops")).Should().BeInRange(hops + 1, hops + 25);
         (await CountAsync(session, "#ticks")).Should().BeInRange(ticks + 1, ticks + 25);
     }
@@ -1253,7 +1259,8 @@ public sealed class PageSessionTests
             }, 0);
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         (await session.QueryAsync("#load")).Single().Text.Should().Be("complete");
@@ -1263,12 +1270,12 @@ public sealed class PageSessionTests
         loaded.Should().BeInRange(7, 506);
         (await session.QueryAsync("#state")).Single().Text.Should().Be("pending");
 
-        await session.AdvanceAsync(1000);
+        await session.AdvanceAsync(clock, 1000);
         (await CountAsync(session, "#hops")).Should().BeInRange(loaded + 1, loaded + 250);
 
         for (var time = 2000; time <= 10_000 && (await session.QueryAsync("#state")).Single().Text != "done"; time += 1000)
         {
-            await session.AdvanceAsync(time);
+            await session.AdvanceAsync(clock, time);
         }
 
         (await CountAsync(session, "#hops")).Should().Be(1000);
@@ -1292,13 +1299,14 @@ public sealed class PageSessionTests
             }, 0);
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
 
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         var loaded = await CountAsync(session, "#jobs");
         loaded.Should().BeGreaterThan(0);
 
-        await session.AdvanceAsync(16);
+        await session.AdvanceAsync(clock, 16);
         (await CountAsync(session, "#jobs")).Should().BeGreaterThan(loaded);
     }
 

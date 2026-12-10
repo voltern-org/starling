@@ -17,10 +17,11 @@ public sealed class HostDomElementStepsTests
     private const string Html = "https://html.spec.whatwg.org/multipage/";
     private const string Inert = "<script>;</script>";
 
-    private static async Task<(PageSession Session, Document Document)> OpenAsync(ImageRouteServer server, string body, string script)
+    private static async Task<(PageSession Session, Document Document)> OpenAsync(ImageRouteServer server, string body, string script, ManualPageClock? clock = null)
     {
         server.Page("/page", "<!doctype html><title>start</title>" + body + script);
-        var session = new PageSession(new RenderOptions(new ViewportSize(300, 200), 16));
+        var options = new RenderOptions(new ViewportSize(300, 200), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         return (session, (await session.PageAsync()).Document);
     }
@@ -322,14 +323,15 @@ public sealed class HostDomElementStepsTests
     {
         using var server = await ImageRouteServer.StartAsync();
         server.Page("/next", "<title>next</title>");
-        var (session, document) = await OpenAsync(server, "", script);
+        var clock = new ManualPageClock();
+        var (session, document) = await OpenAsync(server, "", script, clock);
         await using var _ = session;
 
         var meta = document.CreateElement("meta");
         meta.SetAttribute("http-equiv", "refresh");
         meta.SetAttribute("content", "0; url=/next");
         document.Head!.AppendChild(meta);
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         await SettleAsync(session);
 
         (await session.GetStateAsync()).Url.Should().Be(server.Origin + "/next");

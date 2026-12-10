@@ -60,15 +60,16 @@ public sealed class LiveTaskSourceFairnessTests
             ? ImageRouteServer.Response(200, "image/svg+xml", Encoding.UTF8.GetBytes(ImageRouteServer.SvgText(4, 4, "red")))
             : ImageRouteServer.Response(200, "text/plain", "arrived"u8.ToArray()));
         server.Page("/page", $"<title>start</title><button id=go>go</button><script>{Loops[loop]} document.getElementById('go').onclick = function () {{ {Starts[start]} }};</script>");
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
         // The first turn starts an image's fetch; the others run the page's loop
         // while the response is held.
-        var frameTime = await RunTurnsAsync(session, 0, 1);
+        var frameTime = await RunTurnsAsync(session, clock, 0, 1);
         await server.Requested("/data");
-        frameTime = await RunTurnsAsync(session, frameTime, 3);
+        frameTime = await RunTurnsAsync(session, clock, frameTime, 3);
         (await session.GetStateAsync()).Title.Should().Be("start");
 
         server.Release("/data");
@@ -79,19 +80,19 @@ public sealed class LiveTaskSourceFairnessTests
             // Each completion the response causes is queued before the turn runs.
             await session.WaitForResourceFetchesAsync();
             frameTime += 16;
-            title = (await session.AdvanceAsync(frameTime)).Title ?? "";
+            title = (await session.AdvanceAsync(clock, frameTime)).Title ?? "";
             turns++;
         }
 
         title.Should().Be("arrived");
     }
 
-    private static async Task<long> RunTurnsAsync(PageSession session, long frameTime, int turns)
+    private static async Task<long> RunTurnsAsync(PageSession session, ManualPageClock clock, long frameTime, int turns)
     {
         for (var turn = 0; turn < turns; turn++)
         {
             frameTime += 16;
-            await session.AdvanceAsync(frameTime);
+            await session.AdvanceAsync(clock, frameTime);
         }
 
         return frameTime;

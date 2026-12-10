@@ -29,7 +29,8 @@ public sealed class HostWakeTests
         server.Page("/page", "<title>start</title><button id=go>go</button><script>"
             + "document.getElementById('go').onclick = function () { fetch('/data').then(function (r) { return r.text(); })"
             + ".then(function (t) { document.title = t; }); };</script>");
-        await using var session = await OpenAsync(server, "/page");
+        var clock = new ManualPageClock();
+        await using var session = await OpenAsync(server, "/page", clock);
         var wakes = new Wakes();
         session.WorkQueued = wakes.Fire;
 
@@ -50,7 +51,8 @@ public sealed class HostWakeTests
             + "var c = new MessageChannel(); c.port1.onmessage = function () { Promise.resolve().then(function () { document.title = 'x'; }); };"
             + "function tick() { Promise.resolve().then(function () { c.port2.postMessage(0); }); requestAnimationFrame(tick); } requestAnimationFrame(tick);"
             + "document.getElementById('go').onclick = function () { fetch('/data'); };</script>");
-        await using var session = await OpenAsync(server, "/page");
+        var clock = new ManualPageClock();
+        await using var session = await OpenAsync(server, "/page", clock);
         var wakes = new Wakes();
         session.WorkQueued = wakes.Fire;
 
@@ -58,7 +60,7 @@ public sealed class HostWakeTests
         await server.Requested("/data");
         for (var frame = 1; frame <= 5; frame++)
         {
-            await session.AdvanceAsync(1000 + frame * 33);
+            await session.AdvanceAsync(clock, 1000 + frame * 33);
             await session.RunTasksAsync();
         }
 
@@ -74,14 +76,15 @@ public sealed class HostWakeTests
             + "var n = 0; function tick() { n++; document.title = String(n); requestAnimationFrame(tick); } requestAnimationFrame(tick);"
             + "document.getElementById('go').onclick = function () { fetch('/data').then(function (r) { return r.text(); })"
             + ".then(function (t) { document.getElementById('out').textContent = t; }); };</script>");
-        await using var session = await OpenAsync(server, "/page");
-        var start = Callbacks(await session.AdvanceAsync(1000));
+        var clock = new ManualPageClock();
+        await using var session = await OpenAsync(server, "/page", clock);
+        var start = Callbacks(await session.AdvanceAsync(clock, 1000));
         var wakes = new Wakes();
         session.WorkQueued = wakes.Fire;
 
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
         await server.Requested("/data");
-        await session.AdvanceAsync(1033);
+        await session.AdvanceAsync(clock, 1033);
         server.Release("/data");
         var taskCalls = 0;
         while ((await session.QueryAsync("#out"))[0].Text != "arrived" && taskCalls < MaxWakes)
@@ -91,7 +94,7 @@ public sealed class HostWakeTests
             taskCalls++;
         }
 
-        var end = Callbacks(await session.AdvanceAsync(1066));
+        var end = Callbacks(await session.AdvanceAsync(clock, 1066));
 
         (await session.QueryAsync("#out"))[0].Text.Should().Be("arrived");
         taskCalls.Should().BePositive();
@@ -107,7 +110,8 @@ public sealed class HostWakeTests
             + ".then(function (t) { parent.document.title = t; }); };</script>");
         server.Page("/page", "<title>start</title><iframe src=/frame></iframe><button id=go>go</button><script>"
             + "document.getElementById('go').onclick = function () { document.querySelector('iframe').contentWindow.go(); };</script>");
-        await using var session = await OpenAsync(server, "/page");
+        var clock = new ManualPageClock();
+        await using var session = await OpenAsync(server, "/page", clock);
         var wakes = new Wakes();
         session.WorkQueued = wakes.Fire;
 
@@ -128,7 +132,8 @@ public sealed class HostWakeTests
         server.Page("/page", "<title>start</title><button id=go>go</button><script>"
             + "var w = new Worker('/worker.js'); w.onmessage = function (e) { document.title = e.data; };"
             + "document.getElementById('go').onclick = function () { w.postMessage('there and'); };</script>");
-        await using var session = await OpenAsync(server, "/page");
+        var clock = new ManualPageClock();
+        await using var session = await OpenAsync(server, "/page", clock);
         var wakes = new Wakes();
         session.WorkQueued = wakes.Fire;
 
@@ -145,7 +150,8 @@ public sealed class HostWakeTests
         server.Page("/page", "<title>start</title><button id=go>go</button><script>"
             + "document.getElementById('go').onclick = function () {"
             + " WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(function () { document.title = 'compiled'; }); };</script>");
-        await using var session = await OpenAsync(server, "/page");
+        var clock = new ManualPageClock();
+        await using var session = await OpenAsync(server, "/page", clock);
         var wakes = new Wakes();
         session.WorkQueued = wakes.Fire;
 
@@ -162,11 +168,11 @@ public sealed class HostWakeTests
         return server;
     }
 
-    private static async Task<PageSession> OpenAsync(ImageRouteServer server, string path)
+    private static async Task<PageSession> OpenAsync(ImageRouteServer server, string path, ManualPageClock clock)
     {
-        var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(server.Origin + path)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 500);
         return session;
     }
 

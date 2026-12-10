@@ -81,13 +81,14 @@ public sealed class EditingPaintSessionTests
     [Spec("css-ui-4", "https://drafts.csswg.org/css-ui-4/#caret-color", "6.2")]
     public async Task The_caret_paints_in_caret_color_at_its_offset_and_blinks_on_the_frame_clock()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <style>#host { caret-color: rgb(255, 0, 0) }</style>
             <div id=host contenteditable><span id=target>abcd</span></div>
             """ + Measure + """
             <script>document.addEventListener('keyup', function () { measure(0, 2); });</script>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#host");
         await session.PressKeyAsync("Home");
         await session.PressKeyAsync("ArrowRight");
@@ -100,20 +101,20 @@ public sealed class EditingPaintSessionTests
             Count(shown, 0, caretX - 3, top, bottom, IsRed).Should().Be(0);
         }
 
-        await session.AdvanceAsync(1_000_500);
+        await session.AdvanceAsync(clock, 1_000_500);
         (await session.NeedsRenderAsync()).Should().BeTrue("the blink hides the caret");
         using (var hidden = await session.RenderAsync())
         {
             Count(hidden, caretX - 1, caretX + 1, top, bottom, IsRed).Should().Be(0);
         }
 
-        await session.AdvanceAsync(1_001_000);
+        await session.AdvanceAsync(clock, 1_001_000);
         using (var again = await session.RenderAsync())
         {
             Count(again, caretX - 1, caretX + 1, top, bottom, IsRed).Should().BePositive();
         }
 
-        await session.AdvanceAsync(1_001_500);
+        await session.AdvanceAsync(clock, 1_001_500);
         await session.TypeTextAsync("x");
         using var typed = await session.RenderAsync();
         Count(typed, 0, 200, top, bottom, IsRed).Should().BePositive("input shows the caret at once");
@@ -123,11 +124,12 @@ public sealed class EditingPaintSessionTests
     [Spec("css-ui-4", "https://drafts.csswg.org/css-ui-4/#caret-color", "6.2")]
     public async Task The_caret_paints_on_an_empty_line_in_the_text_color_by_default()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <style>#host { color: rgb(255, 0, 0); height: 40px }</style>
             <div id=host contenteditable><br></div>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#host");
 
         using var frame = await session.RenderAsync();
@@ -139,11 +141,12 @@ public sealed class EditingPaintSessionTests
     [Spec("css-pseudo-4", "https://drafts.csswg.org/css-pseudo-4/#highlight-selectors", "3.1")]
     public async Task No_caret_or_highlight_paints_without_a_focused_host_or_a_selection()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <style>#host { caret-color: rgb(255, 0, 0) }</style>
             <div id=host contenteditable>abcd</div>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
 
         using var frame = await session.RenderAsync();
 
@@ -176,6 +179,7 @@ public sealed class EditingPaintSessionTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-document-hasfocus", "6.6.5")]
     public async Task A_page_without_system_focus_reports_it_fires_blur_and_paints_an_inactive_selection_without_a_caret()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <style>#host { caret-color: rgb(255, 0, 0) }</style>
             <div id=host contenteditable>xy</div><p id=target>abcdef</p>
@@ -195,8 +199,8 @@ public sealed class EditingPaintSessionTests
               measure(2, 4);
             });
             </script>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#host");
         using (var focused = await session.RenderAsync())
         {
@@ -204,7 +208,7 @@ public sealed class EditingPaintSessionTests
         }
 
         await session.SetFocusAsync(PageFocus.Unfocused);
-        await session.AdvanceAsync(1_000_000);
+        await session.AdvanceAsync(clock, 1_000_000);
         var (left, right, top, _) = await Rect(session);
         using (var inactive = await session.RenderAsync())
         {
@@ -226,7 +230,8 @@ public sealed class EditingPaintSessionTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#focus-update-steps", "6.6.4")]
     public async Task System_focus_changes_fire_in_the_focused_frame_and_reach_its_hasFocus()
     {
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 200), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(300, 200), 16));
         var path = Path.Combine(Path.GetTempPath(), "starling-frame-focus-" + Guid.NewGuid() + ".html");
         await File.WriteAllTextAsync(path, """
             <!doctype html><b id=log></b>
@@ -251,7 +256,7 @@ public sealed class EditingPaintSessionTests
             File.Delete(path);
         }
 
-        await session.AdvanceAsync(1_000);
+        await session.AdvanceAsync(clock, 1_000);
         await session.SetFocusAsync(PageFocus.Unfocused);
         await session.SetFocusAsync(PageFocus.Focused);
 
@@ -263,11 +268,12 @@ public sealed class EditingPaintSessionTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-document-hasfocus", "6.6.5")]
     public async Task A_focused_page_hides_the_caret_once_it_loses_system_focus()
     {
+        var clock = new ManualPageClock();
         await using var session = await Open(Base + """
             <style>#host { caret-color: rgb(255, 0, 0) }</style>
             <div id=host contenteditable>xy</div>
-            """);
-        await session.AdvanceAsync(1_000_000);
+            """, clock);
+        await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#host");
         await session.SetFocusAsync(PageFocus.Unfocused);
 
@@ -305,11 +311,12 @@ public sealed class EditingPaintSessionTests
         return (parts[0], parts[1], parts[2], parts[3]);
     }
 
-    private static async Task<PageSession> Open(string body)
+    private static async Task<PageSession> Open(string body, ManualPageClock? clock = null)
     {
         var path = Path.Combine(Path.GetTempPath(), "starling-editing-paint-" + Guid.NewGuid() + ".html");
         await File.WriteAllTextAsync(path, "<!doctype html><html><body>" + body + "</body></html>");
-        var session = new PageSession(new RenderOptions(new ViewportSize(300, 120), 16));
+        var options = new RenderOptions(new ViewportSize(300, 120), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         try
         {
             (await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();

@@ -46,7 +46,8 @@ public sealed class PageSessionStopTests
         server.Hold("/held.svg");
         // The page stops only once its fetch is in flight at the server.
         server.Hold("/stop.js");
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(100, 60), 16));
 
         var navigate = session.NavigateAsync(server.Origin + "/page");
         await server.Requested("/held.txt").WaitAsync(Wait);
@@ -55,7 +56,7 @@ public sealed class PageSessionStopTests
         var load = Result<PageState, RenderError>.Ok(await session.WhenLoadedAsync().WaitAsync(Wait));
         await server.Aborted("/held.txt").WaitAsync(Wait);
         await session.WaitForResourceFetchesAsync().WaitAsync(Wait);
-        var after = await session.AdvanceAsync(1000);
+        var after = await session.AdvanceAsync(clock, 1000);
 
         load.IsOk.Should().BeTrue();
         load.Value.Title.Should().Be("rs:interactive deferred rs:complete");
@@ -75,10 +76,11 @@ public sealed class PageSessionStopTests
             <script defer src="/deferred.js"></script>
             """);
         server.Raw("/deferred.js", () => ImageRouteServer.Response(200, "text/javascript", "note('deferred');"u8.ToArray()));
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(100, 60), 16));
 
         var load = await session.NavigateAsync(server.Origin + "/page").WaitAsync(Wait);
-        var after = await session.AdvanceAsync(1000);
+        var after = await session.AdvanceAsync(clock, 1000);
 
         load.IsOk.Should().BeTrue();
         after.Title.Should().Be("first rs:interactive rs:complete stopped");
@@ -107,11 +109,12 @@ public sealed class PageSessionStopTests
         server.Svg("/green.svg", 10, 10, "green");
         server.Svg("/held.svg", 10, 10, "blue");
         server.Hold("/held.svg");
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(100, 60), 16));
 
         var load = await session.NavigateLoadedAsync(server.Origin + "/page").WaitAsync(Wait);
         await server.Aborted("/held.svg").WaitAsync(Wait);
-        var after = await session.AdvanceAsync(1000);
+        var after = await session.AdvanceAsync(clock, 1000);
 
         load.IsOk.Should().BeTrue();
         after.Title.Should().Be("rs:interactive dcl image-load rs:complete stopped");
@@ -138,7 +141,8 @@ public sealed class PageSessionStopTests
         server.Hold("/held.txt");
         // The page stops only once its request is in flight at the server.
         server.Hold("/stop.js");
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(100, 60), 16));
 
         var navigate = session.NavigateAsync(server.Origin + "/page");
         await server.Requested("/held.txt").WaitAsync(Wait);
@@ -147,7 +151,7 @@ public sealed class PageSessionStopTests
         var load = Result<PageState, RenderError>.Ok(await session.WhenLoadedAsync().WaitAsync(Wait));
         await server.Aborted("/held.txt").WaitAsync(Wait);
         await session.WaitForResourceFetchesAsync().WaitAsync(Wait);
-        var after = await session.AdvanceAsync(100);
+        var after = await session.AdvanceAsync(clock, 100);
 
         load.IsOk.Should().BeTrue();
         after.Title.Should().Be("rs:interactive rs:complete stopped xhr-abort:4:0");
@@ -166,7 +170,8 @@ public sealed class PageSessionStopTests
         server.Raw("/late.js", () => ImageRouteServer.Response(200, "text/javascript", "note('late');"u8.ToArray()));
         server.Hold("/late.js");
         var firstFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(100, 60), 16));
         (await session.NavigateAsync(server.Origin + "/old")).IsOk.Should().BeTrue();
         session.LoadFrame = frame =>
         {
@@ -179,7 +184,7 @@ public sealed class PageSessionStopTests
         session.Stop().Should().BeTrue();
         var result = await load.WaitAsync(Wait);
         await server.Aborted("/late.js").WaitAsync(Wait);
-        var after = await session.AdvanceAsync(1000);
+        var after = await session.AdvanceAsync(clock, 1000);
         using var frame = await session.RenderAsync();
 
         result.IsOk.Should().BeTrue();
@@ -208,7 +213,8 @@ public sealed class PageSessionStopTests
             """);
         server.Raw("/held.css", () => ImageRouteServer.Response(200, "text/css", "body { color: red }"u8.ToArray()));
         server.Hold("/held.css");
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(100, 60), 16));
 
         (await session.NavigateAsync(server.Origin + "/page").WaitAsync(Wait)).IsOk.Should().BeTrue();
         var load = session.WhenLoadedAsync();
@@ -216,7 +222,7 @@ public sealed class PageSessionStopTests
         session.Stop().Should().BeTrue();
         var result = Result<PageState, RenderError>.Ok(await load.WaitAsync(Wait));
         await server.Aborted("/held.css").WaitAsync(Wait);
-        var after = await session.AdvanceAsync(1000);
+        var after = await session.AdvanceAsync(clock, 1000);
 
         result.IsOk.Should().BeTrue();
         after.Title.Should().Be("rs:interactive dcl rs:complete");

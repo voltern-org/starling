@@ -54,10 +54,11 @@ public sealed class PageSessionCustomPropertyAnimationTests
             </style>
             <div></div>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(clock, 10);
         using (var start = await session.RenderAsync())
         {
             // Red fills the right half while the gradient starts near 0deg.
@@ -65,7 +66,7 @@ public sealed class PageSessionCustomPropertyAnimationTests
             Dominant(start.GetPixel(5, 20)).Should().Be('b');
         }
 
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 500);
         using var half = await session.RenderAsync();
         // Half a turn later the halves swap.
         Dominant(half.GetPixel(35, 20)).Should().Be('b');
@@ -93,9 +94,10 @@ public sealed class PageSessionCustomPropertyAnimationTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(250);
+        await session.AdvanceAsync(clock, 250);
 
         await session.ClickAsync(5, 5);
 
@@ -120,10 +122,11 @@ public sealed class PageSessionCustomPropertyAnimationTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(10);
-        await session.AdvanceAsync(250);
+        await session.AdvanceAsync(clock, 10);
+        await session.AdvanceAsync(clock, 250);
 
         await session.ClickAsync(5, 5);
 
@@ -173,16 +176,17 @@ public sealed class PageSessionCustomPropertyAnimationTests
             </style>
             <section><div></div></section>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 40), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 40), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 100);
         using (var narrow = await session.RenderAsync())
         {
             Dominant(narrow.GetPixel(40, 10)).Should().NotBe('r');
         }
 
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 500);
         using var wide = await session.RenderAsync();
         Dominant(wide.GetPixel(40, 10)).Should().Be('r');
     }
@@ -208,12 +212,13 @@ public sealed class PageSessionCustomPropertyAnimationTests
             document.addEventListener('click', function(){ div.className = 'on'; });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.ClickAsync(5, 5);
-        await session.AdvanceAsync(50);
-        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(clock, 50);
+        await session.AdvanceAsync(clock, 100);
 
         (await session.GetStateAsync()).Title.Should().Be("transitionrun:--x transitionstart:--x transitionend:--x");
     }
@@ -238,9 +243,10 @@ public sealed class PageSessionCustomPropertyAnimationTests
             });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(60, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(10);
+        await session.AdvanceAsync(clock, 10);
 
         await session.ClickAsync(5, 5);
 
@@ -312,10 +318,11 @@ public sealed class PageSessionCustomPropertyAnimationTests
             document.addEventListener('click', function(){ document.title = document.querySelector('div').offsetWidth + 'px'; });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(10);
-        await session.AdvanceAsync(20);
+        await session.AdvanceAsync(clock, 10);
+        await session.AdvanceAsync(clock, 20);
 
         await session.ClickAsync(5, 5);
 
@@ -347,10 +354,11 @@ public sealed class PageSessionCustomPropertyAnimationTests
             document.addEventListener('click', function(){ document.title = div.offsetWidth + 'px'; });
             </script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(160, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(160, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        await session.AdvanceAsync(10);
-        await session.AdvanceAsync(250);
+        await session.AdvanceAsync(clock, 10);
+        await session.AdvanceAsync(clock, 250);
 
         await session.ClickAsync(5, 5);
 

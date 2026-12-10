@@ -115,14 +115,15 @@ public sealed class PageSessionScriptCompileTests
             new Worker('/worker.js').onmessage = function (e) { document.title = e.data; };
             </script>
             """);
-        await using var session = new PageSession();
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         await session.NavigateLoadedAsync(page);
 
         var title = "";
         for (var frame = 1; frame <= 400 && title.Length == 0; frame++)
         {
             await session.WaitForResourceFetchesAsync();
-            title = (await session.AdvanceAsync(frame * 16)).Title ?? "";
+            title = (await session.AdvanceAsync(clock, frame * 16)).Title ?? "";
         }
 
         title.Should().Be("worker string");

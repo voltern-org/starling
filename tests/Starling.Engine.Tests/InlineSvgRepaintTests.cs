@@ -45,11 +45,12 @@ public sealed class InlineSvgRepaintTests
     {
         using var files = new Pages();
         using var expected = await RenderAsync(files, "expected.html", "#c{transform:translate(-25px,-25px)}");
+        var clock = new ManualPageClock();
         await using var session = await OpenAsync(files, "live.html",
-            "#c{animation:k 1s linear infinite}@keyframes k{from{transform:translate(0px,0px)}to{transform:translate(-50px,-50px)}}");
-        await session.AdvanceAsync(0);
+            "#c{animation:k 1s linear infinite}@keyframes k{from{transform:translate(0px,0px)}to{transform:translate(-50px,-50px)}}", clock);
+        await session.AdvanceAsync(clock, 0);
         using var first = await session.RenderAsync();
-        await session.AdvanceAsync(500);
+        await session.AdvanceAsync(clock, 500);
         using var half = await session.RenderAsync();
 
         Differences(half, expected).Should().Be(0);
@@ -326,11 +327,12 @@ public sealed class InlineSvgRepaintTests
         }
     }
 
-    private static async Task<PageSession> OpenAsync(Pages files, string name, string css)
+    private static async Task<PageSession> OpenAsync(Pages files, string name, string css, ManualPageClock? clock = null)
     {
         var url = files.Write(name, "<style>body{margin:0;background:#fff}svg{display:block}" + css + "</style>"
             + "<svg width=\"100\" height=\"100\" fill=\"#c33\">" + Grid + "</svg>");
-        var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
+        var options = new RenderOptions(new ViewportSize(100, 100), 16);
+        var session = clock is null ? new PageSession(options) : new PageSession(clock, options);
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         return session;
     }

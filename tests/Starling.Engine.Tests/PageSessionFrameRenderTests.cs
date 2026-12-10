@@ -32,13 +32,14 @@ public sealed class PageSessionFrameRenderTests
               embed.removeAttribute('data');
             });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         using var before = await session.RenderAsync();
         before.GetPixel(10, 10).Should().Be(Blue);
 
         await session.ClickAsync("#remove");
-        (await session.AdvanceAsync(16)).Title.Should().Be("cross-origin");
+        (await session.AdvanceAsync(clock, 16)).Title.Should().Be("cross-origin");
         using var after = await session.RenderAsync();
         after.GetPixel(10, 10).Should().Be(Red);
     }
@@ -130,16 +131,17 @@ public sealed class PageSessionFrameRenderTests
             });</script>
             """);
         var parent = origins.OnA("/parent.html", Parent + """<iframe src="/child.html"></iframe>""");
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         using var before = await session.RenderAsync();
         await session.ClickAsync(150, 25);
         (await session.RenderAsync()).Dispose();
 
-        var advanced = await session.AdvanceAsync(0);
+        var advanced = await session.AdvanceAsync(clock, 0);
         for (var time = 500; time <= 5000 && advanced.Title != "fired"; time += 500)
         {
-            advanced = await session.AdvanceAsync(time);
+            advanced = await session.AdvanceAsync(clock, time);
         }
 
         advanced.Title.Should().Be("fired");

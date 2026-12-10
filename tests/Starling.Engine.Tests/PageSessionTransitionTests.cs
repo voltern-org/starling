@@ -25,14 +25,15 @@ public sealed class PageSessionTransitionTests
             <div></div><p style="height:400px"></p>
             <script>window.addEventListener('scroll', function(){ document.querySelector('div').className = 'moved'; });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await ShouldBeAtAsync(session, 0);
         await session.ScrollToAsync(0, 10);
 
-        await session.AdvanceAsync(50);
+        await session.AdvanceAsync(clock, 50);
 
-        await ShouldSlideAsync(session, startMs: 50);
+        await ShouldSlideAsync(session, clock, startMs: 50);
     }
 
     [SpecFact]
@@ -46,12 +47,13 @@ public sealed class PageSessionTransitionTests
             <div></div>
             <script>document.addEventListener('click', function(){ document.querySelector('div').className = 'moved'; });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.ClickAsync(5, 5)).IsOk.Should().BeTrue();
 
-        await ShouldSlideAsync(session, startMs: 0);
+        await ShouldSlideAsync(session, clock, startMs: 0);
     }
 
     [SpecFact]
@@ -67,12 +69,13 @@ public sealed class PageSessionTransitionTests
             <div></div>
             <script>document.addEventListener('click', function(){ document.querySelector('div').className = 'moved'; });</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         (await session.ClickAsync(5, 5)).IsOk.Should().BeTrue();
 
-        await ShouldSlideAsync(session, startMs: 0);
+        await ShouldSlideAsync(session, clock, startMs: 0);
     }
 
     [SpecFact]
@@ -86,12 +89,13 @@ public sealed class PageSessionTransitionTests
             <style>{{Box}}{{transition}}}body:hover div{transform:translateX(40px)}</style>
             <div></div>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.MoveAsync(5, 5);
 
-        await ShouldSlideAsync(session, startMs: 0);
+        await ShouldSlideAsync(session, clock, startMs: 0);
     }
 
     [TestMethod]
@@ -103,13 +107,14 @@ public sealed class PageSessionTransitionTests
             p{color:#123456;box-shadow:0 0 4px #000;text-shadow:1px 1px 2px #00f;transform:rotate(3deg)}</style>
             <p>text <b>bold</b></p>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         using var loaded = await session.RenderAsync();
 
         foreach (var time in new long[] { 0, 100, 300 })
         {
-            await session.AdvanceAsync(time);
+            await session.AdvanceAsync(clock, time);
             (await session.NeedsRenderAsync()).Should().BeFalse($"nothing changed by {time} ms");
         }
 
@@ -128,10 +133,11 @@ public sealed class PageSessionTransitionTests
             div{width:20px;height:20px;background:#ff0000;animation:held 1s linear}</style>
             <input id=field><div></div><script>document.getElementById('field').focus();</script>
             """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        await session.AdvanceAsync(0);
+        await session.AdvanceAsync(clock, 0);
 
         using var frame = await session.RenderAsync();
         frame.GetPixel(5, 5).Should().Be(Red, "the input has focus");
@@ -140,21 +146,21 @@ public sealed class PageSessionTransitionTests
 
     // The box slides 40px over 200 ms from startMs: stale and halfway at the midpoint, stale for
     // the last frame, then clean.
-    private static async Task ShouldSlideAsync(PageSession session, long startMs)
+    private static async Task ShouldSlideAsync(PageSession session, ManualPageClock clock, long startMs)
     {
         await ShouldBeAtAsync(session, 0);
 
-        await session.AdvanceAsync(startMs + 100);
+        await session.AdvanceAsync(clock, startMs + 100);
         (await session.NeedsRenderAsync()).Should().BeTrue("the box is halfway");
         await ShouldBeAtAsync(session, 20);
 
-        await session.AdvanceAsync(startMs + 200);
+        await session.AdvanceAsync(clock, startMs + 200);
         (await session.NeedsRenderAsync()).Should().BeTrue("the last frame differs from the one mid-transition");
         await ShouldBeAtAsync(session, 40);
 
         foreach (var time in new long[] { startMs + 250, startMs + 1_000 })
         {
-            await session.AdvanceAsync(time);
+            await session.AdvanceAsync(clock, time);
             (await session.NeedsRenderAsync()).Should().BeFalse($"the transition ended before {time} ms");
         }
     }
