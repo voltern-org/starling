@@ -12,7 +12,7 @@ namespace Starling.Bindings.Tests;
 
 /// <summary>
 /// Network responses reach page script as tasks of the window's event loop.
-/// Each test lets every response arrive before it pumps the page once.
+/// Each test lets every response arrive before it pumps the page.
 /// </summary>
 [TestClass]
 public sealed class NetworkTaskSourceTests
@@ -50,7 +50,10 @@ public sealed class NetworkTaskSourceTests
         page.Run("start('/a', 'a'); start('/b', 'b');");
 
         await page.WhenResponsesArrived();
+        // A cold first task can use the whole 8 ms task budget of a frame, so
+        // the second response may run in the next frame.
         page.Session.PumpFrame(16);
+        page.Session.PumpFrame(32);
 
         // The responses may arrive in either order.
         var first = page.Log.FirstOrDefault() == "b" ? "b" : "a";
