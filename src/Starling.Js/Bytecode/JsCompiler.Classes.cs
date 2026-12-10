@@ -797,7 +797,7 @@ public sealed partial class JsCompiler
             {
                 // §7.3.6 CreateDataPropertyOrThrow, not [[Set]]: an inherited
                 // setter must not run.
-                sub._b.EmitU16(Opcode.DefineDataProperty, sub._b.AddConstant(staticKey!));
+                sub._b.EmitProperty(Opcode.DefineDataProperty, sub._b.AddConstant(staticKey!));
                 sub._b.Emit(Opcode.Pop);
             }
             sub._b.Emit(Opcode.ReturnUndefined);

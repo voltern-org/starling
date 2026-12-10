@@ -6678,7 +6678,7 @@ public sealed partial class JsCompiler
                     _b.Emit(Opcode.SetHomeObject); // [obj, value]
                 }
 
-                _b.EmitU16(Opcode.DefineDataProperty, nameIdx);  // [obj]
+                _b.EmitProperty(Opcode.DefineDataProperty, nameIdx);  // [obj]
             }
         }
     }

@@ -53,7 +53,6 @@ public static class Disassembler
                 case Opcode.ThrowReferenceError:
                 case Opcode.DefineGetter:
                 case Opcode.DefineSetter:
-                case Opcode.DefineDataProperty:
                 case Opcode.RestArray:
                 case Opcode.RestObject:
                 case Opcode.LoadSuperProperty:
@@ -84,6 +83,7 @@ public static class Disassembler
                 // named-property opcodes: [u16 nameIdx][u16 cacheId]
                 case Opcode.LoadProperty:
                 case Opcode.StoreProperty:
+                case Opcode.DefineDataProperty:
                     {
                         var idx = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i, 2));
                         var cacheId = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(i + 2, 2));

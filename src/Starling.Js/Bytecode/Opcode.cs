@@ -216,7 +216,7 @@ public enum Opcode : byte
     // (§13.2.5.5): define an own enumerable/writable/configurable data prop,
     // OVERRIDING any existing accessor (vs StoreProperty's [[Set]], which would
     // invoke an inherited/own setter). Stack: [obj, value] → [obj].
-    DefineDataProperty,   // [u16 nameIdx]
+    DefineDataProperty,   // [u16 nameIdx][u16 cacheId]
     DefineDataComputed,   // stack: [obj, key, value] → [obj]
     SetObjectPrototype,   // stack: [obj, value] → [obj] — object literal { __proto__: value }
 

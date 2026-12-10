@@ -1069,6 +1069,22 @@ public class InlineCacheProtoHazardTests
         ").AsNumber.Should().Be(8400); // 100 * (42 + 42) = 8400
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-definefield", "7.3.32 DefineField")]
+    [SpecFact]
+    public void Class_field_define_site_warmed_on_plain_objects_calls_a_proxy_defineProperty_trap()
+    {
+        // The return override makes the field's target any object, so one
+        // field site sees plain objects and then a proxy of the same shape.
+        Eval(@"
+            class Base { constructor(o) { return o; } }
+            class C extends Base { x = 1; }
+            for (var i = 0; i < 100; i++) { new C({}); }
+            var traps = 0, target = {};
+            new C(new Proxy(target, { defineProperty: function (t, k, d) { traps++; return Reflect.defineProperty(t, k, d); } }));
+            traps + '|' + target.x + '|' + Object.keys(new C({})).join();
+        ").AsString.Should().Be("1|1|x");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor", "10.1.9.2 OrdinarySetWithOwnDescriptor")]
     [SpecFact]
     public void Add_through_a_proxy_prototype_calls_its_set_trap_every_time()

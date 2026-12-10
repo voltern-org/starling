@@ -147,6 +147,11 @@ internal sealed class Shape
         return Math.Max(cap, SlotCount);
     }
 
+    /// <summary>True iff this shape is <paramref name="parent"/> plus data
+    /// property <paramref name="key"/> with <paramref name="flags"/>.</summary>
+    public bool IsAddOf(Shape parent, string key, byte flags)
+        => ReferenceEquals(_parent, parent) && _flags == flags && string.Equals(_key, key, System.StringComparison.Ordinal);
+
     // ── Flattening heuristics ────────────────────────────────────────────
     // The flattened table is only a lookup accelerator; the transition chain
     // itself is the source of truth. Flattening eagerly on first lookup was
@@ -423,6 +428,14 @@ internal enum InlineCacheKind : byte
     /// receiver with <see cref="JsObject.HasUnshadowedNames"/>, which may
     /// already expose the name outside its storage.</summary>
     StoreAdd,
+
+    /// <summary>CreateDataProperty that adds an own data property with the
+    /// default attributes: <see cref="InlineCache.NextShape"/> is the shape
+    /// after the add and <see cref="InlineCache.Slot"/> the new slot. A define
+    /// does not read the prototype chain, so only the shape is checked. Like
+    /// <see cref="StoreAdd"/>, it never hits for a receiver with
+    /// <see cref="JsObject.HasUnshadowedNames"/>.</summary>
+    DefineAdd,
 }
 
 /// <summary>
@@ -495,4 +508,7 @@ internal readonly struct InlineCache
     /// <summary>The receiver of an add may have no prototype, so <paramref name="proto"/> may be null.</summary>
     public static InlineCache StoreAdd(Shape shape, JsObject? proto, int epoch, Shape nextShape, int slot)
         => new(InlineCacheKind.StoreAdd, shape, slot, epoch, proto, null, nextShape);
+
+    public static InlineCache DefineAdd(Shape shape, Shape nextShape, int slot)
+        => new(InlineCacheKind.DefineAdd, shape, slot, 0, null, null, nextShape);
 }

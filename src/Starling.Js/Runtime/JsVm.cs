@@ -332,6 +332,26 @@ public sealed partial class JsVm
         }
     }
 
+    /// <summary>A CreateDataPropertyOrThrow that missed the site's cache:
+    /// defines the property, then caches an add of a default data property
+    /// to a fast-mode receiver.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void DefineDataPropertyOutOfLine(Chunk chunk, int cacheId, JsObject o, string name, JsValue value)
+    {
+        var before = o.Shape;
+        // A fresh object literal never rejects; a class field target can.
+        if (!o.DefineOwnProperty(name, PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true)))
+        {
+            throw new JsThrow(_runtime.Realm.NewTypeError("Cannot define property '" + name + "'"));
+        }
+
+        if (cacheId != 0xFFFF && before is not null && o.Shape is { } after && o.SupportsInlineCache
+            && after.IsAddOf(before, name, Shape.DefaultData))
+        {
+            chunk.Caches[cacheId] = InlineCache.DefineAdd(before, after, after.AddedSlot);
+        }
+    }
+
     /// <summary>The prototype that hosts the methods of a primitive value, or
     /// null if not a primitive with a wrapper prototype. Used to resolve a
     /// property on a primitive without allocating a wrapper object.</summary>
@@ -1722,6 +1742,32 @@ public sealed partial class JsVm
                                 StoreOnPrimitive(obj, JsPropertyKey.String(name), value, frame.FrameStrict);
                             }
                             Push(frame, ref stack, ref sp, ref maxSp, value);
+                            break;
+                        }
+                    // wp:M3-26 — CreateDataPropertyOrThrow (§7.3.6): define an own
+                    // enumerable/writable/configurable data property, replacing any
+                    // existing accessor or data descriptor on the key.
+                    case Opcode.DefineDataProperty:
+                        {
+                            var idx = ReadU16(code, ref ip);
+                            var cacheId = ReadU16(code, ref ip);
+                            var value = Pop(stack, ref sp);
+                            var obj = Pop(stack, ref sp);
+                            var o = obj.AsObject;
+                            if (cacheId != 0xFFFF)
+                            {
+                                ref readonly var ic = ref chunk.Caches[cacheId];
+                                if (ReferenceEquals(o.Shape, ic.Shape) && ic.Kind == InlineCacheKind.DefineAdd
+                                    && o.SupportsInlineCache && !o.HasUnshadowedNames)
+                                {
+                                    o.FastAdd(ic.NextShape!, ic.Slot, value);
+                                    Push(frame, ref stack, ref sp, ref maxSp, obj);
+                                    break;
+                                }
+                            }
+
+                            DefineDataPropertyOutOfLine(chunk, cacheId, o, (string)constants[idx]!, value);
+                            Push(frame, ref stack, ref sp, ref maxSp, obj);
                             break;
                         }
                     case Opcode.LoadComputed:
@@ -3204,25 +3250,6 @@ public sealed partial class JsVm
                     var obj = Pop(stack, ref sp);
                     InstallObjectAccessor(obj.AsObject, AbstractOperations.ToPropertyKey(this, key),
                         isGetter: op == Opcode.DefineGetterComputed, (JsFunction)fnVal.AsObject);
-                    Push(frame, ref stack, ref sp, ref maxSp, obj);
-                    break;
-                }
-            // wp:M3-26 — CreateDataPropertyOrThrow (§7.3.5): define an own
-            // enumerable/writable/configurable data property, replacing any
-            // existing accessor or data descriptor on the key.
-            case Opcode.DefineDataProperty:
-                {
-                    var idx = ReadU16(code, ref ip);
-                    var name = (string)constants[idx]!;
-                    var value = Pop(stack, ref sp);
-                    var obj = Pop(stack, ref sp);
-                    // §7.3.6 CreateDataPropertyOrThrow. A fresh object literal
-                    // never rejects; a class field target can.
-                    if (!obj.AsObject.DefineOwnProperty(name,
-                        PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true)))
-                    {
-                        throw new JsThrow(_runtime.Realm.NewTypeError("Cannot define property '" + name + "'"));
-                    }
                     Push(frame, ref stack, ref sp, ref maxSp, obj);
                     break;
                 }
@@ -7336,7 +7363,7 @@ public sealed partial class JsVm
             // property; it never runs an inherited setter.
             b.Emit(Starling.Js.Bytecode.Opcode.LoadThis);
             b.Emit(Starling.Js.Bytecode.Opcode.LoadUndefined);
-            b.EmitU16(Starling.Js.Bytecode.Opcode.DefineDataProperty, b.AddConstant(field.StaticKey!));
+            b.EmitProperty(Starling.Js.Bytecode.Opcode.DefineDataProperty, b.AddConstant(field.StaticKey!));
             b.Emit(Starling.Js.Bytecode.Opcode.Pop);
         }
         b.Emit(Starling.Js.Bytecode.Opcode.ReturnUndefined);
