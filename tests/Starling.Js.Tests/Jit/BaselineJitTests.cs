@@ -14,7 +14,8 @@ namespace Starling.Js.Tests.Jit;
 /// Runs each script with the interpreter only and with the baseline JIT
 /// compiling every loop at its first back-edge, and requires the same result.
 /// Scripts leave their result in the global <c>result</c>. Each eager run must
-/// enter compiled code at least once, or the comparison would prove nothing.
+/// enter a compiled loop or call a compiled function at least once, or the
+/// comparison would prove nothing.
 /// </summary>
 [TestClass]
 public class BaselineJitTests
@@ -25,6 +26,7 @@ public class BaselineJitTests
     {
         var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram());
         var vm = new JsVm(new JsRuntime()) { JitMode = mode };
+        var callsBefore = JsVm.FunctionJitCountersOnThread.CompiledCalls;
         string result;
         try
         {
@@ -36,7 +38,8 @@ public class BaselineJitTests
             result = "uncaught " + Describe(ex.Value) + " at " + ex.Location;
         }
 
-        return new Outcome(result, CompiledEntries(chunk));
+        var compiledCalls = JsVm.FunctionJitCountersOnThread.CompiledCalls - callsBefore;
+        return new Outcome(result, CompiledEntries(chunk) + compiledCalls);
     }
 
     private static string Describe(JsValue value)
@@ -242,9 +245,13 @@ public class BaselineJitTests
             var missing = '';
             globalThis.temp = 1;
             try { for (var n = 0; n < 10; n++) { if (n === 7) delete globalThis.temp; missing += temp; } } catch (e) { missing += e.constructor.name + n; }
-            var result = log.join(',') + '|' + acc + '|' + reads + '|' + lex + '|' + constError + '|' + missing;
+            const notCallable = 3;
+            var hint = notCallable;
+            try { for (var q = 0; q < 5; q++) { hint = acc - acc; if (q === 3) { notCallable(); } } } catch (e) { hint = e.message; }
+            var result = log.join(',') + '|' + acc + '|' + reads + '|' + lex + '|' + constError + '|' + missing + '|' + hint;
             """);
-        result.Should().Contain("|1275|50|190|TypeError2|1111111ReferenceError7");
+        result.Should().Contain("|1275|50|190|TypeError2|1111111ReferenceError7|");
+        result.Should().Contain("hint: 'notCallable'");
     }
 
     [TestMethod]
@@ -381,6 +388,94 @@ public class BaselineJitTests
             var result = total + '|' + keys.length + '|' + arrSum + '|' + codes + '|' + mapOut + '|' + genSum;
             Promise.resolve().then(function () { return 0; }).then(function () { result += '|' + asyncSum; });
             """);
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-iteratorstepvalue", "7.4.8 IteratorStepValue")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next", "23.1.5.2.1 %ArrayIteratorPrototype%.next ( )")]
+    public void For_of_over_arrays_follows_patched_iterators_holes_and_resizes()
+    {
+        var result = AssertSameUnderJit("""
+            var arr = [];
+            for (var i = 0; i < 40; i++) { arr.push(i); }
+            var ArrayIteratorPrototype = Object.getPrototypeOf([][Symbol.iterator]());
+            var originalNext = ArrayIteratorPrototype.next;
+            var originalIterator = Array.prototype[Symbol.iterator];
+            var doubledNext = function () { var r = originalNext.call(this); if (!r.done) { r.value = r.value * 2; } return r; };
+            var out = [];
+            for (var round = 0; round < 8; round++) {
+              if (round === 2) { Array.prototype[Symbol.iterator] = function* () { yield 'patched'; yield round; }; }
+              if (round === 3) { Array.prototype[Symbol.iterator] = originalIterator; }
+              if (round === 6) { ArrayIteratorPrototype.next = originalNext; }
+              var sum = 0, seen = 0;
+              for (var v of arr) {
+                seen++;
+                sum += typeof v === 'number' ? v : v.length;
+                // The record holds the next it read, so the patch applies from the next loop on.
+                if (round === 4 && v === 20) { ArrayIteratorPrototype.next = doubledNext; }
+                if (round === 1 && v === 10) { break; }
+                if (round === 7 && v === 5) { continue; }
+              }
+              out.push(round + ':' + seen + ':' + sum);
+            }
+            var holey = [1, , 3, , 5];
+            var holes = '';
+            for (var h of holey) { holes += h; }
+            Array.prototype[3] = 'P';
+            for (var h of holey) { holes += h; }
+            delete Array.prototype[3];
+            var growing = [1, 2, 3], grown = 0;
+            for (var g of growing) { grown += g; if (growing.length < 30) { growing.push(g + 3); } }
+            var shrinking = [1, 2, 3, 4, 5, 6], shrunk = '';
+            for (var s of shrinking) { shrunk += s; if (s === 3) { shrinking.length = 4; } }
+            var typed = new Int16Array([7, -8, 9]), typedSum = 0;
+            for (var t of typed) { typedSum += t; }
+            var arrayLike = { length: 3, get 0() { return 'a'; }, 1: 'b', 2: 'c' }, likeOut = '';
+            for (var l of Array.prototype.values.call(arrayLike)) { likeOut += l; }
+            var pairs = '';
+            for (var [pk, pv] of ['x', 'y'].entries()) { pairs += pk + pv; }
+            var setOut = 0;
+            for (var sv of new Set([1, 2, 3, 3])) { setOut += sv; }
+            Object.defineProperty(Array.prototype, 1, { get: function () { throw new Error('hole read'); }, configurable: true });
+            var thrown = '', closed = 0;
+            ArrayIteratorPrototype.return = function () { closed++; return {}; };
+            try { for (var x of [0, , 2]) { thrown += x; } } catch (e) { thrown += e.message; }
+            delete Array.prototype[1];
+            delete ArrayIteratorPrototype.return;
+            function firstOver(list, limit) { for (var item of list) { if (item > limit) { return item; } } return -1; }
+            var found = firstOver(arr, 33) + ':' + firstOver(arr, 99);
+            var result = out.join(',') + '|' + holes + '|' + grown + '|' + shrunk + '|' + typedSum + '|' + likeOut
+              + '|' + pairs + '|' + setOut + '|' + thrown + ':' + closed + '|' + found;
+            """);
+        result.Should().Be(
+            "0:40:780,1:11:55,2:2:9,3:40:780,4:40:780,5:40:1560,6:40:780,7:40:780|1undefined3undefined51undefined3P5|465|1234|8|abc|0x1y|6|0hole read:0|34:-1");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createdatapropertyorthrow", "7.3.6 CreateDataPropertyOrThrow")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-arrayaccumulation", "13.2.4.1 ArrayAccumulation")]
+    public void Literals_built_in_loops_ignore_prototype_setters_and_frozen_prototypes()
+    {
+        var result = AssertSameUnderJit("""
+            var out = [], setterCalls = 0, made = [];
+            for (var i = 0; i < 60; i++) {
+              if (i === 10) {
+                Object.defineProperty(Object.prototype, 'y', { set: function (v) { setterCalls++; }, get: function () { return 'proto'; }, configurable: true });
+              }
+              if (i === 20) { Object.defineProperty(Object.prototype, 'z', { value: 'ro', writable: false, configurable: true }); }
+              if (i === 30) { Object.freeze(Object.prototype); }
+              if (i === 40) { Object.setPrototypeOf(made[0], null); }
+              var o = i % 3 === 0 ? { x: i, y: i * 2, z: 'z' + i } : { y: i, x: -i, z: i };
+              var a = [i, , o.y, o.z];
+              made.push(o);
+              var d = Object.getOwnPropertyDescriptor(o, 'z');
+              out.push(Object.keys(o).join('') + o.x + o.y + o.z + d.writable + d.enumerable + a.length + (1 in a) + a[3]);
+            }
+            var assigned = {};
+            try { assigned.z = 1; } catch (e) { assigned = e.name; }
+            var result = out.join(',') + '|' + setterCalls + '|' + made.length + '|' + JSON.stringify(assigned);
+            """);
+        result.Should().Contain(",xyz3060z30truetrue4falsez30,").And.EndWith(",yxz-595959truetrue4false59|0|60|{}");
     }
 
     [TestMethod]

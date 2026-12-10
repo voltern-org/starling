@@ -292,6 +292,49 @@ public class FunctionJitTests
         result.Should().Contain("string:TypeError not a function: 42 (callee hint: 'callee') (at 38:18)=599;");
     }
 
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-global-environment-records-getbindingvalue-n-s", "9.1.1.4.6 GetBindingValue ( N, S )")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createdatapropertyorthrow", "7.3.6 CreateDataPropertyOrThrow")]
+    public void Compiled_callees_read_globals_replaced_by_getters_and_build_literals_like_the_interpreter()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            globalThis.g = 1;
+            const c = 10;
+            let l = 0;
+            function readGlobals() { return g + c + l; }
+            function typeofMissing() { return typeof notDeclaredAnywhere; }
+            function callGlobal() { return nf(); }
+            function readLater() { return later; }
+            function make(i) { return { x: i, y: c, z: [i, , l] }; }
+            var early = [];
+            for (var e = 0; e < 3; e++) { try { early.push(readLater()); } catch (err) { early.push(err.name); } }
+            let later = 'ok';
+            globalThis.nf = 3;
+            function run() {
+              for (var i = 0; i < 2000; i++) {
+                if (i === 300) { Object.defineProperty(globalThis, 'g', { get: function () { return 'getter'; }, configurable: true }); }
+                if (i === 600) { Object.defineProperty(globalThis, 'g', { value: 'data', writable: true, configurable: true }); }
+                if (i === 900) { delete globalThis.g; }
+                if (i === 1200) { globalThis.g = 5; }
+                if (i === 1300) { l = 'L'; }
+                if (i === 1400) { Object.defineProperty(Object.prototype, 'y', { set: function (v) { throw new Error('setter ran'); }, configurable: true }); }
+                if (i === 1500) { Object.freeze(Object.prototype); }
+                if (i === 1600) { globalThis.nf = function () { return 'called'; }; }
+                try { note(readGlobals()); } catch (err) { note(err.name + ' ' + err.message); }
+                note(typeofMissing() + readLater());
+                try { note(callGlobal()); } catch (err) { note(err.name + ' ' + err.message); }
+                var m = make(i);
+                note(Object.keys(m).join('') + m.y + m.z.length + (1 in m.z) + m.z[2]);
+              }
+            }
+            run();
+            var result = early.join(',') + '|' + tally();
+            """);
+        result.Should().StartWith("ReferenceError,ReferenceError,ReferenceError|number:11=300;string:undefinedok=2000;");
+        result.Should().Contain(";string:xyz103false0=1300;string:getter100=300;string:data100=300;");
+        result.Should().Contain("=300;number:15=100;string:15L=700;string:xyz103falseL=700;string:called=400");
+    }
+
     // ---- Numbers inside a called function (R8) -----------------------------
 
     [TestMethod]

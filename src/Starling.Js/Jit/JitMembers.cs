@@ -70,6 +70,13 @@ internal static class JitMembers
     public static readonly MethodInfo StoreGlobal = VmMethod(nameof(JsVm.JitStoreGlobal), typeof(CallFrame), typeof(int), typeof(JsValue));
     public static readonly MethodInfo LoadProperty = VmMethod(nameof(JsVm.JitLoadProperty), typeof(CallFrame), typeof(JsValue), typeof(int), typeof(int));
     public static readonly MethodInfo StoreProperty = VmMethod(nameof(JsVm.JitStoreProperty), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(int), typeof(int));
+    public static readonly MethodInfo TryReadGlobalData = VmMethod(nameof(JsVm.JitTryReadGlobalData), typeof(CallFrame), typeof(int), typeof(JsValue).MakeByRefType());
+    public static readonly MethodInfo DefineAdd = VmMethod(nameof(JsVm.JitDefineAdd), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(int));
+    public static readonly MethodInfo DefineDataProperty = VmMethod(nameof(JsVm.JitDefineDataProperty), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(int), typeof(int));
+    public static readonly MethodInfo ForOfStepPlain = VmMethod(nameof(JsVm.JitForOfStepPlain), typeof(JsValue), typeof(JsValue).MakeByRefType());
+    public static readonly MethodInfo ForOfStep = VmMethod(nameof(JsVm.JitForOfStep), typeof(JsValue), typeof(JsValue).MakeByRefType());
+    public static readonly MethodInfo ArrayAppend = Required(typeof(JsArray).GetMethod(nameof(JsArray.Append), Instance, [typeof(JsValue)]));
+    public static readonly MethodInfo ArrayAppendHole = Required(typeof(JsArray).GetMethod(nameof(JsArray.AppendHole), Instance, Type.EmptyTypes));
     public static readonly MethodInfo LoadComputed = VmMethod(nameof(JsVm.JitLoadComputed), typeof(JsValue), typeof(JsValue));
     public static readonly MethodInfo StoreComputed = VmMethod(nameof(JsVm.JitStoreComputed), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(JsValue));
 

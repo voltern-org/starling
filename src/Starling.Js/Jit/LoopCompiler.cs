@@ -561,7 +561,9 @@ internal sealed partial class LoopCompiler
                 return "inconsistent stack depth";
             }
 
-            if (insn.Target >= 0 && !Enqueue(work, insn.Target, depthOut))
+            // ForOfStep pushes its value only when it does not jump.
+            var targetDepth = insn.Op == Opcode.ForOfStep ? insn.DepthIn : depthOut;
+            if (insn.Target >= 0 && !Enqueue(work, insn.Target, targetDepth))
             {
                 return "inconsistent stack depth";
             }
@@ -667,6 +669,8 @@ internal sealed partial class LoopCompiler
             case Opcode.StoreComputed:
             case Opcode.ForInKeyExists:
             case Opcode.DeleteProperty:
+            case Opcode.ArrayAppend:
+            case Opcode.ArrayAppendHole:
                 insn.Next = ip + 1;
                 break;
 
@@ -720,6 +724,7 @@ internal sealed partial class LoopCompiler
 
             case Opcode.LoadProperty:
             case Opcode.StoreProperty:
+            case Opcode.DefineDataProperty:
                 insn.A = U16(ip + 1);
                 insn.B = U16(ip + 3);
                 insn.Next = ip + 5;
@@ -731,6 +736,12 @@ internal sealed partial class LoopCompiler
             case Opcode.JumpIfNotNullish:
                 insn.Next = ip + 5;
                 insn.Target = insn.Next + I32(ip + 1);
+                break;
+
+            case Opcode.ForOfStep:
+                insn.A = U16(ip + 1);
+                insn.Next = ip + 7;
+                insn.Target = insn.Next + I32(ip + 3);
                 break;
 
             case Opcode.Call:
@@ -757,7 +768,7 @@ internal sealed partial class LoopCompiler
             or Opcode.LoadZero or Opcode.LoadThis or Opcode.NewObject or Opcode.NewArray
             or Opcode.LoadLocal or Opcode.LoadLocalChecked or Opcode.LoadCellLocal or Opcode.LoadCellLocalChecked
             or Opcode.LoadUpvalue or Opcode.LoadUpvalueChecked or Opcode.LoadUpvalueCell
-            or Opcode.LoadGlobal or Opcode.LoadGlobalChecked => (0, 1),
+            or Opcode.LoadGlobal or Opcode.LoadGlobalChecked or Opcode.ForOfStep => (0, 1),
         Opcode.StoreLocal or Opcode.StoreCellLocal or Opcode.StoreCellLocalChecked or Opcode.StoreUpvalue
             or Opcode.StoreUpvalueChecked or Opcode.StoreGlobal or Opcode.Pop
             or Opcode.JumpIfTrue or Opcode.JumpIfFalse or Opcode.JumpIfNotNullish or Opcode.Return => (1, 0),
@@ -765,13 +776,13 @@ internal sealed partial class LoopCompiler
         Opcode.Dup2 => (2, 4),
         Opcode.Swap => (2, 2),
         Opcode.Neg or Opcode.UnaryPlus or Opcode.ToNumeric or Opcode.ToStringValue or Opcode.Inc or Opcode.Dec
-            or Opcode.BitNot or Opcode.Not or Opcode.TypeOf or Opcode.LoadProperty => (1, 1),
+            or Opcode.BitNot or Opcode.Not or Opcode.TypeOf or Opcode.LoadProperty or Opcode.ArrayAppendHole => (1, 1),
         Opcode.Add or Opcode.Sub or Opcode.Mul or Opcode.Div or Opcode.Mod or Opcode.Pow
             or Opcode.BitOr or Opcode.BitAnd or Opcode.BitXor or Opcode.Shl or Opcode.Shr or Opcode.Ushr
             or Opcode.Eq or Opcode.NEq or Opcode.StrictEq or Opcode.StrictNEq
             or Opcode.Lt or Opcode.LtEq or Opcode.Gt or Opcode.GtEq
             or Opcode.Instanceof or Opcode.In or Opcode.LoadComputed or Opcode.StoreProperty
-            or Opcode.ForInKeyExists or Opcode.DeleteProperty => (2, 1),
+            or Opcode.ForInKeyExists or Opcode.DeleteProperty or Opcode.DefineDataProperty or Opcode.ArrayAppend => (2, 1),
         Opcode.StoreComputed => (3, 1),
         Opcode.Call => (insn.A + 1, 1),
         Opcode.CallMethod => (insn.A + 2, 1),

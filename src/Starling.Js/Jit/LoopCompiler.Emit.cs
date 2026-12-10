@@ -580,13 +580,7 @@ internal sealed partial class LoopCompiler
                     break;
                 }
 
-                StoreIp(insn.Next);
-                _il.Emit(OpCodes.Ldarg, ArgVm);
-                EmitHelperFrame();
-                _il.Emit(OpCodes.Ldc_I4, insn.A);
-                _il.Emit(OpCodes.Call, insn.Op == Opcode.LoadGlobal ? JitMembers.LoadGlobal : JitMembers.LoadGlobalChecked);
-                PushResult(LocalKind.Value);
-                EmitInvalidateGlobals(_stack, insn.Next);
+                EmitLoadGlobal(insn);
                 break;
             case Opcode.StoreGlobal when _globalLocals.TryGetValue(insn.A, out var globalTarget):
                 EmitEnsureGlobalValid(insn, readValue: false);
@@ -632,6 +626,31 @@ internal sealed partial class LoopCompiler
                 MoveEntry(top, top - 1);
                 EmitInvalidateGlobals(_stack, insn.Next);
                 break;
+            case Opcode.DefineDataProperty:
+                EmitDefineDataProperty(insn);
+                break;
+            case Opcode.ArrayAppend:
+            case Opcode.ArrayAppendHole:
+                // The target is an array the code is still building, so the
+                // append neither throws nor runs script.
+                var target = insn.Op == Opcode.ArrayAppend ? top - 1 : top;
+                EmitLoadValue(target);
+                _il.Emit(OpCodes.Ldfld, JitMembers.ValueRef);
+                _il.Emit(OpCodes.Castclass, typeof(JsArray));
+                if (insn.Op == Opcode.ArrayAppend)
+                {
+                    EmitLoadValue(top);
+                    _il.Emit(OpCodes.Call, JitMembers.ArrayAppend);
+                    _stack.RemoveAt(top);
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Call, JitMembers.ArrayAppendHole);
+                }
+
+                break;
+            case Opcode.ForOfStep:
+                return EmitForOfStep(insn);
             case Opcode.LoadComputed:
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
@@ -2104,6 +2123,174 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Call, JitMembers.Cold);
         _stack.RemoveRange(first, pops);
     }
+
+    // ----- Globals, literals and iteration -----
+
+    /// <summary>Reads a global that the code does not keep in a local. A data
+    /// property of the global object or an initialized global lexical binding
+    /// is read through the chunk's cache entry for the name, which runs no
+    /// script; anything else takes the interpreter's read as a cold path.</summary>
+    private void EmitLoadGlobal(Insn insn)
+    {
+        var d = _stack.Count;
+        Entry[] entries = [.. _stack];
+        var slow = _il.DefineLabel();
+        var done = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        EmitHelperFrame();
+        _il.Emit(OpCodes.Ldc_I4, insn.A);
+        _il.Emit(OpCodes.Ldloca, ValueLocal(d));
+        _il.Emit(OpCodes.Call, JitMembers.TryReadGlobalData);
+        _il.Emit(OpCodes.Brfalse, slow);
+        if (_lastGlobalLoad is not null)
+        {
+            // The read noted its own name, which a cached read before it
+            // must not overwrite at the next sync.
+            _il.Emit(OpCodes.Ldc_I4_M1);
+            _il.Emit(OpCodes.Stloc, _lastGlobalLoad);
+        }
+
+        _il.MarkLabel(done);
+        AddSlowPath(slow, done, anyChecked: true, () =>
+        {
+            StoreIp(insn.Next);
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            EmitHelperFrame();
+            _il.Emit(OpCodes.Ldc_I4, insn.A);
+            _il.Emit(OpCodes.Call, insn.Op == Opcode.LoadGlobal ? JitMembers.LoadGlobal : JitMembers.LoadGlobalChecked);
+            _il.Emit(OpCodes.Stloc, ValueLocal(d));
+            EmitInvalidateGlobals([.. entries, ValueEntry], insn.Next);
+        });
+        _stack.Add(ValueEntry);
+    }
+
+    /// <summary>§7.3.6 CreateDataPropertyOrThrow for a property of an object
+    /// literal or a class: the interpreter's DefineAdd hit inline, and its
+    /// out-of-line define, which also fills the cache, as a cold path.</summary>
+    private void EmitDefineDataProperty(Insn insn)
+    {
+        var top = _stack.Count - 1;
+        Entry[] entries = [.. _stack];
+        var define = () =>
+        {
+            StoreIp(insn.Next);
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            EmitHelperFrame();
+            EmitLoadValue(entries[top - 1], top - 1);
+            EmitLoadValue(entries[top], top);
+            _il.Emit(OpCodes.Ldc_I4, insn.A);
+            _il.Emit(OpCodes.Ldc_I4, insn.B);
+            _il.Emit(OpCodes.Call, JitMembers.DefineDataProperty);
+            EmitInvalidateGlobals(entries[..top], insn.Next);
+        };
+        if (insn.B == 0xFFFF)
+        {
+            define();
+        }
+        else
+        {
+            var miss = _il.DefineLabel();
+            var done = _il.DefineLabel();
+            EmitHelperFrame();
+            EmitLoadValue(top - 1);
+            EmitLoadValue(top);
+            _il.Emit(OpCodes.Ldc_I4, insn.B);
+            _il.Emit(OpCodes.Call, JitMembers.DefineAdd);
+            _il.Emit(OpCodes.Brfalse, miss);
+            _il.MarkLabel(done);
+            AddSlowPath(miss, done, anyChecked: true, define);
+        }
+
+        _stack.RemoveAt(top);
+    }
+
+    /// <summary>§7.4.8 IteratorStepValue on the record in the instruction's
+    /// local, for a built-in Array iterator with the realm's original
+    /// <c>next</c>. A plain element or the end steps inline; any other step
+    /// of such an iterator takes a cold path; any other iterator leaves to the
+    /// interpreter before the instruction. Returns true when control falls
+    /// through to the next instruction.</summary>
+    private bool EmitForOfStep(Insn insn)
+    {
+        var d = _stack.Count;
+        Entry[] before = [.. _stack];
+        var state = _stepState ??= _il.DeclareLocal(typeof(int));
+        var slow = _il.DefineLabel();
+        var stepped = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        EmitLoadSlotValue(insn.A);
+        _il.Emit(OpCodes.Ldloca, ValueLocal(d));
+        _il.Emit(OpCodes.Call, JitMembers.ForOfStepPlain);
+        _il.Emit(OpCodes.Dup);
+        _il.Emit(OpCodes.Stloc, state);
+        _il.Emit(OpCodes.Ldc_I4_0);
+        _il.Emit(OpCodes.Blt, slow);
+        _il.MarkLabel(stepped);
+        AddSlowPath(slow, stepped, anyChecked: true, () =>
+        {
+            StoreIp(insn.Next);
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            EmitLoadSlotValue(insn.A);
+            _il.Emit(OpCodes.Ldloca, ValueLocal(d));
+            _il.Emit(OpCodes.Call, JitMembers.ForOfStep);
+            _il.Emit(OpCodes.Dup);
+            _il.Emit(OpCodes.Stloc, state);
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Blt, ColdExit(before, insn.Ip));
+
+            // The step may have run script: the state after it depends on
+            // whether it found a value.
+            var ended = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, state);
+            _il.Emit(OpCodes.Brfalse, ended);
+            EmitInvalidateGlobals([.. before, ValueEntry], insn.Next);
+            _il.Emit(OpCodes.Br, stepped);
+            _il.MarkLabel(ended);
+            EmitInvalidateGlobals(before, insn.Target);
+        });
+
+        if (!_insns.ContainsKey(insn.Target))
+        {
+            _il.Emit(OpCodes.Ldloc, state);
+            _il.Emit(OpCodes.Brfalse, ColdExit(before, insn.Target));
+        }
+        else
+        {
+            // The jump to the end leaves this block's state as it found it
+            // for the path that continues with the value.
+            var hasValue = _il.DefineLabel();
+            var stale = new HashSet<int>(_stale);
+            _il.Emit(OpCodes.Ldloc, state);
+            _il.Emit(OpCodes.Brtrue, hasValue);
+            EmitGoto(insn, insn.Target);
+            _stale.UnionWith(stale);
+            for (var i = 0; i < before.Length; i++)
+            {
+                _stack[i] = before[i];
+            }
+
+            _il.MarkLabel(hasValue);
+        }
+
+        _stack.Add(ValueEntry);
+        return FallThrough(insn);
+    }
+
+    /// <summary>Pushes a plain local slot as a <see cref="JsValue"/>.</summary>
+    private void EmitLoadSlotValue(int slot)
+    {
+        if (_promoted.TryGetValue(slot, out var kind))
+        {
+            EmitLoadAsValue(_slotLocals[slot], kind);
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldloc, _locals);
+        _il.Emit(OpCodes.Ldc_I4, slot);
+        _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+    }
+
+    private LocalBuilder? _stepState;
 
     // ----- Locals, cells and upvalues -----
 

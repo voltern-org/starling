@@ -1384,6 +1384,38 @@ public sealed class JsArrayIterator : JsObject
             ? IteratorIntrinsics.MakeResult(realm, value, done: false)
             : IteratorIntrinsics.MakeResult(realm, JsValue.Undefined, done: true);
 
+    /// <summary><see cref="TryNext"/> for a values iterator over a
+    /// <see cref="JsArray"/> whose next element is plain, or that is done:
+    /// 1 with the element, 0 when done. -1, with nothing changed, when the
+    /// step could read through the prototype chain or throw.</summary>
+    internal int TryStepPlain(out JsValue value)
+    {
+        value = JsValue.Undefined;
+        if (_done)
+        {
+            return 0;
+        }
+
+        if (_kind != ArrayIteratorKind.Value || _iterated is not JsArray array)
+        {
+            return -1;
+        }
+
+        if (_nextIndex >= array.Length)
+        {
+            _done = true;
+            return 0;
+        }
+
+        if (!array.TryGetDense(_nextIndex, out value))
+        {
+            return -1;
+        }
+
+        _nextIndex++;
+        return 1;
+    }
+
     /// <summary>The steps of %ArrayIteratorPrototype%.next without its result
     /// object: false when the iterator is done.</summary>
     internal bool TryNext(JsRealm realm, out JsValue value)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Js.Bytecode;
+using Starling.Js.Intrinsics;
 using Starling.Js.Jit;
 
 namespace Starling.Js.Runtime;
@@ -312,6 +313,45 @@ public sealed partial class JsVm
         return CachedGlobalKind.Unavailable;
     }
 
+    /// <summary>The hit of <see cref="LoadGlobalChecked"/> and
+    /// <see cref="LoadGlobalUnchecked"/> for a data property of the global
+    /// object or an initialized global lexical binding, through the chunk's
+    /// cache entry for the name. False when that read would call a getter,
+    /// throw or fill the cache; the compiled code then takes the helper.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool JitTryReadGlobalData(CallFrame frame, int nameIdx, out JsValue value)
+    {
+        if (frame.FrameVarStore is null && frame.Chunk.GlobalBindingCaches is { } caches)
+        {
+            var realm = _runtime.Realm;
+            var cache = caches[nameIdx];
+            if (cache is GlobalPropertyCache property)
+            {
+                if (ReferenceEquals(property.Realm, realm)
+                    && property.Layout == property.Properties.Layout
+                    && property.LexicalCount == realm.GlobalLexicals.Count)
+                {
+                    ref var entry = ref property.Properties.EntryAt(property.Index);
+                    if ((entry.Flags & (PropertyMap.Live | PropertyDescriptor.AccessorFlag)) == PropertyMap.Live)
+                    {
+                        _lastLoadName = property.Name;
+                        value = entry.Value;
+                        return true;
+                    }
+                }
+            }
+            else if (cache is GlobalLexicalCache lexical && ReferenceEquals(lexical.Realm, realm) && lexical.Binding.Initialized)
+            {
+                _lastLoadName = lexical.Name;
+                value = lexical.Binding.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
     /// <summary>Records the global read that compiled code last made from a
     /// local, for the interpreter's "not a function" hints.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -433,6 +473,69 @@ public sealed partial class JsVm
         }
 
         StoreOnPrimitive(obj, JsPropertyKey.String(name), value, frame.FrameStrict);
+    }
+
+    /// <summary>The DefineAdd hit of the DefineDataProperty arm of Dispatch.
+    /// Defining an own property does not read the prototype chain, so the
+    /// hit needs no prototype check. False on a miss.</summary>
+    internal static bool JitDefineAdd(CallFrame frame, JsValue obj, JsValue value, int cacheId)
+    {
+        var o = obj.AsObject;
+        ref readonly var ic = ref frame.Chunk.Caches[cacheId];
+        if (ReferenceEquals(o.Shape, ic.Shape) && ic.Kind == InlineCacheKind.DefineAdd
+            && o.SupportsInlineCache && !o.HasUnshadowedNames)
+        {
+            o.FastAdd(ic.NextShape!, ic.Slot, value);
+            return true;
+        }
+
+        return false;
+    }
+
+    internal void JitDefineDataProperty(CallFrame frame, JsValue obj, JsValue value, int nameIdx, int cacheId)
+        => DefineDataPropertyOutOfLine(frame.Chunk, cacheId, obj.AsObject, (string)frame.Constants[nameIdx]!, value);
+
+    /// <summary>The ForOfStep hit: steps the record in
+    /// <paramref name="handle"/> when it holds a built-in Array iterator with
+    /// the realm's original <c>next</c> (the guard of
+    /// <see cref="IteratorSteps.StepValue"/>) and the step reads a plain
+    /// element or finds the iterator done. 1 with the value, 0 when done (the
+    /// record is then Done), -1 with nothing changed otherwise.</summary>
+    internal int JitForOfStepPlain(JsValue handle, out JsValue value)
+    {
+        ref var record = ref ((JsIteratorRecordHandle)handle.AsObject).Record;
+        if (record.Iterator.IsObject && record.Iterator.AsObject is JsArrayIterator iterator
+            && record.NextMethod.IsObject && ReferenceEquals(record.NextMethod.AsObject, _runtime.Realm.ArrayIteratorNext))
+        {
+            var step = iterator.TryStepPlain(out value);
+            if (step == 0)
+            {
+                record = record with { Done = true };
+            }
+
+            return step;
+        }
+
+        value = default;
+        return -1;
+    }
+
+    /// <summary>The ForOfStep miss: <see cref="IteratorSteps.StepValue"/> on
+    /// a built-in Array iterator with the realm's original <c>next</c>, which
+    /// may read the prototype chain or throw. 1 with the value, 0 when done,
+    /// -1 with nothing changed for any other iterator, which the interpreter
+    /// steps.</summary>
+    internal int JitForOfStep(JsValue handle, out JsValue value)
+    {
+        ref var record = ref ((JsIteratorRecordHandle)handle.AsObject).Record;
+        if (record.Iterator.IsObject && record.Iterator.AsObject is JsArrayIterator
+            && record.NextMethod.IsObject && ReferenceEquals(record.NextMethod.AsObject, _runtime.Realm.ArrayIteratorNext))
+        {
+            return IteratorSteps.StepValue(_runtime.Realm, this, ref record, out value) ? 1 : 0;
+        }
+
+        value = default;
+        return -1;
     }
 
     internal JsValue JitLoadComputed(JsValue obj, JsValue key)
