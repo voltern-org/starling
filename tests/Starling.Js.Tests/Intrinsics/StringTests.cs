@@ -131,6 +131,17 @@ public class StringTests
         Eval("'abcdef'.slice(4, 1);").AsString.Should().Be(string.Empty);
         Eval("'abcdef'.substring(4, 1);").AsString.Should().Be("bcd");
         Eval("'abcdef'.substring(-2, 2);").AsString.Should().Be("ab");
+
+        // Long substrings share the source's characters until read; they must
+        // read the right range alone, nested and inside concatenations.
+        var digits = string.Concat(Enumerable.Range(0, 1000).Select(i => (char)('0' + (i % 10))));
+        const string Long = "var d = ''; for (var i = 0; i < 1000; i++) { d += i % 10; } ";
+        Eval(Long + "d.slice(3, 700);").AsString.Should().Be(digits[3..700]);
+        Eval(Long + "d.substring(900, 1);").AsString.Should().Be(digits[1..900]);
+        Eval(Long + "d.substr(-600, 500);").AsString.Should().Be(digits.Substring(400, 500));
+        Eval(Long + "d.slice(5, 905).slice(300).substring(1, 400);").AsString.Should().Be(digits[306..705]);
+        Eval(Long + "var a = d.slice(1, 400); var b = d.slice(600, 999); (b + 'x' + a + (a + b)).split('x').join('|');")
+            .AsString.Should().Be(digits[600..999] + "|" + digits[1..400] + digits[1..400] + digits[600..999]);
     }
 
     [TestMethod]

@@ -3,13 +3,14 @@ namespace Starling.Js.Runtime;
 
 /// <summary>
 /// A lazily flattened string concatenation (a rope node). A String
-/// <see cref="JsValue"/> stores either a <see cref="string"/> or one of these.
-/// Repeated <c>s += x</c> then links nodes in O(1) instead of copying the
-/// whole prefix each time, and the text is built once, on first read.
+/// <see cref="JsValue"/> stores a <see cref="string"/>, one of these, or a
+/// <see cref="JsSliceString"/>. Repeated <c>s += x</c> then links nodes in
+/// O(1) instead of copying the whole prefix each time, and the text is built
+/// once, on first read.
 /// </summary>
-/// <remarks>Children are <see cref="string"/> or <see cref="JsConcatString"/>.
-/// After flattening, the node keeps only the flat string so the children can
-/// be collected.</remarks>
+/// <remarks>Children are <see cref="string"/>, <see cref="JsConcatString"/>
+/// or <see cref="JsSliceString"/>. After flattening, the node keeps only the
+/// flat string so the children can be collected.</remarks>
 internal sealed class JsConcatString
 {
     private object? _left;
@@ -69,5 +70,45 @@ internal sealed class JsConcatString
         return flat;
     }
 
-    private static string LeafText(object node) => node as string ?? ((JsConcatString)node)._flat!;
+    private static ReadOnlySpan<char> LeafText(object node) => node switch
+    {
+        string s => s,
+        JsSliceString slice => slice.Text,
+        _ => ((JsConcatString)node)._flat,
+    };
+}
+
+/// <summary>
+/// A substring that shares its source's characters until first read, so
+/// <c>slice</c>, <c>substring</c> and <c>substr</c> of a long string do not
+/// copy text that is never used. After flattening, the node drops the source.
+/// </summary>
+internal sealed class JsSliceString
+{
+    private string? _source;
+    private readonly int _start;
+    private string? _flat;
+
+    public JsSliceString(string source, int start, int length)
+    {
+        _source = source;
+        _start = start;
+        Length = length;
+    }
+
+    public int Length { get; }
+
+    /// <summary>The characters, without flattening.</summary>
+    public ReadOnlySpan<char> Text => _flat ?? _source.AsSpan(_start, Length);
+
+    public string Flatten()
+    {
+        if (_flat is null)
+        {
+            _flat = _source!.Substring(_start, Length);
+            _source = null;
+        }
+
+        return _flat;
+    }
 }

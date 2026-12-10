@@ -103,16 +103,43 @@ public readonly struct JsValue : IEquatable<JsValue>
         return new JsValue(JsValueKind.String, 0, new JsConcatString(left, right, (int)length));
     }
 
-    private static int LengthOf(object s) => s is string str ? str.Length : ((JsConcatString)s).Length;
+    /// <summary>Substrings shorter than this are copied at once; longer ones
+    /// become a <see cref="JsSliceString"/> that copies on first read.</summary>
+    private const int MinSliceNodeLength = 256;
 
-    private static string StringOf(object s) => s as string ?? ((JsConcatString)s).Flatten();
+    /// <summary>The String value of <paramref name="length"/> code units of
+    /// <paramref name="s"/> from <paramref name="start"/>. The range must lie
+    /// within <paramref name="s"/>.</summary>
+    internal static JsValue Substring(string s, int start, int length)
+    {
+        if (length == s.Length)
+        {
+            return String(s);
+        }
 
-    /// <summary>The string payload of a String value, flattening a
-    /// concatenation node on first use.</summary>
-    private string Str => _ref as string ?? ((JsConcatString)_ref!).Flatten();
+        return length < MinSliceNodeLength
+            ? String(s.Substring(start, length))
+            : new JsValue(JsValueKind.String, 0, new JsSliceString(s, start, length));
+    }
+
+    private static int LengthOf(object s) => s switch
+    {
+        string str => str.Length,
+        JsConcatString rope => rope.Length,
+        _ => ((JsSliceString)s).Length,
+    };
+
+    private static string StringOf(object s) => s as string ?? FlattenNode(s);
+
+    private static string FlattenNode(object s)
+        => s is JsConcatString rope ? rope.Flatten() : ((JsSliceString)s).Flatten();
+
+    /// <summary>The string payload of a String value, flattening a lazy
+    /// node on first use.</summary>
+    private string Str => _ref as string ?? FlattenNode(_ref!);
 
     /// <summary>Length in UTF-16 code units of a String value, without
-    /// flattening a concatenation node.</summary>
+    /// flattening a lazy node.</summary>
     internal int StringLength => Kind == JsValueKind.String
         ? LengthOf(_ref!)
         : throw new InvalidOperationException($"value is {Kind}, not String");

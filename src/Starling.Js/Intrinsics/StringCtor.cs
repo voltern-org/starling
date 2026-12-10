@@ -854,7 +854,7 @@ public static class StringCtor
         var from = start < 0 ? Math.Max(len + start, 0) : Math.Min(start, len);
         var end = args.Length > 1 && !args[1].IsUndefined ? ToIntegerOrInfinity(realm, args[1]) : len;
         var to = end < 0 ? Math.Max(len + end, 0) : Math.Min(end, len);
-        return JsValue.String(from >= to ? string.Empty : s.Substring((int)from, (int)(to - from)));
+        return from >= to ? JsValue.String(string.Empty) : JsValue.Substring(s, (int)from, (int)(to - from));
     }
 
     private static JsValue Match(JsRealm realm, JsValue thisV, JsValue[] args, bool all)
@@ -1008,7 +1008,7 @@ public static class StringCtor
             (start, end) = (end, start);
         }
 
-        return JsValue.String(s.Substring((int)start, (int)(end - start)));
+        return JsValue.Substring(s, (int)start, (int)(end - start));
     }
 
     // Annex B §B.2.2.1 String.prototype.substr(start[, length]).
@@ -1051,7 +1051,7 @@ public static class StringCtor
             return JsValue.String("");
         }
 
-        return JsValue.String(s.Substring((int)lstart, (int)resultLen));
+        return JsValue.Substring(s, (int)lstart, (int)resultLen);
     }
 
     // Annex B §B.2.2 CreateHTML: wrap the coerced receiver in a tag, escaping
