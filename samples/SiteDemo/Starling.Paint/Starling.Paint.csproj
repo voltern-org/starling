@@ -35,8 +35,8 @@
     <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" Version="1.1.3" />
   </ItemGroup>
 
-  <!-- The module has no WebGPU, and the NetWasm compiler rejects two expressions in the paint backend,
-       so the build compiles an edited copy of that one file. -->
+  <!-- The module has no WebGPU, so the build compiles an edited copy of the paint backend
+       that always paints on the CPU. -->
   <Target Name="EditBackendForWasm" BeforeTargets="CoreCompile" Inputs="$(BackendSource);$(MSBuildThisFileFullPath)" Outputs="$(BackendForWasm)">
     <PropertyGroup>
       <_Backend>$([System.IO.File]::ReadAllText('$(BackendSource)'))</_Backend>
