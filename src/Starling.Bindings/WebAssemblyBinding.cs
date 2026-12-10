@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Starling.Bindings.Streams;
 using Starling.Js.Runtime;
 using WasmConfig = Wasmtime.Config;
 using WasmEngine = Wasmtime.Engine;
@@ -17,7 +18,7 @@ namespace Starling.Bindings;
 /// directions. A function whose type has a value that script cannot take still links;
 /// calling it is a TypeError.
 /// </summary>
-public static unsafe class WebAssemblyBinding
+public static unsafe partial class WebAssemblyBinding
 {
     private static readonly Lazy<WasmEngine> SharedEngine = new(static () => new WasmEngine(CreateEngineConfig()));
     private static readonly ConditionalWeakTable<JsObject, WasmFunctionReference> WasmFunctionReferences = new();
@@ -193,22 +194,23 @@ public static unsafe class WebAssemblyBinding
         InstallWasmErrorConstructor(realm, wasm, "RuntimeError", runtimeErrorProto);
         WebAssemblyExceptionBinding.Install(realm, wasm, state);
 
+        JsPromise Compile(byte[] stableBytes) => CompileAsync(runtime, moduleProto, compileErrorProto, stableBytes);
+
+        JsPromise InstantiateModule(WasmModuleObject moduleObject, JsValue importObject) => InstantiateAsync(
+            runtime,
+            () => ReadImports(state, realm, moduleObject.Module, importObject, linkErrorProto),
+            linker => InstantiateCore(
+                state, realm, instanceProto, memoryProto, tableProto, linkErrorProto, runtimeErrorProto, moduleObject.Module, linker));
+
         EventTargetBinding.DefineMethod(realm, wasm, "compile", (_, args) =>
         {
             try
             {
-                return FetchBinding.ResolvedPromise(realm,
-                    JsValue.Object(new WasmModuleObject(
-                        moduleProto,
-                        DecodeModule(realm, compileErrorProto, Arg(args, 0)))));
+                return JsValue.Object(Compile(CoreWebApiBinding.BytesFromBufferSource(realm, Arg(args, 0))));
             }
             catch (JsThrow ex)
             {
                 return FetchBinding.RejectedPromise(realm, ex.Value);
-            }
-            catch (Exception ex)
-            {
-                return FetchBinding.RejectedPromise(realm, realm.NewTypeError(ex.Message));
             }
         }, length: 1);
 
@@ -227,74 +229,34 @@ public static unsafe class WebAssemblyBinding
 
         EventTargetBinding.DefineMethod(realm, wasm, "instantiate", (_, args) =>
         {
+            var importObject = args.Length > 1 ? args[1] : JsValue.Undefined;
+            if (Arg(args, 0).IsObject && Arg(args, 0).AsObject is WasmModuleObject moduleObject)
+            {
+                return JsValue.Object(InstantiateModule(moduleObject, importObject));
+            }
+
             try
             {
-                var importObject = args.Length > 1 ? args[1] : JsValue.Undefined;
-                if (Arg(args, 0).IsObject && Arg(args, 0).AsObject is WasmModuleObject moduleObject)
-                {
-                    var instance = BuildInstanceObject(
-                        state,
-                        realm,
-                        instanceProto,
-                        memoryProto,
-                        tableProto,
-                        linkErrorProto,
-                        runtimeErrorProto,
-                        moduleObject.Module,
-                        importObject);
-                    return FetchBinding.ResolvedPromise(realm, JsValue.Object(instance));
-                }
-
-                var module = DecodeModule(realm, compileErrorProto, Arg(args, 0));
-                var moduleWrapper = new WasmModuleObject(moduleProto, module);
-                var instanceWrapper = BuildInstanceObject(
-                    state,
-                    realm,
-                    instanceProto,
-                    memoryProto,
-                    tableProto,
-                    linkErrorProto,
-                    runtimeErrorProto,
-                    module,
-                    importObject);
-                return FetchBinding.ResolvedPromise(realm,
-                    JsValue.Object(BuildInstantiateResult(realm, moduleWrapper, instanceWrapper)));
+                var promiseOfModule = Compile(CoreWebApiBinding.BytesFromBufferSource(realm, Arg(args, 0)));
+                return JsValue.Object(InstantiatePromiseOfModule(
+                    realm, promiseOfModule, module => InstantiateModule(module, importObject)));
             }
             catch (JsThrow ex)
             {
                 return FetchBinding.RejectedPromise(realm, ex.Value);
             }
-            catch (Exception ex)
-            {
-                return FetchBinding.RejectedPromise(realm, realm.NewTypeError(ex.Message));
-            }
         }, length: 1);
 
         EventTargetBinding.DefineMethod(realm, wasm, "compileStreaming", (_, args) =>
-            StreamBytes(realm, Arg(args, 0), bytes =>
-                JsValue.Object(new WasmModuleObject(
-                    moduleProto,
-                    DecodeModule(realm, compileErrorProto, bytes)))), length: 1);
+            StreamBytes(realm, Arg(args, 0), bytes => JsValue.Object(Compile(bytes))), length: 1);
 
         EventTargetBinding.DefineMethod(realm, wasm, "instantiateStreaming", (_, args) =>
         {
             var importObject = args.Length > 1 ? args[1] : JsValue.Undefined;
-            return StreamBytes(realm, Arg(args, 0), bytes =>
-            {
-                var module = DecodeModule(realm, compileErrorProto, bytes);
-                var moduleWrapper = new WasmModuleObject(moduleProto, module);
-                var instanceWrapper = BuildInstanceObject(
-                    state,
-                    realm,
-                    instanceProto,
-                    memoryProto,
-                    tableProto,
-                    linkErrorProto,
-                    runtimeErrorProto,
-                    module,
-                    importObject);
-                return JsValue.Object(BuildInstantiateResult(realm, moduleWrapper, instanceWrapper));
-            });
+            var promiseOfModule = StreamPromises.ResolvedWith(
+                realm, StreamBytes(realm, Arg(args, 0), bytes => JsValue.Object(Compile(bytes))));
+            return JsValue.Object(InstantiatePromiseOfModule(
+                realm, promiseOfModule, module => InstantiateModule(module, importObject)));
         }, length: 1);
 
         realm.GlobalObject.DefineOwnProperty("WebAssembly",
@@ -387,29 +349,12 @@ public static unsafe class WebAssemblyBinding
         return CompileModule(compileErrorProto, CoreWebApiBinding.BytesFromBufferSource(realm, value));
     }
 
-    private static WasmtimeModuleHandle DecodeModule(JsRealm realm, JsObject compileErrorProto, byte[] bytes)
+    private static WasmtimeModuleHandle CompileModule(JsObject compileErrorProto, byte[] bytes) => CompileNative(bytes) switch
     {
-        EnsureMayCompile(realm, compileErrorProto);
-        return CompileModule(compileErrorProto, bytes);
-    }
-
-    private static WasmtimeModuleHandle CompileModule(JsObject compileErrorProto, byte[] bytes)
-    {
-        IntPtr module;
-        IntPtr error;
-        fixed (byte* pointer = &MemoryMarshal.GetArrayDataReference(bytes))
-        {
-            error = WasmtimeNative.wasmtime_module_new(
-                WasmtimeNative.EngineHandle(SharedEngine.Value), pointer, (nuint)bytes.Length, &module);
-        }
-
-        if (error != IntPtr.Zero)
-        {
-            throw new JsThrow(NewWasmError(compileErrorProto, WasmtimeNative.TakeErrorMessage(error)));
-        }
-
-        return new WasmtimeModuleHandle(module);
-    }
+        WasmCompileOutcome.Compiled compiled => compiled.Module,
+        WasmCompileOutcome.Failed failed => throw new JsThrow(NewWasmError(compileErrorProto, failed.Message)),
+        var outcome => throw new InvalidOperationException($"Unknown compile outcome {outcome}."),
+    };
 
     private static bool IsValidModule(byte[] bytes)
     {
@@ -468,8 +413,7 @@ public static unsafe class WebAssemblyBinding
     {
         if (!StringCompilation.AllowsWasm(realm))
         {
-            throw new JsThrow(NewWasmError(compileErrorProto,
-                "Refused to compile WebAssembly because neither 'unsafe-eval' nor 'wasm-unsafe-eval' is an allowed source of script."));
+            throw new JsThrow(NewWasmError(compileErrorProto, RefusedCompileMessage));
         }
     }
 
@@ -527,10 +471,45 @@ public static unsafe class WebAssemblyBinding
         WasmtimeModuleHandle module,
         JsValue importObject)
     {
-        using var linker = new WasmtimeLinkerHandle(
-            WasmtimeNative.wasmtime_linker_new(WasmtimeNative.EngineHandle(SharedEngine.Value)));
-        RegisterImports(state, realm, linker, module, importObject, linkErrorProto);
+        using var linker = ReadImports(state, realm, module, importObject, linkErrorProto);
+        return InstantiateCore(
+            state, realm, instanceProto, memoryProto, tableProto, linkErrorProto, runtimeErrorProto, module, linker);
+    }
 
+    // [WASM-JS-API] "read the imports", into a linker the caller disposes.
+    private static WasmtimeLinkerHandle ReadImports(
+        WasmRealmState state,
+        JsRealm realm,
+        WasmtimeModuleHandle module,
+        JsValue importObject,
+        JsObject linkErrorProto)
+    {
+        var linker = new WasmtimeLinkerHandle(
+            WasmtimeNative.wasmtime_linker_new(WasmtimeNative.EngineHandle(SharedEngine.Value)));
+        try
+        {
+            RegisterImports(state, realm, linker, module, importObject, linkErrorProto);
+            return linker;
+        }
+        catch
+        {
+            linker.Dispose();
+            throw;
+        }
+    }
+
+    // [WASM-JS-API] "instantiate the core of a WebAssembly module", then "initialize an instance object".
+    private static WasmInstanceObject InstantiateCore(
+        WasmRealmState state,
+        JsRealm realm,
+        JsObject instanceProto,
+        JsObject memoryProto,
+        JsObject tableProto,
+        JsObject linkErrorProto,
+        JsObject runtimeErrorProto,
+        WasmtimeModuleHandle module,
+        WasmtimeLinkerHandle linker)
+    {
         var instance = WasmExecutionStack.Run(realm, () =>
             Instantiate(state, linker, module, linkErrorProto, runtimeErrorProto));
         state.SyncMemoryObjectsFromWasm();
