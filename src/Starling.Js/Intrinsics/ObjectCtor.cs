@@ -568,6 +568,28 @@ public static class ObjectCtor
     private static JsValue EnumerableOwnProperties(JsRealm realm, JsValue[] args, bool wantKeys, bool wantValues)
     {
         var target = RequireObject(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        // An ordinary object in fast mode holds only data properties in its
+        // shape, so the key walk and the value reads run no user code and
+        // the shape answers the whole operation.
+        if (target.GetType() == typeof(JsObject) && target.Shape?.EnumerableProperties is { } props)
+        {
+            var names = props.Names;
+            var array = new JsArray(realm, names.Length);
+            for (var i = 0; i < names.Length; i++)
+            {
+                if (!wantValues)
+                {
+                    array.Push(JsValue.String(names[i]));
+                    continue;
+                }
+
+                var value = target.ReadSlot(props.Slots[i]);
+                array.Push(wantKeys ? MakeArrayLike(realm, [JsValue.String(names[i]), value]) : value);
+            }
+
+            return JsValue.Object(array);
+        }
+
         var vm = realm.ActiveVm;
         var keys = new List<JsPropertyKey>(target.OwnPropertyKeys);
         var results = new List<JsValue>(keys.Count);

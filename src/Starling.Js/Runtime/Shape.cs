@@ -258,6 +258,45 @@ internal sealed class Shape
         return keys;
     }
 
+    private EnumerableSlots? _enumerable;
+
+    private static readonly EnumerableSlots HasIndexKeys = new([], []);
+
+    /// <summary>The enumerable properties of this shape in §10.1.11.1
+    /// OrdinaryOwnPropertyKeys order, or null when a key is an array index,
+    /// which moves ahead of creation order. Built once per shape.</summary>
+    internal EnumerableSlots? EnumerableProperties
+    {
+        get
+        {
+            var e = _enumerable ??= BuildEnumerableSlots();
+            return ReferenceEquals(e, HasIndexKeys) ? null : e;
+        }
+    }
+
+    private EnumerableSlots BuildEnumerableSlots()
+    {
+        var keys = OrderedKeys();
+        var props = OrderedProps();
+        var names = new List<string>(keys.Count);
+        var slots = new List<int>(keys.Count);
+        for (var i = 0; i < keys.Count; i++)
+        {
+            if (JsArray.IsArrayIndex(keys[i], out _))
+            {
+                return HasIndexKeys;
+            }
+
+            if (props[i].Enumerable)
+            {
+                names.Add(keys[i]);
+                slots.Add(props[i].Slot);
+            }
+        }
+
+        return new EnumerableSlots([.. names], [.. slots]);
+    }
+
     private readonly struct TransitionKey : System.IEquatable<TransitionKey>
     {
         private readonly string _key;
@@ -269,6 +308,14 @@ internal sealed class Shape
         public override int GetHashCode()
             => System.HashCode.Combine(System.StringComparer.Ordinal.GetHashCode(_key), _flags);
     }
+}
+
+/// <summary>The names of a shape's enumerable properties and, at the same
+/// positions, their slots.</summary>
+internal sealed class EnumerableSlots(string[] names, int[] slots)
+{
+    public string[] Names { get; } = names;
+    public int[] Slots { get; } = slots;
 }
 
 /// <summary>A property's location and attributes within a <see cref="Shape"/>:
