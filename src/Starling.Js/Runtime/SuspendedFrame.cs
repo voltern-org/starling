@@ -1,4 +1,3 @@
-using Starling.Js.Bytecode;
 using Starling.Js.Intrinsics;
 
 namespace Starling.Js.Runtime;
@@ -10,7 +9,6 @@ namespace Starling.Js.Runtime;
 public sealed class SuspendedFrame
 {
     private Action? _body;
-    private ContinuationFrameState? _stateBuffer;
 
     public JsValue ResumeValue { get; private set; } = JsValue.Undefined;
     public bool ResumeWithThrow { get; private set; }
@@ -28,7 +26,11 @@ public sealed class SuspendedFrame
     public JsVm Vm { get; }
 
     internal bool Suspended { get; private set; }
-    internal ContinuationFrameState? State { get; private set; }
+
+    /// <summary>The body's own activation while it is parked. A resume runs
+    /// it again in place, so the frame keeps its pooled stack and locals
+    /// until the body completes.</summary>
+    internal CallFrame? Parked { get; private set; }
     internal ContinuationResumeAction ResumeAction { get; private set; }
     internal YieldDelegateContinuation? YieldDelegate { get; set; }
 
@@ -55,9 +57,8 @@ public sealed class SuspendedFrame
     }
 
     /// <summary>Park <paramref name="frame"/>. The caller must have flushed the
-    /// hot locals (Ip/Sp/MaxSp) to the frame first. The pooled Stack and Locals
-    /// arrays are not returned to the pool: the continuation keeps them until
-    /// the body completes.</summary>
+    /// hot locals (Ip/Sp/MaxSp) to the frame first, and read its
+    /// <see cref="CallFrame.Caller"/> if it still needs it.</summary>
     internal void Suspend(
         CallFrame frame,
         JsValue yieldedValue,
@@ -69,28 +70,9 @@ public sealed class SuspendedFrame
             return;
         }
 
-        // One buffer serves every suspension: the resume copies it into a new
-        // CallFrame before the body can suspend again.
-        var state = _stateBuffer ??= new ContinuationFrameState();
-        state.Chunk = frame.Chunk;
-        state.Stack = frame.Stack;
-        state.Locals = frame.Locals;
-        state.LocalsEscaped = frame.LocalsEscaped;
-        state.Upvalues = frame.Upvalues;
-        state.TryStack = frame.TryStack;
-        state.CurrentFunction = frame.CurrentFunction;
-        state.NewTarget = frame.NewTarget;
-        state.EvalScope = frame.EvalScope;
-        state.FrameVarStore = frame.FrameVarStore;
-        state.WithStack = frame.WithStack;
-        state.ThisValue = frame.ThisV;
-        state.Ip = frame.Ip;
-        state.Sp = frame.Sp;
-        state.MaxSp = frame.MaxSp;
-        state.InitDepth = frame.InitDepth;
-        state.ClassDefinitionDepth = frame.ClassDefinitionDepth;
-        state.ClassPrivateEnvironments = frame.ClassPrivateEnvironments;
-        State = state;
+        // A parked frame must not keep the frames that resumed it alive.
+        frame.Caller = null;
+        Parked = frame;
         YieldedValue = yieldedValue;
         SuspendKind = suspendKind;
         ResumeAction = resumeAction;
@@ -99,7 +81,7 @@ public sealed class SuspendedFrame
 
     public void ClearContinuation()
     {
-        State = null;
+        Parked = null;
         YieldDelegate = null;
         ResumeAction = ContinuationResumeAction.None;
         Suspended = false;
@@ -125,7 +107,6 @@ public sealed class SuspendedFrame
         ReturnValue = value;
         Completed = true;
         ClearContinuation();
-        _stateBuffer = null;
     }
 
     internal void SetThrew(JsValue value)
@@ -134,7 +115,6 @@ public sealed class SuspendedFrame
         ReturnValue = value;
         Completed = true;
         ClearContinuation();
-        _stateBuffer = null;
     }
 
     public void Resume(JsValue value, bool withThrow = false, bool withReturn = false)
@@ -156,7 +136,18 @@ public sealed class SuspendedFrame
 
         try
         {
-            _body();
+            if (Parked is { } parked)
+            {
+                var rv = Vm.ResumeParked(parked);
+                if (!Suspended)
+                {
+                    SetReturnValue(rv);
+                }
+            }
+            else
+            {
+                _body();
+            }
         }
         catch (JsThrow ex)
         {
@@ -188,32 +179,6 @@ internal enum ResumeCompletionKind
 }
 
 internal readonly record struct ResumeCompletion(ResumeCompletionKind Kind, JsValue Value);
-
-internal sealed class ContinuationFrameState
-{
-    public Chunk Chunk { get; set; } = null!;
-    public JsValue[] Stack { get; set; } = null!;
-    public JsValue[] Locals { get; set; } = null!;
-    /// <summary>Carries <see cref="CallFrame.LocalsEscaped"/> across the
-    /// suspension so the resumed frame still skips returning an escaped
-    /// locals array to the pool at completion.</summary>
-    public bool LocalsEscaped { get; set; }
-    public IReadOnlyList<JsValue> Upvalues { get; set; } = null!;
-    /// <summary>Null when the frame never entered a try (lazily created).</summary>
-    public Stack<TryFrame>? TryStack { get; set; }
-    public JsFunction? CurrentFunction { get; set; }
-    public JsObject? NewTarget { get; set; }
-    public EvalScope? EvalScope { get; set; }
-    public EvalVarStore? FrameVarStore { get; set; }
-    public List<JsObject>? WithStack { get; set; }
-    public JsValue ThisValue { get; set; }
-    public int Ip { get; set; }
-    public int Sp { get; set; }
-    public int MaxSp { get; set; }
-    public int InitDepth { get; set; }
-    public int ClassDefinitionDepth { get; set; }
-    public List<Dictionary<string, string>>? ClassPrivateEnvironments { get; set; }
-}
 
 internal sealed class YieldDelegateContinuation
 {

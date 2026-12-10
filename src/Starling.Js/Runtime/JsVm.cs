@@ -1016,6 +1016,44 @@ public sealed partial class JsVm
         }
     }
 
+    /// <summary>Native resume of a parked generator or async body: enters
+    /// <paramref name="frame"/> as a barrier frame, as <see cref="RunBarrier"/>
+    /// enters a new one, and runs it to its next suspension or completion.</summary>
+    internal JsValue ResumeParked(CallFrame frame)
+    {
+        if (t_barrierDepth >= MaxBarrierDepth || t_frameDepth >= MaxFrameDepth ||
+            !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new JsThrow(_runtime.Realm.NewRangeError("Maximum call stack size exceeded"));
+        }
+
+        var prevVm = _runtime.Realm.ActiveVm;
+        _runtime.Realm.ActiveVm = this;
+        var prevActiveOnThread = t_activeOnThread;
+        t_activeOnThread = this;
+        var prevCurrent = t_current;
+        var prevFrameDepth = t_frameDepth;
+        t_barrierDepth++;
+        try
+        {
+            frame.Caller = prevCurrent;
+            frame.IsBarrier = true;
+            frame.Disposition = FrameDisposition.Call;
+            frame.JitBase = Jit.JitFrameStack.Current?.Depth ?? 0;
+            t_current = frame;
+            t_frameDepth++;
+            return Dispatch(frame);
+        }
+        finally
+        {
+            t_barrierDepth--;
+            t_frameDepth = prevFrameDepth;
+            t_current = prevCurrent;
+            t_activeOnThread = prevActiveOnThread;
+            _runtime.Realm.ActiveVm = prevVm;
+        }
+    }
+
     /// <summary>Build the heap <see cref="CallFrame"/> for one JS activation —
     /// shared by the barrier entry and the JS→JS trampoline push. NoInlining
     /// keeps its temporaries off the dispatch loop's native frame.</summary>
@@ -1025,24 +1063,11 @@ public sealed partial class JsVm
         JsRealm? constructCallerRealm, SuspendedFrame? suspension, EvalScope? evalScope,
         EvalVarStore? frameVarStore)
     {
-        var restored = suspension?.State;
-        if (restored is not null)
-        {
-            chunk = restored.Chunk;
-            upvalues = restored.Upvalues;
-            currentFunction = restored.CurrentFunction;
-            newTarget = restored.NewTarget;
-            evalScope = restored.EvalScope;
-            frameVarStore = restored.FrameVarStore;
-        }
         // Only the scope handed to a direct eval carries the caller's object
         // environments; a closure's captured scope does not.
         var isDirectEval = evalScope is not null;
-        var evalCallerWith = restored is null ? evalScope?.CallerWith : null;
-        if (restored is null)
-        {
-            evalScope ??= currentFunction?.CapturedEvalScope;
-        }
+        var evalCallerWith = evalScope?.CallerWith;
+        evalScope ??= currentFunction?.CapturedEvalScope;
 
         // wp:M3-84 Stage A — per-call state lives on one heap CallFrame instead
         // of captured locals. The old nested local functions captured every
@@ -1062,9 +1087,7 @@ public sealed partial class JsVm
             // via Finish at every normal exit; a suspended frame keeps its
             // (possibly grown) stack until completion. MaxSp tracks the
             // high-water slot so Finish clears only the touched region.
-            Stack = restored?.Stack ?? FrameArrayPool.Rent(InitialStackSlots),
-            Sp = restored?.Sp ?? 0,
-            MaxSp = restored?.MaxSp ?? 0,
+            Stack = FrameArrayPool.Rent(InitialStackSlots),
             // Locals rented from the same pool as the operand stack
             // (measured ~358 MB/page-load of JsValue[] churn on x.com). The
             // rented array is OVERSIZED: every consumer must bound itself by
@@ -1073,18 +1096,14 @@ public sealed partial class JsVm
             // objects); a suspended frame keeps it until the body completes,
             // and a frame whose locals array escaped (mapped `arguments`,
             // direct-eval scope) skips the return — see LocalsEscaped.
-            Locals = restored?.Locals ?? RentLocals(chunk.LocalCount),
-            LocalsEscaped = restored?.LocalsEscaped ?? false,
+            Locals = RentLocals(chunk.LocalCount),
             Upvalues = upvalues,
             Args = args,
-            Ip = restored?.Ip ?? 0,
-            ThisV = restored?.ThisValue ?? thisValue,
+            ThisV = thisValue,
             // ES strict mode — whether this frame's code runs as strict mode
             // code. Drives strict StoreGlobal (assignment to undeclared global
             // throws) and strict Set/delete failures.
-            FrameStrict = chunk.IsStrict || restored?.ClassDefinitionDepth > 0,
-            ClassDefinitionDepth = restored?.ClassDefinitionDepth ?? 0,
-            ClassPrivateEnvironments = restored?.ClassPrivateEnvironments,
+            FrameStrict = chunk.IsStrict,
             CurrentFunction = currentFunction,
             NewTarget = newTarget ?? (chunk.IsArrow ? currentFunction?.LexicalNewTarget : null),
             ConstructCallerRealm = constructCallerRealm,
@@ -1097,19 +1116,18 @@ public sealed partial class JsVm
             // Lazily created by EnterTry: most functions contain no try/catch,
             // and the unconditional Stack<TryFrame> was ~78 MB of churn on an
             // x.com page load. Every reader treats null as empty.
-            TryStack = restored?.TryStack,
+            TryStack = null,
             // §14.11 / §9.1.1.2 — object Environment Records installed by the
             // running `with` statements (innermost last). The with-aware opcodes
             // consult it for unqualified name resolution; lazily created so the
             // common (no-`with`) path allocates nothing. §10.2.1 — a function
             // whose body was compiled inside a `with` seeds its frame's
             // with-stack from the records captured at closure-creation time.
-            WithStack = restored?.WithStack
-                ?? (evalCallerWith is { Count: > 0 } callerWith
-                    ? new List<JsObject>(callerWith)
-                    : currentFunction?.CapturedWith is { Count: > 0 } cap
-                        ? new List<JsObject>(cap)
-                        : null),
+            WithStack = evalCallerWith is { Count: > 0 } callerWith
+                ? new List<JsObject>(callerWith)
+                : currentFunction?.CapturedWith is { Count: > 0 } cap
+                    ? new List<JsObject>(cap)
+                    : null,
             // wp:M3-81 — §sec-performeval-rules-in-initializer initializer
             // depth. A direct eval whose ScriptBody ContainsArguments is an
             // early SyntaxError while this is > 0. Seeded for class field /
@@ -1117,26 +1135,23 @@ public sealed partial class JsVm
             // closure that inherited the initializer context lexically.
             // Parameter default regions toggle it at runtime via the
             // Enter/ExitInitializer opcodes.
-            InitDepth = restored?.InitDepth
-                ?? ((chunk.IsInitializer
-                    || (chunk.IsArrow && currentFunction is { InInitializer: true })) ? 1 : 0),
+            InitDepth = (chunk.IsInitializer
+                || (chunk.IsArrow && currentFunction is { InInitializer: true })) ? 1 : 0,
         };
-        if (restored is null)
+        // Bound by LocalCount, not Locals.Length: the rented array is
+        // oversized, and slots past LocalCount are never read or cleared.
+        for (var k = 0; k < args.Length && k < chunk.LocalCount; k++)
         {
-            // Bound by LocalCount, not Locals.Length: the rented array is
-            // oversized, and slots past LocalCount are never read or cleared.
-            for (var k = 0; k < args.Length && k < chunk.LocalCount; k++)
-            {
-                frame.Locals[k] = args[k];
-            }
-
-            // Allocate before closures capture the store, so they see later eval
-            // declarations. Direct eval instead shares its caller's store.
-            if (!frame.FrameStrict && chunk.HasDirectEval && !isDirectEval)
-            {
-                frame.FrameVarStore = new EvalVarStore { Parent = frameVarStore, FunctionDepth = chunk.FunctionDepth };
-            }
+            frame.Locals[k] = args[k];
         }
+
+        // Allocate before closures capture the store, so they see later eval
+        // declarations. Direct eval instead shares its caller's store.
+        if (!frame.FrameStrict && chunk.HasDirectEval && !isDirectEval)
+        {
+            frame.FrameVarStore = new EvalVarStore { Parent = frameVarStore, FunctionDepth = chunk.FunctionDepth };
+        }
+
         return frame;
     }
 
@@ -1149,13 +1164,13 @@ public sealed partial class JsVm
     {
         // Hot-field cache — touched per opcode. ip/sp/maxSp are flushed to the
         // frame before any operation that can suspend or push a callee frame
-        // (the snapshot and the unwinder read the frame, not these locals).
+        // (a resume and the unwinder read the frame, not these locals).
         // Reloaded via LoadFrameCache on every frame switch.
         //
         // FRAME MATERIALIZATION INVARIANT: a frame on the chain is only read
         // through its fields at three points — trampoline push (the caller's
         // Ip/Sp/MaxSp are flushed at the push site, so they name the call
-        // site), suspend (FlushAndSuspend writes everything the snapshot
+        // site), suspend (FlushAndSuspend writes everything a resume
         // needs), and the unwinder (which works on the CURRENT frame via
         // these cached locals, and on caller frames via their push-flushed
         // state). Native re-entry mid-opcode (a getter, ToPrimitive, a Proxy
@@ -2638,7 +2653,7 @@ public sealed partial class JsVm
                         {
                             // Out-of-line for frame size. Parked means the inner
                             // iterator parked this frame — return without
-                            // releasing the pooled stack (the snapshot owns it).
+                            // releasing the pooled stack (the parked frame keeps it).
                             var ydOutcome = ExecYieldDelegate(frame, ref stack, ref ip, ref sp, ref maxSp, out var ydResult);
                             if (ydOutcome == ResumeOutcome.Parked)
                             {
@@ -5103,8 +5118,8 @@ public sealed partial class JsVm
     /// <summary>wp:M3-84 Stage A — the YieldDelegate arm, out-of-line for frame
     /// size. Returns true when the inner iterator suspended this frame; the
     /// dispatch loop then returns <paramref name="result"/> WITHOUT releasing
-    /// the pooled operand stack (the suspension snapshot owns it until the
-    /// body completes).</summary>
+    /// the pooled operand stack (the parked frame keeps it until the body
+    /// completes).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ResumeOutcome ExecYieldDelegate(CallFrame frame, ref JsValue[] stack, ref int ip, ref int sp, ref int maxSp, out JsValue result)
     {
@@ -5185,8 +5200,8 @@ public sealed partial class JsVm
     /// region, and returns the old array to the pool with the same clearing
     /// <see cref="Finish"/> does. Writes the new array to BOTH the caller's
     /// cached local (via <paramref name="stack"/>) and
-    /// <see cref="CallFrame.Stack"/> so frame switches, suspension snapshots,
-    /// and the unwinder all see it. NoInlining is load-bearing: inlined into
+    /// <see cref="CallFrame.Stack"/> so frame switches, resumes of a parked
+    /// frame and the unwinder all see it. NoInlining is load-bearing: inlined into
     /// the dispatch loop this would regrow every JS frame's native cost
     /// (wp:M3-84 Stage A trap).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -5254,8 +5269,8 @@ public sealed partial class JsVm
     /// slots the frame touched so the pool never pins JS objects. Returns its
     /// argument so call sites read <c>return Finish(stack, maxSp, value);</c> —
     /// the value is evaluated before the clear, so reading stack[sp-1] for it
-    /// stays valid. Never called on the suspend path: a suspended frame's
-    /// snapshot keeps the pooled array until the body completes.</summary>
+    /// stays valid. Never called on the suspend path: a parked frame keeps
+    /// the pooled array until the body completes.</summary>
     private static JsValue Finish(JsValue[] stack, int maxSp, JsValue result)
     {
         if (maxSp > 0)
@@ -5284,7 +5299,7 @@ public sealed partial class JsVm
     /// (<see cref="CallFrame.LocalsEscaped"/>: a mapped <c>arguments</c> object
     /// or a direct-eval <see cref="EvalScope"/> holds the array itself and
     /// reads it after the frame pops). Never called on the suspend path — a
-    /// suspended frame's snapshot keeps its locals until the body completes.</summary>
+    /// parked frame keeps its locals until the body completes.</summary>
     private static void ReleaseLocals(CallFrame frame)
     {
         if (frame.LocalsEscaped)
@@ -5490,9 +5505,8 @@ public sealed partial class JsVm
     /// <summary>Release a popping frame's pooled resources — exactly the old
     /// exit path: return the operand stack and the locals array to the array
     /// pool (clearing the touched regions) and, for a trampolined frame,
-    /// return its rented args array. Never called on the suspend path (the
-    /// suspension snapshot keeps the pooled arrays until the body
-    /// completes).</summary>
+    /// return its rented args array. Never called on the suspend path (a
+    /// parked frame keeps the pooled arrays until the body completes).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ReleaseFrame(CallFrame frame, JsValue[] stack, int maxSp)
     {
@@ -8033,8 +8047,8 @@ internal struct TryFrame
 /// the native frame stays small (deep JS→JS recursion previously tripped the
 /// native stack guard at ~26 frames). The hot fields (Ip/Sp/MaxSp plus the
 /// array references) are cached in dispatch-loop locals and flushed back
-/// before any operation that snapshots the frame (generator/async
-/// suspension).</summary>
+/// before any operation that reads the frame from outside the loop
+/// (generator/async suspension parks the frame itself).</summary>
 internal sealed class CallFrame
 {
     public required Chunk Chunk;
@@ -8059,8 +8073,7 @@ internal sealed class CallFrame
     /// handed out (a §10.4.4.6 mapped <c>arguments</c> object live-links it; a
     /// direct-eval <see cref="EvalScope"/> references it by (array, slot)) —
     /// the array may be read after the frame pops, so it must NOT go back to
-    /// the pool. Survives suspension via
-    /// <see cref="ContinuationFrameState.LocalsEscaped"/>.</summary>
+    /// the pool. A parked frame keeps it across suspension.</summary>
     public bool LocalsEscaped;
     public JsFunction? CurrentFunction;
     public JsObject? NewTarget;
