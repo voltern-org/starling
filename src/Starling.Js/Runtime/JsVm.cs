@@ -180,15 +180,16 @@ public sealed partial class JsVm
         return false;
     }
 
-    /// <summary><c>array[i] = v</c> overwriting an existing dense element: an
-    /// own writable data property, so no setter or prototype is consulted.</summary>
+    /// <summary><c>array[i] = v</c> for an integer Number key when the
+    /// [[Set]] outcome is known without the string key: an overwrite of a plain
+    /// element, or a hole fill or append that no prototype can intercept.</summary>
     private static bool TryStoreIndexed(JsValue obj, JsValue key, JsValue value)
     {
         if (key.IsNumber && obj.IsObject && obj.AsObject is JsArray array)
         {
             var d = key.AsNumber;
             var i = (int)d;
-            return i >= 0 && i == d && array.TryOverwriteDense(i, value);
+            return i >= 0 && i == d && array.TrySetIndexed(i, value);
         }
 
         return false;

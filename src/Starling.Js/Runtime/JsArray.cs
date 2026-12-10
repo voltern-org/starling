@@ -157,10 +157,10 @@ public sealed class JsArray : JsObject
     }
 
     /// <summary>Dense fast-path read: true when <paramref name="index"/> hits
-    /// a materialized slot on a hole-free, bag-free array.</summary>
+    /// a materialized slot that is neither a hole nor bag-resident.</summary>
     internal bool TryGetDense(long index, out JsValue value)
     {
-        if (!_slow && (ulong)index < (ulong)_items.Count)
+        if ((ulong)index < (ulong)_items.Count && IsPlainSlot((uint)index))
         {
             value = _items[(int)index];
             return true;
@@ -170,12 +170,13 @@ public sealed class JsArray : JsObject
         return false;
     }
 
-    /// <summary>Dense fast-path OVERWRITE of an existing slot. Appends must
-    /// take a spec path: [[Set]] appends consult prototype-chain setters and
-    /// [[DefineOwnProperty]] appends go through <see cref="TrySetDense"/>.</summary>
+    /// <summary>Dense fast-path OVERWRITE of an existing plain slot. Appends
+    /// and hole fills must take a spec path: [[Set]] goes through
+    /// <see cref="TrySetIndexed"/> and [[DefineOwnProperty]] through
+    /// <see cref="TrySetDense"/>.</summary>
     internal bool TryOverwriteDense(long index, JsValue value)
     {
-        if (!_slow && (ulong)index < (ulong)_items.Count)
+        if ((ulong)index < (ulong)_items.Count && IsPlainSlot((uint)index))
         {
             _items[(int)index] = value;
             return true;
@@ -183,6 +184,78 @@ public sealed class JsArray : JsObject
 
         return false;
     }
+
+    /// <summary>[[Set]](index, value, this array) without the string-key
+    /// round trip. Returns false when the caller must take the generic path,
+    /// which also decides whether a rejected write throws.</summary>
+    internal bool TrySetIndexed(long index, JsValue value)
+    {
+        var count = (uint)_items.Count;
+        if ((ulong)index > count)
+        {
+            return false;
+        }
+
+        var idx = (uint)index;
+        if (idx < count)
+        {
+            if (!_slow)
+            {
+                _items[(int)idx] = value;
+                return true;
+            }
+
+            // A bag element can be an accessor or read-only, and an index can
+            // sit in both sets, so the bag check comes before the hole check.
+            if (IsBag(idx))
+            {
+                return false;
+            }
+
+            if (!IsHole(idx))
+            {
+                _items[(int)idx] = value;
+                return true;
+            }
+
+            if (!CanCreateIndexBySet(idx))
+            {
+                return false;
+            }
+
+            _items[(int)idx] = value;
+            _holes!.Remove(idx);
+            RecomputeSlow();
+            return true;
+        }
+
+        // A far-sparse write can leave a bag element exactly at the append slot.
+        if (count >= Array.MaxLength || IsBag(idx) || !CanCreateIndexBySet(idx))
+        {
+            return false;
+        }
+
+        _items.Add(value);
+        if (idx >= _length)
+        {
+            _length = idx + 1;
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether [[Set]] of an index this array does not own reduces to
+    /// adding a plain data element. §10.1.9.2 OrdinarySetWithOwnDescriptor
+    /// walks the prototype chain, where an accessor or a read-only element at
+    /// the index would win; without any indexed prototype property it ends in
+    /// CreateDataProperty. §10.4.2.1 [[DefineOwnProperty]] then needs an
+    /// extensible array and, at or above length, a writable length.</summary>
+    private bool CanCreateIndexBySet(uint idx)
+        => Extensible && (_lengthWritable || idx < _length) && PrototypeChainHasNoIndices();
+
+    /// <summary>For an index below the dense count: whether the slot holds an
+    /// own writable, enumerable, configurable data element.</summary>
+    private bool IsPlainSlot(uint idx) => !_slow || (!IsHole(idx) && !IsBag(idx));
 
     /// <summary>Dense fast-path define: in-range overwrite or exact append on
     /// a hole-free, bag-free array (CreateDataProperty semantics — prototype

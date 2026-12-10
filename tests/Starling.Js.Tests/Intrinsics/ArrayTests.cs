@@ -616,6 +616,22 @@ public class ArrayTests
         r.AsString.Should().Be("o2,a2,a2|3false|4false|4false");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor", "10.1.9.2 OrdinarySetWithOwnDescriptor")]
+    [SpecFact]
+    public void Index_assignment_to_a_hole_or_append_meets_prototype_indices_added_after_earlier_writes()
+    {
+        // The first writes find no indexed prototype properties; the setter
+        // and read-only element added later must still intercept later writes.
+        var r = Eval(
+            "var log = []; var a = [0, , 2, , 4]; a[1] = 1; var b = [0]; b[1] = 1;" +
+            "Object.defineProperty(Array.prototype, '3', { set: function (v) { log.push('a' + v); }, configurable: true });" +
+            "a[3] = 3; delete Array.prototype[3];" +
+            "Object.defineProperty(Object.prototype, '2', { value: 7, writable: false, configurable: true });" +
+            "b[2] = 2; delete Object.prototype[2];" +
+            "log.join() + '|' + a.hasOwnProperty(1) + a.hasOwnProperty(3) + '|' + b.length + b.hasOwnProperty(2);");
+        r.AsString.Should().Be("a3|truefalse|2false");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-arrayaccumulation", "13.2.4.1 ArrayAccumulation")]
     [SpecFact]
     public void Spread_uses_a_replaced_array_iterator_next_after_earlier_spreads()
