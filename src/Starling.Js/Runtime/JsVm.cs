@@ -3633,20 +3633,24 @@ public sealed partial class JsVm
                         throw new InvalidOperationException("AsyncIteratorNext expects an async-iterator-record handle");
                     }
 
-                    var resultV = AbstractOperations.Call(this, handle.Record.NextMethod,
-                        handle.Record.Iterator, Array.Empty<JsValue>());
                     if (handle.SyncWrapped)
                     {
-                        // §27.1.4.2.1 CreateAsyncFromSyncIterator: await the
-                        // sync result's `value` (it may itself be a thenable),
-                        // then rebuild {value: awaited, done} so the loop's
-                        // following await observes a fully-settled element.
-                        Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(WrapSyncIteratorResult(resultV, handle.Record)));
+                        // §27.1.6.2.1 %AsyncFromSyncIteratorPrototype%.next:
+                        // IteratorNext on the sync iterator, then
+                        // AsyncFromSyncIteratorContinuation reads done and value
+                        // (§7.4.8 IteratorStepValue does both), awaits the
+                        // value (it may be a thenable) and rebuilds
+                        // {value: awaited, done} for the loop's await.
+                        var record = handle.Record;
+                        var hasValue = IteratorSteps.StepValue(_runtime.Realm, this, ref handle.Record, out var stepValue);
+                        Push(frame, ref stack, ref sp, ref maxSp,
+                            JsValue.Object(WrapSyncIteratorValue(stepValue, !hasValue, record)));
                     }
                     else
                     {
                         // Async iterator: next() already returns a promise.
-                        Push(frame, ref stack, ref sp, ref maxSp, resultV);
+                        Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Call(this, handle.Record.NextMethod,
+                            handle.Record.Iterator, Array.Empty<JsValue>()));
                     }
                     break;
                 }
@@ -7638,6 +7642,15 @@ public sealed partial class JsVm
 
         var done = JsValue.ToBoolean(AbstractOperations.Get(this, syncResult.AsObject, "done"));
         var value = AbstractOperations.Get(this, syncResult.AsObject, "value");
+        return WrapSyncIteratorValue(value, done, closeOnRejection);
+    }
+
+    /// <summary>§27.1.6.4 AsyncFromSyncIteratorContinuation steps 5-14 for a
+    /// sync step that produced <paramref name="value"/> and
+    /// <paramref name="done"/>.</summary>
+    private JsPromise WrapSyncIteratorValue(JsValue value, bool done, IteratorRecord? closeOnRejection)
+    {
+        var realm = _runtime.Realm;
         var close = done ? null : closeOnRejection;
 
         var onFulfill = new JsNativeFunction("", (thisV, args) =>
