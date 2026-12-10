@@ -53,7 +53,11 @@ public sealed partial class PageSession
     /// or the body when none has focus. They carry the <c>code</c>, <c>keyCode</c> and <c>location</c> of the US
     /// keyboard key. Unless the page cancels them, the key runs the browser default actions that
     /// <see cref="HtmlKeyboard"/> lists. Control or Meta with C, X or V copies, cuts or pastes through
-    /// <see cref="Clipboard"/>.
+    /// <see cref="Clipboard"/>. Without Control, Alt or Meta, a key that no default used scrolls: the arrows by 40
+    /// CSS pixels, PageUp, PageDown, Space and Shift+Space by 87.5% of the scrollport, and Home and End to the
+    /// start and end. It scrolls the innermost scroll container around the focused element that can move that
+    /// way, then the page, as <see cref="ScrollAsync"/> chains a wheel delta. The <c>scroll</c> events fire on the
+    /// next <see cref="AdvanceAsync"/>.
     /// </summary>
     public Task<PageState> PressKeyAsync(string key, bool shift = false, bool ctrl = false,
         bool alt = false, bool meta = false, CancellationToken ct = default)

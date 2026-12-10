@@ -115,8 +115,9 @@ public sealed partial class PageSession
             var damaged = changing ?? page.Style.Compositor.ElementsChangingOnly(InkBounded);
             var builtFrom = (page.DisplayListVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
             if (AnimationDamage(page, inputs, damaged) is { } region && _retainedFrame is { } last
+                && last.Inputs.ScrollGeometryVersion == inputs.ScrollGeometryVersion
                 && _painter.RepaintCpuViewportRegion(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
-                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, last.Pixels, region))
+                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, last.Pixels, region, ScrollbarMode.Overlay))
             {
                 pixels = last.Pixels;
                 frame = new RenderedBitmap(last.Width, last.Height, pixels.ToArray());
@@ -124,14 +125,14 @@ public sealed partial class PageSession
             else
             {
                 frame = _painter.PaintCpuViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
-                    page.WebFonts, page.ScrollState, page.FrameStyleLookup);
+                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, ScrollbarMode.Overlay);
             }
         }
         else
         {
             _animatedInk.Clear();
             frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay);
+                paintStyle, editing, _displayList, overlay, ScrollbarMode.Overlay);
         }
 
         if (pixels is null)
@@ -180,7 +181,7 @@ public sealed partial class PageSession
 
             var bounds = new Starling.Layout.Rect(left, top, right - left, bottom - top);
             return _painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay, retained.Pixels, bounds);
+                paintStyle, editing, _displayList, overlay, retained.Pixels, bounds, ScrollbarMode.Overlay);
         }
     }
 
@@ -217,7 +218,14 @@ public sealed partial class PageSession
                 Hovered = inputs.Layout.Hovered,
                 Active = inputs.Layout.Active,
             })
-            || inputs != (before with { Layout = inputs.Layout, ScrollVersion = inputs.ScrollVersion, Editing = inputs.Editing, Picker = inputs.Picker }))
+            || inputs != (before with
+            {
+                Layout = inputs.Layout,
+                ScrollVersion = inputs.ScrollVersion,
+                ScrollGeometryVersion = inputs.ScrollGeometryVersion,
+                Editing = inputs.Editing,
+                Picker = inputs.Picker,
+            }))
         {
             return null;
         }
@@ -245,9 +253,16 @@ public sealed partial class PageSession
             controls.Add(control);
         }
 
-        if (!page.ScrollState.MovedOnlyWithin(before.ScrollVersion, controls))
+        if (!page.ScrollState.MovedOnlyWithin(before.ScrollVersion, controls)
+            || !page.ScrollState.GeometryChangedOnlyWithin(before.ScrollGeometryVersion, controls))
         {
             return null;
+        }
+
+        // A control whose scrollbar changed repaints whole, scrollbar included.
+        if (inputs.ScrollGeometryVersion != before.ScrollGeometryVersion)
+        {
+            selected = null;
         }
 
         var geometry = new BoxGeometry(page.ScrollState);
@@ -679,6 +694,7 @@ public sealed partial class PageSession
             ? new FrameInputs(CurrentLayoutInputs(page), page.ScrollState.OffsetVersion, _options.DeviceScaleFactor,
                 CanvasElements.ContentVersion(page.Document), FrameSurfaces.ContentVersion(page.Document))
             {
+                ScrollGeometryVersion = page.ScrollState.GeometryVersion,
                 Editing = new EditingInputs(EditingSelection.Of(page.Document), page.Document.Editor.CompositionRange is { } composition
                     ? (composition.StartOffset, composition.EndOffset) : null, CaretPhase(page), HtmlFocus.HasFocus(page.Document)),
                 Picker = HtmlSelectPicker.Of(page.Document),
@@ -726,6 +742,9 @@ public sealed partial class PageSession
     // A canvas drawing changes pixels without changing layout.
     private readonly record struct FrameInputs(LayoutInputs Layout, int ScrollVersion, double DeviceScale, int CanvasVersion, int FrameVersion)
     {
+        // Scrollbars follow the scroll ranges, which can change without an offset or layout change.
+        public required int ScrollGeometryVersion { get; init; }
+
         public required EditingInputs Editing { get; init; }
 
         public required SelectPicker Picker { get; init; }

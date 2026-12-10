@@ -367,6 +367,10 @@ public sealed class BlockBox : Box
 {
     public BlockBox(ComputedStyle? style, Element? element)
         : base(BoxKind.BlockContainer, style, element) { }
+
+    /// <summary>The viewport's overflow and the element it came from. Only the root box of a
+    /// tree holds it; other boxes hold <c>auto</c> on both axes and no source.</summary>
+    public Scroll.ViewportOverflowPropagation OverflowPropagation { get; internal set; }
 }
 
 public sealed class AnonymousBlockBox : Box

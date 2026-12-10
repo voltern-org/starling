@@ -63,6 +63,10 @@ public sealed class RetainedDisplayList
     /// <see cref="DisplayListBuilder.IsPatchable"/> accepts, the last list is
     /// patched in place. Otherwise the list is built again. Null
     /// <paramref name="changing"/> means any style may have changed.
+    /// <paramref name="overlayScrollbars"/> is the scroll store whose scroll
+    /// containers and document scroller paint overlay scrollbars; null paints
+    /// none. <paramref name="inputs"/> must then also change when its scroll
+    /// geometry does.
     /// </summary>
     /// <remarks>The returned list is the one the next frame patches, so read
     /// it before asking for the next frame.</remarks>
@@ -76,7 +80,8 @@ public sealed class RetainedDisplayList
         Func<Element, (double X, double Y)>? scrollOffsets = null,
         Rect? canvasRect = null,
         Func<Element, (double X, double Y)>? stickyShifts = null,
-        CancellationToken abort = default)
+        CancellationToken abort = default,
+        Starling.Layout.Scroll.ScrollStateStore? overlayScrollbars = null)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(root);
@@ -88,7 +93,7 @@ public sealed class RetainedDisplayList
             return patchable.List;
         }
 
-        var builder = new DisplayListBuilder(abort);
+        var builder = new DisplayListBuilder(abort) { OverlayScrollbars = overlayScrollbars };
         var list = builder.BuildPatchable(root, viewport, styleOf, images, scrollOffsets, canvasRect, stickyShifts, changing, out _patchable);
         _builtFor = changing is null ? null : inputs;
         return list;

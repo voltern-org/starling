@@ -193,6 +193,13 @@ public sealed partial class DisplayListBuilder
         _scrollOffsets = scrollOffsets;
         ClipFrame? open = null;
         Visit(box: root, list, originX: 0, originY: 0, current: Matrix2D.Identity, cull, clips: null, ref open, styleOverride, images);
+
+        // A region repaint culls to part of the viewport, so the bars place against the canvas.
+        if (canvasRect is { } viewportCanvas)
+        {
+            EmitViewportScrollbars(root, list, viewportCanvas, cull, styleOverride);
+        }
+
         return list;
     }
 
@@ -299,7 +306,7 @@ public sealed partial class DisplayListBuilder
             }
         }
 
-        // `position: sticky` (scroll-model.md WP5): layout left the frame at
+        // `position: sticky`: layout left the frame at
         // its natural position; the bound scroller's live offset turns into a
         // pure paint-time translation here, exactly like the scroll offset.
         // Offsetting the paint origin shifts the box AND its whole subtree
@@ -862,6 +869,12 @@ public sealed partial class DisplayListBuilder
         if (kind is PaintStepKind.CollapsedTableBorders)
         {
             EmitCollapsedTableBorders(box, list, state, styleOverride);
+            return;
+        }
+
+        if (kind is PaintStepKind.OverflowControls)
+        {
+            EmitOverflowControls(box, list, state, styleOverride);
             return;
         }
 
@@ -1479,6 +1492,13 @@ public sealed partial class DisplayListBuilder
         var entry = ReferenceEquals(activeList, list) ? openClips : inside;
         var content = ContentState(box, frameX, frameY, new PaintState(frameX, frameY, current, cull, entry), styleOverride);
         PaintStackingContextChildren(box, activeList, content, entry, styleOverride, images);
+
+        // A scroll container that is a stacking context paints its scrollbars over its whole subtree.
+        if (OverlayScrollbars is not null)
+        {
+            EmitOverflowControls(box, activeList, new PaintState(frameX - box.Frame.X, frameY - box.Frame.Y, current, cull, entry), styleOverride);
+        }
+
         FlushBrackets();
 
         // The bracket that lands in the list sits between the split chains.
@@ -1670,7 +1690,7 @@ public sealed partial class DisplayListBuilder
     /// edge position) is cropped by slicing the source rectangle, so the blit
     /// never paints past the content edge.
     /// </summary>
-    private static void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    private void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
         // object-fit positions the replaced content inside the content box
         // (frame minus border and padding).
@@ -1687,7 +1707,8 @@ public sealed partial class DisplayListBuilder
         var source = imageBox.Source ?? imageBox.Element switch
         {
             { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
-            { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH)),
+            { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH),
+                OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay),
             _ => null,
         };
         if (source is null || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })

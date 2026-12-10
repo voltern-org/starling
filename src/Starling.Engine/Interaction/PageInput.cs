@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Bindings;
+using Starling.Css.Cascade;
 using Starling.Dom;
 using Starling.Dom.Editing;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
+using Starling.Layout.Box;
 
 namespace Starling.Engine;
 
@@ -25,6 +27,7 @@ public sealed partial class PageInput
 
     private readonly Func<LaidOutPage> _page;
     private readonly Func<double, double, Element?> _hitTest;
+    private readonly Func<Box, ComputedStyle?> _paintStyle;
     private readonly Func<LaidOutPage> _laidOut;
     private readonly Func<long> _pageTimeMs;
     private readonly Action<Element?> _hoverChanged;
@@ -46,6 +49,8 @@ public sealed partial class PageInput
     /// <summary>Creates the input of the page that <paramref name="page"/> returns.</summary>
     /// <param name="page">The page as it is laid out now.</param>
     /// <param name="hitTest">The element under a viewport point, or null.</param>
+    /// <param name="paintStyle">The style each box paints with now, which places the overlay scrollbars that a
+    /// primary press drags or pages instead of reaching the page.</param>
     /// <param name="laidOut">The page laid out again to match its document, for hit tests after listeners ran and
     /// for caret geometry.</param>
     /// <param name="pageTimeMs">The page's time in milliseconds, which times click runs.</param>
@@ -54,12 +59,14 @@ public sealed partial class PageInput
     /// <param name="controlScrollX">How far the last frame scrolled a text control's value to the left, in CSS
     /// pixels.</param>
     /// <param name="clipboard">The clipboard that copy, cut and paste keys use.</param>
-    public PageInput(Func<LaidOutPage> page, Func<double, double, Element?> hitTest, Func<LaidOutPage> laidOut,
+    public PageInput(Func<LaidOutPage> page, Func<double, double, Element?> hitTest,
+        Func<Box, ComputedStyle?> paintStyle, Func<LaidOutPage> laidOut,
         Func<long> pageTimeMs, Action<Element?> hoverChanged, Func<Element, double> controlScrollX,
         SessionClipboard clipboard)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(hitTest);
+        ArgumentNullException.ThrowIfNull(paintStyle);
         ArgumentNullException.ThrowIfNull(laidOut);
         ArgumentNullException.ThrowIfNull(pageTimeMs);
         ArgumentNullException.ThrowIfNull(hoverChanged);
@@ -69,6 +76,7 @@ public sealed partial class PageInput
 
         // The picker covers the page under it.
         _hitTest = (x, y) => Picker() is { } picker && picker.Contains(x, y) ? null : hitTest(x, y);
+        _paintStyle = paintStyle;
         _laidOut = laidOut;
         _pageTimeMs = pageTimeMs;
         _hoverChanged = hoverChanged;
@@ -116,6 +124,7 @@ public sealed partial class PageInput
         Hovered = null;
         _hoveredAncestors = [];
         _drag = null;
+        _scrollbarGesture = null;
         _pickerPress = PickerPress.None;
         _typeAhead = null;
         _listBoxAnchor = null;
@@ -146,6 +155,11 @@ public sealed partial class PageInput
     /// <c>movementY</c> hold the distance from the previous move.</summary>
     public void Move(PointerInput pointer)
     {
+        if (MoveScrollbar(pointer))
+        {
+            return;
+        }
+
         var previous = _pointerPosition;
         _pointerPosition = (pointer.X, pointer.Y);
         ProcessPendingPointerCapture();
@@ -169,9 +183,16 @@ public sealed partial class PageInput
     public bool RehoverAtPointer() => _pointerPosition is { } position && Rehover(position.X, position.Y);
 
     /// <summary>Hit tests a still pointer again, as after content moved under it, and fires the boundary events
-    /// when the element under it changed. Returns true when it changed.</summary>
+    /// when the element under it changed. Returns true when it changed. Does nothing during a scrollbar drag or
+    /// track press.</summary>
     public bool Rehover(double x, double y)
     {
+        // A scrollbar gesture holds the pointer, so content that scrolls under it is not entered.
+        if (_scrollbarGesture is not null)
+        {
+            return false;
+        }
+
         var target = _hitTest(x, y);
         var previous = Hovered;
         if (target == previous)
@@ -283,8 +304,20 @@ public sealed partial class PageInput
     /// click count, and a secondary press fires <c>contextmenu</c>.</summary>
     public void Press(PointerInput pointer)
     {
+        if (_scrollbarGesture is not null)
+        {
+            // Only a primary release ends a gesture, so a new primary press means the host lost that release.
+            if (pointer.Button != MouseButton.Primary)
+            {
+                Move(pointer);
+                return;
+            }
+
+            EndScrollbarGesture();
+        }
+
         MoveIfElsewhere(pointer);
-        if (PressPicker(pointer))
+        if (PressPicker(pointer) || PressScrollbar(pointer))
         {
             return;
         }
@@ -356,6 +389,11 @@ public sealed partial class PageInput
     /// <c>dblclick</c>. Returns null when no click fired.</summary>
     public PointerEvent? Release(PointerInput pointer)
     {
+        if (ReleaseScrollbar(pointer))
+        {
+            return null;
+        }
+
         MoveIfElsewhere(pointer);
         var picker = _pickerPress;
         _pickerPress = PickerPress.None;
@@ -381,6 +419,7 @@ public sealed partial class PageInput
     internal void CancelPointer()
     {
         _pickerPress = PickerPress.None;
+        _scrollbarGesture = null;
         if (_heldButtons == 0)
         {
             return;
@@ -490,8 +529,9 @@ public sealed partial class PageInput
     }
 
     /// <summary>Presses and releases <paramref name="key"/>, a UI Events <c>key</c> value, and runs the default
-    /// actions <see cref="HtmlKeyboard"/> lists. <c>keydown</c> and <c>keyup</c> each target the element focused
-    /// when it fires, since listeners and defaults can move focus. Returns the element focused after
+    /// actions <see cref="HtmlKeyboard"/> lists. A navigation key that none of them used scrolls the scroll chain
+    /// of the focused element, as a wheel turn does. <c>keydown</c> and <c>keyup</c> each target the element
+    /// focused when it fires, since listeners and defaults can move focus. Returns the element focused after
     /// <c>keydown</c>'s listeners, which receives a typed character.</summary>
     public Element? PressKey(string key, EventModifiers modifiers)
     {
@@ -520,10 +560,15 @@ public sealed partial class PageInput
         }
         else
         {
-            HtmlKeyboard.KeyDown(document, downTarget, down, CaretLayout, Dispatch);
+            var used = HtmlKeyboard.KeyDown(document, downTarget, down, CaretLayout, Dispatch);
             if (!down.DefaultPrevented)
             {
                 TypeAheadClosed(document.FocusedElement, key, modifiers);
+            }
+
+            if (!used)
+            {
+                ScrollByKey(key, modifiers);
             }
         }
 

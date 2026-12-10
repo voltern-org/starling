@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.InteropServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
@@ -19,6 +20,10 @@ public enum PaintStepKind
 
     /// <summary>A table's collapsed borders after the block backgrounds in its grid.</summary>
     CollapsedTableBorders,
+
+    /// <summary>A scroll container's scrollbars, after the last step of its descendants that do not
+    /// escape its clip. The state is the one the scroll container's own step receives.</summary>
+    OverflowControls,
 }
 
 /// <summary>One step of a stacking context's paint order. <c>State</c> is the
@@ -70,7 +75,10 @@ public static class StackingOrder
     /// their contents when it paints them. <paramref name="childState"/> is the
     /// state for <paramref name="context"/>'s content box;
     /// <paramref name="enterChildren"/> maps a box and the state it receives
-    /// to the state for its content box.
+    /// to the state for its content box. Each scroll container among the
+    /// descendants that is not itself a stacking context gets an
+    /// <see cref="PaintStepKind.OverflowControls"/> step; the caller paints a
+    /// stacking context's own scrollbars after its children.
     /// </summary>
     public static void Collect<TState>(
         Box.Box context,
@@ -92,31 +100,102 @@ public static class StackingOrder
         var collector = new Collector<TState>(styleOf, enterChildren);
         var flow = new Layer<TState>();
         collector.PlaceChildren(context, childState, flow);
+        var start = sink.Count;
 
         // Steps 3 and 9: z-index ascending, tree order among equal values.
         collector.Negative.Sort(CompareZThenTree);
-        foreach (var (_, _, step) in collector.Negative)
+        foreach (var (_, order, step) in collector.Negative)
         {
             sink.Add(step);
+            Mark(TagAt(collector.Tags?.Z, order), sink.Count - 1);
         }
 
         // Steps 4 to 7: in-flow blocks, floats, inline content.
         flow.Flatten(sink);
 
         // Step 8: positioned boxes and stacking contexts with z-index auto or 0.
-        foreach (var entry in collector.LevelZero)
+        for (var i = 0; i < collector.LevelZero.Count; i++)
         {
-            entry.Flatten(sink);
+            collector.LevelZero[i].Flatten(sink, TagAt(collector.Tags?.LevelZero, i));
         }
 
         collector.Positive.Sort(CompareZThenTree);
-        foreach (var (_, _, step) in collector.Positive)
+        foreach (var (_, order, step) in collector.Positive)
         {
             sink.Add(step);
+            Mark(TagAt(collector.Tags?.Z, order), sink.Count - 1);
         }
 
         // CSS Position 4: the top layer paints last, in its own order.
-        sink.AddRange(collector.TopLayer);
+        for (var i = 0; i < collector.TopLayer.Count; i++)
+        {
+            sink.Add(collector.TopLayer[i]);
+            Mark(TagAt(collector.Tags?.TopLayer, i), sink.Count - 1);
+        }
+
+        if (collector.Scrollers is { } scrollers)
+        {
+            InsertOverflowControls(sink, start, scrollers);
+        }
+    }
+
+    // A step at index in the sink belongs to scroller and to every scroller around it.
+    private static void Mark<TState>(Scroller<TState>? scroller, int index)
+    {
+        for (; scroller is not null; scroller = scroller.Parent)
+        {
+            scroller.Last = index;
+        }
+    }
+
+    // Records that the item at index of a list belongs to scroller. The tags list
+    // exists only once a list holds an item inside a scroller, and items past its
+    // end belong to none.
+    private static void Tag<TState>(ref List<Scroller<TState>?>? tags, int index, Scroller<TState> scroller)
+    {
+        tags ??= [];
+        while (tags.Count < index)
+        {
+            tags.Add(null);
+        }
+
+        tags.Add(scroller);
+    }
+
+    private static Scroller<TState>? TagAt<TState>(List<Scroller<TState>?>? tags, int index)
+        => tags is not null && index < tags.Count ? tags[index] : null;
+
+    /// <summary>
+    /// Inserts one <see cref="PaintStepKind.OverflowControls"/> step for each of
+    /// <paramref name="all"/> after the last step from <paramref name="start"/>
+    /// on that belongs to it, an inner scroller's before its outer one's.
+    /// </summary>
+    private static void InsertOverflowControls<TState>(List<PaintStep<TState>> sink, int start, List<Scroller<TState>> all)
+    {
+        var inserted = 0;
+        foreach (var scroller in all)
+        {
+            if (scroller.Last >= start)
+            {
+                inserted++;
+            }
+        }
+
+        all.Sort(static (a, b) => a.Last != b.Last ? a.Last.CompareTo(b.Last) : b.Depth.CompareTo(a.Depth));
+        var read = sink.Count - 1;
+        CollectionsMarshal.SetCount(sink, sink.Count + inserted);
+        var write = sink.Count - 1;
+        var next = all.Count - 1;
+        for (; read >= start && write > read; read--)
+        {
+            while (next >= 0 && all[next].Last == read)
+            {
+                var scroller = all[next--];
+                sink[write--] = new PaintStep<TState>(PaintStepKind.OverflowControls, scroller.Box, scroller.State);
+            }
+
+            sink[write--] = sink[read];
+        }
     }
 
     /// <summary>
@@ -158,6 +237,15 @@ public static class StackingOrder
 
         public List<PaintStep<TState>> TopLayer { get; } = [];
 
+        /// <summary>The scroll containers placed so far, or null when there are none.</summary>
+        public List<Scroller<TState>>? Scrollers { get; private set; }
+
+        /// <summary>The scrollers of the steps in this context's own lists, or null while no step belongs to one.</summary>
+        public ContextTags<TState>? Tags { get; private set; }
+
+        // The innermost scroll container that the descendants of the box being placed do not escape.
+        private Scroller<TState>? _scroller;
+
         public void PlaceChildren(Box.Box parent, TState childState, Layer<TState> layer)
         {
             // An anonymous block's children are not flex or grid items.
@@ -172,16 +260,22 @@ public static class StackingOrder
 
             if (parent.TableBorders is { Length: > 0 })
             {
-                layer.Blocks.Add(new PaintStep<TState>(PaintStepKind.CollapsedTableBorders, parent, childState));
+                layer.AddBlock(new PaintStep<TState>(PaintStepKind.CollapsedTableBorders, parent, childState), _scroller);
             }
         }
 
         private void Place(Box.Box box, TState state, Layer<TState> layer, bool isItem)
         {
             var step = new PaintStep<TState>(PaintStepKind.OwnContent, box, state);
+            var enclosing = EnclosingScroller(box);
             if (box.InTopLayer)
             {
                 TopLayer.Add(step with { Kind = PaintStepKind.StackingContext });
+                if (enclosing is not null)
+                {
+                    Tag(ref (Tags ??= new()).TopLayer, TopLayer.Count - 1, enclosing);
+                }
+
                 return;
             }
 
@@ -194,11 +288,11 @@ public static class StackingOrder
                     && StackingContextResolver.Resolve(box, placeholderStyle) != LayerHint.None;
                 if (placeholderContext)
                 {
-                    LevelZero.Add(new Entry<TState>(step with { Kind = PaintStepKind.StackingContext }, Atomic: null));
+                    AddLevelZero(new Entry<TState>(step with { Kind = PaintStepKind.StackingContext }, Atomic: null), enclosing);
                 }
                 else
                 {
-                    layer.Inlines.Add(new Entry<TState>(step, Atomic: null));
+                    layer.AddInline(new Entry<TState>(step, Atomic: null), enclosing);
                 }
 
                 return;
@@ -209,8 +303,11 @@ public static class StackingOrder
             // style, so it is classified below like an element's box.
             if (box.Kind is BoxKind.AnonymousBlock || styleOf(box) is not { } style)
             {
-                layer.Blocks.Add(step);
+                layer.AddBlock(step, enclosing);
+                var around = _scroller;
+                _scroller = enclosing;
                 PlaceChildren(box, enterChildren(box, state), layer);
+                _scroller = around;
                 return;
             }
 
@@ -228,18 +325,68 @@ public static class StackingOrder
                 {
                     case < 0:
                         Negative.Add((zIndex!.Value, order, contextStep));
+                        TagZ(order, enclosing);
                         break;
                     case 0:
-                        LevelZero.Add(new Entry<TState>(contextStep, Atomic: null));
+                        AddLevelZero(new Entry<TState>(contextStep, Atomic: null), enclosing);
                         break;
                     default:
                         Positive.Add((zIndex!.Value, order, contextStep));
+                        TagZ(order, enclosing);
                         break;
                 }
 
                 return;
             }
 
+            // The descendants of a box that escapes a scroller escape it too.
+            var outer = _scroller;
+            _scroller = enclosing;
+            if (box.Element is not null && ShowsScrollbars(style))
+            {
+                var own = new Scroller<TState>(box, state, enclosing);
+                (Scrollers ??= []).Add(own);
+                _scroller = own;
+            }
+
+            // The box's own steps belong to the scroller it is, if any.
+            PlaceInContext(box, state, layer, isItem, step, style, positioned, _scroller);
+            _scroller = outer;
+        }
+
+        private void AddLevelZero(Entry<TState> entry, Scroller<TState>? scroller)
+        {
+            LevelZero.Add(entry);
+            if (scroller is not null)
+            {
+                Tag(ref (Tags ??= new()).LevelZero, LevelZero.Count - 1, scroller);
+            }
+        }
+
+        private void TagZ(int order, Scroller<TState>? scroller)
+        {
+            if (scroller is not null)
+            {
+                Tag(ref (Tags ??= new()).Z, order, scroller);
+            }
+        }
+
+        // The innermost scroll container placed around box that box does not escape.
+        private Scroller<TState>? EnclosingScroller(Box.Box box)
+        {
+            var scroller = _scroller;
+            while (scroller is not null && (box.FixedToViewport || BoxCoordinates.Escapes(box, scroller.Box)))
+            {
+                scroller = scroller.Parent;
+            }
+
+            return scroller;
+        }
+
+        // Places a box that is not a stacking context, with its descendants.
+        private void PlaceInContext(Box.Box box, TState state, Layer<TState> layer, bool isItem, PaintStep<TState> step,
+            ComputedStyle style, bool positioned, Scroller<TState>? scroller)
+        {
             // Appendix E step 8: a positioned box with z-index auto paints as
             // if it were a stacking context, but its positioned descendants and
             // nested stacking contexts join this context.
@@ -247,21 +394,21 @@ public static class StackingOrder
             {
                 var atomic = new Layer<TState>();
                 LevelZero.Add(new Entry<TState>(step, atomic));
-                FillAtomic(atomic, box, state, step);
+                FillAtomic(atomic, box, state, step, scroller);
                 return;
             }
 
             if (style.Get(PropertyId.Float) is CssKeyword { Name: var side } && !side.Equals("none", StringComparison.OrdinalIgnoreCase))
             {
                 var atomic = new Layer<TState>();
-                layer.Floats.Add(atomic);
-                FillAtomic(atomic, box, state, step);
+                layer.AddFloat(atomic);
+                FillAtomic(atomic, box, state, step, scroller);
                 return;
             }
 
             if (box.Kind is BoxKind.Replaced)
             {
-                layer.Inlines.Add(new Entry<TState>(step, Atomic: null));
+                layer.AddInline(new Entry<TState>(step, Atomic: null), scroller);
                 return;
             }
 
@@ -271,17 +418,17 @@ public static class StackingOrder
             {
                 var atomic = new Layer<TState>();
                 layer.Inlines.Add(new Entry<TState>(step, atomic));
-                FillAtomic(atomic, box, state, step);
+                FillAtomic(atomic, box, state, step, scroller);
                 return;
             }
 
             if (box.Kind is BoxKind.Inline)
             {
-                layer.Inlines.Add(new Entry<TState>(step, Atomic: null));
+                layer.AddInline(new Entry<TState>(step, Atomic: null), scroller);
             }
             else
             {
-                layer.Blocks.Add(step);
+                layer.AddBlock(step, scroller);
             }
 
             PlaceChildren(box, enterChildren(box, state), layer);
@@ -290,9 +437,9 @@ public static class StackingOrder
         /// <summary>Fills the layer of a box that paints atomically. The caller
         /// adds the layer first, so the box precedes the positioned descendants
         /// that this hoists into the stacking context.</summary>
-        private void FillAtomic(Layer<TState> layer, Box.Box box, TState state, PaintStep<TState> own)
+        private void FillAtomic(Layer<TState> layer, Box.Box box, TState state, PaintStep<TState> own, Scroller<TState>? scroller)
         {
-            layer.Blocks.Add(own);
+            layer.AddBlock(own, scroller);
             if (box.Children.Count > 0 || box.TableBorders is { Length: > 0 })
             {
                 PlaceChildren(box, enterChildren(box, state), layer);
@@ -300,14 +447,61 @@ public static class StackingOrder
         }
     }
 
+    // CSS Overflow 3 §3.1: hidden and clip provide no scrolling user interface.
+    private static bool ShowsScrollbars(ComputedStyle style)
+        => IsUserScrollable(style.Get(PropertyId.OverflowX)) || IsUserScrollable(style.Get(PropertyId.OverflowY));
+
+    private static bool IsUserScrollable(CssValue? value)
+        => value is CssKeyword { Name: var name }
+           && (name.Equals("auto", StringComparison.OrdinalIgnoreCase) || name.Equals("scroll", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A scroll container among a context's descendants. <see cref="Last"/> is the
+    /// index in the sink of the last step that belongs to it.</summary>
+    private sealed class Scroller<TState>(Box.Box box, TState state, Scroller<TState>? parent)
+    {
+        public Box.Box Box { get; } = box;
+
+        public TState State { get; } = state;
+
+        public Scroller<TState>? Parent { get; } = parent;
+
+        public int Depth { get; } = (parent?.Depth ?? 0) + 1;
+
+        public int Last { get; set; } = -1;
+    }
+
+    /// <summary>The scroller of each item in a stacking context's own lists. An item past
+    /// the end of a list belongs to none.</summary>
+    private sealed class ContextTags<TState>
+    {
+        /// <summary>By the order of the step in <c>Negative</c> or <c>Positive</c>.</summary>
+        public List<Scroller<TState>?>? Z;
+
+        /// <summary>For the entries in <c>LevelZero</c> that are single steps.</summary>
+        public List<Scroller<TState>?>? LevelZero;
+
+        public List<Scroller<TState>?>? TopLayer;
+    }
+
+    /// <summary>The scroller of each step in a layer's blocks and single-step inline
+    /// entries. An item past the end of a list belongs to none.</summary>
+    private sealed class LayerTags<TState>
+    {
+        public List<Scroller<TState>?>? Blocks;
+
+        public List<Scroller<TState>?>? Inlines;
+    }
+
     /// <summary>A single step, or a box painted atomically with its own layers.</summary>
     private readonly record struct Entry<TState>(PaintStep<TState> Step, Layer<TState>? Atomic)
     {
-        public void Flatten(List<PaintStep<TState>> sink)
+        // scroller is the scroller of Step when the entry is a single step.
+        public void Flatten(List<PaintStep<TState>> sink, Scroller<TState>? scroller)
         {
             if (Atomic is null)
             {
                 sink.Add(Step);
+                Mark(scroller, sink.Count - 1);
             }
             else
             {
@@ -321,21 +515,60 @@ public static class StackingOrder
     {
         public List<PaintStep<TState>> Blocks { get; } = [];
 
-        public List<Layer<TState>> Floats { get; } = [];
+        // Null until the layer holds a float: most layers hold none.
+        private List<Layer<TState>>? _floats;
 
         public List<Entry<TState>> Inlines { get; } = [];
 
+        // Null while no step in the layer belongs to a scroller.
+        private LayerTags<TState>? _tags;
+
+        public void AddBlock(PaintStep<TState> step, Scroller<TState>? scroller)
+        {
+            Blocks.Add(step);
+            if (scroller is not null)
+            {
+                Tag(ref (_tags ??= new()).Blocks, Blocks.Count - 1, scroller);
+            }
+        }
+
+        public void AddFloat(Layer<TState> layer) => (_floats ??= []).Add(layer);
+
+        public void AddInline(Entry<TState> entry, Scroller<TState>? scroller)
+        {
+            Inlines.Add(entry);
+            if (scroller is not null)
+            {
+                Tag(ref (_tags ??= new()).Inlines, Inlines.Count - 1, scroller);
+            }
+        }
+
         public void Flatten(List<PaintStep<TState>> sink)
         {
-            sink.AddRange(Blocks);
-            foreach (var layer in Floats)
+            if (_tags?.Blocks is not { } blockTags)
             {
-                layer.Flatten(sink);
+                sink.AddRange(Blocks);
+            }
+            else
+            {
+                for (var i = 0; i < Blocks.Count; i++)
+                {
+                    sink.Add(Blocks[i]);
+                    Mark(TagAt(blockTags, i), sink.Count - 1);
+                }
             }
 
-            foreach (var entry in Inlines)
+            if (_floats is not null)
             {
-                entry.Flatten(sink);
+                foreach (var layer in _floats)
+                {
+                    layer.Flatten(sink);
+                }
+            }
+
+            for (var i = 0; i < Inlines.Count; i++)
+            {
+                Inlines[i].Flatten(sink, TagAt(_tags?.Inlines, i));
             }
         }
     }

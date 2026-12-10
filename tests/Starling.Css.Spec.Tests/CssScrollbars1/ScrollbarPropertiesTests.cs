@@ -37,24 +37,24 @@ public sealed class ScrollbarPropertiesTests
 
     [Spec("css-scrollbars-1", "https://www.w3.org/TR/css-scrollbars-1/#scrollbar-width", section: "3")]
     [SpecFact]
-    public void Scrollbar_width_initial_is_auto_and_inherited()
+    public void Scrollbar_width_initial_is_auto_and_not_inherited()
     {
         PropertyRegistry.InitialValue(PropertyId.ScrollbarWidth).Should().Be(new CssKeyword("auto"));
-        PropertyRegistry.Inherits(PropertyId.ScrollbarWidth).Should().BeTrue();
+        PropertyRegistry.Inherits(PropertyId.ScrollbarWidth).Should().BeFalse();
     }
 
-    // ----- scrollbar-color (§4) -----
+    // ----- scrollbar-color (§2) -----
 
-    [Spec("css-scrollbars-1", "https://www.w3.org/TR/css-scrollbars-1/#scrollbar-color", section: "4")]
+    [Spec("css-scrollbars-1", "https://www.w3.org/TR/css-scrollbars-1/#scrollbar-color", section: "2")]
     [SpecFact]
     public void Scrollbar_color_parses_auto()
         => ValueOf("scrollbar-color: auto", PropertyId.ScrollbarColor).Should().Be(new CssKeyword("auto"));
 
-    [Spec("css-scrollbars-1", "https://www.w3.org/TR/css-scrollbars-1/#scrollbar-color", section: "4")]
+    [Spec("css-scrollbars-1", "https://www.w3.org/TR/css-scrollbars-1/#scrollbar-color", section: "2")]
     [SpecFact]
     public void Scrollbar_color_parses_thumb_then_track_color_pair()
     {
-        // §4: `scrollbar-color: <color>{2}` — first is the thumb, second the track.
+        // §2: `scrollbar-color: <color>{2}` — first is the thumb, second the track.
         var value = ValueOf("scrollbar-color: red blue", PropertyId.ScrollbarColor);
         var list = value.Should().BeOfType<CssValueList>().Subject;
         list.Values.Should().HaveCount(2);
@@ -62,7 +62,7 @@ public sealed class ScrollbarPropertiesTests
         list.Values[1].Should().BeOfType<Starling.Css.Values.CssColor>();
     }
 
-    [Spec("css-scrollbars-1", "https://www.w3.org/TR/css-scrollbars-1/#scrollbar-color", section: "4")]
+    [Spec("css-scrollbars-1", "https://www.w3.org/TR/css-scrollbars-1/#scrollbar-color", section: "2")]
     [SpecFact]
     public void Scrollbar_color_initial_is_auto_and_inherited()
     {

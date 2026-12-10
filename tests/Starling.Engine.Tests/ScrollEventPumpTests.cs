@@ -87,7 +87,7 @@ public sealed class ScrollEventPumpTests
         var output = page.Document.GetElementById("out")!;
 
         // Host-side stand-in for a scrollTop write from inside the listener
-        // (the WP3 setter routes to the same store Write): the first event
+        // (the scrollTop setter routes to the same store Write): the first event
         // writes the offset again during its own dispatch.
         var rewrites = 0;
         el.AddEventListener("scroll", _ =>

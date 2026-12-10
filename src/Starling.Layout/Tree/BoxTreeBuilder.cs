@@ -8,6 +8,7 @@ using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
+using Starling.Layout.Scroll;
 
 namespace Starling.Layout.Tree;
 
@@ -30,6 +31,9 @@ internal sealed class BoxTreeBuilder
 
     // The top-layer element whose boxes are being built under the root.
     private Element? _buildingTopLayer;
+
+    // The element whose overflow the viewport takes, resolved once per build.
+    private ViewportOverflowPropagation? _propagation;
 
     public BoxTreeBuilder(
         StyleEngine style,
@@ -128,7 +132,13 @@ internal sealed class BoxTreeBuilder
         // per depth).
         _style.PrecomputeTree(root, cache);
         var rootStyle = Compute(root, cache);
-        var rootBox = new BlockBox(rootStyle, root);
+        var propagation = Propagation(root, cache);
+        if (ReferenceEquals(propagation.Source, root))
+        {
+            rootStyle = ViewportOverflowPropagation.UsedStyleOfSource(rootStyle);
+        }
+
+        var rootBox = new BlockBox(rootStyle, root) { OverflowPropagation = propagation };
         if (_elementMap is not null)
         {
             _elementMap[root] = rootBox;
@@ -389,6 +399,12 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
+        if (ViewportOverflowPropagation.CanChangeSource(element) && element.OwnerDocument?.DocumentElement is { } root
+            && ReferenceEquals(Propagation(root, cache).Source, element))
+        {
+            elementStyle = ViewportOverflowPropagation.UsedStyleOfSource(elementStyle);
+        }
+
         ApplyCounters(element, elementStyle, display);
         _counters.EnterChildren();
         try
@@ -400,6 +416,10 @@ internal sealed class BoxTreeBuilder
             _counters.ExitChildren();
         }
     }
+
+    /// <summary>The viewport's overflow for the styles of this build.</summary>
+    internal ViewportOverflowPropagation Propagation(Element root, CascadeCache cache)
+        => _propagation ??= ViewportOverflowPropagation.Resolve(root, Compute(root, cache), element => Compute(element, cache));
 
     private void BuildElementBoxes(Element element, ComputedStyle elementStyle, string display, Box.Box parentBox, bool blockifyChildren, CascadeCache cache)
     {

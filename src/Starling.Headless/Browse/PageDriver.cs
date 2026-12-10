@@ -199,7 +199,7 @@ internal sealed class PageDriver : IDisposable
             }
 
             var frame = _frame;
-            using var bitmap = _session.RenderViewport(page, (float)frame.Scale, _editing);
+            using var bitmap = _session.RenderViewport(page, (float)frame.Scale, _editing, ScrollbarMode.Overlay);
             var width = Math.Min(frame.PictureWidth, bitmap.Width);
             var height = Math.Min(frame.PictureHeight, bitmap.Height);
             return new PagePicture(Rows(bitmap.Rgba, bitmap.Width, width, height), width, height, frame.Scale);
@@ -536,7 +536,8 @@ internal sealed class PageDriver : IDisposable
         if (_input is null || !ReferenceEquals(_inputDocument, open.Page.Document))
         {
             _inputDocument = open.Page.Document;
-            _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)), CurrentPage,
+            _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)),
+                static box => box.Style, CurrentPage,
                 () => _userClock.ElapsedMilliseconds, static _ => { }, _editing.ControlScrollX, _clipboard);
         }
 

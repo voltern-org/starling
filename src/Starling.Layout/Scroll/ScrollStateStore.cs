@@ -73,7 +73,7 @@ public readonly record struct ScrollState(
 /// the script-animation store uses. Holds, per scroll container: the clamped
 /// offset, the scrollport (padding box) and scrollable overflow from the last
 /// layout, and a pending-event flag set on any offset change (drained once per
-/// frame by the frame pump, WP4). One extra root entry models the document
+/// frame by the frame pump). One extra root entry models the document
 /// scroller.
 /// </summary>
 /// <remarks>
@@ -102,6 +102,8 @@ public sealed class ScrollStateStore
         public bool Pending;            // scroll event owed to this target
         public int Generation;          // last layout pass that measured this entry
         public int MovedAt;             // OffsetVersion after the offset last moved
+        public ScrollbarAxes Bars;      // when each axis shows its scrollbar
+        public int GeometryAt;          // GeometryVersion after the bar geometry last changed
     }
 
     private struct StickyEntry
@@ -114,6 +116,7 @@ public sealed class ScrollStateStore
     private readonly Dictionary<Element, StickyEntry> _sticky = new(ReferenceEqualityComparer.Instance);
     private readonly List<Element> _scratch = [];
     private Entry _root;
+    private ViewportOverflow _viewportOverflow;
     private int _generation;
     private int _layoutPassDepth;
     private long _geometryRecords;
@@ -138,6 +141,9 @@ public sealed class ScrollStateStore
     /// overflow = page extent, offset = root scroll position (synced from the
     /// shell's root scroller in v1).</summary>
     public ScrollState Root => Snapshot(in _root);
+
+    /// <summary>The viewport's overflow from the last layout: <c>auto</c> on both axes before one.</summary>
+    public ViewportOverflow ViewportOverflow => _viewportOverflow;
 
     /// <summary>Offset lookup shaped for the paint/hit-test scroll-offset
     /// funcs (<c>DisplayListBuilder.Build</c> et al.). (0,0) for non-scrollers.</summary>
@@ -268,7 +274,7 @@ public sealed class ScrollStateStore
     /// Collect every element owing a scroll event into
     /// <paramref name="targets"/> (cleared first) and clear the flags;
     /// <paramref name="rootPending"/> reports (and clears) the document
-    /// scroller's flag. The frame pump (WP4) drains this once per frame,
+    /// scroller's flag. The frame pump drains this once per frame,
     /// before <c>requestAnimationFrame</c> callbacks.
     /// </summary>
     public void DrainPendingEventTargets(List<Element> targets, out bool rootPending)
@@ -334,11 +340,61 @@ public sealed class ScrollStateStore
     }
 
     /// <summary>
+    /// Scrolls the document scroller for user input, such as a wheel or a key. [Spec] CSS
+    /// Overflow 3 §3.1: the user cannot scroll an axis whose viewport overflow is
+    /// <c>hidden</c>, so that axis keeps its offset. Script scrolls through <see cref="WriteRoot"/>.
+    /// </summary>
+    public void UserScrollRoot(double x, double y)
+        => WriteRoot(
+            _viewportOverflow.X == ViewportOverflowValue.Hidden ? _root.X : x,
+            _viewportOverflow.Y == ViewportOverflowValue.Hidden ? _root.Y : y);
+
+    /// <summary>
     /// Bumps every time any stored offset actually moves — script/input writes,
     /// post-layout re-clamps, and entry drops alike. Readers that cache work
     /// derived from scroll offsets compare it to detect a stale cache.
     /// </summary>
     public int OffsetVersion { get; private set; }
+
+    /// <summary>
+    /// Bumps every time the geometry of a scrollbar can change: the document scroller's scrollport
+    /// or scroll range changes, an axis of a scroll container starts or stops showing a bar, the
+    /// scrollport or scroll range of an axis that shows one changes, or a container that shows a bar
+    /// is dropped. An axis whose overflow is <c>scroll</c> always shows one, and an axis whose overflow
+    /// is <c>auto</c> shows one while it has a scroll range. Readers that cache scrollbar paint compare
+    /// it to detect a stale cache.
+    /// </summary>
+    public int GeometryVersion { get; private set; }
+
+    // GeometryVersion after the document scroller's geometry, or an entry with bars that was dropped, last changed.
+    private int _rootGeometryAt;
+    private int _barsDroppedAt;
+
+    /// <summary>Whether, since <see cref="GeometryVersion"/> was <paramref name="version"/>, only the
+    /// scrollbars of the scroll containers in <paramref name="elements"/> changed.</summary>
+    public bool GeometryChangedOnlyWithin(int version, IReadOnlySet<Element> elements)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+        if (GeometryVersion == version)
+        {
+            return true;
+        }
+
+        if (_rootGeometryAt > version || _barsDroppedAt > version)
+        {
+            return false;
+        }
+
+        foreach (var (element, entry) in _entries)
+        {
+            if (entry.GeometryAt > version && !elements.Contains(element))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     // OffsetVersion after an entry with an offset was last dropped.
     private int _droppedAt;
@@ -399,10 +455,22 @@ public sealed class ScrollStateStore
     /// <summary>Record a scroll container's fresh geometry. Offsets and the
     /// pending flag are preserved; clamping waits for
     /// <see cref="ReconcileAfterLayout"/> so one pass clamps everything once.</summary>
-    internal void RecordGeometry(Element element, double scrollportWidth, double scrollportHeight, ScrollRange rangeX, ScrollRange rangeY)
+    internal void RecordGeometry(Element element, double scrollportWidth, double scrollportHeight, ScrollRange rangeX, ScrollRange rangeY,
+        ScrollbarAxes bars)
     {
         _geometryRecords++;
-        _entries.TryGetValue(element, out var e);
+        var known = _entries.TryGetValue(element, out var e);
+        var port = e.PortW != scrollportWidth || e.PortH != scrollportHeight;
+        var changed = known
+            ? AxisChanged(e.Bars.PaintsX(e.RangeX), bars.PaintsX(rangeX), port || e.RangeX != rangeX)
+              || AxisChanged(e.Bars.PaintsY(e.RangeY), bars.PaintsY(rangeY), port || e.RangeY != rangeY)
+            : bars.Paints(rangeX, rangeY);
+        if (changed)
+        {
+            e.GeometryAt = ++GeometryVersion;
+        }
+
+        e.Bars = bars;
         e.PortW = scrollportWidth;
         e.PortH = scrollportHeight;
         e.RangeX = rangeX;
@@ -411,14 +479,28 @@ public sealed class ScrollStateStore
         _entries[element] = e;
     }
 
+    private static bool AxisChanged(bool painted, bool paints, bool geometryChanged)
+        => painted != paints || (paints && geometryChanged);
+
     /// <summary>Record the document scroller's geometry (scrollport = viewport,
-    /// overflow = page extent).</summary>
-    internal void RecordRootGeometry(double scrollportWidth, double scrollportHeight, double overflowWidth, double overflowHeight)
+    /// overflow = page extent) and the viewport's overflow.</summary>
+    internal void RecordRootGeometry(double scrollportWidth, double scrollportHeight, double overflowWidth, double overflowHeight,
+        ViewportOverflow overflow)
     {
+        var rangeX = ScrollRange.Of(0, overflowWidth - scrollportWidth);
+        var rangeY = ScrollRange.Of(0, overflowHeight - scrollportHeight);
+        if (_root.PortW != scrollportWidth || _root.PortH != scrollportHeight || _root.RangeX != rangeX || _root.RangeY != rangeY
+            || _viewportOverflow != overflow)
+        {
+            _rootGeometryAt = ++GeometryVersion;
+        }
+
+        _viewportOverflow = overflow;
+
         _root.PortW = scrollportWidth;
         _root.PortH = scrollportHeight;
-        _root.RangeX = ScrollRange.Of(0, overflowWidth - scrollportWidth);
-        _root.RangeY = ScrollRange.Of(0, overflowHeight - scrollportHeight);
+        _root.RangeX = rangeX;
+        _root.RangeY = rangeY;
         _root.Generation = _generation;
     }
 
@@ -493,6 +575,10 @@ public sealed class ScrollStateStore
             if (e.Generation != _generation)
             {
                 _entries.Remove(el);
+                if (e.Bars.Paints(e.RangeX, e.RangeY))
+                {
+                    _barsDroppedAt = ++GeometryVersion;
+                }
                 if (e.X != 0 || e.Y != 0)
                 {
                     _droppedAt = ++OffsetVersion;
@@ -564,7 +650,17 @@ public sealed class ScrollStateStore
     /// generation-mismatch drop in <see cref="ReconcileAfterLayout"/>.</summary>
     internal void RemoveEntry(Element element)
     {
-        if (_entries.Remove(element, out var e) && (e.X != 0 || e.Y != 0))
+        if (!_entries.Remove(element, out var e))
+        {
+            return;
+        }
+
+        if (e.Bars.Paints(e.RangeX, e.RangeY))
+        {
+            _barsDroppedAt = ++GeometryVersion;
+        }
+
+        if (e.X != 0 || e.Y != 0)
         {
             _droppedAt = ++OffsetVersion; // a dropped entry reads as offset (0,0) from now on
         }
@@ -636,7 +732,7 @@ public sealed class ScrollStateStore
         return true;
     }
 
-    /// <summary>The scroll-model invariant, loud: nothing may write a scroll
+    /// <summary>The scroll invariant, loud: nothing may write a scroll
     /// offset while layout is running — the offset is not a layout input, and
     /// a write mid-pass means some layout code is reading it back in.
     /// Compiled out of release

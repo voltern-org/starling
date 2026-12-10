@@ -918,9 +918,13 @@ public sealed class LayoutSession
     // animate, so they must be built again.
     private bool TrySwapStyle(Element element, ComputedStyle before, ComputedStyle after, PropertyChange change, double? nowMs)
     {
+        // A change below BoxTree keeps overflow, display and containment, so it keeps what
+        // reaches the viewport, and the source keeps its used style.
+        var holds = UsedStyle(element, before);
+        var used = UsedStyle(element, after);
         if (change == PropertyChange.BoxTree
             || !_elementMap.TryGetValue(element, out var box)
-            || !ReferenceEquals(box.Style, before)
+            || !ReferenceEquals(box.Style, holds)
             || box.Kind is not (BoxKind.BlockContainer or BoxKind.Inline)
             || box.IsInlineSplitPiece
             || box.Parent is null
@@ -935,7 +939,7 @@ public sealed class LayoutSession
         // The element's text boxes share its style and its anonymous boxes
         // inherit from it; its generated boxes inherit from it too, so they
         // are built again.
-        var replacements = new Dictionary<ComputedStyle, ComputedStyle>(ReferenceEqualityComparer.Instance) { [before] = after };
+        var replacements = new Dictionary<ComputedStyle, ComputedStyle>(ReferenceEqualityComparer.Instance) { [holds] = used };
         ComputedStyle? anonymous = null;
         var swaps = new List<(Box.Box Box, ComputedStyle Style)>();
         var walk = new Stack<Box.Box>();
@@ -956,7 +960,7 @@ public sealed class LayoutSession
 
                 if (child is MarkerBox marker)
                 {
-                    if (MarkerStyleAfter(element, marker, after, change) is not { } markerStyle)
+                    if (MarkerStyleAfter(element, marker, used, change) is not { } markerStyle)
                     {
                         return false;
                     }
@@ -971,7 +975,7 @@ public sealed class LayoutSession
                         return false;
                     }
 
-                    replacement = anonymous ??= after.ForAnonymousChild();
+                    replacement = anonymous ??= used.ForAnonymousChild();
                     replacements[held] = replacement;
                 }
 
@@ -980,8 +984,8 @@ public sealed class LayoutSession
             }
         }
 
-        box.Style = after;
-        box.Hints = Compositor.StackingContextResolver.Resolve(box, after);
+        box.Style = used;
+        box.Hints = Compositor.StackingContextResolver.Resolve(box, used);
         foreach (var (child, style) in swaps)
         {
             child.Style = style;
@@ -1003,6 +1007,17 @@ public sealed class LayoutSession
 
         return true;
     }
+
+    // The style the element's box holds for its computed style.
+    private ComputedStyle UsedStyle(Element element, ComputedStyle style)
+        => _root is { OverflowPropagation: var propagation } ? propagation.UsedStyle(element, style) : style;
+
+    // The root box holds what reaches the viewport. A rebuild that changes it, such as a
+    // restyle of the body's overflow, display or containment, needs a full build.
+    private bool KeepsOverflowPropagation(BoxTreeBuilder builder, Element element, CascadeCache styles)
+        => !Scroll.ViewportOverflowPropagation.CanChangeSource(element)
+           || (_root is { OverflowPropagation: var kept } && element.OwnerDocument?.DocumentElement is { } root
+               && builder.Propagation(root, styles) == kept);
 
     private static readonly Css.Selectors.PseudoElement[] s_boxPseudoElements =
     [
@@ -1794,7 +1809,8 @@ public sealed class LayoutSession
 
     private bool SpliceChildren(Element parent, double? nowMs, CascadeCache styles)
     {
-        if (!_elementMap.TryGetValue(parent, out var parentBox))
+        // A child of the root can be the body whose overflow the viewport takes.
+        if (parent.ParentNode is Document || !_elementMap.TryGetValue(parent, out var parentBox))
         {
             return false;
         }
@@ -1891,6 +1907,16 @@ public sealed class LayoutSession
         // The parent's and the root's boxes hold their styles for this frame:
         // an element whose animation changes what it passes on builds its subtree again.
         var frame = _style.Compositor.Compose(element, staticStyle, nowMs, parentStyle, StyleEngine.RootFontOf(rootStyle));
+        if (_root is { OverflowPropagation: var propagation } && ReferenceEquals(propagation.Source, element))
+        {
+            if (Scroll.ViewportOverflowPropagation.OverflowOf(frame) != propagation.Overflow)
+            {
+                return false;
+            }
+
+            frame = Scroll.ViewportOverflowPropagation.UsedStyleOfSource(frame);
+        }
+
         if (!ReferenceEquals(frame.CustomProperties, old.CustomProperties)
             && !SameCustomProperties(frame.CustomProperties, old.CustomProperties))
         {
@@ -2000,85 +2026,97 @@ public sealed class LayoutSession
             return false; // the root element — full rebuild is simpler
         }
 
-        if (oldBox.InTopLayer)
-        {
-            return RebuildTopLayerElement(element, oldBox, nowMs, styles);
-        }
-
-        // Entries can name boxes of replaced or refused subtrees.
-        var index = slot.Children.IndexOf(oldBox);
-        if (index < 0 || !IsAttached(slot))
-        {
-            return false;
-        }
-
         var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
-        var newBox = builder.RebuildElementSubtree(element, slot.Style, BoxTreeBuilder.EstablishesFlexOrGridItems(slot.Style), styles);
-        if (newBox is null)
+        var splice = oldBox.InTopLayer
+            ? BuildTopLayerElement(element, oldBox, builder, styles)
+            : BuildInFlowElement(element, oldBox, slot, builder, styles);
+        if (splice is null || !KeepsOverflowPropagation(builder, element, styles))
         {
             return false;
         }
 
         _countersInUse |= builder.CountersRead;
         _needsRecount = true;
-
-        if (newBox.Kind != oldBox.Kind || BlockLayout.IsFloat(newBox.Style) != BlockLayout.IsFloat(oldBox.Style))
-        {
-            // A level change buckets the parent's children again, and so does
-            // a float change: a float joins the inline content around it.
-            var parentBox = slot.Kind == BoxKind.AnonymousBlock ? slot.Parent : slot;
-            if (parentBox is null || !builder.SpliceLevelChange(parentBox, oldBox, newBox, styles))
-            {
-                return false;
-            }
-
-            MarkDirtyPath(newBox);
-            return true;
-        }
-
-        newBox.Parent = slot;
-        slot.Children[index] = newBox;
-        oldBox.Parent = null; // detach, so IsAttached sees replaced subtrees as dead
-        MarkDirtyPath(newBox);
-        return true;
+        return splice();
     }
 
-    // Builds a top-layer element's boxes again in place of its old box and the ::backdrop box before it.
-    private bool RebuildTopLayerElement(Element element, Box.Box oldBox, double? nowMs, CascadeCache styles)
+    // Builds an in-flow element's boxes again; the result puts them in place of its old box.
+    private Func<bool>? BuildInFlowElement(Element element, Box.Box oldBox, Box.Box slot, BoxTreeBuilder builder, CascadeCache styles)
+    {
+        // Entries can name boxes of replaced or refused subtrees.
+        var index = slot.Children.IndexOf(oldBox);
+        if (index < 0 || !IsAttached(slot))
+        {
+            return null;
+        }
+
+        var newBox = builder.RebuildElementSubtree(element, slot.Style, BoxTreeBuilder.EstablishesFlexOrGridItems(slot.Style), styles);
+        if (newBox is null)
+        {
+            return null;
+        }
+
+        return () =>
+        {
+            if (newBox.Kind != oldBox.Kind || BlockLayout.IsFloat(newBox.Style) != BlockLayout.IsFloat(oldBox.Style))
+            {
+                // A level change buckets the parent's children again, and so does
+                // a float change: a float joins the inline content around it.
+                var parentBox = slot.Kind == BoxKind.AnonymousBlock ? slot.Parent : slot;
+                if (parentBox is null || !builder.SpliceLevelChange(parentBox, oldBox, newBox, styles))
+                {
+                    return false;
+                }
+
+                MarkDirtyPath(newBox);
+                return true;
+            }
+
+            newBox.Parent = slot;
+            slot.Children[index] = newBox;
+            oldBox.Parent = null; // detach, so IsAttached sees replaced subtrees as dead
+            MarkDirtyPath(newBox);
+            return true;
+        };
+    }
+
+    // Builds a top-layer element's boxes again; the result puts them in place of its old box
+    // and the ::backdrop box before it.
+    private Func<bool>? BuildTopLayerElement(Element element, Box.Box oldBox, BoxTreeBuilder builder, CascadeCache styles)
     {
         if (_root is not { } root || !ReferenceEquals(oldBox.Parent, root) || !ReferenceEquals(oldBox.Element, element)
             || root.Children.IndexOf(oldBox) is not (>= 0 and var index))
         {
-            return false;
+            return null;
         }
 
         var start = index > 0 && ReferenceEquals(root.Children[index - 1].BackdropOf, element) ? index - 1 : index;
         var parentFrame = FlatTree.InheritanceParent(element) is { } parent && _elementMap.TryGetValue(parent, out var parentBox)
             ? parentBox.Style
             : null;
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
         var boxes = builder.RebuildTopLayerElement(element, root, parentFrame, styles);
         if (boxes.Count(b => b.BackdropOf is null) != 1)
         {
-            return false;
+            return null;
         }
 
-        _countersInUse |= builder.CountersRead;
-        _needsRecount = true;
-        for (var i = start; i <= index; i++)
+        return () =>
         {
-            root.Children[i].Parent = null;
-        }
+            for (var i = start; i <= index; i++)
+            {
+                root.Children[i].Parent = null;
+            }
 
-        root.Children.RemoveRange(start, index - start + 1);
-        root.Children.InsertRange(start, boxes);
-        foreach (var box in boxes)
-        {
-            box.Parent = root;
-            MarkDirtyPath(box);
-        }
+            root.Children.RemoveRange(start, index - start + 1);
+            root.Children.InsertRange(start, boxes);
+            foreach (var box in boxes)
+            {
+                box.Parent = root;
+                MarkDirtyPath(box);
+            }
 
-        return true;
+            return true;
+        };
     }
 
     /// <summary>Mark <paramref name="box"/> and every ancestor up to the root as

@@ -172,7 +172,7 @@ public sealed partial class PageSession : IAsyncDisposable
         _options = _options with { Keepalive = _keepalive };
         _painter = new Painter(loggerFactory: _diagnostics);
         _engine = new StarlingEngine(_diagnostics, _painter, httpOptions);
-        _input = new PageInput(RequirePage, HitTarget, () =>
+        _input = new PageInput(RequirePage, HitTarget, PaintStyle, () =>
         {
             RelayoutIfNeeded();
             return RequirePage();
@@ -666,7 +666,7 @@ public sealed partial class PageSession : IAsyncDisposable
                     // Paint now, before the rest of the load mutates the page. Only the pixels leave the session.
                     if (LoadFrame is { } receive)
                     {
-                        var frame = _engine.RenderViewport(page, (float)options.DeviceScaleFactor, editing: null);
+                        var frame = _engine.RenderViewport(page, (float)options.DeviceScaleFactor, editing: null, ScrollbarMode.Overlay);
                         framePublished = true;
                         receive(frame);
                     }

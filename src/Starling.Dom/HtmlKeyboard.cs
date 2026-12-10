@@ -11,7 +11,7 @@ namespace Starling.Dom;
 /// <see cref="KeyboardKeys.Create"/> at <see cref="KeyTarget"/>, then passes the target and event here. The
 /// defaults fire <c>keypress</c>, edit and move the caret in text controls, run Tab focus navigation, activate
 /// elements on Enter and Space, submit forms implicitly, send Escape close requests and run Alt+Shift access
-/// keys, as Chrome and Firefox both do.
+/// keys, as Chrome and Firefox both do. A key that none of them uses is left to the host, which scrolls with it.
 /// </summary>
 public static class HtmlKeyboard
 {
@@ -30,8 +30,9 @@ public static class HtmlKeyboard
     /// <paramref name="target"/>. A cancelled event runs none. <paramref name="caretLayout"/> lays out the
     /// page for caret moves by line in an editing host or a textarea, and is called only for them.
     /// <paramref name="dispatch"/> fires every event the defaults cause, such as <c>keypress</c>, input, focus,
-    /// <c>change</c> and <c>click</c>.</summary>
-    public static void KeyDown(Document document, EventTarget target, KeyboardEvent keydown, Func<ICaretLayout?> caretLayout,
+    /// <c>change</c> and <c>click</c>. Returns false when the event was not cancelled and no default action here
+    /// used the key, so the host may run its own, such as scrolling.</summary>
+    public static bool KeyDown(Document document, EventTarget target, KeyboardEvent keydown, Func<ICaretLayout?> caretLayout,
         Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -49,67 +50,104 @@ public static class HtmlKeyboard
 
         if (keydown.DefaultPrevented)
         {
-            return;
+            return true;
         }
 
         var element = target as Element;
         switch (key)
         {
             case "Escape":
-                _ = HtmlPopover.CloseRequest(document, dispatch) || HtmlDialog.CloseRequest(document, dispatch);
-                return;
+                return HtmlPopover.CloseRequest(document, dispatch) || HtmlDialog.CloseRequest(document, dispatch);
             case "Tab" when !command:
                 HtmlFocus.NavigateSequentially(document, backward: keydown.ShiftKey, dispatch);
-                return;
+                return true;
         }
 
         if (keydown.AltKey && keydown.ShiftKey && !keydown.CtrlKey && !keydown.MetaKey && KeyboardKeys.IsCharacter(key))
         {
             HtmlAccessKeys.Trigger(document, key, dispatch);
-            return;
+            return true;
         }
 
         if (element is not null && HtmlControlKeys.OpensPicker(element, keydown))
         {
             HtmlSelectPicker.Show(element);
-            return;
+            return true;
         }
 
         if (element is not null && !command && HtmlControlKeys.Run(element, key, dispatch))
         {
-            return;
+            return true;
         }
 
         if (element is not null && HtmlFormControls.IsTextControl(element) && RunTextControlKey(element, keydown, command, caretLayout, dispatch))
         {
-            return;
+            return true;
         }
 
         if (EditingHost.ForInput(document) is { } host && RunEditingHostKey(document, host, keydown, caretLayout, dispatch))
         {
-            return;
+            return true;
         }
 
         if (command)
         {
-            return;
+            return false;
         }
 
         if (key == "Enter" && element is { LocalName: "a" or "area" } link && link.HasAttribute("href"))
         {
             HtmlActivation.ClickFromUser(link, dispatch);
-            return;
+            return true;
         }
 
+        var pressed = false;
         if (key == " " && element is not null && IsButtonLike(element))
         {
             SpacePressed.AddOrUpdate(document, element);
+            pressed = true;
         }
 
-        if (key == "Enter" || KeyboardKeys.IsCharacter(key))
+        var typed = (key == "Enter" || KeyboardKeys.IsCharacter(key)) && KeyPress(document, keydown, dispatch);
+        return pressed || typed || KeepsNavigationKey(document, element, key);
+    }
+
+    // The navigation keys that a focused element keeps from scrolling the page, even where the engine has no action
+    // for them, because browsers use them there: to move an editing host's caret, a select's choice and a date or
+    // time input's fields, to activate a file or color input, and to play, seek and set the volume of media with
+    // controls. A focused frame is not in the list: keys do not reach its document, so they scroll the page as the
+    // wheel over a frame does.
+    private static bool KeepsNavigationKey(Document document, Element? element, string key)
+    {
+        var arrow = key is "ArrowUp" or "ArrowDown" or "ArrowLeft" or "ArrowRight";
+        var navigation = arrow || key is "PageUp" or "PageDown" or "Home" or "End" or " ";
+        if (!navigation)
         {
-            KeyPress(document, keydown, dispatch);
+            return false;
         }
+
+        if (EditingHost.ForInput(document) is not null)
+        {
+            return true;
+        }
+
+        if (element is not { Namespace: Element.HtmlNamespace })
+        {
+            return false;
+        }
+
+        return element.LocalName switch
+        {
+            "select" => true,
+            "input" => HtmlFormControls.InputType(element) switch
+            {
+                "date" or "time" or "month" or "week" or "datetime-local" => true,
+                "file" or "color" => key == " ",
+                _ => false,
+            },
+            "video" or "audio" => element.HasAttribute("controls") && (arrow || key == " "),
+            _ => false,
+        };
     }
 
     /// <summary>Runs the default action of <paramref name="keyup"/> after the host dispatched it at
@@ -231,15 +269,21 @@ public static class HtmlKeyboard
     }
 
     // [UI Events] keypress follows an uncancelled keydown of a character key or Enter, at the element focused
-    // now, since a keydown listener may have moved focus.
-    private static void KeyPress(Document document, KeyboardEvent keydown, Action<EventTarget, Event> dispatch)
+    // now, since a keydown listener may have moved focus. Returns false when the keypress was not cancelled and
+    // nothing took its text.
+    private static bool KeyPress(Document document, KeyboardEvent keydown, Action<EventTarget, Event> dispatch)
     {
         var target = KeyTarget(document);
         var keypress = KeyboardKeys.Create("keypress", keydown.Key, keydown.Modifiers, keydown.View);
         dispatch(target, keypress);
-        if (keypress.DefaultPrevented || KeyTarget(document) is not Element focused)
+        if (keypress.DefaultPrevented)
         {
-            return;
+            return true;
+        }
+
+        if (KeyTarget(document) is not Element focused)
+        {
+            return false;
         }
 
         if (EditingHost.ForInput(document) is { } host)
@@ -248,13 +292,13 @@ public static class HtmlKeyboard
                 : keydown.ShiftKey ? new EditAction.InsertLineBreak()
                 : new EditAction.InsertParagraph();
             document.Editor.Perform(host, action, EditOrigin.User, dispatch);
-            return;
+            return true;
         }
 
         if (keydown.Key != "Enter")
         {
             HtmlTextEditing.Edit(focused, TextEdit.InsertText, keydown.Key, EditOrigin.User, dispatch);
-            return;
+            return HtmlFormControls.IsTextControl(focused);
         }
 
         if (focused.LocalName == "textarea")
@@ -270,6 +314,8 @@ public static class HtmlKeyboard
         {
             HtmlActivation.ClickFromUser(focused, dispatch);
         }
+
+        return true;
     }
 
     private static bool IsButtonLike(Element element) => element.LocalName switch

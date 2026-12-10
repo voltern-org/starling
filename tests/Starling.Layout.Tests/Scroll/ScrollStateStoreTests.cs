@@ -313,7 +313,7 @@ public sealed class ScrollStateStoreTests
 
         // Simulate the gate the layout engine holds for the duration of a
         // pass. A Write here means layout code is feeding offsets back into
-        // itself — the exact bug the scroll-model doc forbids.
+        // itself, which makes layout depend on its own output.
         store.BeginLayoutPass();
         try
         {

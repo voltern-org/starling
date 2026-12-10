@@ -105,6 +105,14 @@ dotnet run --project src/Starling.Headless -- render http://localhost:8088/todo/
 
 Use this serving path for demo checks. Reading the demo files directly skips resource and serving behavior. The container copies fixtures at startup, so restart `sites` after edits. If a page fails, check `docker info`, the resource status in Aspire and `curl http://localhost:8088/todo/`.
 
+## Open a page in the terminal
+
+```bash
+tools/run-browse.sh https://example.com
+```
+
+The script builds the `starling` tool into `artifacts/browse` when a source file is newer than the last build, then runs `starling browse` with its arguments. It takes a URL or a file path. Add `--allow-local-files` to let a `file:` page load files from its own folder.
+
 ## Select the paint backend
 
 CPU paint is the default. AppHost selection flags become environment variables for Headless. Direct CLI commands use environment variables instead:

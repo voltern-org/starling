@@ -324,6 +324,170 @@ public sealed class PageSessionPointerTests
     }
 
     [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    [DataRow("body{margin:0;overflow:hidden}", DisplayName = "body hidden")]
+    [DataRow("body{margin:0;overflow-y:hidden}", DisplayName = "body hidden on the y axis")]
+    [DataRow("html{overflow:hidden}body{margin:0}", DisplayName = "root hidden")]
+    [DataRow("html{overflow:clip}body{margin:0}", DisplayName = "root clip")]
+    [DataRow("html,body{height:100%;margin:0}body{overflow:hidden}", DisplayName = "full-height body hidden")]
+    public async Task Wheel_does_not_scroll_a_viewport_whose_overflow_is_hidden(string style)
+    {
+        using var files = new Pages();
+        var url = files.Write("hidden-wheel.html", "<style>" + style + "</style><div style=\"height:600px\"></div>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        var state = await session.ScrollAsync(10, 10, 0, 100);
+
+        state.ScrollY.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    [DataRow("document.body.style.overflow", DisplayName = "inline style on body")]
+    [DataRow("document.body.className", DisplayName = "class on body")]
+    [DataRow("document.documentElement.className", DisplayName = "class on the root")]
+    public async Task Wheel_follows_an_overflow_that_script_changes_after_load(string target)
+    {
+        using var files = new Pages();
+        var url = files.Write("toggle-wheel.html", "<style>body{margin:0}.hidden{overflow:hidden}</style><div style=\"height:600px\"></div>"
+            + "<script>addEventListener('click', () => { " + target + " = " + target + " ? '' : 'hidden'; });</script>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync(10, 10);
+        var locked = await session.ScrollAsync(10, 10, 0, 100);
+        await session.ClickAsync(10, 10);
+        var unlocked = await session.ScrollAsync(10, 10, 0, 100);
+
+        locked.ScrollY.Should().Be(0, "the viewport takes the hidden overflow the script set");
+        unlocked.ScrollY.Should().Be(100, "the viewport takes the visible overflow again");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-hidden", "3.1")]
+    [DataRow("body{margin:0;overflow:hidden}", DisplayName = "body hidden")]
+    [DataRow("html{overflow:hidden;height:100%}body{margin:0}", DisplayName = "full-height root hidden")]
+    public async Task Script_scrolls_a_viewport_whose_overflow_is_hidden(string style)
+    {
+        using var files = new Pages();
+        var url = files.Write("hidden-script.html", "<style>" + style + "</style><div style=\"height:600px\"></div>"
+            + "<script>window.scrollTo(0, 100); document.title = document.documentElement.scrollTop + ',' + document.body.scrollTop"
+            + " + ',' + getComputedStyle(document.body).overflowY;</script>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(url);
+
+        var bodyOverflow = style.StartsWith("body", StringComparison.Ordinal) ? "hidden" : "visible";
+        loaded.Value.Title.Should().Be("100,0," + bodyOverflow,
+            "the root reads the viewport offset, the body is not a scroll container, and its computed overflow does not change");
+        loaded.Value.ScrollY.Should().Be(100);
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrolltop", "6")]
+    public async Task Quirks_body_whose_overflow_propagates_scrolls_the_viewport()
+    {
+        using var files = new Pages();
+        var path = Path.Combine(files.Directory, "quirks.html");
+        File.WriteAllText(path, """
+            <html><body style="margin:0;overflow:hidden"><div style="height:600px"></div>
+            <script>document.body.scrollTop = 100;
+            document.title = scrollY + ',' + document.body.scrollTop + ',' + (document.scrollingElement === document.body);</script>
+            </body></html>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri);
+
+        loaded.Value.Title.Should().Be("100,100,true", "the body is not potentially scrollable, so it reads and scrolls the viewport");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrolltop", "6")]
+    public async Task Quirks_root_element_neither_reads_nor_scrolls_the_viewport()
+    {
+        using var files = new Pages();
+        var path = Path.Combine(files.Directory, "quirks-root.html");
+        File.WriteAllText(path, """
+            <html><body style="margin:0"><div style="height:600px"></div>
+            <script>const root = document.documentElement;
+            window.scrollTo(0, 50); const read = root.scrollTop + ',' + root.scrollLeft;
+            root.scrollTop = 100; root.scrollLeft = 10; const written = scrollY;
+            root.scrollTo(0, 150); root.scrollBy(0, 10); root.scroll(0, 20);
+            document.title = read + ',' + written + ',' + scrollY;</script>
+            </body></html>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri);
+
+        loaded.Value.Title.Should().Be("0,0,50,50");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrollheight", "6")]
+    [DataRow("", "100,200", DisplayName = "quirks mode")]
+    [DataRow("<!doctype html>", "200,200", DisplayName = "no-quirks mode")]
+    public async Task Root_scroll_height_reads_the_viewport_outside_quirks_mode(string doctype, string expected)
+    {
+        using var files = new Pages();
+        var path = Path.Combine(files.Directory, "root-size.html");
+        File.WriteAllText(path, doctype + """
+            <html><body style="margin:0"><div style="height:100px"></div>
+            <script>document.title = document.documentElement.scrollHeight + ',' + innerHeight;</script>
+            </body></html>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri);
+
+        loaded.Value.Title.Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#potentially-scrollable", "2")]
+    public async Task Quirks_body_under_a_clipping_root_reads_the_viewport()
+    {
+        using var files = new Pages();
+        var path = Path.Combine(files.Directory, "quirks-clip.html");
+        File.WriteAllText(path, """
+            <html style="overflow:clip;height:1000px"><body style="margin:0;height:100px;overflow:auto"><div style="height:600px"></div>
+            <script>window.scrollTo(0, 50);
+            document.title = document.body.scrollTop + ',' + (document.scrollingElement === null);</script>
+            </body></html>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateLoadedAsync(new Uri(path).AbsoluteUri);
+
+        loaded.Value.Title.Should().Be("50,true",
+            "clip on the parent keeps the body from being potentially scrollable, but scrollingElement reads that clip as hidden");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Body_scrolls_itself_when_the_root_overflow_propagates()
+    {
+        using var files = new Pages();
+        var url = files.Write("root-hidden.html", """
+            <style>html{overflow:hidden;height:600px}body{margin:0;height:100px;overflow:auto}</style>
+            <div style="height:300px"></div>
+            <script>document.body.addEventListener('scroll', () => document.title = String(document.body.scrollTop));</script>
+            """);
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ScrollAsync(10, 10, 0, 500);
+        await session.ScrollAsync(10, 10, 0, 100);
+        var state = await session.AdvanceAsync(clock, 16);
+
+        state.Title.Should().Be("200", "the body scrolls to the end of its own range");
+        state.ScrollY.Should().Be(0, "the root's hidden reaches the viewport");
+    }
+
+    [SpecFact]
     [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-direction-property", "5.1")]
     public async Task Wheel_scrolls_a_reverse_flex_scroller_into_its_negative_range()
     {
@@ -510,6 +674,28 @@ public sealed class PageSessionPointerTests
         loaded.Cursor.Should().Be(PageCursor.Default);
         settled.Cursor.Should().Be(PageCursor.Default);
         cancelled.Cursor.Should().Be(PageCursor.Default);
+    }
+
+    [TestMethod]
+    public async Task Click_on_a_scrollbar_thumb_does_not_reach_the_content_under_it()
+    {
+        using var files = new Pages();
+        var url = files.Write("thumb.html", """
+            <style>body{margin:0}#sc{overflow:auto;width:60px;height:60px}#inner{height:300px}</style>
+            <div id=sc><div id=inner></div></div>
+            <script>
+            document.title = 'none';
+            document.addEventListener('click', e => { document.title = e.target.id; });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        using var frame = await session.RenderAsync();
+        frame.GetPixel(55, 10).Should().NotBe(((byte)255, (byte)255, (byte)255, (byte)255), "the thumb paints at the point");
+
+        var state = await session.ClickAsync(55, 10);
+
+        state.Value.Title.Should().Be("none");
     }
 
     private sealed class Pages : IDisposable

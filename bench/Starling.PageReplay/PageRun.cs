@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using Starling.Common.Image;
 using Starling.Css.Media;
+using Starling.Dom;
 using Starling.Engine;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
@@ -411,7 +412,7 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
 
         using var page = result.Value;
         _loaded = Mark();
-        using var final = engine.RenderViewport(page, (float)options.Settings.DeviceScaleFactor, editing: null);
+        using var final = engine.RenderViewport(page, (float)options.Settings.DeviceScaleFactor, editing: null, ScrollbarMode.None);
         _renderedFrames++;
         Observe(final);
         Save(final, "final.png");

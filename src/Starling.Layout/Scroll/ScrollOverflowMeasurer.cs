@@ -285,7 +285,8 @@ internal static class ScrollOverflowMeasurer
         }
         store.RecordRootGeometry(
             viewport.Width, viewport.Height,
-            Math.Max(viewport.Width, right), Math.Max(viewport.Height, bottom));
+            Math.Max(viewport.Width, right), Math.Max(viewport.Height, bottom),
+            root is BlockBox block ? block.OverflowPropagation.Overflow : default);
     }
 
     /// <summary>Record one scroll container's scrollport + scrollable overflow.
@@ -334,8 +335,11 @@ internal static class ScrollOverflowMeasurer
             rangeY = reverseY ? ScrollRange.Of(top, 0) : rangeY;
         }
 
-        store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY);
+        store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY, BarAxes(box));
     }
+
+    private static ScrollbarAxes BarAxes(Box.Box box)
+        => box.Style is { } style ? ScrollbarAxes.Of(style.Get(PropertyId.OverflowX), style.Get(PropertyId.OverflowY)) : ScrollbarAxes.None;
 
     /// <summary>
     /// The axes on which a flex container's start side is the right or bottom

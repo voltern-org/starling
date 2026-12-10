@@ -995,6 +995,528 @@ public sealed class PageSessionFrameTests
         after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the change is visible");
     }
 
+    private static readonly (byte, byte, byte, byte) White = (255, 255, 255, 255);
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-auto", "3.1")]
+    public async Task Page_taller_than_the_viewport_shows_a_viewport_thumb_at_rest()
+    {
+        using var files = new Pages();
+        var url = files.Write("tall.html", "<style>body{margin:0;height:300px}</style>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(75, 8).Should().NotBe(White, "the thumb sits at the top of the right edge");
+        frame.GetPixel(40, 8).Should().Be(White, "the bar paints only at the edge");
+        frame.GetPixel(75, 50).Should().Be(White, "the thumb is shorter than the track");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-auto", "3.1")]
+    public async Task Viewport_thumb_moves_down_after_a_scroll()
+    {
+        using var files = new Pages();
+        var url = files.Write("tall.html", "<style>body{margin:0;height:300px}</style>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        using var rest = await session.RenderAsync();
+
+        (await session.ScrollAsync(40, 30, 0, 500)).ScrollY.Should().Be(240);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var scrolled = await session.RenderAsync();
+
+        scrolled.GetPixel(75, 50).Should().NotBe(White, "the thumb reaches the bottom of the track");
+        scrolled.GetPixel(75, 8).Should().Be(White, "the thumb left the top");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Viewport_height_body_with_auto_overflow_shows_one_bar_at_the_right_edge()
+    {
+        using var files = new Pages();
+        var url = files.Write("vh.html", "<style>body{height:100vh;overflow:auto}</style><div style=\"height:300px\"></div>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+
+        var bars = 0;
+        var inBar = false;
+        for (var x = 40; x < 80; x++)
+        {
+            var painted = frame.GetPixel(x, 12) != White;
+            if (painted && !inBar)
+            {
+                bars++;
+            }
+
+            inBar = painted;
+        }
+
+        bars.Should().Be(1);
+        frame.GetPixel(75, 12).Should().NotBe(White, "the viewport bar shows the body's content");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Full_height_body_with_auto_overflow_scrolls_the_viewport_and_its_thumb_follows()
+    {
+        using var files = new Pages();
+        var url = files.Write("shell.html", """
+            <style>html,body{height:100%;margin:0}body{overflow:auto}#top{height:20px;width:40px;background:rgb(255,0,0)}</style>
+            <div id=top></div><div style="height:280px"></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        using var rest = await session.RenderAsync();
+        var state = await session.ScrollAsync(30, 30, 0, 100);
+        using var scrolled = await session.RenderAsync();
+
+        state.ScrollY.Should().Be(100, "the body's auto applies to the viewport, and the body does not scroll itself");
+        rest.GetPixel(10, 10).Should().Be(Red);
+        rest.GetPixel(75, 10).Should().NotBe(White, "the thumb sits at the top of the viewport's right edge");
+        scrolled.GetPixel(10, 10).Should().Be(White, "the content moved up");
+        scrolled.GetPixel(75, 10).Should().Be(White, "the thumb left the top");
+        scrolled.GetPixel(75, 26).Should().NotBe(White, "the thumb moved down");
+    }
+
+    [TestMethod]
+    [DataRow("body{margin:0;overflow:hidden}", DisplayName = "body grows")]
+    [DataRow("html,body{height:100%;margin:0}body{overflow:hidden}", DisplayName = "full-height body")]
+    public async Task Body_overflow_hidden_on_a_tall_page_shows_no_bar(string style)
+    {
+        using var files = new Pages();
+        var url = files.Write("hidden.html", "<style>" + style + "</style><div style=\"height:300px\"></div>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        using var frame = await session.RenderAsync();
+
+        for (var y = 0; y < 60; y++)
+        {
+            for (var x = 0; x < 80; x++)
+            {
+                frame.GetPixel(x, y).Should().Be(White);
+            }
+        }
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    [DataRow(".on{color:rgb(255,0,0)}", "setTimeout(() => { document.body.className = 'on'; document.title = getComputedStyle(document.body).color; }, 0)", DisplayName = "color class toggle")]
+    [DataRow("@keyframes pad{to{padding-top:20px}}body{animation:pad 1s linear infinite}", "", DisplayName = "padding animation")]
+    public async Task Restyled_body_with_hidden_overflow_keeps_the_viewport_still_and_shows_no_bar(string css, string script)
+    {
+        using var files = new Pages();
+        var url = files.Write("restyled.html", "<style>body{margin:0;overflow:hidden}" + css + "</style><div style=\"height:300px\"></div>"
+            + "<script>" + script + "</script>");
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(clock, 100);
+
+        var state = await session.ScrollAsync(10, 10, 0, 100);
+        await session.AdvanceAsync(clock, 100);
+        using var frame = await session.RenderAsync();
+
+        state.ScrollY.Should().Be(0);
+        if (script.Length > 0)
+        {
+            state.Title.Should().Be("rgb(255, 0, 0)");
+        }
+
+        for (var y = 0; y < 60; y++)
+        {
+            for (var x = 0; x < 80; x++)
+            {
+                frame.GetPixel(x, y).Should().Be(White);
+            }
+        }
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Overflow_restyle_of_a_body_in_the_top_layer_reaches_the_viewport()
+    {
+        using var files = new Pages();
+        var url = files.Write("top-layer.html", "<html style=\"height:300px\"><body popover style=\"margin:0;overflow:visible\"><div style=\"height:300px\"></div><script>"
+            + "const source = document.body; source.showPopover(); document.title = 'shown ' + source.matches(':popover-open');"
+            + "addEventListener('keydown', () => { source.style.overflow = source.style.overflow === 'hidden' ? 'visible' : 'hidden';"
+            + " document.title = source.style.overflow + ' ' + document.querySelector(':popover-open')?.localName; });"
+            + "</script></body></html>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).Value.Title.Should().Be("shown true");
+
+        await session.PressKeyAsync("a");
+        var hidden = await session.ScrollAsync(10, 10, 0, 100);
+        await session.PressKeyAsync("a");
+        var visible = await session.ScrollAsync(10, 10, 0, 100);
+
+        hidden.Title.Should().Be("hidden body");
+        hidden.ScrollY.Should().Be(0, "the source's hidden overflow reaches the viewport");
+        visible.Title.Should().Be("visible body");
+        visible.ScrollY.Should().BeGreaterThan(0);
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-propagation", "3.3")]
+    public async Task Body_whose_animation_sets_overflow_hidden_does_not_clip()
+    {
+        using var files = new Pages();
+        var url = files.Write("animated-overflow.html", """
+            <style>@keyframes clip{from,to{overflow:hidden}}body{margin:0;height:20px;animation:clip 10s infinite}
+            #c{height:60px;width:40px;background:rgb(255,0,0)}</style><div id=c></div>
+            """);
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(clock, 100);
+
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(10, 50).Should().Be(Red, "the body's used overflow is visible");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-auto", "3.1")]
+    public async Task Overflowing_auto_box_shows_a_thumb_inside_its_right_padding_edge()
+    {
+        using var files = new Pages();
+        var url = files.Write("box.html", """
+            <style>body{margin:0}#box{overflow:auto;width:40px;height:40px;border:4px solid rgb(0,0,255)}</style>
+            <div id=box><div style="height:200px"></div></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(39, 12).Should().NotBe(White, "the thumb sits 2px inside the right padding edge at x 44");
+        frame.GetPixel(39, 12).Should().NotBe(Blue, "the thumb is inside the border");
+        frame.GetPixel(20, 12).Should().Be(White, "the bar paints only at the edge");
+        frame.GetPixel(39, 40).Should().Be(White, "the thumb is shorter than the track");
+        frame.GetPixel(75, 12).Should().Be(White, "the page does not scroll");
+    }
+
+    [TestMethod]
+    [DataRow("<textarea>1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15</textarea>", DisplayName = "textarea")]
+    [DataRow("<select multiple size=3><option>1<option>2<option>3<option>4<option>5<option>6<option>7<option>8<option>9<option>10</select>", DisplayName = "list box select")]
+    [DataRow("<dialog id=d><div style='height:300px'></div></dialog><script>document.getElementById('d').showModal();</script>", DisplayName = "modal dialog")]
+    public async Task User_agent_scroll_container_shows_a_thumb_inside_its_padding_edge(string control)
+    {
+        using var files = new Pages();
+        var url = files.Write("control.html", """
+            <style>body{margin:0}textarea,select,dialog{position:fixed;left:0;top:0;margin:0;width:60px;height:60px;
+            box-sizing:border-box;max-width:none;max-height:none;border:4px solid rgb(0,0,255);padding:0;background:rgb(255,255,255);color:rgb(255,255,255)}
+            dialog::backdrop{background:transparent}</style>
+            """ + control);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(2, 30).Should().Be(Blue, "the border is at the box edge");
+        frame.GetPixel(51, 12).Should().NotBe(White, "the thumb sits 2px inside the right padding edge at x 56");
+        frame.GetPixel(51, 12).Should().NotBe(Blue, "the thumb is inside the border");
+        frame.GetPixel(30, 12).Should().Be(White, "the bar paints only at the edge");
+    }
+
+    [TestMethod]
+    public async Task Region_repaint_of_a_strip_under_the_thumb_matches_a_cold_render()
+    {
+        // At offset 100 of 240 the thumb covers y 18.7 to 34.7; the strip covers y 24 to 28.
+        const string style = "<style>body{margin:0}#sc{overflow:auto;width:60px;height:60px}#s{height:4px;background:rgb(255,0,0)}";
+        const string content = "<div id=sc><div style='height:124px'></div><div id=s></div><div style='height:172px'></div></div>";
+        using var files = new Pages();
+        var hover = files.Write("hover.html", style + "#s:hover{background:rgb(0,0,255)}</style>" + content);
+        var blue = files.Write("blue.html", style + "#s{background:rgb(0,0,255)}</style>" + content);
+        await using var warm = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await warm.NavigateLoadedAsync(hover)).IsOk.Should().BeTrue();
+        await warm.ScrollAsync(30, 30, 0, 100);
+        using (await warm.RenderAsync())
+        {
+        }
+
+        await warm.MoveAsync(20, 26);
+        using var repainted = await warm.RenderAsync();
+        await using var cold = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await cold.NavigateLoadedAsync(blue)).IsOk.Should().BeTrue();
+        await cold.ScrollAsync(30, 30, 0, 100);
+        using var expected = await cold.RenderAsync();
+
+        repainted.GetPixel(30, 26).Should().Be(Blue, "the strip took its hover colour");
+        repainted.GetPixel(55, 26).Should().NotBe(Blue, "the thumb paints over the strip");
+        repainted.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the frame matches a cold render at the same offset");
+    }
+
+    [TestMethod]
+    public async Task Typing_that_grows_a_textarea_scroll_range_matches_a_whole_frame_paint()
+    {
+        using var files = new Pages();
+        var url = files.Write("type.html", "<style>body{margin:0}textarea{width:80px;height:40px}</style><textarea id=f>a</textarea>");
+        await using var stepped = new PageSession(new RenderOptions(new ViewportSize(120, 80), 16));
+        await using var once = new PageSession(new RenderOptions(new ViewportSize(120, 80), 16));
+        foreach (var session in (PageSession[])[stepped, once])
+        {
+            (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+            await session.FocusAsync("#f");
+            using (await session.RenderAsync())
+            {
+            }
+        }
+
+        for (var i = 0; i < 6; i++)
+        {
+            foreach (var session in (PageSession[])[stepped, once])
+            {
+                await session.PressKeyAsync("Enter");
+                await session.TypeTextAsync("x");
+            }
+
+            using (await stepped.RenderAsync())
+            {
+            }
+        }
+
+        using var last = await stepped.RenderAsync();
+
+        // A scale change, even to the same scale, paints the next frame whole.
+        await once.SetDeviceScaleAsync(1);
+        using var expected = await once.RenderAsync();
+
+        last.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the thumb follows the range the typing grew");
+    }
+
+    [TestMethod]
+    public async Task Animated_frame_whose_scroll_range_grows_matches_a_cold_render()
+    {
+        using var files = new Pages();
+        var url = files.Write("grow.html", """
+            <style>body{margin:0}#sc{overflow:auto;width:60px;height:60px}
+            #a{height:100px;background:rgb(255,0,0);animation:slide 1000ms linear both}
+            @keyframes slide{from{transform:translateY(0)}to{transform:translateY(200px)}}</style>
+            <div id=sc><div id=a></div></div>
+            """);
+        var warmClock = new ManualPageClock();
+        await using var warm = new PageSession(warmClock, new RenderOptions(new ViewportSize(80, 60), 16));
+        (await warm.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        foreach (var time in new long[] { 0, 250 })
+        {
+            await warm.AdvanceAsync(warmClock, time);
+            using (await warm.RenderAsync())
+            {
+            }
+        }
+
+        await warm.AdvanceAsync(warmClock, 500);
+        using var animated = await warm.RenderAsync();
+        var coldClock = new ManualPageClock();
+        await using var cold = new PageSession(coldClock, new RenderOptions(new ViewportSize(80, 60), 16));
+        (await cold.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await cold.AdvanceAsync(coldClock, 500);
+        using var expected = await cold.RenderAsync();
+
+        animated.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the thumb follows the range the animation grew");
+    }
+
+    private const string TallFrameChild = "<style>html{background:rgb(0,0,255)}body{margin:0;height:400px}</style>";
+
+    private const string TallFrameParent = """
+        <style>body{margin:0}iframe{display:block;border:0}</style><iframe src="child.html" width="60" height="60"></iframe>
+        """;
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-auto", "3.1")]
+    public async Task Iframe_with_a_tall_document_shows_its_viewport_thumb_in_a_session_frame()
+    {
+        using var files = new Pages();
+        files.Write("child.html", TallFrameChild);
+        var url = files.Write("parent.html", TallFrameParent);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(30, 8).Should().Be(Blue, "the frame shows its document");
+        frame.GetPixel(55, 8).Should().NotBe(Blue, "the frame's viewport thumb sits at the top of its right edge");
+        frame.GetPixel(55, 50).Should().Be(Blue, "the thumb is shorter than the track");
+        frame.GetPixel(95, 8).Should().Be(White, "the parent page does not scroll");
+    }
+
+    [TestMethod]
+    public async Task Render_and_capture_paint_no_thumb_in_a_tall_iframe()
+    {
+        using var files = new Pages();
+        files.Write("child.html", TallFrameChild);
+        var url = files.Write("parent.html", TallFrameParent);
+        var rendered = Path.Combine(files.Directory, "render.png");
+        var captured = Path.Combine(files.Directory, "capture.png");
+        var options = new RenderOptions(new ViewportSize(100, 80), 16f);
+        var engine = new StarlingEngine();
+
+        var result = await engine.RenderAsync(url, options, rendered);
+        var laid = await engine.LayoutPageAsync(url, options, CancellationToken.None);
+        laid.IsOk.Should().BeTrue(laid.IsErr ? laid.Error.Message : "");
+        using (var page = laid.Value)
+        {
+            engine.CaptureToPng(page, captured, fullPage: false);
+        }
+
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        foreach (var path in new[] { rendered, captured })
+        {
+            using var image = PngComparison.Load(path);
+            PngComparison.CountExact(image, Blue).Should().Be(60 * 60, path);
+            PngComparison.CountExact(image, White).Should().Be((100 * 80) - (60 * 60), path);
+        }
+    }
+
+    [TestMethod]
+    public async Task Iframe_paint_in_one_scrollbar_mode_is_not_reused_in_the_other()
+    {
+        using var files = new Pages();
+        files.Write("child.html", TallFrameChild);
+        var url = files.Write("parent.html", TallFrameParent);
+        var engine = new StarlingEngine();
+        var laid = await engine.LayoutPageAsync(url, new RenderOptions(new ViewportSize(100, 80), 16f), CancellationToken.None);
+        laid.IsOk.Should().BeTrue(laid.IsErr ? laid.Error.Message : "");
+        using var page = laid.Value;
+
+        using var noneFirst = engine.RenderViewport(page, 1, editing: null, Starling.Dom.ScrollbarMode.None);
+        using var overlay = engine.RenderViewport(page, 1, editing: null, Starling.Dom.ScrollbarMode.Overlay);
+        using var noneAgain = engine.RenderViewport(page, 1, editing: null, Starling.Dom.ScrollbarMode.None);
+
+        noneFirst.GetPixel(55, 8).Should().Be(Blue);
+        overlay.GetPixel(55, 8).Should().NotBe(Blue, "the frame's viewport thumb shows");
+        noneAgain.GetPixel(55, 8).Should().Be(Blue, "the frame does not reuse its overlay paint");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-scroll", "3.1")]
+    public async Task Scroll_box_without_overflow_shows_a_track_and_rests()
+    {
+        using var files = new Pages();
+        var url = files.Write("scroll.html", """
+            <style>body{margin:0}#sc{overflow:scroll;width:60px;height:60px;scrollbar-color:rgb(255,0,0) rgb(0,0,255)}</style>
+            <div id=sc><div style="height:20px"></div></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(55, 30).Should().Be(Blue, "the vertical track shows without overflow");
+        frame.GetPixel(30, 55).Should().Be(Blue, "the horizontal track shows without overflow");
+        PngComparison.CountExact(frame, Red).Should().Be(0, "no axis can scroll, so no thumb shows");
+        (await session.NeedsRenderAsync()).Should().BeFalse("the track does not change at rest");
+    }
+
+    [TestMethod]
+    public async Task Typing_that_gives_a_scroll_textarea_a_range_matches_a_whole_frame_paint()
+    {
+        using var files = new Pages();
+        var url = files.Write("type.html", """
+            <style>body{margin:0}textarea{width:80px;height:40px;overflow-y:scroll;scrollbar-color:rgb(255,0,0) rgb(0,0,255)}</style>
+            <textarea id=f>a</textarea>
+            """);
+        await using var stepped = new PageSession(new RenderOptions(new ViewportSize(120, 80), 16));
+        await using var once = new PageSession(new RenderOptions(new ViewportSize(120, 80), 16));
+        var first = 0;
+        foreach (var session in (PageSession[])[stepped, once])
+        {
+            (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+            await session.FocusAsync("#f");
+            using var frame = await session.RenderAsync();
+            PngComparison.CountExact(frame, Red).Should().Be(0, "the textarea cannot scroll yet");
+            first = PngComparison.CountExact(frame, Blue);
+        }
+
+        for (var i = 0; i < 6; i++)
+        {
+            foreach (var session in (PageSession[])[stepped, once])
+            {
+                await session.PressKeyAsync("Enter");
+                await session.TypeTextAsync("x");
+            }
+
+            using (await stepped.RenderAsync())
+            {
+            }
+        }
+
+        using var last = await stepped.RenderAsync();
+        await once.SetDeviceScaleAsync(1);
+        using var expected = await once.RenderAsync();
+
+        first.Should().BePositive("the track shows before the textarea can scroll");
+        PngComparison.CountExact(last, Red).Should().BePositive("the thumb shows once the textarea can scroll");
+        last.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the region repaint leaves no stale track");
+    }
+
+    [TestMethod]
+    public async Task Hover_that_shrinks_a_scroll_box_without_overflow_leaves_no_stale_track()
+    {
+        const string style = "<style>body{margin:0}#sc{overflow-y:scroll;width:60px;height:60px;scrollbar-color:rgb(255,0,0) rgb(0,0,255)}";
+        const string content = "<div id=sc><div style='height:10px'></div></div>";
+        using var files = new Pages();
+        var hover = files.Write("hover.html", style + "#sc:hover{height:30px}</style>" + content);
+        var small = files.Write("small.html", style + "#sc{height:30px}</style>" + content);
+        await using var warm = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
+        (await warm.NavigateLoadedAsync(hover)).IsOk.Should().BeTrue();
+        using (var before = await warm.RenderAsync())
+        {
+            before.GetPixel(55, 50).Should().Be(Blue, "the track runs down the tall box");
+        }
+
+        await warm.MoveAsync(20, 10);
+        using var repainted = await warm.RenderAsync();
+        await using var cold = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
+        (await cold.NavigateLoadedAsync(small)).IsOk.Should().BeTrue();
+        await cold.MoveAsync(20, 10);
+        using var expected = await cold.RenderAsync();
+
+        repainted.GetPixel(55, 50).Should().Be(White, "the track left the area the box no longer covers");
+        repainted.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the frame matches a cold render of the small box");
+    }
+
+    [TestMethod]
+    public async Task Animation_that_gives_a_scroll_box_a_range_matches_a_cold_render()
+    {
+        using var files = new Pages();
+        var url = files.Write("grow.html", """
+            <style>body{margin:0}#sc{overflow:scroll;width:60px;height:60px;scrollbar-color:rgb(255,0,0) rgb(0,0,255)}
+            #a{width:20px;height:20px;background:rgb(0,128,0);animation:slide 1000ms linear both}
+            @keyframes slide{from{transform:translateY(0)}to{transform:translateY(200px)}}</style>
+            <div id=sc><div id=a></div></div>
+            """);
+        var warmClock = new ManualPageClock();
+        await using var warm = new PageSession(warmClock, new RenderOptions(new ViewportSize(100, 80), 16));
+        (await warm.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await warm.AdvanceAsync(warmClock, 0);
+        using (var still = await warm.RenderAsync())
+        {
+            still.GetPixel(55, 30).Should().Be(Blue, "the track shows before the box can scroll");
+            PngComparison.CountExact(still, Red).Should().Be(0, "no thumb shows before the box can scroll");
+        }
+
+        await warm.AdvanceAsync(warmClock, 250);
+        using (await warm.RenderAsync())
+        {
+        }
+
+        await warm.AdvanceAsync(warmClock, 500);
+        using var animated = await warm.RenderAsync();
+        var coldClock = new ManualPageClock();
+        await using var cold = new PageSession(coldClock, new RenderOptions(new ViewportSize(100, 80), 16));
+        (await cold.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await cold.AdvanceAsync(coldClock, 500);
+        using var expected = await cold.RenderAsync();
+
+        PngComparison.CountExact(animated, Red).Should().BePositive("the thumb shows once the box can scroll");
+        animated.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the frame matches a cold render at the same time");
+    }
+
     private static async Task RenderAsync(PageSession session)
     {
         using var frame = await session.RenderAsync();

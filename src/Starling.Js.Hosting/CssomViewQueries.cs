@@ -26,7 +26,7 @@ public static class CssomViewQueries
             return document.DocumentElement;
         }
 
-        return document.HtmlBody is { } body && !IsPotentiallyScrollable(host, body) ? body : null;
+        return document.HtmlBody is { } body && PotentiallyScrollable(host, body, parentClipIsHidden: true) is (false, false) ? body : null;
     }
 
     /// <summary>CSSOM View §5 <c>document.elementFromPoint()</c>: the topmost element at a
@@ -122,23 +122,27 @@ public static class CssomViewQueries
             || host.GetComputedProperty(element, "visibility") is not ("hidden" or "collapse");
     }
 
-    private static bool IsPotentiallyScrollable(ILayoutHost? host, Element body) =>
-        host is not null
-        && host.TryGetBoundingClientRect(body, out _)
-        && body.ParentElement is { } parent
-        && Scrolls(host, parent, clipScrolls: true)
-        && Scrolls(host, body, clipScrolls: false);
-
-    // For the body's parent, "clip" counts as "hidden".
-    private static bool Scrolls(ILayoutHost host, Element element, bool clipScrolls)
+    /// <summary>CSSOM View §2: the axes in which <paramref name="body"/> is potentially
+    /// scrollable. <paramref name="parentClipIsHidden"/> reads <c>clip</c> on the body's parent as
+    /// <c>hidden</c>, as <c>scrollingElement</c> does.</summary>
+    internal static (bool X, bool Y) PotentiallyScrollable(ILayoutHost? host, Element body, bool parentClipIsHidden)
     {
-        return Axis("overflow-x") || Axis("overflow-y");
-
-        bool Axis(string property) => host.GetComputedProperty(element, property) switch
+        if (host is null || !host.TryGetBoundingClientRect(body, out _) || body.ParentElement is not { } parent)
         {
-            "" or "visible" => false,
-            "clip" => clipScrolls,
-            _ => true,
-        };
+            return (false, false);
+        }
+
+        return (Axis("overflow-x"), Axis("overflow-y"));
+
+        bool Axis(string property)
+            => Scrolls(host.GetComputedProperty(parent, property), clipScrolls: parentClipIsHidden)
+               && Scrolls(host.GetComputedProperty(body, property), clipScrolls: false);
     }
+
+    private static bool Scrolls(string overflow, bool clipScrolls) => overflow switch
+    {
+        "" or "visible" => false,
+        "clip" => clipScrolls,
+        _ => true,
+    };
 }

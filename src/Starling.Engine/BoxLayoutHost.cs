@@ -1435,7 +1435,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// bound reflects the current DOM — then let the store clamp, store, and
     /// flag the pending scroll event. Never triggers a relayout by itself:
     /// the offset is paint/hit-test state, and the repaint rides the store's
-    /// pending-event flag (drained by the shells' frame pump, WP2/WP4).</summary>
+    /// pending-event flag, which the shells' frame pump drains.</summary>
     public void SetScrollOffset(Element element, double x, double y)
     {
         if (_scrollState is null)

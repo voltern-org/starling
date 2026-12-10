@@ -41,7 +41,7 @@ public sealed partial class StarlingHttpClient : IDisposable
     private readonly CancellationTokenSource? _scope;
     private readonly CancellationToken _scopeLifetime;
     private readonly ILogger _log;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public StarlingHttpClient() : this(new StarlingHttpClientOptions()) { }
 
@@ -63,6 +63,9 @@ public sealed partial class StarlingHttpClient : IDisposable
             ConnectTimeout = options.ConnectTimeout,
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(60),
             EnableMultipleHttp2Connections = true,
+            // Chromium's stream receive window. Cloudflare challenges the SETTINGS
+            // frame that the handler sends with its default window of 65535.
+            InitialHttp2StreamWindowSize = 6 * 1024 * 1024,
             ConnectCallback = _connector.ConnectAsync,
             PlaintextStreamFilter = Http10PersistenceStream.Filter,
         };
@@ -232,6 +235,12 @@ public sealed partial class StarlingHttpClient : IDisposable
             if (ct.IsCancellationRequested)
             {
                 throw new OperationCanceledException(ex.Message, ex, ct);
+            }
+
+            // Disposal cancels the requests in flight. That is not a failure.
+            if (_disposed)
+            {
+                return Result<HttpResponse, NetworkError>.Err(NetworkError.Canceled);
             }
 
             RecordError(NetworkError.RequestTimeout);
@@ -562,4 +571,7 @@ public enum NetworkError
 
     /// <summary>A Content Security Policy blocked the request.</summary>
     BlockedByContentSecurityPolicy,
+
+    /// <summary>The client was disposed before the response arrived.</summary>
+    Canceled,
 }

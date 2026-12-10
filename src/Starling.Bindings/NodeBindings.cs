@@ -584,7 +584,13 @@ public static class NodeBindings
             return JsValue.Undefined;
         }
 
-        if (ElementScrolling.IsDocumentScroller(e))
+        var target = ElementScrolling.ScrollTargetOf(host, e);
+        if (target == ScrollTarget.Unavailable)
+        {
+            return JsValue.Undefined;
+        }
+
+        if (target == ScrollTarget.Viewport)
         {
             var r = host.GetRootScrollMetrics();
             ParseScrollArgs(args, relative, r.ScrollLeft, r.ScrollTop, out var rx, out var ry);
