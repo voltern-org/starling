@@ -99,7 +99,16 @@ public sealed class RegexCompiler
             case EmptyNode:
                 return;
             case LiteralNode lit:
-                Emit(_ignoreCase ? RegexOp.CharIgnoreCase : RegexOp.Char, lit.CodePoint, 0);
+                if (_ignoreCase)
+                {
+                    Emit(RegexOp.CharIgnoreCase, lit.CodePoint,
+                        RegexCanonicalize.Canonicalize(lit.CodePoint, (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0));
+                }
+                else
+                {
+                    Emit(RegexOp.Char, lit.CodePoint, 0);
+                }
+
                 return;
             case AnyNode an:
                 Emit(an.DotAll ? RegexOp.Any : RegexOp.AnyExceptNewline, 0, 0);

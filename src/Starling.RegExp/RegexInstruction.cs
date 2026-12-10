@@ -6,7 +6,7 @@ namespace Starling.RegExp;
 public enum RegexOp
 {
     Char,        // consume code unit equal to Arg1 (case sensitivity handled by compiler)
-    CharIgnoreCase, // consume code unit equal to Arg1, case-folded
+    CharIgnoreCase, // consume a code unit equal to Arg1 or whose Canonicalize value is Arg2
     CharClass,   // consume code unit matched by char-class at Klasses[Arg1]
     Any,         // consume any code unit
     AnyExceptNewline, // consume any code unit that isn't a line terminator

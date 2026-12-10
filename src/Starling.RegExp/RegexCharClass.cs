@@ -19,7 +19,58 @@ public sealed class RegexCharClass
         Negated = negated;
         CaseInsensitive = caseInsensitive;
         SortAndCoalesce();
+        (_asciiLo, _asciiHi) = AsciiBitmap(unicode: false);
+        (_asciiLoU, _asciiHiU) = caseInsensitive ? AsciiBitmap(unicode: true) : (_asciiLo, _asciiHi);
     }
+
+    // Membership of code points 0-127, negation included, for each
+    // canonicalization (u/v or not). Bit n of Lo is code point n; of Hi, 64+n.
+    private readonly ulong _asciiLo, _asciiHi, _asciiLoU, _asciiHiU;
+
+    private (ulong Lo, ulong Hi) AsciiBitmap(bool unicode)
+    {
+        ulong lo = 0, hi = 0;
+        foreach (var (rangeLo, rangeHi) in _ranges)
+        {
+            if (rangeLo >= 128)
+            {
+                break;
+            }
+
+            for (var cp = rangeLo; cp <= rangeHi && cp < 128; cp++)
+            {
+                SetBit(ref lo, ref hi, cp);
+            }
+        }
+
+        if (CaseInsensitive)
+        {
+            for (var cp = 0; cp < 128; cp++)
+            {
+                if (!HasBit(lo, hi, cp) && ContainsEquivalent(cp, unicode))
+                {
+                    SetBit(ref lo, ref hi, cp);
+                }
+            }
+        }
+
+        return Negated ? (~lo, ~hi) : (lo, hi);
+    }
+
+    private static void SetBit(ref ulong lo, ref ulong hi, int cp)
+    {
+        if (cp < 64)
+        {
+            lo |= 1UL << cp;
+        }
+        else
+        {
+            hi |= 1UL << (cp - 64);
+        }
+    }
+
+    private static bool HasBit(ulong lo, ulong hi, int cp) =>
+        ((cp < 64 ? lo >> cp : hi >> (cp - 64)) & 1) != 0;
 
     /// <summary>Copies this class's (already coalesced) ranges into
     /// <paramref name="dest"/>; a negated class copies its complement. Used by
@@ -78,19 +129,34 @@ public sealed class RegexCharClass
     /// which selects how a case-insensitive class canonicalizes.</summary>
     public bool Contains(int codePoint, bool unicode)
     {
-        bool hit = ContainsExact(codePoint);
-        if (!hit && CaseInsensitive)
+        if ((uint)codePoint < 128)
         {
-            foreach (var member in RegexCanonicalize.Equivalents(codePoint, unicode))
+            var bits = codePoint < 64
+                ? (unicode ? _asciiLoU : _asciiLo) >> codePoint
+                : (unicode ? _asciiHiU : _asciiHi) >> (codePoint - 64);
+            return (bits & 1) != 0;
+        }
+
+        return ContainsSlow(codePoint, unicode);
+    }
+
+    private bool ContainsSlow(int codePoint, bool unicode)
+    {
+        bool hit = ContainsExact(codePoint) || (CaseInsensitive && ContainsEquivalent(codePoint, unicode));
+        return Negated ? !hit : hit;
+    }
+
+    private bool ContainsEquivalent(int codePoint, bool unicode)
+    {
+        foreach (var member in RegexCanonicalize.Equivalents(codePoint, unicode))
+        {
+            if (ContainsExact(member))
             {
-                if (ContainsExact(member))
-                {
-                    hit = true;
-                    break;
-                }
+                return true;
             }
         }
-        return Negated ? !hit : hit;
+
+        return false;
     }
 
     private bool ContainsExact(int codePoint)

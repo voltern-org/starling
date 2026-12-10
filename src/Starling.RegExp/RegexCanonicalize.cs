@@ -17,6 +17,18 @@ internal static class RegexCanonicalize
     /// uppercase is longer or would map a non-ASCII character into ASCII.</summary>
     public static int Canonicalize(int cp, bool unicode)
     {
+        // ASCII letters fold within ASCII in both tables: simple case folding
+        // maps A-Z to a-z, and toUppercase maps a-z to A-Z.
+        if ((uint)cp < 0x80)
+        {
+            if (unicode)
+            {
+                return cp is >= 'A' and <= 'Z' ? cp + 32 : cp;
+            }
+
+            return cp is >= 'a' and <= 'z' ? cp - 32 : cp;
+        }
+
         if (unicode)
         {
             return Lookup(UnicodeCaseData.SimpleFolding, cp);

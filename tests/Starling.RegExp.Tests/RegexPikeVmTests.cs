@@ -29,6 +29,20 @@ public class RegexPikeVmTests
         m.Group(0).Should().Be("foo");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexpbuiltinexec", "22.2.7.2 RegExpBuiltinExec")]
+    [SpecFact]
+    public void Earliest_start_wins_over_a_later_start_that_matches_first()
+    {
+        // "bc" from index 2 completes before "abcd" from index 1 does.
+        var m = Run("bc|abcd", "", "xabcd");
+        m!.Start.Should().Be(1);
+        m.Group(0).Should().Be("abcd");
+
+        Run("(b)|(a)bc", "", "xxabc")!.Group(2).Should().Be("a");
+        Run("abc", "", "xab", start: 3).Should().BeNull();
+        Run("a?", "", "xab", start: 3)!.Start.Should().Be(3);
+    }
+
     [TestMethod]
     public void Dot_matches_any_except_newline_unless_dotAll()
     {

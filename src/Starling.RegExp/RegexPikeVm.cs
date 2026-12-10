@@ -1,24 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.CompilerServices;
+
 namespace Starling.RegExp;
 
 /// <summary>
-/// Pike-VM regex matcher per Russ Cox's "Regular Expression Matching: the
-/// Virtual Machine Approach". Linear-time matching for the common subset.
-/// Backreferences and lookbehind fall back to a per-thread recursive matcher.
+/// Regex matcher with two engines. A Pike VM (Russ Cox, "Regular Expression
+/// Matching: the Virtual Machine Approach") runs a pattern without
+/// backreferences, lookaround or loop slots in time linear in the input. A
+/// backtracking matcher runs the rest.
 /// </summary>
 public sealed class RegexPikeVm
 {
     private readonly RegexProgram _prog;
     private readonly RegexFlags _flags;
+    private readonly RegexInst[] _code;
+    private readonly bool _unicode;
+    private readonly bool _needSlow;
+    private readonly int _slotCount;
 
-    // Reusable buffers for the Pike VM (per-compiled-regex). Matches on the same
-    // Regex are assumed to be sequential (not concurrent); this eliminates per-Exec
-    // allocations for the thread lists and visited set after the first use.
-    private List<Thread> _curr = new();
-    private List<Thread> _next = new();
-    private int[] _visitGen = Array.Empty<int>();
-    private int _currentGen = 1;
+    // Text that every match starts with; null when no literal leads the pattern.
+    private readonly string? _prefix;
+
+    // A non-multiline ^ comes before any consuming instruction, so only
+    // index 0 can start a match.
+    private readonly bool _anchoredStart;
+
+    // Pike VM scratch, reused by each Exec. Callers serialize Exec calls.
+    private ThreadList? _curr;
+    private ThreadList? _next;
+    private int[] _work = [];
+    private int[] _best = [];
+    private long[] _visitGen = [];
+    private long _genCounter;
+    private long _gen;
+
+    // Closure walk stack: (-1 - pc) to explore a branch, or (slot, old value)
+    // to restore a capture written on the way down.
+    private int[] _stack = [];
+
+    // Backtracking scratch: choice points as (pos, pc, trail mark), and the
+    // trail of (slot, old value) writes that a resumed choice point undoes.
+    private int[] _choices = [];
+    private int _choiceCount;
+    private int[] _trail = [];
+    private int _trailCount;
+    private int[] _slowSlots = [];
+    private int[]?[] _subSlots = [];
+    private int _lookDepth;
 
     // Instructions the backtracking matcher may still run in the current Exec. Only a bounded
     // Exec lowers it; an unbounded one never reaches zero.
@@ -28,6 +57,11 @@ public sealed class RegexPikeVm
     {
         _prog = program;
         _flags = flags;
+        _code = program.CodeArray;
+        _unicode = (flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0;
+        _needSlow = HasBackrefOrLookaround(_code) || program.LoopCount > 0 || program.RepeatArray.Length > 0;
+        _slotCount = (program.CaptureCount + 1) * 2;
+        (_prefix, _anchoredStart) = AnalyzeStart(_code);
     }
 
     /// <summary>Exec with a budget of matcher steps, for patterns that untrusted input
@@ -53,43 +87,93 @@ public sealed class RegexPikeVm
     /// <c>sticky</c> is set).</summary>
     public RegexMatch? Exec(string input, int start)
     {
-        bool sticky = (_flags & RegexFlags.Sticky) != 0;
-        // Whether the pattern contains backref or lookaround — if so use the
-        // slow recursive matcher (handles backreferences correctly).
-        bool needSlow = HasBackrefOrLookaround(_prog) || _prog.LoopCount > 0 || _prog.Repeats.Count > 0;
-
-        int maxStart = sticky ? start : input.Length;
-        var pos = start;
-        while (pos <= maxStart)
+        if (start > input.Length)
         {
-            RegexMatch? m;
-            if (needSlow)
-            {
-                m = ExecSlow(input, pos);
-            }
-            else
-            {
-                m = ExecPike(input, pos);
-            }
+            return null;
+        }
 
-            if (m is not null)
-            {
-                return m;
-            }
-
-            if (sticky)
+        bool sticky = (_flags & RegexFlags.Sticky) != 0;
+        if (_anchoredStart)
+        {
+            if (start != 0)
             {
                 return null;
             }
 
-            pos = AdvanceInputIndex(input, pos);
+            sticky = true;
         }
-        return null;
+
+        if (_needSlow)
+        {
+            return ExecBacktrack(input, start, sticky);
+        }
+
+        // Most matches start where the search does. An attempt anchored there
+        // runs no threads for later starts; when it fails, one seeded pass
+        // covers the rest of the input.
+        if (_prefix is null || input.AsSpan(start).StartsWith(_prefix.AsSpan()))
+        {
+            var m = ExecPike(input, start, sticky: true);
+            if (m is not null || sticky)
+            {
+                return m;
+            }
+        }
+        else if (sticky)
+        {
+            return null;
+        }
+
+        if (start >= input.Length)
+        {
+            return null;
+        }
+
+        return ExecPike(input, AdvanceInputIndex(input, start), sticky: false);
+    }
+
+    /// <summary>The literal that leads every match, and whether a
+    /// non-multiline ^ anchors the pattern. Captures that open or close
+    /// before the first consuming instruction do not change either.</summary>
+    private static (string? Prefix, bool Anchored) AnalyzeStart(RegexInst[] code)
+    {
+        var pc = 0;
+        while (pc < code.Length && code[pc].Op is RegexOp.SaveStart or RegexOp.SaveEnd)
+        {
+            pc++;
+        }
+
+        if (pc < code.Length && code[pc].Op == RegexOp.AssertStart && code[pc].Arg1 == 0)
+        {
+            return (null, true);
+        }
+
+        // A BMP non-surrogate Char matches exactly the code unit it names, in
+        // u/v mode too, so an ordinal search finds every candidate start.
+        var first = pc;
+        while (pc < code.Length && code[pc].Op == RegexOp.Char
+            && code[pc].Arg1 <= 0xFFFF && !char.IsSurrogate((char)code[pc].Arg1))
+        {
+            pc++;
+        }
+
+        if (pc == first)
+        {
+            return (null, false);
+        }
+
+        return (string.Create(pc - first, (code, first), static (dest, s) =>
+        {
+            for (var i = 0; i < dest.Length; i++)
+            {
+                dest[i] = (char)s.code[s.first + i].Arg1;
+            }
+        }), false);
     }
 
     private int AdvanceInputIndex(string input, int index)
     {
-        if (((_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) == 0)
+        if (!_unicode
             || index + 1 >= input.Length
             || !char.IsHighSurrogate(input[index])
             || !char.IsLowSurrogate(input[index + 1]))
@@ -102,7 +186,7 @@ public sealed class RegexPikeVm
 
     private int CodePointAt(ReadOnlySpan<char> input, int pos, out int charLen)
     {
-        if (pos >= input.Length)
+        if ((uint)pos >= (uint)input.Length)
         {
             charLen = 0;
             return -1;
@@ -110,14 +194,15 @@ public sealed class RegexPikeVm
 
         int cp = input[pos];
         charLen = 1;
-        if (((_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0)
-            && char.IsHighSurrogate(input[pos])
+        if (_unicode
+            && char.IsHighSurrogate((char)cp)
             && pos + 1 < input.Length
             && char.IsLowSurrogate(input[pos + 1]))
         {
-            cp = char.ConvertToUtf32(input[pos], input[pos + 1]);
+            cp = char.ConvertToUtf32((char)cp, input[pos + 1]);
             charLen = 2;
         }
+
         return cp;
     }
 
@@ -138,7 +223,7 @@ public sealed class RegexPikeVm
 
         int cp = input[pos - 1];
         charLen = 1;
-        if (((_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0)
+        if (_unicode
             && char.IsLowSurrogate(input[pos - 1])
             && pos - 2 >= 0
             && char.IsHighSurrogate(input[pos - 2]))
@@ -150,11 +235,11 @@ public sealed class RegexPikeVm
         return cp;
     }
 
-    private static bool HasBackrefOrLookaround(RegexProgram p)
+    private static bool HasBackrefOrLookaround(RegexInst[] code)
     {
-        foreach (var i in p.Code)
+        foreach (var i in code)
         {
-            if (i.Op == RegexOp.Backref || i.Op == RegexOp.Lookaround)
+            if (i.Op is RegexOp.Backref or RegexOp.Lookaround)
             {
                 return true;
             }
@@ -163,280 +248,283 @@ public sealed class RegexPikeVm
         return false;
     }
 
-    /// <summary>
-    /// Mark a PC as visited for the current generation (avoids HashSet allocation
-    /// and hashing for the small # of PCs in a typical program). Falls back to
-    /// clearing the gen array on (extremely rare) wraparound.
-    /// </summary>
-    private bool TryMarkPc(int pc, int programSize)
-    {
-        if (_visitGen.Length < programSize)
-        {
-            Array.Resize(ref _visitGen, Math.Max(programSize, 16));
-        }
+    /// <summary>CharIgnoreCase: <paramref name="cp"/> equals Arg1 or
+    /// canonicalizes to Arg2, the canonical value of Arg1.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool MatchesIgnoreCase(int cp, RegexInst ins) =>
+        cp == ins.Arg1 || (cp >= 0 && RegexCanonicalize.Canonicalize(cp, _unicode) == ins.Arg2);
 
-        if (_visitGen[pc] == _currentGen)
-        {
-            return false;
-        }
-
-        _visitGen[pc] = _currentGen;
-        return true;
-    }
+    private bool CaseFoldEquals(int a, int b) =>
+        a == b || RegexCanonicalize.Canonicalize(a, _unicode) == RegexCanonicalize.Canonicalize(b, _unicode);
 
     // ------------------------------------------------------------------
     //                    Pike VM (linear time)
     // ------------------------------------------------------------------
-    private RegexMatch? ExecPike(string input, int start) =>
-        ExecPike(input.AsSpan(), start, input);
 
-    private RegexMatch? ExecPike(ReadOnlySpan<char> input, int start, string? originalInput = null)
+    /// <summary>The threads at one input position, in priority order. Each pc
+    /// appears at most once, so the program size bounds the count.</summary>
+    private sealed class ThreadList(int capacity, int slotCount)
     {
-        var code = _prog.Code;
-        int programSize = code.Count;
-        int slotCount = (_prog.CaptureCount + 1) * 2;
+        public readonly int[] Pc = new int[capacity];
+        public readonly int[] Caps = new int[capacity * slotCount];
+        public int Count;
+    }
 
-        // Bump generation for visited (zero-alloc "seen" after init)
-        if (++_currentGen == 0)
+    private long NextGen() => ++_genCounter;
+
+    /// <summary>One pass over the input. A non-sticky search seeds a thread
+    /// at each position with the lowest priority, so a thread from an
+    /// earlier start always outranks one from a later start, and the first
+    /// thread to reach Match cuts every thread below it.</summary>
+    private RegexMatch? ExecPike(string input, int start, bool sticky)
+    {
+        var code = _code;
+        int slotCount = _slotCount;
+        if (_curr is null)
         {
-            Array.Clear(_visitGen, 0, _visitGen.Length);
-            _currentGen = 1;
+            _curr = new ThreadList(code.Length, slotCount);
+            _next = new ThreadList(code.Length, slotCount);
+            _work = new int[slotCount];
+            _best = new int[slotCount];
+            _visitGen = new long[code.Length];
         }
 
-        _curr.Clear();
-        _next.Clear();
-        if (++_currentGen == 0)
-        {
-            Array.Clear(_visitGen, 0, _visitGen.Length);
-            _currentGen = 1;
-        }
-
-        // §22.2.2.1 RegExpBuiltinExec initializes every capture to undefined; a
-        // capture group that doesn't participate in the match must read back as
-        // undefined, not the empty string. The slot array uses -1 to mean
-        // "not captured", so it must start all -1 (default int[] is all-zero,
-        // which would mis-report non-participating groups as the empty span 0,0).
-        var initialSlots = new int[slotCount];
-        for (var i = 0; i < slotCount; i++)
-        {
-            initialSlots[i] = -1;
-        }
-
-        AddThread(_curr, input, start, initialSlots);
-        // Threads queued into _next represent the next input position, so their
-        // epsilon-closure dedup must not share the generation used to build
-        // _curr. Sharing it suppresses loop-back states for greedy quantifiers
-        // like /a*/ after the first character.
-        if (++_currentGen == 0)
-        {
-            Array.Clear(_visitGen, 0, _visitGen.Length);
-            _currentGen = 1;
-        }
-        RegexMatch? best = null;
+        var curr = _curr;
+        var next = _next!;
+        curr.Count = 0;
+        next.Count = 0;
+        var span = input.AsSpan();
+        var prefix = _prefix;
+        var klasses = _prog.KlassArray;
+        bool found = false;
+        bool seeding = true;
         int pos = start;
+        long genCurr = NextGen();
         while (true)
         {
-            int cp = pos < input.Length ? input[pos] : -1;
-            int charLen = 1;
-            if (cp >= 0 && char.IsHighSurrogate((char)cp) && pos + 1 < input.Length
-                && char.IsLowSurrogate(input[pos + 1])
-                && (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0)
+            if (seeding)
             {
-                cp = char.ConvertToUtf32((char)cp, input[pos + 1]);
-                charLen = 2;
+                if (curr.Count == 0 && prefix is not null && !sticky)
+                {
+                    var skip = span[pos..].IndexOf(prefix.AsSpan());
+                    if (skip < 0)
+                    {
+                        break;
+                    }
+
+                    pos += skip;
+                }
+
+                if (prefix is null || span[pos..].StartsWith(prefix.AsSpan()))
+                {
+                    Array.Fill(_work, -1);
+                    _gen = genCurr;
+                    AddThread(curr, span, pos, 0);
+                }
+
+                if (sticky)
+                {
+                    seeding = false;
+                }
             }
 
-            for (var t = 0; t < _curr.Count; t++)
+            if (curr.Count == 0)
             {
-                var th = _curr[t];
-                var ins = code[th.Pc];
-                bool consumed = false;
+                if (!seeding || pos >= span.Length)
+                {
+                    break;
+                }
+
+                pos = AdvanceInputIndex(input, pos);
+                genCurr = NextGen();
+                continue;
+            }
+
+            int cp = CodePointAt(span, pos, out var charLen);
+            long genNext = NextGen();
+            _gen = genNext;
+            for (var t = 0; t < curr.Count; t++)
+            {
+                var pc = curr.Pc[t];
+                var ins = code[pc];
+                bool step;
                 switch (ins.Op)
                 {
                     case RegexOp.Match:
-                        // Record longest leftmost match; lower-priority threads
-                        // at this position are discarded, but next-list keeps
-                        // higher-priority continuations queued from earlier in
-                        // curr-processing.
-                        var matchInput = originalInput ?? input.ToString();
-                        best = MakeMatchFromSlots(matchInput, start, pos, th.Slots);
+                        Array.Copy(curr.Caps, t * slotCount, _best, 0, slotCount);
+                        found = true;
+                        seeding = false;
                         goto AfterCurr;
                     case RegexOp.Char:
-                        if (cp >= 0 && cp == ins.Arg1)
-                        {
-                            AddThread(_next, input, pos + charLen, th.Slots, th.Pc + 1);
-                            consumed = true;
-                        }
+                        step = cp == ins.Arg1;
                         break;
                     case RegexOp.CharIgnoreCase:
-                        if (cp >= 0 && CaseFoldEquals(cp, ins.Arg1))
-                        {
-                            AddThread(_next, input, pos + charLen, th.Slots, th.Pc + 1);
-                            consumed = true;
-                        }
+                        step = MatchesIgnoreCase(cp, ins);
                         break;
                     case RegexOp.CharClass:
-                        if (cp >= 0 && _prog.Klasses[ins.Arg1].Contains(cp, (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0))
-                        {
-                            AddThread(_next, input, pos + charLen, th.Slots, th.Pc + 1);
-                            consumed = true;
-                        }
+                        step = cp >= 0 && klasses[ins.Arg1].Contains(cp, _unicode);
                         break;
                     case RegexOp.Any:
-                        if (cp >= 0)
-                        {
-                            AddThread(_next, input, pos + charLen, th.Slots, th.Pc + 1);
-                            consumed = true;
-                        }
+                        step = cp >= 0;
                         break;
                     case RegexOp.AnyExceptNewline:
-                        if (cp >= 0 && !RegexCharClass.IsLineTerminator(cp))
-                        {
-                            AddThread(_next, input, pos + charLen, th.Slots, th.Pc + 1);
-                            consumed = true;
-                        }
+                        step = cp >= 0 && !RegexCharClass.IsLineTerminator(cp);
+                        break;
+                    default:
+                        step = false;
                         break;
                 }
-                if (!consumed) { /* discarded — non-consuming ops were already expanded by AddThread */ }
+
+                if (step)
+                {
+                    curr.Caps.AsSpan(t * slotCount, slotCount).CopyTo(_work);
+                    AddThread(next, span, pos + charLen, pc + 1);
+                }
             }
+
         AfterCurr:
-            // If we already matched at this position and there are no further
-            // higher-priority continuations queued in next, stop here.
-            if (pos >= input.Length)
+            if (pos >= span.Length)
             {
                 break;
             }
 
             pos += charLen;
-            (_curr, _next) = (_next, _curr);
-            _next.Clear();
-            if (_curr.Count == 0)
-            {
-                break;
-            }
-            // New wave of threads arrived at the advanced position: fresh gen for
-            // its epsilon-closure dedup (mimics original per-pos seen.Clear()).
-            if (++_currentGen == 0)
-            {
-                Array.Clear(_visitGen, 0, _visitGen.Length);
-                _currentGen = 1;
-            }
+            (curr, next) = (next, curr);
+            next.Count = 0;
+            genCurr = genNext;
         }
-        return best;
+
+        return found ? MakeMatch(input, _best) : null;
     }
 
-    private bool CaseFoldEquals(int a, int b)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void PushStack(ref int sp, int a, int b)
     {
-        var unicode = (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0;
-        return a == b || RegexCanonicalize.Canonicalize(a, unicode) == RegexCanonicalize.Canonicalize(b, unicode);
+        if (sp + 2 > _stack.Length)
+        {
+            Array.Resize(ref _stack, Math.Max(32, _stack.Length * 2));
+        }
+
+        _stack[sp] = a;
+        _stack[sp + 1] = b;
+        sp += 2;
     }
 
-    private struct Thread
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Save(ref int sp, int slot, int value)
     {
-        public int Pc;
-        public int[] Slots;
-        public Thread(int pc, int[] slots) { Pc = pc; Slots = slots; }
+        PushStack(ref sp, slot, _work[slot]);
+        _work[slot] = value;
     }
 
-    private void AddThread(List<Thread> list, ReadOnlySpan<char> input, int pos, int[] slots, int startPc = -1, Func<int[], int[]>? cloneProvider = null)
+    /// <summary>Follows the epsilon closure from <paramref name="pc"/> with
+    /// the captures in <c>_work</c>, depth first in priority order, and adds
+    /// each consuming or Match instruction it reaches to
+    /// <paramref name="list"/>. A Split parks its lower-priority branch on
+    /// <c>_stack</c> instead of recursing, so long chains of empty
+    /// alternatives cannot overflow the native stack. Capture writes are
+    /// undone on the way back, so a parked branch resumes with the captures
+    /// it had at the Split.</summary>
+    private void AddThread(ThreadList list, ReadOnlySpan<char> input, int pos, int pc)
     {
-        // Split's lower-priority branch is parked on a heap-allocated stack
-        // instead of via native recursion. A deeply chained regex (e.g. a
-        // long run of `(?:|x)` from minified web code) would otherwise blow
-        // the native stack — once per epsilon Split — well before any
-        // caller-side recursion guard could fire.
-        Stack<Thread>? deferred = null;
-        var t = startPc < 0 ? new Thread(0, slots) : new Thread(startPc, slots);
+        var code = _code;
+        var visit = _visitGen;
+        var gen = _gen;
+        var work = _work;
+        int sp = 0;
         while (true)
         {
-            if (TryMarkPc(t.Pc, _prog.Code.Count))
+            while (visit[pc] != gen)
             {
-                var ins = _prog.Code[t.Pc];
+                visit[pc] = gen;
+                var ins = code[pc];
                 switch (ins.Op)
                 {
                     case RegexOp.Jmp:
-                        t = new Thread(ins.Arg1, t.Slots);
+                        pc = ins.Arg1;
                         continue;
                     case RegexOp.Split:
-                        // Defer Arg2 (lower priority) and continue inline on
-                        // Arg1 — preserving leftmost-first / greedy ordering.
-                        // The deferred thread gets a slot clone so SaveStart/
-                        // SaveEnd mutations on the Arg1 chain don't leak into
-                        // it when it's later popped.
-                        var splitClone = cloneProvider != null ? cloneProvider(t.Slots) : (int[])t.Slots.Clone();
-                        (deferred ??= new Stack<Thread>())
-                            .Push(new Thread(ins.Arg2, splitClone));
-                        t = new Thread(ins.Arg1, t.Slots);
+                        PushStack(ref sp, -1 - ins.Arg2, 0);
+                        pc = ins.Arg1;
                         continue;
                     case RegexOp.SaveStart:
-                        {
-                            var slotsCopy = cloneProvider != null ? cloneProvider(t.Slots) : (int[])t.Slots.Clone();
-                            slotsCopy[ins.Arg1 * 2] = pos;
-                            t = new Thread(t.Pc + 1, slotsCopy);
-                            continue;
-                        }
+                        Save(ref sp, ins.Arg1 * 2, pos);
+                        pc++;
+                        continue;
                     case RegexOp.SaveEnd:
-                        {
-                            var slotsCopy = cloneProvider != null ? cloneProvider(t.Slots) : (int[])t.Slots.Clone();
-                            slotsCopy[ins.Arg1 * 2 + 1] = pos;
-                            t = new Thread(t.Pc + 1, slotsCopy);
-                            continue;
-                        }
+                        Save(ref sp, ins.Arg1 * 2 + 1, pos);
+                        pc++;
+                        continue;
                     case RegexOp.ResetCaptures:
+                        for (var g = ins.Arg1; g <= ins.Arg2; g++)
                         {
-                            var slotsCopy = cloneProvider != null ? cloneProvider(t.Slots) : (int[])t.Slots.Clone();
-                            for (var g = ins.Arg1; g <= ins.Arg2; g++)
-                            {
-                                slotsCopy[g * 2] = -1;
-                                slotsCopy[g * 2 + 1] = -1;
-                            }
+                            Save(ref sp, g * 2, -1);
+                            Save(ref sp, g * 2 + 1, -1);
+                        }
 
-                            t = new Thread(t.Pc + 1, slotsCopy);
-                            continue;
-                        }
+                        pc++;
+                        continue;
                     case RegexOp.AssertStart:
-                        if (pos == 0 || (ins.Arg1 != 0 && pos > 0
-                            && RegexCharClass.IsLineTerminator(input[pos - 1])))
+                        if (pos == 0 || (ins.Arg1 != 0 && RegexCharClass.IsLineTerminator(input[pos - 1])))
                         {
-                            t = new Thread(t.Pc + 1, t.Slots);
+                            pc++;
                             continue;
                         }
-                        break;
+
+                        goto Pop;
                     case RegexOp.AssertEnd:
-                        if (pos == input.Length || (ins.Arg1 != 0 && pos < input.Length
-                            && RegexCharClass.IsLineTerminator(input[pos])))
+                        if (pos == input.Length || (ins.Arg1 != 0 && RegexCharClass.IsLineTerminator(input[pos])))
                         {
-                            t = new Thread(t.Pc + 1, t.Slots);
+                            pc++;
                             continue;
                         }
-                        break;
+
+                        goto Pop;
                     case RegexOp.AssertWordBoundary:
                         if (IsWordBoundary(input, pos, ins.Arg1 != 0))
                         {
-                            t = new Thread(t.Pc + 1, t.Slots);
+                            pc++;
                             continue;
                         }
-                        break;
+
+                        goto Pop;
                     case RegexOp.AssertNonWordBoundary:
                         if (!IsWordBoundary(input, pos, ins.Arg1 != 0))
                         {
-                            t = new Thread(t.Pc + 1, t.Slots);
+                            pc++;
                             continue;
                         }
-                        break;
+
+                        goto Pop;
                     default:
-                        list.Add(t);
-                        break;
+                        {
+                            var t = list.Count++;
+                            list.Pc[t] = pc;
+                            work.AsSpan().CopyTo(list.Caps.AsSpan(t * work.Length));
+                            goto Pop;
+                        }
                 }
             }
-            // Current branch terminated (seen-dedup, assert failure, or
-            // list.Add). Pop the next deferred branch; done when empty.
-            if (deferred is null || deferred.Count == 0)
-            {
-                return;
-            }
 
-            t = deferred.Pop();
+        Pop:
+            while (true)
+            {
+                if (sp == 0)
+                {
+                    return;
+                }
+
+                sp -= 2;
+                var a = _stack[sp];
+                if (a >= 0)
+                {
+                    work[a] = _stack[sp + 1];
+                    continue;
+                }
+
+                pc = -1 - a;
+                break;
+            }
         }
     }
 
@@ -473,84 +561,141 @@ public sealed class RegexPikeVm
     private static bool IsWordChar(char c, bool unicodeIgnoreCase) =>
         RegexCharClass.IsWordChar(c) || (unicodeIgnoreCase && c is '\u017F' or '\u212A');
 
-    private static RegexMatch MakeMatchFromSlots(string input, int matchStart, int matchEnd, int[] slots)
+    /// <summary>Copies the capture slots (not the loop slots after them) into
+    /// a new match.</summary>
+    private RegexMatch MakeMatch(string input, int[] slots)
     {
-        // slots[0]/slots[1] hold group 0 (full match). If unset (rare), fall
-        // back to (matchStart, matchEnd).
-        var captures = new int[slots.Length];
-        for (var i = 0; i < slots.Length; i++)
-        {
-            captures[i] = slots[i];
-        }
-
-        if (captures.Length >= 2 && (captures[0] < 0 || captures[1] < 0))
-        {
-            captures[0] = matchStart;
-            captures[1] = matchEnd;
-        }
-        var start = captures.Length >= 2 ? captures[0] : matchStart;
-        var end = captures.Length >= 2 ? captures[1] : matchEnd;
-        return new RegexMatch(input, start, end, captures);
+        var captures = new int[_slotCount];
+        Array.Copy(slots, captures, _slotCount);
+        return new RegexMatch(input, captures[0], captures[1], captures);
     }
 
     // ------------------------------------------------------------------
-    //          Slow backtracking matcher (backrefs + lookarounds)
+    //          Backtracking matcher (backrefs, lookaround, loop slots)
     // ------------------------------------------------------------------
-    /// <summary>Backtracking matcher. Exponential worst-case but supports
-    /// backreferences and lookarounds. Used only when the pattern contains
-    /// those constructs.</summary>
-    private RegexMatch? ExecSlow(string input, int start)
+
+    private RegexMatch? ExecBacktrack(string input, int start, bool sticky)
     {
-        int slotCount = (_prog.CaptureCount + 1) * 2 + _prog.LoopCount;
-        var slots = new int[slotCount];
-        for (var i = 0; i < slotCount; i++)
+        int maxStart = sticky ? start : input.Length;
+        var pos = start;
+        while (pos <= maxStart)
         {
-            slots[i] = -1;
+            if (_prefix is not null && !sticky)
+            {
+                var skip = input.AsSpan(pos).IndexOf(_prefix.AsSpan());
+                if (skip < 0)
+                {
+                    return null;
+                }
+
+                pos += skip;
+            }
+
+            int n = _slotCount + _prog.LoopCount;
+            if (_slowSlots.Length != n)
+            {
+                _slowSlots = new int[n];
+            }
+
+            Array.Fill(_slowSlots, -1);
+            _choiceCount = 0;
+            _trailCount = 0;
+            _lookDepth = 0;
+            if (TryMatch(_prog, input, pos, _slowSlots))
+            {
+                return MakeMatch(input, _slowSlots);
+            }
+
+            if (sticky)
+            {
+                return null;
+            }
+
+            pos = AdvanceInputIndex(input, pos);
         }
 
-        if (TryMatch(_prog, input, start, 0, slots, out var endPos, out var finalSlots))
-        {
-            return MakeMatchFromSlots(input, start, endPos, finalSlots);
-        }
         return null;
     }
 
-    // Each parked choice holds a copy of the slots, so an unbounded stack
-    // exhausts memory, for example a mandatory count of nullable iterations.
+    // Engines report a deeper stack of pending choices as a RangeError, for
+    // example a mandatory count of nullable iterations.
     private const int BacktrackLimit = 2_000_000;
 
-    private static void PushBacktrack(ref Stack<(int Pos, int Pc, int[] Slots)>? backtrack, (int Pos, int Pc, int[] Slots) choice)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void PushChoice(int pos, int pc, int choiceBase)
     {
-        backtrack ??= new Stack<(int, int, int[])>();
-        if (backtrack.Count >= BacktrackLimit)
+        if (_choiceCount - choiceBase >= BacktrackLimit * 3)
         {
             throw new RegexBacktrackLimitException();
         }
 
-        backtrack.Push(choice);
+        if (_choiceCount + 3 > _choices.Length)
+        {
+            Array.Resize(ref _choices, Math.Max(48, _choices.Length * 2));
+        }
+
+        _choices[_choiceCount] = pos;
+        _choices[_choiceCount + 1] = pc;
+        _choices[_choiceCount + 2] = _trailCount;
+        _choiceCount += 3;
     }
 
-    // Split's lower-priority branch is parked on a heap-allocated backtrack
-    // stack instead of via native recursion. A regex with deeply nested
-    // alternation or quantifiers (e.g. Google Closure's URL parser against a
-    // long uniform payload) backs up one character per failed branch — pre-fix
-    // that ran one native frame per char and blew the thread stack well before
-    // any caller-side guard could fire. Lookaround still recurses for the
-    // sub-program, but each sub-call has its own backtrack stack, so depth is
-    // bounded by static lookaround nesting in the pattern.
-    private bool TryMatch(RegexProgram prog, string input, int pos, int pc, int[] slots,
-        out int endPos, out int[] outSlots)
+    /// <summary>Writes a slot. While a choice point of this call is pending,
+    /// the old value goes on the trail so that resuming the choice point
+    /// restores it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Write(int[] slots, int index, int value, int choiceBase)
     {
-        endPos = -1;
-        outSlots = slots;
-        var code = prog.Code;
+        if (_choiceCount > choiceBase)
+        {
+            if (_trailCount + 2 > _trail.Length)
+            {
+                Array.Resize(ref _trail, Math.Max(32, _trail.Length * 2));
+            }
+
+            _trail[_trailCount] = index;
+            _trail[_trailCount + 1] = slots[index];
+            _trailCount += 2;
+        }
+
+        slots[index] = value;
+    }
+
+    private int[] RentSubSlots(int length)
+    {
+        if (_lookDepth >= _subSlots.Length)
+        {
+            Array.Resize(ref _subSlots, _lookDepth + 4);
+        }
+
+        var slots = _subSlots[_lookDepth];
+        if (slots is null || slots.Length < length)
+        {
+            _subSlots[_lookDepth] = slots = new int[length];
+        }
+
+        return slots;
+    }
+
+    // Split parks its lower-priority branch as a choice point instead of
+    // recursing, so a long backtrack does not grow the native stack.
+    // Lookaround recurses for its sub-program; the depth is bounded by the
+    // static lookaround nesting. The sub-program's choice points are dropped
+    // when it returns, because a lookaround is atomic (§22.2.2.4).
+    // On success, slots hold the captures of the match.
+    private bool TryMatch(RegexProgram prog, string input, int pos, int[] slots)
+    {
+        var code = prog.CodeArray;
         // A reversed (lookbehind) program consumes right-to-left from pos.
         var dir = prog.Reversed ? -1 : 1;
-        Stack<(int Pos, int Pc, int[] Slots)>? backtrack = null;
+        var loopBase = (prog.CaptureCount + 1) * 2;
+        int choiceBase = _choiceCount;
+        int trailBase = _trailCount;
+        int pc = 0;
 
         while (true)
         {
-            while (pc < code.Count)
+            while (pc < code.Length)
             {
                 if (--_stepsLeft < 0)
                 {
@@ -561,74 +706,102 @@ public sealed class RegexPikeVm
                 switch (ins.Op)
                 {
                     case RegexOp.Match:
-                        endPos = pos;
-                        outSlots = slots;
+                        _choiceCount = choiceBase;
+                        _trailCount = trailBase;
                         return true;
                     case RegexOp.Jmp:
                         pc = ins.Arg1;
                         continue;
                     case RegexOp.Split:
-                        {
-                            // Park Arg2 with a snapshot of slots; pursue Arg1 in place.
-                            PushBacktrack(ref backtrack, (pos, ins.Arg2, (int[])slots.Clone()));
-                            pc = ins.Arg1;
-                            continue;
-                        }
+                        PushChoice(pos, ins.Arg2, choiceBase);
+                        pc = ins.Arg1;
+                        continue;
                     case RegexOp.SaveStart:
-                        slots[ins.Arg1 * 2] = pos;
+                        Write(slots, ins.Arg1 * 2, pos, choiceBase);
                         pc++;
                         continue;
                     case RegexOp.SaveEnd:
-                        slots[ins.Arg1 * 2 + 1] = pos;
+                        Write(slots, ins.Arg1 * 2 + 1, pos, choiceBase);
                         pc++;
                         continue;
                     case RegexOp.AssertStart:
-                        if (pos == 0 || (ins.Arg1 != 0 && pos > 0
-                            && RegexCharClass.IsLineTerminator(input[pos - 1])))
+                        if (pos == 0 || (ins.Arg1 != 0 && RegexCharClass.IsLineTerminator(input[pos - 1])))
                         {
                             pc++;
                             continue;
                         }
+
                         goto Fail;
                     case RegexOp.AssertEnd:
-                        if (pos == input.Length || (ins.Arg1 != 0 && pos < input.Length
-                            && RegexCharClass.IsLineTerminator(input[pos])))
+                        if (pos == input.Length || (ins.Arg1 != 0 && RegexCharClass.IsLineTerminator(input[pos])))
                         {
                             pc++;
                             continue;
                         }
+
                         goto Fail;
                     case RegexOp.AssertWordBoundary:
-                        if (IsWordBoundary(input, pos, ins.Arg1 != 0)) { pc++; continue; }
+                        if (IsWordBoundary(input, pos, ins.Arg1 != 0))
+                        {
+                            pc++;
+                            continue;
+                        }
+
                         goto Fail;
                     case RegexOp.AssertNonWordBoundary:
-                        if (!IsWordBoundary(input, pos, ins.Arg1 != 0)) { pc++; continue; }
+                        if (!IsWordBoundary(input, pos, ins.Arg1 != 0))
+                        {
+                            pc++;
+                            continue;
+                        }
+
                         goto Fail;
                     case RegexOp.Char:
                         {
                             var cp = CodePointDirectional(input, pos, dir, out var charLen);
-                            if (cp >= 0 && cp == ins.Arg1) { pos += charLen * dir; pc++; continue; }
+                            if (cp == ins.Arg1)
+                            {
+                                pos += charLen * dir;
+                                pc++;
+                                continue;
+                            }
+
                             goto Fail;
                         }
                     case RegexOp.CharIgnoreCase:
                         {
                             var cp = CodePointDirectional(input, pos, dir, out var charLen);
-                            if (cp >= 0 && CaseFoldEquals(cp, ins.Arg1)) { pos += charLen * dir; pc++; continue; }
+                            if (MatchesIgnoreCase(cp, ins))
+                            {
+                                pos += charLen * dir;
+                                pc++;
+                                continue;
+                            }
+
                             goto Fail;
                         }
                     case RegexOp.CharClass:
                         {
                             var cp = CodePointDirectional(input, pos, dir, out var charLen);
-                            if (cp >= 0 && prog.Klasses[ins.Arg1].Contains(cp, (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0))
+                            if (cp >= 0 && prog.KlassArray[ins.Arg1].Contains(cp, _unicode))
                             {
-                                pos += charLen * dir; pc++; continue;
+                                pos += charLen * dir;
+                                pc++;
+                                continue;
                             }
+
                             goto Fail;
                         }
                     case RegexOp.Any:
                         {
                             var cp = CodePointDirectional(input, pos, dir, out var charLen);
-                            if (cp >= 0) { pos += charLen * dir; pc++; continue; }
+                            if (cp >= 0)
+                            {
+                                pos += charLen * dir;
+                                pc++;
+                                continue;
+                            }
+
                             goto Fail;
                         }
                     case RegexOp.AnyExceptNewline:
@@ -636,27 +809,28 @@ public sealed class RegexPikeVm
                             var cp = CodePointDirectional(input, pos, dir, out var charLen);
                             if (cp >= 0 && !RegexCharClass.IsLineTerminator(cp))
                             {
-                                pos += charLen * dir; pc++; continue;
+                                pos += charLen * dir;
+                                pc++;
+                                continue;
                             }
+
                             goto Fail;
                         }
                     case RegexOp.ResetCaptures:
+                        for (var g = ins.Arg1; g <= ins.Arg2; g++)
                         {
-                            for (var g = ins.Arg1; g <= ins.Arg2; g++)
-                            {
-                                slots[g * 2] = -1;
-                                slots[g * 2 + 1] = -1;
-                            }
-
-                            pc++;
-                            continue;
+                            Write(slots, g * 2, -1, choiceBase);
+                            Write(slots, g * 2 + 1, -1, choiceBase);
                         }
+
+                        pc++;
+                        continue;
                     case RegexOp.MarkPos:
-                        slots[(prog.CaptureCount + 1) * 2 + ins.Arg1] = pos;
+                        Write(slots, loopBase + ins.Arg1, pos, choiceBase);
                         pc++;
                         continue;
                     case RegexOp.AssertMark:
-                        if (slots[(prog.CaptureCount + 1) * 2 + ins.Arg1] != pos)
+                        if (slots[loopBase + ins.Arg1] != pos)
                         {
                             goto Fail;
                         }
@@ -667,7 +841,7 @@ public sealed class RegexPikeVm
                         // RepeatMatcher: an iteration that consumed nothing
                         // fails this path (backtracking explores the body's
                         // other alternatives / the loop exit).
-                        if (slots[(prog.CaptureCount + 1) * 2 + ins.Arg1] == pos)
+                        if (slots[loopBase + ins.Arg1] == pos)
                         {
                             goto Fail;
                         }
@@ -675,13 +849,13 @@ public sealed class RegexPikeVm
                         pc = ins.Arg2;
                         continue;
                     case RegexOp.RepeatInit:
-                        slots[(prog.CaptureCount + 1) * 2 + prog.Repeats[ins.Arg1].CountSlot] = 0;
+                        Write(slots, loopBase + prog.RepeatArray[ins.Arg1].CountSlot, 0, choiceBase);
                         pc++;
                         continue;
                     case RegexOp.RepeatBranch:
                         {
-                            var rep = prog.Repeats[ins.Arg1];
-                            var count = slots[(prog.CaptureCount + 1) * 2 + rep.CountSlot];
+                            var rep = prog.RepeatArray[ins.Arg1];
+                            var count = slots[loopBase + rep.CountSlot];
                             if (count < rep.Min)
                             {
                                 pc++;
@@ -695,30 +869,30 @@ public sealed class RegexPikeVm
                             }
 
                             // Park the lower-priority choice, as Split does.
-                            PushBacktrack(ref backtrack, (pos, rep.Greedy ? ins.Arg2 : pc + 1, (int[])slots.Clone()));
+                            PushChoice(pos, rep.Greedy ? ins.Arg2 : pc + 1, choiceBase);
                             pc = rep.Greedy ? pc + 1 : ins.Arg2;
                             continue;
                         }
                     case RegexOp.RepeatNext:
                         {
-                            var rep = prog.Repeats[ins.Arg1];
-                            var countIndex = (prog.CaptureCount + 1) * 2 + rep.CountSlot;
+                            var rep = prog.RepeatArray[ins.Arg1];
+                            var countIndex = loopBase + rep.CountSlot;
                             // RepeatMatcher: once Min is met, an iteration that
                             // consumed nothing fails this path.
                             if (rep.MarkSlot >= 0 && slots[countIndex] >= rep.Min
-                                && slots[(prog.CaptureCount + 1) * 2 + rep.MarkSlot] == pos)
+                                && slots[loopBase + rep.MarkSlot] == pos)
                             {
                                 goto Fail;
                             }
 
-                            slots[countIndex]++;
+                            Write(slots, countIndex, slots[countIndex] + 1, choiceBase);
                             pc = ins.Arg2;
                             continue;
                         }
                     case RegexOp.Backref:
                         {
                             var idx = ins.Arg1;
-                            if (idx * 2 + 1 >= slots.Length)
+                            if (idx > prog.CaptureCount)
                             {
                                 goto Fail;
                             }
@@ -736,6 +910,7 @@ public sealed class RegexPikeVm
                                 pc++;
                                 continue;
                             }
+
                             var len = e - s;
                             // Backwards mode compares the captured text ending
                             // at pos instead of starting at it.
@@ -745,25 +920,24 @@ public sealed class RegexPikeVm
                                 goto Fail;
                             }
 
-                            var brMatched = true;
-                            for (var k = 0; k < len; k++)
+                            if ((ins.Arg2 & 2) != 0)
                             {
-                                var a = input[s + k];
-                                var b = input[cmpStart + k];
-                                if ((ins.Arg2 & 2) != 0)
+                                for (var k = 0; k < len; k++)
                                 {
-                                    if (!CaseFoldEquals(a, b)) { brMatched = false; break; }
+                                    if (!CaseFoldEquals(input[s + k], input[cmpStart + k]))
+                                    {
+                                        goto Fail;
+                                    }
                                 }
-                                else if (a != b) { brMatched = false; break; }
                             }
-                            if (!brMatched)
+                            else if (!input.AsSpan(s, len).SequenceEqual(input.AsSpan(cmpStart, len)))
                             {
                                 goto Fail;
                             }
 
                             // Under u/v the input is code points, so the compared
                             // text must not end or start inside a surrogate pair.
-                            if (len > 0 && (_flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0)
+                            if (len > 0 && _unicode)
                             {
                                 var end = cmpStart + len;
                                 if ((end < input.Length && char.IsHighSurrogate(input[end - 1]) && char.IsLowSurrogate(input[end]))
@@ -784,23 +958,21 @@ public sealed class RegexPikeVm
                             // outer groups resolve). A lookbehind sub-program is
                             // compiled reversed, so it consumes right-to-left
                             // from pos — no scan over candidate start points.
-                            var sub = prog.Subs[ins.Arg1];
+                            var sub = prog.SubArray[ins.Arg1];
                             bool negative = (ins.Arg2 & 1) != 0;
                             // Same capture numbering, but the sub owns its own
-                            // loop-mark tail — copy captures, size for the sub.
-                            var captureSlots = (prog.CaptureCount + 1) * 2;
-                            var subSlots = new int[captureSlots + sub.LoopCount];
-                            for (var k = 0; k < subSlots.Length; k++)
-                            {
-                                subSlots[k] = k < captureSlots ? slots[k] : -1;
-                            }
-
+                            // loop-mark tail.
+                            var subSlots = RentSubSlots(loopBase + sub.LoopCount);
+                            Array.Copy(slots, subSlots, loopBase);
+                            Array.Fill(subSlots, -1, loopBase, subSlots.Length - loopBase);
                             if ((ins.Arg2 & 4) != 0)
                             {
-                                subSlots[captureSlots] = slots[captureSlots + (ins.Arg2 >> 3)];
+                                subSlots[loopBase] = slots[loopBase + (ins.Arg2 >> 3)];
                             }
 
-                            bool matched = TryMatch(sub, input, pos, 0, subSlots, out _, out var subOut);
+                            _lookDepth++;
+                            bool matched = TryMatch(sub, input, pos, subSlots);
+                            _lookDepth--;
                             if (matched == negative)
                             {
                                 goto Fail;
@@ -812,9 +984,12 @@ public sealed class RegexPikeVm
                                 // positive assertion persist. Group 0 belongs to
                                 // the outer match — skip its two slots; the
                                 // sub's loop-mark tail stays behind.
-                                for (var k = 2; k < captureSlots; k++)
+                                for (var k = 2; k < loopBase; k++)
                                 {
-                                    slots[k] = subOut[k];
+                                    if (slots[k] != subSlots[k])
+                                    {
+                                        Write(slots, k, subSlots[k], choiceBase);
+                                    }
                                 }
                             }
 
@@ -825,17 +1000,24 @@ public sealed class RegexPikeVm
                         goto Fail;
                 }
             }
-            // pc ran off the end without a Match instruction — treat as failure.
+
+        // pc ran off the end without a Match instruction — treat as failure.
         Fail:
-            if (backtrack is null || backtrack.Count == 0)
+            if (_choiceCount == choiceBase)
             {
-                outSlots = slots;
+                _trailCount = trailBase;
                 return false;
             }
-            var bt = backtrack.Pop();
-            pos = bt.Pos;
-            pc = bt.Pc;
-            slots = bt.Slots;
+
+            _choiceCount -= 3;
+            pos = _choices[_choiceCount];
+            pc = _choices[_choiceCount + 1];
+            var mark = _choices[_choiceCount + 2];
+            while (_trailCount > mark)
+            {
+                _trailCount -= 2;
+                slots[_trail[_trailCount]] = _trail[_trailCount + 1];
+            }
         }
     }
 }

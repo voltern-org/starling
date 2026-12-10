@@ -52,5 +52,15 @@ public sealed class RegexProgram
         Reversed = reversed;
         LoopCount = loopCount;
         Repeats = repeats;
+        CodeArray = [.. code];
+        KlassArray = [.. klasses];
+        SubArray = [.. subs];
+        RepeatArray = [.. repeats];
     }
+
+    // Array copies for the matchers' inner loops.
+    internal RegexInst[] CodeArray { get; }
+    internal RegexCharClass[] KlassArray { get; }
+    internal RegexProgram[] SubArray { get; }
+    internal RegexRepeat[] RepeatArray { get; }
 }
