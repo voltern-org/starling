@@ -6488,6 +6488,13 @@ public sealed partial class JsVm
 
     private static int DoubleToInt32(double d)
     {
+        // Truncating to 64 bits and keeping the low 32 is the modulo 2^32 of
+        // §7.1.6 for every finite value below 2^63. NaN fails the comparison.
+        if (Math.Abs(d) < 9.2e18)
+        {
+            return unchecked((int)(long)d);
+        }
+
         if (double.IsNaN(d) || double.IsInfinity(d) || d == 0)
         {
             return 0;

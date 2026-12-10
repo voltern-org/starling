@@ -168,7 +168,7 @@ public sealed partial class JsVm
 
     internal static Cell JitUpvalueCell(IReadOnlyList<JsValue> upvalues, int index) => (Cell)upvalues[index].AsObject;
 
-    internal static int JitToInt32(double d) => ToInt32(JsValue.Number(d));
+    internal static int JitToInt32(double d) => DoubleToInt32(d);
 
     internal JsValue JitNewObject() => JsValue.Object(_runtime.Realm.NewOrdinaryObject());
 
