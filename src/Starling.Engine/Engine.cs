@@ -308,7 +308,7 @@ public sealed partial class StarlingEngine
         // additionally gated on HasLayout + an unchanged mutation version below.
         BoxLayoutHost? jsLayoutHost = null;
         // Scroll store for this render's layout passes — lets script reads of
-        // scrollWidth/scrollHeight (WP3) see real scrollable overflow even on
+        // scrollWidth/scrollHeight see real scrollable overflow even on
         // the headless path. No shell ever writes offsets here.
         var scrollState = new Starling.Layout.Scroll.ScrollStateStore();
         {

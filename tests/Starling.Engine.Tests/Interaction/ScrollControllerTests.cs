@@ -234,7 +234,7 @@ public sealed class ScrollControllerTests
             .Should().BeFalse();
     }
 
-    // ---- Delta units (Decision 3) -------------------------------------------
+    // ---- Delta units ---------------------------------------------------------
 
     [TestMethod]
     public void Line_deltas_convert_at_forty_css_px_per_line()
@@ -282,8 +282,8 @@ public sealed class ScrollControllerTests
     [TestMethod]
     public void Consumed_writes_set_the_pending_event_flag_only()
     {
-        // WP2 contract: the wheel path sets store flags and never dispatches —
-        // the frame pump (WP4) drains them.
+        // The wheel path sets store flags and never dispatches; the frame
+        // pump drains them.
         var f = Layout("""
             <body><div id=s style="overflow:auto;width:200px;height:100px">
               <div id=content style="height:500px"></div>

@@ -138,9 +138,9 @@ internal sealed class PositionLayout
             // is `(0, 0, cbWidth, cbHeight)` because `box.Frame` is in
             // parent-content-box coordinates already. With a store, the box
             // keeps its natural frame here and the positioning walk records
-            // StickyConstraints instead; the shift is paint-time arithmetic
-            // (scroll-model.md: layout frames never move, so the incremental
-            // reuse keys stay clean).
+            // StickyConstraints instead; the shift is paint-time arithmetic.
+            // Layout frames must not depend on scroll offsets, or a scroll
+            // would invalidate the incremental reuse keys.
             var (cbWidth, cbHeight) = ContainingBlockContentSizeOf(box.Parent);
             var cbLocal = new Rect(0, 0, cbWidth, cbHeight);
             var natural = NaturalFrameOf(box);
@@ -237,7 +237,7 @@ internal sealed class PositionLayout
 
         var props = PropsOf(box);
 
-        // Sticky constraints at layout time (scroll-model.md WP5): natural
+        // Sticky constraints at layout time: natural
         // frame, containing block, resolved insets, and the one scroller this
         // element binds to — everything scroll-time arithmetic needs, all in
         // the scroller's padding-box (scrollport-origin) space. Recorded every

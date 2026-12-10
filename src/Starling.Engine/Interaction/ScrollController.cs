@@ -19,17 +19,15 @@ namespace Starling.Engine;
 /// when nothing did.
 /// </summary>
 /// <remarks>
-/// <para>This replaces the per-panel offset dictionary and its direct-children
-/// content-extent guess: room-to-move now comes from the store's measured
-/// scrollport + scrollable overflow, so deep and positioned descendants count.</para>
+/// <para>Room to move comes from the store's measured scrollport and
+/// scrollable overflow, so deep and positioned descendants count.</para>
 /// <para>Writes only set store state (offset + pending-event flag). No event
 /// dispatch, no relayout — the caller schedules a repaint. Runs per wheel
 /// tick: the walk allocates nothing.</para>
 /// </remarks>
 public static class ScrollController
 {
-    /// <summary>CSS px per wheel line for non-precision ticks — the constant
-    /// both shells already used (scroll-model.md, Decision 3).</summary>
+    /// <summary>CSS px per wheel line for non-precision ticks.</summary>
     public const double LinePixels = 40d;
 
     /// <summary>
@@ -39,7 +37,7 @@ public static class ScrollController
     /// With <paramref name="precise"/> unset the deltas are wheel lines and
     /// are converted at <see cref="LinePixels"/> px per line; a precision
     /// (trackpad pixel) delta passes through unscaled when the input event
-    /// flags it (Decision 3). Returns true when any scroll container
+    /// flags it. Returns true when any scroll container
     /// consumed any of the delta.
     /// </summary>
     public static bool TryScroll(ScrollStateStore store, LayoutBox? hitBox, double deltaX, double deltaY, bool precise)

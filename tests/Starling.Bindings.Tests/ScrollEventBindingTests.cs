@@ -171,7 +171,7 @@ public sealed class ScrollEventBindingTests
         """);
 
         var el = doc.GetElementById("s")!;
-        // Host-side stand-in for a JS scrollTop write (the WP3 setter routes to
+        // Host-side stand-in for a JS scrollTop write (the setter routes to
         // the same store Write): the first scroll event writes the offset
         // again from inside its own dispatch.
         var rewrites = 0;

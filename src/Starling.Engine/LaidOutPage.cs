@@ -142,7 +142,7 @@ public sealed class LaidOutPage : IDisposable
     /// <see cref="ScrollState"/>'s per-element <c>position: sticky</c> paint
     /// shift (<c>GetStickyShift</c>), pre-bound like
     /// <see cref="ScrollOffsetLookup"/> so per-frame renders and hit tests do
-    /// not allocate a delegate per present (scroll-model.md WP5).
+    /// not allocate a delegate per present.
     /// </summary>
     public Func<Element, (double X, double Y)> StickyShiftLookup { get; }
 

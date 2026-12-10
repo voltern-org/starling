@@ -15,7 +15,7 @@ namespace Starling.Layout.Tests.Scroll;
 /// pass re-records only the scroll containers it actually re-laid (observed
 /// through the store's <see cref="ScrollStateStore.GeometryRecords"/> counter)
 /// and reconciles the document extent from the per-box extent caches. Also
-/// covers the two WP1 review minors: block-end padding joining scrollHeight,
+/// covers block-end padding joining scrollHeight,
 /// and the nesting-safe layout-pass gate.
 /// </summary>
 [TestClass]

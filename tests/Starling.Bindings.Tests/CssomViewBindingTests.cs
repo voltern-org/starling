@@ -98,7 +98,7 @@ public sealed class CssomViewBindingTests
             """).AsString.Should().Be("true:true");
     }
 
-    // ---- WP3: the scroll surface over a host with real scroll state --------
+    // ---- The scroll surface over a host with real scroll state -------------
     //
     // Geometry (document space at scroll zero, all CSS px):
     //   root scroller: 800x600 viewport over an 800x2000 page

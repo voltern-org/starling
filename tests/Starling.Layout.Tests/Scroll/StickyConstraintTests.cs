@@ -257,11 +257,11 @@ public sealed class StickyConstraintTests
         // With a store: natural frame, shift lives in the store.
         var (doc, root, store) = Layout(html);
         FindBox(root, El(doc, "st")).Frame.Y.Should().Be(0,
-            "scroll-model.md: with a scroller, layout frames never move — the shift is paint-time");
+            "with a scroll store, layout keeps the natural frame and the store holds the paint-time shift");
         store.GetStickyShift(El(doc, "st")).Should().Be((0d, 50d));
 
         // Without a store: the clamped-relative fallback shifts at layout,
-        // keeping static renders pixel-identical to the pre-scroll-model engine.
+        // so a static render still shows the sticky offset.
         var doc2 = HtmlParser.Parse(html);
         var root2 = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry())).LayoutDocument(doc2, Viewport);
         FindBox(root2, El(doc2, "st")).Frame.Y.Should().Be(50);
