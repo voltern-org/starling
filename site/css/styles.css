@@ -96,8 +96,12 @@ img { display: block; max-width: 100%; height: auto; }
 }
 .brand img { width: 26px; height: auto; }
 
-/* Sits beside the brand, closer than the bar's gap. */
+.brand, .version { flex: none; }
+
+/* Sits beside the brand, closer than the bar's gap, with its text on the name's baseline. */
 .version {
+  position: relative;
+  top: 0.15rem;
   margin-left: -18px;
   padding: 1px 7px;
   border: 1px solid var(--rule);
@@ -453,16 +457,20 @@ html.inspecting main h3 { outline: 1px dashed rgba(29, 88, 216, 0.35); outline-o
   .use { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* The header's links need this much room beside the name, the version and the Inspect button. */
+@media (max-width: 720px) {
+  .bar nav { display: none; }
+  .inspect-toggle { margin-left: auto; }
+}
+
 @media (max-width: 640px) {
   .tabs { grid-template-columns: 1fr; }
   body { font-size: 16px; }
   .bar { gap: 16px; padding-top: 14px; padding-bottom: 14px; }
   .version { margin-left: -6px; }
-  .bar nav { display: none; }
   .gallery { grid-template-columns: minmax(0, 1fr); }
   .gallery-more a { aspect-ratio: auto; align-items: center; padding: 16px 20px; }
   .parts { grid-template-columns: minmax(0, 1fr); }
-  .inspect-toggle { margin-left: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
