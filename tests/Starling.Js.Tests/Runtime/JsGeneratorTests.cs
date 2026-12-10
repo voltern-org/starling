@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Js.Bytecode;
+using Starling.Js.Jit;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 namespace Starling.Js.Tests.Runtime;
@@ -374,6 +375,41 @@ public class JsGeneratorTests
             out
         ");
         r.AsString.Should().Be("123");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Generators_stepped_by_loops_close_throw_and_resume_like_native_resumes(bool compiled)
+    {
+        // Loops step a parked generator in place after its first resume, so
+        // each case resumes it several times. Expected values come from Node.js.
+        var program = new JsParser("""
+            var log = [];
+            function* counted(n, tag) { try { for (let i = 0; i < n; i++) yield i; } finally { log.push(tag + ':finally'); } }
+            var s = 0; for (const v of counted(10, 'a')) { if (v === 3) break; s += v; } log.push('a:' + s);
+            function* thrower() { yield 1; throw new TypeError('boom'); }
+            var t = thrower(); try { for (const v of t) log.push('b:' + v); } catch (e) { log.push('b:' + e.name + ':' + e.message); }
+            log.push('b:done=' + t.next().done);
+            var it; function* reenter() { try { it.next(); } catch (e) { yield e.name; } }
+            it = reenter(); for (var k = 0; k < 2; k++) { var r = it.next(); log.push('c:' + r.value + '/' + r.done); }
+            try { for (const v of counted(5, 'd')) { if (v === 2) throw new RangeError('stop'); } } catch (e) { log.push('d:' + e.name); }
+            function* inner() { yield 1; yield 2; return 'r'; }
+            function* outer() { for (const v of inner()) yield v * 10; const r = yield* inner(); yield r; }
+            var o = []; for (const v of outer()) o.push(v); log.push('e:' + o.join(','));
+            var g = outer(); var o2 = []; for (;;) { var x = g.next(); if (x.done) break; o2.push(x.value); } log.push('e2:' + o2.join(','));
+            var h = counted(10, 'f'); for (const v of h) { if (v === 1) break; }
+            log.push('f:' + JSON.stringify(h.next()));
+            var h2 = counted(10, 'g'); h2.next(); h2.next(); try { h2.throw(new Error('x')); } catch (e) { log.push('g:' + e.message); } log.push('g:' + h2.next().done);
+            function* echo() { let v = 0; for (;;) { v = yield v; if (v === undefined) return 'end'; } }
+            var ec = echo(); ec.next(); var sum = 0; for (let i = 1; i <= 5; i++) sum += ec.next(i).value; log.push('h:' + sum + ':' + JSON.stringify(ec.next()));
+            log.join('|');
+            """).ParseProgram();
+        var result = new JsVm(new JsRuntime()) { JitMode = compiled ? JitMode.Eager : JitMode.Off }.Run(JsCompiler.CompileForEval(program));
+
+        result.AsString.Should().Be(
+            "a:finally|a:3|b:1|b:TypeError:boom|b:done=true|c:TypeError/false|c:undefined/true|d:finally|d:RangeError"
+            + "|e:10,20,1,2,r|e2:10,20,1,2,r|f:finally|f:{\"done\":true}|g:finally|g:x|g:true|h:15:{\"value\":\"end\",\"done\":true}");
     }
 
     private static JsValue Eval(string src)
