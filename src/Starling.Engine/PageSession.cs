@@ -502,7 +502,7 @@ public sealed partial class PageSession : IAsyncDisposable
                     // Paint now, before the rest of the load mutates the page. Only the pixels leave the session.
                     if (LoadFrame is { } receive)
                     {
-                        var frame = _engine.RenderViewport(page, (float)options.DeviceScaleFactor, editing: null);
+                        var frame = _engine.RenderViewport(page, (float)options.DeviceScaleFactor, editing: null, ScrollbarMode.Overlay);
                         framePublished = true;
                         receive(frame);
                     }

@@ -125,4 +125,27 @@ public sealed class PageSessionLoadFrameTests
         imageArea.Should().Equal(Red);
         below.Should().Be(Blue);
     }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-auto", "3.1")]
+    public async Task The_first_frame_of_a_tall_page_shows_the_viewport_thumb()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Page("/tall", $"<style>body {{ margin: 0; height: 300px; background: blue }}</style><script defer src='{Late}'></script>");
+        server.Raw(Late, () => ImageRouteServer.Response(200, "text/javascript", ""u8.ToArray()));
+        server.Hold(Late);
+        var received = new TaskCompletionSource<RenderedBitmap>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16))
+        {
+            LoadFrame = frame => received.TrySetResult(frame),
+        };
+
+        await session.NavigateAsync(server.Origin + "/tall").WaitAsync(TimeSpan.FromSeconds(10));
+        using var frame = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        server.Release(Late);
+
+        frame.GetPixel(95, 8).Should().NotBe(Blue, "the thumb sits at the top of the right edge");
+        frame.GetPixel(50, 8).Should().Be(Blue, "the bar paints only at the edge");
+        frame.GetPixel(95, 50).Should().Be(Blue, "the thumb is shorter than the track");
+    }
 }

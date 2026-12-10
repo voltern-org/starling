@@ -6,9 +6,10 @@ namespace Starling.Dom;
 
 /// <summary>How a page host paints the frames of one document.</summary>
 /// <param name="Paint">Paints the document that a frame element shows into a bitmap of
-/// its content box, given in CSS pixels. Null when the frame shows nothing.</param>
+/// its content box, given in CSS pixels, with the scrollbars of the given mode. Null when
+/// the frame shows nothing.</param>
 /// <param name="ContentVersion">Advances whenever any frame of the document would paint differently.</param>
-public sealed record FrameSurfaceHost(Func<Element, int, int, DecodedImage?> Paint, Func<int> ContentVersion);
+public sealed record FrameSurfaceHost(Func<Element, int, int, ScrollbarMode, DecodedImage?> Paint, Func<int> ContentVersion);
 
 /// <summary>
 /// The paint-time view of the documents that <c>&lt;iframe&gt;</c> elements show.
@@ -39,13 +40,14 @@ public static class FrameSurfaces
     }
 
     /// <summary>The pixels of the document <paramref name="frame"/> shows, painted at
-    /// <paramref name="width"/> by <paramref name="height"/> CSS pixels. Null when the
-    /// frame's document has no host or the frame shows nothing.</summary>
-    public static DecodedImage? Snapshot(Element frame, int width, int height)
+    /// <paramref name="width"/> by <paramref name="height"/> CSS pixels with the scrollbars of
+    /// <paramref name="scrollbars"/>. Null when the frame's document has no host or the frame
+    /// shows nothing.</summary>
+    public static DecodedImage? Snapshot(Element frame, int width, int height, ScrollbarMode scrollbars)
     {
         ArgumentNullException.ThrowIfNull(frame);
         return frame.OwnerDocument is { } document && Hosts.TryGetValue(document, out var host)
-            ? host.Paint(frame, width, height)
+            ? host.Paint(frame, width, height, scrollbars)
             : null;
     }
 

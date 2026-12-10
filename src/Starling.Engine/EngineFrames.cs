@@ -247,7 +247,7 @@ public sealed partial class StarlingEngine
             return Frame(element) is { } frame && ReferenceEquals(frame.Document, document) ? frame.ScriptLayout(container) : null;
         }
 
-        private DecodedImage? Paint(Element element, int width, int height)
+        private DecodedImage? Paint(Element element, int width, int height, ScrollbarMode scrollbars)
         {
             if (Frame(element) is not { } frame)
             {
@@ -257,7 +257,7 @@ public sealed partial class StarlingEngine
             // A frame that navigated after load paints before its resources arrive.
             // Their arrival changes the frame's version, which repaints it.
             _ = frame.LoadAsync(CancellationToken.None);
-            return frame.Paint(width, height);
+            return frame.Paint(width, height, scrollbars);
         }
 
         private IEnumerable<Element> Containers(Document document)
@@ -338,7 +338,7 @@ public sealed partial class StarlingEngine
             private Starling.Layout.Incremental.LayoutSession? _layoutSession;
             private Task? _load;
             private int _loadedCount;
-            private (int Version, int Width, int Height, DecodedImage Image)? _painted;
+            private (int Version, int Width, int Height, ScrollbarMode Scrollbars, DecodedImage Image)? _painted;
 
             // The layout of the container document, once the frame has a window.
             private BoxLayoutHost? _container;
@@ -485,12 +485,14 @@ public sealed partial class StarlingEngine
                 }
             }
 
-            /// <summary>The document laid out with the frame's content box as its viewport.
-            /// A frame that has not changed since its last paint reuses that paint.</summary>
-            public DecodedImage Paint(int width, int height)
+            /// <summary>The document laid out with the frame's content box as its viewport, with the
+            /// scrollbars of <paramref name="scrollbars"/>. A frame that has not changed since its last
+            /// paint in the same mode reuses that paint.</summary>
+            public DecodedImage Paint(int width, int height, ScrollbarMode scrollbars)
             {
                 var version = ContentVersion;
-                if (_painted is { } painted && painted.Version == version && painted.Width == width && painted.Height == height)
+                if (_painted is { } painted && painted.Version == version && painted.Width == width && painted.Height == height
+                    && painted.Scrollbars == scrollbars)
                 {
                     return painted.Image;
                 }
@@ -504,9 +506,9 @@ public sealed partial class StarlingEngine
                     var scroll = _scrollState.Root;
                     var bitmap = _owner._engine._painter.PaintCpuViewport(
                         _layout.Materialized.Root, new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, width, height), _owner._rasterScale,
-                        _images, _webFonts, _scrollState);
+                        _images, _webFonts, _scrollState, styleOverride: null, editing: null, paintOrder: null, overlay: null, scrollbars);
                     var image = DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
-                    _painted = (ContentVersion, width, height, image);
+                    _painted = (ContentVersion, width, height, scrollbars, image);
                     return image;
                 }
                 finally

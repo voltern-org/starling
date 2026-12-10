@@ -102,7 +102,7 @@ public sealed class ScrollStateStore
         public bool Pending;            // scroll event owed to this target
         public int Generation;          // last layout pass that measured this entry
         public int MovedAt;             // OffsetVersion after the offset last moved
-        public ScrollbarAxes Bars;      // axes whose scrollbar the geometry can show
+        public ScrollbarAxes Bars;      // when each axis shows its scrollbar
         public int GeometryAt;          // GeometryVersion after the bar geometry last changed
     }
 
@@ -344,9 +344,11 @@ public sealed class ScrollStateStore
 
     /// <summary>
     /// Bumps every time the geometry of a scrollbar can change: the document scroller's scrollport
-    /// or scroll range changes, or a scroll container's scrollport, its scroll range on an axis whose
-    /// overflow is <c>auto</c> or <c>scroll</c>, or those axes change, or such a container's entry is
-    /// added or dropped. Readers that cache scrollbar paint compare it to detect a stale cache.
+    /// or scroll range changes, an axis of a scroll container starts or stops showing a bar, the
+    /// scrollport or scroll range of an axis that shows one changes, or a container that shows a bar
+    /// is dropped. An axis whose overflow is <c>scroll</c> always shows one, and an axis whose overflow
+    /// is <c>auto</c> shows one while it has a scroll range. Readers that cache scrollbar paint compare
+    /// it to detect a stale cache.
     /// </summary>
     public int GeometryVersion { get; private set; }
 
@@ -446,10 +448,9 @@ public sealed class ScrollStateStore
         var known = _entries.TryGetValue(element, out var e);
         var port = e.PortW != scrollportWidth || e.PortH != scrollportHeight;
         var changed = known
-            ? e.Bars != bars
-              || (bars & ScrollbarAxes.Horizontal) != 0 && (port || e.RangeX != rangeX)
-              || (bars & ScrollbarAxes.Vertical) != 0 && (port || e.RangeY != rangeY)
-            : bars != ScrollbarAxes.None;
+            ? AxisChanged(e.Bars.PaintsX(e.RangeX), bars.PaintsX(rangeX), port || e.RangeX != rangeX)
+              || AxisChanged(e.Bars.PaintsY(e.RangeY), bars.PaintsY(rangeY), port || e.RangeY != rangeY)
+            : bars.Paints(rangeX, rangeY);
         if (changed)
         {
             e.GeometryAt = ++GeometryVersion;
@@ -463,6 +464,9 @@ public sealed class ScrollStateStore
         e.Generation = _generation;
         _entries[element] = e;
     }
+
+    private static bool AxisChanged(bool painted, bool paints, bool geometryChanged)
+        => painted != paints || (paints && geometryChanged);
 
     /// <summary>Record the document scroller's geometry (scrollport = viewport,
     /// overflow = page extent).</summary>
@@ -553,7 +557,7 @@ public sealed class ScrollStateStore
             if (e.Generation != _generation)
             {
                 _entries.Remove(el);
-                if (e.Bars != ScrollbarAxes.None)
+                if (e.Bars.Paints(e.RangeX, e.RangeY))
                 {
                     _barsDroppedAt = ++GeometryVersion;
                 }
@@ -633,7 +637,7 @@ public sealed class ScrollStateStore
             return;
         }
 
-        if (e.Bars != ScrollbarAxes.None)
+        if (e.Bars.Paints(e.RangeX, e.RangeY))
         {
             _barsDroppedAt = ++GeometryVersion;
         }

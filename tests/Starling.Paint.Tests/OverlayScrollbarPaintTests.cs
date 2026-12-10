@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.PropertiesValues;
+using Starling.Dom;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Scroll;
@@ -78,6 +79,7 @@ public sealed class OverlayScrollbarPaintTests
     [DataRow(";overflow:clip", 300, DisplayName = "overflow clip")]
     [DataRow(";scrollbar-width:none", 300, DisplayName = "scrollbar-width none")]
     [DataRow("", 20, DisplayName = "no overflow")]
+    [DataRow(";overflow:scroll;scrollbar-width:none", 20, DisplayName = "overflow scroll with scrollbar-width none")]
     public void Box_without_a_scrolling_interface_paints_no_bar(string scrollerStyle, int contentHeight)
     {
         using var bitmap = Render(Page(scrollerStyle, contentHeight));
@@ -319,19 +321,132 @@ public sealed class OverlayScrollbarPaintTests
     }
 
     [TestMethod]
-    [DataRow(double.NaN, 60, 240, 0, 6, DisplayName = "NaN scrollport width")]
-    [DataRow(60, double.PositiveInfinity, 240, 0, 6, DisplayName = "infinite scrollport height")]
-    [DataRow(60, 60, double.NaN, 0, 6, DisplayName = "NaN range")]
-    [DataRow(60, 60, double.PositiveInfinity, 0, 6, DisplayName = "infinite range")]
-    [DataRow(60, 60, 240, double.NaN, 6, DisplayName = "NaN offset")]
-    [DataRow(60, 60, 240, double.NegativeInfinity, 6, DisplayName = "infinite offset")]
-    [DataRow(60, 60, 240, 0, double.NaN, DisplayName = "NaN thickness")]
-    [DataRow(60, 60, 240, 0, double.PositiveInfinity, DisplayName = "infinite thickness")]
-    public void Geometry_with_a_non_finite_input_is_null(double width, double height, double max, double offset, double thickness)
+    public void Rtl_scroller_paints_its_vertical_thumb_at_the_left_padding_edge()
     {
-        var geometry = ScrollbarGeometry.Create(ScrollAxis.Vertical, new Rect(0, 0, width, height), ScrollRange.Of(0, max), offset, thickness,
-            otherAxisShown: false);
+        using var bitmap = Render(Page(";direction:rtl"));
 
-        geometry.Should().BeNull();
+        bitmap.GetPixel(5, 10).Should().NotBe(White, "the thumb is at the top of the left edge");
+        bitmap.GetPixel(55, 10).Should().Be(White, "no bar paints at the right edge");
+        bitmap.GetPixel(30, 10).Should().Be(White, "the bar paints only at the edge");
+    }
+
+    [TestMethod]
+    public void Rtl_scroller_with_both_bars_leaves_the_bottom_left_corner_empty()
+    {
+        using var bitmap = Render(Page(";direction:rtl;overflow-x:scroll;scrollbar-color:rgb(255,0,0) rgb(0,0,255)"));
+
+        bitmap.GetPixel(5, 10).Should().Be(Red, "the vertical thumb is at the left edge");
+        bitmap.GetPixel(5, 55).Should().Be(White, "neither track enters the corner");
+        bitmap.GetPixel(13, 55).Should().Be(Blue, "the horizontal track starts past the corner");
+        bitmap.GetPixel(55, 55).Should().Be(Blue, "the horizontal track reaches the right edge");
+        bitmap.GetPixel(55, 10).Should().Be(White, "no vertical bar paints at the right edge");
+    }
+
+    [TestMethod]
+    public void Rtl_root_keeps_the_viewport_bar_at_the_right()
+    {
+        using var bitmap = Render("<html dir=rtl><body style='margin:0;height:300px'></body></html>");
+
+        bitmap.GetPixel(95, 10).Should().NotBe(White);
+        bitmap.GetPixel(5, 10).Should().Be(White);
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-scroll", "3.1")]
+    public void Scroll_box_without_overflow_paints_tracks_in_its_track_colour_and_no_thumb()
+    {
+        using var bitmap = Render(Page(";overflow:scroll;scrollbar-color:rgb(255,0,0) rgb(0,0,255)", contentHeight: 20));
+
+        bitmap.GetPixel(55, 10).Should().Be(Blue, "the vertical track shows");
+        bitmap.GetPixel(30, 55).Should().Be(Blue, "the horizontal track shows");
+        bitmap.GetPixel(55, 55).Should().Be(White, "neither track enters the corner");
+        BitmapPixels.CountExact(bitmap, 255, 0, 0).Should().Be(0, "no thumb shows without a scroll range");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-scroll", "3.1")]
+    public void Scroll_box_without_overflow_paints_a_default_track_and_no_thumb()
+    {
+        using var bitmap = Render(Page(";overflow-x:hidden;overflow-y:scroll", contentHeight: 20));
+
+        bitmap.GetPixel(55, 10).Should().NotBe(White, "the track shows in the default colour");
+        bitmap.GetPixel(55, 40).Should().Be(bitmap.GetPixel(55, 10), "the track is one colour, with no thumb");
+        bitmap.GetPixel(30, 55).Should().Be(White, "the hidden axis shows no bar");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-scroll", "3.1")]
+    public void Overflowing_scroll_box_paints_its_thumb_over_a_default_track()
+    {
+        using var bitmap = Render(Page(";overflow-x:hidden;overflow-y:scroll"));
+
+        bitmap.GetPixel(55, 40).Should().NotBe(White, "the track shows below the thumb");
+        bitmap.GetPixel(55, 10).Should().NotBe(bitmap.GetPixel(55, 40), "the thumb paints over the track");
+    }
+
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#valdef-overflow-scroll", "3.1")]
+    public void Viewport_with_overflow_scroll_paints_a_track_on_a_short_page()
+    {
+        using var bitmap = Render("<html style='overflow-y:scroll'><body style='margin:0'></body></html>");
+
+        bitmap.GetPixel(95, 10).Should().NotBe(White, "the viewport track shows without overflow");
+        bitmap.GetPixel(95, 60).Should().Be(bitmap.GetPixel(95, 10), "no thumb shows");
+        bitmap.GetPixel(50, 10).Should().Be(White);
+    }
+
+    [TestMethod]
+    [DataRow(double.NaN, 60, 240, 0, DisplayName = "NaN scrollport width")]
+    [DataRow(60, double.PositiveInfinity, 240, 0, DisplayName = "infinite scrollport height")]
+    [DataRow(60, 60, double.NaN, 0, DisplayName = "NaN range")]
+    [DataRow(60, 60, double.PositiveInfinity, 0, DisplayName = "infinite range")]
+    [DataRow(60, 60, 240, double.NaN, DisplayName = "NaN offset")]
+    [DataRow(60, 60, 240, double.NegativeInfinity, DisplayName = "infinite offset")]
+    public void Geometry_with_a_non_finite_input_shows_no_bar(double width, double height, double max, double offset)
+    {
+        var scroll = new ScrollState(0, offset, width, height, ScrollRange.None, ScrollRange.Of(0, max), PendingEvent: false);
+
+        var geometry = ScrollbarGeometry.Of(new Rect(0, 0, width, height), scroll, StyleOf(Page(";overflow:scroll")));
+
+        geometry.Vertical.Should().BeNull();
+        geometry.Horizontal.Should().BeNull();
+    }
+
+    [TestMethod]
+    public void Geometry_of_an_rtl_scroller_places_its_bars_at_the_left_and_bottom()
+    {
+        var scroll = new ScrollState(0, 0, 60, 60, ScrollRange.Of(0, 240), ScrollRange.Of(0, 240), PendingEvent: false);
+
+        var geometry = ScrollbarGeometry.Of(new Rect(10, 20, 60, 60), scroll, StyleOf(Page(";direction:rtl")));
+
+        geometry.Vertical!.Value.Track.Should().Be(new Rect(12, 22, 6, 48));
+        geometry.Vertical!.Value.Thumb.Should().Be(new Rect(12, 22, 6, 16));
+        geometry.Horizontal!.Value.Track.Should().Be(new Rect(20, 72, 48, 6));
+    }
+
+    private static ScrollbarStyle StyleOf(string html)
+    {
+        var document = HtmlParser.Parse(html);
+        var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance) { ScrollState = new ScrollStateStore() };
+        var root = engine.LayoutDocument(document, new LayoutSize(100, 80));
+        return ScrollbarStyle.ForElement(Find(root, document.GetElementById("sc")!)!.Style!)!;
+    }
+
+    private static Starling.Layout.Box.Box? Find(Starling.Layout.Box.Box box, Element element)
+    {
+        if (ReferenceEquals(box.Element, element))
+        {
+            return box;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (Find(child, element) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 }

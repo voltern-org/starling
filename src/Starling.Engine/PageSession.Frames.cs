@@ -117,7 +117,7 @@ public sealed partial class PageSession
             if (AnimationDamage(page, inputs, damaged) is { } region && _retainedFrame is { } last
                 && last.Inputs.ScrollGeometryVersion == inputs.ScrollGeometryVersion
                 && _painter.RepaintCpuViewportRegion(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
-                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, last.Pixels, region, Paint.DisplayList.ScrollbarMode.Overlay))
+                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, last.Pixels, region, ScrollbarMode.Overlay))
             {
                 pixels = last.Pixels;
                 frame = new RenderedBitmap(last.Width, last.Height, pixels.ToArray());
@@ -125,14 +125,14 @@ public sealed partial class PageSession
             else
             {
                 frame = _painter.PaintCpuViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
-                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, Paint.DisplayList.ScrollbarMode.Overlay);
+                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, ScrollbarMode.Overlay);
             }
         }
         else
         {
             _animatedInk.Clear();
             frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay, Paint.DisplayList.ScrollbarMode.Overlay);
+                paintStyle, editing, _displayList, overlay, ScrollbarMode.Overlay);
         }
 
         if (pixels is null)
@@ -181,7 +181,7 @@ public sealed partial class PageSession
 
             var bounds = new Starling.Layout.Rect(left, top, right - left, bottom - top);
             return _painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay, retained.Pixels, bounds, Paint.DisplayList.ScrollbarMode.Overlay);
+                paintStyle, editing, _displayList, overlay, retained.Pixels, bounds, ScrollbarMode.Overlay);
         }
     }
 

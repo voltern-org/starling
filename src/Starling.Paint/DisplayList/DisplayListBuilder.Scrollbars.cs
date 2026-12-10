@@ -27,7 +27,7 @@ public sealed partial class DisplayListBuilder
             || EffectiveStyle(box, styleOverride) is not { } style || !IsSelfVisible(box, styleOverride)
             || element.ParentNode is Document
             || !store.TryGet(element, out var scroll)
-            || !ScrollbarStyle.TryResolve(style, out var bar))
+            || ScrollbarStyle.ForElement(style) is not { } bar)
         {
             return;
         }
@@ -35,16 +35,15 @@ public sealed partial class DisplayListBuilder
         var frameX = state.OriginX + box.Frame.X;
         var frameY = state.OriginY + box.Frame.Y;
         var (scrollport, radii) = OverflowClipShape.Of(box, style, frameX, frameY);
-        var showsX = ShowsBar(style.Get(PropertyId.OverflowX), scroll.RangeX);
-        var showsY = ShowsBar(style.Get(PropertyId.OverflowY), scroll.RangeY);
-        if (!showsX && !showsY)
+        var geometry = ScrollbarGeometry.Of(scrollport, scroll, bar);
+        if (geometry is { Horizontal: null, Vertical: null })
         {
             return;
         }
 
         var start = list.Items.Count;
         list.Add(new PushClip(scrollport, radii));
-        EmitBars(list, scrollport, scroll, showsX, showsY, bar, state.Current, state.Cull);
+        EmitBars(list, geometry, bar, state.Current, state.Cull);
         if (list.Items.Count == start + 1)
         {
             list.TruncateTo(start);
@@ -57,14 +56,13 @@ public sealed partial class DisplayListBuilder
     /// <summary>
     /// Paints the viewport's scrollbars against <paramref name="canvas"/>, the viewport in page
     /// coordinates. [Spec] CSS Overflow 3 §3.3: the viewport takes the root element's overflow,
-    /// or the body's when the root's is visible, and visible there means auto. [Spec] CSS
+    /// or the body's when the root's is visible. [Spec] CSS
     /// Scrollbars 1 §2 and §3: the root element's scrollbar-color and scrollbar-width apply to
     /// the viewport, and the body's do not.
     /// </summary>
     private void EmitViewportScrollbars(Box root, DisplayList list, Rect canvas, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
-        if (OverlayScrollbars is not { } store || EffectiveStyle(root, styleOverride) is not { } rootStyle
-            || !ScrollbarStyle.TryResolve(rootStyle, out var bar))
+        if (OverlayScrollbars is not { } store || EffectiveStyle(root, styleOverride) is not { } rootStyle)
         {
             return;
         }
@@ -76,38 +74,19 @@ public sealed partial class DisplayListBuilder
             overflowStyle = bodyStyle;
         }
 
-        var scroll = store.Root;
-        var showsX = ShowsViewportBar(overflowStyle.Get(PropertyId.OverflowX), scroll.RangeX);
-        var showsY = ShowsViewportBar(overflowStyle.Get(PropertyId.OverflowY), scroll.RangeY);
-        if (showsX || showsY)
+        if (ScrollbarStyle.ForViewport(rootStyle, overflowStyle) is { } bar)
         {
-            EmitBars(list, canvas, scroll, showsX, showsY, bar, Matrix2D.Identity, cull);
+            EmitBars(list, ScrollbarGeometry.Of(canvas, store.Root, bar), bar, Matrix2D.Identity, cull);
         }
     }
 
-    private static void EmitBars(DisplayList list, Rect scrollport, ScrollState scroll, bool showsX, bool showsY, ScrollbarStyle bar,
-        Matrix2D current, Rect? cull)
+    private static void EmitBars(DisplayList list, ScrollbarGeometry geometry, ScrollbarStyle bar, Matrix2D current, Rect? cull)
     {
-        var vertical = showsY ? ScrollbarGeometry.Create(ScrollAxis.Vertical, scrollport, scroll.RangeY, scroll.OffsetY, bar.ThicknessPx, showsX) : null;
-        var horizontal = showsX ? ScrollbarGeometry.Create(ScrollAxis.Horizontal, scrollport, scroll.RangeX, scroll.OffsetX, bar.ThicknessPx, showsY) : null;
-
-        // A bar takes the corner only when the other bar paints. When neither fits beside the
-        // other, the vertical bar is tried alone first.
-        if (showsY && horizontal is null)
-        {
-            vertical = ScrollbarGeometry.Create(ScrollAxis.Vertical, scrollport, scroll.RangeY, scroll.OffsetY, bar.ThicknessPx, otherAxisShown: false);
-        }
-
-        if (showsX && vertical is null)
-        {
-            horizontal = ScrollbarGeometry.Create(ScrollAxis.Horizontal, scrollport, scroll.RangeX, scroll.OffsetX, bar.ThicknessPx, otherAxisShown: false);
-        }
-
-        EmitBar(list, vertical, bar, current, cull);
-        EmitBar(list, horizontal, bar, current, cull);
+        EmitBar(list, geometry.Vertical, bar.TrackColor(bar.Axes.Vertical), bar, current, cull);
+        EmitBar(list, geometry.Horizontal, bar.TrackColor(bar.Axes.Horizontal), bar, current, cull);
     }
 
-    private static void EmitBar(DisplayList list, ScrollbarGeometry? geometry, ScrollbarStyle bar, Matrix2D current, Rect? cull)
+    private static void EmitBar(DisplayList list, ScrollbarGeometry.Bar? geometry, CssColor? track, ScrollbarStyle bar, Matrix2D current, Rect? cull)
     {
         if (geometry is not { } bars)
         {
@@ -116,22 +95,16 @@ public sealed partial class DisplayListBuilder
 
         var radius = bar.ThicknessPx / 2;
         var radii = CornerRadii.Uniform(radius, radius, radius, radius);
-        if (bar.TrackColor is { } track)
+        if (track is { } trackColor)
         {
-            Emit(list, new FillRoundedRect(bars.Track, radii, track), bars.Track, current, cull);
+            Emit(list, new FillRoundedRect(bars.Track, radii, trackColor), bars.Track, current, cull);
         }
 
-        Emit(list, new FillRoundedRect(bars.Thumb, radii, bar.ThumbColor), bars.Thumb, current, cull);
+        if (bars.Thumb is { } thumb)
+        {
+            Emit(list, new FillRoundedRect(thumb, radii, bar.ThumbColor), thumb, current, cull);
+        }
     }
-
-    // CSS Overflow 3 §3.1: auto shows the scrolling mechanism only when there is overflow, and
-    // hidden and clip show none.
-    private static bool ShowsBar(CssValue? overflow, ScrollRange range)
-        => range.Length > 0 && overflow is CssKeyword { Name: var name }
-           && (name.Equals("auto", StringComparison.OrdinalIgnoreCase) || name.Equals("scroll", StringComparison.OrdinalIgnoreCase));
-
-    private static bool ShowsViewportBar(CssValue? overflow, ScrollRange range)
-        => ShowsBar(overflow, range) || (range.Length > 0 && IsVisible(overflow));
 
     private static bool IsVisible(CssValue? overflow)
         => overflow is CssKeyword { Name: var name } && name.Equals("visible", StringComparison.OrdinalIgnoreCase);

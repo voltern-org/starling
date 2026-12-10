@@ -157,7 +157,7 @@ public sealed class Painter
 
     /// <summary>
     /// Paint an existing layout to CPU pixels using the page's scroll offsets, at <paramref name="scale"/>
-    /// device pixels per CSS pixel. The bitmap size is <see cref="CpuViewportPixelSize"/>.
+    /// device pixels per CSS pixel, with no scrollbars. The bitmap size is <see cref="CpuViewportPixelSize"/>.
     /// </summary>
     public RenderedBitmap PaintCpuViewport(
         Starling.Layout.Box.BlockBox root,
@@ -167,7 +167,7 @@ public sealed class Painter
         FontFaceRegistry? webFonts = null,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
         => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null, editing: null, paintOrder: null,
-            overlay: null);
+            overlay: null, ScrollbarMode.None);
 
     /// <summary>A null override for a box preserves its laid-out style. Overrides must preserve geometry.
     /// A null <paramref name="editing"/> draws no selection, composition or caret. A frame with neither
@@ -180,7 +180,7 @@ public sealed class Painter
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
         Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder,
-        IReadOnlyList<DisplayItem>? overlay, ScrollbarMode scrollbars = ScrollbarMode.None)
+        IReadOnlyList<DisplayItem>? overlay, ScrollbarMode scrollbars)
     {
         ArgumentNullException.ThrowIfNull(root);
         var bars = OverlayScrollbarState(scrollbars, scrollState);
@@ -235,7 +235,7 @@ public sealed class Painter
         RetainedDisplayList displayList, object builtFrom, IReadOnlySet<Element>? changing,
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
-        Func<Starling.Layout.Box.Box, ComputedStyle?> styleOf, ScrollbarMode scrollbars = ScrollbarMode.None)
+        Func<Starling.Layout.Box.Box, ComputedStyle?> styleOf, ScrollbarMode scrollbars)
     {
         ArgumentNullException.ThrowIfNull(displayList);
         var list = displayList.Frame(builtFrom, changing, root, viewport, styleOf, images,
@@ -259,7 +259,7 @@ public sealed class Painter
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
         Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder,
-        IReadOnlyList<DisplayItem>? overlay, byte[] pixels, LayoutRect region, ScrollbarMode scrollbars = ScrollbarMode.None)
+        IReadOnlyList<DisplayItem>? overlay, byte[] pixels, LayoutRect region, ScrollbarMode scrollbars)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(pixels);
@@ -307,7 +307,7 @@ public sealed class Painter
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
         Func<Starling.Layout.Box.Box, ComputedStyle?> styleOf, byte[] pixels, LayoutRect region,
-        ScrollbarMode scrollbars = ScrollbarMode.None)
+        ScrollbarMode scrollbars)
     {
         ArgumentNullException.ThrowIfNull(displayList);
         ArgumentNullException.ThrowIfNull(pixels);

@@ -1690,7 +1690,7 @@ public sealed partial class DisplayListBuilder
     /// edge position) is cropped by slicing the source rectangle, so the blit
     /// never paints past the content edge.
     /// </summary>
-    private static void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    private void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
         // object-fit positions the replaced content inside the content box
         // (frame minus border and padding).
@@ -1707,7 +1707,8 @@ public sealed partial class DisplayListBuilder
         var source = imageBox.Source ?? imageBox.Element switch
         {
             { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
-            { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH)),
+            { LocalName: "iframe" or "object" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH),
+                OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay),
             _ => null,
         };
         if (source is null || source is DecodedImage { Width: <= 0 } or DecodedImage { Height: <= 0 })
