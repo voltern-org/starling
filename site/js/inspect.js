@@ -83,8 +83,8 @@
     }
   });
 
-  addEventListener("scroll", () => { if (on && target) { show(target); } }, { passive: true });
-  addEventListener("resize", () => { if (on && target) { show(target); } });
+  addEventListener("scroll", () => { if (target) { show(target); } }, { passive: true });
+  addEventListener("resize", () => { if (target) { show(target); } });
 
   // On first load, trace the headline once so the idea is visible without a click.
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -92,6 +92,7 @@
   if (!reduce && h1 && innerWidth > 640) {
     addEventListener("load", () => {
       layer.classList.add("intro");
+      target = h1;
       show(h1);
       setTimeout(() => {
         if (!on) {
