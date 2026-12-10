@@ -3,6 +3,7 @@ using Starling.Js.Bytecode;
 using Starling.Js.Jit;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -483,6 +484,66 @@ public class JsGeneratorTests
                 run.Should().Throw<OperationCanceledException>($"{mode} must stop {source}");
             }
         }
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-generator.prototype.next", "27.5.1.2 %GeneratorPrototype%.next ( value )")]
+    public void Generators_stepped_by_next_calls_in_compiled_loops_match_the_interpreter()
+    {
+        // Compiled loops run the generator's compiled body and keep plain
+        // results unallocated. The part before the first '#' comes from
+        // Node.js; the stacks after it must match between the two modes.
+        const string Source = """
+            var log = [], stacks = [];
+            function* count(n) { for (let i = 0; i < n; i++) yield i; return 'end'; }
+            function sum(it) { let s = 0; for (;;) { const r = it.next(); if (r.done) { log.push('ret:' + r.value); break; } s = (s + r.value) | 0; } return s; }
+            log.push('a:' + sum(count(3000)));
+            var it = count(5), last; for (var k = 0; k < 9; k++) { last = it.next(); } log.push('a2:' + JSON.stringify(last));
+            let held; { const g = count(4); for (;;) { held = g.next(); if (held.done) break; } } log.push('a3:' + JSON.stringify(held) + ':' + (typeof held));
+            var kept = []; { const g = count(3); for (;;) { const r = g.next(); kept.push(r); if (r.done) break; } } log.push('a4:' + kept.map(function (r) { return r.value + '/' + r.done; }).join(',') + ':' + (kept[0] !== kept[1]));
+            function* bad() { for (let i = 0; i < 10; i++) { if (i === 4) null.x; yield i; } }
+            try { sum(bad()); } catch (e) { log.push('b:' + e.name); stacks.push(e.stack); }
+            function* fin(out) { try { for (let i = 0; ; i++) yield i; } finally { out.push('fin'); } }
+            var fo = []; var f = fin(fo); var fs = 0; for (var k = 0; k < 6; k++) { fs += f.next().value; }
+            log.push('c:' + fs + ':' + JSON.stringify(f.return(7)) + ':' + fo.join() + ':' + JSON.stringify(f.next()));
+            function* catcher() { for (let i = 0; ; i++) { try { yield i; } catch (e) { yield 'caught:' + e.message; } } }
+            var ct = catcher(), cs = []; for (var k = 0; k < 5; k++) { cs.push(ct.next().value); } cs.push(ct.throw(new Error('x')).value); for (var k = 0; k < 3; k++) { cs.push(ct.next().value); }
+            log.push('d:' + cs.join());
+            var self; function* reenter() { for (let i = 0; i < 6; i++) { if (i === 3) { try { self.next(); } catch (e) { yield e.name; } } yield i; } }
+            self = reenter(); var rs = []; for (;;) { const r = self.next(); if (r.done) break; rs.push(r.value); } log.push('e:' + rs.join());
+            function* inner() { for (let i = 0; i < 3; i++) yield 'in' + i; return 'ir'; }
+            function* outer() { for (let i = 0; i < 2; i++) yield i; const v = yield* inner(); yield v; }
+            var os = []; { const o = outer(); for (;;) { const r = o.next(); if (r.done) break; os.push(r.value); } } log.push('f:' + os.join());
+            var GP = Object.getPrototypeOf(count(0)); var orig = GP.next, ps = [];
+            { const p = count(100); for (let k = 0; k < 8; k++) { if (k === 4) { GP.next = function () { return { value: 'patched', done: false }; }; } const r = p.next(); ps.push(r.value); } GP.next = orig; ps.push(p.next().value); }
+            log.push('g:' + ps.join());
+            function* two(n) { for (let i = 0; i < n; i++) { yield i; yield -i; } }
+            log.push('h:' + sum(two(500)));
+            function* sent() { let t = 0; for (;;) { const v = yield t; if (v === undefined) return t; t += v; } }
+            var sg = sent(); sg.next(); var sv; for (var k = 1; k <= 100; k++) { sv = sg.next(k); } log.push('i:' + sv.value + ':' + JSON.stringify(sg.next()));
+            function* getter(o) { for (let i = 0; i < 3; i++) yield o.v; }
+            var go = { get v() { const c = {}; Error.captureStackTrace(c); return c.stack.split('\n').length; } };
+            { const gg = getter(go); let lines = []; for (;;) { const r = gg.next(); if (r.done) break; lines.push(r.value); } stacks.push(lines.join()); }
+            function* thrower() { yield 1; throw new RangeError('late'); }
+            try { sum(thrower()); } catch (e) { log.push('j:' + e.name + ':' + e.message); stacks.push(e.stack); }
+            function* caught() { for (let i = 0; i < 6; i++) { try { yield i; if (i === 3) null.x; } catch (e) { yield 'c:' + e.name; } } }
+            var ks = []; { const kg = caught(); for (;;) { const r = kg.next(); if (r.done) break; ks.push(r.value); } } log.push('k:' + ks.join());
+            log.join('|') + '#' + stacks.join('#');
+            """;
+        var vms = new[] { JitMode.Off, JitMode.Eager }.Select(mode => new JsVm(new JsRuntime()) { JitMode = mode }).ToArray();
+        var results = vms.Select(vm => vm.Run(JsCompiler.CompileForEval(new JsParser(Source).ParseProgram())).AsString).ToArray();
+
+        results[0].Split('#')[0].Should().Be(
+            "ret:end|a:4498500|a2:{\"done\":true}|a3:{\"value\":\"end\",\"done\":true}:object"
+            + "|a4:0/false,1/false,2/false,end/true:true|b:TypeError|c:15:{\"value\":7,\"done\":true}:fin:{\"done\":true}"
+            + "|d:0,1,2,3,4,caught:x,5,6,7|e:0,1,2,TypeError,3,4,5|f:0,1,in0,in1,in2,ir"
+            + "|g:0,1,2,3,patched,patched,patched,patched,4|ret:undefined|h:0|i:5050:{\"value\":5050,\"done\":true}|j:RangeError:late"
+            + "|k:0,1,2,3,c:TypeError,4,5");
+        results[0].Should().Contain("at bad").And.Contain("at sum").And.Contain("#4,4,4#");
+        results[1].Should().Be(results[0]);
+        var steps = ((JsFunction)vms[1].Realm.GlobalObject.Get("count").AsObject).Body.JitState?.Generator;
+        steps.Should().NotBeNull("compiled loops step count through its compiled body");
+        steps!.Compilations.Should().BePositive();
     }
 
     private static JsValue Eval(string src)

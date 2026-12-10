@@ -151,6 +151,7 @@ internal sealed partial class LoopCompiler
             }
 
             compiler.WidenKinds();
+            compiler.ChooseVirtualResults();
 
             return compiler.Emit();
         }

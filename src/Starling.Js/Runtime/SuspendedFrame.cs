@@ -23,6 +23,10 @@ public sealed class SuspendedFrame
     public bool Completed { get; private set; }
     public JsValue ReturnValue { get; private set; } = JsValue.Undefined;
     public bool ThrewUncaught { get; private set; }
+
+    /// <summary>The throw that ended the body, when <see cref="ThrewUncaught"/>.
+    /// Rethrowing it keeps the frames it has collected for <c>e.stack</c>.</summary>
+    internal JsThrow? Thrown { get; private set; }
     public JsVm Vm { get; }
 
     internal bool Suspended { get; private set; }
@@ -168,6 +172,7 @@ public sealed class SuspendedFrame
         catch (JsThrow ex)
         {
             SetThrew(ex.Value);
+            Thrown = ex;
         }
         catch (Exception ex)
         {

@@ -126,7 +126,7 @@ public static class GeneratorIntrinsics
                 gen.Done = true;
                 if (frame.ThrewUncaught)
                 {
-                    throw new JsThrow(frame.ReturnValue);
+                    throw frame.Thrown ?? new JsThrow(frame.ReturnValue);
                 }
 
                 value = frame.ReturnValue;

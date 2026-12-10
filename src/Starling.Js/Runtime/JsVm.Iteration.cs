@@ -45,15 +45,31 @@ public sealed partial class JsVm
     }
 
     /// <summary>A <c>CallMethod</c> of the realm's original
-    /// %GeneratorPrototype%.next on a parked generator: makes the generator's
-    /// frame current, as a trampolined call does. False, with nothing
+    /// %GeneratorPrototype%.next on a parked generator: runs its compiled
+    /// body when it has one, or else makes the generator's frame current, as
+    /// a trampolined call does. False, with nothing
     /// consumed, when the call must take the native path.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool TryResumeGeneratorNext(JsValue receiver, JsValue[] args, CallFrame caller, int ip, int sp, int maxSp)
     {
-        if (!receiver.IsObject || receiver.AsObject is not JsGenerator gen
-            || !TryResumeGeneratorInline(gen, args.Length > 0 ? args[0] : JsValue.Undefined,
-                caller, ip, sp, maxSp, FrameDisposition.InlineGeneratorNext))
+        if (!receiver.IsObject || receiver.AsObject is not JsGenerator gen)
+        {
+            return false;
+        }
+
+        var sent = args.Length > 0 ? args[0] : JsValue.Undefined;
+        caller.Ip = ip;
+        caller.Sp = sp;
+        caller.MaxSp = maxSp;
+        if (TryResumeCompiledGenerator(gen, sent, caller, loop: null, out var yielded))
+        {
+            // The caller stays current and reloads its state from the frame.
+            PushFrame(caller, IteratorIntrinsics.MakeResult(_runtime.Realm, yielded, done: false));
+            ReturnArgs(args);
+            return true;
+        }
+
+        if (!TryResumeGeneratorInline(gen, sent, caller, ip, sp, maxSp, FrameDisposition.InlineGeneratorNext))
         {
             return false;
         }

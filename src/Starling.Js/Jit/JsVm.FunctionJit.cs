@@ -230,6 +230,16 @@ public sealed partial class JsVm
             return CallScriptFromCompiled(frames, fn, thisV, args);
         }
 
+        if (callee.IsObject && ReferenceEquals(callee.AsObject, _runtime.Realm.GeneratorNext))
+        {
+            // The generator's frame joins the frame chain as an interpreted call's would.
+            frames.Records[frames.Depth - 1].CallIp = ip;
+            if (TryJitGeneratorNext(frames, callee, thisV, args, out var stepped))
+            {
+                return stepped;
+            }
+        }
+
         return CallOtherFromCompiled(frames, callee, thisV, args);
     }
 
@@ -241,6 +251,11 @@ public sealed partial class JsVm
     /// trampolined frame instead of a native barrier.</summary>
     internal bool JitLoopCall(JitFrameStack frames, JsValue callee, JsValue thisV, JsValue[] args, out JsValue result)
     {
+        if (TryJitGeneratorNext(frames, callee, thisV, args, out result))
+        {
+            return true;
+        }
+
         if (IsTrampolinable(callee, out var fn))
         {
             if (fn.ConstructorKind != ClassConstructorKind.None || frames.LogicalLimit <= frames.Depth)

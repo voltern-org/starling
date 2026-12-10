@@ -147,6 +147,7 @@ internal sealed partial class LoopCompiler
         }
 
         EmitCommonPrologue(usesTdz);
+        EmitVirtualResultsPrologue();
         EmitEntryGuards();
         if (_generator)
         {
@@ -310,6 +311,25 @@ internal sealed partial class LoopCompiler
         if (_function && EmitFunctionOp(insn, out var fallsThrough))
         {
             return fallsThrough;
+        }
+
+        if (_fusedReads.Contains(insn.Ip))
+        {
+            return FallThrough(insn);
+        }
+
+        if (insn.Op is Opcode.LoadLocal or Opcode.LoadLocalChecked && EmitVirtualRead(insn))
+        {
+            return FallThrough(insn);
+        }
+
+        if (insn.Op is Opcode.DeclareLocal or Opcode.DeclareLocalTdz)
+        {
+            EmitClearVirtual(insn);
+        }
+        else if (insn.Op == Opcode.StoreLocal && EmitVirtualStore(insn))
+        {
+            return FallThrough(insn);
         }
 
         var top = _stack.Count - 1;
@@ -1103,6 +1123,7 @@ internal sealed partial class LoopCompiler
             return;
         }
 
+        EmitMaterializeResults();
         if (_generator)
         {
             EmitGeneratorExitStack(entries);
@@ -2684,6 +2705,7 @@ internal sealed partial class LoopCompiler
         var slow = _il.DefineLabel();
         var done = _il.DefineLabel();
         StoreIp(insn.Next);
+        EmitVirtualCall(insn, first, calleeDepth, result, done);
 
         if (argc <= JitFunctionEntry.MaxFixedArity && _stack[calleeDepth] is InLocal { Kind: LocalKind.Value })
         {
