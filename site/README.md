@@ -74,5 +74,5 @@ Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` W
 - `js/engines.js` runs "Compare with your browser". `js/samples.js` holds its sample pages.
 - `engine/` holds the WebAssembly module and the NetWasm runtime that loads it.
 - `fonts/` holds Schibsted Grotesk and JetBrains Mono, self-hosted under the SIL Open Font License. Geist, Geist Mono, and Open Sans are there for the pages that the live areas draw.
-- `img/` holds the logo and the link preview image.
+- `img/` holds the logo, the link preview image, and `favicon.svg`. The favicon is the logo with light ink for a dark tab strip. The logo keeps dark ink because the pages are always light.
 - `img/samples/` holds captures from running sample browsers against the local website preview. ImGui was captured on Linux; the other samples were captured on macOS.

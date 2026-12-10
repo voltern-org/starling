@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 849 912" role="img" aria-label="Starling logo">
   <style>
-    /* Dark ink on light backgrounds, light ink on dark — adapts to the viewer. */
+    /* The site's pages are light in every colour scheme, so the ink stays dark. */
     path { fill: #14161d; }
-    @media (prefers-color-scheme: dark) { path { fill: #e8ecf6; } }
   </style>
   <g transform="translate(0,912) scale(0.1,-0.1)" stroke="none">
     <path d="M1492 9049 c-6 -41 -16 -165 -23 -277 -18 -303 7 -649 67 -909 15
