@@ -1505,4 +1505,36 @@ public class InlineCacheProtoHazardTests
             return seen.join(',') + '|' + sum;
         })();").AsString.Should().Be("8001,4600,got|3000");
     }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-array-exotic-objects", "10.4.2 Array Exotic Objects")]
+    [SpecFact]
+    public void Array_reads_and_writes_at_one_site_keep_length_and_elements_live()
+    {
+        // With a length in Object.prototype's storage, one read site sees
+        // arrays of different lengths, an object that
+        // inherits from an array, and a method on Array.prototype that is
+        // replaced; one write site stores to a far-sparse element by name.
+        Eval(@"(function () {
+            function len(o) { return o.length; }
+            function el(o) { return o['100']; }
+            function put(o, v) { o['100'] = v; }
+            Object.prototype.length = -1000;
+            var s = 0;
+            for (var i = 0; i < 50; i++) { var a = []; a.length = i; s += len(a); }
+            var arr = [1, 2, 3];
+            var heir = Object.create(arr);
+            s += len(heir) + len(arr);
+            var sparse = []; sparse[100] = 'x';
+            for (var j = 0; j < 20; j++) { el(sparse); put(sparse, j); }
+            Object.defineProperty(sparse, '100', { writable: false, configurable: false });
+            put(sparse, 'no');
+            sparse.length = 0;
+            var push = Array.prototype.push;
+            Array.prototype.push = function () { return 'mine'; };
+            var replaced = [].push(1);
+            Array.prototype.push = push;
+            delete Object.prototype.length;
+            return s + '|' + el([]) + '|' + sparse.length + ',' + sparse[100] + '|' + replaced + [].push(1, 2);
+        })();").AsString.Should().Be("1231|undefined|101,19|mine2");
+    }
 }

@@ -42,6 +42,11 @@ internal sealed class Shape
     /// starts here.</summary>
     public static readonly Shape Root = new();
 
+    /// <summary>The empty root shape of array exotic objects. A separate tree
+    /// keeps an inline cache filled from an ordinary object from matching an
+    /// array, which owns <c>length</c> and its elements outside its storage.</summary>
+    public static readonly Shape ArrayRoot = new();
+
     private readonly Shape? _parent;
     private readonly string? _key;   // key added relative to _parent; null only for the root
     private readonly byte _flags;    // attributes of the added data property

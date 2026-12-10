@@ -54,7 +54,7 @@ public sealed class JsArray : JsObject
     /// of materializing dense hole placeholders.</summary>
     private const uint MaxDenseGap = 64;
 
-    public JsArray(JsRealm realm) : base(realm.ArrayPrototype) { _realm = realm; DisableInlineCache(); }
+    public JsArray(JsRealm realm) : base(realm.ArrayPrototype) { _realm = realm; UseArrayStorage(); }
 
     /// <summary>%Array.prototype% is itself an array exotic object (§23.1.3)
     /// — this overload exists for realm bootstrap, before
@@ -64,7 +64,7 @@ public sealed class JsArray : JsObject
     {
         _realm = realm;
         _ = asIntrinsicPrototype;
-        DisableInlineCache();
+        UseArrayStorage();
     }
 
     /// <summary>Create an empty array whose dense backing is pre-sized to
@@ -74,7 +74,7 @@ public sealed class JsArray : JsObject
     public JsArray(JsRealm realm, int capacity) : base(realm.ArrayPrototype)
     {
         _realm = realm;
-        DisableInlineCache();
+        UseArrayStorage();
         if (capacity > 0)
         {
             _items.EnsureCapacity(capacity);
@@ -84,7 +84,7 @@ public sealed class JsArray : JsObject
     public JsArray(JsRealm realm, IReadOnlyList<JsValue> items) : base(realm.ArrayPrototype)
     {
         _realm = realm;
-        DisableInlineCache();
+        UseArrayStorage();
         _items.EnsureCapacity(items.Count);
         for (var i = 0; i < items.Count; i++)
         {
@@ -93,6 +93,21 @@ public sealed class JsArray : JsObject
 
         _length = (uint)_items.Count;
     }
+
+    /// <summary>Lets inline caches read the named properties in storage, such as
+    /// methods on %Array.prototype%. <c>length</c> and the elements live outside
+    /// storage and may also be stored on a prototype, so the VM never caches a
+    /// lookup of those names through an array (<see cref="IsOwnExoticName"/>).</summary>
+    private void UseArrayStorage()
+    {
+        AdoptShape(Shape.ArrayRoot, []);
+        ExposeOnlyUnshadowedNames();
+    }
+
+    /// <summary>Whether <paramref name="name"/> is <c>length</c> or an array
+    /// index: a name an array answers without its storage.</summary>
+    internal static bool IsOwnExoticName(string name)
+        => name == "length" || IsArrayIndex(name, out _);
 
     /// <summary>The array length clamped to int for native-side consumers.
     /// See <see cref="LengthLong"/> for the authoritative value.</summary>

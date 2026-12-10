@@ -198,7 +198,9 @@ public sealed partial class JsVm
     {
         for (var o = proto; o is not null; o = o.Prototype)
         {
-            if (!o.SupportsInlineCache)
+            // An array's [[Set]] of length or an element depends on state
+            // outside its storage, which the epoch does not track.
+            if (!o.SupportsInlineCache || o is JsArray)
             {
                 return false;
             }
@@ -213,6 +215,12 @@ public sealed partial class JsVm
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private JsValue LoadPropertyOutOfLine(Chunk chunk, int cacheId, int nameIndex, JsObject o, string name)
     {
+        if (o is JsArray array && JsArray.IsOwnExoticName(name))
+        {
+            // §10.4.2: length is an own data property of every array.
+            return name == "length" ? JsValue.Number(array.LengthLong) : AbstractOperations.Get(this, o, name);
+        }
+
         var shape = o.Shape;
         if (shape is null || !o.SupportsInlineCache)
         {
@@ -244,7 +252,7 @@ public sealed partial class JsVm
         var epoch = JsObject.ProtoEpoch;
         for (var holder = proto; holder is not null; holder = holder.Prototype)
         {
-            if (!holder.SupportsInlineCache)
+            if (!holder.SupportsInlineCache || (holder is JsArray && JsArray.IsOwnExoticName(name)))
             {
                 return AbstractOperations.Get(this, o, name);
             }
@@ -303,8 +311,11 @@ public sealed partial class JsVm
             return;
         }
 
+        // A far-sparse array element sits in storage, but a write to it is the
+        // array's to validate.
         var after = o.Shape;
-        if (after is null || !o.SupportsInlineCache || !after.TryGet(name, out var p) || !p.Writable)
+        if (after is null || !o.SupportsInlineCache || (o is JsArray && JsArray.IsOwnExoticName(name))
+            || !after.TryGet(name, out var p) || !p.Writable)
         {
             return;
         }
@@ -2037,6 +2048,19 @@ public sealed partial class JsVm
 
                     case Opcode.NewArray:
                         Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(new JsArray(_runtime.Realm)));
+                        break;
+
+                    case Opcode.ArrayAppend:
+                        {
+                            // Stack: [target, value] -> [target]
+                            var value = Pop(stack, ref sp);
+                            ((JsArray)stack[sp - 1].AsObject).Append(value);
+                            break;
+                        }
+
+                    case Opcode.ArrayAppendHole:
+                        // Stack: [target] -> [target]
+                        ((JsArray)stack[sp - 1].AsObject).AppendHole();
                         break;
 
 
@@ -3839,17 +3863,6 @@ public sealed partial class JsVm
                     }
                     break;
                 }
-            case Opcode.ArrayAppend:
-                {
-                    // Stack: [target, value] -> [target]
-                    var value = Pop(stack, ref sp);
-                    ((JsArray)stack[sp - 1].AsObject).Append(value);
-                    break;
-                }
-            case Opcode.ArrayAppendHole:
-                // Stack: [target] -> [target]
-                ((JsArray)stack[sp - 1].AsObject).AppendHole();
-                break;
             case Opcode.RestObject:
                 {
                     var excludedCount = ReadU16(code, ref ip);

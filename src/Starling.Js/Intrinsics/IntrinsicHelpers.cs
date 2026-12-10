@@ -72,7 +72,7 @@ internal static class IntrinsicHelpers
         ArgumentNullException.ThrowIfNull(realm);
         ArgumentNullException.ThrowIfNull(target);
 
-        var shape = Shape.Root;
+        var shape = target is JsArray ? Shape.ArrayRoot : Shape.Root;
         var slots = new JsValue[members.Length];
         for (var i = 0; i < members.Length; i++)
         {
