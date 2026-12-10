@@ -29,7 +29,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     // left-to-right. We resolve each JS index by .NET group NAME for named
     // groups and by .NET positional number for unnamed groups, so
     // Group(jsIndex) always returns the JS-correct capture.
-    private readonly string[] _groupKey;
+    private readonly int[] _groupNumber;
 
     // Metadata mirrors the Pike VM form exactly (the source of truth).
     private readonly string _source;
@@ -65,7 +65,12 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     {
         _regex = regex;
         _sticky = sticky;
-        _groupKey = groupKey;
+        _groupNumber = new int[groupKey.Length];
+        for (var i = 0; i < groupKey.Length; i++)
+        {
+            _groupNumber[i] = regex.GroupNumberFromName(groupKey[i]);
+        }
+
         _source = pikeForm.Source;
         _flags = pikeForm.Flags;
         _captureCount = pikeForm.CaptureCount;
@@ -523,7 +528,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             return null;
         }
 
-        return new DotNetRegexMatch(m, input, _groupKey);
+        return new DotNetRegexMatch(m, input, _groupNumber);
     }
 
     public bool ExecSpans(string input, int start, int[] spanBuffer, out int matchStart, out int matchEnd)
@@ -540,6 +545,29 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             return false;
         }
 
+        if (_captureCount == 0)
+        {
+            // No groups to report: a ValueMatch gives the span without
+            // allocating a Match. EnumerateMatches(span, startat) runs the same
+            // scan as Match(string, startat), with anchors and lookbehind
+            // relative to the whole input.
+            foreach (var vm in _regex.EnumerateMatches(input, start))
+            {
+                if (_sticky && vm.Index != start)
+                {
+                    break;
+                }
+
+                spanBuffer[0] = matchStart = vm.Index;
+                spanBuffer[1] = matchEnd = vm.Index + vm.Length;
+                return true;
+            }
+
+            matchStart = -1;
+            matchEnd = -1;
+            return false;
+        }
+
         var m = _regex.Match(input, start);
         if (!m.Success || (_sticky && m.Index != start))
         {
@@ -551,12 +579,12 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         // Group 0 is the whole match.
         spanBuffer[0] = m.Index;
         spanBuffer[1] = m.Index + m.Length;
+        var groups = m.Groups;
         for (int i = 1; i <= _captureCount; i++)
         {
-            // _groupKey routes JS index → .NET group key (name for named,
-            // positional number for unnamed), the same resolution Group/
-            // GroupSpan use, so the JS numbering stays correct.
-            var g = i < _groupKey.Length ? m.Groups[_groupKey[i]] : null;
+            // _groupNumber routes JS index → .NET group number, the same
+            // resolution Group/GroupSpan use, so the JS numbering stays correct.
+            var g = groups[_groupNumber[i]];
             int si = i * 2;
             if (g is { Success: true })
             {
@@ -581,13 +609,13 @@ public sealed class DotNetRegexMatch : IRegexMatch
 {
     private readonly Match _match;
     private readonly string _input;
-    private readonly string[] _groupKey;
+    private readonly int[] _groupNumber;
 
-    internal DotNetRegexMatch(Match match, string input, string[] groupKey)
+    internal DotNetRegexMatch(Match match, string input, int[] groupNumber)
     {
         _match = match;
         _input = input;
-        _groupKey = groupKey;
+        _groupNumber = groupNumber;
     }
 
     public int Start => _match.Index;
@@ -618,12 +646,11 @@ public sealed class DotNetRegexMatch : IRegexMatch
 
     private Group? ResolveGroup(int jsIndex)
     {
-        if (jsIndex < 0 || jsIndex >= _groupKey.Length)
+        if (jsIndex < 0 || jsIndex >= _groupNumber.Length)
         {
             return null;
         }
-        // Group key is the .NET group name (named) or positional number (unnamed).
-        // Match.Groups[string] resolves both names and numeric strings.
-        return _match.Groups[_groupKey[jsIndex]];
+
+        return _match.Groups[_groupNumber[jsIndex]];
     }
 }
