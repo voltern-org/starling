@@ -195,9 +195,15 @@ public readonly struct JsValue : IEquatable<JsValue>
     public string AsString => Kind == JsValueKind.String
         ? Str
         : throw new InvalidOperationException($"value is {Kind}, not String");
+    // Only Object(JsObject) makes an Object value, so the cast cannot fail.
+    // The throw sits in a helper so that property reads inline this getter.
     public JsObject AsObject => Kind == JsValueKind.Object
-        ? (JsObject)_ref!
-        : throw new InvalidOperationException($"value is {Kind}, not Object");
+        ? Unsafe.As<JsObject>(_ref!)
+        : ThrowNotKind<JsObject>(Kind, "Object");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static T ThrowNotKind<T>(JsValueKind kind, string expected)
+        => throw new InvalidOperationException($"value is {kind}, not {expected}");
     public JsSymbol AsSymbol => Kind == JsValueKind.Symbol
         ? (JsSymbol)_ref!
         : throw new InvalidOperationException($"value is {Kind}, not Symbol");
