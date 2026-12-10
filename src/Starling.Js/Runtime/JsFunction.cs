@@ -219,6 +219,14 @@ public sealed class JsFunction : JsObject
     }
 
     public JsFunction(string name, FunctionCode code, int arityDeclared, IReadOnlyList<JsValue> upvalues)
+        : this(name, code, arityDeclared, upvalues, prototype: null)
+    {
+    }
+
+    // Takes the [[Prototype]] at construction: a later SetPrototypeOf moves the
+    // object to dictionary mode, where no inline cache can read `fn.call`.
+    private JsFunction(string name, FunctionCode code, int arityDeclared, IReadOnlyList<JsValue> upvalues, JsObject? prototype)
+        : base(prototype)
     {
         Name = name ?? throw new ArgumentNullException(nameof(name));
         Code = code ?? throw new ArgumentNullException(nameof(code));
@@ -245,7 +253,17 @@ public sealed class JsFunction : JsObject
     {
         ArgumentNullException.ThrowIfNull(realm);
         ArgumentNullException.ThrowIfNull(template);
-        var fn = new JsFunction(template.Name, template.Code, template.ArityDeclared, upvalues)
+        // §27.5.1.1/§27.6.1.1/§27.7.1.1 — generator/async function objects
+        // inherit from their kind's function prototype (which carries the
+        // @@toStringTag consulted by Object.prototype.toString).
+        var functionPrototype = template.Kind switch
+        {
+            JsFunctionKind.Generator => realm.GeneratorFunctionPrototype,
+            JsFunctionKind.Async => realm.AsyncFunctionPrototype,
+            JsFunctionKind.AsyncGenerator => realm.AsyncGeneratorFunctionPrototype,
+            _ => realm.FunctionPrototype,
+        };
+        var fn = new JsFunction(template.Name, template.Code, template.ArityDeclared, upvalues, functionPrototype)
         {
             ConstructorKind = template.ConstructorKind,
             // HomeObject is copied through to the instance so per-call closures
@@ -259,17 +277,6 @@ public sealed class JsFunction : JsObject
             // function's body with its own realm active (cross-realm execution).
             Realm = realm,
         };
-        // §27.5.1.1/§27.6.1.1/§27.7.1.1 — generator/async function objects
-        // inherit from their kind's function prototype (which carries the
-        // @@toStringTag consulted by Object.prototype.toString).
-        fn.SetPrototypeOf(template.Kind switch
-        {
-            JsFunctionKind.Generator => realm.GeneratorFunctionPrototype,
-            JsFunctionKind.Async => realm.AsyncFunctionPrototype,
-            JsFunctionKind.AsyncGenerator => realm.AsyncGeneratorFunctionPrototype,
-            _ => realm.FunctionPrototype,
-        });
-
         // Own-property creation order is observable (Object.getOwnPropertyNames
         // / Reflect.ownKeys) and the spec fixes it as length, then name, then
         // prototype: OrdinaryFunctionCreate (§10.2.3) sets "length" first, the
