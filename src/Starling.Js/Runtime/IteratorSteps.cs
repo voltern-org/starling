@@ -21,12 +21,22 @@ internal static class IteratorSteps
     /// <c>done</c> or <c>value</c> marks the record done, so a surrounding
     /// IteratorClose does not call <c>return</c>.</summary>
     internal static bool StepValue(JsRealm realm, JsVm? vm, ref IteratorRecord record, out JsValue value)
+        => Step(realm, vm, ref record, readDoneValue: false, out value);
+
+    /// <summary>The step of §27.1.6.2.1 %AsyncFromSyncIteratorPrototype%.next:
+    /// <see cref="StepValue"/>, except that a done result's <c>value</c> is
+    /// read too, because §27.1.6.4 AsyncFromSyncIteratorContinuation awaits it
+    /// whether or not the iterator is done.</summary>
+    internal static bool StepWithDoneValue(JsRealm realm, JsVm? vm, ref IteratorRecord record, out JsValue value)
+        => Step(realm, vm, ref record, readDoneValue: true, out value);
+
+    private static bool Step(JsRealm realm, JsVm? vm, ref IteratorRecord record, bool readDoneValue, out JsValue value)
     {
         bool hasValue;
         try
         {
-            hasValue = TryBuiltinStep(realm, vm, record, out value, out var handled)
-                || (!handled && GenericStep(realm, vm, record, out value));
+            hasValue = TryBuiltinStep(realm, vm, record, readDoneValue, out value, out var handled)
+                || (!handled && GenericStep(realm, vm, record, readDoneValue, out value));
         }
         catch
         {
@@ -79,12 +89,12 @@ internal static class IteratorSteps
         return true;
     }
 
-    private static bool GenericStep(JsRealm realm, JsVm? vm, IteratorRecord record, out JsValue value)
+    private static bool GenericStep(JsRealm realm, JsVm? vm, IteratorRecord record, bool readDoneValue, out JsValue value)
     {
         var result = AbstractOperations.IteratorNext(realm, vm, record);
         if (AbstractOperations.IteratorComplete(vm, result))
         {
-            value = JsValue.Undefined;
+            value = readDoneValue ? AbstractOperations.IteratorValue(vm, result) : JsValue.Undefined;
             return false;
         }
 
@@ -95,7 +105,7 @@ internal static class IteratorSteps
     /// <summary>Steps a built-in iterator whose <c>next</c> is original.
     /// <paramref name="handled"/> is false when the record does not qualify
     /// and the caller must take the generic step.</summary>
-    private static bool TryBuiltinStep(JsRealm realm, JsVm? vm, IteratorRecord record, out JsValue value, out bool handled)
+    private static bool TryBuiltinStep(JsRealm realm, JsVm? vm, IteratorRecord record, bool readDoneValue, out JsValue value, out bool handled)
     {
         handled = true;
         if (record.NextMethod.IsObject && record.Iterator.IsObject)
@@ -117,14 +127,18 @@ internal static class IteratorSteps
                         case GeneratorStep.Yield:
                             return true;
                         case GeneratorStep.Done:
-                            value = JsValue.Undefined;
+                            if (!readDoneValue)
+                            {
+                                value = JsValue.Undefined;
+                            }
+
                             return false;
                         default:
                             // yield* passed the inner result object on: read it
                             // as IteratorComplete and IteratorValue would.
                             if (AbstractOperations.IteratorComplete(vm, value))
                             {
-                                value = JsValue.Undefined;
+                                value = readDoneValue ? AbstractOperations.IteratorValue(vm, value) : JsValue.Undefined;
                                 return false;
                             }
 

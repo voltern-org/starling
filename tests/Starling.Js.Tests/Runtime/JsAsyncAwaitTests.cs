@@ -430,6 +430,30 @@ public class JsAsyncAwaitTests
         runtime.GetGlobal("r").AsNumber.Should().Be(4498500);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-asyncfromsynciteratorcontinuation", "27.1.6.4 AsyncFromSyncIteratorContinuation")]
+    [SpecFact]
+    public void For_await_over_a_sync_iterator_rejects_with_a_rejected_value_in_the_done_step()
+    {
+        var (runtime, _) = Eval(@"
+            var closed = false;
+            var iterable = {
+                [Symbol.iterator]() {
+                    return {
+                        next() { return { done: true, value: Promise.reject('x') }; },
+                        return() { closed = true; return {}; }
+                    };
+                }
+            };
+            (async function() {
+                for await (const v of iterable) { }
+                return 'completed';
+            })().then(
+                function(v) { globalThis.r = v; },
+                function(e) { globalThis.r = 'err:' + e + '|closed:' + closed; });
+        ");
+        runtime.GetGlobal("r").AsString.Should().Be("err:x|closed:false");
+    }
+
     private static (JsRuntime runtime, JsValue result) Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

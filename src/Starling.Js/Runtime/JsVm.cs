@@ -3800,11 +3800,11 @@ public sealed partial class JsVm
                         // §27.1.6.2.1 %AsyncFromSyncIteratorPrototype%.next:
                         // IteratorNext on the sync iterator, then
                         // AsyncFromSyncIteratorContinuation reads done and value
-                        // (§7.4.8 IteratorStepValue does both), awaits the
-                        // value (it may be a thenable) and rebuilds
+                        // even when done is true, awaits the value (it may
+                        // be a thenable) and rebuilds
                         // {value: awaited, done} for the loop's await.
                         var record = handle.Record;
-                        var hasValue = IteratorSteps.StepValue(_runtime.Realm, this, ref handle.Record, out var stepValue);
+                        var hasValue = IteratorSteps.StepWithDoneValue(_runtime.Realm, this, ref handle.Record, out var stepValue);
                         Push(frame, ref stack, ref sp, ref maxSp,
                             JsValue.Object(WrapSyncIteratorValue(stepValue, !hasValue, record)));
                     }
