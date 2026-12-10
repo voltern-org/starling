@@ -224,8 +224,9 @@ internal static class FetchBodies
     }
 
     /// <summary>A byte stream fed by a response body arriving on the network.
-    /// Each pull reads once from the network off the script thread and
-    /// enqueues what arrived, so nothing is read ahead of script.
+    /// The network reads ahead of script into a bounded buffer, and each pull
+    /// enqueues everything buffered as one chunk (Fetch §4.7 "HTTP-network
+    /// fetch", Streams §9.1.1 "pull from bytes").
     /// <paramref name="finished"/> runs on the script thread once the body ends,
     /// errors or is canceled.</summary>
     public static NetworkBody FromNetwork(JsRuntime runtime, NetworkResponse response, Stream body, Action finished) =>
@@ -236,7 +237,12 @@ internal static class FetchBodies
     /// shuts down.</summary>
     internal sealed class NetworkBody
     {
-        private const int ChunkSize = 64 * 1024;
+        private const int ReadSize = 64 * 1024;
+
+        // Fetch §4.7: the user agent suspends the network read while its buffer
+        // holds more than an upper limit of its choosing, and resumes below a
+        // lower limit. Starling uses one limit for both.
+        private const int BufferLimit = 1024 * 1024;
 
         private readonly JsRuntime _runtime;
         private readonly NetworkResponse _response;
@@ -245,7 +251,16 @@ internal static class FetchBodies
         private readonly ReadableStream _stream;
         private readonly CancellationTokenSource _cancel = new();
         private readonly CancellationTokenRegistration _shutdown;
-        private readonly byte[] _buffer = new byte[ChunkSize];
+        private readonly byte[] _readBuffer = new byte[ReadSize];
+
+        // Shared by the network reader and the script thread.
+        private readonly Lock _lock = new();
+        private byte[] _buffered = [];
+        private int _bufferedLength;
+        private NetworkEnd _end;
+        private Action? _waitingPull;
+        private TaskCompletionSource? _resume;
+
         private int _released;
         private bool _finishedRan;
 
@@ -265,6 +280,8 @@ internal static class FetchBodies
             _stream = stream;
             Body = FetchBody.FromStream(stream);
             _shutdown = WebSocketBinding.Lifetime(runtime).Register(Release);
+            var token = _cancel.Token;
+            _ = Task.Run(() => ReadFromNetworkAsync(token), CancellationToken.None);
         }
 
         public FetchBody Body { get; }
@@ -281,50 +298,150 @@ internal static class FetchBodies
             Finish();
         }
 
+        private enum NetworkEnd
+        {
+            Open = 0,
+            Done,
+            Failed,
+        }
+
+        private async Task ReadFromNetworkAsync(CancellationToken token)
+        {
+            var end = NetworkEnd.Failed;
+            try
+            {
+                while (true)
+                {
+                    await WhenBelowLimitAsync(token).ConfigureAwait(false);
+                    var read = await _source.ReadAsync(_readBuffer, token).ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        end = NetworkEnd.Done;
+                        break;
+                    }
+
+                    Append(_readBuffer.AsSpan(0, read));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or ObjectDisposedException)
+            {
+            }
+
+            Action? pull;
+            lock (_lock)
+            {
+                _end = end;
+                pull = _waitingPull;
+                _waitingPull = null;
+            }
+
+            pull?.Invoke();
+        }
+
+        private Task WhenBelowLimitAsync(CancellationToken token)
+        {
+            lock (_lock)
+            {
+                if (_bufferedLength < BufferLimit)
+                {
+                    return Task.CompletedTask;
+                }
+
+                _resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                return _resume.Task.WaitAsync(token);
+            }
+        }
+
+        private void Append(ReadOnlySpan<byte> bytes)
+        {
+            Action? pull;
+            lock (_lock)
+            {
+                if (_buffered.Length - _bufferedLength < bytes.Length)
+                {
+                    Array.Resize(ref _buffered, Math.Max(_bufferedLength + bytes.Length, Math.Min(_buffered.Length * 2, BufferLimit + ReadSize)));
+                }
+
+                bytes.CopyTo(_buffered.AsSpan(_bufferedLength));
+                _bufferedLength += bytes.Length;
+                pull = _waitingPull;
+                _waitingPull = null;
+            }
+
+            pull?.Invoke();
+        }
+
+        // Fetch §4.7 pullAlgorithm: wait until the buffer is not empty or the
+        // network is done, then queue one task that pulls from the buffer.
         private JsPromise Pull(ReadableStream stream)
         {
             var realm = _runtime.Realm;
             var promise = StreamPromises.New(realm);
             var pending = FetchBinding.TrackFetch(_runtime);
-            var token = _cancel.Token;
-            _ = Task.Run(async () =>
+            void QueueDelivery()
             {
-                int read = 0;
-                Exception? failure = null;
-                try
-                {
-                    read = await _source.ReadAsync(_buffer, token).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or ObjectDisposedException)
-                {
-                    failure = ex;
-                }
-
-                WindowEventLoop.Post(realm, () => _runtime.WithActiveVm(() => Deliver(stream, promise, read, failure)));
+                WindowEventLoop.Post(realm, () => _runtime.WithActiveVm(() => Deliver(stream, promise)));
                 pending.Dispose();
-            }, CancellationToken.None);
+            }
+
+            bool ready;
+            lock (_lock)
+            {
+                ready = _bufferedLength > 0 || _end != NetworkEnd.Open;
+                if (!ready)
+                {
+                    _waitingPull = QueueDelivery;
+                }
+            }
+
+            if (ready)
+            {
+                QueueDelivery();
+            }
+
             return promise;
         }
 
-        private void Deliver(ReadableStream stream, JsPromise promise, int read, Exception? failure)
+        private void Deliver(ReadableStream stream, JsPromise promise)
         {
+            byte[]? bytes = null;
+            NetworkEnd end;
+            TaskCompletionSource? resume = null;
+            lock (_lock)
+            {
+                if (_bufferedLength > 0)
+                {
+                    bytes = _buffered.AsSpan(0, _bufferedLength).ToArray();
+                    _bufferedLength = 0;
+                    resume = _resume;
+                    _resume = null;
+                }
+
+                end = _end;
+            }
+
+            resume?.TrySetResult();
             var realm = _runtime.Realm;
             var controller = (ReadableByteStreamController)stream.Controller;
             if (stream.State == ReadableStreamState.Readable && Volatile.Read(ref _released) == 0)
             {
-                if (failure is not null)
+                if (bytes is not null)
                 {
-                    ReadableStreamOps.ReadableByteStreamControllerError(controller, realm.NewTypeError("The connection closed before the body ended."));
-                    Finish();
+                    var chunk = JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, bytes);
+                    ReadableStreamOps.ReadableByteStreamControllerEnqueue(controller, ByteStreamSupport.CreateUint8Array(realm, chunk, 0, bytes.Length));
                 }
-                else if (read == 0)
+
+                // An error empties the stream's queue, so the bytes enqueued
+                // above reach script first and the next pull reports the error.
+                if (end == NetworkEnd.Done)
                 {
                     FetchBody.Close(controller);
                     Finish();
                 }
-                else
+                else if (end == NetworkEnd.Failed && bytes is null)
                 {
-                    ReadableStreamOps.ReadableByteStreamControllerEnqueue(controller, TypedArrayCtors.CreateUint8Array(realm, _buffer.AsSpan(0, read)));
+                    ReadableStreamOps.ReadableByteStreamControllerError(controller, realm.NewTypeError("The connection closed before the body ended."));
+                    Finish();
                 }
             }
 

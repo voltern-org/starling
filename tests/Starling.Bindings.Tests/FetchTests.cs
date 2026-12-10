@@ -356,6 +356,210 @@ public sealed class FetchTests
         Starling.Bindings.FetchBinding.HasPendingFetches(env.Runtime).Should().BeFalse();
     }
 
+    // Larger than the network buffer, so the body reaches script in several chunks.
+    private const int LargeBodyLength = 3 * 1024 * 1024 + 7;
+
+    private const string CheckPattern = """
+        globalThis.check = function (bytes, offset) {
+            for (var i = 0; i < bytes.length; i++) {
+                if (bytes[i] !== (offset + i) % 251) { return 'byte ' + (offset + i) + ' is ' + bytes[i]; }
+            }
+            return null;
+        };
+        """;
+
+    private static byte[] PatternBytes(int length)
+    {
+        var bytes = new byte[length];
+        for (var i = 0; i < length; i++)
+        {
+            bytes[i] = (byte)(i % 251);
+        }
+
+        return bytes;
+    }
+
+    [Spec.SpecFact]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#http-network-fetch", "HTTP-network fetch")]
+    public async Task Array_buffer_reads_every_byte_of_a_large_body()
+    {
+        var body = PatternBytes(LargeBodyLength);
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            ctx.Response.ContentLength64 = body.Length;
+            ctx.Response.OutputStream.Write(body);
+        });
+        var env = NewEnv(server.BaseUrl);
+        Eval(env.Runtime, CheckPattern + $$"""
+            globalThis.result = null;
+            fetch('{{server.BaseUrl}}/large')
+              .then(function (r) { return r.arrayBuffer(); })
+              .then(function (b) { globalThis.result = b.byteLength + ':' + check(new Uint8Array(b), 0); },
+                    function (e) { globalThis.result = 'rejected: ' + e; });
+            """);
+
+        await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("result").IsString);
+
+        env.Runtime.GetGlobal("result").AsString.Should().Be(LargeBodyLength + ":null");
+    }
+
+    [Spec.SpecFact]
+    [Spec.Spec("streams", "https://streams.spec.whatwg.org/#readablestream-pull-from-bytes", "pull from bytes")]
+    public async Task A_body_reader_reads_every_byte_in_order()
+    {
+        var body = PatternBytes(LargeBodyLength);
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            ctx.Response.ContentLength64 = body.Length;
+            ctx.Response.OutputStream.Write(body);
+        });
+        var env = NewEnv(server.BaseUrl);
+        Eval(env.Runtime, CheckPattern + $$"""
+            globalThis.result = null;
+            fetch('{{server.BaseUrl}}/large').then(function (r) {
+                var reader = r.body.getReader(), offset = 0;
+                function next() {
+                    return reader.read().then(function (step) {
+                        if (step.done) { globalThis.result = offset + ':null'; return; }
+                        var wrong = check(step.value, offset);
+                        if (wrong !== null) { globalThis.result = offset + ':' + wrong; return; }
+                        offset += step.value.length;
+                        return next();
+                    });
+                }
+                return next();
+            }).catch(function (e) { globalThis.result = 'rejected: ' + e; });
+            """);
+
+        await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("result").IsString);
+
+        env.Runtime.GetGlobal("result").AsString.Should().Be(LargeBodyLength + ":null");
+    }
+
+    [Spec.SpecFact]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#http-network-fetch", "HTTP-network fetch")]
+    public async Task A_body_reader_reads_bytes_that_arrived_while_the_body_stays_open()
+    {
+        var hold = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            ctx.Response.ContentLength64 = LargeBodyLength;
+            ctx.Response.OutputStream.Write(PatternBytes(1000));
+            await ctx.Response.OutputStream.FlushAsync().ConfigureAwait(false);
+            await hold.Task.ConfigureAwait(false);
+        });
+        var env = NewEnv(server.BaseUrl);
+        try
+        {
+            Eval(env.Runtime, CheckPattern + $$"""
+                globalThis.result = null;
+                fetch('{{server.BaseUrl}}/held').then(function (r) {
+                    var reader = r.body.getReader(), offset = 0;
+                    function next() {
+                        return reader.read().then(function (step) {
+                            var wrong = check(step.value, offset);
+                            offset += step.value.length;
+                            if (wrong !== null || offset >= 1000) { globalThis.result = offset + ':' + wrong; return; }
+                            return next();
+                        });
+                    }
+                    return next();
+                }).catch(function (e) { globalThis.result = 'rejected: ' + e; });
+                """);
+
+            await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("result").IsString);
+
+            env.Runtime.GetGlobal("result").AsString.Should().Be("1000:null");
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
+    }
+
+    [Spec.SpecFact]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#http-network-fetch", "HTTP-network fetch")]
+    public async Task An_unread_body_does_not_hold_pending_fetch_work()
+    {
+        var body = PatternBytes(LargeBodyLength);
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            ctx.Response.ContentLength64 = body.Length;
+            ctx.Response.OutputStream.Write(body);
+        });
+        var env = NewEnv(server.BaseUrl);
+        Eval(env.Runtime, $$"""
+            globalThis.code = null;
+            fetch('{{server.BaseUrl}}/large').then(function (r) { globalThis.code = r.status; });
+            """);
+
+        await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("code").IsNumber);
+
+        env.Runtime.GetGlobal("code").AsNumber.Should().Be(200);
+        FetchBinding.HasPendingFetches(env.Runtime).Should().BeFalse();
+    }
+
+    [Spec.SpecFact]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#http-network-fetch", "HTTP-network fetch")]
+    public async Task Aborting_during_the_body_rejects_the_body_read()
+    {
+        var hold = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            ctx.Response.ContentLength64 = LargeBodyLength;
+            ctx.Response.OutputStream.Write(PatternBytes(128 * 1024));
+            await ctx.Response.OutputStream.FlushAsync().ConfigureAwait(false);
+            await hold.Task.ConfigureAwait(false);
+        });
+        var env = NewEnv(server.BaseUrl);
+        try
+        {
+            Eval(env.Runtime, $$"""
+                globalThis.result = null;
+                var ctl = new AbortController();
+                fetch('{{server.BaseUrl}}/held', { signal: ctl.signal }).then(function (r) {
+                    var read = r.arrayBuffer();
+                    ctl.abort();
+                    return read;
+                }).then(function () { globalThis.result = 'resolved'; },
+                        function (e) { globalThis.result = e.name; });
+                """);
+
+            await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("result").IsString);
+
+            env.Runtime.GetGlobal("result").AsString.Should().Be("AbortError");
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
+    }
+
+    [Spec.SpecFact]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#http-network-fetch", "HTTP-network fetch")]
+    public async Task A_connection_lost_during_the_body_rejects_the_body_read()
+    {
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            ctx.Response.ContentLength64 = LargeBodyLength;
+            ctx.Response.OutputStream.Write(PatternBytes(128 * 1024));
+            await ctx.Response.OutputStream.FlushAsync().ConfigureAwait(false);
+            ctx.Response.Abort();
+        });
+        var env = NewEnv(server.BaseUrl);
+        Eval(env.Runtime, $$"""
+            globalThis.result = null;
+            fetch('{{server.BaseUrl}}/lost')
+              .then(function (r) { return r.arrayBuffer(); })
+              .then(function () { globalThis.result = 'resolved'; },
+                    function (e) { globalThis.result = e.name; });
+            """);
+
+        await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("result").IsString);
+
+        env.Runtime.GetGlobal("result").AsString.Should().Be("TypeError");
+    }
+
     [TestMethod]
     [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#concept-header-list-sort-and-combine")]
     public void Headers_constructor_round_trips()
