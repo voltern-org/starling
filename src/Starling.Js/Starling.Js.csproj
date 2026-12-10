@@ -10,5 +10,7 @@
     <!-- The regex-backend parity tests drive both backends explicitly via the
          internal RegexBackendSelector.Compile(..., RegexBackendKind) overload. -->
     <InternalsVisibleTo Include="Starling.Js.Tests" />
+    <!-- JsCallBench sets JitMode per benchmark case. -->
+    <InternalsVisibleTo Include="Starling.JsEngineBench" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Runtime.ExceptionServices;
+using AwesomeAssertions;
+using Starling.Js.Bytecode;
+using Starling.Js.Jit;
+using Starling.Js.Parse;
+using Starling.Js.Runtime;
+using Starling.Spec;
+
+namespace Starling.Js.Tests.Jit;
+
+/// <summary>
+/// Differential tests for calls between script functions. Each script runs
+/// with the interpreter only and with <see cref="JitMode.Eager"/>, and both
+/// runs must leave the same string in the global <c>result</c>. Throwing cases
+/// record the error name, message and <c>e.stack</c> in that string, so the
+/// stack trace must also be identical in both modes.
+/// </summary>
+[TestClass]
+public class FunctionJitTests
+{
+    private const int OneMegabyte = 1024 * 1024;
+
+    // Collects values from a hot loop as distinct keys with their counts, so a
+    // loop of thousands of calls produces a short, exact result. -0 is kept
+    // apart from 0.
+    private const string Tally = """
+        var seen = Object.create(null), order = [];
+        function note(v) {
+          var k = typeof v === 'number' && v === 0 && 1 / v < 0 ? '-0' : typeof v + ':' + String(v);
+          if (seen[k] === undefined) { seen[k] = 0; order.push(k); }
+          seen[k]++;
+        }
+        function tally() { var out = []; for (var t = 0; t < order.length; t++) { out.push(order[t] + '=' + seen[order[t]]); } return out.join(';'); }
+
+        """;
+
+    private static string Run(string source, JitMode mode)
+    {
+        var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram());
+        var vm = new JsVm(new JsRuntime()) { JitMode = mode };
+        try
+        {
+            vm.Run(chunk);
+            return JsValue.ToStringValue(vm.Realm.GlobalObject.Get("result"));
+        }
+        catch (JsThrow ex)
+        {
+            var value = ex.Value;
+            var described = value.IsObject
+                ? JsValue.ToStringValue(value.AsObject.Get("name")) + ": " + JsValue.ToStringValue(value.AsObject.Get("message"))
+                : JsValue.ToStringValue(value);
+            return "uncaught " + described + " at " + ex.Location;
+        }
+    }
+
+    /// <summary>Runs <paramref name="source"/> in both modes, on a thread with
+    /// <paramref name="stackBytes"/> of stack when it is not zero, and returns
+    /// the shared result.</summary>
+    private static string AssertSameUnderJit(string source, int stackBytes = 0)
+    {
+        var interpreted = OnThread(stackBytes, () => Run(source, JitMode.Off));
+        var compiled = OnThread(stackBytes, () => Run(source, JitMode.Eager));
+        compiled.Should().Be(interpreted);
+        return compiled;
+    }
+
+    private static T OnThread<T>(int stackBytes, Func<T> body)
+    {
+        if (stackBytes == 0)
+        {
+            return body();
+        }
+
+        T result = default!;
+        ExceptionDispatchInfo? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                result = body();
+            }
+            catch (Exception ex)
+            {
+                failure = ExceptionDispatchInfo.Capture(ex);
+            }
+        }, stackBytes);
+        thread.Start();
+        thread.Join();
+        failure?.Throw();
+        return result;
+    }
+
+    // ---- Argument counts and the this value ----------------------------------
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarycallbindthis", "10.2.1.2 OrdinaryCallBindThis")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    public void Calls_with_zero_to_five_arguments_missing_and_extra_arguments_match()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            function a0() { return 'a0'; }
+            function a1(x) { return x; }
+            function a2(x, y) { return x + ':' + y; }
+            function a3(x, y, z) { return x + ':' + y + ':' + z; }
+            function a4(w, x, y, z) { return w * 1000 + x * 100 + y * 10 + z; }
+            function a5(a, b, c, d, e) { return [a, b, c, d, e].map(String).join(','); }
+            function count() { return arguments.length + ':' + arguments[arguments.length - 1]; }
+            function defaults(x, y = x + 1) { return x + y; }
+            function rest(x, ...more) { return x + '/' + more.length; }
+            function run() {
+              for (var i = 0; i < 2000; i++) {
+                var k = i & 3;
+                note(a0());
+                note(a0(i, i));
+                note(a1(k));
+                note(a1());
+                note(a2(k));
+                note(a2(k, k, k));
+                note(a3(k, 1));
+                note(a4(k, 1, 2, 3));
+                note(a4(k));
+                note(a5(k, 1, 2, 3, 4));
+                note(a5(k, 1));
+                note(a5(k, 1, 2, 3, 4, 5, 6));
+                note(count(k, 1, 2));
+                note(count());
+                note(defaults(k));
+                note(rest(k, 1, 2, 3));
+              }
+            }
+            run();
+            var result = tally();
+            """);
+        result.Should().Contain("string:a0=4000;");
+        result.Should().Contain("string:3:1:undefined=500;");
+        result.Should().Contain("string:3,1,undefined,undefined,undefined=500;");
+        result.Should().Contain("number:NaN=2000;");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarycallbindthis", "10.2.1.2 OrdinaryCallBindThis")]
+    public void Sloppy_and_strict_this_with_primitive_and_nullish_receivers_match()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            function sloppy() { return typeof this + ':' + (this === globalThis) + ':' + (this instanceof Object); }
+            function strict() { 'use strict'; return typeof this + ':' + String(this); }
+            Number.prototype.sloppyM = sloppy;
+            Number.prototype.strictM = strict;
+            String.prototype.sloppyM = sloppy;
+            String.prototype.strictM = strict;
+            var receivers = [undefined, null, 5, 'str', true, Symbol.iterator, 7n, {}];
+            function run() {
+              for (var i = 0; i < 2000; i++) {
+                var r = receivers[i & 7];
+                note('plain ' + sloppy() + ' ' + strict());
+                note('call ' + sloppy.call(r) + ' ' + strict.call(r));
+                note('apply ' + sloppy.apply(r, []) + ' ' + strict.apply(r));
+                note('method ' + (i & 1 ? (5).sloppyM() + (5).strictM() : 's'.sloppyM() + 's'.strictM()));
+                var o = { sloppy: sloppy, strict: strict };
+                note('object ' + o.sloppy() + ' ' + o.strict());
+                var detached = o.strict;
+                note('detached ' + detached());
+              }
+            }
+            run();
+            var result = tally();
+            """);
+        result.Should().Contain("string:plain object:true:true undefined:undefined=2000;");
+        result.Should().Contain("string:call object:true:true object:null=250;");
+        result.Should().Contain("string:call object:false:true number:5=250;");
+        result.Should().Contain("string:call object:false:true bigint:7=250;");
+    }
+
+    // ---- Call forms --------------------------------------------------------
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-function.prototype.call", "20.2.3.3 Function.prototype.call")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-function.prototype.apply", "20.2.3.1 Function.prototype.apply")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-bound-function-exotic-objects", "10.4.1 Bound Function Exotic Objects")]
+    public void Call_apply_natives_bound_functions_closures_methods_and_getters_match()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            function add(a, b) { return a + b; }
+            var call = Function.prototype.call;
+            var bound = add.bind(null, 10);
+            var boundTwice = bound.bind(null, 5);
+            var boundThis = function () { return this.base; }.bind({ base: 'bound' });
+            function counter() {
+              var n = 0;
+              return { inc: function (k) { n += k; return n; }, set: function (v) { n = v; }, read: function () { return n; } };
+            }
+            var c = counter();
+            var shared = 0;
+            function bumpShared() { shared++; return shared; }
+            var obj = {
+              base: 3,
+              scale: function (x) { return this.base * x; },
+              get twice() { return add(this.base, this.base); },
+              set base2(v) { this.base = add(v, 0); },
+            };
+            class Point {
+              constructor(x) { this.x = x; }
+              get doubled() { return add(this.x, this.x); }
+              plus(o) { return new Point(add(this.x, o.x)); }
+              static of(x) { return new Point(x); }
+            }
+            function run() {
+              var local = 0;
+              var inner = function (d) { local += d; return local; };
+              for (var i = 0; i < 2000; i++) {
+                var k = i & 3;
+                note('call ' + add.call(null, k, 1));
+                note('apply ' + add.apply(null, [k, 2]));
+                note('callcall ' + call.call(add, null, k, 3));
+                note('native ' + Math.max(k, 2) + Math.max.call(null, k, 1) + Math.min.apply(Math, [k, 1]));
+                note('bound ' + bound(k) + ' ' + boundTwice() + ' ' + boundThis());
+                note('closure ' + (c.inc(1) - i));
+                note('inner ' + (inner(1) - i));
+                bumpShared();
+                note('method ' + obj.scale(k));
+                note('getter ' + obj.twice);
+                obj.base2 = k;
+                note('class ' + Point.of(k).plus(new Point(1)).doubled);
+                note('map ' + [k, 1].map(add).join());
+              }
+              c.set(-1);
+              return local;
+            }
+            var local = run();
+            var result = tally() + '|' + c.read() + '|' + shared + '|' + local;
+            """);
+        result.Should().EndWith("|-1|2000|2000");
+        result.Should().Contain("string:callcall 3=500;");
+        result.Should().Contain("string:bound 10 15 bound=500;");
+    }
+
+    // ---- Callees that change what the caller uses (R5) ---------------------
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-global-environment-records", "9.1.1.4 Global Environment Records")]
+    public void Callee_that_redefines_globals_or_its_own_binding_mid_loop_matches()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            var g = 1;
+            globalThis.h = 'h';
+            function mutate(i) {
+              if (i === 300) g = 'str';
+              if (i === 600) globalThis.g = 2.5;
+              if (i === 900) delete globalThis.h;
+              if (i === 1200) globalThis.h = 'back';
+              if (i === 1500) Object.defineProperty(globalThis, 'h', { get: function () { return 'getter' + i; }, configurable: true });
+              return i;
+            }
+            var callee = function (x) { return x + 1; };
+            function swapCallee(i) {
+              if (i === 700) callee = function (x) { return x * 2; };
+              if (i === 1400) callee = 42;
+            }
+            function self(x) {
+              if (x === 800) self = function (y) { return -y; };
+              return x;
+            }
+            var proto = { m: function () { return 'm1'; } };
+            var inst = Object.create(proto);
+            function patchProto(i) {
+              if (i === 1000) proto.m = function () { return 'm2'; };
+              if (i === 1700) inst.m = function () { return 'own'; };
+            }
+            function inFunction() {
+              var sum = 0, errors = 0;
+              for (var i = 0; i < 2000; i++) {
+                mutate(i);
+                note('g ' + typeof g + ' ' + (typeof h === 'undefined' ? 'missing' : h.slice(0, 6)));
+                try { sum += callee(i); } catch (e) { errors++; note(e.name + ' ' + e.message); }
+                swapCallee(i);
+                sum += self(i);
+                patchProto(i);
+                note(inst.m());
+              }
+              return sum + ':' + errors;
+            }
+            var first = inFunction();
+            g = 1; globalThis.h = 'h'; callee = function (x) { return x + 1; };
+            var globalSum = 0;
+            for (var i = 0; i < 2000; i++) { mutate(i); globalSum += typeof g === 'number' ? g : 0; note('global ' + typeof g); try { globalSum += callee(i); } catch (e) { note(e.name); } swapCallee(i); }
+            var result = tally() + '|' + first + '|' + globalSum;
+            """);
+        result.Should().Contain("string:m1=1000;").And.Contain("string:m2=700;").And.Contain("string:own=300;");
+        result.Should().Contain("string:g number missing=300;");
+        result.Should().Contain("string:TypeError not a function: 42 (callee hint: 'callee') (at 38:18)=599;");
+    }
+
+    // ---- Numbers inside a called function (R8) -----------------------------
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-toint32", "7.1.6 ToInt32")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-touint32", "7.1.7 ToUint32")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-numeric-types-number-multiply", "6.1.6.1.4 Number::multiply")]
+    public void Numeric_edge_cases_inside_a_called_function_match()
+    {
+        var result = AssertSameUnderJit("""
+            function show(v) { return v === 0 && 1 / v < 0 ? '-0' : String(v); }
+            function ops(x, y) {
+              return [x | 0, x >>> 0, x >> 1, x << 1, x ^ y, x & y, ~x, x + y, x - y, x * y, x / y, x % y, -x, x * 0, Math.round(x)]
+                .map(show).join(',');
+            }
+            function mix(x, k) { var s = 0x9e3779b9 * k | 0; return 255 & ((x >>> 3) ^ (s ^ (x << 4))); }
+            function negZero(x) { return show(-x) + show(x * -1) + show(0 * -x) + show(x % 1) + show(Math.min(0, -0)); }
+            function overflow(x) { var a = x + 1, b = x * 2, c = x - 1; return show(a) + ',' + show(b) + ',' + show(c) + ',' + show(a | 0) + ',' + show(b | 0); }
+            var vals = [0, -0, 1, -1, 0.5, -0.5, 2147483647, 2147483648, -2147483648, -2147483649, 4294967295, 4294967296, 4294967297,
+              2 ** 31, 2 ** 32, 2 ** 32 + 5, 2 ** 53, 2 ** 53 - 1, 2 ** 53 + 2, -(2 ** 53), 2 ** 63, -(2 ** 63), 2 ** 64, 2 ** 64 + 2 ** 12,
+              1e21, -1e21, 1.5e300, NaN, Infinity, -Infinity, 0x9e3779b9, 0x9e3779b9 * 7];
+            var lines = [];
+            for (var round = 0; round < 40; round++) {
+              for (var i = 0; i < vals.length; i++) {
+                var line = ops(vals[i], vals[(i + round) % vals.length]) + '|' + negZero(vals[i]) + '|' + overflow(vals[i]) + '|' + mix(i * round, round & 7);
+                if (round < 2 || round === 39) { lines.push(line); }
+              }
+            }
+            var acc = 0;
+            for (var j = 0; j < 20000; j++) { acc = (acc + mix(j, j & 7)) | 0; }
+            var wide = [2 ** 31, 2 ** 32 + 5, 2 ** 53 - 1, 2 ** 63, -(2 ** 63), 2 ** 64 + 2 ** 12, NaN, Infinity, -Infinity, -0].map(function (v) { return show(v | 0) + '/' + show(v >>> 0); });
+            var result = lines.join('\n') + '|' + acc + '|' + wide.join(',');
+            """);
+        result.Should().EndWith("|-2147483648/2147483648,5/5,-1/4294967295,0/0,0/0,4096/4096,0/0,0/0,0/0,0/0");
+    }
+
+    // ---- Recursion depth and tail calls ------------------------------------
+
+    [TestMethod]
+    [DataRow(0, DisplayName = "default thread")]
+    [DataRow(OneMegabyte, DisplayName = "1 MB thread")]
+    public void Recursion_9990_deep_returns(int stackBytes)
+    {
+        AssertSameUnderJit("""
+            function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+            for (var w = 0; w < 50; w++) { depth(20); }
+            var result = depth(9990);
+            """, stackBytes).Should().Be("9990");
+    }
+
+    [TestMethod]
+    [DataRow(0, DisplayName = "default thread")]
+    [DataRow(OneMegabyte, DisplayName = "1 MB thread")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-execution-contexts", "9.4 Execution Contexts")]
+    public void Recursion_10010_deep_throws_a_RangeError_that_script_catches(int stackBytes)
+    {
+        AssertSameUnderJit("""
+            function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+            for (var w = 0; w < 50; w++) { depth(20); }
+            var result;
+            try { result = 'returned ' + depth(10010); } catch (e) { result = (e instanceof RangeError) + ' ' + e.name + ': ' + e.message; }
+            result += ' | after ' + depth(9990);
+            """, stackBytes).Should().Be("true RangeError: Maximum call stack size exceeded | after 9990");
+    }
+
+    [TestMethod]
+    [DataRow(0, DisplayName = "default thread")]
+    [DataRow(OneMegabyte, DisplayName = "1 MB thread")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-tail-position-calls", "15.10 Tail Position Calls")]
+    public void Strict_tail_recursion_200000_deep_returns(int stackBytes)
+    {
+        AssertSameUnderJit("""
+            'use strict';
+            function loop(n, acc) { if (n === 0) { return acc; } return loop(n - 1, acc + 2); }
+            function even(n) { return n === 0 ? 'even' : odd(n - 1); }
+            function odd(n) { return n === 0 ? 'odd' : even(n - 1); }
+            var result = loop(200000, 0) + ' ' + even(200001);
+            """, stackBytes).Should().Be("400000 odd");
+    }
+
+    [TestMethod]
+    [DataRow(0, DisplayName = "default thread")]
+    [DataRow(OneMegabyte, DisplayName = "1 MB thread")]
+    public void Mutual_recursion_9990_deep_through_a_function_with_try_catch_returns(int stackBytes)
+    {
+        AssertSameUnderJit("""
+            function guarded(n) {
+              if (n === 0) { return 0; }
+              try { return 1 + plain(n - 1); } catch (e) { throw e; }
+            }
+            function plain(n) { return n === 0 ? 0 : 1 + guarded(n - 1); }
+            for (var w = 0; w < 50; w++) { guarded(20); }
+            var deep = guarded(9990);
+            var tooDeep;
+            try { tooDeep = guarded(10010); } catch (e) { tooDeep = e.name; }
+            function catchesAt(n) {
+              if (n === 0) { return 'bottom'; }
+              try { return mutual(n - 1); } catch (e) { return e.name + ' caught'; }
+            }
+            function mutual(n) { return n === 0 ? 'bottom' : catchesAt(n - 1); }
+            var result = deep + ' ' + tooDeep + ' ' + catchesAt(10010);
+            """, stackBytes).Should().Be("9990 RangeError RangeError caught");
+    }
+
+    // ---- Throws and stack traces (R1, R2) ----------------------------------
+
+    [TestMethod]
+    public void Thrown_TypeError_stack_lists_g_f_and_the_script_with_line_and_column()
+    {
+        var result = AssertSameUnderJit("""
+            function g(x) {
+              return x.missing.prop;
+            }
+            function f(x) {
+              return g(x) + 1;
+            }
+            var ok = 0;
+            for (var i = 0; i < 2000; i++) { ok += f({ missing: { prop: i } }); }
+            var result;
+            try {
+              f({});
+            } catch (e) {
+              result = ok + '\n' + e.name + '\n' + e.message + '\n' + e.stack;
+            }
+            function makes() { return new Error('made'); }
+            function viaMaker() { return makes(); }
+            result += '\n--\n' + viaMaker().stack;
+            """);
+        var lines = result.Split('\n');
+        lines[1].Should().Be("TypeError");
+        lines.Should().Contain(line => line.TrimStart().StartsWith("at g (", StringComparison.Ordinal) && line.EndsWith(":2:10)", StringComparison.Ordinal));
+        lines.Should().Contain(line => line.TrimStart().StartsWith("at f (", StringComparison.Ordinal) && line.EndsWith(":5:10)", StringComparison.Ordinal));
+        lines.Should().Contain("    at <anonymous> (<script>:11:3)");
+    }
+
+    [TestMethod]
+    public void Twenty_thousand_throws_through_nested_calls_are_caught_and_leave_the_depth_intact()
+    {
+        var result = AssertSameUnderJit("""
+            function thrower(i) { if (i % 3 === 0) { throw new TypeError('t' + i); } if (i % 3 === 1) { null.x; } throw i; }
+            function mid(i) { return thrower(i) + 1; }
+            function outer(i) { return mid(i) * 2; }
+            var caught = 0, names = Object.create(null), last = '';
+            for (var i = 0; i < 20000; i++) {
+              try { outer(i); } catch (e) {
+                caught++;
+                var name = typeof e === 'number' ? 'number' : e.name;
+                names[name] = (names[name] || 0) + 1;
+                if (i >= 19997) { last += (typeof e === 'number' ? e : e.message + '\n' + e.stack) + '\n'; }
+              }
+            }
+            function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+            var result = caught + ' ' + JSON.stringify(names) + ' ' + depth(9990) + '\n' + last;
+            """);
+        result.Should().StartWith("20000 {\"TypeError\":13334,\"number\":6666} 9990\n");
+    }
+
+    [TestMethod]
+    public void Throws_caught_around_a_native_forEach_callback_match()
+    {
+        var result = AssertSameUnderJit("""
+            function thrower(i) { throw new RangeError('r' + i); }
+            function mid(i) { return thrower(i); }
+            var caught = 0, lastStack = '';
+            for (var i = 0; i < 20000; i++) {
+              try { [i].forEach(mid); } catch (e) { caught++; if (i === 19999) { lastStack = e.stack; } }
+            }
+            var inside = 0;
+            [1, 2, 3, 4, 5, 6, 7, 8].forEach(function (v) {
+              for (var j = 0; j < 500; j++) { try { mid(v); } catch (e) { inside++; } }
+            });
+            var once;
+            try { [1, 2, 3].forEach(function (v) { if (v === 2) { mid(v); } }); } catch (e) { once = e.name + ': ' + e.message + '\n' + e.stack; }
+            function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+            var result = caught + ' ' + inside + ' ' + depth(9990) + '\n' + lastStack + '\n' + once;
+            """);
+        result.Should().StartWith("20000 4000 9990\n");
+        result.Should().Contain("RangeError: r2");
+    }
+
+    // ---- Cancellation (R11) -------------------------------------------------
+
+    [TestMethod]
+    [Timeout(30_000)]
+    public void Abort_token_stops_a_long_recursive_computation()
+    {
+        string[] sources =
+        [
+            "function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } var result = fib(40);",
+            "'use strict'; function spin(n) { return n < 0 ? n : spin(n + 1); } var result = spin(0);",
+        ];
+        foreach (var source in sources)
+        {
+            foreach (var mode in new[] { JitMode.Off, JitMode.Eager })
+            {
+                using var abort = new CancellationTokenSource();
+                var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram());
+                var vm = new JsVm(new JsRuntime { AbortToken = abort.Token }) { JitMode = mode };
+                abort.CancelAfter(TimeSpan.FromMilliseconds(100));
+
+                var run = () => vm.Run(chunk);
+
+                run.Should().Throw<OperationCanceledException>($"{mode} must stop {source}");
+            }
+        }
+    }
+
+    // ---- Function kinds (R7) -----------------------------------------------
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ecmascript-function-objects-call-thisargument-argumentslist", "10.2.1 [[Call]] ( thisArgument, argumentsList )")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-generator-objects", "27.5 Generator Objects")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-async-function-objects", "27.7 AsyncFunction Objects")]
+    public void Class_constructors_generators_and_async_functions_called_from_a_hot_loop_match()
+    {
+        var result = AssertSameUnderJit(Tally + """
+            class K { constructor(v) { this.v = v; } }
+            class D extends K { constructor(v) { super(v * 2); } }
+            function* gen(n) { for (var j = 0; j < n; j++) { yield j * n; } return 'done' + n; }
+            async function twice(x) { return x * 2; }
+            async function awaits(x) { var y = await twice(x); return y + 1; }
+            async function rejects(x) { await null; throw new TypeError('no ' + x); }
+            var asyncSum = 0, rejected = 0, settled = 0;
+            for (var i = 0; i < 2000; i++) {
+              var k = i & 3;
+              try { K(k); note('called'); } catch (e) { note(e.name + ': ' + e.message); }
+              try { D.call({}, k); note('called'); } catch (e) { note(e.name + ': ' + e.message); }
+              note(new D(k).v);
+              var g = gen(k);
+              var parts = [];
+              for (var step = g.next(); !step.done; step = g.next()) { parts.push(step.value); }
+              note(parts.join() + '/' + g.next().done);
+              note([...gen(2)].length);
+              awaits(k).then(function (v) { asyncSum += v; settle(); });
+              rejects(k).catch(function (e) { rejected++; settle(); });
+            }
+            // The run drains every job before the test reads the result.
+            var result = 'pending';
+            function settle() { settled++; result = tally() + '|' + asyncSum + '|' + rejected + '|' + settled; }
+            """);
+        result.Should().EndWith("|8000|2000|4000");
+        result.Should().Contain("TypeError: ");
+    }
+}
