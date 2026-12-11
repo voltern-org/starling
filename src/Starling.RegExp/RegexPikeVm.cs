@@ -420,10 +420,17 @@ public sealed class RegexPikeVm
             {
                 if (curr.Count == 0 && filtered && !sticky)
                 {
-                    pos = NextCandidate(span, pos);
-                    if (pos < 0)
+                    var candidate = NextCandidate(span, pos);
+                    if (candidate < 0)
                     {
                         break;
+                    }
+
+                    // Visit marks of the old position would hide pcs of the new seed.
+                    if (candidate != pos)
+                    {
+                        pos = candidate;
+                        genCurr = NextGen();
                     }
                 }
 

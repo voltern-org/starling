@@ -55,6 +55,9 @@ public class RegexPikeVmTests
         Run("\\b(?:fox|dog)", "y", "a fox").Should().BeNull();
         Run("\\b(?:fox|dog)", "y", "a fox", start: 2)!.Start.Should().Be(2);
         Run("(?<=a)b|c", "", "xbab")!.Start.Should().Be(3);
+        // A failed \b at index 2 must not hide the seed at the next candidate.
+        Run("x??\\ba", "", "xxy-a")!.Start.Should().Be(4);
+        Run("\u017F??\\ba", "iv", "S\u017F\u212A-a")!.Start.Should().Be(4);
     }
 
     [TestMethod]
