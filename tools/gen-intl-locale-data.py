@@ -3,7 +3,8 @@
 # Writes the C# source of the CLDR tables that Intl reads to stdout:
 #   python3 tools/gen-intl-locale-data.py > src/Starling.Js/Intrinsics/IntlObj.LocaleData.cs
 # It downloads its input from the unicode-org/cldr-json 49.0.0 release on GitHub (BASE below):
-# cldr-core supplemental weekData, timeData and calendarPreferenceData and coverageLevels.json,
+# cldr-core supplemental weekData, timeData and calendarPreferenceData, coverageLevels.json and
+# scriptMetadata.json,
 # cldr-numbers-full numbers.json of each locale with effective modern coverage and currencies.json
 # of en, cldr-localenames-full localeDisplayNames.json of en, and cldr-units-full units.json and
 # cldr-misc-full listPatterns.json of each locale in unit_locales, cldr-core supplemental
@@ -34,6 +35,7 @@ def load(name, locale=None):
         'timeData.json': 'cldr-core/supplemental/timeData.json',
         'calendarPreferenceData.json': 'cldr-core/supplemental/calendarPreferenceData.json',
         'coverageLevels.json': 'cldr-core/coverageLevels.json',
+        'scriptMetadata.json': 'cldr-core/scriptMetadata.json',
         'currencies.json': 'cldr-numbers-full/main/en/currencies.json',
         'localeDisplayNames.json': 'cldr-localenames-full/main/en/localeDisplayNames.json',
         'numbers': f'cldr-numbers-full/main/{locale}/numbers.json',
@@ -56,7 +58,7 @@ def is_region(key):
     return (len(key) == 2 and key.isalpha() and key.isupper()) or (len(key) == 3 and key.isdigit())
 
 
-first_day = {r: days[d] for r, d in week['firstDay'].items() if is_region(r) and '-' not in r}
+first_day = {r: days[d] for r, d in week['firstDay'].items() if is_region(r)}
 weekend_start = {r: days[d] for r, d in week['weekendStart'].items() if is_region(r)}
 weekend_end = {r: days[d] for r, d in week['weekendEnd'].items() if is_region(r)}
 
@@ -72,14 +74,28 @@ def weekend(region):
 
 default_weekend = weekend('001')
 regions = sorted(set(first_day) | set(weekend_start) | set(weekend_end))
-first_day_data = [f'{r}:{first_day[r]}' for r in sorted(first_day) if r != '001' and first_day[r] != first_day['001']]
+# Every region with week data keeps its first-day entry, so Intl can tell a region without week data
+# from one whose data equals the 001 default.
+first_day_data = [f'{r}:{first_day[r]}' for r in sorted(first_day) if r != '001']
 weekend_data = [f'{r}:' + ','.join(map(str, weekend(r))) for r in regions if r != '001' and weekend(r) != default_weekend]
+week_regions_listed = {r for r in first_day} | {e.split(':')[0] for e in weekend_data}
+assert set(regions) - {'001'} <= week_regions_listed
 
 hour_letters = {'h': 'h12', 'H': 'h23', 'K': 'h11', 'k': 'h24'}
 time_data = load('timeData.json')['supplemental']['timeData']
 default_hc = hour_letters[time_data['001']['_preferred']]
+
+
+def is_language_region(key):
+    language, _, region = key.partition('-')
+    return language.isalpha() and language.islower() and is_region(region)
+
+
+# Every region and language-region with time data keeps its entry, so an override region whose data
+# equals the 001 default still wins over the locale's own region.
 hour_cycle_data = [f'{r}:{hour_letters[v["_preferred"]]}' for r, v in sorted(time_data.items())
-                   if is_region(r) and r != '001' and hour_letters[v['_preferred']] != default_hc]
+                   if (is_region(r) or is_language_region(r)) and r != '001']
+assert len(hour_cycle_data) == len(time_data) - 1
 
 bcp47_calendar = {'gregorian': 'gregory', 'ethiopic-amete-alem': 'ethioaa'}
 # Intl resolves "islamic" and "islamic-rgsa" to another calendar, so neither is an available calendar.
@@ -93,8 +109,7 @@ def calendars(region):
 
 
 default_calendars = calendars('001')
-calendar_data = [f'{r}:' + ','.join(calendars(r)) for r in sorted(cal_pref)
-                 if is_region(r) and r != '001' and calendars(r) != default_calendars]
+calendar_data = [f'{r}:' + ','.join(calendars(r)) for r in sorted(cal_pref) if is_region(r) and r != '001']
 
 modern = sorted(k for k, v in load('coverageLevels.json')['effectiveCoverageLevels'].items() if v == 'modern')
 with ThreadPoolExecutor(16) as pool:
@@ -115,6 +130,26 @@ def inherited_nu(locale):
 
 
 numbering_data = [f'{l}:{nu}' for l, nu in sorted(default_nu.items()) if nu != inherited_nu(l)]
+
+native_nu = {}
+for locale in modern:
+    main = numbers_by_locale[locale]['main']
+    native_nu[locale] = main[next(iter(main))]['numbers'].get('otherNumberingSystems', {}).get('native', 'latn')
+
+
+def inherited_native_nu(locale):
+    while '-' in locale:
+        locale = locale.rsplit('-', 1)[0]
+        if locale in native_nu:
+            return native_nu[locale]
+    return 'latn'
+
+
+native_numbering_data = [f'{l}:{nu}' for l, nu in sorted(native_nu.items()) if nu != inherited_native_nu(l)]
+
+script_metadata = load('scriptMetadata.json')['scriptMetadata']
+rtl_scripts = sorted(s for s, v in script_metadata.items() if v.get('rtl') == 'YES')
+ltr_scripts = sorted(s for s, v in script_metadata.items() if v.get('rtl') == 'NO')
 
 currencies = load('currencies.json')['main']['en']['numbers']['currencies']
 currency_data = [f'{code}={c["displayName"]}' for code, c in sorted(currencies.items())]
@@ -220,15 +255,22 @@ def const(name, items, sep, doc):
 
 parts = [
     const('CldrFirstDayByRegion', first_day_data, ' ',
-          f'Region:first day of the week (1 Monday to 7 Sunday); unlisted regions start on day {first_day["001"]}.'),
+          'Region with week data:first day of the week (1 Monday to 7 Sunday); '
+          f'regions without week data use 001, which starts on day {first_day["001"]}.'),
     const('CldrWeekendByRegion', weekend_data, ' ',
           'Region:weekend days; unlisted regions use ' + ','.join(map(str, default_weekend)) + '.'),
     const('CldrHourCycleByRegion', hour_cycle_data, ' ',
-          f'Region:preferred hour cycle; unlisted regions use {default_hc}.'),
+          'Region or language-region with time data:preferred hour cycle; '
+          f'locales without time data use {default_hc}.'),
     const('CldrCalendarsByRegion', calendar_data, ' ',
-          'Region:preferred calendars, most preferred first; unlisted regions use ' + ','.join(default_calendars) + '.'),
+          'Region with calendar preference data:preferred calendars, most preferred first; '
+          'regions without data use ' + ','.join(default_calendars) + '.'),
     const('CldrNumberingSystemByLocale', numbering_data, ' ',
           'Effective modern-coverage locale:default numbering system where it differs from its truncated parent; unlisted locales without a listed parent use latn.'),
+    const('CldrNativeNumberingSystemByLocale', native_numbering_data, ' ',
+          'Effective modern-coverage locale:native numbering system where it differs from its truncated parent; unlisted locales without a listed parent use latn.'),
+    const('CldrRtlScripts', rtl_scripts, ' ', 'Scripts whose script metadata marks them right to left.'),
+    const('CldrLtrScripts', ltr_scripts, ' ', 'Scripts whose script metadata marks them left to right.'),
     const('CldrEnCurrencyNames', currency_data, '|', 'English currency display names, code=name, separated by |.'),
     const('CldrEnCalendarNames', calendar_name_data, '|', 'English calendar display names, type=name, separated by |.'),
     const('CldrUnitLocaleNumbers', number_symbol_data, ';',
@@ -246,9 +288,9 @@ parts = [
 
 print(f'''// <auto-generated>
 // Unicode CLDR {version} (unicode-org/cldr-json): supplemental weekData, timeData and
-// calendarPreferenceData, default numbering systems, English display names, and the
-// duration units, unit list patterns and number symbols of the locales in unit_locales,
-// metazones and English long metazone names.
+// calendarPreferenceData, script metadata, default and native numbering systems,
+// English display names, and the duration units, unit list patterns and number
+// symbols of the locales in unit_locales, metazones and English long metazone names.
 // Generated by `python3 tools/gen-intl-locale-data.py` from cldr-json {RELEASE}.
 // </auto-generated>
 
