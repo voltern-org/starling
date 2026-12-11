@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Starling.Js.Ast;
 using Starling.Js.Lex;
 
@@ -472,7 +473,14 @@ public ref partial struct JsParser
     /// without crossing nested function/class boundaries. A direct eval may not
     /// hoist any of these over a like-named lexical binding in the caller's
     /// environment chain.</summary>
-    internal static IReadOnlyCollection<string> EvalVarDeclaredNames(Program program)
+    internal static IReadOnlyCollection<string> EvalVarDeclaredNames(Program program) =>
+        s_evalVarDeclaredNames.GetValue(program, ComputeEvalVarDeclaredNames);
+
+    // One eval compiles through several declaration-instantiation steps that
+    // each read these names; a large body must not be walked once per step.
+    private static readonly ConditionalWeakTable<Program, IReadOnlyCollection<string>> s_evalVarDeclaredNames = new();
+
+    private static IReadOnlyCollection<string> ComputeEvalVarDeclaredNames(Program program)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var stmt in NodeLists.Each(program.Body))

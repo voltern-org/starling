@@ -1300,6 +1300,11 @@ public sealed partial class JsCompiler
         static void WalkContainer(IReadOnlyList<Statement> body, List<string> into, List<HashSet<string>> lexPath,
             HashSet<FunctionDeclaration> blocked)
         {
+            if (body.Count == 0)
+            {
+                return;
+            }
+
             var lex = ContainerLexicals(body);
             // The container's own function declarations are lexical for every
             // nested scope: `{ function f(){} { function f(){} } }` — replacing
@@ -2381,6 +2386,11 @@ public sealed partial class JsCompiler
 
                 return;
             case BlockStatement bs:
+                if (bs.Body.Count == 0)
+                {
+                    return;
+                }
+
                 PushScope();
                 HoistLexicalDeclarations(bs.Body);
                 // §14.2.13 BlockDeclarationInstantiation — a FunctionDeclaration
