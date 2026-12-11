@@ -333,6 +333,22 @@ public class RegExpTests
     public void Replace_empty_unicode_global_advances_by_code_point()
         => Run("'\\uD83D\\uDE00'.replace(/(?:)/gu, '|');").AsString.Should().Be("|\uD83D\uDE00|");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexpexec", "22.2.7.1 RegExpExec")]
+    [SpecFact]
+    public void Proxy_prototype_sees_only_exec_get()
+        => Run("""
+            var log = [];
+            function rx() {
+                var r = /a/g;
+                Object.setPrototypeOf(r, new Proxy(RegExp.prototype, {
+                    get: function (t, k, rc) { if (k === 'exec') { log.push('get'); } return Reflect.get(t, k, rc); },
+                    getOwnPropertyDescriptor: function (t, k) { log.push('gopd ' + k); return Reflect.getOwnPropertyDescriptor(t, k); }
+                }));
+                return r;
+            }
+            [rx().test('a'), 'a'.replace(rx(), 'b'), log.join()].join(';');
+            """).AsString.Should().Be("true;b;get,get,get");
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-@@split", "22.2.6.14 RegExp.prototype [ @@split ]")]
     [SpecFact]
     public void Split_empty_unicode_separator_does_not_split_surrogate_pair()

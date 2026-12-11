@@ -470,6 +470,22 @@ public class ModuleConformanceTests
         }), "main").AsString.Should().Be("2 RangeError true");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype.test", "22.2.6.16 RegExp.prototype.test ( S )")]
+    [SpecFact]
+    public void Regexp_test_reads_only_exec_from_a_deferred_namespace_prototype()
+    {
+        RunGraph(new MapHost(new Dictionary<string, string>
+        {
+            ["dep"] = "throw new RangeError('boom');",
+            ["main"] = @"
+                import defer * as ns from 'dep';
+                const r = /a/;
+                r.exec = RegExp.prototype.exec;
+                Object.setPrototypeOf(r, ns);
+                report(String(RegExp.prototype.test.call(r, 'a')));",
+        }), "main").AsString.Should().Be("true");
+    }
+
     [Spec("proposal-defer-import-eval", DeferSpec, "16.2.1.4.1.2 ReadyForSyncExecution")]
     [SpecFact]
     public void A_deferred_namespace_of_an_evaluating_module_throws_a_type_error()

@@ -398,6 +398,12 @@ public static class RegExpCtor
         var re = RequireRegExp(realm, thisV);
         var vm = realm.ActiveVm;
         var input = args.Length > 0 ? AbstractOperations.ToStringJs(vm, args[0]) : "undefined";
+        return MatchBuiltin(realm, re, input, materialize: true);
+    }
+
+    private static JsValue MatchBuiltin(JsRealm realm, JsRegExp re, string input, bool materialize)
+    {
+        var vm = realm.ActiveVm;
 
         // §22.2.7.2 step 4: lastIndex = ToLength(?Get(R, "lastIndex")) — the
         // read (and any valueOf coercion) is observable even when the regexp
@@ -440,7 +446,7 @@ public static class RegExpCtor
             }
 
             RecordLegacyMatch(realm, re, input, spanBuffer);
-            return JsValue.Object(BuildMatchArrayFromSpans(realm, re, input, spanBuffer));
+            return materialize ? JsValue.Object(BuildMatchArrayFromSpans(realm, re, input, spanBuffer)) : JsValue.Boolean(true);
         }
         finally
         {
@@ -547,6 +553,13 @@ public static class RegExpCtor
         }
 
         var s = AbstractOperations.ToStringJs(realm.ActiveVm, args.Length > 0 ? args[0] : JsValue.Undefined);
+        // test reads only exec, so the shortcut must not look up other names on
+        // a prototype whose lookups are observable, such as a deferred namespace.
+        if (thisV.AsObject is JsRegExp re && IsPristine(realm, re))
+        {
+            return JsValue.Boolean(!MatchBuiltin(realm, re, s, materialize: false).IsNull);
+        }
+
         return JsValue.Boolean(!RegExpExec(realm, thisV.AsObject, s).IsNull);
     }
 
@@ -837,8 +850,7 @@ public static class RegExpCtor
         // still in place, the guard holds without walking the chain or building a
         // descriptor per name. Anything off this path (own shadowing prop,
         // re-pointed __proto__, subclass) takes the full spec walk below.
-        if (re.HasPristineShape && ReferenceEquals(re.GetPrototypeOf(), realm.RegExpPrototype)
-            && ProtoBuiltinsIntact(realm))
+        if (IsPristine(realm, re))
         {
             return true;
         }
@@ -850,6 +862,10 @@ public static class RegExpCtor
             && ResolvesToBuiltin(re, "unicode", realm.RegExpUnicodeGetter, accessor: true)
             && re.GetOwnPropertyDescriptor("lastIndex") is { Writable: true };
     }
+
+    private static bool IsPristine(JsRealm realm, JsRegExp re)
+        => re.HasPristineShape && ReferenceEquals(re.GetPrototypeOf(), realm.RegExpPrototype)
+            && ProtoBuiltinsIntact(realm);
 
     // exec/global/unicode on RegExp.prototype still resolve to the builtins. The
     // prototype is dictionary-mode, so each lookup is a single hash probe with no
@@ -920,6 +936,13 @@ public static class RegExpCtor
 
         for (var o = (JsObject?)start; o is not null; o = o.GetPrototypeOf())
         {
+            // A proxy's traps would observe lookups that the spec path does
+            // not make, so only the spec path may resolve through one.
+            if (o is JsProxy)
+            {
+                return false;
+            }
+
             var d = o.GetOwnPropertyDescriptor(name);
             if (d is null)
             {
