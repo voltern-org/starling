@@ -3,6 +3,8 @@
 Run from the repo root with the SDK in [global.json](../global.json). Use
 Release builds.
 
+The [regex baseline](Starling.RegexBaseline/README.md) compares JavaScript operations on Starling and V8, with separate CoreCLR and NativeAOT results.
+
 ## Microbenchmarks
 
 ```bash

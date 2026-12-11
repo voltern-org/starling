@@ -20,6 +20,7 @@
     <Project Path="bench/Starling.PageLoadBench/Starling.PageLoadBench.csproj" />
     <Project Path="bench/Starling.PageReplay/Starling.PageReplay.csproj" />
     <Project Path="bench/Starling.RegExp.Benchmarks/Starling.RegExp.Benchmarks.csproj" />
+    <Project Path="bench/Starling.RegexBaseline/Starling.RegexBaseline.csproj" />
     <Project Path="tests/Starling.RegExp.Tests/Starling.RegExp.Tests.csproj" />
     <Project Path="tests/Starling.BindingSurface.Tests/Starling.BindingSurface.Tests.csproj" />
     <Project Path="tests/Starling.Bindings.Tests/Starling.Bindings.Tests.csproj" />
