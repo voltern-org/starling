@@ -290,6 +290,33 @@ public sealed class CounterLayoutTests
         GeneratedTexts(retained).Should().Equal(GeneratedTexts(fresh));
     }
 
+    [TestMethod]
+    [Spec("css-lists-3", "https://www.w3.org/TR/css-lists-3/#auto-numbering", section: "4")]
+    [DataRow("""<body><ol id=list><li>a</li></ol><div class=flex><span>x</span></div></body>""")]
+    [DataRow("""<body><ol id=list><li>a</li></ol><div class=count>y</div></body>""")]
+    [DataRow("<body><ol id=list><li>a</li></ol><div><span>\n  <div>block</div>y</span></div></body>")]
+    public void Counter_changes_keep_the_retained_boxes(string html)
+    {
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(
+            """.flex { display: flex } .flex::before { content: ""; position: absolute } .count::before { display: block; content: counter(list-item) }""", StyleOrigin.Author));
+        var document = HtmlParser.Parse(html);
+        document.RecordLayoutMutations = true;
+        var session = new LayoutSession(style);
+        var body = FindElementBox(Relayout(session, document), "body");
+
+        var list = document.GetElementById("list")!;
+        var item = document.CreateElement("li");
+        item.TextContent = "new";
+        list.InsertBefore(item, list.FirstChild);
+        var retained = Relayout(session, document);
+        var fresh = new LayoutEngine(style).LayoutDocument(document, Viewport);
+
+        FindElementBox(retained, "body").Should().BeSameAs(body, "the counters change in place");
+        LayoutVerifier.FindFirstDivergence(retained, fresh).Should().BeNull();
+        GeneratedTexts(retained).Should().Equal(GeneratedTexts(fresh));
+    }
+
     private static readonly Size Viewport = new(800, 600);
 
     private static BlockBox Relayout(LayoutSession session, Starling.Dom.Document document)

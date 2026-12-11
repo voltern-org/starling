@@ -399,6 +399,70 @@ public sealed class RetainedCascadeAgreementTests
         fresh.Compute(all.Single(e => e.Id == red), context: null).GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
     }
 
+    // <div id=h>#shadow(<span id=sa/>)<em id=e1/><em id=e2 slot=n/></div>: a slot entering or leaving the shadow
+    // tree reassigns the host's children, which the log records as a change to the host's flat tree.
+    [Spec("css-scoping-1", "https://www.w3.org/TR/css-scoping-1/#slotted-pseudo", section: "3.2.2")]
+    [TestMethod]
+    public void A_slot_moving_in_a_shadow_tree_restyles_a_retained_cascade_like_a_fresh_one()
+    {
+        var document = new Document();
+        var body = document.CreateElement("body");
+        document.AppendChild(body);
+        var host = Add(body, "div", "h");
+        var shadow = host.AttachShadow(new ShadowRootInit
+        {
+            Mode = ShadowRootMode.Open,
+            DelegatesFocus = false,
+            SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
+        });
+        Add(shadow, "span", "sa");
+        Add(host, "em", "e1");
+        Add(host, "em", "e2").SetAttribute("slot", "n");
+
+        var shadowSheet = CssParser.ParseStyleSheet("slot { color: rgb(0, 0, 255) } ::slotted(*) { margin-left: 5px }");
+        StyleEngine NewEngine()
+        {
+            var engine = new StyleEngine(new CustomPropertyRegistry(), includeUserAgentStyleSheet: false);
+            engine.AddStyleSheet(shadowSheet, shadow);
+            return engine;
+        }
+
+        var retained = NewEngine();
+        var cache = new CascadeCache();
+        document.TryDrainStyleChanges(out _);
+        retained.PrecomputeTree(body, cache);
+        var inputs = retained.CaptureRuleInputs();
+
+        var slot = document.CreateElement("slot");
+        slot.SetAttribute("name", "n");
+        var span = shadow.FirstElementChild!;
+        span.AppendChild(slot);
+        Agree("inserted");
+        var e2 = host.Children.Single(e => e.Id == "e2");
+        retained.Compute(e2, context: null, cache).GetPropertyValue("color").Should().Be("rgb(0, 0, 255)");
+
+        span.RemoveChild(slot);
+        Agree("removed");
+        retained.Compute(e2, context: null, cache).GetPropertyValue("color").Should().NotBe("rgb(0, 0, 255)");
+
+        void Agree(string step)
+        {
+            document.TryDrainStyleChanges(out var changes).Should().BeTrue(step);
+            retained.InvalidateSince(cache, document, inputs, changesComplete: true, changes);
+            retained.PrecomputeTree(body, cache);
+            var fresh = NewEngine();
+            foreach (var each in ShadowIncludingElements(body))
+            {
+                retained.Compute(each, context: null, cache).GetPropertyValue("margin-left")
+                    .Should().Be(fresh.Compute(each, context: null).GetPropertyValue("margin-left"), $"{step} {each.Id}");
+                retained.Compute(each, context: null, cache).GetPropertyValue("color")
+                    .Should().Be(fresh.Compute(each, context: null).GetPropertyValue("color"), $"{step} {each.Id}");
+            }
+        }
+    }
+
     private static Element Add(Node parent, string tag, string id)
     {
         var element = (parent.OwnerDocument ?? (Document)parent).CreateElement(tag);

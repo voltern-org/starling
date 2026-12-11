@@ -3,6 +3,7 @@ using System.Diagnostics.Metrics;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common.Diagnostics;
+using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.WebAnimations;
@@ -11,6 +12,7 @@ using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Incremental;
 using Starling.Layout.Text;
+using Starling.Layout.Tree;
 using Starling.Layout.Verification;
 using Starling.Spec;
 using Starling.Css.PropertiesValues;
@@ -539,6 +541,197 @@ public sealed class LayoutSessionTests
         }
 
         return null;
+    }
+
+    // A rule that targets ::before or ::after without content creates no box, so an element it matches keeps its
+    // boxes when a change matches it again. The root element has no parent box to rebuild it in.
+    [TestMethod]
+    public void Rematch_under_a_pseudo_element_rule_without_content_keeps_the_box_tree()
+    {
+        const string Css = "*, ::before, ::after { box-sizing: border-box } .on p { color: rgb(0, 0, 255) }";
+        var doc = Parse("<body><p>one</p><div>two</div></body>");
+        var (session, _) = SessionWith(Css);
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        var root = session.Root;
+
+        doc.DocumentElement!.SetAttribute("class", "on");
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        session.Root.Should().BeSameAs(root);
+        session.FrameRebuilds.Should().Be(1, "only the first frame builds every box");
+        LayoutVerifier.FindFirstDivergence(session.Root!, FullRebuildWith(doc, Css)).Should().BeNull();
+    }
+
+    // The root element's box takes a paint or layout style in place, like any other element's box.
+    [TestMethod]
+    [DataRow(".on { color: rgb(0, 0, 255) }")]
+    [DataRow(".on { font-size: 20px }")]
+    public void Restyle_of_the_root_element_keeps_the_box_tree(string css)
+    {
+        var doc = Parse("<body><p>one</p><div>two</div></body>");
+        var (session, _) = SessionWith(css);
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        var root = session.Root;
+
+        doc.DocumentElement!.SetAttribute("class", "on");
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        session.Root.Should().BeSameAs(root);
+        session.FrameRebuilds.Should().Be(1, "only the first frame builds every box");
+        LayoutVerifier.FindFirstDivergence(session.Root!, FullRebuildWith(doc, css)).Should().BeNull();
+    }
+
+    // A sheet with only style rules, and layers that keep the layer order, restyles the elements its selectors can
+    // match; other rules can reach any box.
+    [TestMethod]
+    [Spec("cssom-1", "https://www.w3.org/TR/cssom-1/#add-a-css-style-sheet", section: "6.2.4")]
+    [DataRow(".b { margin-top: 10px } .b::before { content: 'x' }", 1)]
+    [DataRow(".b { margin-top: 10px } @keyframes k { to { color: red } }", 3)]
+    [DataRow("@layer a; @layer a { .b { margin-top: 10px } }", 1)]
+    [DataRow("@layer z, a; .b { margin-top: 10px }", 3)]
+    public void Adding_and_removing_a_sheet_rebuilds_only_where_its_rules_reach(string added, int rebuilds)
+    {
+        const string Css = "@layer a; p { color: rgb(0, 0, 255) }";
+        var doc = Parse("<head></head><body><p class=b id=p>one</p><div id=d>two</div></body>");
+        var (session, _) = SessionWith(Css);
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        var unchanged = FindById(session.Root!, "d");
+
+        var element = doc.CreateElement("style");
+        element.TextContent = added;
+        doc.Head!.AppendChild(element);
+        session.Style.AddStyleSheet(CssParser.ParseStyleSheet(added));
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        var paragraph = FindById(session.Root!, "p")!;
+        paragraph.Style!.Get(Starling.Css.Properties.PropertyId.MarginTop).ToString().Should().Be("10px");
+        paragraph.Children.SelectMany(child => child.Children.Prepend(child)).Any(box => box.GeneratedFor is not null)
+            .Should().Be(added.Contains("::before", StringComparison.Ordinal));
+
+        doc.Head.RemoveChild(element);
+        session.Style.ClearAuthorStyleSheets();
+        session.Style.AddStyleSheet(CssParser.ParseStyleSheet(Css));
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        LayoutVerifier.FindFirstDivergence(session.Root!, FullRebuildWith(doc, Css)).Should().BeNull();
+
+        session.FrameRebuilds.Should().Be(rebuilds);
+        if (rebuilds == 1)
+        {
+            FindById(session.Root!, "d").Should().BeSameAs(unchanged, "the sheet restyles the paragraph alone");
+        }
+    }
+
+    // A sheet change that leaves the rules alone, such as a link whose sheet never loaded, keeps every box. New font
+    // faces reach layout as another measurer, which measures every text run again.
+    [TestMethod]
+    public void A_sheet_change_without_new_rules_keeps_the_box_tree_until_the_measurer_changes()
+    {
+        const string Css = "p { color: rgb(0, 0, 255) }";
+        var doc = Parse("<head></head><body><p>one</p><div>two</div></body>");
+        var (session, _) = SessionWith(Css);
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        var root = session.Root;
+
+        var link = doc.CreateElement("link");
+        link.SetAttribute("rel", "stylesheet");
+        doc.Head!.AppendChild(link);
+        doc.Head.RemoveChild(link);
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        session.Root.Should().BeSameAs(root);
+        session.FrameRebuilds.Should().Be(1);
+
+        var tall = new TallLineMeasurer();
+        session.LayoutFrame(doc, Viewport, tall, nowMs: null);
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(Css));
+        LayoutVerifier.FindFirstDivergence(session.Root!, new LayoutEngine(style, tall).LayoutDocument(doc, Viewport)).Should().BeNull();
+    }
+
+    // Only the boxes of elements whose image changed read the new images. A CSS image reaches only image markers.
+    [TestMethod]
+    public void An_image_arriving_rebuilds_only_the_boxes_that_show_it()
+    {
+        const string Css = "img { display: block }";
+        var doc = Parse("<body><img id=a alt=A><img id=b alt=B><p id=p>text</p><ul><li id=li style='list-style-image: url(m.png)'>x</li><li id=plain>y</li></ul></body>");
+        var style = new StyleEngine(new CustomPropertyRegistry());
+        style.AddStyleSheet(CssParser.ParseStyleSheet(Css));
+        var images = new ElementImages();
+        var session = new LayoutSession(style, images, NullLoggerFactory.Instance);
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        var paragraph = FindById(session.Root!, "p");
+        var other = FindById(session.Root!, "b");
+        var plain = FindById(session.Root!, "plain");
+
+        images.Load(doc.GetElementById("a")!, 40, 30);
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        FindById(session.Root!, "a").Should().BeOfType<ImageBox>().Which.Frame.Height.Should().Be(30);
+
+        images.LoadCss("m.png");
+        session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+        FindById(session.Root!, "li")!.Children.SelectMany(child => child.Children.Prepend(child)).OfType<MarkerBox>().Single()
+            .Content.Should().BeOfType<MarkerContent.Image>();
+
+        session.FrameRebuilds.Should().Be(1, "only the first frame builds every box");
+        FindById(session.Root!, "p").Should().BeSameAs(paragraph);
+        FindById(session.Root!, "b").Should().BeSameAs(other);
+        FindById(session.Root!, "plain").Should().BeSameAs(plain);
+        LayoutVerifier.FindFirstDivergence(session.Root!, new LayoutEngine(style, images: images).LayoutDocument(doc, Viewport)).Should().BeNull();
+    }
+
+    private sealed class ElementImages : IImageResolver
+    {
+        private readonly DecodedImage _image = DecodedImage.CreatePooled(1, 1, span => span.Fill(0xff));
+        private readonly Dictionary<Element, (double Width, double Height)> _sizes = [];
+
+        public int Version { get; private set; }
+
+        public void Load(Element element, double width, double height)
+        {
+            _sizes[element] = (width, height);
+            Version++;
+        }
+
+        private readonly HashSet<string> _urls = [];
+
+        public void LoadCss(string url)
+        {
+            _urls.Add(url);
+            Version++;
+        }
+
+        public bool TryResolve(Element element, out ResolvedImage image)
+        {
+            if (_sizes.TryGetValue(element, out var size))
+            {
+                image = new ResolvedImage(NaturalSize.Of(size.Width, size.Height), _image);
+                return true;
+            }
+
+            image = default;
+            return false;
+        }
+
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = _image;
+            return _urls.Contains(url);
+        }
+    }
+
+    private sealed class TallLineMeasurer : ITextMeasurer
+    {
+        private readonly DefaultTextMeasurer _inner = DefaultTextMeasurer.Instance;
+
+        public double MeasureWidth(string text, double fontSize, FontSpec spec) => _inner.MeasureWidth(text, fontSize, spec);
+
+        public ShapedRun Shape(string text, double fontSize, FontSpec spec) => _inner.Shape(text, fontSize, spec);
+
+        public double NormalLineHeight(double fontSize, FontSpec spec) => 3 * _inner.NormalLineHeight(fontSize, spec);
+
+        public double Baseline(double fontSize, FontSpec spec) => _inner.Baseline(fontSize, spec);
+
+        public double XHeight(double fontSize, FontSpec spec) => _inner.XHeight(fontSize, spec);
+
+        public CharWidths? CharWidths(double fontSize, FontSpec spec) => _inner.CharWidths(fontSize, spec);
     }
 
     private sealed class MetricRecorder : IDisposable

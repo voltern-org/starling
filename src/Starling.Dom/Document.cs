@@ -253,7 +253,8 @@ public sealed class Document : Node
 
     internal void NoteChildInserted(Node parent, Node child)
     {
-        NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
+        NoteStyleChange(parent, new ChildInsertedChange(parent, child));
+        NoteSlotMove(parent, child);
         NoteBaseElementsMoved(parent, child);
         // The tree-membership walk is as deep as the parent, so it runs only
         // for a subtree that carries a name.
@@ -265,7 +266,8 @@ public sealed class Document : Node
 
     internal void NoteChildRemoved(Node parent, Node child)
     {
-        NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildRemovedChange(parent, child));
+        NoteStyleChange(parent, new ChildRemovedChange(parent, child));
+        NoteSlotMove(parent, child);
         NoteBaseElementsMoved(parent, child);
         // The tree-membership walk is as deep as the parent, so it runs only
         // for a subtree that carries a name.
@@ -362,9 +364,14 @@ public sealed class Document : Node
     }
 
     // A slot entering or leaving a shadow tree can reassign the host's
-    // children to a slot outside the parent's subtree.
-    private static bool MovesSlot(Node parent, Node child) =>
-        child is Element element && parent.IsInShadowTree && HoldsSlot(element);
+    // children to a slot outside the parent's subtree, all within the host's flat tree.
+    private void NoteSlotMove(Node parent, Node child)
+    {
+        if (child is Element element && parent.IsInShadowTree && HoldsSlot(element) && parent.GetRootNode(default) is ShadowRoot shadow)
+        {
+            NoteStyleChange(shadow.Host, new FlatTreeChange(shadow.Host));
+        }
+    }
 
     private static bool HoldsSlot(Element element)
     {

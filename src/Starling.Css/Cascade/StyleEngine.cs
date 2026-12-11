@@ -447,9 +447,10 @@ public sealed class StyleEngine
         // A changed sheet restyles only the elements its selectors match,
         // and they match as the last compound of a selector does.
         var subjects = new List<CompoundSelector>();
+        var layersHold = HasLayerOrderOf(previous);
         foreach (var sheet in _documentSheets.Concat(previous))
         {
-            if (!kept.Contains(sheet, ReferenceEqualityComparer.Instance) && !AddSubjects(sheet, subjects))
+            if (!kept.Contains(sheet, ReferenceEqualityComparer.Instance) && !AddSubjects(sheet, subjects, layersHold))
             {
                 return null;
             }
@@ -479,7 +480,7 @@ public sealed class StyleEngine
 
             foreach (var sheet in now.Concat(before))
             {
-                if (!AddSubjects(sheet, []))
+                if (!AddSubjects(sheet, [], layersHold: false))
                 {
                     return null;
                 }
@@ -494,9 +495,52 @@ public sealed class StyleEngine
         return roots;
     }
 
-    private static bool AddSubjects(StyleSheet sheet, List<CompoundSelector> subjects)
+    // CSS Cascade 5 §6.4: the document's layer order follows the order in which its sheets name their layers.
+    private bool HasLayerOrderOf(IReadOnlyList<StyleSheet> sheets)
     {
-        if (!HasOnlyStyleRules(sheet.Rules) || !s_sheetIndexes.TryGetValue(sheet, out var index))
+        var orders = new Dictionary<StyleOrigin, LayerOrder>();
+        foreach (var sheet in sheets)
+        {
+            if (!s_sheetIndexes.TryGetValue(sheet, out var index))
+            {
+                return false;
+            }
+
+            foreach (var path in index.LayerPaths)
+            {
+                if (!orders.TryGetValue(sheet.Origin, out var order))
+                {
+                    order = new LayerOrder();
+                    orders.Add(sheet.Origin, order);
+                }
+
+                order.RegisterLayer(path);
+            }
+        }
+
+        foreach (var (origin, now) in _layerOrders)
+        {
+            IReadOnlyDictionary<string, int> before = orders.TryGetValue(origin, out var order) ? order.AllLayers : new Dictionary<string, int>();
+            if (before.Count != now.AllLayers.Count)
+            {
+                return false;
+            }
+
+            foreach (var (path, index) in now.AllLayers)
+            {
+                if (!before.TryGetValue(path, out var was) || was != index)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static bool AddSubjects(StyleSheet sheet, List<CompoundSelector> subjects, bool layersHold)
+    {
+        if (!HasOnlyStyleRules(sheet.Rules, layersHold) || !s_sheetIndexes.TryGetValue(sheet, out var index))
         {
             return false;
         }
@@ -520,15 +564,17 @@ public sealed class StyleEngine
         return true;
     }
 
-    private static bool HasOnlyStyleRules(IReadOnlyList<CssRule> rules)
+    // With the layer order unchanged, a layer statement changes nothing and a layer block holds style rules.
+    private static bool HasOnlyStyleRules(IReadOnlyList<CssRule> rules, bool layersHold)
     {
         foreach (var rule in rules)
         {
             var allowed = rule switch
             {
-                StyleRule style => HasOnlyStyleRules(style.NestedRulesOrEmpty),
+                StyleRule style => HasOnlyStyleRules(style.NestedRulesOrEmpty, layersHold),
                 AtRule { Name: var name } at when name.Equals("media", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("supports", StringComparison.OrdinalIgnoreCase) => HasOnlyStyleRules(at.Rules),
+                    || name.Equals("supports", StringComparison.OrdinalIgnoreCase)
+                    || (layersHold && name.Equals("layer", StringComparison.OrdinalIgnoreCase)) => HasOnlyStyleRules(at.Rules, layersHold),
                 _ => false,
             };
             if (!allowed)
@@ -1920,9 +1966,17 @@ public sealed class StyleEngine
     public bool HasAuthorPseudoElementRule(Element element, PseudoElement pseudo)
         => HasPseudoElementRule(element, pseudo, authorOnly: true);
 
+    /// <summary>Whether a matching author rule for the pseudo-element declares <c>content</c>, which a
+    /// <c>::before</c> or <c>::after</c> needs to generate a box.</summary>
+    public bool HasAuthorPseudoContentRule(Element element, PseudoElement pseudo)
+        => HasPseudoElementRule(element, pseudo, authorOnly: true, contentOnly: true);
+
     /// <summary>Whether a matching rule targets the pseudo-element in the
     /// requested origins, including the element's shadow tree.</summary>
     public bool HasPseudoElementRule(Element element, PseudoElement pseudo, bool authorOnly)
+        => HasPseudoElementRule(element, pseudo, authorOnly, contentOnly: false);
+
+    private bool HasPseudoElementRule(Element element, PseudoElement pseudo, bool authorOnly, bool contentOnly)
     {
         ArgumentNullException.ThrowIfNull(element);
         if (!Dependencies.TargetsPseudoElement(pseudo))
@@ -1942,7 +1996,7 @@ public sealed class StyleEngine
             VisitedHrefs = b.VisitedHrefs,
             PseudoElement = pseudo,
         };
-        return HasMatchingPseudoRule(element, pseudo, element.GetRootNode(default) as ShadowRoot, context, contentOnly: false, authorOnly);
+        return HasMatchingPseudoRule(element, pseudo, element.GetRootNode(default) as ShadowRoot, context, contentOnly, authorOnly);
     }
 
     private bool HasMatchingPseudoContentDeclaration(

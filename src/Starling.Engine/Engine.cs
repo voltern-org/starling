@@ -1570,9 +1570,10 @@ public sealed partial class StarlingEngine
         }
 
         _primedTrees.Add(root, this);
-        PrimeBox(root, page.Style);
+        Css.Cascade.CascadeCache? unsynced = null;
+        PrimeBox(root, page.Style, ref unsynced);
 
-        static void PrimeBox(Starling.Layout.Box.Box box, Css.Cascade.StyleEngine styles)
+        static void PrimeBox(Starling.Layout.Box.Box box, Css.Cascade.StyleEngine styles, ref Css.Cascade.CascadeCache? unsynced)
         {
             if (box.Element is { } el && box.Style is { } style)
             {
@@ -1581,29 +1582,31 @@ public sealed partial class StarlingEngine
                 // An inline svg is one replaced box, so its descendants have no boxes.
                 if (el.Namespace == Starling.Dom.Svg.SvgElement.SvgNamespace && el.LocalName == "svg" && box.Children.Count == 0)
                 {
-                    PrimeSvgDescendants(el, styles, Starling.Paint.Svg.InlineSvgScene.For(el.OwnerDocument!));
+                    PrimeSvgDescendants(el, styles, Starling.Paint.Svg.InlineSvgScene.For(el.OwnerDocument!), ref unsynced);
                 }
             }
             foreach (var child in box.Children)
             {
-                PrimeBox(child, styles);
+                PrimeBox(child, styles, ref unsynced);
             }
         }
 
         // A display: none subtree runs no animations.
-        // The scene keeps each shape's style from the layout that built the tree.
-        static void PrimeSvgDescendants(Starling.Dom.Element parent, Css.Cascade.StyleEngine styles, Starling.Paint.Svg.InlineSvgScene scene)
+        // The scene keeps each shape's style from the layout that built the tree. An element the scene does not
+        // draw, such as a title, has none; one cache for the walk computes the ancestors those share only once.
+        static void PrimeSvgDescendants(Starling.Dom.Element parent, Css.Cascade.StyleEngine styles,
+            Starling.Paint.Svg.InlineSvgScene scene, ref Css.Cascade.CascadeCache? unsynced)
         {
             foreach (var child in parent.Children)
             {
-                var style = scene.LastStyle(child) ?? styles.Compute(child);
+                var style = scene.LastStyle(child) ?? styles.Compute(child, context: null, unsynced ??= new Css.Cascade.CascadeCache());
                 if (style.Get(Css.Properties.PropertyId.Display) is Css.Values.CssKeyword { Name: "none" })
                 {
                     continue;
                 }
 
                 Prime(child, style, styles.AnimationEngine);
-                PrimeSvgDescendants(child, styles, scene);
+                PrimeSvgDescendants(child, styles, scene, ref unsynced);
             }
         }
 

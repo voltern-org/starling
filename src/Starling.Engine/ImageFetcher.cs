@@ -581,7 +581,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 _byUrl[key] = decoded;
             }
 
-            Interlocked.Increment(ref _version);
+            // Each caller advances the version when it puts the image where layout or paint reads it.
             StarlingTelemetry.Counter("engine.fetch.image", 1);
             return fetched;
         }

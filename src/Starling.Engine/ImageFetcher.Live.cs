@@ -147,7 +147,13 @@ internal sealed partial class ImageFetcher
 
                 if (HtmlImageElements.Finish(request, loaded) is { } type)
                 {
-                    Interlocked.Increment(ref _owner._version);
+                    // No box shows an image outside the document. Inserting it later builds its box from its
+                    // current state.
+                    if (request.Element.IsConnected)
+                    {
+                        Interlocked.Increment(ref _owner._version);
+                    }
+
                     changed = true;
                     fire(request.Element, type);
                 }
@@ -295,7 +301,11 @@ internal sealed partial class ImageFetcher
                 switch (HtmlImageElements.RunUpdate(image, _environment))
                 {
                     case ImageUpdate.FireError:
-                        Interlocked.Increment(ref _owner._version);
+                        if (image.IsConnected)
+                        {
+                            Interlocked.Increment(ref _owner._version);
+                        }
+
                         changed = true;
                         fire(image, "error");
                         break;

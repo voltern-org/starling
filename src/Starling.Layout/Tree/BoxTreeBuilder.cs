@@ -1296,19 +1296,18 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in children)
         {
-            // CSS Text 3 §4.1: only space, tab and segment breaks collapse;
-            // a no-break space is content.
-            if (child is not TextBox text || text.Text.AsSpan().ContainsAnyExcept(CollapsibleWhiteSpace))
-            {
-                return false;
-            }
-            if (text.Style?.Get(PropertyId.WhiteSpaceCollapse) is CssKeyword { Name: "preserve" or "preserve-breaks" or "preserve-spaces" or "break-spaces" })
+            if (child is not TextBox text || !IsCollapsibleWhitespace(text.Text, text.Style))
             {
                 return false;
             }
         }
         return true;
     }
+
+    // CSS Text 3 §4.1: only space, tab and segment breaks collapse; a no-break space is content.
+    private static bool IsCollapsibleWhitespace(string text, ComputedStyle? style)
+        => !text.AsSpan().ContainsAnyExcept(CollapsibleWhiteSpace)
+            && style?.Get(PropertyId.WhiteSpaceCollapse) is not CssKeyword { Name: "preserve" or "preserve-breaks" or "preserve-spaces" or "break-spaces" };
 
     // Text shares its parent’s style but cannot itself float or be positioned.
     private static bool IsBlockLevelOutOfFlow(Box.Box box)
@@ -2236,12 +2235,20 @@ internal sealed class BoxTreeBuilder
     // Mirrors the counter order of BuildElementInto and BuildElementBoxes.
     private bool RecountElement(Element element, HashSet<Box.Box> live, CascadeCache cache, List<Box.Box> changed)
     {
-        var box = _elementMap is not null && _elementMap.TryGetValue(element, out var mapped) && live.Contains(mapped) ? mapped : null;
+        var mapped = _elementMap is not null && _elementMap.TryGetValue(element, out var found) ? found : null;
+        var box = mapped is not null && live.Contains(mapped) ? mapped : null;
         var style = box?.Style ?? Compute(element, cache);
         var display = DisplayKeyword(style);
         if (display == "none")
         {
             return true;
+        }
+
+        // A split drops an inline's first piece, the box the map holds, when it
+        // has only collapsible white space, so it has no generated content.
+        if (box is null && display == "inline" && mapped is { IsInlineSplitPiece: true })
+        {
+            box = mapped;
         }
 
         ApplyCounters(element, style, display);
@@ -2310,16 +2317,29 @@ internal sealed class BoxTreeBuilder
 
     private bool RecountPseudoElement(Element element, ComputedStyle style, Box.Box box, PseudoElement pseudo, List<Box.Box> changed)
     {
-        var text = ResolvePseudoElement(element, style, pseudo)?.Text;
+        var resolved = ResolvePseudoElement(element, style, pseudo);
         var generated = box.IsInlineSplitPiece ? null : FindGenerated(box, pseudo);
-        if (text is null)
+        if (resolved is not (var pseudoStyle, { } text))
         {
             return generated is null;
         }
 
-        if (generated is not { Children: [TextBox label] })
+        // A block-level generated box holds its text in an anonymous block,
+        // which wrapping drops when the text is only collapsible whitespace.
+        var collapses = IsCollapsibleWhitespace(text, pseudoStyle);
+        TextBox label;
+        switch (generated)
         {
-            return false;
+            case { Children: [TextBox inline] }:
+                label = inline;
+                break;
+            case { Children: [AnonymousBlockBox { Children: [TextBox wrapped] }] } when !collapses:
+                label = wrapped;
+                break;
+            case { Kind: not BoxKind.Inline, Children: [] } when collapses:
+                return true;
+            default:
+                return false;
         }
 
         if (label.Text != text)

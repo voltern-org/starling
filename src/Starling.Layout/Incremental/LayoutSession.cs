@@ -74,6 +74,8 @@ public sealed class LayoutSession
     // Elements whose subtrees the next script layout restyles because the
     // session switched to an engine with other sheets.
     private readonly List<Element> _ruleChangeRoots = [];
+    private StyleEngine.RuleInputs? _frameRules;
+    private ITextMeasurer? _frameMeasurer;
 
     // The retained styles the tree was last built or restyled from by
     // LayoutFrame, and the document's style change drain count after it.
@@ -462,13 +464,14 @@ public sealed class LayoutSession
                     && _root is not null
                     && ReferenceEquals(pass.Cache, _frameStyles)
                     && viewport == _viewport
+                    && ReferenceEquals(measurer, _frameMeasurer)
                     && document.StyleChangeDrains == expectedDrains
-                    && _images.Version == _frameImages
-                    && RestyleFrame(document, changes, mutations, pass.Cache, nowMs);
+                    && RestyleFrame(document, changes, mutations, pass.Cache, nowMs, imagesChanged: _images.Version != _frameImages);
                 firstPass = false;
                 _frameStyles = pass.Cache;
                 if (restyledOnly)
                 {
+                    _treeImages = _images.Version;
                     // A restyle that changed paint alone leaves every frame where the last layout put it.
                     if (_framePaintOnly is not null && !_root!.SubtreeDirty)
                     {
@@ -496,6 +499,8 @@ public sealed class LayoutSession
 
             _frameDrains = document.StyleChangeDrains;
             _frameImages = _images.Version;
+            _frameRules = _style.CaptureRuleInputs();
+            _frameMeasurer = measurer;
             if (restyledOnly && _framePaintOnly is { } paintOnly)
             {
                 _paintDamage?.AddRange(paintOnly);
@@ -557,7 +562,7 @@ public sealed class LayoutSession
     // Brings the retained styles up to date for the changes and rebuilds the
     // boxes they change. Returns false when a change needs every box built.
     private bool RestyleFrame(Document document, IReadOnlyList<StyleChange> changes, IReadOnlyList<LayoutMutation> mutations,
-        CascadeCache styles, double? nowMs)
+        CascadeCache styles, double? nowMs, bool imagesChanged)
     {
         if (document.DocumentElement is not { } documentElement)
         {
@@ -588,15 +593,19 @@ public sealed class LayoutSession
         _svgChanges.Clear();
 
         // Attributes the boxes read, control values, form state and custom
-        // element state reach the boxes without a restyle.
+        // element state reach the boxes without a restyle. An html root
+        // element's box reads none of them, only its style, which the restyle covers.
+        bool? sheetsRestyle = null;
         foreach (var mutation in mutations)
         {
-            if (mutation.Kind is LayoutChangeKind.StyleSheetsChanged or LayoutChangeKind.TopLayerChanged)
+            if (mutation.Kind is LayoutChangeKind.TopLayerChanged
+                || (mutation.Kind is LayoutChangeKind.StyleSheetsChanged && !(sheetsRestyle ??= SheetChangeRestyles(document))))
             {
                 return false;
             }
 
-            if (mutation is { Kind: LayoutChangeKind.LayoutRelevantAttr, Target: Element target } && target.IsConnected)
+            if (mutation is { Kind: LayoutChangeKind.LayoutRelevantAttr, Target: Element target } && target.IsConnected
+                && !(ReferenceEquals(target, documentElement) && target.Namespace == Element.HtmlNamespace))
             {
                 if (SvgContentOf(target) is { } outer)
                 {
@@ -605,6 +614,17 @@ public sealed class LayoutSession
                 else
                 {
                     roots.Add(target);
+                }
+            }
+        }
+
+        if (imagesChanged)
+        {
+            foreach (var (element, box) in _elementMap)
+            {
+                if (element.IsConnected && ImageChanged(element, box))
+                {
+                    roots.Add(element);
                 }
             }
         }
@@ -698,6 +718,12 @@ public sealed class LayoutSession
                 continue;
             }
 
+            // Below BoxTree, display holds, so an element display: none hides had no boxes and still has none.
+            if (change != PropertyChange.BoxTree && IsHidden(element, styles, ownStyleKept: true))
+            {
+                continue;
+            }
+
             if (!(styles.TryGet(element, out var after) && TrySwapStyle(element, before, after, change, nowMs)))
             {
                 roots.Add(element);
@@ -759,6 +785,34 @@ public sealed class LayoutSession
         _framePaintOnly = moved ? null : paintOnly;
         return RecountIfNeeded(nowMs);
     }
+
+    // Whether the box of an image, frame, video poster or image list marker holds another result than the
+    // image resolver returns now. Other boxes read no image.
+    private bool ImageChanged(Element element, Box.Box box)
+    {
+        if (BoxTreeBuilder.ReplacedTag(element) is "img" or "object" or "iframe" or "video")
+        {
+            var held = (box as ImageBox)?.Source;
+            if (_images.TryResolve(element, out var image))
+            {
+                return !ReferenceEquals(image.Source, held);
+            }
+
+            // An image that may still load has an empty box; one that will not may show its alt text instead.
+            return held is not null
+                || (element.LocalName == "img" && box is ImageBox != (HtmlImageElements.HasRequests(element) && !HtmlImageElements.IsBroken(element)));
+        }
+
+        return box.Style is { } style
+            && style.Get(PropertyId.ListStyleImage) is not CssKeyword { Name: "none" }
+            && style.Get(PropertyId.Display) is { } display
+            && display.ToString().Contains("list-item", StringComparison.Ordinal);
+    }
+
+    // The retained styles cover a sheet change that keeps the rules, or whose style rules restyle only the
+    // elements their selectors match. New font faces arrive as another measurer.
+    private bool SheetChangeRestyles(Document document)
+        => _frameRules is { } rules && (_style.HasRuleInputs(rules) || _style.RuleInputChangeRoots(rules, document) is not null);
 
     private const string SvgNamespace = "http://www.w3.org/2000/svg";
 
@@ -927,7 +981,6 @@ public sealed class LayoutSession
             || !ReferenceEquals(box.Style, holds)
             || box.Kind is not (BoxKind.BlockContainer or BoxKind.Inline)
             || box.IsInlineSplitPiece
-            || box.Parent is null
             || !IsAttached(box)
             || MayGenerate(element)
             || (nowMs is not null && (Moves(before) || Moves(after) || _style.TransitionEngine.HasActiveTransition(element)
@@ -1047,7 +1100,11 @@ public sealed class LayoutSession
 
         foreach (var pseudo in s_boxPseudoElements)
         {
-            if (_style.HasAuthorPseudoElementRule(element, pseudo))
+            // A ::before or ::after rule without content, such as a box-sizing reset, creates no box.
+            var creates = pseudo is Css.Selectors.PseudoElement.Before or Css.Selectors.PseudoElement.After
+                ? _style.HasAuthorPseudoContentRule(element, pseudo)
+                : _style.HasAuthorPseudoElementRule(element, pseudo);
+            if (creates)
             {
                 return true;
             }

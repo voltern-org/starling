@@ -72,6 +72,32 @@ public sealed class DynamicImageLoadTests
         (await TextAsync(session, "#out")).Should().Be("true|0|true|20|10|20|true|255|255");
     }
 
+    // An image outside the document shows in no box, so its load keeps the laid-out boxes.
+    [TestMethod]
+    public async Task Load_of_an_image_outside_the_document_keeps_the_box_tree()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/red.svg", 20, 10, "rgb(255,0,0)");
+        server.Page("/page", """
+            <p id=out>pending</p>
+            <script>
+              document.addEventListener('keydown', function () {
+                var img = new Image();
+                img.onload = function () { document.getElementById('out').textContent = 'loaded'; };
+                img.src = '/red.svg';
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        var root = (await session.LaidOutPageAsync()).Root;
+
+        await session.PressKeyAsync("a");
+        (await AdvanceUntilAsync(session, "#out", static text => text == "loaded")).Should().Be("loaded");
+
+        (await session.LaidOutPageAsync()).Root.Should().BeSameAs(root);
+    }
+
     [SpecFact]
     [Spec("html", UpdateImageData, "4.8.4.3.4")]
     public async Task Window_load_waits_for_parser_and_script_images()
