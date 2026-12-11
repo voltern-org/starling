@@ -83,20 +83,13 @@ public sealed class ModuleRecord
     /// rejection / synchronous throw). Null for a synchronous module (no
     /// async settling needed). The loader chains dependents on this so an
     /// importer's body waits for this module to finish.
-    /// <para>wp:M3-03d — for a module that belongs to an <em>async</em> strongly
-    /// connected component (a cycle containing a top-level-await module), this
-    /// holds the SCC's shared settlement promise: every member of the SCC is
-    /// assigned the same promise, so a dependent that chains on any member waits
-    /// for the whole cycle to settle (no partial-binding read of an in-flight
-    /// async member).</para></summary>
+    /// <para>Once an asynchronous cycle's evaluation finishes visiting it,
+    /// every member holds the cycle root's promise, so an importer outside the
+    /// cycle waits for the whole cycle.</para></summary>
     internal JsPromise? EvaluationPromise { get; set; }
 
     // -----------------------------------------------------------------------
-    // wp:M3-03d — async-module cycle (SCC) ordering. A pragmatic Tarjan-style
-    // strongly-connected-component grouping over the evaluation DFS. Full
-    // [[DFSIndex]] fidelity is approximated: we record DFS discovery / low-link
-    // indices on the stack so an SCC root can gather its members and settle the
-    // whole component jointly when it contains an async (TLA) module.
+    // Evaluation DFS state (§16.2.1.5.3.1 InnerModuleEvaluation).
     // -----------------------------------------------------------------------
 
     /// <summary>§16.2.1.5 [[DFSIndex]] — discovery order during the evaluation
@@ -109,19 +102,13 @@ public sealed class ModuleRecord
     /// visited.</summary>
     internal int DfsAncestorIndex { get; set; } = -1;
 
-    /// <summary>The order in which the evaluation DFS finished visiting this
-    /// module's dependencies. Members of one strongly connected component run
-    /// in this order.</summary>
-    internal int ExecutionOrder { get; set; } = -1;
-
     /// <summary>True while this module sits on the evaluation DFS stack — i.e. a
     /// dependency edge that lands here is a cyclic back-edge.</summary>
     internal bool OnEvalStack { get; set; }
 
-    /// <summary>§16.2.1.5 [[AsyncEvaluation]] — set once this module is known to
-    /// be part of an async evaluation (its own top-level await, or membership in
-    /// a strongly connected component that contains a top-level-await module).
-    /// Drives the deferred, jointly-settled SCC body execution.</summary>
+    /// <summary>§16.2.1.5 [[AsyncEvaluation]] — set when this module has a
+    /// top-level await or waits for an asynchronous dependency, so its body
+    /// runs after those settle.</summary>
     internal bool AsyncEvaluation { get; set; }
 
     public ModuleRecord(

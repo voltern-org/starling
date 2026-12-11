@@ -366,17 +366,14 @@ public class DynamicImportTests
 
         var log = RunGraphLog(modules, "main");
 
-        // import('m') synchronously begins loading + linking the graph and runs
-        // the imported module body up to its first top-level await — so 'm:start'
-        // logs before the entry's next statement ('main:after'). The body then
-        // suspends; 'm:done' runs after the awaited promise settles. Crucially the
-        // import's .then ('main:got:ready') fires only AFTER the module fully
-        // settles ('m:done') — i.e. a dynamic import of a TLA module resolves
-        // only once it has settled. The value it observes is the awaited export.
+        // The module is loaded, but import('m') runs it only after the entry's
+        // evaluation walk, as a host that finishes loading later does. Its
+        // .then fires once the body has settled and sees the awaited export.
+        // Expected order comes from Node.js.
         log.Should().Equal(
             "main:before",
-            "m:start",
             "main:after",
+            "m:start",
             "m:done",
             "main:got:ready");
 

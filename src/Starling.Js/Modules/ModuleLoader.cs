@@ -168,8 +168,21 @@ public sealed partial class ModuleLoader
         }
 
         // GetModuleSource runs before the module's dependencies load.
-        StartLoad(key, withDependencies: phase != Ast.ImportPhase.Source, hostDefined: null,
-            load => ContinueDynamicImport(load, phase, result));
+        StartLoad(key, withDependencies: phase != Ast.ImportPhase.Source, hostDefined: null, load =>
+        {
+            // A module body that imports a graph already in the map must not
+            // evaluate it inside the evaluation walk that runs that body: the
+            // walk has not reached those modules yet. A host finishes loading
+            // later, so continue after the walk.
+            if (_evaluationDepth > 0)
+            {
+                realm.Microtasks.Enqueue(() => ContinueDynamicImport(load, phase, result));
+            }
+            else
+            {
+                ContinueDynamicImport(load, phase, result);
+            }
+        });
         return result;
     }
 
@@ -742,13 +755,12 @@ public sealed partial class ModuleLoader
     /// async settling needed — the historical contract for non-TLA graphs).
     /// Returns a <see cref="JsPromise"/> when the module (or a dependency, or its
     /// strongly connected component) is async: that promise settles once the
-    /// body — and, for an async cycle, every member of the component — has
-    /// finished, and is stored on <see cref="ModuleRecord.EvaluationPromise"/> so
-    /// the result is idempotent and importers can chain on it.</summary>
+    /// body — and, for an async cycle, the cycle root — has finished, and is
+    /// stored on <see cref="ModuleRecord.EvaluationPromise"/> so the result is
+    /// idempotent and importers can chain on it.</summary>
     /// <remarks>
     /// This is the public-facing idempotent entry. The real depth-first walk
-    /// lives in <see cref="InnerEvaluate"/>, a pragmatic Tarjan SCC pass that
-    /// groups cycle members so an async cycle settles jointly.
+    /// lives in <see cref="InnerEvaluate"/>.
     /// </remarks>
     private JsPromise? Evaluate(ModuleRecord record)
     {
@@ -768,6 +780,7 @@ public sealed partial class ModuleLoader
         // top-level Evaluate call; the DFS counter only needs to be monotonic
         // within one walk.
         var stack = new List<ModuleRecord>();
+        _evaluationDepth++;
         try
         {
             InnerEvaluate(record, stack);
@@ -786,6 +799,10 @@ public sealed partial class ModuleLoader
 
             throw;
         }
+        finally
+        {
+            _evaluationDepth--;
+        }
 
         return record.EvaluationPromise;
     }
@@ -795,20 +812,21 @@ public sealed partial class ModuleLoader
     /// is unnecessary — it only has to be strictly increasing within a walk.</summary>
     private int _dfsCounter;
 
-    private int _executionCounter;
-
     /// <summary>Transient per-module collection of <em>forward</em> async
     /// dependency promises discovered during the DFS: promises of already-settled-
     /// or-settling dependency SCCs that this module must wait on before its body
-    /// runs. (Back-edges into the current SCC are NOT forward deps — they are the
-    /// cycle itself and settle jointly.)</summary>
+    /// runs, plus the promises of members of its own cycle that were already
+    /// asynchronous when it reached them.</summary>
     private readonly Dictionary<ModuleRecord, List<JsPromise>> _forwardDeps = new();
+
+    /// <summary>The number of <see cref="Evaluate"/> walks running on the
+    /// stack.</summary>
+    private int _evaluationDepth;
 
     /// <summary>§16.2.1.5.4 InnerModuleEvaluation — the SCC-aware DFS. Visits a
     /// module, recurses into dependencies maintaining Tarjan low-link indices,
     /// and when the module is the root of a strongly connected component
-    /// (<c>DfsAncestorIndex == DfsIndex</c>) pops the whole component and hands
-    /// it to <see cref="FinishScc"/> for synchronous or joint-async settlement.
+    /// (<c>DfsAncestorIndex == DfsIndex</c>) pops the whole component.
     /// </summary>
     private void InnerEvaluate(ModuleRecord module, List<ModuleRecord> stack)
     {
@@ -836,26 +854,47 @@ public sealed partial class ModuleLoader
             }
         }
 
-        // A synchronous module executes here in the spec, once its own
-        // dependencies are visited, so this index is its execution order.
-        module.ExecutionOrder = _executionCounter++;
+        // InnerModuleEvaluation steps 12-13: a module waits only for its own
+        // asynchronous dependencies. Without any, a synchronous body runs now,
+        // in DFS post-order, even inside a cycle whose other members await.
+        var pending = _forwardDeps[module];
+        _forwardDeps.Remove(module);
+        if (pending.Count > 0 || module.HasTopLevelAwait)
+        {
+            var own = new JsPromise(_runtime.Realm.PromisePrototype);
+            module.AsyncEvaluation = true;
+            module.EvaluationPromise = own;
+            WhenAll(pending,
+                onFulfilled: () => ExecuteAsyncModule(module, own),
+                onRejected: reason => FailAsyncModule(module, reason, own));
+        }
+        else
+        {
+            var vm = _runtime.Realm.ActiveVm ?? new JsVm(_runtime);
+            vm.CallFunction(module.Instance!, JsValue.Undefined, Array.Empty<JsValue>());
+        }
 
         // SCC root? Pop the component (everything pushed at or after this module).
         if (module.DfsAncestorIndex == module.DfsIndex)
         {
-            var members = new List<ModuleRecord>();
+            // Steps 14-16: every member stays evaluating until the whole
+            // component has run, so a deferred namespace of a member cannot
+            // evaluate it early. The root depends on every member, so it is
+            // asynchronous when any member is, and importers outside the
+            // component wait for the root ([[CycleRoot]]).
             ModuleRecord popped;
             do
             {
                 popped = stack[^1];
                 stack.RemoveAt(stack.Count - 1);
                 popped.OnEvalStack = false;
-                members.Add(popped);
+                popped.Status = ModuleStatus.Evaluated;
+                if (module.AsyncEvaluation)
+                {
+                    popped.EvaluationPromise = module.EvaluationPromise;
+                }
             }
             while (!ReferenceEquals(popped, module));
-
-            members.Sort(static (x, y) => x.ExecutionOrder.CompareTo(y.ExecutionOrder));
-            FinishScc(members);
         }
     }
 
@@ -888,8 +927,9 @@ public sealed partial class ModuleLoader
             {
                 // The dependency is still on the stack: it belongs to the same
                 // (not-yet-closed) strongly connected component as us. Merge
-                // low-links so we share an SCC root and settle jointly.
+                // low-links so we share an SCC root.
                 module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, dep.DfsAncestorIndex);
+                WaitForCycleMember(module, dep);
             }
             else
             {
@@ -904,12 +944,9 @@ public sealed partial class ModuleLoader
         {
             // Back-edge into a module still on the DFS stack: a cycle. Pull
             // its discovery index into our low-link so we (and any enclosing
-            // members) share an SCC root. The body does NOT run here — the
-            // SCC root settles every member jointly (wp:M3-03d). This is the
-            // crux of the fix: previously a back-edge into an unfinished
-            // async module returned partial bindings; now it participates in
-            // the component's joint (possibly async) settlement instead.
+            // members) share an SCC root.
             module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, dep.DfsIndex);
+            WaitForCycleMember(module, dep);
         }
         else
         {
@@ -1032,180 +1069,65 @@ public sealed partial class ModuleLoader
         }
     }
 
-    /// <summary>Settle one strongly connected component. A component with no
-    /// top-level-await member and no forward async dependency runs synchronously
-    /// in DFS post-order — the historical fast path for synchronous graphs and
-    /// synchronous cycles (partial-binding semantics preserved). A component that
-    /// contains a top-level-await member (or depends on an async component) is an
-    /// <em>async</em> component: every member shares one settlement promise and
-    /// its bodies run only after the forward async dependencies settle, with the
-    /// async (TLA) members completing before the synchronous members so the latter
-    /// observe settled exports rather than in-flight bindings (wp:M3-03d).</summary>
-    private void FinishScc(List<ModuleRecord> members)
+    /// <summary>InnerModuleEvaluation step 11.c.iv for a dependency in the
+    /// same unfinished component: <paramref name="module"/> waits for it only
+    /// when it is already asynchronous. An ancestor still visiting its own
+    /// dependencies is not, so its importer runs first.</summary>
+    private void WaitForCycleMember(ModuleRecord module, ModuleRecord dep)
     {
-        // Gather the component's forward async dependency promises (dedup across
-        // members; a back-edge inside the component never produced one).
-        var forwardDeps = new List<JsPromise>();
-        var anyTla = false;
-        foreach (var m in members)
+        if (dep.AsyncEvaluation && dep.EvaluationPromise is { } promise && !_forwardDeps[module].Contains(promise))
         {
-            if (m.HasTopLevelAwait)
-            {
-                anyTla = true;
-            }
-
-            foreach (var p in _forwardDeps[m])
-            {
-                if (!forwardDeps.Contains(p))
-                {
-                    forwardDeps.Add(p);
-                }
-            }
-
-            _forwardDeps.Remove(m);
+            _forwardDeps[module].Add(promise);
         }
-
-        var isAsync = anyTla || forwardDeps.Count > 0;
-        if (!isAsync)
-        {
-            // Synchronous component: run every member's body in DFS post-order.
-            // For a single module this is exactly the old synchronous fast path;
-            // for a synchronous cycle this preserves the (spec-correct) partial-
-            // binding semantics, since members run in the same order as before.
-            // Every member stays Evaluating until the whole component has run,
-            // so a deferred namespace of a member cannot evaluate it early.
-            foreach (var m in members)
-            {
-                try
-                {
-                    var vm = _runtime.Realm.ActiveVm ?? new JsVm(_runtime);
-                    vm.CallFunction(m.Instance!, JsValue.Undefined, Array.Empty<JsValue>());
-                }
-                catch (JsThrow ex)
-                {
-                    foreach (var member in members)
-                    {
-                        member.EvaluationError ??= ex;
-                        member.Status = ModuleStatus.Evaluated;
-                    }
-
-                    throw;
-                }
-            }
-
-            foreach (var m in members)
-            {
-                m.Status = ModuleStatus.Evaluated;
-            }
-
-            return;
-        }
-
-        // Async component: one shared settlement promise for the whole SCC so a
-        // dependent chaining on any member waits for the entire cycle to settle.
-        var sccPromise = new JsPromise(_runtime.Realm.PromisePrototype);
-        foreach (var m in members)
-        {
-            m.AsyncEvaluation = true;
-            m.EvaluationPromise = sccPromise;
-            m.Status = ModuleStatus.Evaluated; // kicked off; settles via microtasks
-        }
-
-        // Run async (TLA) members first, then synchronous members, so a sync
-        // member that imports an awaited export observes the settled value rather
-        // than a partial binding. Within each tier we keep DFS post-order.
-        var runOrder = new List<ModuleRecord>();
-        foreach (var m in members)
-        {
-            if (m.HasTopLevelAwait)
-            {
-                runOrder.Add(m);
-            }
-        }
-
-        foreach (var m in members)
-        {
-            if (!m.HasTopLevelAwait)
-            {
-                runOrder.Add(m);
-            }
-        }
-
-        WhenAll(forwardDeps,
-            onFulfilled: () => RunSccBodies(members, runOrder, 0, sccPromise),
-            onRejected: reason =>
-            {
-                // A forward async dependency errored: the whole component errors;
-                // no member body runs (§16.2.1.5.4: a module errors if a
-                // dependency errors).
-                FailScc(members, reason, sccPromise);
-            });
     }
 
-    /// <summary>Run an async component's member bodies one at a time in
-    /// <paramref name="runOrder"/>, awaiting each top-level-await body before
-    /// starting the next, then settle the shared <paramref name="sccPromise"/>.
-    /// Sequential execution (rather than a parallel join) guarantees the awaited
-    /// exports of earlier members are visible to later members of the same cycle.</summary>
-    private void RunSccBodies(List<ModuleRecord> members, List<ModuleRecord> runOrder, int index, JsPromise sccPromise)
+    /// <summary>ExecuteAsyncModule, or the synchronous execution of a module
+    /// whose asynchronous dependencies have all fulfilled: run the body, then
+    /// settle <paramref name="own"/> when it, and any top-level await in it,
+    /// completes.</summary>
+    private void ExecuteAsyncModule(ModuleRecord module, JsPromise own)
     {
-        if (index >= runOrder.Count)
-        {
-            PromiseCtor.Resolve(_runtime.Realm, sccPromise, JsValue.Undefined);
-            return;
-        }
-
         var realm = _runtime.Realm;
         var vm = realm.ActiveVm ?? new JsVm(_runtime);
-        var current = runOrder[index];
         JsValue result;
         try
         {
-            result = vm.CallFunction(current.Instance!, JsValue.Undefined, Array.Empty<JsValue>());
+            result = vm.CallFunction(module.Instance!, JsValue.Undefined, Array.Empty<JsValue>());
         }
         catch (JsThrow ex)
         {
-            // A synchronous member body threw after the cycle's async work began.
-            FailScc(members, ex.Value, sccPromise);
+            FailAsyncModule(module, ex.Value, own);
             return;
         }
 
-        // A TLA member's body returned its own Promise — await it before moving
-        // on to the next member. A synchronous member returned a plain value.
         if (result.IsObject && result.AsObject is JsPromise bodyPromise)
         {
             var onFulfill = new JsNativeFunction("", (_, _) =>
             {
-                RunSccBodies(members, runOrder, index + 1, sccPromise);
+                PromiseCtor.Resolve(realm, own, JsValue.Undefined);
                 return JsValue.Undefined;
             }, isConstructor: false);
             var onReject = new JsNativeFunction("", (_, args) =>
             {
-                FailScc(members, args.Length > 0 ? args[0] : JsValue.Undefined, sccPromise);
+                FailAsyncModule(module, args.Length > 0 ? args[0] : JsValue.Undefined, own);
                 return JsValue.Undefined;
             }, isConstructor: false);
-            PromiseCtor.PerformPromiseThen(_runtime.Realm, bodyPromise, JsValue.Object(onFulfill), JsValue.Object(onReject),
-                PromiseCtor.NewPromiseCapability(_runtime.Realm));
+            PromiseCtor.PerformPromiseThen(realm, bodyPromise, JsValue.Object(onFulfill), JsValue.Object(onReject),
+                PromiseCtor.NewPromiseCapability(realm));
         }
         else
         {
-            RunSccBodies(members, runOrder, index + 1, sccPromise);
+            PromiseCtor.Resolve(realm, own, JsValue.Undefined);
         }
     }
 
-    /// <summary>Record an evaluation failure across an entire async component:
-    /// adopt <paramref name="reason"/> as every member's evaluation error (so
-    /// <see cref="LoadAndEvaluate"/> rethrows it for any root in the cycle) and
-    /// reject the shared settlement promise so all dependents see the error.</summary>
-    private void FailScc(List<ModuleRecord> members, JsValue reason, JsPromise sccPromise)
+    /// <summary>AsyncModuleExecutionRejected for one module: record the error
+    /// and reject <paramref name="own"/>, which rejects every module waiting
+    /// on it in turn.</summary>
+    private void FailAsyncModule(ModuleRecord module, JsValue reason, JsPromise own)
     {
-        var thrown = new JsThrow(reason);
-        foreach (var m in members)
-        {
-            m.EvaluationError ??= thrown;
-        }
-
-        PromiseCtor.Reject(_runtime.Realm, sccPromise, reason);
+        module.EvaluationError ??= new JsThrow(reason);
+        PromiseCtor.Reject(_runtime.Realm, own, reason);
     }
 
     /// <summary>Promise.all-style join over module evaluation promises. Invokes

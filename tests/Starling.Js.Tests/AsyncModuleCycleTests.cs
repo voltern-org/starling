@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Js.Modules;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests;
 
@@ -73,12 +74,13 @@ public class AsyncModuleCycleTests
     // -----------------------------------------------------------------------
 
     [TestMethod]
-    public void Async_cycle_both_members_settle_before_importer_observes_exports()
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-innermoduleevaluation", "16.2.1.5.3.1 InnerModuleEvaluation")]
+    public void Synchronous_cycle_member_runs_before_its_awaiting_partner()
     {
-        // a <-> b cycle; a is async (top-level await). 'main' (outside the cycle)
-        // imports both. The whole component must settle — a's await completes and
-        // b's body runs — before main's body observes either export. The async
-        // member settles first so the synchronous member reads its settled export.
+        // a <-> b cycle; a is async (top-level await). b reaches a while a is
+        // still visiting its dependencies, so b does not wait for it and runs
+        // first. main, outside the cycle, waits for the whole cycle. Expected
+        // order comes from Node.js.
         var modules = new Dictionary<string, string>
         {
             ["a"] = @"
@@ -88,18 +90,18 @@ public class AsyncModuleCycleTests
                 report('a:done');",
             ["b"] = @"
                 import { aVal } from 'a';
-                report('b:start aVal=' + aVal);
+                report('b:start');
                 export const bVal = 'B';
+                export function readA() { return aVal; }
                 report('b:done');",
             ["main"] = @"
                 import { aVal } from 'a';
-                import { bVal } from 'b';
-                report('main:' + aVal + ',' + bVal);",
+                import { bVal, readA } from 'b';
+                report('main:' + aVal + ',' + bVal + ',' + readA());",
         };
         var log = RunGraphLog(modules, "main");
 
-        // a settles first, b reads a's *settled* export (not undefined), then main.
-        log.Should().Equal("a:start", "a:done", "b:start aVal=A", "b:done", "main:A,B");
+        log.Should().Equal("b:start", "b:done", "a:start", "a:done", "main:A,B,A");
     }
 
     [TestMethod]
