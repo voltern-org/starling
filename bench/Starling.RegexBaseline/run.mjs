@@ -7,27 +7,32 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = import.meta.dirname;
-const fixture = join(here, 'workload.js');
+// Usage: node run.mjs [fixture.js] [comma-separated configurations]
 if (process.argv[2] === 'v8') {
     globalThis.clockMs = () => performance.now();
     globalThis.writeRow = line => console.log(line);
-    await import('./workload.js');
+    await import('./' + process.argv[3]);
 } else {
+    const fixtureName = process.argv[2] ?? 'workload.js';
+    const fixture = join(here, fixtureName);
     const output = join(here, 'bin/Release/net11.0');
     const rid = `${({ darwin: 'osx', win32: 'win' })[platform()] ?? platform()}-${arch()}`;
     const native = join(output, rid, 'publish', 'Starling.RegexBaseline' + (platform() === 'win32' ? '.exe' : ''));
     const managed = ['dotnet', join(output, 'Starling.RegexBaseline.dll'), fixture];
     const self = fileURLToPath(import.meta.url);
-    const configs = [
-        ['V8', [process.execPath, self, 'v8']],
-        ['V8-interp-regex', [process.execPath, '--regexp-interpret-all', self, 'v8']],
+    const allConfigs = [
+        ['V8', [process.execPath, self, 'v8', fixtureName]],
+        ['V8-interp-regex', [process.execPath, '--regexp-interpret-all', self, 'v8', fixtureName]],
         ['CoreCLR', managed, 'dotnet'], ['CoreCLR-Pike', managed, 'starling'],
         ['NativeAOT', [native, fixture], 'dotnet'], ['NativeAOT-Pike', [native, fixture], 'starling']
     ];
+    const selected = process.argv[3]?.split(',');
+    const configs = selected ? allConfigs.filter(([name]) => selected.includes(name)) : allConfigs;
+    if (selected && configs.length !== selected.length) throw Error('Unknown configuration in ' + process.argv[3]);
     const runs = {};
     const provenance = {
         commit: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: here, encoding: 'utf8'}).trim(),
-        fixtureSha256: createHash('sha256').update(readFileSync(fixture)).digest('hex'),
+        fixture: fixtureName, fixtureSha256: createHash('sha256').update(readFileSync(fixture)).digest('hex'),
         node: process.version, v8: process.versions.v8, rid, cpu: cpus()[0].model,
         dotnet: execFileSync('dotnet', ['--info'], {encoding: 'utf8'})
     };

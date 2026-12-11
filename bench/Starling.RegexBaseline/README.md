@@ -24,8 +24,42 @@ Median nanoseconds per **JavaScript operation**, rounded. Both Starling columns 
 
 - The constructor calls uncached `RegexBackendSelector.Compile`. Repeated-source construction plus first use allocated about 7 KB per operation on both Starling builds. V8's repeated-source row took 102 ns versus 5,207 ns for distinct sources. Reuse the compiled plan experimentally while keeping a fresh JavaScript object; measure cold misses and retained memory before adopting a cache.
 - On the early literal, Starling's direct `ExecSpans` took **168 ns on CoreCLR and 58 ns on NativeAOT**. It allocated less than one byte per operation on both. The public `exec` workload allocated 440 and 704 bytes respectively. The two rows have different result contracts: the difference includes the JS loop, call, match object and index access. It is not a profile of any one of them.
-- `matchAll` allocated about **25.9 KB per 32-match iteration** on both builds. This measures iterator creation, construction of its matcher, consumption and result access together. Compare a single-match iteration with a long iteration to separate setup from per-match cost.
+- `matchAll` allocated about **25.9 KB per 32-match iteration** on both builds. This measures iterator creation, construction of its matcher, consumption and result access together. [The matchAll profile](#matchall-spends-most-time-per-match) separates them.
 - Forcing Pike on NativeAOT changed the 32-match replacement from 3.71 µs to 9.37 µs. Keep the current .NET fast path as a comparator. No single backend won every row. The no-regex loop control itself took 5.3 ns on V8, 43.2 ns on CoreCLR and 247.5 ns on NativeAOT; do not attribute the entire public-operation gap to the regex matcher.
+
+## matchAll spends most time per match
+
+On both Starling builds, about **four fifths of a 32-match `matchAll` is per-match cost**. Setup is the rest. Creation recompiles the pattern, because `@@matchAll` species-constructs a new RegExp from the receiver. Each match then costs about 220 to 340 ns and 184 bytes more than a reused global `exec` loop.
+
+[The profile fixture](matchall-profile.js) drains `/\d+/g` over 320-character subjects with 0 to 64 matches. Every subject scans the same characters, so the line fitted across match counts separates per-match cost (slope) from setup plus the terminal `next()` (intercept). Single-step rows subtract creation from creation plus one `next()`. Median of three process medians on the orb described below:
+
+| Stage | V8 ns | CoreCLR ns | NativeAOT ns | CoreCLR bytes | NativeAOT bytes |
+|---|---:|---:|---:|---:|---:|
+| `re.flags` read | 17 | 753 | 1,107 | 112 | 376 |
+| `new RegExp(re, 'g')` | 87 | 2,180 | 3,054 | 4,016 | 4,320 |
+| `matchAll` creation | 89 | 4,988 | 6,006 | 4,448 | 4,752 |
+| First `next()`, match | 62 | 395 | 1,572 | 1,456 | 1,456 |
+| First `next()`, terminal after 320-character scan | 49 | 133 | 949 | 968 | 968 |
+| `next()` after done | 2 | 166 | 302 | 136 | 136 |
+| Fit intercept: creation, for-of, terminal `next()` | 182 | 6,720 | 7,914 | 6,125 | 6,165 |
+| Fit slope: `matchAll` per match | 55 | 882 | 1,181 | 616 | 616 |
+| Control: global `exec` loop per match | 46 | 543 | 958 | 432 | 432 |
+| Control: array for-of per item | 1 | 166 | 142 | 0 | 0 |
+
+- Creation reads `flags` twice: `String.prototype.matchAll` checks for `g`, then `@@matchAll` reads it again for the species constructor. With the compile in `new RegExp`, these account for about 5.3 of 6.0 µs on NativeAOT. The compile alone allocates 4,320 of creation's 4,752 bytes.
+- The first matching `next()` allocates 840 bytes more than a later match on both builds, and takes about 390 ns more on NativeAOT. These rows do not show the cause.
+- The intercept plus 32 slopes reproduces the measured 32-match profile row within 0.2% on both builds. It is within 1.5% of the same-process copy of the `workload.js` row.
+- V8 rows under 200 ns varied by up to 90% between processes. Use them for order of magnitude only. Starling process medians agreed within 4% on NativeAOT and 40% on CoreCLR creation rows.
+
+### CoreCLR results depend on warm-up
+
+The profile runs its whole suite once unrecorded and records only the second pass. Without that pass, CoreCLR measured creation at 25.5 µs, slower than the later creation-plus-`next()` row at 8.8 µs. NativeAOT does not tier, and its rows changed by at most 3%.
+
+The same effect is in the unchanged `workload.js` rows. Its CoreCLR `matchAll` row took 57.7 µs; the warmed profile's identical row took 35.5 µs. In single-process runs with `DOTNET_TieredCompilation=0`, which also disables dynamic profile-guided optimization, both fixtures took about 53 µs. In the same runs, `construct-same-test` took 29.2 µs with tiering and 8.5 µs without. I infer that the baseline's CoreCLR rows measure a partly tiered state. Compare CoreCLR results only between runs with the same execution history.
+
+### This orb ran slower than the original baseline
+
+A rerun of the unchanged `workload.js` on this orb measured NativeAOT `matchAll` at 45.7 µs instead of 36.7 µs, and the loop control at 334.5 ns instead of 247.5 ns. Compare profile numbers with a `workload.js` run from the same machine and session, not with the original table.
 
 ## Reproduce the comparison
 
@@ -39,7 +73,11 @@ dotnet build "$p" -c Release
 dotnet publish "$p" -c Release -r linux-x64 -p:PublishAot=true
 mkdir -p bench/results
 node "$p/run.mjs" > bench/results/regex-baseline.json
+node "$p/run.mjs" matchall-profile.js V8,CoreCLR,NativeAOT > bench/results/regex-matchall-profile.json
+node "$p/matchall-summary.mjs" bench/results/regex-matchall-profile.json
 ```
+
+`run.mjs` takes an optional fixture name in its directory and a comma-separated list of configurations, which must include `V8`. Without arguments, it runs `workload.js` on all six configurations. `matchall-summary.mjs` prints the stage table above from a profile result.
 
 The runner prints median ns/op to stderr and writes all samples, checksums, environment versions and the fixture hash to JSON. It runs three fresh processes per configuration, sequentially, rotating configuration order. Each process runs two warm-up batches and seven measured batches per case. Each table entry is the median of the three process medians. Startup and fixture preparation are outside the timer. Distinct construction uses a new prebuilt pattern string on every iteration, including warm-up; it measures first use of a pattern in a warmed process.
 
