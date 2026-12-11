@@ -22,6 +22,25 @@ time other opcodes in compiled code: `forof` iterates an array with for-of,
 object and array literals. `Jit=False` runs each script in the interpreter
 only. Each run fails unless the script returns the value that Node.js returns.
 
+To compare `JsCallBench` with V8, export the Starling times as JSON, then run
+the Node.js script. It needs `node` on the path.
+
+```bash
+dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsCallBench*' --job short --exporters json
+node bench/v8-compare/compare.cjs
+```
+
+The script reads the scripts and their expected results from `JsCallBench.cs`.
+It runs them under `node` and under `node --jitless`, which is the V8
+interpreter alone, and fails when a result differs. It prints the four times
+per script, the Starling time relative to each V8 time, and the geometric mean
+of each ratio. The V8 time is the median of the later half of 25 runs in one
+global, so V8 has compiled the script. The Starling time includes a new runtime
+for each run. `--runs` sets the run count. `--starling` names another
+BenchmarkDotNet JSON report. Without a report the script prints the V8 times
+only. A short job has three iterations: use the default job to judge a
+difference below 10%.
+
 `PaintBench` measures display-list build, not raster. `BackgroundPaintBench`
 times CPU raster of one full-viewport background at a 2x device scale: a 20px
 grid, a `cover` image, a repeating-linear stripe and a conic gradient, each
