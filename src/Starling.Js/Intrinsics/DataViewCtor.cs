@@ -90,16 +90,17 @@ public static class DataViewCtor
             PropertyDescriptor.Data(JsValue.String("DataView"), writable: false, enumerable: false, configurable: true));
 
         DefineAccessor(realm, proto, "buffer", thisV => JsValue.Object(ThisView(realm, thisV).Buffer));
-        DefineAccessor(realm, proto, "byteLength", thisV => JsValue.Number(CheckedByteLength(realm, ThisView(realm, thisV))));
+        // The getters report +0 for an out-of-bounds or detached view rather
+        // than throwing (get DataView.prototype.byteLength/byteOffset, step 5).
+        DefineAccessor(realm, proto, "byteLength", thisV =>
+        {
+            var view = ThisView(realm, thisV);
+            return JsValue.Number(view.IsOutOfBounds ? 0 : view.ViewByteLength);
+        });
         DefineAccessor(realm, proto, "byteOffset", thisV =>
         {
             var view = ThisView(realm, thisV);
-            if (view.IsOutOfBounds)
-            {
-                throw new JsThrow(realm.NewTypeError("DataView is out of bounds"));
-            }
-
-            return JsValue.Number(view.ByteOffset);
+            return JsValue.Number(view.IsOutOfBounds ? 0 : view.ByteOffset);
         });
 
         DefineGet(realm, proto, "getInt8", 1, (s, le) => JsValue.Number(unchecked((sbyte)s[0])));
