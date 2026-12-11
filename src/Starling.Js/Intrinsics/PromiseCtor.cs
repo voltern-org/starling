@@ -141,25 +141,25 @@ public static class PromiseCtor
         // §27.2.4.8 Promise.try(callback, ...args).
         IntrinsicHelpers.DefineMethod(realm, ctor, "try", 1, (thisV, args) =>
         {
+            // §27.5.4.8 (ECMA-262 PR #3883): the capability exists only on the
+            // throw path; a normal result goes through PromiseResolve, so a
+            // promise made by this constructor is returned unwrapped.
             RequireObjectReceiver(thisV, "try");
-            var capability = NewPromiseCapability(realm, thisV);
             var callback = args.Length > 0 ? args[0] : JsValue.Undefined;
             var callArgs = args.Length > 1 ? args[1..] : Array.Empty<JsValue>();
-            JsValue settle;
             JsValue value;
             try
             {
                 value = AbstractOperations.Call(realm.ActiveVm, callback, JsValue.Undefined, callArgs);
-                settle = capability.Resolve;
             }
             catch (JsThrow ex)
             {
-                value = ex.Value;
-                settle = capability.Reject;
+                var capability = NewPromiseCapability(realm, thisV);
+                AbstractOperations.Call(realm.ActiveVm, capability.Reject, JsValue.Undefined, new[] { ex.Value });
+                return JsValue.Object(capability.Promise);
             }
 
-            AbstractOperations.Call(realm.ActiveVm, settle, JsValue.Undefined, new[] { value });
-            return JsValue.Object(capability.Promise);
+            return PromiseResolve(realm, thisV, value);
         });
         IntrinsicHelpers.DefineMethod(realm, ctor, "withResolvers", 0, (thisV, args) =>
         {
