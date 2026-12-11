@@ -418,6 +418,19 @@ public sealed partial class JsRealm
         return fn;
     }
 
+    private JsNativeFunction? _legacyCallerGetter;
+    private JsNativeFunction? _legacyArgumentsGetter;
+
+    /// <summary>The getter of a sloppy function's own <c>caller</c> property.</summary>
+    internal JsNativeFunction LegacyCallerGetter => _legacyCallerGetter ??= new JsNativeFunction(this, "", length: 0,
+        (thisV, _) => thisV.IsObject && thisV.AsObject is JsFunction fn ? JsVm.LegacyCaller(fn) : JsValue.Null,
+        isConstructor: false);
+
+    /// <summary>The getter of a sloppy function's own <c>arguments</c> property.</summary>
+    internal JsNativeFunction LegacyArgumentsGetter => _legacyArgumentsGetter ??= new JsNativeFunction(this, "", length: 0,
+        (thisV, _) => thisV.IsObject && thisV.AsObject is JsFunction fn ? JsVm.LegacyArguments(this, fn) : JsValue.Null,
+        isConstructor: false);
+
     /// <summary>The VM currently executing against this realm, if any. Set
     /// by <see cref="JsVm"/> on entry to <c>Run</c>. Native intrinsics that
     /// need to call back into JS (e.g. <c>JSON.parse</c>'s reviver,

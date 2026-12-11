@@ -61,7 +61,7 @@ internal sealed partial class LoopCompiler
             return null;
         }
 
-        if (chunk.HasDirectEval || chunk.CapturesWith)
+        if (chunk.HasDirectEval || chunk.CapturesWith || chunk.ReadsArgumentsProperty)
         {
             failure = "function reads its environment";
             return null;

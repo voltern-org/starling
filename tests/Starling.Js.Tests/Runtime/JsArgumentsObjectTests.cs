@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Js.Bytecode;
+using Starling.Js.Jit;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Spec;
@@ -237,6 +238,41 @@ public class JsArgumentsObjectTests
             function g() { return (() => eval('arguments[1]'))(); }
             [f(1, 2, 3), s(1), m(1), g('a', 'b')].join();
             """).AsString.Should().Be("3,1,9,b");
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-forbidden-extensions", "17.1 Forbidden Extensions")]
+    [Spec("es-legacy-function-reflection", "https://github.com/claudepache/es-legacy-function-reflection", "GetFunctionCaller")]
+    public void Legacy_caller_and_arguments_read_the_running_activation(bool compiled)
+    {
+        // A sloppy function's caller skips direct eval code and is null for
+        // script code and for strict, generator and async callers. Each round
+        // runs again after the eager JIT compiled the functions. Expected
+        // values follow the legacy function reflection proposal, as
+        // SpiderMonkey does; Node.js exposes generator and async callers.
+        var program = new JsParser("""
+            var log = [];
+            function inner() { return inner.caller; }
+            function outer() { return inner(); }
+            function viaEval() { return eval('inner()'); }
+            function strictCaller() { 'use strict'; return inner(); }
+            function* genCaller() { yield inner(); }
+            var fromAsync;
+            async function asyncCaller() { fromAsync = inner(); }
+            function args(a, b) { return args.arguments; }
+            function noArgs() { return noArgs.arguments.length; }
+            for (var k = 0; k < 3; k++) {
+              var a = args(1, 'x', 3);
+              asyncCaller();
+              log.push([outer() === outer, viaEval() === viaEval, strictCaller(), genCaller().next().value, fromAsync, inner(), a.length + ':' + a[1], noArgs(), args.arguments, args.caller].map(String).join('/'));
+            }
+            log.join(' ');
+            """).ParseProgram();
+        var result = new JsVm(new JsRuntime()) { JitMode = compiled ? JitMode.Eager : JitMode.Off }.Run(JsCompiler.CompileForEval(program));
+
+        result.AsString.Should().Be(string.Join(' ', Enumerable.Repeat("true/true/null/null/null/null/3:x/0/null/null", 3)));
+    }
 
     private static JsValue Eval(string src)
     {

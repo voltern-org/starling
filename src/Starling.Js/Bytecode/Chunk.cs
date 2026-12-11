@@ -64,6 +64,12 @@ public sealed class Chunk
     /// closures it creates (which snapshot the store onto
     /// <see cref="Starling.Js.Runtime.JsFunction.CapturedEvalVarStore"/>).</summary>
     public bool HasDirectEval { get; init; }
+
+    /// <summary>True when this code reads a property named <c>arguments</c>
+    /// by name, as the legacy <c>fn.arguments</c> does. Compiled code keeps no
+    /// argument array for that property to read, so the function stays
+    /// interpreted.</summary>
+    public bool ReadsArgumentsProperty { get; init; }
     /// <summary>The number of function boundaries around this code: 0 for
     /// script code, one more for each nested function. Direct eval code counts
     /// from its caller's depth. Orders eval var stores against declared
@@ -475,6 +481,11 @@ public sealed class ChunkBuilder
     /// takes the slow path.</summary>
     public void EmitProperty(Opcode op, int nameIdx)
     {
+        if (op == Opcode.LoadProperty && _constants[nameIdx] is "arguments")
+        {
+            ReadsArgumentsProperty = true;
+        }
+
         EmitU16(op, nameIdx);
         if (_cacheCount < 0xFFFF) { EmitU16Raw(_cacheCount); _cacheCount++; }
         else
@@ -619,6 +630,9 @@ public sealed class ChunkBuilder
     /// <see cref="Chunk.HasDirectEval"/>.</summary>
     public bool HasDirectEval { get; set; }
 
+    /// <summary>See <see cref="Chunk.ReadsArgumentsProperty"/>.</summary>
+    public bool ReadsArgumentsProperty { get; private set; }
+
     /// <summary>Stamped onto <see cref="Chunk.FunctionDepth"/>.</summary>
     public int FunctionDepth { get; set; }
 
@@ -667,6 +681,7 @@ public sealed class ChunkBuilder
             IsInitializer = IsInitializer,
             HasDirectEval = HasDirectEval,
             WideLiteralValues = Chunk.ToLiteralValues(_wideLiterals),
+            ReadsArgumentsProperty = ReadsArgumentsProperty,
             FunctionDepth = FunctionDepth,
             PrivateNameScope = PrivateNameScope,
             CallerOwnNames = CallerOwnNames,

@@ -150,6 +150,14 @@ public sealed class JsFunction : JsObject
     /// and no [[Construct]].</summary>
     public bool IsMethodDefinition { get; set; }
 
+    /// <summary>True for a plain sloppy function: the only kind that carries
+    /// own legacy <c>caller</c>/<c>arguments</c> accessors and that a
+    /// <c>caller</c> read can expose, as the legacy function reflection
+    /// proposal specifies.</summary>
+    internal bool HasLegacyReflection => !IsStrict && Kind == JsFunctionKind.Normal
+        && ConstructorKind == ClassConstructorKind.None
+        && !IsArrow && !IsMethodDefinition && HomeObject is null;
+
     /// <summary>B1b-2c — function kind. Normal functions run synchronously
     /// and return their body's value. Async functions return a Promise;
     /// generator functions return a Generator object; async generators
@@ -294,19 +302,17 @@ public sealed class JsFunction : JsObject
         fn.DefineOwnProperty("name",
             PropertyDescriptor.Data(JsValue.String(template.Name), writable: false, enumerable: false, configurable: true));
 
-        // Legacy `caller`/`arguments` (test262 features: [caller]) — plain
-        // SLOPPY functions carry own null-valued data slots so reading either
-        // does not hit %Function.prototype%'s %ThrowTypeError% accessors.
-        // Strict functions, arrows, methods, and class constructors keep the
-        // poisoned prototype path.
-        if (!template.IsStrict && template.Kind == JsFunctionKind.Normal
-            && template.ConstructorKind == ClassConstructorKind.None
-            && !template.IsArrow && !template.IsMethodDefinition && template.HomeObject is null)
+        // Legacy `caller`/`arguments` (test262 features: [caller]): plain
+        // sloppy functions carry own accessors that read the running
+        // activation, as other engines do. ECMA-262 §17.1 forbids them on
+        // strict functions, arrows, methods and class constructors, which keep
+        // %Function.prototype%'s %ThrowTypeError% accessors.
+        if (template.HasLegacyReflection)
         {
             fn.DefineOwnProperty("arguments",
-                PropertyDescriptor.Data(JsValue.Null, writable: false, enumerable: false, configurable: false));
+                PropertyDescriptor.Accessor(realm.LegacyArgumentsGetter, null, enumerable: false, configurable: false));
             fn.DefineOwnProperty("caller",
-                PropertyDescriptor.Data(JsValue.Null, writable: false, enumerable: false, configurable: false));
+                PropertyDescriptor.Accessor(realm.LegacyCallerGetter, null, enumerable: false, configurable: false));
         }
 
         // §10.2.5 MakeConstructor / §27.5.1.1 / §27.6.1.1 — the `prototype`
