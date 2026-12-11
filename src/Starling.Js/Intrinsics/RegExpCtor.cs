@@ -796,40 +796,39 @@ public static class RegExpCtor
     {
         bool fullUnicode = (re.Flags & RegexFlags.Unicode) != 0;
         re.LastIndex = 0;
-        var results = new JsArray(realm);
-        int bufLen = 2 * (re.Compiled.CaptureCount + 1);
-        var spanBuffer = ArrayPool<int>.Shared.Rent(bufLen);
+        // No user code runs during the scan, so only the final lastIndex is
+        // observable: 0 after the failed search that ends the scan, or the
+        // position after the last match when the matcher throws.
+        var bounds = new List<int>();
         try
         {
-            while (true)
-            {
-                var start = (int)System.Math.Max(0, re.LastIndex);
-                if (start > s.Length)
-                {
-                    re.LastIndex = 0;
-                    break;
-                }
-                if (!MatchSpans(realm, re, s, start, spanBuffer, out var matchStart, out var matchEnd))
-                {
-                    re.LastIndex = 0;
-                    break;
-                }
-                re.LastIndex = matchEnd;
-                int len = matchEnd - matchStart;
-                results.Push(JsValue.String(len == 0 ? string.Empty : s.Substring(matchStart, len)));
-                // Step 7.g.iv: empty match → advance lastIndex so the loop terminates.
-                if (len == 0)
-                {
-                    var li = (int)re.LastIndex;
-                    re.LastIndex = AdvanceStringIndex(s, li, fullUnicode);
-                }
-            }
-            return results.Length == 0 ? JsValue.Null : JsValue.Object(results);
+            re.Compiled.ExecAll(s, 0, fullUnicode, bounds);
         }
-        finally
+        catch (RegexBacktrackLimitException ex)
         {
-            ArrayPool<int>.Shared.Return(spanBuffer);
+            if (bounds.Count > 0)
+            {
+                int end = bounds[^1];
+                re.LastIndex = bounds[^2] == end ? AdvanceStringIndex(s, end, fullUnicode) : end;
+            }
+
+            throw new JsThrow(realm.NewRangeError(ex.Message));
         }
+
+        re.LastIndex = 0;
+        if (bounds.Count == 0)
+        {
+            return JsValue.Null;
+        }
+
+        var results = new JsArray(realm, bounds.Count / 2);
+        for (int i = 0; i < bounds.Count; i += 2)
+        {
+            int len = bounds[i + 1] - bounds[i];
+            results.Push(JsValue.String(len == 0 ? string.Empty : s.Substring(bounds[i], len)));
+        }
+
+        return JsValue.Object(results);
     }
 
     // True only when re.exec resolves to the realm's built-in exec and the

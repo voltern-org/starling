@@ -129,6 +129,23 @@ public sealed class RegexPikeVm
         return true;
     }
 
+    /// <summary>See <see cref="CompiledRegex.ExecAll"/>.</summary>
+    public void ExecAll(string input, int start, bool fullUnicode, List<int> bounds)
+    {
+        while (start <= input.Length && Search(input, start) is { } slots)
+        {
+            int matchStart = slots[0], matchEnd = slots[1];
+            bounds.Add(matchStart);
+            bounds.Add(matchEnd);
+            start = matchEnd;
+            if (matchStart == matchEnd)
+            {
+                start += fullUnicode && start + 1 < input.Length
+                    && char.IsHighSurrogate(input[start]) && char.IsLowSurrogate(input[start + 1]) ? 2 : 1;
+            }
+        }
+    }
+
     /// <summary>The slots of the match at or after <paramref name="start"/>,
     /// or null. The array is VM scratch that the next search overwrites.</summary>
     private int[]? Search(string input, int start)

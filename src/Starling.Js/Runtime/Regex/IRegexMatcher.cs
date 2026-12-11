@@ -49,6 +49,31 @@ public interface IRegexMatcher
     /// JS↔.NET resolution so numbering stays JS-correct.</summary>
     bool ExecSpans(string input, int start, int[] spanBuffer, out int matchStart, out int matchEnd);
 
+    /// <summary>Global scan: append the (start, end) pair of each successive
+    /// match from <paramref name="start"/> to <paramref name="bounds"/>. After an
+    /// empty match the next search starts one code unit later, or one code
+    /// point when <paramref name="fullUnicode"/>. Stops at the first failed
+    /// search. Pairs appended before an exception remain.</summary>
+    void ExecAll(string input, int start, bool fullUnicode, List<int> bounds)
+    {
+        var spans = System.Buffers.ArrayPool<int>.Shared.Rent(2 * (CaptureCount + 1));
+        try
+        {
+            while (start <= input.Length && ExecSpans(input, start, spans, out var matchStart, out var matchEnd))
+            {
+                bounds.Add(matchStart);
+                bounds.Add(matchEnd);
+                start = matchStart == matchEnd
+                    ? Intrinsics.RegExpCtor.AdvanceStringIndex(input, matchEnd, fullUnicode)
+                    : matchEnd;
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<int>.Shared.Return(spans);
+        }
+    }
+
     /// <summary>Fast whole-string replace of a LITERAL replacement — the caller
     /// guarantees <paramref name="literalReplacement"/> contains no <c>$</c>
     /// substitution tokens — for a backend that can do it in a single optimized

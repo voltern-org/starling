@@ -57,6 +57,9 @@ public sealed class StarlingRegexMatcher : IRegexMatcher
         return true;
     }
 
+    public void ExecAll(string input, int start, bool fullUnicode, List<int> bounds) =>
+        _compiled.ExecAll(input, start, fullUnicode, bounds);
+
     // The Pike VM has no single-pass replace; the caller's per-match scan over
     // ExecSpans is already allocation-light for this backend (int captures, no
     // per-match .NET Match object).

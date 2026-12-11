@@ -604,6 +604,21 @@ public class RegExpTests
             .AsString.Should().Be("Maximum call stack size exceeded");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-%symbol.match%", "22.2.6.8 RegExp.prototype [ %Symbol.match% ] ( string )")]
+    [SpecFact]
+    public void Global_match_that_throws_leaves_last_index_after_the_last_match()
+    {
+        Run(@"var s = 'a';
+              while (s.length < 3000000) { s += s; }
+              var plain = /b|(?:a?){100000000}/g, empty = /(?=b)|(?:a?){100000000}/g;
+              var out = [];
+              for (var re of [plain, empty]) {
+                  try { ('bb' + s).match(re); out.push('no error'); } catch (e) { out.push(e.name, re.lastIndex); }
+              }
+              out.join();")
+            .AsString.Should().Be("RangeError,2,RangeError,2");
+    }
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp-pattern-flags", "22.2.4.1 RegExp ( pattern, flags )")]
     [SpecFact]
     public void Call_with_a_constructor_receiver_returns_the_pattern()

@@ -48,6 +48,20 @@ public sealed class CompiledRegex
         }
     }
 
+    /// <summary>Appends the (start, end) pair of each successive match to
+    /// <paramref name="bounds"/>, as a global JS scan finds them. Each search starts
+    /// at the previous match end, or one code unit later after an empty match
+    /// (one code point when <paramref name="fullUnicode"/> and a surrogate pair
+    /// follows). The scan stops at the first failed search. It takes the lock
+    /// once, not once per match. Pairs appended before an exception remain.</summary>
+    public void ExecAll(string input, int start, bool fullUnicode, List<int> bounds)
+    {
+        lock (_vm)
+        {
+            _vm.ExecAll(input, start, fullUnicode, bounds);
+        }
+    }
+
     /// <summary>Exec with a budget of matcher steps. Thread safety matches <see cref="Exec(string, int)"/>.</summary>
     /// <exception cref="RegexStepLimitException">The budget ran out before a result.</exception>
     public RegexMatch? Exec(string input, int start, long maxSteps)
