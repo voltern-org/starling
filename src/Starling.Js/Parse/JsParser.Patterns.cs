@@ -387,7 +387,8 @@ public ref partial struct JsParser
             var prop = obj.Properties[i];
             if (prop.Value is SpreadElement spread)
             {
-                if (i != obj.Properties.Count - 1)
+                // §13.15.1 — `{ ...rest, }` has no AssignmentPattern form.
+                if (i != obj.Properties.Count - 1 || _spreadFollowedByComma.Contains(spread))
                 {
                     throw new JsParseException("object rest binding must be last", spread.Start);
                 }

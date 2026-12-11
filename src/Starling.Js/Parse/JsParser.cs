@@ -27,8 +27,8 @@ public ref partial struct JsParser
     /// every grouped node is a distinct AST instance.</summary>
     private readonly HashSet<Expression> _parenthesized =
         new(ReferenceEqualityComparer.Instance);
-    /// <summary>SpreadElements in an array literal that were immediately followed
-    /// by a comma (`[...x,]` / `[...x, y]`). When such an array is reinterpreted
+    /// <summary>SpreadElements in an array or object literal that were immediately
+    /// followed by a comma (`[...x,]` / `{...x,}`). When such a literal is reinterpreted
     /// as a destructuring AssignmentPattern, the AssignmentRestElement must be
     /// the last element with no trailing comma — so a trailing/intervening comma
     /// is an early SyntaxError (§13.15.5.1). The parser drops the trailing comma
@@ -1901,6 +1901,10 @@ public ref partial struct JsParser
                 var spreadElem = new SpreadElement(inner, sstart, inner.End);
                 props.Add(new ObjectProperty(spreadKey, spreadElem,
                     Shorthand: false, Computed: false, sstart, inner.End));
+                if (Check(JsTokenKind.Comma))
+                {
+                    MarkSpreadFollowedByComma(spreadElem);
+                }
             }
             else
             {

@@ -220,12 +220,18 @@ public class JsParserEarlyErrorTests
     }
 
     [TestMethod]
-    public void Array_rest_before_comma_in_dstr_is_error()
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-destructuring-assignment", "13.15.5 Destructuring Assignment")]
+    public void Rest_before_comma_in_dstr_is_error()
     {
         Bad("[...x,] = [];");
         Bad("[...x, y] = [];");
         Ok("[...x] = [];");
         Ok("[a, ...x] = [];");
+        Bad("({...x,} = {});");
+        Bad("for ({...x,} of [{}]) ;");
+        Ok("({...x} = {});");
+        Ok("({a, ...x} = {});");
+        Ok("({...x,});");
     }
 
     // ----- cover-initialized name (§13.2.5.1) ------------------------------
