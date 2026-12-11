@@ -111,6 +111,20 @@ public sealed partial class PageSession : IAsyncDisposable
         }
     }
 
+    /// <summary>True from the start of a load to another document until the load fires <c>load</c> or ends: the load
+    /// that <see cref="Stop"/> ends. It covers host loads and the navigations the page starts, such as a link click
+    /// that a pointer call follows. Safe from any thread, also while another call holds the session.</summary>
+    public bool Navigating
+    {
+        get
+        {
+            lock (_stopLock)
+            {
+                return _loading is not null;
+            }
+        }
+    }
+
     // A cancelled wait for the load stops the load as Stop does, until the load reaches load.
     private void StopUnlessLoadFired()
     {

@@ -7,12 +7,25 @@ enum LoadStatus {
     case failed(String)
 }
 
+/// What an engine step that runs long waits for.
+enum StepActivity {
+    /// The step is quick, or has not run long enough to show.
+    case none
+    /// A load to another document is in progress, by the host or by the page such as a link click.
+    case network
+    /// Input, script, layout or paint, with no load in progress.
+    case work
+}
+
 @MainActor
 final class PageView: NSView {
     private static let frameInterval = Duration.milliseconds(33)
     private static let wheelLinePixels = 40.0
-    // A step slower than this blocks input long enough for the user to notice.
-    private static let busyDelay = Duration.milliseconds(150)
+    // A load that a step waits for this long shows as network activity.
+    private static let networkDelay = Duration.milliseconds(150)
+    // A step without a load shows as work only after this long, so an ordinary slow click shows nothing.
+    private static let workDelay = Duration.milliseconds(500)
+    private static let activityPoll = Duration.milliseconds(50)
 
     private let session: EngineSession
     private var pending: [Input] = []
@@ -27,9 +40,9 @@ final class PageView: NSView {
 
     var onLoadStatus: (LoadStatus) -> Void = { _ in }
     var onState: (PageState) -> Void = { _ in }
-    /// True while an engine step has run longer than `busyDelay`, false when it returns.
-    /// Covers loads that start inside the engine, such as a link click, as well as host loads.
-    var onBusy: (Bool) -> Void = { _ in }
+    /// What a step in progress waits for, once it runs long enough to show. `.none` when it returns.
+    var onActivity: (StepActivity) -> Void = { _ in }
+    private var activity = StepActivity.none
 
     init(frame: NSRect, session: EngineSession) {
         self.session = session
@@ -104,20 +117,25 @@ final class PageView: NSView {
                 guard let inputs = self?.takePending() else {
                     return
                 }
-                let busy = Task { [weak self] in
-                    try? await Task.sleep(for: PageView.busyDelay)
-                    if !Task.isCancelled {
-                        self?.onBusy(true)
+                // The step holds the session, so the watch reads the load through the any-thread call.
+                let watch = Task { [weak self, session] in
+                    try? await clock.sleep(until: started + PageView.networkDelay)
+                    while !Task.isCancelled {
+                        let activity: StepActivity = session.navigating
+                            ? .network
+                            : clock.now - started >= PageView.workDelay ? .work : .none
+                        self?.show(activity)
+                        try? await Task.sleep(for: PageView.activityPoll)
                     }
                 }
                 self?.stepping = true
                 let result = await session.step(inputs)
-                busy.cancel()
+                watch.cancel()
                 guard let self else {
                     return
                 }
                 self.stepping = false
-                self.onBusy(false)
+                self.show(.none)
                 self.report(result.errors)
                 self.finishLoads(inputs.count(where: \.isLoad), outcome: result.load)
                 if let state = result.state, state != self.lastState {
@@ -141,6 +159,13 @@ final class PageView: NSView {
                 }
                 try? await clock.sleep(until: started + PageView.frameInterval)
             }
+        }
+    }
+
+    private func show(_ newValue: StepActivity) {
+        if newValue != activity {
+            activity = newValue
+            onActivity(newValue)
         }
     }
 

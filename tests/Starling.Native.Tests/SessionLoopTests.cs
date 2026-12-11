@@ -47,6 +47,47 @@ public sealed class SessionLoopTests
         }
     }
 
+    [TestMethod]
+    public async Task Navigating_reads_a_link_load_from_another_thread_while_the_click_waits_for_the_network()
+    {
+        using var server = new HeldServer();
+        var page = Path.Combine(Path.GetTempPath(), $"starling-navigating-{Guid.NewGuid():N}.html");
+        File.WriteAllText(page, "<a href='" + server.Url
+            + "' style='position:absolute;left:0;top:0;width:200px;height:100px;display:block'>go</a>");
+        var session = Create(200, 100);
+        try
+        {
+            Assert.AreEqual(0, Navigate(session, new Uri(page).AbsoluteUri));
+            Assert.AreEqual(0, Navigating(session), "a loaded page with nothing in flight");
+
+            var click = Task.Run(() => Click(session, 50, 50));
+            await server.FirstRequest.WaitAsync(HangGuard);
+            Assert.IsFalse(click.IsCompleted, "the click waits for the held response");
+            Assert.AreEqual(1, Navigating(session));
+
+            server.ReleaseAll();
+            Assert.AreEqual(0, await click.WaitAsync(HangGuard));
+            Assert.AreEqual(0, Navigating(session), "the load ended");
+        }
+        finally
+        {
+            Destroy(session);
+            File.Delete(page);
+        }
+    }
+
+    private static unsafe int Navigating(IntPtr session)
+    {
+        delegate* unmanaged<IntPtr, int> navigating = &NativeExports.Navigating;
+        return navigating(session);
+    }
+
+    private static unsafe int Click(IntPtr session, double x, double y)
+    {
+        delegate* unmanaged<IntPtr, double, double, int> click = &NativeExports.Click;
+        return click(session, x, y);
+    }
+
     private static unsafe IntPtr Create(int width, int height)
     {
         delegate* unmanaged<int, int, IntPtr> create = &NativeExports.SessionCreate;

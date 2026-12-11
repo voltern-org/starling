@@ -418,6 +418,12 @@ actor EngineSession {
         starling_stop(handle)
     }
 
+    /// True from the start of a load, by the host or by the page such as a link click, until it fires load or ends.
+    /// The engine allows this call from any thread, so it reads a load that a step in progress waits for.
+    nonisolated var navigating: Bool {
+        starling_navigating(handle) == 1
+    }
+
     /// Whether a failed input is expected in normal use, so it stays out of the log.
     private static func isRoutine(_ failure: EngineError, of input: Input) -> Bool {
         switch (failure.code, input) {

@@ -16,6 +16,7 @@ final class AddressBar: NSView, NSTextFieldDelegate {
 
     private let display = NSTextField(labelWithString: "")
     private let editor = EditorField()
+    private let spinner = NSProgressIndicator()
     private var url = ""
     private var hovered = false
     private var editing = false
@@ -44,6 +45,18 @@ final class AddressBar: NSView, NSTextFieldDelegate {
         }
         editor.setAccessibilityLabel("Address")
 
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate = true
+        spinner.isDisplayedWhenStopped = false
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.setAccessibilityLabel("Working")
+        addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(AddressBar.halo + 10)),
+            spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
         let textLeading = AddressBar.halo + AddressBar.securitySlot + 4
         for field in [display, editor] {
             field.translatesAutoresizingMaskIntoConstraints = false
@@ -53,7 +66,7 @@ final class AddressBar: NSView, NSTextFieldDelegate {
             addSubview(field)
             NSLayoutConstraint.activate([
                 field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: textLeading),
-                field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(AddressBar.halo + 10)),
+                field.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -6),
                 field.centerYAnchor.constraint(equalTo: centerYAnchor),
             ])
         }
@@ -90,6 +103,15 @@ final class AddressBar: NSView, NSTextFieldDelegate {
             showText()
         }
         needsDisplay = true
+    }
+
+    /// Spins while the page works on input, script or paint with no load in progress.
+    func setWorking(_ working: Bool) {
+        if working {
+            spinner.startAnimation(nil)
+        } else {
+            spinner.stopAnimation(nil)
+        }
     }
 
     private func showText() {

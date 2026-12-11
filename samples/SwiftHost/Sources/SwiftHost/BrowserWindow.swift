@@ -32,7 +32,7 @@ final class BrowserWindow {
     private var mcpError: String?
     private var state = PageState.noPage
     private var loading = false
-    private var busy = false
+    private var activity = StepActivity.none
     private var pageBelowToolbar = NSLayoutConstraint()
     private var pageBelowError = NSLayoutConstraint()
     private var pageToEdge: [NSLayoutConstraint] = []
@@ -142,8 +142,8 @@ final class BrowserWindow {
         page.onLoadStatus = { [unowned self] status in
             show(status)
         }
-        page.onBusy = { [unowned self] isBusy in
-            busy = isBusy
+        page.onActivity = { [unowned self] newActivity in
+            activity = newActivity
             showLoadControls()
         }
         page.onState = { [unowned self] newState in
@@ -231,7 +231,10 @@ final class BrowserWindow {
     private var pageLoading: Bool { loading || state.loading }
 
     private func showLoadControls() {
-        loadingBar.setActive(pageLoading || busy)
+        let network = pageLoading || activity == .network
+        loadingBar.setActive(network)
+        // One indicator at a time: the bar already says the page is not ready.
+        address.setWorking(activity == .work && !network)
         reload.icon = pageLoading ? .stop : .reload
         reload.setAccessibilityLabel(pageLoading ? "Stop" : "Reload")
         reload.isEnabled = pageLoading || !state.url.isEmpty

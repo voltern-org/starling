@@ -112,6 +112,20 @@ public static unsafe partial class NativeExports
     public static int Loading(IntPtr session)
         => ReadState(session, static (state, _, _, _) => state.Loading ? 1 : 0, null, 0, null);
 
+    // Runs on any thread, so a failure sets only this thread's error and leaves the session's.
+    [UnmanagedCallersOnly(EntryPoint = "starling_navigating")]
+    public static int Navigating(IntPtr session)
+    {
+        try
+        {
+            return Get(session).Page.Navigating ? 1 : 0;
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.GetBaseException().Message);
+        }
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "starling_url")]
     public static int Url(IntPtr session, byte* buffer, nuint capacity, nuint* length)
         => ReadState(session, static (state, b, c, l) => WriteText(state.Url ?? "", b, c, l), buffer, capacity, length);

@@ -11,7 +11,7 @@ extern "C" {
 
 /*
  * One live page. Calls block until the engine finishes. Use a session from one thread at a time,
- * except starling_stop, starling_session_error_code, starling_session_error, starling_mcp_set_token,
+ * except starling_stop, starling_navigating, starling_session_error_code, starling_session_error, starling_mcp_set_token,
  * starling_mcp_set_anonymous and starling_mcp_status. Every int32_t call
  * returns 0, or -1 on failure with starling_last_error set, unless its comment says otherwise.
  *
@@ -72,6 +72,14 @@ int32_t starling_can_go_forward(starling_session *session);
 
 /* Returns 1 while the shown page has not fired load and its load has not stopped, else 0, or -1 on failure. */
 int32_t starling_loading(starling_session *session);
+
+/*
+ * Returns 1 from the start of a load to another document until it fires load or ends, else 0, or -1 on failure.
+ * This is the load that starling_stop ends: a host load, or a navigation the page starts, such as a link that
+ * starling_pointer_up follows. Safe from any thread, so a host can tell a call that waits for the network from
+ * one that runs input or script. A failure sets only this thread's starling_last_error.
+ */
+int32_t starling_navigating(starling_session *session);
 
 /*
  * Write the current URL or document title as UTF-8 with a terminating NUL. Always write the byte count
