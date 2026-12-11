@@ -43,6 +43,20 @@ public class RegexPikeVmTests
         Run("a?", "", "xab", start: 3)!.Start.Should().Be(3);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexpbuiltinexec", "22.2.7.2 RegExpBuiltinExec")]
+    [SpecFact]
+    public void Search_skips_only_starts_that_cannot_match()
+    {
+        Run("\\b(?:k|dog)\\b", "ui", "x \u212A")!.Start.Should().Be(2);
+        Run("\\b(?:fox|dog)\\b", "i", "the FOX")!.Start.Should().Be(4);
+        Run("\\u{1F600}|z", "u", "a\uD83D\uDE00")!.Start.Should().Be(1);
+        // Index 2 is inside the pair, so a u-mode search never starts there.
+        Run("\\uDE00|z", "u", "x\uD83D\uDE00").Should().BeNull();
+        Run("\\b(?:fox|dog)", "y", "a fox").Should().BeNull();
+        Run("\\b(?:fox|dog)", "y", "a fox", start: 2)!.Start.Should().Be(2);
+        Run("(?<=a)b|c", "", "xbab")!.Start.Should().Be(3);
+    }
+
     [TestMethod]
     public void Dot_matches_any_except_newline_unless_dotAll()
     {

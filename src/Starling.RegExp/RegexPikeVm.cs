@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers;
 using System.Runtime.CompilerServices;
 
 namespace Starling.RegExp;
@@ -21,6 +22,10 @@ public sealed class RegexPikeVm
 
     // Text that every match starts with; null when no literal leads the pattern.
     private readonly string? _prefix;
+
+    // Code units at which a match can start, when there is no prefix; null
+    // when the set is unknown or large, or the pattern can match empty.
+    private readonly SearchValues<char>? _startChars;
 
     // A non-multiline ^ comes before any consuming instruction, so only
     // index 0 can start a match.
@@ -62,6 +67,10 @@ public sealed class RegexPikeVm
         _needSlow = HasBackrefOrLookaround(_code) || program.LoopCount > 0 || program.RepeatArray.Length > 0;
         _slotCount = (program.CaptureCount + 1) * 2;
         (_prefix, _anchoredStart) = AnalyzeStart(_code);
+        if (_prefix is null && !_anchoredStart)
+        {
+            _startChars = AnalyzeStartChars(program, _unicode);
+        }
     }
 
     /// <summary>Exec with a budget of matcher steps, for patterns that untrusted input
@@ -111,7 +120,7 @@ public sealed class RegexPikeVm
         // Most matches start where the search does. An attempt anchored there
         // runs no threads for later starts; when it fails, one seeded pass
         // covers the rest of the input.
-        if (_prefix is null || input.AsSpan(start).StartsWith(_prefix.AsSpan()))
+        if (CanStartAt(input, start))
         {
             var m = ExecPike(input, start, sticky: true);
             if (m is not null || sticky)
@@ -169,6 +178,111 @@ public sealed class RegexPikeVm
                 dest[i] = (char)s.code[s.first + i].Arg1;
             }
         }), false);
+    }
+
+    /// <summary>The code units at which a match can start: the first code unit of every
+    /// consuming instruction reachable from the start without consuming input. Assertions and
+    /// lookarounds consume nothing, so skipping them only widens the set. Returns null for a
+    /// class, a wildcard, a backreference, a loop instruction, an empty match or a large set.</summary>
+    private static SearchValues<char>? AnalyzeStartChars(RegexProgram program, bool unicode)
+    {
+        const int MaxChars = 64;
+        var code = program.CodeArray;
+        var seen = new bool[code.Length];
+        var chars = new HashSet<char>();
+        var pending = new Stack<int>();
+        pending.Push(0);
+        while (pending.Count > 0)
+        {
+            var pc = pending.Pop();
+            if (pc >= code.Length || seen[pc])
+            {
+                continue;
+            }
+
+            seen[pc] = true;
+            var ins = code[pc];
+            switch (ins.Op)
+            {
+                case RegexOp.Jmp:
+                    pending.Push(ins.Arg1);
+                    break;
+                case RegexOp.Split:
+                    pending.Push(ins.Arg1);
+                    pending.Push(ins.Arg2);
+                    break;
+                case RegexOp.SaveStart or RegexOp.SaveEnd or RegexOp.ResetCaptures
+                    or RegexOp.AssertStart or RegexOp.AssertEnd
+                    or RegexOp.AssertWordBoundary or RegexOp.AssertNonWordBoundary
+                    or RegexOp.Lookaround:
+                    pending.Push(pc + 1);
+                    break;
+                case RegexOp.Char:
+                    AddFirstUnit(chars, ins.Arg1);
+                    break;
+                case RegexOp.CharIgnoreCase:
+                    AddFirstUnit(chars, ins.Arg1);
+                    foreach (var cp in RegexCanonicalize.Equivalents(ins.Arg1, unicode))
+                    {
+                        AddFirstUnit(chars, cp);
+                    }
+
+                    break;
+                default:
+                    // Match (an empty match), classes, wildcards, backreferences and loops.
+                    return null;
+            }
+
+            if (chars.Count > MaxChars)
+            {
+                return null;
+            }
+        }
+
+        // Under u/v a search must not start inside a surrogate pair. A candidate that is
+        // not a low surrogate cannot be the second half of a pair.
+        if (chars.Count == 0 || (unicode && chars.Any(char.IsLowSurrogate)))
+        {
+            return null;
+        }
+
+        return SearchValues.Create([.. chars]);
+    }
+
+    private static void AddFirstUnit(HashSet<char> chars, int cp) =>
+        chars.Add(cp <= 0xFFFF ? (char)cp : char.ConvertFromUtf32(cp)[0]);
+
+    /// <summary>False when no match can start at <paramref name="pos"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool CanStartAt(ReadOnlySpan<char> input, int pos)
+    {
+        if (_prefix is not null)
+        {
+            return input[pos..].StartsWith(_prefix.AsSpan());
+        }
+
+        return _startChars is null || (pos < input.Length && _startChars.Contains(input[pos]));
+    }
+
+    /// <summary>The first index at or after <paramref name="pos"/> where a match can
+    /// start, or -1.</summary>
+    private int NextCandidate(ReadOnlySpan<char> input, int pos)
+    {
+        int skip;
+        if (_prefix is not null)
+        {
+            skip = input[pos..].IndexOf(_prefix.AsSpan());
+        }
+        else if (_startChars is not null)
+        {
+            skip = input[pos..].IndexOfAny(_startChars);
+        }
+        else
+        {
+            return pos;
+        }
+
+        return skip < 0 ? -1 : pos + skip;
     }
 
     private int AdvanceInputIndex(string input, int index)
@@ -294,7 +408,7 @@ public sealed class RegexPikeVm
         curr.Count = 0;
         next.Count = 0;
         var span = input.AsSpan();
-        var prefix = _prefix;
+        bool filtered = _prefix is not null || _startChars is not null;
         var klasses = _prog.KlassArray;
         bool found = false;
         bool seeding = true;
@@ -304,18 +418,16 @@ public sealed class RegexPikeVm
         {
             if (seeding)
             {
-                if (curr.Count == 0 && prefix is not null && !sticky)
+                if (curr.Count == 0 && filtered && !sticky)
                 {
-                    var skip = span[pos..].IndexOf(prefix.AsSpan());
-                    if (skip < 0)
+                    pos = NextCandidate(span, pos);
+                    if (pos < 0)
                     {
                         break;
                     }
-
-                    pos += skip;
                 }
 
-                if (prefix is null || span[pos..].StartsWith(prefix.AsSpan()))
+                if (!filtered || CanStartAt(span, pos))
                 {
                     Array.Fill(_work, -1);
                     _gen = genCurr;
@@ -580,15 +692,13 @@ public sealed class RegexPikeVm
         var pos = start;
         while (pos <= maxStart)
         {
-            if (_prefix is not null && !sticky)
+            if (!sticky)
             {
-                var skip = input.AsSpan(pos).IndexOf(_prefix.AsSpan());
-                if (skip < 0)
+                pos = NextCandidate(input, pos);
+                if (pos < 0)
                 {
                     return null;
                 }
-
-                pos += skip;
             }
 
             int n = _slotCount + _prog.LoopCount;
