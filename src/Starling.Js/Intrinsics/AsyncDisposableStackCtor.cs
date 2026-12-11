@@ -107,7 +107,7 @@ internal static class AsyncDisposableStackCtor
                     return JsValue.Object(promise);
                 }
 
-                var result = AbstractOperations.Call(vm, DisposableStackCtor.RequireCallable(realm, ret), thisV, [JsValue.Undefined]);
+                var result = AbstractOperations.Call(vm, DisposableStackCtor.RequireCallable(realm, ret), thisV, []);
                 NativeAwait.Await(realm, result,
                     _ => PromiseCtor.Resolve(realm, promise, JsValue.Undefined),
                     e => PromiseCtor.Reject(realm, promise, e));
