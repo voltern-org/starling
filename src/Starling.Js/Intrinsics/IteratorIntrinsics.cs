@@ -287,8 +287,28 @@ public static class IteratorIntrinsics
     /// abrupt completions mark the record closed.</summary>
     private static bool IteratorStepValue(JsRealm realm, IteratorRecord[] records, int index, out JsValue value)
     {
+        if (!IteratorStep(realm, records, index, out var result))
+        {
+            value = JsValue.Undefined;
+            return false;
+        }
+        try
+        {
+            value = AbstractOperations.IteratorValue(realm.ActiveVm, result);
+        }
+        catch
+        {
+            records[index] = records[index] with { Done = true };
+            throw;
+        }
+        return true;
+    }
+
+    /// <summary>§7.4.7 IteratorStep — like IteratorStepValue but never reads
+    /// the result's <c>value</c>.</summary>
+    private static bool IteratorStep(JsRealm realm, IteratorRecord[] records, int index, out JsValue result)
+    {
         var vm = realm.ActiveVm;
-        JsValue result;
         try
         {
             result = AbstractOperations.IteratorNext(realm, vm, records[index]);
@@ -311,17 +331,7 @@ public static class IteratorIntrinsics
         if (done)
         {
             records[index] = records[index] with { Done = true };
-            value = JsValue.Undefined;
             return false;
-        }
-        try
-        {
-            value = AbstractOperations.IteratorValue(vm, result);
-        }
-        catch
-        {
-            records[index] = records[index] with { Done = true };
-            throw;
         }
         return true;
     }
@@ -564,6 +574,12 @@ public static class IteratorIntrinsics
                 new JsThrow(realm.NewRangeError(isTake ? "take limit must not be NaN" : "drop limit must not be NaN")));
         }
 
+        if (double.IsFinite(num) && num > 9007199254740991d)
+        {
+            CloseIteratorObject(realm, thisV.AsObject,
+                new JsThrow(realm.NewRangeError(isTake ? "take limit is too large" : "drop limit is too large")));
+        }
+
         var integerLimit = double.IsInfinity(num) ? num : Math.Truncate(num);
         if (integerLimit is 0 or -0d && double.IsNegative(integerLimit))
         {
@@ -614,7 +630,7 @@ public static class IteratorIntrinsics
                         remaining[0]--;
                     }
 
-                    if (!IteratorStepValue(realm, h.Records, 0, out _))
+                    if (!IteratorStep(realm, h.Records, 0, out _))
                     {
                         return (true, JsValue.Undefined);
                     }
