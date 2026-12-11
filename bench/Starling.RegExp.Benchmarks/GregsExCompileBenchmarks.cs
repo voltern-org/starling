@@ -7,7 +7,8 @@ using System.Text.RegularExpressions;
 namespace Starling.RegExp.Benchmarks;
 
 /// <summary>Cost of a first use of a new pattern: compile, then one search.
-/// GregsEx pays for its workspace on the first search.</summary>
+/// A generic GregsEx workspace reserves 4,096 backtrack frames on the first search;
+/// the typed session starts with 16.</summary>
 [MemoryDiagnoser]
 public class GregsExCompileBenchmarks
 {
@@ -25,6 +26,7 @@ public class GregsExCompileBenchmarks
 
     private const string Input = "visit https://example.com on 2026-12-11 ok";
     private static readonly EcmaScriptProfile Profile = new(EcmaScriptFlags.None, UnicodeVersion.Unicode17_0);
+    private static readonly EcmaScriptProfile GlobalProfile = new(EcmaScriptFlags.Global, UnicodeVersion.Unicode17_0);
 
     [Benchmark(Baseline = true)]
     public bool BclEcmaScript() =>
@@ -42,5 +44,13 @@ public class GregsExCompileBenchmarks
         var pattern = RegexPattern.Parse(Pattern, Profile);
         using var workspace = pattern.CreateWorkspace(new RegexWorkspaceOptions(default, allowGrowth: true));
         return workspace.Find(Input, 0, out _) == RegexSearchStatus.Match;
+    }
+
+    [Benchmark]
+    public bool GregsExTypedParseAndFirstSearch()
+    {
+        var pattern = RegexPattern.Parse(Pattern, GlobalProfile);
+        using var session = EcmaScriptMatcher.Bind(pattern, frameCapacity: 16);
+        return session.Test(Input) == RegexSearchStatus.Match;
     }
 }

@@ -1,0 +1,6168 @@
+{
+  "provenance": {
+    "commit": "b2368896cf1d3cb7140a0052b9ed05d53b45e1b8",
+    "fixture": "gregsex-extra.js",
+    "fixtureSha256": "4b7b3089fbf472465ebbfd3405c06cdf7fbd5b9c1e7535d54a2674d91e645513",
+    "node": "v26.14.0",
+    "v8": "14.6.202.34-node.58",
+    "rid": "osx-arm64",
+    "cpu": "Apple M3 Max",
+    "dotnet": ".NET SDK:\n Version:           11.0.100\n Commit:            297acf930f\n Workload version:  11.0.100.1\n MSBuild version:   18.12.2-1.26529.118+297acf930\n\nRuntime Environment:\n OS Name:     Mac OS X\n OS Version:  26.6\n OS Platform: Darwin\n RID:         osx-arm64\n Base Path:   /Users/cody/Library/Application Support/dotnetup/dotnet/sdk/11.0.100\n\n.NET workloads installed:\n [maui-maccatalyst]\n   Installation Source: SDK 11.0.100\n   Manifest Version:    11.0.0/11.0.100\n   Manifest Path:       /Users/cody/Library/Application Support/dotnetup/dotnet/sdk-manifests/11.0.100/microsoft.net.sdk.maui/11.0.0/WorkloadManifest.json\n   Install Type:        FileBased\n\nConfigured to use workload sets when installing new manifests.\n\nHost:\n  Version:      11.0.0\n  Architecture: arm64\n  Commit:       297acf930f\n\n.NET SDKs installed:\n  7.0.408 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  8.0.101 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  8.0.204 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  8.0.302 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  9.0.100 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  9.0.200 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  9.0.305 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  10.0.402 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  11.0.100-rc.1.26425.128 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n  11.0.100 [/Users/cody/Library/Application Support/dotnetup/dotnet/sdk]\n\n.NET runtimes installed:\n  Microsoft.AspNetCore.App 7.0.18 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 8.0.1 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 8.0.4 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 8.0.6 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 9.0.0 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 9.0.2 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 9.0.9 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 10.0.13 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 11.0.0-rc.1.26425.128 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.AspNetCore.App 11.0.0 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.AspNetCore.App]\n  Microsoft.NETCore.App 7.0.18 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 8.0.1 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 8.0.4 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 8.0.6 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 9.0.0 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 9.0.2 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 9.0.9 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 10.0.13 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 11.0.0-rc.1.26425.128 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n  Microsoft.NETCore.App 11.0.0 [/Users/cody/Library/Application Support/dotnetup/dotnet/shared/Microsoft.NETCore.App]\n\nOther architectures found:\n  None\n\nEnvironment variables:\n  DOTNET_ROOT                              [/Users/cody/Library/Application Support/dotnetup/dotnet]\n\nglobal.json file:\n  /Users/cody/code/starling-gregsex/global.json\n\nLearn more:\n  https://aka.ms/dotnet/info\n\nDownload .NET:\n  https://aka.ms/dotnet/download\n"
+  },
+  "medianNsPerOp": {
+    "pike-property-exec": {
+      "V8": 28.681396484374865,
+      "CoreCLR": 1588.2568359374995,
+      "NativeAOT": 646.0205078125001,
+      "NativeAOT-Pike": 628.9062500000001,
+      "CoreCLR-GregsEx": 854.1503906250025,
+      "NativeAOT-GregsEx": 442.33398437499994,
+      "NativeAOT-GregsExWs": 454.1381835937502,
+      "CoreCLR-TC0": 456.82373046875,
+      "CoreCLR-GregsEx-TC0": 266.2719726562457
+    },
+    "pike-unicode-sets-exec": {
+      "V8": 37.42980957031254,
+      "CoreCLR": 1459.7167968750032,
+      "NativeAOT": 597.9003906249995,
+      "NativeAOT-Pike": 582.0190429687497,
+      "CoreCLR-GregsEx": 832.2509765624972,
+      "NativeAOT-GregsEx": 434.08203124999966,
+      "NativeAOT-GregsExWs": 451.98974609375085,
+      "CoreCLR-TC0": 405.3588867187485,
+      "CoreCLR-GregsEx-TC0": 257.0190429687508
+    },
+    "pike-nonascii-ignorecase-exec": {
+      "V8": 22.3134765624999,
+      "CoreCLR": 1336.2915039062534,
+      "NativeAOT": 540.22216796875,
+      "NativeAOT-Pike": 521.7285156250001,
+      "CoreCLR-GregsEx": 1697.2412109375057,
+      "NativeAOT-GregsEx": 490.82031249999926,
+      "NativeAOT-GregsExWs": 508.00781249999915,
+      "CoreCLR-TC0": 389.0014648437537,
+      "CoreCLR-GregsEx-TC0": 356.6772460937562
+    },
+    "pike-dotall-test": {
+      "V8": 11.449157714843754,
+      "CoreCLR": 1104.38232421875,
+      "NativeAOT": 502.66113281250034,
+      "NativeAOT-Pike": 495.0256347656251,
+      "CoreCLR-GregsEx": 1168.7194824218718,
+      "NativeAOT-GregsEx": 493.07861328124966,
+      "NativeAOT-GregsExWs": 483.6486816406256,
+      "CoreCLR-TC0": 355.6640625000003,
+      "CoreCLR-GregsEx-TC0": 334.61914062499903
+    },
+    "pike-global-emoji-count": {
+      "V8": 819.3359374999986,
+      "CoreCLR": 8332.812499999953,
+      "NativeAOT": 5872.851562500004,
+      "NativeAOT-Pike": 5686.5234375000355,
+      "CoreCLR-GregsEx": 19697.265624999847,
+      "NativeAOT-GregsEx": 4210.546874999998,
+      "NativeAOT-GregsExWs": 4169.921874999982,
+      "CoreCLR-TC0": 6119.921875000101,
+      "CoreCLR-GregsEx-TC0": 3959.570312499938
+    },
+    "scan-absent-9k": {
+      "V8": 760.3359374999952,
+      "CoreCLR": 3800.9765625000023,
+      "NativeAOT": 710.9375000000084,
+      "NativeAOT-Pike": 125286.52343750001,
+      "CoreCLR-GregsEx": 959.9609374999485,
+      "NativeAOT-GregsEx": 760.937500000003,
+      "NativeAOT-GregsExWs": 737.304687500051,
+      "CoreCLR-TC0": 524.4140625000338,
+      "CoreCLR-GregsEx-TC0": 513.0859374999908
+    },
+    "scan-keyword-count-9k": {
+      "V8": 6164.7187499999645,
+      "CoreCLR": 217492.96875000114,
+      "NativeAOT": 295842.9687499997,
+      "NativeAOT-Pike": 288403.9062500001,
+      "CoreCLR-GregsEx": 84149.21874999948,
+      "NativeAOT-GregsEx": 115416.40625000004,
+      "NativeAOT-GregsExWs": 114792.18749999997,
+      "CoreCLR-TC0": 283477.34375000047,
+      "CoreCLR-GregsEx-TC0": 117575.78124999935
+    },
+    "email-test": {
+      "V8": 24.058044433593935,
+      "CoreCLR": 364.3188476562531,
+      "NativeAOT": 518.6096191406309,
+      "NativeAOT-Pike": 722.9919433593828,
+      "CoreCLR-GregsEx": 675.1647949218842,
+      "NativeAOT-GregsEx": 666.6015625000008,
+      "NativeAOT-GregsExWs": 639.7155761718732,
+      "CoreCLR-TC0": 402.88696289061954,
+      "CoreCLR-GregsEx-TC0": 503.7475585937534
+    },
+    "html-tag-replace": {
+      "V8": 2316.8125000000014,
+      "CoreCLR": 28516.79687499997,
+      "NativeAOT": 30374.414062499967,
+      "NativeAOT-Pike": 29321.67968749999,
+      "CoreCLR-GregsEx": 28808.2031250001,
+      "NativeAOT-GregsEx": 21001.95312499997,
+      "NativeAOT-GregsExWs": 20314.843750000033,
+      "CoreCLR-TC0": 30708.398437499618,
+      "CoreCLR-GregsEx-TC0": 20466.79687500008
+    },
+    "redos-nested-20": {
+      "V8": 9869276,
+      "CoreCLR": 79753625.00000006,
+      "NativeAOT": 108330012.49999996,
+      "NativeAOT-Pike": 3325.000000018008,
+      "CoreCLR-GregsEx": 6241424.999999993,
+      "NativeAOT-GregsEx": 8824074.999999993,
+      "NativeAOT-GregsExWs": 8545087.499999994,
+      "CoreCLR-TC0": 107254662.5,
+      "CoreCLR-GregsEx-TC0": 8490112.499999981
+    }
+  },
+  "runs": {
+    "V8": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            29.2867431640623,
+            31.03637695312531,
+            26.99792480468765,
+            26.438354492187496,
+            26.33154296874992,
+            26.219726562499904,
+            26.000976562500117
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            47.536254882812706,
+            37.546875000000256,
+            34.95788574218745,
+            34.291625976562784,
+            35.56823730468733,
+            35.90893554687507,
+            36.20410156250035
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            26.55029296875014,
+            24.27172851562475,
+            23.864746093749893,
+            21.535278320312585,
+            21.84545898437475,
+            22.145629882812464,
+            21.341918945312447
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            11.271179199218812,
+            11.255859374999927,
+            11.258483886718773,
+            11.25592041015624,
+            11.253356933593707,
+            11.260986328124993,
+            11.253356933593707
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            843.6679687499962,
+            837.890624999997,
+            765.0546875000025,
+            816.3242187499975,
+            748.1289062499993,
+            817.5449218749964,
+            812.5820312500018
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            759.1152343749962,
+            758.789062500001,
+            758.7070312499999,
+            758.3007812500056,
+            758.3808593750047,
+            758.8691406249931,
+            758.789062500001
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            6536.132812499984,
+            6577.148437499958,
+            5748.046875000024,
+            5865.562499999976,
+            5530.273437500011,
+            6003.906250000024,
+            5536.132812499983
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            23.193359375000156,
+            23.185729980468654,
+            23.165344238281016,
+            23.165405273437543,
+            23.17553710937505,
+            23.297668457031296,
+            23.180603027343587
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            2247.6406249999914,
+            2257.730468749997,
+            2252.3593750000127,
+            2239.013671874998,
+            2236.1660156250127,
+            2613.281250000002,
+            2752.44140625
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            9806229.125000002,
+            9835609.375000004,
+            9868989.62499999,
+            9798447.999999993,
+            9844286.374999996,
+            9821677.124999994,
+            9797192.750000007
+          ],
+          "bytesPerOp": []
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            32.048461914062784,
+            33.02514648437487,
+            32.821655273437656,
+            28.64587402343728,
+            28.808593750000078,
+            31.46874999999981,
+            27.908325195312184
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            43.54858398437477,
+            37.42980957031254,
+            36.73803710937474,
+            39.05737304687497,
+            40.19165039062479,
+            35.898803710937564,
+            35.47668457031233
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            26.209472656250206,
+            23.54931640625004,
+            24.663330078124844,
+            21.88623046875003,
+            22.674560546874847,
+            22.084594726562607,
+            22.048950195312397
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            11.98071289062498,
+            11.744201660156403,
+            12.09259033203131,
+            11.74676513671872,
+            11.563598632812615,
+            11.522949218749964,
+            11.522949218749964
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            886.9628906250024,
+            841.3085937499995,
+            745.7675781250006,
+            857.0957031250048,
+            759.3593749999975,
+            890.6249999999991,
+            877.1171874999983
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            760.3359374999952,
+            758.789062500001,
+            758.5449218750068,
+            758.9531250000031,
+            769.5312499999968,
+            820.9628906249989,
+            777.1816406249993
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            6995.765624999984,
+            7190.101562499995,
+            5955.078125000013,
+            6197.585937499972,
+            5637.695312499968,
+            6164.7187499999645,
+            5641.929687500047
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            24.6302490234376,
+            24.668395996093814,
+            24.612426757812493,
+            26.270568847656158,
+            24.5386352539065,
+            25.159240722656076,
+            26.400207519531282
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            2768.798828125002,
+            2337.402343749989,
+            2370.1992187499936,
+            2445.2324218749986,
+            2486.816406249995,
+            2624.593750000001,
+            2378.1738281249964
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            10024270.875,
+            10025614.625000004,
+            10020864.625000002,
+            10266484.37499999,
+            10200859.374999993,
+            10191333.375000013,
+            10366588.499999993
+          ],
+          "bytesPerOp": []
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            31.6772460937499,
+            32.419799804687436,
+            29.413818359374893,
+            28.681396484374865,
+            27.81164550781255,
+            25.899169921874982,
+            25.538085937500036
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            45.171142578125185,
+            37.69433593750005,
+            38.42163085937501,
+            37.887573242187564,
+            36.34130859375001,
+            35.84802246093741,
+            35.608886718749986
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            24.69384765624999,
+            24.388549804687642,
+            22.735595703124705,
+            21.514892578124947,
+            21.514892578124947,
+            22.3134765624999,
+            21.911621093750107
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            11.55090332031236,
+            11.334716796875107,
+            11.451721191406069,
+            11.253356933593707,
+            11.253356933593707,
+            11.449157714843754,
+            11.89422607421873
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            850.9941406249985,
+            937.2558593749997,
+            786.376953124994,
+            819.3359374999986,
+            754.9648437500042,
+            825.6015625000001,
+            777.6699218750016
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            773.3554687500005,
+            805.2558593749995,
+            809.2460937500003,
+            774.005859375003,
+            787.1093749999975,
+            845.3769531250044,
+            902.9121093750009
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            7138.023437500029,
+            8500.320312500031,
+            6080.726562499972,
+            6244.789062500034,
+            5789.062499999997,
+            6254.234375000001,
+            5777.023437500028
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            24.2182617187503,
+            23.880004882812464,
+            26.598632812499957,
+            23.880004882812464,
+            24.058044433593935,
+            23.85455322265629,
+            24.06823730468754
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            2459.390625000002,
+            2316.8125000000014,
+            2277.9140624999973,
+            2250.4882812499905,
+            2254.8828124999977,
+            2337.9707031249973,
+            2317.871093749993
+          ],
+          "bytesPerOp": []
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            9931942.749999998,
+            9896250.000000002,
+            9954156.249999996,
+            9869276,
+            9764932.375,
+            9768364.500000004,
+            9775510.374999996
+          ],
+          "bytesPerOp": []
+        }
+      ]
+    ],
+    "CoreCLR": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            1610.7299804687495,
+            1691.2475585937475,
+            1581.713867187501,
+            1575.2319335937507,
+            1789.904785156251,
+            1582.971191406251,
+            1583.032226562503
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            1452.6977539062527,
+            1464.1235351562505,
+            1447.2656249999993,
+            1466.9677734375011,
+            1472.4243164062484,
+            1443.6279296875034,
+            1449.6337890625016
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            1325.10986328125,
+            1322.4975585937466,
+            1331.5673828125027,
+            1320.7519531250045,
+            1333.142089843753,
+            1321.7773437499968,
+            1334.069824218749
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            1104.0649414062464,
+            1110.1318359375,
+            1101.9592285156227,
+            1124.3408203125,
+            1513.7207031249989,
+            857.4096679687532,
+            542.6879882812485
+          ],
+          "bytesPerOp": [
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            8453.906249999976,
+            8332.812499999953,
+            8305.273437499982,
+            8451.367187499947,
+            8293.94531249994,
+            8248.242187500087,
+            8397.460937499935
+          ],
+          "bytesPerOp": [
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            3906.445312499951,
+            3901.5625000000664,
+            3883.789062499865,
+            3885.937499999992,
+            3880.2734375000814,
+            3873.24218750007,
+            3869.3359374999404
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            337335.93749999977,
+            318217.1875000002,
+            279639.06250000023,
+            279151.56250000006,
+            278023.43749999994,
+            276601.5625000007,
+            276539.0624999995
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70237.6875,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            358.53271484374835,
+            358.7646484374957,
+            355.04150390625045,
+            360.7788085937535,
+            354.3945312499963,
+            360.0952148437447,
+            354.3212890625008
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            29346.67968750038,
+            28653.90624999975,
+            29290.429687500287,
+            28648.82812499969,
+            28570.89843750016,
+            28644.92187500023,
+            28368.164062499978
+          ],
+          "bytesPerOp": [
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            78157887.49999996,
+            79753625.00000006,
+            80093849.99999997,
+            79263687.49999994,
+            78362149.99999993,
+            85385612.49999999,
+            80517637.49999999
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            1643.0419921875002,
+            1725.6225585937507,
+            1578.0395507812502,
+            1608.923339843752,
+            1831.7749023437461,
+            1583.947753906252,
+            1608.0444335937473
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            1459.240722656248,
+            1477.563476562499,
+            1463.635253906248,
+            1498.9624023437482,
+            1507.6293945312514,
+            1490.8813476562505,
+            1564.9536132812461
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            1401.550292968748,
+            1387.316894531254,
+            1386.4868164062475,
+            1364.2089843750039,
+            1377.2583007812534,
+            1421.5332031249986,
+            1437.2436523437461
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            1145.0500488281236,
+            1152.77709960937,
+            1153.570556640622,
+            1164.4409179687455,
+            1125.8117675781305,
+            1133.1970214843793,
+            1145.7885742187439
+          ],
+          "bytesPerOp": [
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            23739.25781249997,
+            23361.71875000015,
+            23562.304687499978,
+            24550.195312500022,
+            23228.90624999996,
+            23611.91406249996,
+            25914.06250000006
+          ],
+          "bytesPerOp": [
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            826.3671874999545,
+            847.0703124998646,
+            858.9843749999826,
+            796.0937500000043,
+            824.8046874999027,
+            773.4374999999183,
+            785.5468749999873
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            273224.21875000023,
+            225574.2187499994,
+            217492.96875000114,
+            229500.78124999962,
+            215816.4062499992,
+            214158.59374999968,
+            213441.4062500003
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70237.6875,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            707.0251464843802,
+            697.8942871093685,
+            685.5468749999982,
+            705.395507812498,
+            678.411865234374,
+            703.7414550781218,
+            679.3823242187414
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            30202.734374999985,
+            28987.304687499993,
+            29241.79687500006,
+            28508.007812499956,
+            28186.328124999884,
+            28516.79687499997,
+            27984.5703124999
+          ],
+          "bytesPerOp": [
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            82477899.99999997,
+            82113175.00000001,
+            82033199.99999997,
+            80529250.00000004,
+            78165875.00000003,
+            78573837.49999997,
+            78490412.49999994
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            1643.481445312501,
+            1725.0610351562493,
+            1588.2568359374995,
+            1587.1948242187489,
+            1803.8085937499975,
+            1577.6245117187468,
+            1583.3251953124989
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            1459.7167968750032,
+            1479.16259765625,
+            1460.6079101562516,
+            1457.2875976562525,
+            1471.5942382812486,
+            1442.4560546874993,
+            1455.5297851562495
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            1336.2915039062534,
+            1328.5278320312525,
+            1345.1416015625023,
+            1327.917480468753,
+            1337.5976562500016,
+            1322.167968749996,
+            1338.7695312499989
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            1103.64379882813,
+            1133.2519531250043,
+            1104.38232421875,
+            1288.5864257812448,
+            1313.0798339843764,
+            677.7954101562511,
+            443.70727539062847
+          ],
+          "bytesPerOp": [
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            6695.117187499822,
+            6611.132812500031,
+            6618.5546874999445,
+            6800.390625000041,
+            6629.296875000135,
+            6574.804687500046,
+            6749.609375000132
+          ],
+          "bytesPerOp": [
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            3852.7343749998886,
+            3848.437500000079,
+            3787.5000000000546,
+            3787.6953125000055,
+            3800.9765625000023,
+            3787.5000000000546,
+            3803.906249999933
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            311828.1249999999,
+            323225.78124999965,
+            327244.5312499999,
+            210764.06250000003,
+            206292.96875000058,
+            205457.81249999974,
+            205770.31249999945
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70237.6875,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            378.6254882812562,
+            366.39404296875955,
+            355.9814453125004,
+            365.4357910156253,
+            357.84301757813,
+            364.3188476562531,
+            351.22680664062545
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            27526.953124999753,
+            27075.39062499986,
+            27217.578125000142,
+            27154.88281249989,
+            26798.24218749971,
+            26848.242187500036,
+            26686.328124999825
+          ],
+          "bytesPerOp": [
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            77319224.99999996,
+            77717475.00000003,
+            78018599.99999999,
+            77369000.00000003,
+            78643037.49999999,
+            78763312.5000001,
+            80158512.50000003
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ]
+    ],
+    "NativeAOT": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            641.8945312500002,
+            789.6972656250001,
+            624.8046875000001,
+            635.3881835937502,
+            647.8393554687498,
+            632.666015625,
+            639.1235351562501
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            577.8442382812499,
+            581.8847656250005,
+            576.8188476562506,
+            568.3837890625015,
+            577.7587890625005,
+            597.1923828125003,
+            587.8906250000003
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            513.0371093750013,
+            523.5107421875003,
+            521.56982421875,
+            515.0146484374993,
+            520.3247070312503,
+            519.73876953125,
+            514.660644531248
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            491.5405273437506,
+            493.3959960937498,
+            489.1784667968753,
+            490.4724121093749,
+            490.55786132812426,
+            488.6840820312495,
+            490.3747558593751
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            5717.187499999998,
+            5875.976562499996,
+            5694.14062500001,
+            5732.226562499998,
+            5810.546874999989,
+            5685.93749999996,
+            5675.5859375000055
+          ],
+          "bytesPerOp": [
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            669.7265624999726,
+            668.9453125000023,
+            673.8281249999977,
+            671.484375000031,
+            671.6796875000375,
+            669.1406250000088,
+            668.3593750000383
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            309614.0625000001,
+            308770.31249999965,
+            304075.7812499999,
+            306297.65624999994,
+            301511.7187499996,
+            291677.34375,
+            293417.18750000023
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            522.9492187500059,
+            521.5576171875014,
+            518.6096191406309,
+            517.4316406249962,
+            516.4428710937516,
+            548.4497070312525,
+            507.354736328125
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            30714.453125000095,
+            30663.86718750014,
+            30280.07812500011,
+            30374.414062499967,
+            30900.585937500004,
+            30305.273437500004,
+            30309.375000000084
+          ],
+          "bytesPerOp": [
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            108653700.00000001,
+            108347262.50000006,
+            110848449.99999996,
+            108052649.99999997,
+            112930800.00000009,
+            109879675.00000001,
+            108770187.50000001
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            656.9946289062501,
+            811.9750976562502,
+            638.1591796875002,
+            638.1591796874994,
+            621.4843750000001,
+            646.4233398437505,
+            646.0205078125001
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            597.9003906249995,
+            642.8222656250007,
+            622.4609375000013,
+            570.6542968749989,
+            585.5712890624997,
+            602.9174804687495,
+            584.1552734374994
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            517.5903320312498,
+            523.9501953124993,
+            547.3144531249994,
+            543.7255859375,
+            559.4726562500006,
+            555.4199218750014,
+            546.6064453125002
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            498.88916015625,
+            499.7314453125002,
+            502.66113281250034,
+            513.0126953125005,
+            497.29614257812415,
+            537.4389648437495,
+            515.8813476562485
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            5915.429687499974,
+            6070.117187500002,
+            5877.734374999999,
+            5846.875000000029,
+            5983.5937500000155,
+            6210.546875,
+            6172.265625000006
+          ],
+          "bytesPerOp": [
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            703.7109374999906,
+            699.8046874999719,
+            711.7187499999789,
+            739.8437499999688,
+            708.9843749999991,
+            710.9375000000084,
+            735.9375000000057
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            292880.46874999994,
+            294895.3125,
+            294695.3125,
+            304244.5312500002,
+            302903.1250000003,
+            295842.9687499997,
+            298847.65624999953
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            531.9152832031216,
+            525.3906250000038,
+            517.8222656250023,
+            522.827148437495,
+            528.4545898437548,
+            517.4438476562501,
+            515.8020019531278
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            31183.593750000015,
+            30956.44531249997,
+            30237.890624999818,
+            30407.421875000116,
+            29849.023437499956,
+            29733.00781249999,
+            30737.10937499996
+          ],
+          "bytesPerOp": [
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            108311375,
+            107067112.50000001,
+            107132137.5,
+            107329787.50000006,
+            108121712.49999994,
+            107879112.49999991,
+            105993574.99999997
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            681.45751953125,
+            842.7734375,
+            637.6586914062501,
+            660.5590820312497,
+            667.6879882812495,
+            657.8979492187507,
+            659.3261718749994
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            604.0527343749991,
+            600.3295898437503,
+            604.0161132812495,
+            600.8789062499995,
+            615.73486328125,
+            594.4946289062492,
+            619.6533203125
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            537.8906250000006,
+            540.22216796875,
+            530.2124023437507,
+            547.4853515624982,
+            541.0644531250001,
+            555.7373046875015,
+            528.2958984374995
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            508.3190917968758,
+            505.7495117187505,
+            504.58984375000017,
+            499.67041015625165,
+            509.8510742187496,
+            519.3054199218744,
+            525.5187988281243
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            5731.249999999965,
+            5932.812499999995,
+            5720.312500000046,
+            5671.289062500029,
+            6089.06250000002,
+            5915.429687499974,
+            5872.851562500004
+          ],
+          "bytesPerOp": [
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            723.4374999999793,
+            740.0390625000308,
+            714.6484375000206,
+            712.5000000000048,
+            684.7656250000279,
+            693.9453124999994,
+            723.6328124999858
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            294845.3125000001,
+            286510.1562500003,
+            285860.9374999999,
+            286085.93749999977,
+            287954.68750000006,
+            300001.5625000003,
+            300141.40625000076
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            521.9299316406231,
+            515.1672363281276,
+            520.2880859375009,
+            520.2209472656219,
+            514.5874023437455,
+            515.0451660156235,
+            512.0544433593749
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            29353.906249999894,
+            29565.429687500087,
+            29478.906250000047,
+            29316.40624999998,
+            29438.28124999981,
+            29325.78124999985,
+            29306.640624999993
+          ],
+          "bytesPerOp": [
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            107915724.99999996,
+            112544812.50000003,
+            113557687.50000004,
+            110076599.99999999,
+            108330012.49999996,
+            107429250.00000003,
+            107222625.0000001
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ]
+    ],
+    "NativeAOT-Pike": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            658.9965820312498,
+            804.9072265624998,
+            628.2104492187495,
+            633.1665039062493,
+            628.9062500000001,
+            625.6103515625,
+            628.5522460937497
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            584.5092773437508,
+            590.1245117187499,
+            582.0190429687497,
+            573.7426757812508,
+            583.5693359375008,
+            581.4941406249995,
+            575.1953124999986
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            515.8325195312505,
+            526.9775390625009,
+            525.5371093749999,
+            513.6352539062503,
+            524.255371093749,
+            521.3867187499992,
+            514.4042968749999
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            501.0070800781242,
+            524.4079589843739,
+            516.9250488281252,
+            503.2104492187512,
+            496.8994140624999,
+            499.60327148437614,
+            499.7436523437506
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            5671.4843750000355,
+            5831.835937500029,
+            5660.937500000018,
+            5685.351562499996,
+            5776.953124999984,
+            5632.4218750000155,
+            5621.484375000041
+          ],
+          "bytesPerOp": [
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            125928.12500000006,
+            124589.45312500003,
+            124061.32812500004,
+            123911.5234374999,
+            126376.3671875,
+            125286.52343750001,
+            126149.80468750003
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            303080.4687499993,
+            288562.5000000003,
+            285710.1562500004,
+            286896.09374999936,
+            287450.7812499996,
+            288750.0000000003,
+            285160.1562500008
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            721.9909667968843,
+            722.1191406250049,
+            717.3522949218691,
+            717.4560546874958,
+            718.035888671878,
+            719.1406250000032,
+            722.5524902343822
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            29128.515625000073,
+            29231.445312499993,
+            29321.67968749999,
+            29464.64843749963,
+            29514.648437499956,
+            29313.47656249983,
+            29505.27343750009
+          ],
+          "bytesPerOp": [
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            3524.9999999962256,
+            3512.4999999993634,
+            3512.4999999993634,
+            3500.000000002501,
+            3512.4999999993634,
+            3524.9999999962256,
+            3500.000000002501
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            656.4086914062498,
+            804.4067382812497,
+            633.2031249999997,
+            646.7895507812497,
+            640.8325195312506,
+            636.03515625,
+            663.5375976562497
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            596.9116210937514,
+            597.9736328125002,
+            607.0678710937502,
+            593.6523437500008,
+            594.15283203125,
+            589.3310546874995,
+            584.252929687501
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            516.5161132812506,
+            524.3286132812497,
+            523.4741210937491,
+            514.4042968749999,
+            524.6826171874993,
+            521.7285156250001,
+            519.2504882812476
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            493.2739257812492,
+            495.89233398437614,
+            493.62182617187534,
+            492.5170898437501,
+            490.7043457031239,
+            494.39697265625006,
+            494.1528320312506
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            5738.281249999977,
+            5794.531250000013,
+            5686.5234375000355,
+            5640.234374999997,
+            5786.132812499955,
+            5640.820312499961,
+            5631.835937499996
+          ],
+          "bytesPerOp": [
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            127201.17187500001,
+            129631.44531250004,
+            129231.05468749996,
+            131614.64843749983,
+            128259.37500000006,
+            126399.60937500016,
+            126870.31249999991
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            293928.12500000076,
+            291903.1250000002,
+            289089.84375000023,
+            288005.46874999977,
+            287221.8750000002,
+            286982.81249999977,
+            288403.9062500001
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            722.2106933593847,
+            720.5139160156305,
+            723.6816406250013,
+            720.4650878906288,
+            725.7080078124923,
+            722.9919433593828,
+            727.868652343755
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            30207.61718750009,
+            37334.96093750022,
+            33989.843749999694,
+            29584.17968749982,
+            29315.42968749978,
+            29237.890625000153,
+            29267.968749999705
+          ],
+          "bytesPerOp": [
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            3337.4999999864485,
+            3299.999999995862,
+            3350.0000000117325,
+            3300.0000000242835,
+            3287.4999999989996,
+            3324.9999999895863,
+            3287.4999999989996
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            645.6665039062501,
+            802.1606445312501,
+            624.8535156250005,
+            632.8369140624997,
+            627.28271484375,
+            620.0439453125,
+            626.0986328124998
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            582.7758789062506,
+            581.3964843749998,
+            584.5092773437508,
+            573.229980468751,
+            576.5380859374999,
+            576.1352539062503,
+            570.9350585937495
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            528.7963867187489,
+            532.5073242187506,
+            532.2265625000017,
+            524.9023437500014,
+            531.2011718750023,
+            537.2070312500005,
+            525.1953125000007
+          ],
+          "bytesPerOp": [
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625,
+            704.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            498.449707031251,
+            497.18017578124875,
+            495.0256347656251,
+            491.98608398437483,
+            497.8759765624993,
+            493.02978515625153,
+            490.9301757812495
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            5658.39843749999,
+            5831.640625000023,
+            5642.578125000019,
+            5721.874999999987,
+            5890.23437499997,
+            5718.7499999999945,
+            5796.874999999979
+          ],
+          "bytesPerOp": [
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625,
+            4912.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            125487.10937499996,
+            125058.59374999994,
+            125049.02343750001,
+            125689.0625,
+            125482.81250000004,
+            124708.78906250004,
+            124494.14062499997
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            292163.2812499997,
+            291182.81249999977,
+            290383.5937500006,
+            289035.15624999977,
+            287028.90625000064,
+            285377.3437499996,
+            286308.5937500003
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625,
+            70146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            726.8859863281268,
+            719.3725585937505,
+            727.0629882812491,
+            728.283691406248,
+            734.8022460937492,
+            733.8012695312507,
+            738.1774902343735
+          ],
+          "bytesPerOp": [
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125,
+            516.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            29190.234375000124,
+            29059.570312499618,
+            28842.968749999807,
+            29132.61718749993,
+            28970.89843749967,
+            29039.257812500273,
+            28834.37500000019
+          ],
+          "bytesPerOp": [
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625,
+            13608.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            3325.000000018008,
+            3337.5000000148702,
+            3337.5000000148702,
+            3325.000000018008,
+            3324.9999999895863,
+            3337.5000000148702,
+            3324.9999999895863
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ]
+    ],
+    "CoreCLR-GregsEx": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            850.6469726562507,
+            854.3457031249986,
+            925.5981445312513,
+            837.8784179687501,
+            835.083007812501,
+            1043.3959960937516,
+            828.8085937499974
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            827.5146484374995,
+            838.8183593750001,
+            824.9999999999993,
+            825.9399414062493,
+            843.8720703124944,
+            835.1440429687495,
+            832.2509765624972
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            1697.0825195312539,
+            1701.3916015625048,
+            1671.7895507812468,
+            1688.9404296875007,
+            1682.9956054687443,
+            1992.333984374997,
+            1818.6279296875039
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            1198.6877441406245,
+            1154.8828125000007,
+            1169.0368652343755,
+            1166.6137695312482,
+            1137.4694824218755,
+            1213.8610839843716,
+            1168.7194824218718
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            20862.109375000106,
+            19869.335937499956,
+            20142.968750000102,
+            19662.304687499964,
+            19635.351562499847,
+            20510.156250000076,
+            19753.71093749989
+          ],
+          "bytesPerOp": [
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            958.2031249999457,
+            1048.0468750000416,
+            974.6093750000462,
+            959.9609374999485,
+            977.7343749999279,
+            953.710937499963,
+            911.9140624997967
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            236020.3125,
+            114939.06249999952,
+            86302.3437499999,
+            82759.37500000019,
+            84149.21874999948,
+            75930.46874999932,
+            80942.18749999983
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38237.6875,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            691.8273925781288,
+            694.0917968750043,
+            667.6757812500017,
+            667.3583984374981,
+            660.4125976562431,
+            964.0502929687544,
+            675.1647949218842
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            28208.398437500116,
+            28266.79687500011,
+            28160.93750000004,
+            27854.687500000087,
+            27952.148437500047,
+            27633.203124999727,
+            27994.335937500113
+          ],
+          "bytesPerOp": [
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            6186375.000000027,
+            6239912.500000003,
+            6262087.5000000065,
+            6150887.50000001,
+            6174462.500000004,
+            6155587.499999995,
+            6166375.000000017
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            879.5288085937519,
+            854.0405273437489,
+            938.2446289062478,
+            846.716308593752,
+            854.1503906250025,
+            1081.0180664062516,
+            833.5937500000001
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            821.0449218749999,
+            832.4951171874984,
+            815.8203124999999,
+            815.3686523437523,
+            836.4135742187501,
+            826.6357421874982,
+            817.9199218750002
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            1701.35498046875,
+            1728.1982421875064,
+            1697.2412109375057,
+            1677.795410156245,
+            1706.57958984375,
+            1681.6040039062466,
+            1684.875488281244
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            1176.6662597656255,
+            1124.8046875000014,
+            1128.0395507812514,
+            1120.8557128906255,
+            1126.8859863281243,
+            1135.7727050781211,
+            1453.2348632812498
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            15468.359375000018,
+            15148.437499999945,
+            15152.148437499902,
+            15211.132812499973,
+            14843.35937499992,
+            15252.539062500015,
+            15094.531250000155
+          ],
+          "bytesPerOp": [
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            4290.039062500028,
+            4329.101562499993,
+            4444.5312500001055,
+            4300.781249999996,
+            4347.070312499924,
+            4412.109375000028,
+            4483.203124999946
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            462651.5625000005,
+            243710.93750000038,
+            96150.78124999953,
+            95003.12499999985,
+            94675.78124999942,
+            92429.68750000013,
+            92917.96875000013
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38237.6875,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            501.40991210938233,
+            505.5908203124987,
+            491.9128417968793,
+            501.30004882813216,
+            484.0332031249978,
+            486.0229492187479,
+            491.63818359375387
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            31659.96093750012,
+            31074.804687500015,
+            31374.023437499953,
+            30979.68749999991,
+            31121.87500000019,
+            30742.18750000002,
+            31058.398437500135
+          ],
+          "bytesPerOp": [
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            6525250,
+            6352724.999999993,
+            6493124.999999992,
+            6425287.499999996,
+            6370174.999999989,
+            6575687.500000015,
+            6490924.999999976
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            894.6655273437514,
+            891.6870117187497,
+            963.6108398437502,
+            850.5615234374978,
+            858.1909179687514,
+            1124.9389648437525,
+            848.1201171875001
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            866.1132812499972,
+            884.3017578125042,
+            836.950683593754,
+            829.0893554687498,
+            843.1274414062509,
+            822.8271484375035,
+            825.2807617187483
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            1714.7827148437448,
+            1773.2055664062552,
+            1662.5732421874998,
+            1690.1000976562511,
+            1737.6098632812461,
+            1725.451660156252,
+            1748.0957031250007
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            1243.920898437497,
+            1171.3867187500005,
+            1201.1535644531266,
+            1137.6098632812498,
+            1168.572998046874,
+            1190.454101562502,
+            1185.6140136718777
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            19829.492187499964,
+            19697.265624999847,
+            19805.859375000124,
+            19437.499999999996,
+            19474.609375000007,
+            20013.86718749987,
+            19292.96874999986
+          ],
+          "bytesPerOp": [
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            923.0468749998888,
+            916.7968749999034,
+            928.3203125001194,
+            923.0468750001108,
+            936.3281249998856,
+            954.687500000162,
+            989.4531250000948
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            345603.12500000023,
+            118032.81250000009,
+            83339.06250000033,
+            80042.18750000015,
+            82621.09375000026,
+            79596.87500000001,
+            76862.50000000073
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38237.6875,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            673.321533203125,
+            688.110351562507,
+            678.2287597656283,
+            685.2172851562477,
+            674.0966796874998,
+            687.2314453124917,
+            703.4545898437494
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            27981.640625000193,
+            29131.05468749988,
+            28808.2031250001,
+            28416.992187500156,
+            28462.109374999935,
+            29039.453125000226,
+            29665.039062499953
+          ],
+          "bytesPerOp": [
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            6351199.999999978,
+            6193099.999999987,
+            6225400.000000007,
+            6198424.999999986,
+            6243462.499999993,
+            6242549.999999994,
+            6241424.999999993
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ]
+    ],
+    "NativeAOT-GregsEx": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            457.14111328124994,
+            433.32519531250017,
+            596.6674804687502,
+            445.9472656250002,
+            430.02929687500045,
+            435.85205078125034,
+            441.6503906249994
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            428.05175781250074,
+            437.70751953125034,
+            430.1025390625003,
+            433.8745117187497,
+            434.0576171875006,
+            428.0273437499999,
+            433.2519531249999
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            496.9116210937503,
+            483.9599609375005,
+            495.0561523437494,
+            490.82031249999926,
+            487.34130859375,
+            490.80810546874886,
+            507.00683593750057
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            503.81469726562545,
+            490.56396484374943,
+            493.0847167968749,
+            505.2612304687499,
+            491.156005859375,
+            480.97534179687534,
+            533.8623046875005
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            4023.632812500011,
+            4368.164062500013,
+            4006.640625000002,
+            4329.296874999999,
+            4060.7421875000214,
+            3902.7343749999945,
+            4019.335937499979
+          ],
+          "bytesPerOp": [
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            717.7734375000133,
+            708.3984374999797,
+            721.2890624999635,
+            732.421875,
+            708.3984374999797,
+            705.0781249999804,
+            709.7656249999695
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            114767.96874999984,
+            114293.75000000009,
+            114096.09374999974,
+            110979.68749999999,
+            112173.43750000009,
+            110874.21874999981,
+            112424.21875000019
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            653.5400390625008,
+            655.8288574218737,
+            676.141357421875,
+            668.6645507812499,
+            670.2392578125001,
+            690.1794433593761,
+            672.6806640625014
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            20920.5078125001,
+            21126.17187499999,
+            21147.656249999924,
+            21333.203124999978,
+            21302.734374999854,
+            21144.921874999945,
+            20984.179687499884
+          ],
+          "bytesPerOp": [
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8750750.000000011,
+            8744612.500000002,
+            8996124.999999993,
+            8785950,
+            8824074.999999993,
+            8824612.5,
+            8834274.99999999
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            477.70996093749994,
+            442.4682617187501,
+            640.2709960937501,
+            470.09277343750034,
+            450.2563476562497,
+            443.88427734374983,
+            439.46533203125057
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            437.17041015625074,
+            440.8813476562499,
+            432.86132812499994,
+            456.7016601562503,
+            446.39892578124915,
+            427.85644531249943,
+            440.5395507812507
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            508.0932617187485,
+            513.78173828125,
+            502.2705078124995,
+            508.78906249999903,
+            492.79785156250074,
+            523.44970703125,
+            487.9272460937504
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            480.0170898437498,
+            488.250732421874,
+            491.1315917968742,
+            490.5517578125008,
+            503.2470703125007,
+            501.3732910156242,
+            502.47192382812426
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            4237.109374999992,
+            4321.875000000031,
+            4210.546874999998,
+            4151.562500000039,
+            4022.6562499999786,
+            4290.429687499985,
+            4188.08593750003
+          ],
+          "bytesPerOp": [
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            740.2343749999818,
+            760.937500000003,
+            798.0468750000136,
+            726.1718750000146,
+            777.9296875000119,
+            776.562500000022,
+            744.3359375000069
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            113407.81249999999,
+            116960.15625,
+            115714.84374999974,
+            116135.15624999993,
+            115416.40625000004,
+            112400.00000000006,
+            114892.18749999974
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            648.0529785156258,
+            666.6015625000008,
+            683.3312988281243,
+            659.0454101562497,
+            673.3154296875016,
+            669.8425292968741,
+            660.5346679687506
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            21285.156250000047,
+            20773.632812499996,
+            20096.484375,
+            20829.882812499978,
+            20397.07031249993,
+            20918.359374999975,
+            20352.148437499996
+          ],
+          "bytesPerOp": [
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8421862.500000004,
+            8460587.499999989,
+            8439712.500000013,
+            8381037.499999991,
+            8368675.00000001,
+            8400712.499999998,
+            8416512.499999981
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            458.5083007812498,
+            435.05859375,
+            599.8291015624998,
+            442.33398437499994,
+            435.4248046874996,
+            463.69628906250006,
+            430.0903320312499
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            427.42919921875,
+            437.7563476562502,
+            437.5366210937499,
+            434.08203124999966,
+            439.5874023437503,
+            427.9052734374993,
+            431.6284179687498
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            497.9614257812504,
+            487.3901367187499,
+            498.2421875000011,
+            490.3808593749986,
+            487.4389648437498,
+            492.39501953124955,
+            483.2153320312501
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            493.07861328124966,
+            487.04223632812375,
+            498.7121582031243,
+            496.307373046876,
+            490.9545898437503,
+            488.250732421874,
+            499.2736816406256
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            4552.9296874999845,
+            4816.796875000029,
+            4269.531250000014,
+            4167.968749999973,
+            4001.3671874999936,
+            4481.835937499956,
+            4255.664062499997
+          ],
+          "bytesPerOp": [
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            830.2734374999732,
+            789.8437500000189,
+            756.0546875000074,
+            767.9687499999588,
+            765.2343749999791,
+            748.0468750000191,
+            828.3203125000193
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            124216.40625000019,
+            119756.25000000001,
+            118327.34374999987,
+            119660.15624999971,
+            117551.5625000001,
+            115467.96874999999,
+            115535.9374999998
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            648.0773925781266,
+            650.9643554687486,
+            683.9477539062507,
+            652.313232421875,
+            661.0351562499999,
+            651.6174316406261,
+            650.0427246093725
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            20383.007812500022,
+            20190.039062500055,
+            20327.73437500002,
+            21470.507812499927,
+            21001.95312499997,
+            21191.40624999982,
+            21043.945312499978
+          ],
+          "bytesPerOp": [
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8855000.000000004,
+            8873799.999999989,
+            8854725.000000002,
+            8752575.000000007,
+            9142150,
+            9159862.500000002,
+            8839550.000000002
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ]
+    ],
+    "NativeAOT-GregsExWs": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            468.2495117187503,
+            433.2397460937499,
+            679.8095703124999,
+            468.4936523437497,
+            455.48095703124966,
+            489.7705078125,
+            463.92822265624994
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            435.05859375,
+            488.5253906250003,
+            471.2524414062494,
+            459.96093750000006,
+            475.9277343749993,
+            440.4785156250004,
+            464.1479492187503
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            515.2832031249995,
+            505.21240234375,
+            533.7036132812503,
+            564.3554687499997,
+            527.2583007812498,
+            556.9335937499995,
+            530.7739257812502
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            506.5673828124999,
+            493.29223632812483,
+            486.0412597656252,
+            513.5070800781245,
+            514.7460937500008,
+            527.1179199218753,
+            511.46850585937455
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            4345.703124999989,
+            4939.453124999993,
+            4094.3359375000264,
+            4092.968750000037,
+            4280.6640624999945,
+            4397.851562499999,
+            4416.406250000005
+          ],
+          "bytesPerOp": [
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            753.7109374999851,
+            870.8984374999895,
+            684.3750000000148,
+            726.953124999985,
+            778.3203124999693,
+            711.3281250000214,
+            737.304687500051
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            129302.34375000004,
+            178273.43750000015,
+            138918.74999999977,
+            119918.75000000007,
+            119681.25000000019,
+            115299.99999999996,
+            117478.12499999988
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            705.8471679687491,
+            709.7534179687503,
+            687.4389648437486,
+            651.5258789062499,
+            660.7543945312509,
+            654.0954589843752,
+            666.0522460937499
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            21656.05468749998,
+            21715.625000000127,
+            21290.625000000007,
+            20608.593750000015,
+            20976.757812499967,
+            20682.617187500084,
+            20614.84375
+          ],
+          "bytesPerOp": [
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8812337.500000013,
+            8879525.000000002,
+            8802700.000000002,
+            8849962.500000004,
+            8712937.499999994,
+            8766162.49999998,
+            8748087.499999996
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            464.5019531249999,
+            437.9394531249998,
+            607.2875976562498,
+            439.9902343750002,
+            431.2866210937497,
+            439.3554687500004,
+            432.81250000000006
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            434.0942382812501,
+            442.34619140624994,
+            431.1157226562492,
+            440.3808593749998,
+            443.6279296874991,
+            429.10156249999915,
+            436.2670898437511
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            502.9296874999988,
+            491.13769531249943,
+            499.389648437501,
+            497.04589843750125,
+            488.2202148437514,
+            495.31250000000097,
+            487.35351562500045
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            470.7031250000002,
+            471.6796875000005,
+            474.14550781250085,
+            470.77026367187483,
+            470.8679199218746,
+            470.61767578124994,
+            470.98999023437517
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            3974.8046875,
+            4710.351562499993,
+            3951.5625000000055,
+            3977.734374999986,
+            3973.8281249999673,
+            3936.718749999957,
+            3949.4140624999895
+          ],
+          "bytesPerOp": [
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            703.7109374999906,
+            712.8906250000177,
+            705.8593750000064,
+            712.6953124999558,
+            705.8593750000064,
+            712.6953125000113,
+            706.0546874999574
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            112344.53124999999,
+            112158.59375000026,
+            110174.99999999991,
+            109801.56249999996,
+            110821.87500000007,
+            110305.46875000003,
+            110838.28124999994
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            638.7512207031258,
+            646.9543457031241,
+            636.1694335937501,
+            628.814697265622,
+            641.2536621093756,
+            641.5039062500002,
+            637.7685546874977
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            19919.921874999913,
+            19861.718749999978,
+            19821.093749999964,
+            19912.695312500062,
+            19835.93750000001,
+            20135.742187499916,
+            19968.359375000076
+          ],
+          "bytesPerOp": [
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8396900.000000002,
+            8452300.000000007,
+            8451049.999999994,
+            8409562.500000007,
+            8434249.99999999,
+            8451112.499999994,
+            8399412.499999983
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            467.0654296875,
+            447.3388671874996,
+            632.5561523437499,
+            478.07617187500034,
+            435.5957031249996,
+            446.3867187500005,
+            454.1381835937502
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            444.93408203125,
+            473.71826171875057,
+            449.02343749999955,
+            455.76171875000034,
+            451.98974609375085,
+            435.1562500000006,
+            453.7841796874997
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            510.09521484374903,
+            508.03222656249994,
+            517.1386718750005,
+            508.00781249999915,
+            498.76708984374943,
+            500.2929687500015,
+            489.36767578125136
+          ],
+          "bytesPerOp": [
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625,
+            624.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            484.0148925781256,
+            477.85644531250085,
+            483.6486816406256,
+            485.3088378906252,
+            487.5244140625009,
+            478.46679687500034,
+            475.7629394531258
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            4128.710937500002,
+            4960.9374999999845,
+            4094.921875000046,
+            4149.999999999987,
+            4169.921874999982,
+            4332.031249999979,
+            4221.6796875000355
+          ],
+          "bytesPerOp": [
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625,
+            2992.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            743.5546875000365,
+            839.4531250000003,
+            716.4062499999679,
+            748.2421874999701,
+            738.6718750000409,
+            720.898437500006,
+            765.8203124999985
+          ],
+          "bytesPerOp": [
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625,
+            264.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            114101.56249999993,
+            115423.43750000006,
+            113557.81249999985,
+            118232.81250000006,
+            113399.21875000015,
+            114792.18749999997,
+            116566.40625000003
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625,
+            38146.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            636.8408203125016,
+            638.9648437499992,
+            639.7155761718732,
+            637.8112792968758,
+            642.6696777343741,
+            649.3652343749975,
+            649.1455078125007
+          ],
+          "bytesPerOp": [
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125,
+            476.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            20208.98437499996,
+            20616.796874999953,
+            20527.539062500044,
+            20314.843750000033,
+            19978.32031249991,
+            20130.46875000002,
+            20334.570312499967
+          ],
+          "bytesPerOp": [
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625,
+            9000.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8578912.500000002,
+            8598924.999999994,
+            8558512.499999993,
+            8471424.999999996,
+            8473399.999999998,
+            8545087.499999994,
+            8450762.499999996
+          ],
+          "bytesPerOp": [
+            369,
+            369,
+            369,
+            369,
+            369,
+            369,
+            369
+          ]
+        }
+      ]
+    ],
+    "CoreCLR-TC0": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            438.69628906249847,
+            530.6274414062506,
+            442.55371093749466,
+            443.8842773437507,
+            653.9184570312495,
+            445.99609374999795,
+            453.38134765624676
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            394.89746093750165,
+            406.0180664062496,
+            394.59228515625193,
+            414.53857421874795,
+            414.1967773437505,
+            399.3286132812496,
+            405.3588867187485
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            377.3437500000018,
+            372.8759765624992,
+            382.7026367187528,
+            374.2309570312491,
+            379.91943359375057,
+            375.09765624999665,
+            380.3588867187444
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            344.4274902343752,
+            346.7468261718759,
+            343.2617187500014,
+            347.7661132812483,
+            342.39501953125045,
+            346.9909667968771,
+            342.97485351562904
+          ],
+          "bytesPerOp": [
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            6457.617187500153,
+            6257.0312500001,
+            5831.835937500029,
+            6119.921875000101,
+            5912.1093750000855,
+            5894.921875000181,
+            6174.804687500091
+          ],
+          "bytesPerOp": [
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            519.7265625001002,
+            566.0156250000271,
+            516.6015624999965,
+            515.4296875000686,
+            529.4921874998693,
+            524.4140625000338,
+            541.6015625001602
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            276863.2812499998,
+            283477.34375000047,
+            273756.24999999994,
+            276724.2187499992,
+            289531.25000000047,
+            321178.9062500001,
+            284565.62499999994
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70237.6875,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            396.1120605468771,
+            390.0878906250016,
+            393.11523437500495,
+            394.4946289062487,
+            399.0478515625007,
+            404.8034667968742,
+            393.7133789062505
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            30362.695312500022,
+            29945.31249999999,
+            30136.13281249983,
+            30720.312499999734,
+            30504.882812500076,
+            30554.49218750006,
+            29649.218749999927
+          ],
+          "bytesPerOp": [
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            104784512.5,
+            105939050.00000001,
+            107254662.5,
+            107955862.49999997,
+            106525025.00000003,
+            107869874.99999999,
+            110550212.50000004
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            452.7343749999996,
+            541.1987304687547,
+            453.3935546875006,
+            456.82373046875,
+            662.7563476562445,
+            454.3701171875053,
+            461.82861328124966
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            405.67626953125216,
+            412.4755859374954,
+            403.1249999999972,
+            399.7192382812487,
+            412.7441406250043,
+            395.67871093749983,
+            404.16259765625045
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            386.560058593749,
+            387.79296875000176,
+            407.80029296875324,
+            376.00097656249886,
+            400.5004882812538,
+            389.0014648437537,
+            401.56250000000085
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            355.6640625000003,
+            360.75439453124926,
+            352.47192382812517,
+            366.3146972656267,
+            349.62158203124744,
+            369.44580078124983,
+            354.05883789062926
+          ],
+          "bytesPerOp": [
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            5883.984374999818,
+            5877.148437499979,
+            5854.492187499894,
+            6037.109375000016,
+            6080.078124999888,
+            5883.3984374999645,
+            6112.304687500015
+          ],
+          "bytesPerOp": [
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            507.0312499999563,
+            505.27343750017553,
+            505.27343749995345,
+            504.2968749999766,
+            506.64062500005434,
+            506.0546874999794,
+            505.4687500001265
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            281842.9687499995,
+            292775.78125000047,
+            279393.74999999965,
+            283509.37499999953,
+            298884.3750000001,
+            285350.78125,
+            284975.0000000002
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70237.6875,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            428.58886718750296,
+            406.6406250000029,
+            386.5844726562498,
+            417.6391601562468,
+            401.7883300781247,
+            402.88696289061954,
+            402.45361328124926
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            30199.218749999978,
+            30733.00781249988,
+            30876.17187499969,
+            31106.250000000113,
+            30475.39062499993,
+            30708.398437499618,
+            30333.78906249995
+          ],
+          "bytesPerOp": [
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            105753787.49999999,
+            105873312.5,
+            107577762.49999996,
+            124671612.50000004,
+            105578962.49999999,
+            107481125.00000001,
+            109469899.99999994
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            474.9877929687493,
+            581.2011718750038,
+            457.44628906250335,
+            477.8686523437548,
+            686.6577148437469,
+            450.75683593749636,
+            484.0820312499994
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            402.6489257812488,
+            435.7177734375037,
+            392.6757812499973,
+            410.85205078125045,
+            413.7451171874959,
+            412.524414062504,
+            416.25976562500307
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            391.71142578125347,
+            387.499999999999,
+            404.01611328124557,
+            381.09130859374784,
+            412.0117187500008,
+            377.25830078125244,
+            423.13232421874875
+          ],
+          "bytesPerOp": [
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625,
+            440.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            364.66064453125057,
+            388.629150390625,
+            365.0207519531254,
+            382.1289062500011,
+            366.4001464843761,
+            367.72460937500165,
+            361.5600585937517
+          ],
+          "bytesPerOp": [
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125,
+            252.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            6146.6796875000455,
+            6369.921874999962,
+            6078.710937499787,
+            6464.843749999894,
+            6200.585937499836,
+            6198.632812500105,
+            6502.73437499993
+          ],
+          "bytesPerOp": [
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625,
+            4648.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            505.4687500001265,
+            536.3281250001517,
+            537.8906249999816,
+            536.3281249999296,
+            512.6953124998668,
+            524.8046875001578,
+            532.812499999924
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            294941.4062500004,
+            295496.87499999953,
+            283099.21875000035,
+            278796.8749999994,
+            278024.2187499997,
+            276096.09374999965,
+            279846.0937499998
+          ],
+          "bytesPerOp": [
+            70146.0625,
+            70237.6875,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625,
+            69882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            412.8906250000022,
+            394.13452148437386,
+            397.10693359375216,
+            408.2458496093705,
+            399.1577148437439,
+            403.65600585937773,
+            408.30078124999557
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            31186.523437499945,
+            31481.445312500076,
+            32700.781249999978,
+            32653.12499999995,
+            32090.429687499978,
+            31116.210937499833,
+            31347.85156249986
+          ],
+          "bytesPerOp": [
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625,
+            13344.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            106169287.5,
+            106279362.49999994,
+            105272449.99999994,
+            102338812.50000001,
+            102499900.00000003,
+            102597650.00000004,
+            102751387.50000007
+          ],
+          "bytesPerOp": [
+            345,
+            345,
+            345,
+            345,
+            345,
+            345,
+            345
+          ]
+        }
+      ]
+    ],
+    "CoreCLR-GregsEx-TC0": [
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            286.8041992187542,
+            277.6000976562609,
+            370.8007812499997,
+            259.70458984375665,
+            281.9702148437603,
+            502.6245117187439,
+            268.70117187499653
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            267.565917968754,
+            300.4638671875032,
+            267.8588867187498,
+            274.926757812502,
+            296.81396484373954,
+            272.7539062500062,
+            275.9521484374944
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            358.69140625000017,
+            405.3100585937608,
+            370.4101562500006,
+            364.611816406249,
+            412.1459960937518,
+            365.9057617187572,
+            386.5234375000082
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            366.32080078125017,
+            350.4333496093734,
+            370.8557128906248,
+            352.1179199218738,
+            361.21215820312386,
+            371.0144042968766,
+            351.14746093749955
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            4113.47656249994,
+            4074.414062499976,
+            4186.7187500002065,
+            4089.8437500000996,
+            4064.843749999936,
+            4428.710937499858,
+            4146.289062499919
+          ],
+          "bytesPerOp": [
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            553.906249999958,
+            539.0624999999094,
+            504.4921874999275,
+            505.8593750000284,
+            546.6796874999957,
+            517.5781249999734,
+            561.3281250000935
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            123874.21875000016,
+            130532.81250000026,
+            124456.24999999971,
+            118310.15625000063,
+            121082.03124999939,
+            122757.81249999972,
+            122209.37499999974
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38237.6875,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            493.5974121093728,
+            513.519287109375,
+            495.9472656249977,
+            503.7475585937534,
+            490.80810546874716,
+            516.7663574218786,
+            531.9702148437466
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            20362.30468750011,
+            20492.57812499983,
+            20726.367187500204,
+            20915.23437499987,
+            21011.132812500222,
+            20495.50781249998,
+            20767.968749999978
+          ],
+          "bytesPerOp": [
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8518637.499999983,
+            8490112.499999981,
+            8431712.500000004,
+            8415187.500000002,
+            8339325.000000002,
+            8533862.499999998,
+            8562662.500000017
+          ],
+          "bytesPerOp": [
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            266.0400390624984,
+            259.74121093749744,
+            376.0620117187613,
+            268.2861328125036,
+            266.2719726562457,
+            532.1166992187515,
+            262.9882812500012
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            257.0190429687508,
+            274.04785156250057,
+            262.0605468749981,
+            256.70166015624716,
+            272.97363281250654,
+            250.02441406250796,
+            251.19628906249136
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            356.6772460937562,
+            363.8305664062508,
+            355.3833007812479,
+            354.9804687500019,
+            359.35058593750125,
+            353.5644531250104,
+            375.72021484374994
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            357.56225585937415,
+            334.61914062499903,
+            337.4816894531271,
+            324.8168945312463,
+            331.04858398436824,
+            335.79711914061977,
+            331.40869140625
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            3959.570312499938,
+            3875.585937499926,
+            3947.265624999918,
+            4036.1328124998154,
+            3945.898437499817,
+            4292.773437500008,
+            3990.6249999999145
+          ],
+          "bytesPerOp": [
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            513.0859374999908,
+            494.33593750003445,
+            497.0703125000142,
+            524.0234375001318,
+            556.4453124999868,
+            499.609375000043,
+            516.2109375000945
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            116661.71875000054,
+            126000.78125000013,
+            117462.49999999936,
+            117575.78124999935,
+            117622.65625000001,
+            116430.46874999996,
+            119239.06250000016
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38237.6875,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            494.5312499999993,
+            509.00268554687074,
+            515.8752441406303,
+            522.1679687500008,
+            493.493652343753,
+            492.2424316406229,
+            506.4758300781305
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            20506.054687499996,
+            20198.632812499894,
+            20231.05468749975,
+            20466.79687500008,
+            20631.250000000102,
+            20030.273437499967,
+            20630.273437500346
+          ],
+          "bytesPerOp": [
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8536137.500000024,
+            8486887.499999994,
+            8502562.499999981,
+            8529749.99999998,
+            8518349.999999998,
+            8488962.499999985,
+            8604287.499999998
+          ],
+          "bytesPerOp": [
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977
+          ]
+        }
+      ],
+      [
+        {
+          "name": "pike-property-exec",
+          "count": 8192,
+          "checksum": 65536,
+          "nsPerOp": [
+            260.8764648437539,
+            255.16357421875162,
+            340.3930664062499,
+            255.94482421875676,
+            255.72509765624253,
+            465.2587890624921,
+            252.1606445312491
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-unicode-sets-exec",
+          "count": 8192,
+          "checksum": 49152,
+          "nsPerOp": [
+            248.51074218749935,
+            259.5214843749971,
+            248.53515624999324,
+            249.20654296875512,
+            256.70166015624716,
+            253.33251953124636,
+            249.91455078124392
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-nonascii-ignorecase-exec",
+          "count": 8192,
+          "checksum": 16384,
+          "nsPerOp": [
+            345.7885742187555,
+            359.00878906250375,
+            349.0478515625062,
+            347.32666015624415,
+            361.3769531250061,
+            345.9228515624996,
+            356.3720703124995
+          ],
+          "bytesPerOp": [
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625,
+            360.0322265625
+          ]
+        },
+        {
+          "name": "pike-dotall-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            341.03393554687364,
+            327.10571289062267,
+            332.01904296874943,
+            326.6113281250038,
+            326.2817382812533,
+            331.21337890625045,
+            321.7834472656264
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "pike-global-emoji-count",
+          "count": 512,
+          "checksum": 12288,
+          "nsPerOp": [
+            3848.63281250003,
+            3834.7656249999586,
+            3831.445312500126,
+            3833.0078124999554,
+            3830.078125000025,
+            4051.171874999815,
+            3835.5468749999845
+          ],
+          "bytesPerOp": [
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625,
+            2728.515625
+          ]
+        },
+        {
+          "name": "scan-absent-9k",
+          "count": 512,
+          "checksum": -512,
+          "nsPerOp": [
+            497.85156250004013,
+            505.27343750017553,
+            495.7031249999133,
+            503.71093750012363,
+            496.67968749989024,
+            502.53906250019577,
+            497.6562499998671
+          ],
+          "bytesPerOp": [
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625,
+            0.515625
+          ]
+        },
+        {
+          "name": "scan-keyword-count-9k",
+          "count": 128,
+          "checksum": 51200,
+          "nsPerOp": [
+            116414.84375000033,
+            122071.0937500007,
+            115796.09375000022,
+            115528.12499999999,
+            115695.31249999975,
+            114714.06249999916,
+            115930.46874999935
+          ],
+          "bytesPerOp": [
+            38146.0625,
+            38237.6875,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625,
+            37882.0625
+          ]
+        },
+        {
+          "name": "email-test",
+          "count": 16384,
+          "checksum": 8192,
+          "nsPerOp": [
+            496.98486328125097,
+            494.7998046875013,
+            486.883544921872,
+            494.5861816406244,
+            487.5061035156253,
+            490.7165527343743,
+            493.53637695312426
+          ],
+          "bytesPerOp": [
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125,
+            212.01611328125
+          ]
+        },
+        {
+          "name": "html-tag-replace",
+          "count": 512,
+          "checksum": 270336,
+          "nsPerOp": [
+            19629.882812499887,
+            19856.24999999991,
+            19903.320312500084,
+            19641.601562500055,
+            19812.890624999913,
+            19620.703125000193,
+            19780.273437500106
+          ],
+          "bytesPerOp": [
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625,
+            8736.515625
+          ]
+        },
+        {
+          "name": "redos-nested-20",
+          "count": 8,
+          "checksum": 0,
+          "nsPerOp": [
+            8346162.50000002,
+            8355237.500000016,
+            8358300.000000014,
+            8496474.999999976,
+            8439787.499999994,
+            8351812.499999994,
+            8276274.999999998
+          ],
+          "bytesPerOp": [
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977,
+            1576977
+          ]
+        }
+      ]
+    ]
+  }
+}

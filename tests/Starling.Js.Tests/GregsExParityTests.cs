@@ -56,7 +56,8 @@ public class GregsExParityTests
                 break;
             }
 
-            at = e == s ? e + 1 : e;
+            bool unicode = (m.Flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0;
+            at = e != s ? e : unicode && e + 1 < input.Length && char.IsSurrogatePair(input[e], input[e + 1]) ? e + 2 : e + 1;
         }
 
         return rows;

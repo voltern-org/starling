@@ -1,0 +1,35 @@
+CoreCLR fallbacks []
+NativeAOT fallbacks []
+NativeAOT-Pike fallbacks []
+CoreCLR-GregsEx fallbacks [
+  '# parse=0 limit=72 other=0 growths=1',
+  '# parse=0 limit=72 other=0 growths=1',
+  '# parse=0 limit=72 other=0 growths=1'
+]
+NativeAOT-GregsEx fallbacks [
+  '# parse=0 limit=72 other=0 growths=1',
+  '# parse=0 limit=72 other=0 growths=1',
+  '# parse=0 limit=72 other=0 growths=1'
+]
+NativeAOT-GregsExWs fallbacks [
+  '# parse=0 limit=72 other=0 growths=0',
+  '# parse=0 limit=72 other=0 growths=0',
+  '# parse=0 limit=72 other=0 growths=0'
+]
+CoreCLR-TC0 fallbacks []
+CoreCLR-GregsEx-TC0 fallbacks [
+  '# parse=0 limit=72 other=0 growths=1',
+  '# parse=0 limit=72 other=0 growths=1',
+  '# parse=0 limit=72 other=0 growths=1'
+]
+median ns/op	V8	CoreCLR	NativeAOT	NativeAOT-Pike	CoreCLR-GregsEx	NativeAOT-GregsEx	NativeAOT-GregsExWs	CoreCLR-TC0	CoreCLR-GregsEx-TC0
+pike-property-exec	28.7	1588.3	646.0	628.9	854.2	442.3	454.1	456.8	266.3
+pike-unicode-sets-exec	37.4	1459.7	597.9	582.0	832.3	434.1	452.0	405.4	257.0
+pike-nonascii-ignorecase-exec	22.3	1336.3	540.2	521.7	1697.2	490.8	508.0	389.0	356.7
+pike-dotall-test	11.4	1104.4	502.7	495.0	1168.7	493.1	483.6	355.7	334.6
+pike-global-emoji-count	819.3	8332.8	5872.9	5686.5	19697.3	4210.5	4169.9	6119.9	3959.6
+scan-absent-9k	760.3	3801.0	710.9	125286.5	960.0	760.9	737.3	524.4	513.1
+scan-keyword-count-9k	6164.7	217493.0	295843.0	288403.9	84149.2	115416.4	114792.2	283477.3	117575.8
+email-test	24.1	364.3	518.6	723.0	675.2	666.6	639.7	402.9	503.7
+html-tag-replace	2316.8	28516.8	30374.4	29321.7	28808.2	21002.0	20314.8	30708.4	20466.8
+redos-nested-20	9869276.0	79753625.0	108330012.5	3325.0	6241425.0	8824075.0	8545087.5	107254662.5	8490112.5

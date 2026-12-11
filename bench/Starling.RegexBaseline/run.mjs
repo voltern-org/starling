@@ -26,7 +26,9 @@ if (process.argv[2] === 'v8') {
         ['CoreCLR', managed, 'dotnet'], ['CoreCLR-Pike', managed, 'starling'],
         ['NativeAOT', [native, fixture], 'dotnet'], ['NativeAOT-Pike', [native, fixture], 'starling'],
         ['CoreCLR-GregsEx', managed, 'gregsex'], ['CoreCLR-GregsExAuto', managed, 'gregsex-auto'],
-        ['NativeAOT-GregsEx', [native, fixture], 'gregsex']
+        ['NativeAOT-GregsEx', [native, fixture], 'gregsex'], ['NativeAOT-GregsExWs', [native, fixture], 'gregsex-workspace'],
+        ['CoreCLR-TC0', managed, 'dotnet', {DOTNET_TieredCompilation: '0'}],
+        ['CoreCLR-GregsEx-TC0', managed, 'gregsex', {DOTNET_TieredCompilation: '0'}]
     ];
     const selected = process.argv[3]?.split(',');
     const configs = selected ? allConfigs.filter(([name]) => selected.includes(name)) : allConfigs;
@@ -40,8 +42,8 @@ if (process.argv[2] === 'v8') {
     };
     for (let pass = 0; pass < 3; pass++) {
         for (let i = 0; i < configs.length; i++) {
-            const [name, [command, ...args], backend] = configs[(i + 2 * pass) % configs.length];
-            const env = {...process.env, STARLING_JS_JIT: 'tiered', STARLING_REGEX_ENGINE: backend ?? ''};
+            const [name, [command, ...args], backend, extraEnv] = configs[(i + 2 * pass) % configs.length];
+            const env = {...process.env, STARLING_JS_JIT: 'tiered', STARLING_REGEX_ENGINE: backend ?? '', ...extraEnv};
             const lines = execFileSync(command, args, {encoding: 'utf8', env}).trim().split('\n');
             const counts = lines.filter(line => line.startsWith('#'));
             (runs[name] ??= []).push(lines.filter(line => !line.startsWith('#')).map(line => JSON.parse(line)));

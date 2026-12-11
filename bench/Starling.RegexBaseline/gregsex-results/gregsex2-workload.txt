@@ -1,0 +1,27 @@
+CoreCLR fallbacks []
+NativeAOT fallbacks []
+NativeAOT-Pike fallbacks []
+CoreCLR-GregsEx fallbacks []
+NativeAOT-GregsEx fallbacks []
+NativeAOT-GregsExWs fallbacks []
+CoreCLR-TC0 fallbacks []
+CoreCLR-GregsEx-TC0 fallbacks []
+median ns/op	V8	CoreCLR	NativeAOT	NativeAOT-Pike	CoreCLR-GregsEx	NativeAOT-GregsEx	NativeAOT-GregsExWs	CoreCLR-TC0	CoreCLR-GregsEx-TC0
+construct-distinct-test	2641.3	6870.9	2267.6	1518.6	21219.5	4448.6	14892.2	3634.4	5666.4
+construct-same-test	62.8	1384.8	642.1	769.1	1628.3	642.1	652.4	540.6	499.6
+loop-control	4.5	11.8	157.2	156.4	10.6	161.1	157.9	6.8	6.9
+literal-exec-early	27.6	652.5	404.0	469.1	804.6	428.5	410.0	250.8	231.2
+literal-exec-late	134.4	931.2	702.9	773.3	1032.1	632.9	628.0	551.0	440.4
+literal-exec-absent	112.9	741.8	629.6	662.7	808.3	594.5	592.7	473.4	399.3
+site-identifier-test	18.5	913.8	475.9	592.9	1159.5	487.1	485.3	354.3	345.4
+capture-exec	59.5	1782.1	771.5	1142.2	1248.3	617.7	612.2	597.1	379.0
+boundary-exec	23.6	1722.1	596.6	591.0	815.3	404.2	406.6	441.8	257.0
+unicode-dot-test	11.6	1400.9	477.4	478.0	1653.9	541.2	540.0	339.1	403.3
+global-replace	597.5	8944.2	2361.0	6062.0	10446.8	2644.5	2720.0	2838.0	2513.2
+unicode-empty-replace	47.2	4312.8	925.6	904.4	2858.3	898.9	943.0	744.5	766.7
+split	624.7	9758.6	2506.1	3491.8	11745.5	2801.8	2944.9	3014.5	2852.1
+matchAll	963.4	30445.3	14879.7	18462.5	57187.5	15084.2	15507.4	17813.5	17043.8
+matcher-spans-early	-	57.7	41.3	103.4	237.1	49.0	47.6	59.5	53.4
+matcher-spans-late	-	353.7	333.6	411.2	422.2	254.4	256.0	354.1	258.6
+matcher-spans-absent	-	318.7	297.9	303.4	413.3	252.8	264.0	320.0	252.3
+matcher-spans-capture	-	456.0	205.2	576.3	340.4	64.7	63.9	273.0	66.3

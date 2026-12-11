@@ -35,7 +35,7 @@ runtime.RegisterGlobal("prepareMatcher", args =>
 });
 var source = File.ReadAllText(args[0]);
 new JsVm(runtime).Run(JsCompiler.CompileForEval(new JsParser(source).ParseProgram()));
-if (GregsExRegexMatcher.ParseFallbacks + GregsExRegexMatcher.LimitFallbacks + GregsExRegexMatcher.OtherFallbacks > 0)
+if (GregsExRegexMatcher.ParseFallbacks + GregsExRegexMatcher.LimitFallbacks + GregsExRegexMatcher.OtherFallbacks + GregsExRegexMatcher.CapacityGrowths > 0)
 {
-    Console.WriteLine($"# parse={GregsExRegexMatcher.ParseFallbacks} limit={GregsExRegexMatcher.LimitFallbacks} other={GregsExRegexMatcher.OtherFallbacks}");
+    Console.WriteLine($"# parse={GregsExRegexMatcher.ParseFallbacks} limit={GregsExRegexMatcher.LimitFallbacks} other={GregsExRegexMatcher.OtherFallbacks} growths={GregsExRegexMatcher.CapacityGrowths}");
 }

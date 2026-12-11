@@ -16,8 +16,12 @@ internal enum RegexBackendKind
     /// non-ASCII ignoreCase) on the Pike VM, so semantics are preserved.</summary>
     DotNet,
 
-    /// <summary>GregsEx ECMAScript profile, interpreted, with a Pike VM fallback per pattern.</summary>
+    /// <summary>GregsEx ECMAScript profile, interpreted, in a typed session that
+    /// grows its backtrack frames on demand. Pike VM fallback per pattern and per failed search.</summary>
     GregsEx,
+
+    /// <summary>GregsEx interpreted in a generic workspace that reserves 4,096 frames up front.</summary>
+    GregsExWorkspace,
 
     /// <summary>GregsEx with automatic acceleration and, on a JIT runtime, compiled kernels.</summary>
     GregsExAuto,
@@ -57,9 +61,10 @@ public static class RegexBackendSelector
             "starling" => RegexBackendKind.Starling,
             "dotnet" => RegexBackendKind.DotNet,
             "gregsex" => RegexBackendKind.GregsEx,
+            "gregsex-workspace" => RegexBackendKind.GregsExWorkspace,
             "gregsex-auto" => RegexBackendKind.GregsExAuto,
             _ => throw new InvalidOperationException(
-                $"{EnvVar}='{raw}' is not a recognised regex engine. Allowed values: 'starling', 'dotnet', 'gregsex', 'gregsex-auto'."),
+                $"{EnvVar}='{raw}' is not a recognised regex engine. Allowed values: 'starling', 'dotnet', 'gregsex', 'gregsex-workspace', 'gregsex-auto'."),
         };
     }
 
@@ -84,9 +89,11 @@ public static class RegexBackendSelector
             RegexBackendKind.Starling => new StarlingRegexMatcher(pikeForm),
             RegexBackendKind.DotNet => DotNetRegexMatcher.TryCreate(pikeForm)
                 ?? (IRegexMatcher)new StarlingRegexMatcher(pikeForm),
-            RegexBackendKind.GregsEx => GregsExRegexMatcher.TryCreate(pikeForm, GregsEx.RegexExecutionMode.Interpreted)
+            RegexBackendKind.GregsEx => GregsExRegexMatcher.TryCreate(pikeForm, GregsEx.RegexExecutionMode.Interpreted, typed: true)
                 ?? new StarlingRegexMatcher(pikeForm),
-            RegexBackendKind.GregsExAuto => GregsExRegexMatcher.TryCreate(pikeForm, GregsEx.RegexExecutionMode.Auto)
+            RegexBackendKind.GregsExWorkspace => GregsExRegexMatcher.TryCreate(pikeForm, GregsEx.RegexExecutionMode.Interpreted, typed: false)
+                ?? new StarlingRegexMatcher(pikeForm),
+            RegexBackendKind.GregsExAuto => GregsExRegexMatcher.TryCreate(pikeForm, GregsEx.RegexExecutionMode.Auto, typed: false)
                 ?? new StarlingRegexMatcher(pikeForm),
             _ => throw new InvalidOperationException($"Unhandled regex engine: {kind}."),
         };
