@@ -55,12 +55,20 @@ public sealed partial class JsVm
         JumpIfTrue,
         JumpIfFalse,
         JumpIfNotNullish,
+        LoadProperty,
+        StoreProperty,
     }
 
     /// <summary>The <see cref="FastOp"/> of each opcode byte, or
     /// <see cref="FastOp.None"/>. Dispatch tests it before it calls out, so
     /// other opcodes pay one load.</summary>
-    private static readonly FastOp[] s_fastOps = BuildFastOps();
+    private static readonly FastOp[] s_fastOps = BuildFastOps(inLoop: false);
+
+    /// <summary>The <see cref="FastOp"/> of each opcode byte inside
+    /// <see cref="RunFastOps"/>. It adds the property opcodes, which the loop
+    /// runs only on a cache hit: Dispatch does not enter the loop for one,
+    /// so a miss costs no call.</summary>
+    private static readonly FastOp[] s_fastLoopOps = BuildFastOps(inLoop: true);
 
     private enum NumberOpKind : byte
     {
@@ -92,7 +100,7 @@ public sealed partial class JsVm
         return table;
     }
 
-    private static FastOp[] BuildFastOps()
+    private static FastOp[] BuildFastOps(bool inLoop)
     {
         var table = new FastOp[256];
         Opcode[] ops =
@@ -139,6 +147,8 @@ public sealed partial class JsVm
             Opcode.JumpIfTrue,
             Opcode.JumpIfFalse,
             Opcode.JumpIfNotNullish,
+            Opcode.LoadProperty,
+            Opcode.StoreProperty,
         ];
         for (var i = 0; i < ops.Length; i++)
         {
@@ -147,13 +157,20 @@ public sealed partial class JsVm
             table[(byte)ops[i]] = (FastOp)(i + 1);
         }
 
+        if (!inLoop)
+        {
+            table[(byte)Opcode.LoadProperty] = FastOp.None;
+            table[(byte)Opcode.StoreProperty] = FastOp.None;
+        }
+
         return table;
     }
 
     /// <summary>Runs the simple opcodes that start at <paramref name="ipRef"/>
     /// until one needs Dispatch: an opcode outside <see cref="FastOp"/>, an
     /// operand outside its fast path (a non-Number operand for arithmetic, a
-    /// full operand stack, a non-Cell binding), or a back edge that the JIT
+    /// full operand stack, a non-Cell binding, a property access that is not
+    /// a cache hit on an own slot), or a back edge that the JIT
     /// tier must observe. Such an opcode is left unexecuted at
     /// <paramref name="ipRef"/>. Returns false when it executed nothing.</summary>
     /// <remarks>Dispatch keeps ip, sp and the stack in memory because its
@@ -187,7 +204,7 @@ public sealed partial class JsVm
 
         while (true)
         {
-            switch (s_fastOps[code[ip]])
+            switch (s_fastLoopOps[code[ip]])
             {
                 case FastOp.Nop:
                     ip += 1;
@@ -678,6 +695,60 @@ public sealed partial class JsVm
                     {
                         var d = OperandI32(code, ip + 1);
                         ip += stack[--sp].IsNullish ? 5 : 5 + d;
+                        break;
+                    }
+
+                // ----- Property slots -----
+                // A cache hit on an own slot, which runs no script and cannot
+                // throw. These repeat the OwnSlot and StoreSlot hits of the
+                // LoadProperty and StoreProperty arms of Dispatch and must
+                // stay in step with them. Dispatch runs every other case.
+                case FastOp.LoadProperty:
+                    {
+                        var cacheId = OperandU16(code, ip + 3);
+                        ref var receiver = ref stack[sp - 1];
+                        if (cacheId == 0xFFFF || !receiver.IsObject)
+                        {
+                            goto Decline;
+                        }
+
+                        var o = receiver.AsObject;
+                        ref readonly var ic = ref chunk.Caches[cacheId];
+                        var sh = o.Shape;
+                        if (sh is null || !ReferenceEquals(sh, ic.Shape) || ic.Kind != InlineCacheKind.OwnSlot
+                            || !o.SupportsInlineCache)
+                        {
+                            goto Decline;
+                        }
+
+                        _lastLoadName = chunk.NameConstants[OperandU16(code, ip + 1)];
+                        receiver = o.ReadSlot(ic.Slot);
+                        ip += 5;
+                        break;
+                    }
+                case FastOp.StoreProperty:
+                    {
+                        var cacheId = OperandU16(code, ip + 3);
+                        ref var receiver = ref stack[sp - 2];
+                        if (cacheId == 0xFFFF || !receiver.IsObject)
+                        {
+                            goto Decline;
+                        }
+
+                        var o = receiver.AsObject;
+                        ref readonly var ic = ref chunk.Caches[cacheId];
+                        var sh = o.Shape;
+                        if (sh is null || !ReferenceEquals(sh, ic.Shape) || ic.Kind != InlineCacheKind.StoreSlot
+                            || !o.SupportsInlineCache)
+                        {
+                            goto Decline;
+                        }
+
+                        ref var value = ref stack[sp - 1];
+                        o.WriteSlot(ic.Slot, value);
+                        JsValue.Copy(in value, ref receiver);
+                        sp--;
+                        ip += 5;
                         break;
                     }
 
