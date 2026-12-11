@@ -37,6 +37,17 @@ public sealed class CompiledRegex
         }
     }
 
+    /// <summary>Exec that writes capture pairs to <paramref name="captures"/>
+    /// instead of allocating a match. See <see cref="RegexPikeVm.ExecSpans"/>.
+    /// Thread safety matches <see cref="Exec(string, int)"/>.</summary>
+    public bool ExecSpans(string input, int start, Span<int> captures)
+    {
+        lock (_vm)
+        {
+            return _vm.ExecSpans(input, start, captures);
+        }
+    }
+
     /// <summary>Exec with a budget of matcher steps. Thread safety matches <see cref="Exec(string, int)"/>.</summary>
     /// <exception cref="RegexStepLimitException">The budget ran out before a result.</exception>
     public RegexMatch? Exec(string input, int start, long maxSteps)

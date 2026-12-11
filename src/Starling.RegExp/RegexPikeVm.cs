@@ -103,7 +103,35 @@ public sealed class RegexPikeVm
     /// <paramref name="input"/>. Returns null if no match is found at or after
     /// the start position (or only at the exact start position when
     /// <c>sticky</c> is set).</summary>
-    public RegexMatch? Exec(string input, int start)
+    public RegexMatch? Exec(string input, int start) =>
+        Search(input, start) is { } slots ? MakeMatch(input, slots) : null;
+
+    /// <summary><see cref="Exec(string, int)"/> without a match object. On a
+    /// match, writes the (start, end) capture pairs to the first
+    /// 2 × (CaptureCount + 1) elements of <paramref name="captures"/>, with -1
+    /// for a group that did not participate. On failure, leaves
+    /// <paramref name="captures"/> unchanged.</summary>
+    /// <exception cref="ArgumentException"><paramref name="captures"/> is shorter
+    /// than 2 × (CaptureCount + 1).</exception>
+    public bool ExecSpans(string input, int start, Span<int> captures)
+    {
+        if (captures.Length < _slotCount)
+        {
+            throw new ArgumentException("The buffer cannot hold every capture.", nameof(captures));
+        }
+
+        if (Search(input, start) is not { } slots)
+        {
+            return false;
+        }
+
+        slots.AsSpan(0, _slotCount).CopyTo(captures);
+        return true;
+    }
+
+    /// <summary>The slots of the match at or after <paramref name="start"/>,
+    /// or null. The array is VM scratch that the next search overwrites.</summary>
+    private int[]? Search(string input, int start)
     {
         if (start > input.Length)
         {
@@ -136,10 +164,10 @@ public sealed class RegexPikeVm
         // covers the rest of the input.
         if (CanStartAt(input, start))
         {
-            var m = ExecPike(input, start, sticky: true);
-            if (m is not null || sticky)
+            var slots = ExecPike(input, start, sticky: true);
+            if (slots is not null || sticky)
             {
-                return m;
+                return slots;
             }
         }
         else if (sticky)
@@ -544,7 +572,7 @@ public sealed class RegexPikeVm
     /// <summary>Tries each literal path in priority order at each candidate start.
     /// Without loops, the first path that reaches Match at the leftmost start is the
     /// thread the Pike VM would accept.</summary>
-    private RegexMatch? ExecLiteralSet(string input, int start, bool sticky)
+    private int[]? ExecLiteralSet(string input, int start, bool sticky)
     {
         var set = _literalSet!;
         var span = input.AsSpan();
@@ -577,7 +605,7 @@ public sealed class RegexPikeVm
 
             if (MatchLiteralsAt(span, candidate, set))
             {
-                return MakeMatch(input, _work);
+                return _work;
             }
 
             if (sticky || candidate >= span.Length)
@@ -706,7 +734,7 @@ public sealed class RegexPikeVm
     /// at each position with the lowest priority, so a thread from an
     /// earlier start always outranks one from a later start, and the first
     /// thread to reach Match cuts every thread below it.</summary>
-    private RegexMatch? ExecPike(string input, int start, bool sticky)
+    private int[]? ExecPike(string input, int start, bool sticky)
     {
         var code = _code;
         int slotCount = _slotCount;
@@ -829,7 +857,7 @@ public sealed class RegexPikeVm
             genCurr = genNext;
         }
 
-        return found ? MakeMatch(input, _best) : null;
+        return found ? _best : null;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1009,7 +1037,7 @@ public sealed class RegexPikeVm
     //          Backtracking matcher (backrefs, lookaround, loop slots)
     // ------------------------------------------------------------------
 
-    private RegexMatch? ExecBacktrack(string input, int start, bool sticky)
+    private int[]? ExecBacktrack(string input, int start, bool sticky)
     {
         int maxStart = sticky ? start : input.Length;
         var pos = start;
@@ -1036,7 +1064,7 @@ public sealed class RegexPikeVm
             _lookDepth = 0;
             if (TryMatch(_prog, input, pos, _slowSlots))
             {
-                return MakeMatch(input, _slowSlots);
+                return _slowSlots;
             }
 
             if (sticky)

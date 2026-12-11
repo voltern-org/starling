@@ -34,38 +34,26 @@ public sealed class StarlingRegexMatcher : IRegexMatcher
 
     public bool ExecSpans(string input, int start, int[] spanBuffer, out int matchStart, out int matchEnd)
     {
-        var m = _compiled.Exec(input, start);
-        if (m is null)
+        int slots = (_compiled.CaptureCount + 1) * 2;
+        if (!_compiled.ExecSpans(input, start, spanBuffer.AsSpan(0, slots)))
         {
             matchStart = -1;
             matchEnd = -1;
             return false;
         }
-        // The Pike VM already stores groups as (start, end) int pairs at
-        // Captures[i*2], Captures[i*2+1] with -1 for a non-participating slot —
-        // exactly our wire format. Copy each group 0..CaptureCount; write
-        // (-1,-1) for any slot the VM left short.
-        var caps = m.Captures.Span;
-        int count = _compiled.CaptureCount;
-        for (int i = 0; i <= count; i++)
+
+        // The wire format marks a non-participating group as (-1, -1).
+        for (int si = 0; si < slots; si += 2)
         {
-            int si = i * 2;
-            if (si + 1 < caps.Length)
-            {
-                int cs = caps[si];
-                int ce = caps[si + 1];
-                if (cs < 0 || ce < 0) { cs = -1; ce = -1; }
-                spanBuffer[si] = cs;
-                spanBuffer[si + 1] = ce;
-            }
-            else
+            if (spanBuffer[si] < 0 || spanBuffer[si + 1] < 0)
             {
                 spanBuffer[si] = -1;
                 spanBuffer[si + 1] = -1;
             }
         }
-        matchStart = m.Start;
-        matchEnd = m.End;
+
+        matchStart = spanBuffer[0];
+        matchEnd = spanBuffer[1];
         return true;
     }
 

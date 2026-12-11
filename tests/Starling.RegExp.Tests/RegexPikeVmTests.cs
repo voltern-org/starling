@@ -465,6 +465,32 @@ public class RegexPikeVmTests
     }
 
     [TestMethod]
+    public void ExecSpans_writes_the_captures_of_Exec_and_leaves_the_buffer_on_failure()
+    {
+        var pike = CompiledRegex.Compile("(\\w+)@(\\w+)?\\.com", RegexFlags.None);
+        var spans = new int[6];
+        pike.ExecSpans("x@.com a@b.com", 0, spans).Should().BeTrue();
+        spans.Should().Equal(0, 6, 0, 1, -1, -1);
+        pike.ExecSpans("x@.com a@b.com", 6, spans).Should().BeTrue();
+        spans.Should().Equal(7, 14, 7, 8, 9, 10);
+        pike.Exec("x@.com a@b.com", 6)!.Captures.ToArray().Should().Equal(spans);
+
+        pike.ExecSpans("x@.com a@b.com", 15, spans).Should().BeFalse();
+        pike.ExecSpans("no mail", 0, spans).Should().BeFalse();
+        spans.Should().Equal(7, 14, 7, 8, 9, 10);
+
+        var backtrack = CompiledRegex.Compile("(\\w)\\1", RegexFlags.Sticky);
+        var two = new int[] { 9, 9, 9, 9, 9 };
+        backtrack.ExecSpans("ab cc", 3, two).Should().BeTrue();
+        two.Should().Equal(3, 5, 3, 4, 9);
+        backtrack.ExecSpans("ab cc", 0, two).Should().BeFalse();
+        two.Should().Equal(3, 5, 3, 4, 9);
+
+        var act = () => pike.ExecSpans("a@b.com", 0, new int[5]);
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [TestMethod]
     public void Step_budget_stops_exponential_backtracking_and_leaves_later_runs_unbounded()
     {
         var re = CompiledRegex.Compile("^(?:(?=(a+)+$)a+)$", RegexFlags.UnicodeSets);
