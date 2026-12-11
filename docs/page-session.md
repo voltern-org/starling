@@ -104,6 +104,8 @@ A page without scripts loads in full before the load returns. To paint the first
 
 Key events are trusted, bubble, can be cancelled and are composed. `view` is the window and `repeat` is false. `code`, `keyCode`, `which` and `location` come from the US keyboard key that produces `key`, as the UI Events legacy tables give them. A key that no US key produces, such as `é`, has an empty `code` and `keyCode` 0. Modifier keys report the left key.
 
+Those events, and the `input` / `click` events the host fires, bubble to `document`. `event.target instanceof Element` is true, and `event.composedPath()` includes the target. Blazor's EventDelegator (`blazor.web.js`) listens on `document` and walks `composedPath()` for a `_blazorEvents_*` expando. `@oninput` and `@onclick` therefore run when the host types or clicks **after** the renderer has applied its render batch (`setListener`). An Interactive Server circuit opens, then sends those batches on the already-open WebSocket. An open socket does not hold `NavigateAsync`, so a host that types at `OnCircuitOpenedAsync` races `setListener`. Keep calling `AdvanceAsync` and yielding wall-clock time until the app's listeners are attached (the first `OnRenderCompleted` round trip after the circuit opens). A later batch can still overwrite a controlled `value="@Query"` if `DispatchEventAsync` never ran.
+
 Unless the page cancels `keydown`, the key runs these default actions:
 
 | Key | Focused element | Default action |
