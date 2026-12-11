@@ -4059,12 +4059,11 @@ public sealed partial class JsCompiler
                 }
                 else
                 {
-                    var idx = _b.AddConstant(n.Value);
-                    _b.EmitU16(Opcode.LoadConst, idx);
+                    _b.EmitLoadConst(n.Value);
                 }
                 return;
             case StringLiteral s:
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(s.Value));
+                _b.EmitLoadConst(s.Value);
                 return;
             case BooleanLiteral b:
                 _b.Emit(b.Value ? Opcode.LoadTrue : Opcode.LoadFalse);
@@ -4073,7 +4072,7 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.LoadNull);
                 return;
             case BigIntLiteral bi:
-                _b.EmitU16(Opcode.LoadConst, _b.AddConstant(new JsBigIntPlaceholder(bi.Value)));
+                _b.EmitLoadConst(new JsBigIntPlaceholder(bi.Value));
                 return;
             case RegExpLiteral rx:
                 // Source + flags live as string constants; the VM compiles

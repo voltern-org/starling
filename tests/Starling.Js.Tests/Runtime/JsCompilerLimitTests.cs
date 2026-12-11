@@ -34,6 +34,29 @@ public class JsCompilerLimitTests
             .AsNumber.Should().Be(3 * OverU16);
 
     [TestMethod]
+    public void Literals_past_the_16_bit_constant_index_keep_their_values()
+    {
+        // Distinct literals past 65,536, then names and literals that first
+        // appear after them, which still take 16-bit constant indices.
+        var source = new StringBuilder("function f() { var s = [");
+        for (var i = 0; i < OverU16; i++)
+        {
+            source.Append("'s").Append(i).Append("',");
+        }
+
+        source.Append("], n = [");
+        for (var i = 0; i < OverU16; i++)
+        {
+            source.Append(i).Append(".5,");
+        }
+
+        source.Append("]; var tail = { fresh: 'late', other: 123456.25, big: 7n }; ");
+        source.Append("return [s.length, s[0], s[69999], s[69999] === 's' + 69999, n[69999], tail.fresh, tail.other, tail.big, n[1] + 0.5].join(); } f();");
+
+        Eval(source.ToString()).AsString.Should().Be("70000,s0,s69999,true,69999.5,late,123456.25,7,2");
+    }
+
+    [TestMethod]
     public void Number_literals_keep_their_own_values()
         => Eval("[1, 1.0, 0x1, 1.5, 2.5, 1.5, 1e3, 1000, 0.1, -1, 1/-0 < 0, 1/0 > 0].join();")
             .AsString.Should().Be("1,1,1,1.5,2.5,1.5,1000,1000,0.1,-1,true,true");
@@ -113,8 +136,6 @@ public class JsCompilerLimitTests
     // ---- Code over a limit is a SyntaxError ---------------------------------
 
     [TestMethod]
-    [DataRow("distinct string literals", "var a=[", "'s{0}',", "];")]
-    [DataRow("distinct number literals", "var a=[", "{0}.5,", "];")]
     [DataRow("distinct property names", "var o={};", "o.p{0}=1;", "")]
     [DataRow("local variables", "function f(){", "var v{0};", "}")]
     [DataRow("regular expression literals", "", "/a/;", "")]
@@ -238,9 +259,7 @@ public class JsCompilerLimitTests
                 try { eval(source); return "evaluated"; }
                 catch (e) { return e.name; }
             }
-            var strings = [];
-            for (var i = 0; i < 70000; i++) { strings.push("'s" + i + "'"); }
-            [attempt("[" + strings.join() + "]"), attempt("eval('1'," + "1,".repeat(299) + "1)"), attempt("f(" + "1,".repeat(299) + "1)")].join();
+            [attempt("/a/;".repeat(70000)), attempt("eval('1'," + "1,".repeat(299) + "1)"), attempt("f(" + "1,".repeat(299) + "1)")].join();
             """).AsString.Should().Be("SyntaxError,evaluated,evaluated");
 
     private static string Repeat(string part, int count) => string.Concat(Enumerable.Repeat(part, count));

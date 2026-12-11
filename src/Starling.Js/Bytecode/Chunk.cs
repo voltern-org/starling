@@ -145,7 +145,10 @@ public sealed class Chunk
     /// <see cref="Opcode.LoadConst"/> pushes from here without a type test.</summary>
     internal Runtime.JsValue[] LiteralValues { get; }
 
-    private static Runtime.JsValue[] ToLiteralValues(IReadOnlyList<object?> constants)
+    /// <summary>The literals that <see cref="Opcode.LoadConstWide"/> pushes.</summary>
+    internal Runtime.JsValue[] WideLiteralValues { get; init; } = System.Array.Empty<Runtime.JsValue>();
+
+    internal static Runtime.JsValue[] ToLiteralValues(IReadOnlyList<object?> constants)
     {
         if (constants.Count == 0)
         {
@@ -281,6 +284,14 @@ public sealed class ChunkBuilder
     private readonly Dictionary<string, int> _stringPool = new(StringComparer.Ordinal);
     // Keyed by bit pattern, so +0 and -0 stay distinct and NaN matches itself.
     private readonly Dictionary<long, int> _numberPool = [];
+
+    /// <summary>The pool size past which a new literal goes to
+    /// <see cref="_wideLiterals"/>. The rest of the 16-bit range stays for
+    /// names and other operands that only take 16 bits.</summary>
+    internal const int LiteralPoolLimit = 0xF000;
+
+    private readonly List<object?> _wideLiterals = [];
+    private Dictionary<object, int>? _wideLiteralPool;
     private HashSet<int>? _capturedSlots;
     private List<(int Offset, int Line, int Col)>? _positions;
     public int LocalCount { get; private set; }
@@ -361,6 +372,40 @@ public sealed class ChunkBuilder
         }
 
         return pos;
+    }
+
+    /// <summary>Emit a push of the literal <paramref name="value"/>: a String,
+    /// Number or BigInt placeholder. Once the pool holds
+    /// <see cref="LiteralPoolLimit"/> entries, a literal it does not hold yet
+    /// gets a <see cref="Opcode.LoadConstWide"/> instead.</summary>
+    public void EmitLoadConst(object value)
+    {
+        var pooled = value switch
+        {
+            string s => _stringPool.ContainsKey(s),
+            double d => _numberPool.ContainsKey(BitConverter.DoubleToInt64Bits(d)),
+            _ => false,
+        };
+        if (pooled || _constants.Count < LiteralPoolLimit)
+        {
+            EmitU16(Opcode.LoadConst, AddConstant(value));
+            return;
+        }
+
+        // Numbers key by bit pattern, as in the main pool.
+        var key = value is double number ? BitConverter.DoubleToInt64Bits(number) : value;
+        _wideLiteralPool ??= [];
+        if (!_wideLiteralPool.TryGetValue(key, out var idx))
+        {
+            idx = _wideLiterals.Count;
+            _wideLiterals.Add(value);
+            _wideLiteralPool[key] = idx;
+        }
+
+        _code.Add((byte)Opcode.LoadConstWide);
+        Span<byte> operand = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(operand, idx);
+        _code.AddRange(operand);
     }
 
     /// <summary>The error for source that needs a wider operand than the
@@ -621,6 +666,7 @@ public sealed class ChunkBuilder
             DerivedThisSlot = DerivedThisSlot,
             IsInitializer = IsInitializer,
             HasDirectEval = HasDirectEval,
+            WideLiteralValues = Chunk.ToLiteralValues(_wideLiterals),
             FunctionDepth = FunctionDepth,
             PrivateNameScope = PrivateNameScope,
             CallerOwnNames = CallerOwnNames,

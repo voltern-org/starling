@@ -1297,6 +1297,9 @@ public sealed partial class JsVm
                     case Opcode.LoadConst:
                         Push(frame, ref stack, ref sp, ref maxSp, chunk.LiteralValues[ReadU16(code, ref ip)]);
                         break;
+                    case Opcode.LoadConstWide:
+                        Push(frame, ref stack, ref sp, ref maxSp, chunk.WideLiteralValues[ReadI32(code, ref ip)]);
+                        break;
                     case Opcode.LoadTrue: Push(frame, ref stack, ref sp, ref maxSp, JsValue.True); break;
                     case Opcode.LoadFalse: Push(frame, ref stack, ref sp, ref maxSp, JsValue.False); break;
                     case Opcode.LoadNull: Push(frame, ref stack, ref sp, ref maxSp, JsValue.Null); break;

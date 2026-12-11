@@ -196,6 +196,13 @@ public static class Disassembler
                           .Append('/').Append(FormatConstant(chunk.Constants[flagsIdx]));
                         break;
                     }
+                case Opcode.LoadConstWide:
+                    {
+                        var idx = BinaryPrimitives.ReadInt32LittleEndian(code.AsSpan(i, 4));
+                        i += 4;
+                        sb.Append(op).Append(' ').Append(idx).Append("  ; ").Append(chunk.WideLiteralValues[idx].ToString());
+                        break;
+                    }
                 // i32 jump-offset opcodes
                 case Opcode.Jump:
                 case Opcode.JumpIfTrue:

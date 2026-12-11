@@ -774,5 +774,10 @@ public enum Opcode : byte
     /// args array and checks IsConstructor after the arguments ran.</summary>
     LoadSuperConstructor,
 
+    /// <summary>[i32 idx] — push <see cref="Chunk.WideLiteralValues"/>[idx]: a
+    /// literal that came after the constant pool filled to
+    /// <see cref="ChunkBuilder.LiteralPoolLimit"/>.</summary>
+    LoadConstWide,
+
     Halt,           // end-of-program sentinel
 }
