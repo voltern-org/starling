@@ -1228,17 +1228,25 @@ public ref partial struct JsParser
             return new NewTargetExpression(start, meta.End);
         }
         // Callee can recurse for `new new X()` etc.
-        Expression callee = Check(JsTokenKind.New)
-            ? ParseNew()
-            : ParseCallAndMemberTailNoCall(ParsePrimary());
-        // §13.3 — ImportCall is a CallExpression, not a MemberExpression, so it
-        // may never be the callee of a NewExpression (`new import(x)` is an early
-        // SyntaxError). A leading `import.meta`/member tail off it is fine, and
-        // so is a parenthesized one (`new (import(x))`).
-        if (callee is ImportCallExpression && !_parenthesized.Contains(callee))
+        Expression callee;
+        if (Check(JsTokenKind.New))
         {
-            throw new JsParseException(
-                "'import(...)' (ImportCall) may not be preceded by 'new'", start);
+            callee = ParseNew();
+        }
+        else
+        {
+            // §13.3 — ImportCall is a CallExpression, not a MemberExpression, so
+            // it may never start the callee of a NewExpression: `new import(x)`
+            // and `new import(x).p` are early SyntaxErrors. `import.meta` and a
+            // parenthesized call (`new (import(x))`) are MemberExpressions.
+            var primary = ParsePrimary();
+            if (primary is ImportCallExpression && !_parenthesized.Contains(primary))
+            {
+                throw new JsParseException(
+                    "'import(...)' (ImportCall) may not be preceded by 'new'", start);
+            }
+
+            callee = ParseCallAndMemberTailNoCall(primary);
         }
 
         IReadOnlyList<Expression> args = [];

@@ -579,6 +579,9 @@ public class JsParserEarlyErrorTests
         Ok("new (import(''));");
         Ok("new (function() {}, import(''));");
         Bad("new import('');");
+        Ok("new (import('')).prop;");
+        Bad("new import('').prop;");
+        Bad("new import('')[0]();");
     }
 
     [SpecFact]
