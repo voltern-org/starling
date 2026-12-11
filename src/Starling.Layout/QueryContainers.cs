@@ -111,14 +111,14 @@ internal static class QueryContainers
 
                 used = measured;
                 style.ContainerSizeLookup = Lookup(measured);
-                if (!Invalidate(style, cache, ref reads))
+                if (Invalidate(style, cache, ref reads) is not { } requeried)
                 {
                     converged = true;
                     break;
                 }
 
                 style.ContainerSizeReads = reads;
-                (root, geometryKept) = layoutPass(new StylePass(cache, RetainedChanges: null));
+                (root, geometryKept) = layoutPass(new StylePass(cache, RetainedChanges: null, requeried));
             }
 
             if (converged)
@@ -148,8 +148,9 @@ internal static class QueryContainers
     /// since the layout that last kept <paramref name="Cache"/>, which marks
     /// only what they reach; it is null when the pass restyles more, such as
     /// the first pass of a document, a pass after the change log restarted,
-    /// or a later pass for new container sizes.</summary>
-    public sealed record StylePass(CascadeCache Cache, IReadOnlyList<StyleChange>? RetainedChanges);
+    /// or a later pass for new container sizes. <paramref name="Requeried"/>, on a later pass, lists the elements
+    /// whose styles read a container size that changed; the cache dropped their styles and their descendants'.</summary>
+    public sealed record StylePass(CascadeCache Cache, IReadOnlyList<StyleChange>? RetainedChanges, IReadOnlyList<Element>? Requeried = null);
 
     /// <summary>The root one pass of <see cref="Layout"/> laid out. <paramref name="GeometryKept"/>
     /// is true when no box moved or resized since the document's last converged
@@ -203,21 +204,21 @@ internal static class QueryContainers
 
     // Removes from cache every style that reads a container size the current
     // lookup changes, with the styles of its element's descendants, which inherit
-    // from it. Returns false when no style, cached or not, would change: the next
-    // pass would then repeat this one. reads keeps the entries of the styles that
-    // stay cached.
-    private static bool Invalidate(
+    // from it. Returns those elements and the elements of uncached styles that read
+    // a changed size, such as pseudo-element styles, or null when no style would
+    // change: the next pass would then repeat this one. reads keeps the entries of
+    // the styles that stay cached.
+    private static List<Element>? Invalidate(
         StyleEngine style,
         CascadeCache cache,
         ref ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)> reads)
     {
-        var changed = false;
+        var requeried = new List<Element>();
         foreach (var (_, read) in reads)
         {
             if (ReadsChanged(style, read.Element, read.Reads))
             {
-                changed = true;
-                break;
+                requeried.Add(read.Element);
             }
         }
 
@@ -233,9 +234,9 @@ internal static class QueryContainers
             }
         }
 
-        if (!changed && stale.Count == 0)
+        if (requeried.Count == 0 && stale.Count == 0)
         {
-            return false;
+            return null;
         }
 
         foreach (var element in stale)
@@ -246,7 +247,8 @@ internal static class QueryContainers
         // Sharing entries may hold removed styles; the next pass rebuilds them.
         cache.ClearShared();
         reads = KeptReads(cache, reads);
-        return true;
+        requeried.AddRange(stale);
+        return requeried;
     }
 
     // The entries of reads whose style the cache still holds.

@@ -43,12 +43,28 @@ public sealed class RetainedFrameAgreementTests
         ul:has(> .gone) { padding-left: 10px }
         li.on + li { text-decoration-line: underline }
         .count { counter-increment: n }
-        .count::after { content: ' #' counter(n) }
+        .count::after { content: ' #' counter(n, ab) }
         #x { color: rgb(0, 0, 200) }
         #x + li { margin-left: 6px }
         li:has(+ #y) { border-bottom: 3px solid rgb(0, 0, 0) }
         [id=y] span { font-size: 20px }
         """;
+
+    // Sheets a frame adds, removes and reorders, one per kind of rule, so that a rule kind the retained path
+    // mishandles shows up as a divergence.
+    private static readonly string[] SheetPool =
+    [
+        "@counter-style ab { system: cyclic; symbols: 'aaa' 'b'; suffix: '' }",
+        "@layer low, high; @layer high { li { color: rgb(9, 9, 9) } } @layer low { li { color: rgb(200, 0, 0); padding-left: 3px } }",
+        "@property --g { syntax: '<length>'; inherits: true; initial-value: 3px } li { padding-top: var(--g) }",
+        "@keyframes spin { to { transform: rotate(1turn) } } .turn { animation: spin 1s }",
+        "@container (min-width: 100px) { li span { color: rgb(0, 99, 0); padding-right: 2px } } ul { container-type: inline-size }",
+        "@media (min-width: 100px) { li::before { content: '- ' } } @supports (display: grid) { .on::first-letter { font-size: 24px } }",
+        "@font-face { font-family: corpus; src: url(missing.woff) } li span { font-family: corpus, monospace }",
+        "::placeholder { color: rgb(1, 1, 1) } ::backdrop { background-color: rgb(0, 0, 0) } input { padding: 3px }",
+        "@scope (ul) { li:nth-child(3n) { margin-left: 5px } } li { counter-increment: n 2 }",
+        "li { display: list-item; list-style-type: ab; margin-left: 30px }",
+    ];
 
     [TestMethod]
     [DataRow(1, "")]
@@ -66,14 +82,14 @@ public sealed class RetainedFrameAgreementTests
             .Append(container.Length > 0 ? $"<{container} id=top>" : "").Append("<ul>");
         for (var i = 0; i < 24; i++)
         {
-            html.Append("<li>item ").Append(i).Append(" <span>s</span></li>");
+            html.Append(i % 3 == 0 ? "<li class=count>item " : "<li>item ").Append(i).Append(" <span>s</span></li>");
         }
 
         var document = HtmlParser.Parse(html.Append("</ul><p>tail <input size=4> <svg width=20 height=20><g fill='rgb(255, 0, 0)'><rect width=20 height=20 /></g></svg></p>")
             .Append(container.Length > 0 ? $"</{container}>" : "").Append("</div></body></html>").ToString());
         ShowModal(document);
-        var sheet = CssParser.ParseStyleSheet(Css);
-        var style = NewStyle(sheet, new SelectorMatchContext());
+        List<StyleSheet> sheets = [CssParser.ParseStyleSheet(Css)];
+        var style = NewStyle(sheets, new SelectorMatchContext());
         var session = new LayoutSession(style);
         var viewport = new Size(400, 1000);
         var painter = new Painter();
@@ -82,12 +98,18 @@ public sealed class RetainedFrameAgreementTests
 
         for (var round = 0; round < Rounds; round++)
         {
-            var change = Mutate(random, document, style);
+            var changesSheets = random.Next(4) == 0;
+            var change = changesSheets ? ChangeSheets(random, document, style, sheets) : Mutate(random, document, style);
+            var rebuilds = session.FrameRebuilds;
             var root = session.LayoutFrame(document, viewport, measurer, nowMs: null);
+            if (changesSheets)
+            {
+                session.FrameRebuilds.Should().Be(rebuilds, $"{change} rebuilds only the boxes it changes");
+            }
 
             var copy = HtmlParser.Parse("<!doctype html>" + HtmlSerializer.SerializeNode(document.DocumentElement!));
             ShowModal(copy);
-            var reference = new LayoutEngine(NewStyle(sheet, Mapped(style.InteractionContext!, document, copy)), measurer)
+            var reference = new LayoutEngine(NewStyle(sheets, Mapped(style.InteractionContext!, document, copy)), measurer)
                 .LayoutDocument(copy, viewport);
             LayoutVerifier.FindFirstDivergence(root, reference).Should().BeNull($"after {change}");
             using var frame = painter.PaintLaidOut(root, viewport, scrollState: null);
@@ -107,12 +129,50 @@ public sealed class RetainedFrameAgreementTests
         }
     }
 
-    private static StyleEngine NewStyle(StyleSheet sheet, SelectorMatchContext interaction)
+    private static StyleEngine NewStyle(List<StyleSheet> sheets, SelectorMatchContext interaction)
     {
         var style = new StyleEngine(new CustomPropertyRegistry());
-        style.AddStyleSheet(sheet);
+        foreach (var sheet in sheets)
+        {
+            style.AddStyleSheet(sheet);
+        }
+
         style.InteractionContext = interaction;
         return style;
+    }
+
+    // Adds or removes a pool sheet, or reverses the order of the added ones, as a host refreshes the author sheets
+    // of its retained engine after the document's sheets change.
+    private static string ChangeSheets(Random random, Document document, StyleEngine style, List<StyleSheet> sheets)
+    {
+        string change;
+        var index = random.Next(SheetPool.Length + 1);
+        if (index == SheetPool.Length)
+        {
+            sheets.Reverse(1, sheets.Count - 1);
+            change = "reverse the added sheets";
+        }
+        else if (sheets.FindIndex(sheet => sheet.Source == SheetPool[index]) is var at and > 0)
+        {
+            sheets.RemoveAt(at);
+            change = $"remove sheet {index}";
+        }
+        else
+        {
+            sheets.Add(CssParser.ParseStyleSheet(SheetPool[index]));
+            change = $"add sheet {index}";
+        }
+
+        style.ClearAuthorStyleSheets();
+        foreach (var sheet in sheets)
+        {
+            style.AddStyleSheet(sheet);
+        }
+
+        // The document records a change to its sheets.
+        var head = document.GetElementsByTagName("head")[0]!;
+        head.RemoveChild(head.AppendChild(document.CreateElement("style")));
+        return change;
     }
 
     private static string Mutate(Random random, Document document, StyleEngine style)

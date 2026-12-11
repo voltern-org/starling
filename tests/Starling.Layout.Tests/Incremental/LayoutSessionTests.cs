@@ -581,18 +581,23 @@ public sealed class LayoutSessionTests
         LayoutVerifier.FindFirstDivergence(session.Root!, FullRebuildWith(doc, css)).Should().BeNull();
     }
 
-    // A sheet with only style rules, and layers that keep the layer order, restyles the elements its selectors can
-    // match; other rules can reach any box.
+    // A sheet of any kind restyles the elements whose styles it changes and rebuilds their boxes, and the boxes that
+    // hold generated content, whose rules no element style shows. Other boxes stay.
     [TestMethod]
     [Spec("cssom-1", "https://www.w3.org/TR/cssom-1/#add-a-css-style-sheet", section: "6.2.4")]
-    [DataRow(".b { margin-top: 10px } .b::before { content: 'x' }", 1)]
-    [DataRow(".b { margin-top: 10px } @keyframes k { to { color: red } }", 3)]
-    [DataRow("@layer a; @layer a { .b { margin-top: 10px } }", 1)]
-    [DataRow("@layer z, a; .b { margin-top: 10px }", 3)]
-    public void Adding_and_removing_a_sheet_rebuilds_only_where_its_rules_reach(string added, int rebuilds)
+    [DataRow(".b { margin-top: 10px } .b::before { content: 'x' }")]
+    [DataRow(".b { margin-top: 10px } @keyframes k { to { color: red } }")]
+    [DataRow("@layer a; @layer a { .b { margin-top: 10px } }")]
+    [DataRow("@layer z, a; @layer z { p { color: rgb(255, 0, 0) } } .b { margin-top: 10px }")]
+    [DataRow("@property --m { syntax: '<length>'; inherits: false; initial-value: 10px } .b { margin-top: var(--m) }")]
+    [DataRow("@counter-style star { system: cyclic; symbols: '*'; suffix: ' ' } .b { margin-top: 10px }")]
+    [DataRow("@font-face { font-family: f; src: url(f.woff) } .b { margin-top: 10px; font-family: f }")]
+    [DataRow("@container (min-width: 1px) { .b { color: rgb(0, 128, 0) } } .b { margin-top: 10px }")]
+    [DataRow("@media (min-width: 1px) { .b { margin-top: 10px } } @supports (display: grid) { .b { padding-left: 2px } }")]
+    public void Adding_and_removing_a_sheet_keeps_the_boxes_it_does_not_change(string added)
     {
-        const string Css = "@layer a; p { color: rgb(0, 0, 255) }";
-        var doc = Parse("<head></head><body><p class=b id=p>one</p><div id=d>two</div></body>");
+        const string Css = "@layer a; p { color: rgb(0, 0, 255) } li { list-style-type: star }";
+        var doc = Parse("<head></head><body><p class=b id=p>one</p><div id=d>two</div><ul><li id=li>x</li></ul></body>");
         var (session, _) = SessionWith(Css);
         session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
         var unchanged = FindById(session.Root!, "d");
@@ -602,22 +607,26 @@ public sealed class LayoutSessionTests
         doc.Head!.AppendChild(element);
         session.Style.AddStyleSheet(CssParser.ParseStyleSheet(added));
         session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
-        var paragraph = FindById(session.Root!, "p")!;
-        paragraph.Style!.Get(Starling.Css.Properties.PropertyId.MarginTop).ToString().Should().Be("10px");
-        paragraph.Children.SelectMany(child => child.Children.Prepend(child)).Any(box => box.GeneratedFor is not null)
-            .Should().Be(added.Contains("::before", StringComparison.Ordinal));
+        FindById(session.Root!, "p")!.Style!.Get(Starling.Css.Properties.PropertyId.MarginTop).ToString().Should().Be("10px");
+        // A layout of the document itself would take its style change log from the session.
+        var reference = FullRebuildWith(HtmlParser.Parse(HtmlSerializer.SerializeNode(doc.DocumentElement!)), Css + added);
+        LayoutVerifier.FindFirstDivergence(session.Root!, reference).Should().BeNull();
+        MarkerText(session.Root!).Should().Be(MarkerText(reference));
 
         doc.Head.RemoveChild(element);
         session.Style.ClearAuthorStyleSheets();
         session.Style.AddStyleSheet(CssParser.ParseStyleSheet(Css));
         session.LayoutFrame(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
-        LayoutVerifier.FindFirstDivergence(session.Root!, FullRebuildWith(doc, Css)).Should().BeNull();
+        session.FrameRebuilds.Should().Be(1, "only the first frame builds every box");
+        var after = FullRebuildWith(doc, Css);
+        LayoutVerifier.FindFirstDivergence(session.Root!, after).Should().BeNull();
+        MarkerText(session.Root!).Should().Be(MarkerText(after));
 
-        session.FrameRebuilds.Should().Be(rebuilds);
-        if (rebuilds == 1)
-        {
-            FindById(session.Root!, "d").Should().BeSameAs(unchanged, "the sheet restyles the paragraph alone");
-        }
+        FindById(session.Root!, "d").Should().BeSameAs(unchanged);
+
+        static string? MarkerText(Box.Box root)
+            => FindById(root, "li")!.Children.SelectMany(child => child.Children.Prepend(child)).OfType<MarkerBox>()
+                .Select(marker => marker.Content.ToString()).SingleOrDefault();
     }
 
     // A sheet change that leaves the rules alone, such as a link whose sheet never loaded, keeps every box. New font

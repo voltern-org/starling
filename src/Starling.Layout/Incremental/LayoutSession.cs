@@ -454,19 +454,23 @@ public sealed class LayoutSession
             _scrollCachesCoherent = false;
             var firstPass = true;
             var restyledOnly = false;
+            var rebuilt = false;
             var geometryKept = false;
             var expectedDrains = _frameDrains + 1;
             var root = QueryContainers.Layout(document, _style, retainStyles: true, pass =>
             {
                 restyledOnly = firstPass
-                    && pass.RetainedChanges is { } changes
-                    && recorded
-                    && _root is not null
-                    && ReferenceEquals(pass.Cache, _frameStyles)
-                    && viewport == _viewport
-                    && ReferenceEquals(measurer, _frameMeasurer)
-                    && document.StyleChangeDrains == expectedDrains
-                    && RestyleFrame(document, changes, mutations, pass.Cache, nowMs, imagesChanged: _images.Version != _frameImages);
+                    ? pass.RetainedChanges is { } changes
+                        && recorded
+                        && _root is not null
+                        && ReferenceEquals(pass.Cache, _frameStyles)
+                        && viewport == _viewport
+                        && ReferenceEquals(measurer, _frameMeasurer)
+                        && document.StyleChangeDrains == expectedDrains
+                        && RestyleFrame(document, changes, mutations, pass.Cache, nowMs, imagesChanged: _images.Version != _frameImages)
+                    : pass.Requeried is { } requeried
+                        && ReferenceEquals(pass.Cache, _frameStyles)
+                        && RequeryFrame(document, requeried, pass.Cache, nowMs);
                 firstPass = false;
                 _frameStyles = pass.Cache;
                 if (restyledOnly)
@@ -480,10 +484,11 @@ public sealed class LayoutSession
                     }
 
                     RunLayout(measurer, viewport, abort, incremental: true,
-                        scrollSink: scroll is not null && cachesWereCoherent ? _relaidScrollers : null);
+                        scrollSink: !rebuilt && scroll is not null && cachesWereCoherent ? _relaidScrollers : null);
                     return new QueryContainers.PassLayout(_root!, GeometryKept: false);
                 }
 
+                rebuilt = true;
                 ResetScrollQueue();
                 _viewport = viewport;
                 _elementMap.Clear();
@@ -501,6 +506,7 @@ public sealed class LayoutSession
             _frameImages = _images.Version;
             _frameRules = _style.CaptureRuleInputs();
             _frameMeasurer = measurer;
+            restyledOnly &= !rebuilt;
             if (restyledOnly && _framePaintOnly is { } paintOnly)
             {
                 _paintDamage?.AddRange(paintOnly);
@@ -559,6 +565,35 @@ public sealed class LayoutSession
         }
     }
 
+    // Rebuilds the boxes of the elements whose styles read a container size that the last pass changed.
+    // Returns false when one needs every box built.
+    private bool RequeryFrame(Document document, IReadOnlyList<Element> requeried, CascadeCache styles, double? nowMs)
+    {
+        if (document.DocumentElement is not { } documentElement)
+        {
+            return false;
+        }
+
+        ResetRecount();
+        _framePaintOnly = null;
+        _style.PrecomputeTree(documentElement, styles);
+        var roots = requeried.ToHashSet();
+        foreach (var root in roots)
+        {
+            if (!root.IsConnected || HasAncestorIn(root, roots) || IsHidden(root, styles, ownStyleKept: false))
+            {
+                continue;
+            }
+
+            if (MappedAncestorOrSelf(root) is not { } element || !RebuildWithin(element, styles, restyle: false, nowMs))
+            {
+                return false;
+            }
+        }
+
+        return RecountIfNeeded(nowMs);
+    }
+
     // Brings the retained styles up to date for the changes and rebuilds the
     // boxes they change. Returns false when a change needs every box built.
     private bool RestyleFrame(Document document, IReadOnlyList<StyleChange> changes, IReadOnlyList<LayoutMutation> mutations,
@@ -595,11 +630,9 @@ public sealed class LayoutSession
         // Attributes the boxes read, control values, form state and custom
         // element state reach the boxes without a restyle. An html root
         // element's box reads none of them, only its style, which the restyle covers.
-        bool? sheetsRestyle = null;
         foreach (var mutation in mutations)
         {
-            if (mutation.Kind is LayoutChangeKind.TopLayerChanged
-                || (mutation.Kind is LayoutChangeKind.StyleSheetsChanged && !(sheetsRestyle ??= SheetChangeRestyles(document))))
+            if (mutation.Kind is LayoutChangeKind.TopLayerChanged)
             {
                 return false;
             }
@@ -623,6 +656,19 @@ public sealed class LayoutSession
             foreach (var (element, box) in _elementMap)
             {
                 if (element.IsConnected && ImageChanged(element, box))
+                {
+                    roots.Add(element);
+                }
+            }
+        }
+
+        // The restyle covers what changed rules do to element styles, whatever the rules are. What they do to
+        // pseudo-element styles and counter styles shows only in the boxes built from them.
+        if (_frameRules is { } rules && !_style.HasRuleInputs(rules))
+        {
+            foreach (var (element, box) in _elementMap)
+            {
+                if (element.IsConnected && HoldsRuleDerivedBoxes(element, box))
                 {
                     roots.Add(element);
                 }
@@ -809,10 +855,27 @@ public sealed class LayoutSession
             && display.ToString().Contains("list-item", StringComparison.Ordinal);
     }
 
-    // The retained styles cover a sheet change that keeps the rules, or whose style rules restyle only the
-    // elements their selectors match. New font faces arrive as another measurer.
-    private bool SheetChangeRestyles(Document document)
-        => _frameRules is { } rules && (_style.HasRuleInputs(rules) || _style.RuleInputChangeRoots(rules, document) is not null);
+    // A box built from a rule no element style shows: generated content, a marker, a first letter, a form
+    // control's label or placeholder, or a top-layer element and its backdrop.
+    private static bool HoldsRuleDerivedBoxes(Element element, Box.Box box)
+    {
+        if (box.FirstLetterRule is not null || box.InTopLayer || element.LocalName == "input" || BoxTreeBuilder.ShowsControlLabel(element))
+        {
+            return true;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (IsGenerated(child) || (child.Kind == BoxKind.AnonymousBlock && child.Children.Any(IsGenerated)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        static bool IsGenerated(Box.Box box) => box.GeneratedFor is not null || box is MarkerBox;
+    }
 
     private const string SvgNamespace = "http://www.w3.org/2000/svg";
 
@@ -1006,7 +1069,8 @@ public sealed class LayoutSession
                     return false;
                 }
 
-                if (child.Element is not null || child.Style is not { } held)
+                // A backdrop inherits from no element; its top-layer element's rebuild replaces it.
+                if (child.Element is not null || child.BackdropOf is not null || child.Style is not { } held)
                 {
                     continue;
                 }
