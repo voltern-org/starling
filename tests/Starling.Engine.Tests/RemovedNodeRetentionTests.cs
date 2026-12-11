@@ -32,7 +32,7 @@ public sealed class RemovedNodeRetentionTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         for (var round = 0; round < Rounds; round++)
         {
-            ReplaceNodes(page.Document, held);
+            ReplaceNodes(page.Document, held, Content.Text);
             page.Scripting!.PumpFrame(clock.ElapsedMilliseconds, page.Viewport.Height);
             var shown = session.RelayoutCurrent(page, options);
             page.Dispose();
@@ -47,11 +47,14 @@ public sealed class RemovedNodeRetentionTests
     }
 
     [TestMethod]
-    [DataRow("", DisplayName = "static")]
-    [DataRow("<style>div { animation: fade 1s infinite } @keyframes fade { to { opacity: 0.5 } }</style>", DisplayName = "animated")]
+    [DataRow("", Content.Text, DisplayName = "static")]
+    [DataRow("<style>div { animation: fade 1s infinite } @keyframes fade { to { opacity: 0.5 } }</style>", Content.Text, DisplayName = "animated")]
+    [DataRow("", Content.InlineSvg, DisplayName = "inline svg")]
+    [DataRow("<style>section { padding-top: 5000px }</style>", Content.LazyImage, DisplayName = "lazy image below the viewport")]
     [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-remove", "4.2.3")]
     [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animations", "3")]
-    public async Task Nodes_removed_from_a_page_session_that_draws_frames_can_be_collected(string style)
+    [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-loading-attributes", "2.5.7")]
+    public async Task Nodes_removed_from_a_page_session_that_draws_frames_can_be_collected(string style, Content content)
     {
         using var origins = await FrameOrigins.StartAsync();
         var url = origins.OnA("/page.html", $"""
@@ -65,7 +68,7 @@ public sealed class RemovedNodeRetentionTests
 
         for (var round = 0; round < Rounds; round++)
         {
-            ReplaceNodes((await session.PageAsync()).Document, held);
+            ReplaceNodes((await session.PageAsync()).Document, held, content);
             await session.AdvanceAsync(clock, (round + 1) * 16);
         }
 
@@ -74,10 +77,17 @@ public sealed class RemovedNodeRetentionTests
         held.Take(held.Count / 2).Count(static w => w.TryGetTarget(out _)).Should().Be(0);
     }
 
+    public enum Content
+    {
+        Text,
+        InlineSvg,
+        LazyImage,
+    }
+
     // Removes the section the last round added, which the last render laid out, and adds a new one.
     // The attribute writes add style changes without adding nodes.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ReplaceNodes(Document document, List<WeakReference<Element>> held)
+    private static void ReplaceNodes(Document document, List<WeakReference<Element>> held, Content content)
     {
         var body = document.Body!;
         if (document.GetElementsByTagName("section").FirstOrDefault() is { } old)
@@ -89,7 +99,31 @@ public sealed class RemovedNodeRetentionTests
         for (var i = 0; i < NodesPerRound; i++)
         {
             var div = document.CreateElement("div");
-            div.TextContent = "x";
+            switch (content)
+            {
+                case Content.InlineSvg:
+                    var svg = document.CreateElementNS(Starling.Dom.Svg.SvgElement.SvgNamespace, "svg");
+                    svg.SetAttribute("width", "8");
+                    svg.SetAttribute("height", "8");
+                    var rect = document.CreateElementNS(Starling.Dom.Svg.SvgElement.SvgNamespace, "rect");
+                    rect.SetAttribute("width", "8");
+                    rect.SetAttribute("height", "8");
+                    svg.AppendChild(rect);
+                    div.AppendChild(svg);
+                    break;
+                case Content.LazyImage:
+                    var img = document.CreateElement("img");
+                    img.SetAttribute("loading", "lazy");
+                    img.SetAttribute("width", "8");
+                    img.SetAttribute("height", "8");
+                    img.SetAttribute("src", "/never-fetched.png");
+                    div.AppendChild(img);
+                    break;
+                default:
+                    div.TextContent = "x";
+                    break;
+            }
+
             section.AppendChild(div);
             held.Add(new WeakReference<Element>(div));
         }

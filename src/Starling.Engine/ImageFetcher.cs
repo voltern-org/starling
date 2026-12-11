@@ -172,7 +172,6 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
         var svgImage = InlineSvgScene.For(document).Sync(svg, styleOf, Pixels);
         image = new ResolvedImage(svgImage.Natural, svgImage);
-        _byElement[svg] = image;
         return true;
     }
 

@@ -77,7 +77,9 @@ internal sealed partial class ImageFetcher
         private readonly List<Element> _scheduled = [];
         private readonly HashSet<Element> _scheduledSet = new(ReferenceEqualityComparer.Instance);
         private readonly List<(ImageRequest Request, Task<FetchedImage?> Fetch, double Density)> _inFlight = [];
-        private readonly List<ImageUpdate.Fetch> _lazy = [];
+        // Held weakly: an image removed before it nears the viewport never resumes, and must not keep its
+        // detached subtree and script wrappers alive. An image's newer deferred fetch replaces its older one.
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Element, ImageUpdate.Fetch> _lazy = [];
         private bool _detached;
 
         public bool IsDetached => _detached;
@@ -180,11 +182,11 @@ internal sealed partial class ImageFetcher
             _context = context;
 
             // A lazy image has not fetched yet, so it selects its source again before it does.
-            foreach (var deferred in _lazy)
+            foreach (var (image, deferred) in _lazy)
             {
                 if (HtmlImageElements.IsActive(deferred.Request))
                 {
-                    HtmlImageElements.RequestUpdate(deferred.Request.Element);
+                    HtmlImageElements.RequestUpdate(image);
                 }
             }
 
@@ -310,7 +312,7 @@ internal sealed partial class ImageFetcher
                         fire(image, "error");
                         break;
                     case ImageUpdate.Fetch fetch when _honorLazy && IsLazy(image):
-                        _lazy.Add(fetch);
+                        _lazy.AddOrUpdate(image, fetch);
                         changed = true;
                         break;
                     case ImageUpdate.Fetch fetch:
@@ -326,23 +328,20 @@ internal sealed partial class ImageFetcher
         private bool ResumeLazy(Func<Element, bool>? nearViewport)
         {
             var resumed = false;
-            for (var i = 0; i < _lazy.Count;)
+            foreach (var (image, fetch) in _lazy)
             {
-                var fetch = _lazy[i];
                 if (!HtmlImageElements.IsActive(fetch.Request))
                 {
-                    _lazy.RemoveAt(i);
+                    _lazy.Remove(image);
                     continue;
                 }
 
-                var image = fetch.Request.Element;
                 if (IsLazy(image) && (nearViewport is null || !nearViewport(image)))
                 {
-                    i++;
                     continue;
                 }
 
-                _lazy.RemoveAt(i);
+                _lazy.Remove(image);
                 Start(fetch);
                 resumed = true;
             }
@@ -371,7 +370,7 @@ internal sealed partial class ImageFetcher
         public Task WhenFrameLoadsSettle() => _owner._frames?.WhenLoadsSettle() ?? Task.CompletedTask;
 
         /// <summary>True when a lazy image waits to near the viewport.</summary>
-        public bool HasDeferred => _lazy.Count > 0;
+        public bool HasDeferred => _lazy.Any();
 
         // HTML §2.5.7 "will lazy load element steps": scripting is enabled here.
         private static bool IsLazy(Element image) =>
