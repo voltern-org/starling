@@ -869,6 +869,7 @@ public sealed partial class JsVm
                         IsConst = b.IsConst,
                         IsFnSelfName = b.IsFnSelfName,
                         FunctionDepth = b.FunctionDepth,
+                        IsCatchParameter = b.IsCatchParameter,
                     });
                     break;
                 case Bytecode.EvalScopeDescriptor.Kind.LocalCell:
@@ -879,11 +880,11 @@ public sealed partial class JsVm
                         var slotVal = locals[b.Index];
                         if (slotVal.IsObject && slotVal.AsObject is Cell cell)
                         {
-                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = cell, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName, FunctionDepth = b.FunctionDepth });
+                            entries.Add(new EvalScope.Entry { Name = b.Name, Cell = cell, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName, FunctionDepth = b.FunctionDepth, IsCatchParameter = b.IsCatchParameter });
                         }
                         else
                         {
-                            entries.Add(new EvalScope.Entry { Name = b.Name, Locals = locals, Slot = b.Index, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName, FunctionDepth = b.FunctionDepth });
+                            entries.Add(new EvalScope.Entry { Name = b.Name, Locals = locals, Slot = b.Index, IsLexical = b.IsLexical, IsConst = b.IsConst, IsFnSelfName = b.IsFnSelfName, FunctionDepth = b.FunctionDepth, IsCatchParameter = b.IsCatchParameter });
                         }
 
                         break;
@@ -3324,9 +3325,10 @@ public sealed partial class JsVm
                     var idx = ReadU16(code, ref ip);
                     var name = (string)constants[idx]!;
                     // A binding in the caller's own frame already exists; only a
-                    // self-name gains a new var binding, initialized to undefined.
+                    // self-name gains a new var binding, initialized to undefined,
+                    // and a catch parameter a var binding beside it (§B.3.4).
                     if (frame.EvalScope is { } evalScope && evalScope.CallerVarNames.Contains(name)
-                        && evalScope.TryGet(name, out var callerEntry))
+                        && evalScope.TryGet(name, out var callerEntry) && !callerEntry.IsCatchParameter)
                     {
                         if (callerEntry.IsFnSelfName && callerEntry.Cell is { } selfName && frame.FrameVarStore is { } varStore
                             && !varStore.HasVarOverSelfName(selfName))
@@ -3356,9 +3358,10 @@ public sealed partial class JsVm
                 {
                     var name = (string)constants[ReadU16(code, ref ip)]!;
                     bool deleted;
-                    if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out _))
+                    // The nearest store that has the name may be an enclosing
+                    // function's, which a closure made by eval code reaches.
+                    if (frame.FrameVarStore is { } varStore && varStore.DeleteAbove(name, functionDepth: -1))
                     {
-                        frame.FrameVarStore.Delete(name);
                         deleted = true;
                     }
                     else if (_runtime.Realm.GlobalLexicals.ContainsKey(name))

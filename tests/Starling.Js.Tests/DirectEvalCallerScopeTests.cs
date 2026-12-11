@@ -588,6 +588,32 @@ public class DirectEvalCallerScopeTests
             g1();
             """).AsString.Should().Be("ReferenceError|g=1");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-web-compat-functiondeclarationinstantiation", "B.3.2.1 Changes to FunctionDeclarationInstantiation")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-variablestatements-in-catch-blocks", "B.3.4 VariableStatements in Catch Blocks")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.3 EvalDeclarationInstantiation")]
+    [SpecFact]
+    public void Eval_and_block_function_bindings_land_in_the_variable_environment()
+        // A block function named arguments replaces the arguments object, is
+        // a var in an arrow, and is no candidate beside a parameter of that
+        // name. An eval var beside a catch parameter is a function var; a
+        // closure's eval deletes its creator's eval var; a global eval's
+        // closure reads the global var. Expected values come from Node.js.
+        => Eval("""
+            var x = 'global-x', log = [];
+            function block() { var a = typeof arguments; { function arguments() {} } return a + ':' + typeof arguments; }
+            function param(arguments) { { function arguments() {} } return typeof arguments; }
+            var arrow = () => { { function arguments() {} } return typeof arguments; };
+            function withEval(s) { eval(s); { function arguments() { return 1; } } return typeof arguments; }
+            function inCatch() { var r = ''; try { throw 8; } catch (x) { eval('var x = 42;'); r += x; } x = 'local'; return r + ':' + x; }
+            function deleter() {
+              var f = eval("var y = 5; function act(v) { if (v === 'del') { return eval('delete y'); } if (v !== undefined) { y = v; } return typeof y; } act;");
+              return [f(2), f('del'), f(), typeof y].join(':');
+            }
+            var g = eval("var gv = 3; function readGv() { return gv; } readGv;");
+            log.push(block(), param(5), arrow(), withEval('0'), inCatch(), x, deleter(), g());
+            log.join('|');
+            """).AsString.Should().Be("object:function|number|function|function|42:local|global-x|number:true:undefined:undefined|3");
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s", "9.1.1.1.5 SetMutableBinding")]
     [SpecFact]
     public void Sloppy_write_to_an_eval_var_deleted_by_the_right_side_recreates_it()

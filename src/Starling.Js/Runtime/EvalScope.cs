@@ -47,6 +47,8 @@ internal sealed class EvalScope
         /// <summary>The function depth of the binding's declaring function; an
         /// eval var of a deeper function shadows it.</summary>
         public required int FunctionDepth { get; init; }
+        /// <summary>See <see cref="Bytecode.EvalScopeDescriptor.Binding.IsCatchParameter"/>.</summary>
+        public bool IsCatchParameter { get; init; }
 
         public JsValue Read()
             => Cell is { } c ? c.Value : Locals![Slot];

@@ -293,6 +293,11 @@ public sealed partial class JsCompiler
     /// style.</summary>
     private Dictionary<string, int>? _annexBFnVarSlots;
 
+    /// <summary>A block-level <c>function arguments</c> is an Annex B candidate
+    /// whose var binding is the arguments object's, bound after the candidates
+    /// are collected (§B.3.2.1).</summary>
+    private bool _annexBArgumentsPending;
+
     /// <summary>The block binding slot of each sloppy block-level function
     /// declaration that may get an Annex B var copy when it evaluates.</summary>
     private Dictionary<FunctionDeclaration, int>? _blockFunctionSlots;
@@ -761,6 +766,16 @@ public sealed partial class JsCompiler
         }
 
         c._capturedNames = c._captureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
+        // §19.2.1.3 — a sloppy eval at global level declares its vars on the
+        // global object, so closures must reach them there, not in a cell.
+        if (!injectVars && !program.Strict)
+        {
+            foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(program))
+            {
+                c._capturedNames.Remove(vn);
+            }
+        }
+
         c.EmitProgram(program, keepLastExpression: true);
         return c._b.Build(name);
     }
@@ -1098,12 +1113,14 @@ public sealed partial class JsCompiler
     }
 
     /// <summary>Annex B §B.3.3.1 — in a SLOPPY function body, every block-level
-    /// plain FunctionDeclaration name (not generator/async, not "arguments",
-    /// not already a function-scope binding) gets a synthesized function-scope
-    /// var slot, undefined until the block runs. Call after
+    /// plain FunctionDeclaration name (not generator/async, not already a
+    /// function-scope binding) gets a synthesized function-scope var slot,
+    /// undefined until the block runs. <c>arguments</c> gets no new slot: the
+    /// block writes the arguments object's binding (§B.3.2.1 step ii.1). Call after
     /// <see cref="HoistFunctionDeclarations"/> so top-level function names
     /// already occupy the scope.</summary>
-    private void HoistAnnexBBlockFunctions(IReadOnlyList<Statement> body, IReadOnlyList<Expression> parameters)
+    private void HoistAnnexBBlockFunctions(IReadOnlyList<Statement> body, IReadOnlyList<Expression> parameters,
+        bool hasArgumentsObject)
     {
         if (_b.IsStrict)
         {
@@ -1127,9 +1144,17 @@ public sealed partial class JsCompiler
         foreach (var name in NodeLists.Each(names))
         {
             // A function-scope LEXICAL of the same name suppresses the copy
-            // entirely; `arguments` is never a candidate.
-            if (name == "arguments" || IsLexicalLocal(name) || paramNames.Contains(name))
+            // entirely.
+            if (IsLexicalLocal(name) || paramNames.Contains(name))
             {
+                continue;
+            }
+
+            // The block function writes through to the arguments object's
+            // binding. An arrow has none, so it gets a var binding.
+            if (name == "arguments" && hasArgumentsObject && !_scopes[0].ContainsKey(name))
+            {
+                _annexBArgumentsPending = true;
                 continue;
             }
 
@@ -1688,7 +1713,7 @@ public sealed partial class JsCompiler
         // so hoisted function bodies capture same-scope class/let/const names.
         HoistFunctionDeclarations(body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        HoistAnnexBBlockFunctions(body, fd.Params);
+        HoistAnnexBBlockFunctions(body, fd.Params, hasArgumentsObject: true);
         // wp:M3-20 — synthesize the `arguments` object if the body reads it.
         MaybeBindArguments(fd.Params, body);
         // §10.2.1.1 — box `this` if a nested arrow reads it.
@@ -6324,6 +6349,7 @@ public sealed partial class JsCompiler
                     IsFnSelfName = i == 0 && _fnSelfNames.Contains(kv.Key),
                     FunctionDepth = _b.FunctionDepth,
                     InCallerBlockScope = blocking.Contains(kv.Key),
+                    IsCatchParameter = i > 0 && _catchParamSlots.Contains(slot) && !_scopes[0].ContainsKey(kv.Key),
                 });
             }
         }
@@ -6435,7 +6461,7 @@ public sealed partial class JsCompiler
         // IIFE/webpack/bundler code.
         HoistFunctionDeclarations(body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        HoistAnnexBBlockFunctions(body, fe.Params);
+        HoistAnnexBBlockFunctions(body, fe.Params, hasArgumentsObject: !isArrow);
         // wp:M3-20 — arrows have no own `arguments` (they inherit lexically),
         // so only ordinary function expressions synthesize one.
         if (!isArrow)
@@ -6752,6 +6778,10 @@ public sealed partial class JsCompiler
     private void EmitArgumentsObject(IReadOnlyList<Expression> parameters, int slot)
     {
         _argumentsObjectBound = true;
+        if (_annexBArgumentsPending)
+        {
+            (_annexBFnVarSlots ??= new Dictionary<string, int>(StringComparer.Ordinal))["arguments"] = slot;
+        }
 
         // wp:M3-80 — §10.4.4.6 CreateMappedArgumentsObject. A non-strict function
         // with a simple parameter list (every formal a plain identifier) gets the

@@ -37,6 +37,11 @@ public sealed class EvalScopeDescriptor
         /// top-level function, a catch parameter (§B.3.4), a function
         /// self-name and an upvalue.</summary>
         public required bool InCallerBlockScope { get; init; }
+
+        /// <summary>A catch parameter, with no binding of the name in the
+        /// calling function's variable environment: an eval <c>var</c> of the
+        /// name still creates that binding (§B.3.4).</summary>
+        public bool IsCatchParameter { get; init; }
     }
 
     public IReadOnlyList<Binding> Bindings { get; }
