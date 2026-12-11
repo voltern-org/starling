@@ -88,8 +88,8 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     /// <summary>Creates the window of a page.</summary>
     /// <param name="options">The page and its host services.</param>
-    /// <param name="sourceCache">The cache that the window, its frames and its
-    /// workers parse through.</param>
+    /// <param name="sourceCache">The cache whose partitions the window, its
+    /// frames and its workers parse through, one partition per site.</param>
     public StarlingScriptSession(ScriptSessionOptions options, ParsedSourceCache sourceCache)
         : this(options, sourceCache, parent: null)
     {
@@ -127,7 +127,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             _livePrevElapsedMs = frameMs;
         }
 
-        _runtime = new JsRuntime { SourceCache = sourceCache };
+        _runtime = new JsRuntime { SourceCache = ScriptCachePartitions.For(sourceCache, options.WindowState) };
         if (_clock == LoopClock.Stepped)
         {
             // A wall clock already counts the time script runs.
@@ -1900,12 +1900,24 @@ internal sealed class StarlingScriptSession : IScriptSession
 /// The Starling backend's <see cref="IScriptEngineFactory"/>. Named
 /// <c>"starling"</c> — the one JS engine.
 /// </summary>
-/// <summary>Creates Starling sessions that parse through one cache.</summary>
-/// <param name="sourceCache">The cache that every session, frame and worker of
-/// this factory parses through, and that prepared scripts compile from.</param>
+/// <summary>Creates Starling sessions that parse through partitions of one cache.</summary>
+/// <param name="sourceCache">The cache whose partitions the sessions, frames
+/// and workers of this factory parse through, one partition per site. A
+/// session finds the trees of prepared scripts only when they were prepared
+/// through the factory that <see cref="ForWindow"/> returns for its window.</param>
 public sealed class StarlingScriptEngineFactory(ParsedSourceCache sourceCache) : IScriptEngineFactory
 {
     public string Name => "starling";
+
+    /// <summary>A factory whose prepared scripts parse in the partition that a
+    /// session for <paramref name="window"/> parses in. Prepare a page's
+    /// scripts through it, so its window finds their trees and no other
+    /// site does.</summary>
+    public StarlingScriptEngineFactory ForWindow(WindowState window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        return new StarlingScriptEngineFactory(ScriptCachePartitions.For(sourceCache, window));
+    }
 
     public IScriptSession CreateSession(ScriptSessionOptions options)
         => new StarlingScriptSession(options, sourceCache);

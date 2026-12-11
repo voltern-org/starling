@@ -9,8 +9,11 @@ namespace Starling.Js.Parse;
 /// it again.
 /// </summary>
 /// <remarks>
-/// <para>The key is the source text, found by its hash and confirmed by
-/// comparing the text, and the goal it is parsed under. A syntax tree depends
+/// <para>The key is the partition, the source text, found by its hash and
+/// confirmed by comparing the text, and the goal it is parsed under. A load
+/// finds only the trees that loads through the same partition parsed, so a
+/// hit cannot tell one partition that another parsed the same text. The
+/// partitions of a cache share its memory budget. A syntax tree depends
 /// on nothing else: it holds no source name, no realm object and no state of a
 /// load. The parser is the only writer of a tree, so any number of realms and
 /// threads may compile from one tree at once.</para>
@@ -48,16 +51,21 @@ public sealed class ParsedSourceCache
 
     /// <summary>The hash is computed once per lookup, so a multi-megabyte
     /// source is hashed once and compared in full only on a hash match.</summary>
-    internal readonly struct Key(Goal goal, string source) : IEquatable<Key>
+    internal readonly struct Key(string partition, Goal goal, string source) : IEquatable<Key>
     {
+        public string Partition { get; } = partition;
+
         public Goal Goal { get; } = goal;
 
         public string Source { get; } = source;
 
-        private readonly int _hash = HashCode.Combine(goal, string.GetHashCode(source, StringComparison.Ordinal));
+        private readonly int _hash = HashCode.Combine(
+            string.GetHashCode(partition, StringComparison.Ordinal), goal, string.GetHashCode(source, StringComparison.Ordinal));
 
         public bool Equals(Key other) =>
-            _hash == other._hash && Goal == other.Goal && string.Equals(Source, other.Source, StringComparison.Ordinal);
+            _hash == other._hash && Goal == other.Goal
+            && string.Equals(Partition, other.Partition, StringComparison.Ordinal)
+            && string.Equals(Source, other.Source, StringComparison.Ordinal);
 
         public override bool Equals(object? obj) => obj is Key other && Equals(other);
 
@@ -83,73 +91,155 @@ public sealed class ParsedSourceCache
     /// their first call to the entry that holds the tree.</summary>
     internal sealed class BodyBudget
     {
-        private readonly ParsedSourceCache _cache;
+        private readonly Store _store;
         private readonly Entry _entry;
 
-        internal BodyBudget(ParsedSourceCache cache, Entry entry)
+        internal BodyBudget(Store store, Entry entry)
         {
-            _cache = cache;
+            _store = store;
             _entry = entry;
         }
 
         /// <summary>Add <paramref name="bytes"/> to the entry, evicting the
         /// trees unused for longest. False when the entry is no longer held or
         /// the bytes do not fit; nothing is charged then.</summary>
-        public bool TryCharge(long bytes) => _cache.TryGrow(_entry, bytes);
+        public bool TryCharge(long bytes) => _store.TryGrow(_entry, bytes);
 
         /// <summary>Take back bytes that <see cref="TryCharge"/> charged.</summary>
-        public void Refund(long bytes) => _cache.Shrink(_entry, bytes);
+        public void Refund(long bytes) => _store.Shrink(_entry, bytes);
     }
 
-    private readonly Lock _gate = new();
-    private readonly Dictionary<Key, Entry> _entries = [];
-
-    /// <summary>Parsed entries, most recently used first.</summary>
-    private readonly LinkedList<Entry> _byUse = new();
-
-    private long _heldBytes;
-    private long _budgetBytes;
-
-    /// <summary>The one cache of the process. Every engine, page, frame and
-    /// worker parses through it.</summary>
-    public static ParsedSourceCache Shared { get; } = new(DefaultBudgetBytes);
-
-    /// <summary>Creates an empty cache.</summary>
-    /// <param name="budgetBytes">The most bytes of trees and source text the
-    /// cache holds at once. A source whose entry alone passes the budget is
-    /// parsed and not kept.</param>
-    public ParsedSourceCache(long budgetBytes)
+    /// <summary>The entries and the budget that a cache and its partitions share.</summary>
+    internal sealed class Store(long budgetBytes)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(budgetBytes);
-        _budgetBytes = budgetBytes;
-    }
+        public readonly Lock Gate = new();
+        public readonly Dictionary<Key, Entry> Entries = [];
 
-    /// <summary>The most bytes of trees and source text the cache holds.
-    /// Lowering it drops the trees unused for longest until the rest fit.</summary>
-    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
-    public long BudgetBytes
-    {
-        get => Volatile.Read(ref _budgetBytes);
-        set
+        /// <summary>Parsed entries, most recently used first.</summary>
+        public readonly LinkedList<Entry> ByUse = new();
+
+        public long HeldBytes;
+        public long BudgetBytes = budgetBytes;
+
+        /// <summary>Drops the trees unused for longest until
+        /// <paramref name="incoming"/> more bytes fit. Call it holding the gate.</summary>
+        public void EvictUntilFits(long incoming)
         {
-            ArgumentOutOfRangeException.ThrowIfNegative(value);
-            lock (_gate)
+            while (HeldBytes + incoming > BudgetBytes && ByUse.Last is { } oldest)
             {
-                _budgetBytes = value;
-                EvictUntilFits(0);
+                ByUse.RemoveLast();
+                Entries.Remove(oldest.Value.Key);
+                HeldBytes -= oldest.Value.Bytes;
+                oldest.Value.Use = null;
+            }
+        }
+
+        public bool TryGrow(Entry entry, long bytes)
+        {
+            lock (Gate)
+            {
+                // The entry is moved to the front first, so making room evicts
+                // only other entries.
+                if (entry.Use is not { } use || entry.Bytes + bytes > BudgetBytes)
+                {
+                    return false;
+                }
+
+                ByUse.Remove(use);
+                ByUse.AddFirst(use);
+                EvictUntilFits(bytes);
+
+                entry.Bytes += bytes;
+                HeldBytes += bytes;
+                return true;
+            }
+        }
+
+        public void Shrink(Entry entry, long bytes)
+        {
+            lock (Gate)
+            {
+                if (entry.Use is not null)
+                {
+                    entry.Bytes -= bytes;
+                    HeldBytes -= bytes;
+                }
             }
         }
     }
 
-    /// <summary>The bytes of trees and source text the cache holds now. Never
-    /// more than <see cref="BudgetBytes"/>.</summary>
+    private readonly Store _store;
+    private readonly string _partition;
+
+    /// <summary>The cache of the process. Hosts parse through its
+    /// <see cref="Partition(string)"/> partitions, so that loads in different
+    /// partitions share no tree.</summary>
+    public static ParsedSourceCache Shared { get; } = new(DefaultBudgetBytes);
+
+    /// <summary>Creates an empty cache.</summary>
+    /// <param name="budgetBytes">The most bytes of trees and source text the
+    /// cache and its partitions hold at once. A source whose entry alone
+    /// passes the budget is parsed and not kept.</param>
+    public ParsedSourceCache(long budgetBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(budgetBytes);
+        _store = new Store(budgetBytes);
+        _partition = "";
+    }
+
+    private ParsedSourceCache(Store store, string partition)
+    {
+        _store = store;
+        _partition = partition;
+    }
+
+    /// <summary>The partition of this cache's entries named
+    /// <paramref name="key"/>. Every call with the same key, on this cache or
+    /// on any of its partitions, returns a view of the same trees. A load
+    /// through one partition never finds a tree that another partition parsed.
+    /// All partitions share <see cref="BudgetBytes"/>.</summary>
+    public ParsedSourceCache Partition(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new ParsedSourceCache(_store, key);
+    }
+
+    /// <summary>A partition of this cache's entries that no other call
+    /// returns, for a host that has no key to share trees under.</summary>
+    public ParsedSourceCache NewPartition() =>
+        new(_store, "\0" + Interlocked.Increment(ref s_lastNewPartition).ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    // A host's Partition(string) keys must not be a NUL followed only by
+    // digits, the form these keys take.
+    private static long s_lastNewPartition;
+
+    /// <summary>The most bytes of trees and source text that the cache and
+    /// all its partitions hold. Lowering it drops the trees unused for longest
+    /// until the rest fit.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    public long BudgetBytes
+    {
+        get => Volatile.Read(ref _store.BudgetBytes);
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(value);
+            lock (_store.Gate)
+            {
+                _store.BudgetBytes = value;
+                _store.EvictUntilFits(0);
+            }
+        }
+    }
+
+    /// <summary>The bytes of trees and source text that the cache and all its
+    /// partitions hold now. Never more than <see cref="BudgetBytes"/>.</summary>
     public long HeldBytes
     {
         get
         {
-            lock (_gate)
+            lock (_store.Gate)
             {
-                return _heldBytes;
+                return _store.HeldBytes;
             }
         }
     }
@@ -172,24 +262,24 @@ public sealed class ParsedSourceCache
             return ParseNow(goal, source, budget: null).Program;
         }
 
-        var key = new Key(goal, source);
+        var key = new Key(_partition, goal, source);
         Entry? inFlight;
         Entry? started = null;
-        lock (_gate)
+        lock (_store.Gate)
         {
-            if (_entries.TryGetValue(key, out inFlight))
+            if (_store.Entries.TryGetValue(key, out inFlight))
             {
                 if (inFlight.Use is { } use)
                 {
-                    _byUse.Remove(use);
-                    _byUse.AddFirst(use);
+                    _store.ByUse.Remove(use);
+                    _store.ByUse.AddFirst(use);
                     return inFlight.Parsed.Task.Result!;
                 }
             }
             else
             {
                 started = new Entry(key);
-                _entries.Add(key, started);
+                _store.Entries.Add(key, started);
             }
         }
 
@@ -210,83 +300,37 @@ public sealed class ParsedSourceCache
         try
         {
             var before = GC.GetAllocatedBytesForCurrentThread();
-            (program, var discarded) = ParseNow(entry.Key.Goal, entry.Key.Source, new BodyBudget(this, entry));
+            (program, var discarded) = ParseNow(entry.Key.Goal, entry.Key.Source, new BodyBudget(_store, entry));
             allocated = GC.GetAllocatedBytesForCurrentThread() - before - discarded;
         }
         catch
         {
-            lock (_gate)
+            lock (_store.Gate)
             {
-                _entries.Remove(entry.Key);
+                _store.Entries.Remove(entry.Key);
             }
 
             entry.Parsed.SetResult(null);
             throw;
         }
 
-        lock (_gate)
+        lock (_store.Gate)
         {
             entry.Bytes = allocated + SourceBytes(entry.Key.Source);
-            if (entry.Bytes > _budgetBytes)
+            if (entry.Bytes > _store.BudgetBytes)
             {
-                _entries.Remove(entry.Key);
+                _store.Entries.Remove(entry.Key);
             }
             else
             {
-                EvictUntilFits(entry.Bytes);
-                entry.Use = _byUse.AddFirst(entry);
-                _heldBytes += entry.Bytes;
+                _store.EvictUntilFits(entry.Bytes);
+                entry.Use = _store.ByUse.AddFirst(entry);
+                _store.HeldBytes += entry.Bytes;
             }
         }
 
         entry.Parsed.SetResult(program);
         return program;
-    }
-
-    /// <summary>Drops the trees unused for longest until
-    /// <paramref name="incoming"/> more bytes fit. Call it holding the gate.</summary>
-    private void EvictUntilFits(long incoming)
-    {
-        while (_heldBytes + incoming > _budgetBytes && _byUse.Last is { } oldest)
-        {
-            _byUse.RemoveLast();
-            _entries.Remove(oldest.Value.Key);
-            _heldBytes -= oldest.Value.Bytes;
-            oldest.Value.Use = null;
-        }
-    }
-
-    private bool TryGrow(Entry entry, long bytes)
-    {
-        lock (_gate)
-        {
-            // The entry is moved to the front first, so making room evicts
-            // only other entries.
-            if (entry.Use is not { } use || entry.Bytes + bytes > _budgetBytes)
-            {
-                return false;
-            }
-
-            _byUse.Remove(use);
-            _byUse.AddFirst(use);
-            EvictUntilFits(bytes);
-
-            entry.Bytes += bytes;
-            _heldBytes += bytes;
-            return true;
-        }
-    }
-
-    private void Shrink(Entry entry, long bytes)
-    {
-        lock (_gate)
-        {
-            if (entry.Use is not null)
-            {
-                entry.Bytes -= bytes;
-                _heldBytes -= bytes;
-            }
-        }
     }
 
     private static long SourceBytes(string source) => (long)source.Length * sizeof(char);

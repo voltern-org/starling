@@ -31,6 +31,12 @@ public sealed class Painter
     // Each paint makes a new backend; the tile and shadow rasters outlive it
     // so repeat frames of unchanged content reuse them.
     private readonly PaintCaches _caches = new();
+
+    // A page can time its own paint, so the rasters keyed by value, such as
+    // box shadows and gradient tiles, are kept per page: each page has its own
+    // font registry. Glyph masks are per page already, as they are keyed by
+    // the Font objects of the page's registry. The pages share the budgets.
+    private readonly ConditionalWeakTable<FontFaceRegistry, PaintCaches> _pageCaches = new();
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
 
@@ -133,7 +139,7 @@ public sealed class Painter
                 IPaintBackend backend;
                 using (StarlingTelemetry.Span("paint", "raster.backend_init"))
                 {
-                    backend = PaintBackendSelector.Create(_fonts, webFonts, _caches);
+                    backend = PaintBackendSelector.Create(_fonts, webFonts, CachesFor(webFonts));
                 }
 
                 using (backend)
@@ -202,9 +208,29 @@ public sealed class Painter
         }
 
         AddOverlay(list, overlay);
-        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = _caches };
+        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = CachesFor(webFonts) };
         return backend.Render(list, viewport, scale);
     }
+
+    private PaintCaches CachesFor(FontFaceRegistry? webFonts)
+    {
+        if (webFonts is null)
+        {
+            return _caches;
+        }
+
+        return _pageCaches.TryGetValue(webFonts, out var page)
+            ? page
+            : _pageCaches.GetValue(webFonts, _ => new PaintCaches
+            {
+                BackgroundTiles = _caches.BackgroundTiles,
+                BoxShadows = _caches.BoxShadows,
+                Glyphs = _caches.Glyphs,
+                Partition = new object(),
+            });
+    }
+
+    internal int BoxShadowRastersForTest => _caches.BoxShadows.Count;
 
     private static Starling.Layout.Scroll.ScrollStateStore? OverlayScrollbarState(ScrollbarMode scrollbars, Starling.Layout.Scroll.ScrollStateStore? scrollState)
         => scrollbars is ScrollbarMode.Overlay ? scrollState : null;
@@ -243,7 +269,7 @@ public sealed class Painter
             canvasRect: viewport,
             stickyShifts: scrollState is null ? null : scrollState.GetStickyShift,
             overlayScrollbars: OverlayScrollbarState(scrollbars, scrollState));
-        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = _caches };
+        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = CachesFor(webFonts) };
         return backend.Render(list, viewport, scale);
     }
 
@@ -352,7 +378,7 @@ public sealed class Painter
         // differently, so the canvas is the whole frame. A filter's halo then lies on it too.
         var canvas = new LayoutRect(viewport.X, viewport.Y, width / (double)scale, height / (double)scale);
 
-        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = _caches };
+        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = CachesFor(webFonts) };
         backend.RenderCpuInto(list, canvas, scale, pixels, left, top, right, bottom);
         return true;
     }
@@ -399,7 +425,7 @@ public sealed class Painter
                 IPaintBackend backend;
                 using (StarlingTelemetry.Span("paint", "raster.backend_init"))
                 {
-                    backend = PaintBackendSelector.Create(_fonts, webFonts, _caches);
+                    backend = PaintBackendSelector.Create(_fonts, webFonts, CachesFor(webFonts));
                 }
 
                 using (backend)
@@ -675,7 +701,7 @@ public sealed class Painter
                 IPaintBackend backend;
                 using (StarlingTelemetry.Span("paint", "raster.backend_init"))
                 {
-                    backend = PaintBackendSelector.Create(_fonts, webFonts, _caches);
+                    backend = PaintBackendSelector.Create(_fonts, webFonts, CachesFor(webFonts));
                 }
 
                 using (backend)

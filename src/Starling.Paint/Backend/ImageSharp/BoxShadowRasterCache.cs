@@ -16,6 +16,11 @@ internal sealed class PaintCaches
 
     /// <summary>Glyph outlines and coverage masks.</summary>
     public GlyphRasterCache Glyphs { get; init; } = new(GlyphRasterCache.DefaultBudgetBytes);
+
+    /// <summary>The page whose rasters keyed by value this view reads and keeps, or null for the
+    /// rasters of callers that paint no page. A page can time its own paint, so a raster that another
+    /// page drew must not make its paint faster.</summary>
+    public object? Partition { get; init; }
 }
 
 /// <summary>Everything that changes a box-shadow raster: its size, silhouette, blur, spread, radii, color and scale.</summary>
@@ -35,7 +40,8 @@ internal readonly record struct BoxShadowCacheKey(
     bool Inset = false,
     double OffsetX = 0,
     double OffsetY = 0,
-    double RasterScale = 1)
+    double RasterScale = 1,
+    object? Partition = null)
 {
     public static BoxShadowCacheKey From(DrawBoxShadow shadow, ImageSharpBackend.BoxShadowRasterGeometry geometry, double rasterScale = 1)
         => new(

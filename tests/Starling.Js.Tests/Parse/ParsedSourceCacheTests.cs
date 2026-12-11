@@ -196,6 +196,49 @@ public class ParsedSourceCacheTests
     }
 
     [TestMethod]
+    public void A_partition_finds_only_the_trees_parsed_under_its_key_and_shares_the_budget()
+    {
+        var cache = new ParsedSourceCache(1 << 20);
+        var source = Padding + "var partitioned = 1;";
+        var siteA = cache.Partition("https://a.example");
+
+        var first = siteA.ParseScript(source);
+
+        cache.Partition("https://a.example").ParseScript(source).Should().BeSameAs(first);
+        siteA.Partition("https://a.example").ParseScript(source).Should().BeSameAs(first, "a key names the same partition from any view");
+        cache.Partition("https://b.example").ParseScript(source).Should().NotBeSameAs(first);
+        cache.ParseScript(source).Should().NotBeSameAs(first);
+        var unshared = cache.NewPartition();
+        unshared.ParseScript(source).Should().NotBeSameAs(first);
+        cache.NewPartition().ParseScript(source).Should().NotBeSameAs(unshared.ParseScript(source));
+    }
+
+    [TestMethod]
+    public void Partitions_share_one_budget()
+    {
+        var cache = new ParsedSourceCache(BudgetForAbout(2));
+        var siteA = cache.Partition("https://a.example");
+        var siteB = cache.Partition("https://b.example");
+        string Source(int i) => Padding + $"var v{i} = {i};";
+        var oldest = siteA.ParseScript(Source(0));
+        siteA.ParseScript(Source(1));
+
+        siteB.ParseScript(Source(2));
+        siteB.ParseScript(Source(3));
+
+        siteA.ParseScript(Source(0)).Should().NotBeSameAs(oldest, "trees of another partition took its room");
+        cache.HeldBytes.Should().BeLessThanOrEqualTo(cache.BudgetBytes);
+    }
+
+    [TestMethod]
+    public void A_runtime_does_not_share_trees_with_another_by_default()
+    {
+        var source = Padding + "var own = 1;";
+
+        new JsRuntime().SourceCache.ParseScript(source).Should().NotBeSameAs(new JsRuntime().SourceCache.ParseScript(source));
+    }
+
+    [TestMethod]
     public void The_trees_unused_for_longest_leave_when_the_budget_is_full()
     {
         var cache = new ParsedSourceCache(BudgetForAbout(3));

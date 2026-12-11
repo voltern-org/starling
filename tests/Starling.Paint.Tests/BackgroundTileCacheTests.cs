@@ -17,7 +17,7 @@ public sealed class BackgroundTileCacheTests
             [new CssColorStop(new CssColor(red, 0, 0)), new CssColorStop(new CssColor(0, 0, 255))]);
 
     private static TileSource Get(BackgroundTileCache cache, CssGradient gradient)
-        => cache.GetGradient(gradient, Side, Side, Side, Side);
+        => cache.GetGradient(partition: null, gradient, Side, Side, Side, Side);
 
     [TestMethod]
     public void Equal_gradients_with_separate_stop_lists_share_a_tile()
@@ -29,6 +29,18 @@ public sealed class BackgroundTileCacheTests
 
         second.Should().BeSameAs(first);
         cache.Bytes.Should().Be(TileBytes);
+    }
+
+    [TestMethod]
+    public void Equal_gradients_of_different_pages_do_not_share_a_tile()
+    {
+        var cache = new BackgroundTileCache(TileBytes * 4);
+        var page = new object();
+
+        var first = cache.GetGradient(page, Stripe(255), Side, Side, Side, Side);
+
+        cache.GetGradient(page, Stripe(255), Side, Side, Side, Side).Should().BeSameAs(first);
+        cache.GetGradient(new object(), Stripe(255), Side, Side, Side, Side).Should().NotBeSameAs(first);
     }
 
     [TestMethod]

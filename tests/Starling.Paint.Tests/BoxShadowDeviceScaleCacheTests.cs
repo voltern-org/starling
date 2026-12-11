@@ -54,6 +54,48 @@ public sealed class BoxShadowDeviceScaleCacheTests
     }
 
     [TestMethod]
+    public void A_painter_keeps_a_shadow_raster_per_page()
+    {
+        var painter = new Painter();
+        const string Html = "<body style='margin:0'><div style='width:80px;height:60px;box-shadow:10px 10px 4px #000'></div></body>";
+        using var pageA = new FontFaceRegistry();
+        using var pageB = new FontFaceRegistry();
+
+        painter.RenderDocument(Starling.Html.HtmlParser.Parse(Html), new LayoutSize(200, 200), webFonts: pageA).Dispose();
+        painter.RenderDocument(Starling.Html.HtmlParser.Parse(Html), new LayoutSize(200, 200), webFonts: pageA).Dispose();
+        var onePage = painter.BoxShadowRastersForTest;
+        painter.RenderDocument(Starling.Html.HtmlParser.Parse(Html), new LayoutSize(200, 200), webFonts: pageB).Dispose();
+
+        onePage.Should().Be(1);
+        painter.BoxShadowRastersForTest.Should().Be(2);
+    }
+
+    [TestMethod]
+    public void A_page_does_not_reuse_a_shadow_raster_that_another_page_drew()
+    {
+        var shared = new PaintCaches();
+        PaintCaches Page(object? partition) => new()
+        {
+            BackgroundTiles = shared.BackgroundTiles,
+            BoxShadows = shared.BoxShadows,
+            Glyphs = shared.Glyphs,
+            Partition = partition,
+        };
+        var pageA = new object();
+        var list = OuterShadowList();
+
+        using var first = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = Page(pageA) };
+        first.Render(list, new LayoutSize(220, 200), 1f).Dispose();
+        using var samePage = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = Page(pageA) };
+        samePage.Render(list, new LayoutSize(220, 200), 1f).Dispose();
+        using var otherPage = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = Page(new object()) };
+        otherPage.Render(list, new LayoutSize(220, 200), 1f).Dispose();
+
+        samePage.BoxShadowRasterizationsForTest.Should().Be(0);
+        otherPage.BoxShadowRasterizationsForTest.Should().Be(1);
+    }
+
+    [TestMethod]
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#box-shadow", section: "6")]
     public void Scale2_shadow_lands_at_device_coordinates()
     {

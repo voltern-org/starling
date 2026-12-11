@@ -41,9 +41,11 @@ public sealed partial class JsRuntime
     public CancellationToken AbortToken { get; set; }
 
     /// <summary>The cache that this runtime's script and module loads parse
-    /// through. A host that owns several runtimes, such as the windows and
-    /// workers of one engine, gives them one cache.</summary>
-    public Parse.ParsedSourceCache SourceCache { get; set; } = Parse.ParsedSourceCache.Shared;
+    /// through. By default a partition of <see cref="Parse.ParsedSourceCache.Shared"/>
+    /// that no other runtime uses. A host gives runtimes one partition only
+    /// when they belong to the same site, because a fast load shows that
+    /// another runtime in the partition parsed the same text.</summary>
+    public Parse.ParsedSourceCache SourceCache { get; set; } = Parse.ParsedSourceCache.Shared.NewPartition();
 
     /// <summary>The cache that this runtime's regex literals and <c>RegExp</c>
     /// constructions compile through. Each runtime has its own 64-entry cache

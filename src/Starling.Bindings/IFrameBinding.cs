@@ -321,7 +321,7 @@ public static partial class IFrameBinding
         }
         else
         {
-            runtime = new JsRuntime { SourceCache = parent.Realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared };
+            runtime = new JsRuntime { SourceCache = ScriptCachePartitions.For(parent.Realm.OwnerRuntime?.SourceCache ?? ParsedSourceCache.Shared, state) };
             WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
                 HttpClient: parent.Http)
             {

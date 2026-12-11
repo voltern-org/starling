@@ -367,6 +367,14 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// <summary>True for the window of a child navigable, such as an iframe.</summary>
     public bool IsNested { get; private init; }
 
+    /// <summary>The state of the top-level window of this window's page: this state for a top-level window.
+    /// [HTML] Its origin is the top-level origin of this window's environment.</summary>
+    public WindowState TopLevel
+    {
+        get => field ?? this;
+        private init;
+    }
+
     private DocumentIdentity Identity { get; init; } = DocumentIdentity.Of(history.Reload());
 
     /// <summary>The state of the window of the document <paramref name="frame"/> shows.
@@ -387,6 +395,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
             {
                 Identity = new DocumentIdentity(sandboxed, null),
                 IsNested = true,
+                TopLevel = TopLevel,
                 RequestNavigation = requestNavigation,
                 Keepalive = keepalive,
             };
@@ -399,10 +408,11 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
                 LocalStorageArea = LocalStorageArea,
                 SessionStorageArea = SessionStorageArea,
                 IsNested = true,
+                TopLevel = TopLevel,
                 RequestNavigation = requestNavigation,
                 Keepalive = keepalive,
             }
-            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true, RequestNavigation = requestNavigation, Keepalive = keepalive };
+            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true, TopLevel = TopLevel, RequestNavigation = requestNavigation, Keepalive = keepalive };
     }
 
     public static WindowState Create(string url)

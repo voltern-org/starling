@@ -33,34 +33,36 @@ internal sealed class BackgroundLayerBrush : Brush
     private readonly BackgroundTileImage _image;
     private readonly BackgroundTiling _tiling;
     private readonly BackgroundTileCache _cache;
+    private readonly object? _partition;
     private readonly IResampler _resampler;
     private readonly TileWindow? _window;
     private readonly Matrix4x4 _toDevice;
 
     /// <summary>A brush whose every tile shows the whole of <paramref name="image"/>.</summary>
-    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, IResampler resampler)
-        : this(image, tiling, cache, resampler, window: null, Matrix4x4.Identity)
+    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler)
+        : this(image, tiling, cache, partition, resampler, window: null, Matrix4x4.Identity)
     {
     }
 
     /// <summary>A brush whose every tile shows the part <paramref name="window"/> of <paramref name="image"/>.</summary>
-    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, IResampler resampler, TileWindow window)
-        : this(image, tiling, cache, resampler, (TileWindow?)window, Matrix4x4.Identity)
+    public BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler, TileWindow window)
+        : this(image, tiling, cache, partition, resampler, (TileWindow?)window, Matrix4x4.Identity)
     {
     }
 
-    private BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, IResampler resampler, TileWindow? window, Matrix4x4 toDevice)
+    private BackgroundLayerBrush(BackgroundTileImage image, BackgroundTiling tiling, BackgroundTileCache cache, object? partition, IResampler resampler, TileWindow? window, Matrix4x4 toDevice)
     {
         _image = image;
         _tiling = tiling;
         _cache = cache;
+        _partition = partition;
         _resampler = resampler;
         _window = window;
         _toDevice = toDevice;
     }
 
     public override Brush Transform(Matrix4x4 matrix, Rectangle sourceInterest, Rectangle preparedInterest)
-        => new BackgroundLayerBrush(_image, _tiling, _cache, _resampler, _window, _toDevice * matrix);
+        => new BackgroundLayerBrush(_image, _tiling, _cache, _partition, _resampler, _window, _toDevice * matrix);
 
     public override BrushRenderer<TPixel> CreateRenderer<TPixel>(Configuration configuration, GraphicsOptions options, int canvasWidth, RectangleF region)
     {
@@ -92,7 +94,7 @@ internal sealed class BackgroundLayerBrush : Brush
         {
             var gradient = ((BackgroundTileImage.Gradient)_image).Value;
             source = (long)deviceWidth * deviceHeight <= MaxGradientTilePixels
-                ? _cache.GetGradient(gradient, _tiling.X.Size, _tiling.Y.Size, deviceWidth, deviceHeight)
+                ? _cache.GetGradient(_partition, gradient, _tiling.X.Size, _tiling.Y.Size, deviceWidth, deviceHeight)
                 : TileSource.FromShader(GradientShader.Create(gradient, _tiling.X.Size, _tiling.Y.Size, Math.Max(scaleX, scaleY)));
         }
 
@@ -435,9 +437,11 @@ internal sealed class BackgroundTileCache
         return TileSource.FromPixels(pixels, width, height);
     }
 
-    public TileSource GetGradient(Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)
+    /// <summary>The tile of <paramref name="gradient"/> for the page <paramref name="partition"/>.
+    /// Equal gradients of different pages do not share a tile, so a page cannot time another's paint.</summary>
+    public TileSource GetGradient(object? partition, Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)
     {
-        var key = new GradientKey(gradient, width, height, deviceWidth, deviceHeight);
+        var key = new GradientKey(partition, gradient, width, height, deviceWidth, deviceHeight);
         if (TryGet(key, out var cached))
         {
             return cached;
@@ -558,14 +562,17 @@ internal sealed class BackgroundTileCache
 
     // Compares the gradient by value: the stop lists of equal gradients on
     // different boxes are different list instances.
-    private sealed class GradientKey(Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)
+    private sealed class GradientKey(object? partition, Css.Values.CssGradient gradient, double width, double height, int deviceWidth, int deviceHeight)
         : IEquatable<GradientKey>
     {
-        private readonly int _hash = Hash(gradient, width, height, deviceWidth, deviceHeight);
+        private readonly int _hash = HashCode.Combine(
+            partition is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(partition),
+            Hash(gradient, width, height, deviceWidth, deviceHeight));
 
         public bool Equals(GradientKey? other)
             => other is not null
                 && _hash == other._hash
+                && ReferenceEquals(partition, other.Partition)
                 && width == other.Width
                 && height == other.Height
                 && deviceWidth == other.DeviceWidth
@@ -581,6 +588,8 @@ internal sealed class BackgroundTileCache
         public override bool Equals(object? obj) => obj is GradientKey other && Equals(other);
 
         public override int GetHashCode() => _hash;
+
+        private object? Partition => partition;
 
         private Css.Values.CssGradient Gradient => gradient;
 

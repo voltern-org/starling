@@ -258,7 +258,7 @@ public sealed partial class StarlingEngine
             images.UseDocumentResponse(u, imageDocument.Body);
         }
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
-        using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting, ct);
+        using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct);
 
         using var webFonts = new FontFaceRegistry();
         webFonts.Track(doc.Fonts);
@@ -822,7 +822,7 @@ public sealed partial class StarlingEngine
             // mode (the deferred phase reads its scripts and the dynamic runner
             // fetches through it), so it can't be a single `using`. Dispose it
             // idempotently once the deferred phase finishes (or on the way out).
-            var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting, ct);
+            var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct);
             var scriptsDisposed = false;
             // A stop ends the load but not the page: it must not cancel ct, which also interrupts running script.
             using var loadTail = stop is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct, stop.LoadStopped);
@@ -1751,7 +1751,7 @@ public sealed partial class StarlingEngine
         StylesheetFetcher stylesheets, BoxLayoutHost layoutHost, WindowState windowState, ImageFetcher images, FontFaceRegistry webFonts,
         ImageFetcher.LiveImages liveImages, LoopClock clock, Action? workQueued)
     {
-        var fetcher = new ScriptFetcher(_loggerFactory, http, client, _scripting, CancellationToken.None);
+        var fetcher = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), CancellationToken.None);
         var session = BeginScripts(document, baseUrl, fetcher, stylesheets, layoutHost,
             new LayoutSize(environment.ViewportWidth, environment.ViewportHeight), environment.DevicePixelRatio, windowState,
             EngineCanvasHost.Create(images, webFonts, document, client), liveImages, environment.FrameMs, clock, workQueued, CancellationToken.None);
