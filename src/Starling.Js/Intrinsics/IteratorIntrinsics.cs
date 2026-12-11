@@ -1450,14 +1450,17 @@ public sealed class JsArrayIterator : JsObject
             throw new JsThrow(realm.NewTypeError("TypedArray is out of bounds"));
         }
 
+        // %ArrayIteratorPrototype%.next steps 6 and 11: the index is read
+        // before the length getter runs, so a reentrant next() from that
+        // getter does not change the index this call uses or stores.
+        var index = _nextIndex;
         var len = GetLength(realm, _iterated);
-        if (_nextIndex >= len)
+        if (index >= len)
         {
             _done = true;
             return false;
         }
-        var index = _nextIndex;
-        _nextIndex++;
+        _nextIndex = index + 1;
         switch (_kind)
         {
             case ArrayIteratorKind.Key:
