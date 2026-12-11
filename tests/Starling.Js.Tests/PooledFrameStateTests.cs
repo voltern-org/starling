@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.CompilerServices;
 using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
@@ -173,5 +174,36 @@ public class PooledFrameStateTests
             var r = it.return(9);
             log + '|' + r.value + ':' + r.done + '|' + it.next().done;
             """).AsString.Should().Be("f|9:true|true");
+    }
+
+    [TestMethod]
+    [DataRow("function* g(){ yield 1 } g().next(); g().next(); g().next();")]
+    [DataRow("class A {} class B extends A {} new B(); new B(); new B();")]
+    public void Frame_that_is_not_recycled_does_not_keep_its_realm_alive(string excluded)
+    {
+        // A fresh thread owns a fresh thread-static frame pool. The recursion
+        // fills the pool, and the generator or derived-constructor frames rent
+        // from it and are never returned, so no later call overwrites a slot.
+        bool alive = true;
+        var thread = new Thread(() =>
+        {
+            var realm = RunAndRelease("function f(n){ return n ? f(n - 1) + 1 : 0 } f(12);" + excluded);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            alive = realm.IsAlive;
+        });
+        thread.Start();
+        thread.Join();
+
+        alive.Should().BeFalse();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference RunAndRelease(string src)
+    {
+        var runtime = new JsRuntime();
+        new JsVm(runtime).Run(JsCompiler.CompileForEval(new JsParser(src).ParseProgram()));
+        return new WeakReference(runtime.Realm);
     }
 }

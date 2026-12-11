@@ -63,6 +63,13 @@ public sealed partial class JsVm
     /// interleave safely — every barrier saves and restores the head.</summary>
     [ThreadStatic] private static CallFrame? t_current;
 
+    /// <summary>Popped frames that nothing references, cleared, for
+    /// <see cref="CreateFrame"/> to reuse. Bounded so deep recursion does not
+    /// keep frames alive after it returns.</summary>
+    [ThreadStatic] private static CallFrame?[]? t_framePool;
+    [ThreadStatic] private static int t_framePoolCount;
+    private const int FramePoolSize = 64;
+
     /// <summary>The VM whose barrier frame is currently executing on this
     /// thread — the RUNNING execution context for abrupt completions that must
     /// use the current realm's intrinsics (e.g. §10.4.2.1 ArraySetLength's
@@ -1007,6 +1014,7 @@ public sealed partial class JsVm
             // not see it as the current frame.
             t_current = prevCurrent;
             t_frameDepth = prevFrameDepth;
+            RecycleFrame(frame);
             // Drain microtasks while ActiveVm still points to this VM so
             // reaction jobs that dispatch JS handlers find a usable VM
             // (AbstractOperations.Call needs one for JsFunction). HTML "clean
@@ -1100,68 +1108,76 @@ public sealed partial class JsVm
         // Hot fields (Ip/Sp/MaxSp + the stack/code/constants/locals arrays) are
         // cached in C# locals below and flushed back to the frame at suspend
         // points; cold state reads off the frame.
-        var frame = new CallFrame
+        // A pooled frame is cleared, so it starts in the same state as a new one.
+        // Rent empties the slot: a frame that then suspends or is never recycled
+        // must not stay reachable from the pool.
+        CallFrame frame;
+        if (t_framePoolCount > 0)
         {
-            Chunk = chunk,
-            Code = chunk.Code,
-            Constants = chunk.Constants,
-            // Operand stack rented from FrameArrayPool. Rented small
-            // (InitialStackSlots) and grown by GrowStack when a Push runs out
-            // of room, up to the MaxStack logical ceiling. It is returned
-            // via Finish at every normal exit; a suspended frame keeps its
-            // (possibly grown) stack until completion. MaxSp tracks the
-            // high-water slot so Finish clears only the touched region.
-            Stack = FrameArrayPool.Rent(InitialStackSlots),
-            // Locals rented from the same pool as the operand stack
-            // (measured ~358 MB/page-load of JsValue[] churn on x.com). The
-            // rented array is OVERSIZED: every consumer must bound itself by
-            // chunk.LocalCount, never Locals.Length. Returned by ReleaseFrame /
-            // the Halt arm (cleared up to LocalCount so the pool never pins JS
-            // objects); a suspended frame keeps it until the body completes,
-            // and a frame whose locals array escaped (mapped `arguments`,
-            // direct-eval scope) skips the return — see LocalsEscaped.
-            Locals = RentLocals(chunk.LocalCount),
-            Upvalues = upvalues,
-            Args = args,
-            ThisV = thisValue,
-            // ES strict mode — whether this frame's code runs as strict mode
-            // code. Drives strict StoreGlobal (assignment to undeclared global
-            // throws) and strict Set/delete failures.
-            FrameStrict = chunk.IsStrict,
-            CurrentFunction = currentFunction,
-            NewTarget = newTarget ?? (chunk.IsArrow ? currentFunction?.LexicalNewTarget : null),
-            ConstructCallerRealm = constructCallerRealm,
-            EvalScope = evalScope,
-            FrameVarStore = frameVarStore,
-            Suspension = suspension,
-            JitBase = Jit.JitFrameStack.Current?.Depth ?? 0,
-            // §14.15 try-frame stack — owns the catch/finally targets that the
-            // in-loop catch(JsThrow) and the Return opcode handler consult.
-            // Lazily created by EnterTry: most functions contain no try/catch,
-            // and the unconditional Stack<TryFrame> was ~78 MB of churn on an
-            // x.com page load. Every reader treats null as empty.
-            TryStack = null,
-            // §14.11 / §9.1.1.2 — object Environment Records installed by the
-            // running `with` statements (innermost last). The with-aware opcodes
-            // consult it for unqualified name resolution; lazily created so the
-            // common (no-`with`) path allocates nothing. §10.2.1 — a function
-            // whose body was compiled inside a `with` seeds its frame's
-            // with-stack from the records captured at closure-creation time.
-            WithStack = evalCallerWith is { Count: > 0 } callerWith
-                ? new List<JsObject>(callerWith)
-                : currentFunction?.CapturedWith is { Count: > 0 } cap
-                    ? new List<JsObject>(cap)
-                    : null,
-            // wp:M3-81 — §sec-performeval-rules-in-initializer initializer
-            // depth. A direct eval whose ScriptBody ContainsArguments is an
-            // early SyntaxError while this is > 0. Seeded for class field /
-            // static-block thunks (chunk.IsInitializer) and for an arrow
-            // closure that inherited the initializer context lexically.
-            // Parameter default regions toggle it at runtime via the
-            // Enter/ExitInitializer opcodes.
-            InitDepth = (chunk.IsInitializer
-                || (chunk.IsArrow && currentFunction is { InInitializer: true })) ? 1 : 0,
-        };
+            var pool = t_framePool!;
+            frame = pool[--t_framePoolCount]!;
+            pool[t_framePoolCount] = null;
+        }
+        else
+        {
+            frame = new CallFrame();
+        }
+
+        frame.Chunk = chunk;
+        frame.Code = chunk.Code;
+        frame.Constants = chunk.Constants;
+        // Operand stack rented from FrameArrayPool. Rented small
+        // (InitialStackSlots) and grown by GrowStack when a Push runs out
+        // of room, up to the MaxStack logical ceiling. It is returned
+        // via Finish at every normal exit; a suspended frame keeps its
+        // (possibly grown) stack until completion. MaxSp tracks the
+        // high-water slot so Finish clears only the touched region.
+        frame.Stack = FrameArrayPool.Rent(InitialStackSlots);
+        // Locals rented from the same pool as the operand stack
+        // (measured ~358 MB/page-load of JsValue[] churn on x.com). The
+        // rented array is OVERSIZED: every consumer must bound itself by
+        // chunk.LocalCount, never Locals.Length. Returned by ReleaseFrame /
+        // the Halt arm (cleared up to LocalCount so the pool never pins JS
+        // objects); a suspended frame keeps it until the body completes,
+        // and a frame whose locals array escaped (mapped `arguments`,
+        // direct-eval scope) skips the return — see LocalsEscaped.
+        frame.Locals = RentLocals(chunk.LocalCount);
+        frame.Upvalues = upvalues;
+        frame.Args = args;
+        frame.ThisV = thisValue;
+        // ES strict mode — whether this frame's code runs as strict mode
+        // code. Drives strict StoreGlobal (assignment to undeclared global
+        // throws) and strict Set/delete failures.
+        frame.FrameStrict = chunk.IsStrict;
+        frame.CurrentFunction = currentFunction;
+        frame.NewTarget = newTarget ?? (chunk.IsArrow ? currentFunction?.LexicalNewTarget : null);
+        frame.ConstructCallerRealm = constructCallerRealm;
+        frame.EvalScope = evalScope;
+        frame.FrameVarStore = frameVarStore;
+        frame.Suspension = suspension;
+        frame.JitBase = Jit.JitFrameStack.Current?.Depth ?? 0;
+        // TryStack stays null until EnterTry: most functions contain no
+        // try/catch. Every reader treats null as empty.
+        // §14.11 / §9.1.1.2 — object Environment Records installed by the
+        // running `with` statements (innermost last). The with-aware opcodes
+        // consult it for unqualified name resolution; lazily created so the
+        // common (no-`with`) path allocates nothing. §10.2.1 — a function
+        // whose body was compiled inside a `with` seeds its frame's
+        // with-stack from the records captured at closure-creation time.
+        frame.WithStack = evalCallerWith is { Count: > 0 } callerWith
+            ? new List<JsObject>(callerWith)
+            : currentFunction?.CapturedWith is { Count: > 0 } cap
+                ? new List<JsObject>(cap)
+                : null;
+        // wp:M3-81 — §sec-performeval-rules-in-initializer initializer
+        // depth. A direct eval whose ScriptBody ContainsArguments is an
+        // early SyntaxError while this is > 0. Seeded for class field /
+        // static-block thunks (chunk.IsInitializer) and for an arrow
+        // closure that inherited the initializer context lexically.
+        // Parameter default regions toggle it at runtime via the
+        // Enter/ExitInitializer opcodes.
+        frame.InitDepth = (chunk.IsInitializer
+            || (chunk.IsArrow && currentFunction is { InInitializer: true })) ? 1 : 0;
         // Bound by LocalCount, not Locals.Length: the rented array is
         // oversized, and slots past LocalCount are never read or cleared.
         for (var k = 0; k < args.Length && k < chunk.LocalCount; k++)
@@ -2319,6 +2335,7 @@ public sealed partial class JsVm
 
                             LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                             Push(frame, ref stack, ref sp, ref maxSp, CoerceReturn(popped, rv));
+                            RecycleFrame(popped);
                             break;
                         }
                     case Opcode.ReturnUndefined:
@@ -2346,6 +2363,7 @@ public sealed partial class JsVm
 
                             LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                             Push(frame, ref stack, ref sp, ref maxSp, CoerceReturn(popped, JsValue.Undefined));
+                            RecycleFrame(popped);
                             break;
                         }
 
@@ -2436,6 +2454,7 @@ public sealed partial class JsVm
 
                                         LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                                         Push(frame, ref stack, ref sp, ref maxSp, CoerceReturn(popped, rv));
+                                        RecycleFrame(popped);
                                         break;
                                     }
                                 case PendingCompletion.Break:
@@ -2852,6 +2871,10 @@ public sealed partial class JsVm
                     if (unwound.Disposition >= FrameDisposition.InlineGeneratorNext)
                     {
                         AbandonInline(unwound, ex.Value);
+                    }
+                    else
+                    {
+                        RecycleFrame(unwound);
                     }
 
                     t_current = frame;
@@ -5587,6 +5610,25 @@ public sealed partial class JsVm
         t_frameDepth--;
     }
 
+    /// <summary>Clears a released frame and keeps it for <see cref="CreateFrame"/>
+    /// when no reference outlives the pop. A suspendable body's frame stays
+    /// with its <see cref="SuspendedFrame"/>, and arrows and direct evals
+    /// keep a derived constructor's frame for a later <c>super()</c>. The
+    /// caller must not read <paramref name="frame"/> afterwards.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RecycleFrame(CallFrame frame)
+    {
+        if (frame.Suspension is not null
+            || frame.CurrentFunction is { ConstructorKind: ClassConstructorKind.Derived }
+            || t_framePoolCount == FramePoolSize)
+        {
+            return;
+        }
+
+        frame.Clear();
+        (t_framePool ??= new CallFrame?[FramePoolSize])[t_framePoolCount++] = frame;
+    }
+
     /// <summary>Apply the frame's return-value coercion at pop. A [[Call]]
     /// frame returns the value unchanged; construct dispositions defer to
     /// <see cref="CoerceConstructReturn"/>.</summary>
@@ -8153,8 +8195,8 @@ internal struct TryFrame
 }
 
 /// <summary>wp:M3-84 Stage A — heap-resident per-call state for one
-/// <see cref="JsVm"/> JS activation. One CallFrame is allocated per JS
-/// call; everything that used to be a captured local of the dispatch loop lives here so
+/// <see cref="JsVm"/> JS activation. A popped frame that nothing references
+/// is cleared and reused by a later call; everything that used to be a captured local of the dispatch loop lives here so
 /// the native frame stays small (deep JS→JS recursion previously tripped the
 /// native stack guard at ~26 frames). The hot fields (Ip/Sp/MaxSp plus the
 /// array references) are cached in dispatch-loop locals and flushed back
@@ -8162,24 +8204,24 @@ internal struct TryFrame
 /// (generator/async suspension parks the frame itself).</summary>
 internal sealed class CallFrame
 {
-    public required Chunk Chunk;
-    public required byte[] Code;
-    public required IReadOnlyList<object?> Constants;
+    public Chunk Chunk = null!;
+    public byte[] Code = null!;
+    public IReadOnlyList<object?> Constants = null!;
     /// <summary>Pooled operand stack. Returned to the pool at every normal
     /// exit; a suspended frame keeps it until the body completes.</summary>
-    public required JsValue[] Stack;
+    public JsValue[] Stack = null!;
     /// <summary>Pooled local-slot storage, rented OVERSIZED (≥
     /// <see cref="Bytecode.Chunk.LocalCount"/>) — never derive logic from its
     /// Length. Returned by <see cref="JsVm.ReleaseLocals"/> at frame pop
     /// unless <see cref="LocalsEscaped"/>; a suspended frame keeps it until
     /// the body completes.</summary>
-    public required JsValue[] Locals;
-    public required IReadOnlyList<JsValue> Upvalues;
-    public required JsValue[] Args;
+    public JsValue[] Locals = null!;
+    public IReadOnlyList<JsValue> Upvalues = null!;
+    public JsValue[] Args = null!;
     /// <summary>§14.15 try-frame stack. Null until the first EnterTry of this
     /// activation (most functions have no try/catch); every reader treats
     /// null as empty.</summary>
-    public required Stack<TryFrame>? TryStack;
+    public Stack<TryFrame>? TryStack;
     /// <summary>True when this frame's <see cref="Locals"/> ARRAY itself was
     /// handed out (a §10.4.4.6 mapped <c>arguments</c> object live-links it; a
     /// direct-eval <see cref="EvalScope"/> references it by (array, slot)) —
@@ -8257,6 +8299,45 @@ internal sealed class CallFrame
     /// <summary>Barrier frame of a construct called from another realm: that
     /// realm, which owns the errors of the construct return checks.</summary>
     public JsRealm? ConstructCallerRealm;
+
+    /// <summary>Resets every field to its default, as on a new frame, so a
+    /// pooled frame keeps no JS value, array or function alive.</summary>
+    public void Clear()
+    {
+        Chunk = null!;
+        Code = null!;
+        Constants = null!;
+        Stack = null!;
+        Locals = null!;
+        Upvalues = null!;
+        Args = null!;
+        TryStack = null;
+        LocalsEscaped = false;
+        CurrentFunction = null;
+        NewTarget = null;
+        EvalScope = null;
+        FrameVarStore = null;
+        Suspension = null;
+        WithStack = null;
+        ThisV = default;
+        FrameStrict = false;
+        Ip = 0;
+        Sp = 0;
+        MaxSp = 0;
+        InitDepth = 0;
+        ClassDefinitionDepth = 0;
+        ClassPrivateEnvironments = null;
+        InheritedPrivateNameMap = null;
+        Caller = null;
+        IsBarrier = false;
+        ReleaseArgsOnPop = false;
+        JitBase = 0;
+        JitIp = 0;
+        Disposition = default;
+        DerivedThis = null;
+        DerivedThisCell = null;
+        ConstructCallerRealm = null;
+    }
 }
 
 /// <summary>wp:M3-84 Stage B — how a <see cref="CallFrame"/> was entered.
