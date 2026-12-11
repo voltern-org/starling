@@ -106,6 +106,20 @@ public class RegExpTests
     }
 
     [TestMethod]
+    public void Repeated_construction_returns_independent_objects()
+    {
+        Run(@"var a = new RegExp('a', 'g'), b = new RegExp('a', 'g');
+              a.exec('aaa'); a.exec('aaa');
+              [a !== b, a.lastIndex, b.lastIndex, b.exec('aaa').index, b.lastIndex].join();")
+            .AsString.Should().Be("true,2,0,0,1");
+        Run("[new RegExp('a').test('A'), new RegExp('a', 'i').test('A'), new RegExp('a', 'y').test('ba'), new RegExp('a').flags].join();")
+            .AsString.Should().Be("false,true,false,");
+        Run(@"[0, 1].map(function () {
+                  try { new RegExp('[a-'); return 'no error'; } catch (e) { return e.name + ':' + e.message; } }).join('|');")
+            .AsString.Should().Be("SyntaxError:Invalid regular expression: /[a-/: Unterminated character class|SyntaxError:Invalid regular expression: /[a-/: Unterminated character class");
+    }
+
+    [TestMethod]
     public void Sticky_flag_only_matches_at_lastIndex()
     {
         Run("var r = new RegExp('foo', 'y'); r.lastIndex = 3; r.test('barfoo');").AsBool.Should().BeTrue();

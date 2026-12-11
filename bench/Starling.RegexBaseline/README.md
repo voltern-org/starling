@@ -1,6 +1,6 @@
 # Starling versus V8 regex baseline
 
-Repeated construction from the same source has the largest relative gap on Linux x64. Iterating 32 `matchAll` results has the largest time difference per operation. Start by measuring reuse of the compiled plan in `new RegExp`, then profile match-result construction. This is a diagnostic corpus, not a site-weighted speed score.
+Repeated construction from the same source has the largest relative gap on Linux x64. Iterating 32 `matchAll` results has the largest time difference per operation. The table measures revision 3926a773. Since then, each runtime reuses compiled matchers, which cut repeated construction on NativeAOT to about a third. [The matchAll profile](#matchall-spends-most-time-per-match) splits the other large gap. This is a diagnostic corpus, not a site-weighted speed score.
 
 ## Construction and match results both cost time
 
@@ -22,14 +22,14 @@ Median nanoseconds per **JavaScript operation**, rounded. Both Starling columns 
 | `split`, 33 fields | 869 | 9,529 | 4,571 | 11.0× | 5.3× |
 | `matchAll`, consume 32 results | 1,563 | 64,699 | 36,678 | 41.4× | 23.5× |
 
-- The constructor calls uncached `RegexBackendSelector.Compile`. Repeated-source construction plus first use allocated about 7 KB per operation on both Starling builds. V8's repeated-source row took 102 ns versus 5,207 ns for distinct sources. Reuse the compiled plan experimentally while keeping a fresh JavaScript object; measure cold misses and retained memory before adopting a cache.
+- At 3926a773 the constructor compiled every pattern again. Repeated-source construction plus first use allocated about 7 KB per operation on both Starling builds. V8's repeated-source row took 102 ns versus 5,207 ns for distinct sources. Regex literals and `RegExp` constructions now share a 64-entry matcher cache per runtime (`JsRuntime.RegexCache`). In an interleaved NativeAOT comparison with seven processes per build, repeated construction went from 3,530 to 1,075 ns and from 7,272 to 840 bytes per operation, `matchAll` went from 29,273 to 27,865 ns, and distinct sources went from 5,896 to 6,151 ns.
 - On the early literal, Starling's direct `ExecSpans` took **168 ns on CoreCLR and 58 ns on NativeAOT**. It allocated less than one byte per operation on both. The public `exec` workload allocated 440 and 704 bytes respectively. The two rows have different result contracts: the difference includes the JS loop, call, match object and index access. It is not a profile of any one of them.
 - `matchAll` allocated about **25.9 KB per 32-match iteration** on both builds. This measures iterator creation, construction of its matcher, consumption and result access together. [The matchAll profile](#matchall-spends-most-time-per-match) separates them.
 - Forcing Pike on NativeAOT changed the 32-match replacement from 3.71 µs to 9.37 µs. Keep the current .NET fast path as a comparator. No single backend won every row. The no-regex loop control itself took 5.3 ns on V8, 43.2 ns on CoreCLR and 247.5 ns on NativeAOT; do not attribute the entire public-operation gap to the regex matcher.
 
 ## matchAll spends most time per match
 
-On both Starling builds, about **four fifths of a 32-match `matchAll` is per-match cost**. Setup is the rest. Creation recompiles the pattern, because `@@matchAll` species-constructs a new RegExp from the receiver. Each match then costs about 220 to 340 ns and 184 bytes more than a reused global `exec` loop.
+On both Starling builds, about **four fifths of a 32-match `matchAll` is per-match cost**. Setup is the rest. When profiled, creation recompiled the pattern, because `@@matchAll` species-constructs a new RegExp from the receiver. The matcher cache now reuses that compile. Each match then costs about 220 to 340 ns and 184 bytes more than a reused global `exec` loop.
 
 [The profile fixture](matchall-profile.js) drains `/\d+/g` over 320-character subjects with 0 to 64 matches. Every subject scans the same characters, so the line fitted across match counts separates per-match cost (slope) from setup plus the terminal `next()` (intercept). Single-step rows subtract creation from creation plus one `next()`. Median of three process medians on the orb described below:
 

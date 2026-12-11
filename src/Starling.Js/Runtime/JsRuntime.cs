@@ -45,6 +45,18 @@ public sealed partial class JsRuntime
     /// workers of one engine, gives them one cache.</summary>
     public Parse.ParsedSourceCache SourceCache { get; set; } = Parse.ParsedSourceCache.Shared;
 
+    /// <summary>The cache that this runtime's regex literals and <c>RegExp</c>
+    /// constructions compile through. Each runtime has its own 64-entry cache
+    /// by default. A host may give one cache to runtimes of one origin, such
+    /// as successive loads of a site. Do not share a cache across origins:
+    /// a script can time a pattern's first use to learn whether another
+    /// runtime used that pattern.</summary>
+    public Regex.RegexMatcherCache RegexCache
+    {
+        get => Realm.RegexMatcherCache;
+        set => Realm.RegexMatcherCache = value;
+    }
+
     /// <summary>Compatibility wrapper for <c>console.*</c> output. Prefer
     /// <see cref="JsRealm.ConsoleSink"/> for new host integrations.</summary>
     public Action<string, string> ConsoleSink
@@ -91,9 +103,10 @@ public sealed partial class JsRuntime
     /// <summary>Creates a runtime with a new realm in the same agent as this
     /// one: the two realms share the <c>Symbol.for</c> registry. Use it for
     /// realms a script can reach from this one, such as
-    /// <c>$262.createRealm()</c>. A runtime made with <c>new JsRuntime()</c>
-    /// shares nothing.</summary>
-    public JsRuntime CreateRuntimeInSameAgent() => new(Realm.SymbolRegistry) { SourceCache = SourceCache };
+    /// <c>$262.createRealm()</c>. The new runtime also takes this one's
+    /// <see cref="SourceCache"/> and <see cref="RegexCache"/>. A runtime made
+    /// with <c>new JsRuntime()</c> shares no registry and no regex cache.</summary>
+    public JsRuntime CreateRuntimeInSameAgent() => new(Realm.SymbolRegistry) { SourceCache = SourceCache, RegexCache = RegexCache };
 
     private JsRuntime(Dictionary<string, JsSymbol> symbolRegistry)
     {

@@ -3559,7 +3559,7 @@ public sealed partial class JsVm
 
                         try
                         {
-                            compiled = Starling.Js.Runtime.Regex.RegexBackendSelector.CompileCached(source, flags);
+                            compiled = _runtime.Realm.RegexMatcherCache.GetOrCompile(source, flags);
                         }
                         catch (RegexSyntaxException ex)
                         {

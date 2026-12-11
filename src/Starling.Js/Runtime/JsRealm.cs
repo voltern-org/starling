@@ -131,6 +131,13 @@ public sealed partial class JsRealm
     internal Dictionary<object, JsObject> TemplateObjectCache { get; } =
         new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
 
+    /// <summary>See <see cref="JsRuntime.RegexCache"/>.</summary>
+    internal Regex.RegexMatcherCache RegexMatcherCache
+    {
+        get => field ??= new(capacity: 64);
+        set;
+    }
+
     // §9.3.1 — Intrinsic prototypes. Populated by each intrinsic's Install pass.
     public JsObject ObjectPrototype { get; }
 

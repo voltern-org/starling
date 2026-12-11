@@ -286,7 +286,7 @@ public static class RegExpCtor
         IRegexMatcher compiled;
         try
         {
-            compiled = RegexBackendSelector.Compile(source, flags);
+            compiled = realm.RegexMatcherCache.GetOrCompile(source, flags);
         }
         catch (RegexSyntaxException ex)
         {
@@ -365,7 +365,7 @@ public static class RegExpCtor
         IRegexMatcher compiled;
         try
         {
-            compiled = RegexBackendSelector.Compile(source, flags);
+            compiled = realm.RegexMatcherCache.GetOrCompile(source, flags);
         }
         catch (RegexSyntaxException ex)
         {
@@ -1650,7 +1650,7 @@ public static class RegExpCtor
         IRegexMatcher compiled;
         try
         {
-            compiled = RegexBackendSelector.Compile(source, f);
+            compiled = realm.RegexMatcherCache.GetOrCompile(source, f);
         }
         catch (RegexSyntaxException ex)
         {

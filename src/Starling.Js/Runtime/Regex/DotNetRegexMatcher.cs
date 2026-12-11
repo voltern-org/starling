@@ -31,13 +31,22 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     // Null when the pattern has no '.' to rewrite.
     private readonly string? _bareDotSource;
     private NetRegex? _bareDotRegex;
-    private LineBreakScan? _lastScan;
+    private LineBreakScan? _lastShortScan;
+    private LongLineBreakScan? _lastLongScan;
 
     private static readonly System.Buffers.SearchValues<char> s_otherLineTerminators =
         System.Buffers.SearchValues.Create("\r\u2028\u2029");
 
     /// <summary>Whether <see cref="Input"/> has a line terminator other than \n.</summary>
     private sealed record LineBreakScan(string Input, bool HasOther);
+
+    /// <summary>A <see cref="LineBreakScan"/> for an input too long to keep
+    /// alive: a cached matcher can outlive every RegExp object and input that
+    /// used it.</summary>
+    private sealed record LongLineBreakScan(WeakReference<string> Input, bool HasOther);
+
+    // The longest input a matcher keeps alive for its scan cache.
+    private const int MaxStrongScanLength = 4096;
 
     // JS group index (0-based array over groups 0..CaptureCount) → resolver.
     // .NET numbers named groups after unnamed; JS numbers strictly
@@ -526,13 +535,29 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             return _regex;
         }
 
-        var scan = _lastScan;
-        if (scan is null || !ReferenceEquals(scan.Input, input))
+        bool hasOther;
+        if (input.Length <= MaxStrongScanLength)
         {
-            _lastScan = scan = new LineBreakScan(input, input.AsSpan().IndexOfAny(s_otherLineTerminators) >= 0);
+            var scan = _lastShortScan;
+            if (scan is null || !ReferenceEquals(scan.Input, input))
+            {
+                _lastShortScan = scan = new LineBreakScan(input, input.AsSpan().IndexOfAny(s_otherLineTerminators) >= 0);
+            }
+
+            hasOther = scan.HasOther;
+        }
+        else
+        {
+            var scan = _lastLongScan;
+            if (scan is null || !scan.Input.TryGetTarget(out var last) || !ReferenceEquals(last, input))
+            {
+                _lastLongScan = scan = new LongLineBreakScan(new WeakReference<string>(input), input.AsSpan().IndexOfAny(s_otherLineTerminators) >= 0);
+            }
+
+            hasOther = scan.HasOther;
         }
 
-        return scan.HasOther ? _regex : (_bareDotRegex ??= new NetRegex(_bareDotSource, _regex.Options));
+        return hasOther ? _regex : (_bareDotRegex ??= new NetRegex(_bareDotSource, _regex.Options));
     }
 
     // ------------------------------------------------------------------
