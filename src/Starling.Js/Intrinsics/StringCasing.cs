@@ -6,7 +6,9 @@ namespace Starling.Js.Intrinsics;
 /// <summary>Unicode Default Case Conversion for String.prototype
 /// toUpperCase/toLowerCase: SpecialCasing.txt full (1:many) mappings plus the
 /// language-independent Final_Sigma condition, layered over .NET's simple
-/// invariant mappings.</summary>
+/// invariant mappings. The tables also hold the simple mappings that .NET's
+/// invariant casing lacks: those of dotless i and long s, which it leaves
+/// out, and the letter pairs of Unicode 17.</summary>
 internal static class StringCasing
 {
     // SpecialCasing.txt unconditional uppercase full mappings.
@@ -115,6 +117,11 @@ internal static class StringCasing
         ['\u1FB7'] = "\u0391\u0342\u0399",
         ['\u1FC7'] = "\u0397\u0342\u0399",
         ['\u1FF7'] = "\u03A9\u0342\u0399",
+        ['\u0131'] = "\u0049",
+        ['\u017F'] = "\u0053",
+        ['\uA7CF'] = "\uA7CE",
+        ['\uA7D3'] = "\uA7D2",
+        ['\uA7D5'] = "\uA7D4",
     };
 
     // SpecialCasing.txt lowercase full mappings (all unconditional except
@@ -149,6 +156,9 @@ internal static class StringCasing
         ['\u1FBC'] = "\u1FB3",
         ['\u1FCC'] = "\u1FC3",
         ['\u1FFC'] = "\u1FF3",
+        ['\uA7CE'] = "\uA7CF",
+        ['\uA7D2'] = "\uA7D3",
+        ['\uA7D4'] = "\uA7D5",
     };
 
     internal static string ToUpperJs(string s)

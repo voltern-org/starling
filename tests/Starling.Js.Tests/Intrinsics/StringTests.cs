@@ -271,6 +271,16 @@ public class StringTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-string.prototype.touppercase", "String.prototype.toUpperCase")]
+    public void Case_conversion_maps_dotless_i_long_s_and_unicode_17_pairs()
+    {
+        // Expected values come from Node.js.
+        Eval("['\\u0131', '\\u017F', '\\uA7CF', '\\uA7D3', '\\uA7D5'].map(function (c) { return c.toUpperCase().charCodeAt(0).toString(16); }).join() + '|'"
+            + " + ['\\uA7CE', '\\uA7D2', '\\uA7D4'].map(function (c) { return c.toLowerCase().charCodeAt(0).toString(16); }).join() + '|' + '\\u0131\\u017F\\u00DF'.toUpperCase()")
+            .AsString.Should().Be("49,53,a7ce,a7d2,a7d4|a7cf,a7d3,a7d5|ISSS");
+    }
+
+    [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-getsubstitution", "GetSubstitution")]
     public void Replacement_tokens_substitute_and_stop_at_the_longest_string()
     {
