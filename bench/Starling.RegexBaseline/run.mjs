@@ -24,7 +24,9 @@ if (process.argv[2] === 'v8') {
         ['V8', [process.execPath, self, 'v8', fixtureName]],
         ['V8-interp-regex', [process.execPath, '--regexp-interpret-all', self, 'v8', fixtureName]],
         ['CoreCLR', managed, 'dotnet'], ['CoreCLR-Pike', managed, 'starling'],
-        ['NativeAOT', [native, fixture], 'dotnet'], ['NativeAOT-Pike', [native, fixture], 'starling']
+        ['NativeAOT', [native, fixture], 'dotnet'], ['NativeAOT-Pike', [native, fixture], 'starling'],
+        ['CoreCLR-GregsEx', managed, 'gregsex'], ['CoreCLR-GregsExAuto', managed, 'gregsex-auto'],
+        ['NativeAOT-GregsEx', [native, fixture], 'gregsex']
     ];
     const selected = process.argv[3]?.split(',');
     const configs = selected ? allConfigs.filter(([name]) => selected.includes(name)) : allConfigs;
@@ -40,14 +42,17 @@ if (process.argv[2] === 'v8') {
         for (let i = 0; i < configs.length; i++) {
             const [name, [command, ...args], backend] = configs[(i + 2 * pass) % configs.length];
             const env = {...process.env, STARLING_JS_JIT: 'tiered', STARLING_REGEX_ENGINE: backend ?? ''};
-            const lines = execFileSync(command, args, {encoding: 'utf8', env});
-            (runs[name] ??= []).push(lines.trim().split('\n').map(line => JSON.parse(line)));
+            const lines = execFileSync(command, args, {encoding: 'utf8', env}).trim().split('\n');
+            const counts = lines.filter(line => line.startsWith('#'));
+            (runs[name] ??= []).push(lines.filter(line => !line.startsWith('#')).map(line => JSON.parse(line)));
+            if (counts.length) (runs[name].fallbacks ??= []).push(...counts);
         }
     }
     const median = values => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
     const table = {};
     for (const [name, passes] of Object.entries(runs)) {
         const reference = runs.V8[0].map(r => r.name);
+        if (name !== 'V8' && !name.startsWith('V8-')) console.error(name, 'fallbacks', passes.fallbacks ?? []);
         for (const rows of passes) {
             const shared = rows.filter(r => !r.name.startsWith('matcher-spans-'));
             if (shared.map(r => r.name).join() !== reference.join()) throw Error('Incomplete run: ' + name);

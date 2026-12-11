@@ -15,6 +15,12 @@ internal enum RegexBackendKind
     /// keeps every JS-specific feature (u/v flags, property escapes, dotAll,
     /// non-ASCII ignoreCase) on the Pike VM, so semantics are preserved.</summary>
     DotNet,
+
+    /// <summary>GregsEx ECMAScript profile, interpreted, with a Pike VM fallback per pattern.</summary>
+    GregsEx,
+
+    /// <summary>GregsEx with automatic acceleration and, on a JIT runtime, compiled kernels.</summary>
+    GregsExAuto,
 }
 
 /// <summary>
@@ -50,8 +56,10 @@ public static class RegexBackendSelector
         {
             "starling" => RegexBackendKind.Starling,
             "dotnet" => RegexBackendKind.DotNet,
+            "gregsex" => RegexBackendKind.GregsEx,
+            "gregsex-auto" => RegexBackendKind.GregsExAuto,
             _ => throw new InvalidOperationException(
-                $"{EnvVar}='{raw}' is not a recognised regex engine. Allowed values: 'starling', 'dotnet'."),
+                $"{EnvVar}='{raw}' is not a recognised regex engine. Allowed values: 'starling', 'dotnet', 'gregsex', 'gregsex-auto'."),
         };
     }
 
@@ -76,6 +84,10 @@ public static class RegexBackendSelector
             RegexBackendKind.Starling => new StarlingRegexMatcher(pikeForm),
             RegexBackendKind.DotNet => DotNetRegexMatcher.TryCreate(pikeForm)
                 ?? (IRegexMatcher)new StarlingRegexMatcher(pikeForm),
+            RegexBackendKind.GregsEx => GregsExRegexMatcher.TryCreate(pikeForm, GregsEx.RegexExecutionMode.Interpreted)
+                ?? new StarlingRegexMatcher(pikeForm),
+            RegexBackendKind.GregsExAuto => GregsExRegexMatcher.TryCreate(pikeForm, GregsEx.RegexExecutionMode.Auto)
+                ?? new StarlingRegexMatcher(pikeForm),
             _ => throw new InvalidOperationException($"Unhandled regex engine: {kind}."),
         };
     }

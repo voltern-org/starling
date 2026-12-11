@@ -5,6 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
     <ProjectReference Include="..\Starling.RegExp\Starling.RegExp.csproj" />
+    <PackageReference Include="GregsEx" />
   </ItemGroup>
   <ItemGroup>
     <!-- The regex-backend parity tests drive both backends explicitly via the
