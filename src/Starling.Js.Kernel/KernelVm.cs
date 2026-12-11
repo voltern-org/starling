@@ -168,6 +168,11 @@ public sealed unsafe partial class KernelVm : IDisposable
 
     internal AtomTable Atoms { get; } = new();
 
+    /// <summary>Stops a running script. The interpreter reads it once in
+    /// 1,024 backward jumps and then throws <see cref="OperationCanceledException"/>
+    /// to the C# code that entered the VM.</summary>
+    public CancellationToken AbortToken { get; set; }
+
     /// <summary>Collections since the VM started.</summary>
     public long CollectionCount => _collections;
 

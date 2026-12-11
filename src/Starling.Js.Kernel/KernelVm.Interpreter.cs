@@ -38,6 +38,7 @@ public sealed unsafe partial class KernelVm
     private Value Execute<TMode>()
         where TMode : struct, IExecutionMode
     {
+        const int AbortCheckMask = 0x3FF;
         var frame = _frame;
         var block = frame->Code;
         var ip = frame->Ip;
@@ -53,6 +54,7 @@ public sealed unsafe partial class KernelVm
         Value* resultSlot;
         FrameFlags callFlags;
         Value result;
+        var backEdges = 0;
 
         while (true)
         {
@@ -701,8 +703,16 @@ public sealed unsafe partial class KernelVm
                     goto ReturnCommon;
 
                 case Op.Jump:
-                    ip += 4 + ReadI32(ip);
-                    continue;
+                    {
+                        var offset = ReadI32(ip);
+                        ip += 4 + offset;
+                        if (offset < 0)
+                        {
+                            goto BackEdge;
+                        }
+
+                        continue;
+                    }
 
                 case Op.JumpIfTrue:
                     {
@@ -712,6 +722,10 @@ public sealed unsafe partial class KernelVm
                         if (ToBoolean(condition))
                         {
                             ip += offset;
+                            if (offset < 0)
+                            {
+                                goto BackEdge;
+                            }
                         }
 
                         continue;
@@ -725,6 +739,10 @@ public sealed unsafe partial class KernelVm
                         if (!ToBoolean(condition))
                         {
                             ip += offset;
+                            if (offset < 0)
+                            {
+                                goto BackEdge;
+                            }
                         }
 
                         continue;
@@ -822,6 +840,11 @@ public sealed unsafe partial class KernelVm
 
                         *(long*)(record.AsCell + Cell.ForOfDone) = 1;
                         ip += doneOffset;
+                        if (doneOffset < 0)
+                        {
+                            goto BackEdge;
+                        }
+
                         continue;
                     }
 
@@ -871,6 +894,16 @@ public sealed unsafe partial class KernelVm
                 default:
                     throw new InvalidOperationException("The interpreter read an opcode outside the kernel subset.");
             }
+
+        BackEdge:
+            // Only a loop runs without a bound that the VM sets, so a
+            // backward jump is where the host can stop a script.
+            if ((++backEdges & AbortCheckMask) == 0)
+            {
+                AbortToken.ThrowIfCancellationRequested();
+            }
+
+            continue;
 
         CallCommon:
             {

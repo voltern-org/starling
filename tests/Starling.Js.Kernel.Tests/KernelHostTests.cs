@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using AwesomeAssertions;
 
 namespace Starling.Js.Kernel.Tests;
@@ -87,6 +88,86 @@ public class KernelHostTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public void A_host_method_called_on_a_host_object_of_another_type_throws_a_TypeError(bool stress)
+    {
+        using var vm = NewVm(stress);
+        Expose(vm, "host", new Counter());
+        Expose(vm, "e", new Emitter());
+
+        var result = Run(vm, """
+            (function () {
+              var r = 0;
+              try { host.add.call(e, 1); } catch (err) { r += 1; }
+              try { e.emit.call(host, 1); } catch (err) { r += 2; }
+              return r + host.add(4) * 10;
+            })()
+            """);
+
+        result.Should().Be(43);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void A_host_function_reads_a_missing_argument_as_undefined_and_returns_undefined_by_default(bool stress)
+    {
+        using var vm = NewVm(stress);
+        Expose(vm, "e", new Emitter());
+
+        var result = Run(vm, """
+            (function () {
+              var u, r = 0;
+              if (e.keep(7) === u) { r += 1; }
+              if (e.kept() === 7) { r += 2; }
+              if (e.keep() === u) { r += 4; }
+              if (e.kept() === u) { r += 8; }
+              if (e.on(function (x) { return x; }) === u) { r += 16; }
+              if (e.on() === u) { r += 32; }
+              return r;
+            })()
+            """);
+
+        result.Should().Be(63);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void A_host_function_that_calls_a_value_that_is_not_a_function_throws_a_TypeError(bool stress)
+    {
+        using var vm = NewVm(stress);
+        Expose(vm, "e", new Emitter());
+
+        var result = Run(vm, """
+            (function () {
+              var r = 0;
+              try { e.emit(1); } catch (err) { r += 1; }
+              e.on(1);
+              try { e.emit(1); } catch (err) { r += 2; }
+              e.on(function (x) { return x + 4; });
+              return r + e.emit(1) * 10;
+            })()
+            """);
+
+        result.Should().Be(53);
+    }
+
+    [TestMethod]
+    public void A_csharp_exception_in_a_host_function_reaches_the_caller_and_the_vm_still_runs()
+    {
+        using var vm = NewVm(stress: false);
+        Expose(vm, "host", new Counter());
+
+        // Counter.Add reads its argument as a number without a check.
+        var act = () => Run(vm, "(function () { try { return host.add(); } catch (e) { return 1; } })()");
+
+        act.Should().Throw<InvalidOperationException>();
+        Run(vm, "(function () { return host.add(3); })()").Should().Be(3);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void The_collector_frees_a_cycle_of_host_objects_and_listener_closures(bool stress)
     {
         using var vm = NewVm(stress);
@@ -160,6 +241,32 @@ public class KernelHostTests
         q.HasCell.Should().BeFalse();
         p.HasCell.Should().BeTrue();
         Run(vm, "(function () { return p.emit(1); })()").Should().Be(5);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void A_host_object_that_only_a_member_of_a_rooted_host_object_reaches_stays_usable(bool stress)
+    {
+        // No C# code holds P. Only a member of Q reaches the cell of P.
+        using var vm = NewVm(stress);
+        Expose(vm, "q", new Emitter());
+        KeepAnotherEmitterInQ(vm);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        vm.Collect();
+
+        Run(vm, "(function () { return q.kept().emit(1); })()").Should().Be(5);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void KeepAnotherEmitterInQ(KernelVm vm)
+    {
+        Expose(vm, "p", new Emitter());
+        Run(vm, "(function () { q.keep(p); p.on(function (x) { return x + 4; }); return 1; })()");
+        Hide(vm, "p");
     }
 
     [TestMethod]

@@ -105,6 +105,23 @@ public class KernelScriptTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void The_host_stops_a_loop_without_end_and_the_vm_runs_the_next_program(bool stress)
+    {
+        using var stop = new CancellationTokenSource();
+        using var vm = new KernelVm(new KernelOptions { Stress = stress }) { AbortToken = stop.Token };
+        var loop = Compile("(function () { var i = 0; for (;;) { i = (i + 1) | 0; } })()");
+        stop.Cancel();
+
+        var act = () => vm.RunNumber(loop);
+
+        act.Should().Throw<OperationCanceledException>();
+        vm.AbortToken = CancellationToken.None;
+        vm.RunNumber(Compile("(function () { var s = 0; for (var i = 0; i < 5000; i++) { s = (s + i) | 0; } return s; })()")).Should().Be(12497500);
+    }
+
+    [TestMethod]
     public void A_vm_runs_a_second_program_after_an_uncaught_throw()
     {
         using var vm = new KernelVm();

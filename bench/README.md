@@ -57,6 +57,20 @@ dotnet publish bench/Starling.NativeHeapProbe -c Release -r osx-arm64 -p:Publish
 artifacts/native-heap-probe/Starling.NativeHeapProbe
 ```
 
+`KernelCallBench` runs the `JsCallBench` scripts on the interpreter of
+`Starling.Js.Kernel`, with a new VM and heap for each run. The kernel runs only
+the opcodes these scripts use, and no engine code uses it. `HostCallBench`
+times a loop of 1,000,000 calls of a C# method and reads of a C# property on a
+host object. `EngineTable` runs it on the Starling JS engine as the bindings
+do: a plain wrapper, a native function on the prototype and a side table from
+the wrapper to the C# object. `EngineSubclass` uses a `JsObject` subclass.
+`Kernel` runs it on the kernel. `Jit` applies to the two engine cases.
+
+```bash
+dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*KernelCallBench*'
+dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*HostCallBench*'
+```
+
 `PaintBench` measures display-list build, not raster. `BackgroundPaintBench`
 times CPU raster of one full-viewport background at a 2x device scale: a 20px
 grid, a `cover` image, a repeating-linear stripe and a conic gradient, each

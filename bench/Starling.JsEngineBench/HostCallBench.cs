@@ -40,6 +40,7 @@ public class HostCallBench
     private Chunk _chunk = null!;
 
     /// <summary>Run the engine cases with the compiled tier. The kernel has none.</summary>
+    [Params(false, true)]
     public bool Jit;
 
     [GlobalSetup]
