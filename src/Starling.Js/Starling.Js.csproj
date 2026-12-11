@@ -12,5 +12,6 @@
     <InternalsVisibleTo Include="Starling.Js.Tests" />
     <!-- JsCallBench sets JitMode per benchmark case. -->
     <InternalsVisibleTo Include="Starling.JsEngineBench" />
+    <InternalsVisibleTo Include="Starling.Js.Kernel" />
   </ItemGroup>
 </Project>

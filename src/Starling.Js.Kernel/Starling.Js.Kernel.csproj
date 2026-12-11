@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A JS object model in native memory: 8-byte values, a mark-and-sweep
+    collector with precise roots, and an interpreter for a subset of the
+    Starling.Js bytecode. No engine code uses it yet.
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <!-- Cells live in native memory and are read through pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- KernelDoublesOnly=true stores every number as a double, to compare the two number encodings. -->
+    <DefineConstants Condition="'$(KernelDoublesOnly)' == 'true'">$(DefineConstants);KERNEL_DOUBLES_ONLY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Starling.Js\Starling.Js.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Starling.Js.Kernel.Tests" />
+    <InternalsVisibleTo Include="Starling.JsEngineBench" />
+  </ItemGroup>
+</Project>

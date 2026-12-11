@@ -34,6 +34,7 @@
     <Project Path="tests/Starling.Headless.Tests/Starling.Headless.Tests.csproj" />
     <Project Path="tests/Starling.Html.Tests/Starling.Html.Tests.csproj" />
     <Project Path="tests/Starling.Js.Test262.Tests/Starling.Js.Test262.Tests.csproj" />
+    <Project Path="tests/Starling.Js.Kernel.Tests/Starling.Js.Kernel.Tests.csproj" />
     <Project Path="tests/Starling.Js.Tests/Starling.Js.Tests.csproj" />
     <Project Path="tests/Starling.Layout.Tests/Starling.Layout.Tests.csproj" />
     <Project Path="tests/Starling.Mcp.Tests/Starling.Mcp.Tests.csproj" />
@@ -59,6 +60,7 @@
   <Project Path="src/Starling.Headless/Starling.Headless.csproj" />
   <Project Path="src/Starling.Html/Starling.Html.csproj" />
   <Project Path="src/Starling.Js/Starling.Js.csproj" />
+  <Project Path="src/Starling.Js.Kernel/Starling.Js.Kernel.csproj" />
   <Project Path="src/Starling.Js.Hosting/Starling.Js.Hosting.csproj" />
   <Project Path="src/Starling.Layout/Starling.Layout.csproj" />
   <Project Path="src/Starling.Native/Starling.Native.csproj" />

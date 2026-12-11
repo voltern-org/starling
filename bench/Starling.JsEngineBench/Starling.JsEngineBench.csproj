@@ -16,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Starling.Js\Starling.Js.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Js.Kernel\Starling.Js.Kernel.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Scripts\*.js" CopyToOutputDirectory="PreserveNewest" />

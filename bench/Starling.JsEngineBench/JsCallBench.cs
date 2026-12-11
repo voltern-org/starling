@@ -21,9 +21,9 @@ namespace Starling.JsEngineBench;
 [MemoryDiagnoser]
 public class JsCallBench
 {
-    private sealed record Script(string Source, double Expected);
+    internal sealed record Script(string Source, double Expected);
 
-    private static readonly FrozenDictionary<string, Script> Scripts = new Dictionary<string, Script>
+    internal static readonly FrozenDictionary<string, Script> Scripts = new Dictionary<string, Script>
     {
         ["calls"] = new("""
             (function () {
