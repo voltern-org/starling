@@ -49,13 +49,13 @@ public class Test262Tests
     // 0 = report-only.
     private const double LanguageFloor = 99.99d;
 
-    private const double BuiltInsFloor = 99.99d;
+    private const double BuiltInsFloor = 99.41d;
 
-    private const double Intl402Floor = 100d;
+    private const double Intl402Floor = 99.76d;
 
     private const double AnnexBFloor = 99.92d;
 
-    private const double StagingFloor = 100d;
+    private const double StagingFloor = 99.92d;
 
     [TestMethod]
     public void Conformance_default_scope() =>

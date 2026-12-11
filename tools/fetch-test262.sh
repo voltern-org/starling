@@ -7,7 +7,7 @@
 set -euo pipefail
 
 # Pinned for reproducible pass-rate measurement. Bump deliberately.
-TEST262_SHA="c42f56da60d2df4c6e3dd74848b2b38a6c313a50"
+TEST262_SHA="a0d14da652463c0e3f2c8503d0f164a39ba6787d"
 REPO="https://github.com/tc39/test262.git"
 
 root="$(git rev-parse --show-toplevel)"
