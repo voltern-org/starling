@@ -168,12 +168,21 @@ public sealed unsafe partial class KernelVm
         ArgumentNullException.ThrowIfNull(chunk);
         ObjectDisposedException.ThrowIf(_disposed, this);
         var block = CodeBlockFor(chunk);
+
+        // A program has no function cell, so it has no upvalues to read.
+        if (block->MaxUpvalue >= 0)
+        {
+            throw new KernelUnsupportedException("A program that reads an upvalue is outside the kernel subset.");
+        }
+
+        // Under a running JS frame a thrown value goes on to that frame.
+        var outermost = _frame == _frames;
         Value result;
         try
         {
             result = Enter(block, null, GlobalValue, null, 0, FrameFlags.None);
         }
-        catch (JsThrowSignal) when (_frame == _frames)
+        catch (JsThrowSignal) when (outermost)
         {
             throw Uncaught();
         }
@@ -187,11 +196,12 @@ public sealed unsafe partial class KernelVm
     /// thrown value goes on to that frame. Otherwise C# code gets it.</summary>
     internal Value CallFromHost(Value callee, Value thisValue, Value* args, int argc)
     {
+        var outermost = _frame == _frames;
         try
         {
             return CallFunction(callee, thisValue, args, argc);
         }
-        catch (JsThrowSignal) when (_frame == _frames)
+        catch (JsThrowSignal) when (outermost)
         {
             throw Uncaught();
         }

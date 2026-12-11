@@ -249,6 +249,21 @@ internal static class KernelScripts
                   return s;
                 })()
                 """, 85475),
+            ["setter_recursion_caught"] = ("""
+                (function () {
+                  class A { set x(v) { this.x = v + 1; } self() { return A; } }
+                  var a = new A();
+                  try { a.x = 1; } catch (e) { return 5; }
+                  return 0;
+                })()
+                """, 5),
+            ["getter_recursion_caught"] = ("""
+                (function () {
+                  class A { get x() { return this.x + 1; } self() { return A; } }
+                  var a = new A();
+                  try { return a.x; } catch (e) { return 6; }
+                })()
+                """, 6),
             ["forof_early_return"] = ("""
                 (function () {
                   function first(a, limit) { for (var x of a) { if (x > limit) return x; } return -1; }

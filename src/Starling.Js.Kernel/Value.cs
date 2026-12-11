@@ -27,11 +27,16 @@ internal readonly struct Value : IEquatable<Value>
     internal const ulong UninitializedBits = 0x1A;
     internal const ulong PoisonBits = 0x22;
 
+    /// <summary>False in the build that stores every number as a double.</summary>
+    internal static bool HasInt32
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #if KERNEL_DOUBLES_ONLY
-    internal const bool HasInt32 = false;
+        get => false;
 #else
-    internal const bool HasInt32 = true;
+        get => true;
 #endif
+    }
 
     public readonly ulong Bits;
 

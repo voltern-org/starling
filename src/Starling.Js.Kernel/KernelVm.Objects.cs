@@ -177,14 +177,19 @@ public sealed unsafe partial class KernelVm
     internal void DefineOwn(byte* obj, int atom, Value value, byte flags = Shape.DefaultData)
     {
         var shape = ShapeOf(obj);
-        if (shape.TryLookup(atom, out var slot, out _))
-        {
-            *SlotAddress(obj, shape, slot) = value;
-        }
-        else
+        if (!shape.TryLookup(atom, out var slot, out var existing))
         {
             AddProperty(obj, shape, atom, flags, value);
+            return;
         }
+
+        // The slot of an accessor property holds an Accessor cell, which a getter cache reads as one.
+        if ((existing & Shape.Accessor) != 0)
+        {
+            throw new KernelUnsupportedException("Redefining an accessor as a data property is outside the kernel subset.");
+        }
+
+        *SlotAddress(obj, shape, slot) = value;
     }
 
     /// <summary>

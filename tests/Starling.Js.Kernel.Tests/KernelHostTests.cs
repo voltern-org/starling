@@ -212,6 +212,25 @@ public class KernelHostTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void A_host_function_that_calls_itself_without_end_throws_a_RangeError(bool stress)
+    {
+        using var vm = NewVm(stress);
+        Expose(vm, "e", new Emitter());
+
+        var result = Run(vm, """
+            (function () {
+              e.on(e.emit);
+              try { e.emit(1); } catch (err) { return 7; }
+              return 0;
+            })()
+            """);
+
+        result.Should().Be(7);
+    }
+
+    [TestMethod]
     public void A_throw_in_a_listener_reaches_csharp_code_that_called_it()
     {
         using var vm = NewVm(stress: false);

@@ -9,6 +9,8 @@
     <!-- Cells live in native memory and are read through pointers. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- In unsafe code the compiler only warns when a handle outlives its scope. Keep that an error. -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS9080</WarningsAsErrors>
     <!-- KernelDoublesOnly=true stores every number as a double, to compare the two number encodings. -->
     <DefineConstants Condition="'$(KernelDoublesOnly)' == 'true'">$(DefineConstants);KERNEL_DOUBLES_ONLY</DefineConstants>
   </PropertyGroup>

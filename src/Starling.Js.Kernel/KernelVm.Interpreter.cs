@@ -1221,6 +1221,39 @@ public sealed unsafe partial class KernelVm
     }
 
     /// <summary>
+    /// True when a frame of this entry has a catch or finally block for the
+    /// value in flight. It runs as an exception filter, while the frames of
+    /// nested entries are still on the stack, so it changes nothing. A nested
+    /// entry that cannot handle the value then lets it pass without a
+    /// rethrow, and a throw at any depth of C# recursion unwinds once.
+    /// </summary>
+    private bool HasHandler(Frame* entry)
+    {
+        // The try records of this entry end where those of the next entry start.
+        var end = _tryTop;
+        for (var frame = entry + 1; frame <= _frame; frame++)
+        {
+            if ((frame->Flags & FrameFlags.Entry) != 0)
+            {
+                end = frame->TryBase;
+                break;
+            }
+        }
+
+        for (var i = end - 1; i >= entry->TryBase; i--)
+        {
+            var record = _tries + i;
+            if ((record->Phase == TryPhase.Body && record->CatchIp != null)
+                || (record->FinallyIp != null && record->Phase != TryPhase.Finally))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Finds the handler for the thrown value in flight, from the current
     /// frame down to <paramref name="entry"/>. On true the current frame and
     /// its saved position are the handler's. On false the frames from
@@ -1276,6 +1309,7 @@ public sealed unsafe partial class KernelVm
     private Value Enter(CodeBlock* block, byte* function, Value thisValue, Value* args, int argc, FrameFlags flags)
     {
         ThrowIfCollecting();
+        EnsureNativeStack();
         var savedSp = _sp;
         var savedTry = _tryTop;
         var savedFrame = _frame;
@@ -1316,11 +1350,13 @@ public sealed unsafe partial class KernelVm
                 {
                     return _stress ? Execute<CheckedMode>() : Execute<FastMode>();
                 }
-                catch (JsThrowSignal)
+                catch (JsThrowSignal) when (HasHandler(entry))
                 {
+                    // The nested entries above this one have restored their
+                    // state, so the frames of this entry are current again.
                     if (!Unwind(entry))
                     {
-                        throw;
+                        throw new InvalidOperationException("The handler of a thrown value is gone.");
                     }
                 }
             }
@@ -1331,6 +1367,19 @@ public sealed unsafe partial class KernelVm
             _sp = savedSp;
             _tryTop = savedTry;
             _handleTop = savedHandles;
+        }
+    }
+
+    /// <summary>
+    /// A getter, a setter or a host function re-enters the interpreter on the
+    /// C# stack. A script controls how deep that goes, so the depth ends in a
+    /// RangeError before the C# stack does.
+    /// </summary>
+    private void EnsureNativeStack()
+    {
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw RangeError("Maximum call stack size exceeded");
         }
     }
 
@@ -1379,6 +1428,7 @@ public sealed unsafe partial class KernelVm
             // Lay out the receiver, the arguments and a result slot on the VM
             // stack, where a native expects them.
             ThrowIfCollecting();
+            EnsureNativeStack();
             var savedSp = _sp;
             var savedHandles = _handleTop;
             if (savedSp + argc + 2 > _stackLimit)

@@ -97,6 +97,14 @@ public class KernelScriptTests
     }
 
     [TestMethod]
+    public void A_class_that_redefines_an_accessor_as_a_method_is_rejected()
+    {
+        var act = () => Run("(function () { class A { get x() { return 1; } x() { return A; } } return new A().x(); })()", stress: false);
+
+        act.Should().Throw<KernelUnsupportedException>();
+    }
+
+    [TestMethod]
     public void A_vm_runs_a_second_program_after_an_uncaught_throw()
     {
         using var vm = new KernelVm();

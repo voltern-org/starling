@@ -9,8 +9,9 @@ namespace Starling.Js.Kernel;
 public sealed record KernelOptions
 {
     /// <summary>The collector runs when this many bytes were allocated since
-    /// the last collection, or as many as survived it if that is more.</summary>
-    public int CollectionFloorBytes { get; init; } = 1 << 20;
+    /// the last collection, or as many as survived it if that is more. The
+    /// default is the size of one heap block.</summary>
+    public int CollectionFloorBytes { get; init; } = 1 << 16;
 
     /// <summary>Collect before every allocation, overwrite freed cells, and
     /// check after each collection that no live cell or root refers to a freed
