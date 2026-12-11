@@ -59,6 +59,12 @@ public sealed class JsArray : JsObject
 
     public JsArray(JsRealm realm) : base(realm.ArrayPrototype) { _realm = realm; UseArrayStorage(); }
 
+    internal JsArray(JsRealm realm, JsValue onlyElement) : this(realm)
+    {
+        _items = new ElementStore(onlyElement);
+        _length = 1;
+    }
+
     /// <summary>%Array.prototype% is itself an array exotic object (§23.1.3)
     /// — this overload exists for realm bootstrap, before
     /// <see cref="JsRealm.ArrayPrototype"/> is assigned.</summary>
@@ -1322,6 +1328,12 @@ public sealed class JsArray : JsObject
             _buf = [];
             _head = 0;
             Count = 0;
+        }
+
+        public ElementStore(JsValue onlyElement)
+        {
+            _buf = [onlyElement];
+            Count = 1;
         }
 
         public int Count { get; private set; }

@@ -599,6 +599,12 @@ public static class RegExpCtor
         return first;
     }
 
+    private static readonly Shape MatchArrayShape = Shape.ArrayRoot
+        .Transition("index", Shape.DefaultData)
+        .Transition("input", Shape.DefaultData)
+        .Transition("groups", Shape.DefaultData);
+    private static readonly Shape IndexedMatchArrayShape = MatchArrayShape.Transition("indices", Shape.DefaultData);
+
     // Build the §22.2.7.2 result array from a span buffer already filled by
     // IRegexMatcher.ExecSpans. spanBuffer holds (start,end) pairs for groups
     // 0..CaptureCount, with (-1,-1) for a non-participating group. Substrings
@@ -608,23 +614,26 @@ public static class RegExpCtor
     private static JsArray BuildMatchArrayFromSpans(JsRealm realm, JsRegExp re, string input, int[] spanBuffer)
     {
         int captureCount = re.Compiled.CaptureCount;
-        // Pre-size: group 0 + each capture group.
-        var arr = new JsArray(realm, captureCount + 1);
-        // index 0 = full match, then group captures.
         int m0s = spanBuffer[0];
         int m0e = spanBuffer[1];
-        arr.Push(JsValue.String(m0s < 0 ? string.Empty : input.Substring(m0s, m0e - m0s)));
-        for (var i = 1; i <= captureCount; i++)
+        var fullMatch = JsValue.String(m0s < 0 ? string.Empty : input.Substring(m0s, m0e - m0s));
+        JsArray arr;
+        if (captureCount == 0)
         {
-            int gs = spanBuffer[i * 2];
-            int ge = spanBuffer[i * 2 + 1];
-            arr.Push(gs < 0 ? JsValue.Undefined : JsValue.String(input.Substring(gs, ge - gs)));
+            arr = new JsArray(realm, fullMatch);
         }
-        // index / input / groups
-        arr.DefineOwnProperty("index",
-            PropertyDescriptor.Data(JsValue.Number(m0s), writable: true, enumerable: true, configurable: true));
-        arr.DefineOwnProperty("input",
-            PropertyDescriptor.Data(JsValue.String(input), writable: true, enumerable: true, configurable: true));
+        else
+        {
+            arr = new JsArray(realm, captureCount + 1);
+            arr.Push(fullMatch);
+            for (var i = 1; i <= captureCount; i++)
+            {
+                int gs = spanBuffer[i * 2];
+                int ge = spanBuffer[i * 2 + 1];
+                arr.Push(gs < 0 ? JsValue.Undefined : JsValue.String(input.Substring(gs, ge - gs)));
+            }
+        }
+
         // §22.2.7.2: groups is OrdinaryObjectCreate(null) when the pattern
         // has named groups, else undefined — but always an own property.
         JsValue groups = JsValue.Undefined;
@@ -642,8 +651,6 @@ public static class RegExpCtor
             }
             groups = JsValue.Object(g);
         }
-        arr.DefineOwnProperty("groups",
-            PropertyDescriptor.Data(groups, writable: true, enumerable: true, configurable: true));
 
         if ((re.Flags & RegexFlags.HasIndices) != 0)
         {
@@ -682,8 +689,11 @@ public static class RegExpCtor
             indicesArr.DefineOwnProperty("groups",
                 PropertyDescriptor.Data(indexGroups is null ? JsValue.Undefined : JsValue.Object(indexGroups),
                     writable: true, enumerable: true, configurable: true));
-            arr.DefineOwnProperty("indices",
-                PropertyDescriptor.Data(JsValue.Object(indicesArr), writable: true, enumerable: true, configurable: true));
+            arr.AdoptShape(IndexedMatchArrayShape, [JsValue.Number(m0s), JsValue.String(input), groups, JsValue.Object(indicesArr)]);
+        }
+        else
+        {
+            arr.AdoptShape(MatchArrayShape, [JsValue.Number(m0s), JsValue.String(input), groups]);
         }
         return arr;
     }
