@@ -695,6 +695,18 @@ public class RegExpTests
             JSON.stringify(["a,b".split(/,/y), "ab".split(/(?:)/y), /,/y[Symbol.split]("a,b,c", 2)]);
             """).AsString.Should().Be("""[["a","b"],["a","b"],["a","b"]]""");
 
+    [Spec("tc39-regexp-legacy-features", "https://github.com/tc39/proposal-regexp-legacy-features", "Additional properties of the RegExp constructor")]
+    [SpecFact]
+    public void Legacy_statics_keep_the_matched_captures()
+        => Run("""
+            /(\d{4})-(\d{2})-(\d{2})/.exec('on 2026-12-11!');
+            RegExp.input = 'zzzzzzzzzzzzzzzz';
+            const afterInput = [RegExp.$1, RegExp.$3, RegExp.lastParen, RegExp.input].join();
+            /(a)(b)(c)(d)(e)(f)(g)(h)(i)/.exec('abcdefghi');
+            /(x)(y)?/.exec('-x-');
+            [afterInput, RegExp.$1, RegExp.$2, RegExp.$9, RegExp.lastParen].join('|');
+            """).AsString.Should().Be("2026,11,11,zzzzzzzzzzzzzzzz|x|||x");
+
     private static JsValue Run(string src)
     {
         var program = new JsParser(src).ParseProgram();

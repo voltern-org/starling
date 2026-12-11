@@ -28,12 +28,54 @@ public sealed partial class JsRealm
     /// until the first match. Updated by the builtin exec path only (a
     /// user-overridden exec does not update legacy state, matching the
     /// legacy-RegExp-features proposal).</summary>
-    public LegacyMatchState? LegacyRegExpMatch { get; set; }
+    internal LegacyMatchState? LegacyRegExpMatch { get; set; }
 
-    /// <summary>Snapshot backing the legacy RegExp statics.</summary>
-    public sealed record LegacyMatchState(string Input, int MatchStart, int MatchEnd, string?[] Captures)
+    /// <summary>State behind the legacy RegExp statics. The builtin exec path
+    /// overwrites one instance per realm and slices a capture only when a
+    /// static reads it, so a match allocates no capture strings here.</summary>
+    internal sealed class LegacyMatchState
     {
-        public static readonly LegacyMatchState Empty = new("", 0, 0, []);
+        public static readonly LegacyMatchState Empty = new();
+
+        private string _matchedInput = "";
+        private int[] _captureSpans = [];
+
+        /// <summary><c>RegExp.input</c>; a script can assign it without
+        /// changing the captures.</summary>
+        public string Input { get; internal set; } = "";
+
+        public int MatchStart { get; private set; }
+
+        public int MatchEnd { get; private set; }
+
+        public int CaptureCount { get; private set; }
+
+        /// <summary>The text of capture <paramref name="index"/> (0-based), or
+        /// null when the group did not participate.</summary>
+        public string? Capture(int index)
+        {
+            var cs = _captureSpans[2 * index];
+            var ce = _captureSpans[(2 * index) + 1];
+            return cs >= 0 && ce >= cs ? _matchedInput[cs..ce] : null;
+        }
+
+        /// <summary>Overwrites this state with a match. <paramref name="spans"/>
+        /// holds (start, end) pairs for groups 0..<paramref name="captureCount"/>.</summary>
+        internal void Record(string input, ReadOnlySpan<int> spans, int captureCount)
+        {
+            var captureLength = 2 * captureCount;
+            if (_captureSpans.Length < captureLength)
+            {
+                _captureSpans = new int[captureLength];
+            }
+
+            spans.Slice(2, captureLength).CopyTo(_captureSpans);
+            _matchedInput = input;
+            Input = input;
+            MatchStart = spans[0];
+            MatchEnd = spans[1];
+            CaptureCount = captureCount;
+        }
     }
 
     /// <summary>Host hook for WHATWG Console Standard §2.3 printer output.</summary>

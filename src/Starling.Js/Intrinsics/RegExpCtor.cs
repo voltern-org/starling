@@ -652,15 +652,14 @@ public static class RegExpCtor
         JsValue groups = JsValue.Undefined;
         if (re.Compiled.NamedCaptures.Count > 0)
         {
+            // The fresh array is dense, so each named entry shares the string
+            // already pushed for its numbered group.
             var g = new JsObject(null);
             foreach (var (name, first) in re.Compiled.NamedCaptures)
             {
                 var idx = ParticipatingGroup(re.Compiled.GroupNames, spanBuffer, name, first);
-                int gs = spanBuffer[idx * 2];
-                int ge = spanBuffer[idx * 2 + 1];
                 g.DefineOwnProperty(name,
-                    PropertyDescriptor.Data(gs < 0 ? JsValue.Undefined : JsValue.String(input.Substring(gs, ge - gs)),
-                        writable: true, enumerable: true, configurable: true));
+                    PropertyDescriptor.Data(arr[idx], writable: true, enumerable: true, configurable: true));
             }
             groups = JsValue.Object(g);
         }
@@ -1861,16 +1860,14 @@ public static class RegExpCtor
 
     private static void RecordLegacyMatch(JsRealm realm, JsRegExp re, string input, int[] spanBuffer)
     {
-        var captures = new string?[re.Compiled.CaptureCount];
-        for (var i = 1; i <= re.Compiled.CaptureCount; i++)
+        var state = realm.LegacyRegExpMatch;
+        if (state is null || ReferenceEquals(state, JsRealm.LegacyMatchState.Empty))
         {
-            var cs = spanBuffer[2 * i];
-            var ce = spanBuffer[(2 * i) + 1];
-            captures[i - 1] = cs >= 0 && ce >= cs ? input[cs..ce] : null;
+            state = new JsRealm.LegacyMatchState();
+            realm.LegacyRegExpMatch = state;
         }
 
-        realm.LegacyRegExpMatch = new JsRealm.LegacyMatchState(
-            input, spanBuffer[0], spanBuffer[1], captures);
+        state.Record(input, spanBuffer, re.Compiled.CaptureCount);
     }
 
     private static void InstallLegacyStatics(JsRealm realm, JsNativeFunction ctor)
@@ -1903,7 +1900,13 @@ public static class RegExpCtor
         {
             var st = Require(thisV);
             var v = JsValue.ToStringValue(args.Length > 0 ? args[0] : JsValue.Undefined);
-            realm.LegacyRegExpMatch = st with { Input = v };
+            if (ReferenceEquals(st, JsRealm.LegacyMatchState.Empty))
+            {
+                st = new JsRealm.LegacyMatchState();
+                realm.LegacyRegExpMatch = st;
+            }
+
+            st.Input = v;
             return JsValue.Undefined;
         });
         var inputDesc = PropertyDescriptor.Accessor(inputGet, inputSet);
@@ -1913,9 +1916,9 @@ public static class RegExpCtor
         Getter("lastMatch", st => SafeSlice(st.Input, st.MatchStart, st.MatchEnd), "$&");
         Getter("lastParen", st =>
         {
-            for (var i = st.Captures.Length - 1; i >= 0; i--)
+            for (var i = st.CaptureCount - 1; i >= 0; i--)
             {
-                if (st.Captures[i] is { } c)
+                if (st.Capture(i) is { } c)
                 {
                     return c;
                 }
@@ -1929,7 +1932,7 @@ public static class RegExpCtor
         {
             var idx = n - 1;
             Getter("$" + n.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                st => idx < st.Captures.Length ? st.Captures[idx] ?? "" : "");
+                st => idx < st.CaptureCount ? st.Capture(idx) ?? "" : "");
         }
 
         static string SafeSlice(string input, int start, int end)
