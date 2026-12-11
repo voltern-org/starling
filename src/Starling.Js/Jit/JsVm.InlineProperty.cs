@@ -35,8 +35,8 @@ public sealed partial class JsVm
         return false;
     }
 
-    /// <summary>The StoreSlot hit of <see cref="JitStoreProperty"/>. False,
-    /// with nothing changed, on any other receiver or cache state.</summary>
+    /// <summary>The StoreSlot and StoreAdd hits of <see cref="JitStoreProperty"/>.
+    /// False, with nothing changed, on any other receiver or cache state.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool JitTryStoreSlot(CallFrame frame, ref JsValue obj, ref JsValue value, int cacheId)
     {
@@ -45,11 +45,21 @@ public sealed partial class JsVm
             var o = obj.AsObject;
             ref readonly var ic = ref frame.Chunk.Caches[cacheId];
             var sh = o.Shape;
-            if (sh is not null && ReferenceEquals(sh, ic.Shape) && ic.Kind == InlineCacheKind.StoreSlot
-                && o.SupportsInlineCache)
+            if (sh is not null && ReferenceEquals(sh, ic.Shape) && o.SupportsInlineCache)
             {
-                o.WriteSlot(ic.Slot, value);
-                return true;
+                if (ic.Kind == InlineCacheKind.StoreSlot)
+                {
+                    o.WriteSlot(ic.Slot, value);
+                    return true;
+                }
+
+                if (ic.Kind == InlineCacheKind.StoreAdd
+                    && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch
+                    && !o.HasUnshadowedNames)
+                {
+                    o.FastAdd(ic.NextShape!, ic.Slot, value);
+                    return true;
+                }
             }
         }
 

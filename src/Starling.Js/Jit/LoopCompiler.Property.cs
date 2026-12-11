@@ -56,7 +56,7 @@ internal sealed partial class LoopCompiler
         return loaded;
     }
 
-    /// <summary>Emits the inline slot write of a StoreProperty with a cache.
+    /// <summary>Emits the inline slot write or add of a StoreProperty with a cache.
     /// On a hit the code branches to the returned label, which the caller
     /// marks after its helper call. Null when the site has no cache.</summary>
     private Label? EmitTryStoreSlot(Insn insn, int top)

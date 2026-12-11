@@ -90,6 +90,23 @@ public class InlinePropertyJitTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinaryset", "10.1.9.1 OrdinarySet")]
+    public void Adds_in_a_constructor_stop_when_the_prototype_gains_a_setter()
+    {
+        var result = AssertSameUnderJit("""
+            function Point(x, y) { this.x = x; this.y = y; }
+            var sum = 0, hits = 0;
+            for (var i = 0; i < 3000; i++) {
+              if (i === 2000) { Object.defineProperty(Point.prototype, 'y', { set(v) { hits++; } }); }
+              var p = new Point(i, 1);
+              sum += p.x + (p.y === undefined ? 0 : p.y);
+            }
+            var result = sum + ' ' + hits + ' ' + Object.keys(p).join('');
+            """);
+        result.Should().Be("4500500 1000 x");
+    }
+
+    [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaluatecall", "13.3.6.2 EvaluateCall")]
     public void A_failed_call_names_the_property_that_compiled_code_read_last()
     {
