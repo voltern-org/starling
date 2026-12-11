@@ -409,7 +409,7 @@ public static class RegExpCtor
         // read (and any valueOf coercion) is observable even when the regexp
         // is neither global nor sticky. The flags and matcher are read after
         // it, because that coercion can recompile R.
-        var lastIndex = ToLengthObservable(realm, AbstractOperations.Get(vm, re, "lastIndex"));
+        var lastIndex = ToLengthObservable(realm, re.HasPristineShape ? re.ReadSlot(0) : AbstractOperations.Get(vm, re, "lastIndex"));
         var advancing = (re.Flags & (RegexFlags.Global | RegexFlags.Sticky)) != 0;
         if (!advancing)
         {
@@ -477,6 +477,14 @@ public static class RegExpCtor
     /// property was made non-writable) is a TypeError.</summary>
     internal static void SetLastIndexOrThrow(JsRealm realm, JsObject re, double value)
     {
+        // The pristine shape holds lastIndex as a writable own data property
+        // at slot 0, where Set has no observable step beyond the write.
+        if (re is JsRegExp { HasPristineShape: true } pristine)
+        {
+            pristine.WriteSlot(0, JsValue.Number(value));
+            return;
+        }
+
         if (!AbstractOperations.Set(realm.ActiveVm, re, "lastIndex", JsValue.Number(value)))
         {
             throw new JsThrow(realm.NewTypeError("Cannot assign to read only property 'lastIndex'"));
@@ -895,6 +903,23 @@ public static class RegExpCtor
 
     private static bool ExecStillBuiltin(JsRealm realm)
     {
+        if (realm.RegExpPrototype.DictionaryProperties is { } map)
+        {
+            if (!map.TryGetDataAt(realm.RegExpExecIndex, realm.RegExpExecLayout, out var exec))
+            {
+                var index = map.IndexOf("exec");
+                if (index < 0 || !map.TryGetDataAt(index, map.Layout, out exec))
+                {
+                    return false;
+                }
+
+                realm.RegExpExecIndex = index;
+                realm.RegExpExecLayout = map.Layout;
+            }
+
+            return exec.IsObject && ReferenceEquals(exec.AsObject, realm.RegExpBuiltinExec);
+        }
+
         var ed = realm.RegExpPrototype.GetOwnPropertyDescriptor("exec");
         return ed is { IsAccessor: false } d && d.Value.IsObject
             && ReferenceEquals(d.Value.AsObject, realm.RegExpBuiltinExec);

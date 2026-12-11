@@ -349,6 +349,24 @@ public class RegExpTests
             [rx().test('a'), 'a'.replace(rx(), 'b'), log.join()].join(';');
             """).AsString.Should().Be("true;b;get,get,get");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype.test", "22.2.6.16 RegExp.prototype.test")]
+    [SpecFact]
+    public void Test_and_exec_see_exec_replaced_after_warm_calls()
+        => Run("""
+            var r = /a/g, out = [];
+            function run() { r.lastIndex = 0; return r.test('a') + '/' + (r.exec('a') === null) + '/' + r.lastIndex; }
+            for (var i = 0; i < 2000; i++) { run(); }
+            out.push(run());
+            var builtin = RegExp.prototype.exec;
+            RegExp.prototype.exec = function () { return null; };
+            out.push(run());
+            delete RegExp.prototype.exec;
+            try { run(); } catch (e) { out.push(e.constructor.name); }
+            RegExp.prototype.exec = builtin;
+            out.push(run());
+            out.join(';');
+            """).AsString.Should().Be("true/true/0;false/true/0;TypeError;true/true/0");
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexp.prototype-@@split", "22.2.6.14 RegExp.prototype [ @@split ]")]
     [SpecFact]
     public void Split_empty_unicode_separator_does_not_split_surrogate_pair()

@@ -409,9 +409,11 @@ internal enum InlineCacheKind : byte
     ProtoSlot,
 
     /// <summary>Read of a data property that a dictionary-mode prototype holds:
-    /// <see cref="InlineCache.Target"/> is the holder. The value is looked up
-    /// in the holder on every hit, because a write to an existing dictionary
-    /// data property does not bump the epoch.</summary>
+    /// <see cref="InlineCache.Target"/> is the holder, <see cref="InlineCache.Slot"/>
+    /// its entry index and <see cref="InlineCache.Layout"/> the holder's
+    /// <see cref="PropertyMap.Layout"/>. The value is read from the entry on
+    /// every hit, because a write to an existing dictionary data property does
+    /// not bump the epoch.</summary>
     ProtoDictionaryData,
 
     /// <summary>Read of an accessor property that a prototype holds:
@@ -468,6 +470,9 @@ internal readonly struct InlineCache
     /// <summary><see cref="JsObject.ProtoEpoch"/> when the entry was filled.</summary>
     public readonly int Epoch;
 
+    /// <summary>Holder layout for <see cref="InlineCacheKind.ProtoDictionaryData"/>.</summary>
+    public readonly int Layout;
+
     /// <summary>Shape the receiver must have. Null only when empty.</summary>
     public readonly Shape? Shape;
 
@@ -479,9 +484,10 @@ internal readonly struct InlineCache
 
     public readonly Shape? NextShape;
 
-    private InlineCache(InlineCacheKind kind, Shape shape, int slot, int epoch, JsObject? proto, JsObject? target, Shape? nextShape)
+    private InlineCache(InlineCacheKind kind, Shape shape, int slot, int epoch, JsObject? proto, JsObject? target, Shape? nextShape, int layout)
     {
         Kind = kind;
+        Layout = layout;
         Shape = shape;
         Slot = slot;
         Epoch = epoch;
@@ -491,24 +497,24 @@ internal readonly struct InlineCache
     }
 
     public static InlineCache OwnSlot(Shape shape, int slot)
-        => new(InlineCacheKind.OwnSlot, shape, slot, 0, null, null, null);
+        => new(InlineCacheKind.OwnSlot, shape, slot, 0, null, null, null, 0);
 
     public static InlineCache ProtoSlot(Shape shape, JsObject proto, int epoch, JsObject holder, int slot)
-        => new(InlineCacheKind.ProtoSlot, shape, slot, epoch, proto, holder, null);
+        => new(InlineCacheKind.ProtoSlot, shape, slot, epoch, proto, holder, null, 0);
 
-    public static InlineCache ProtoDictionaryData(Shape shape, JsObject proto, int epoch, JsObject holder)
-        => new(InlineCacheKind.ProtoDictionaryData, shape, 0, epoch, proto, holder, null);
+    public static InlineCache ProtoDictionaryData(Shape shape, JsObject proto, int epoch, JsObject holder, int index, int layout)
+        => new(InlineCacheKind.ProtoDictionaryData, shape, index, epoch, proto, holder, null, layout);
 
     public static InlineCache ProtoGetter(Shape shape, JsObject proto, int epoch, JsObject getter)
-        => new(InlineCacheKind.ProtoGetter, shape, 0, epoch, proto, getter, null);
+        => new(InlineCacheKind.ProtoGetter, shape, 0, epoch, proto, getter, null, 0);
 
     public static InlineCache StoreSlot(Shape shape, int slot)
-        => new(InlineCacheKind.StoreSlot, shape, slot, 0, null, null, null);
+        => new(InlineCacheKind.StoreSlot, shape, slot, 0, null, null, null, 0);
 
     /// <summary>The receiver of an add may have no prototype, so <paramref name="proto"/> may be null.</summary>
     public static InlineCache StoreAdd(Shape shape, JsObject? proto, int epoch, Shape nextShape, int slot)
-        => new(InlineCacheKind.StoreAdd, shape, slot, epoch, proto, null, nextShape);
+        => new(InlineCacheKind.StoreAdd, shape, slot, epoch, proto, null, nextShape, 0);
 
     public static InlineCache DefineAdd(Shape shape, Shape nextShape, int slot)
-        => new(InlineCacheKind.DefineAdd, shape, slot, 0, null, null, nextShape);
+        => new(InlineCacheKind.DefineAdd, shape, slot, 0, null, null, nextShape, 0);
 }

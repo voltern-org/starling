@@ -263,6 +263,12 @@ public sealed partial class JsRealm
     internal int RegExpGuardCachedEpoch = int.MinValue;
     internal bool RegExpGuardCachedIntact;
 
+    /// <summary>Entry index of <c>exec</c> in the dictionary of
+    /// <see cref="RegExpPrototype"/>, valid while its layout equals
+    /// <see cref="RegExpExecLayout"/>. No map has layout -1.</summary>
+    internal int RegExpExecIndex;
+    internal int RegExpExecLayout = -1;
+
     // B4-2: Date constructor — populated by DateCtor.Install.
     public JsObject? DateConstructor { get; internal set; }
 

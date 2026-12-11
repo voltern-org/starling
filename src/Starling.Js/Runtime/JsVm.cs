@@ -239,9 +239,9 @@ public sealed partial class JsVm
         ref readonly var ic = ref chunk.Caches[cacheId];
         if (ic.Kind == InlineCacheKind.ProtoDictionaryData
             && ReferenceEquals(shape, ic.Shape) && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch
-            && ic.Target!.Shape is null && ic.Target.TryGetDictionaryProperty(name, out var cached) && !cached.IsAccessor)
+            && ic.Target!.Shape is null && ic.Target.DictionaryProperties!.TryGetDataAt(ic.Slot, ic.Layout, out var cached))
         {
-            return cached.Value;
+            return cached;
         }
 
         // One walk both resolves the read and describes it for the cache. It
@@ -283,7 +283,8 @@ public sealed partial class JsVm
 
             if (!found.IsAccessor)
             {
-                chunk.Caches[cacheId] = InlineCache.ProtoDictionaryData(shape, proto!, epoch, holder);
+                var map = holder.DictionaryProperties!;
+                chunk.Caches[cacheId] = InlineCache.ProtoDictionaryData(shape, proto!, epoch, holder, map.IndexOf(name), map.Layout);
                 return found.Value;
             }
 

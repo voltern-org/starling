@@ -115,6 +115,26 @@ internal sealed class PropertyMap
         return true;
     }
 
+    /// <summary>The value of the data property at <paramref name="index"/>,
+    /// when <see cref="Layout"/> still equals <paramref name="layout"/> and the
+    /// entry is live. Use a layout that this map has never had for an unset
+    /// index.</summary>
+    public bool TryGetDataAt(int index, int layout, out JsValue value)
+    {
+        if (layout == Layout)
+        {
+            ref var entry = ref _entries[index];
+            if ((entry.Flags & (Live | PropertyDescriptor.AccessorFlag)) == Live)
+            {
+                value = entry.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
     /// <summary>Makes every index taken before this call stop matching.</summary>
     public void InvalidateIndices() => Layout++;
 
