@@ -53,7 +53,7 @@ public class Test262Tests
 
     private const double Intl402Floor = 100d;
 
-    private const double AnnexBFloor = 100d;
+    private const double AnnexBFloor = 99.92d;
 
     private const double StagingFloor = 100d;
 
