@@ -806,6 +806,18 @@ public static partial class IntlObj
     private static readonly string[] DtfMonthsShort =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     private static readonly string[] DtfMonthsNarrow = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+    // CLDR 49 de gregorian names; the stand-alone forms apply when the field appears alone.
+    private static readonly string[] DtfDeWeekdaysLong =
+        ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+    private static readonly string[] DtfDeWeekdaysShort = ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."];
+    private static readonly string[] DtfDeWeekdaysShortStandAlone = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+    private static readonly string[] DtfDeWeekdaysNarrow = ["S", "M", "D", "M", "D", "F", "S"];
+    private static readonly string[] DtfDeMonthsLong =
+        ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    private static readonly string[] DtfDeMonthsShort =
+        ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."];
+    private static readonly string[] DtfDeMonthsShortStandAlone =
+        ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
     // CLDR 49 en hebrew format-wide and abbreviated names, indexed by CLDR key - 1.
     private static readonly string[] DtfHebrewMonths =
         ["Tishri", "Heshvan", "Kislev", "Tevet", "Shevat", "Adar I", "Adar", "Nisan", "Iyar", "Sivan", "Tamuz", "Av", "Elul"];
@@ -980,10 +992,14 @@ public static partial class IntlObj
 
         if (c.Weekday is not null)
         {
-            var names = c.Weekday switch
+            var weekdayAlone = c.Year is null && c.Month is null && c.Day is null;
+            var names = (st.DataLocale == "de", c.Weekday) switch
             {
-                "narrow" => DtfWeekdaysNarrow,
-                "short" => DtfWeekdaysShort,
+                (true, "narrow") => DtfDeWeekdaysNarrow,
+                (true, "short") => weekdayAlone ? DtfDeWeekdaysShortStandAlone : DtfDeWeekdaysShort,
+                (true, _) => DtfDeWeekdaysLong,
+                (false, "narrow") => DtfWeekdaysNarrow,
+                (false, "short") => DtfWeekdaysShort,
                 _ => DtfWeekdaysLong,
             };
             parts.Add(new DtPart("weekday", names[f.Weekday]));
@@ -1060,6 +1076,33 @@ public static partial class IntlObj
                 parts.Add(new DtPart("literal", "("));
                 parts.Add(new DtPart("yearName", cd.YearName!));
                 parts.Add(new DtPart("literal", ")"));
+            }
+
+            return;
+        }
+
+        // CLDR de: MMMMd "d. MMMM", yMMMMd "d. MMMM y", yMMMM "MMMM y", MMMM "LLLL".
+        if (monthTextual && st.DataLocale == "de" && st.Calendar == "gregory")
+        {
+            var monthIndex = Math.Clamp(cd.Month - 1, 0, 11);
+            var monthAlone = c.Year is null && c.Day is null;
+            var monthNames = c.Month switch
+            {
+                "narrow" => DtfMonthsNarrow,
+                "short" => monthAlone ? DtfDeMonthsShortStandAlone : DtfDeMonthsShort,
+                _ => DtfDeMonthsLong,
+            };
+            if (c.Day is not null)
+            {
+                parts.Add(new DtPart("day", DtfNum(st, cd.Day, c.Day)));
+                parts.Add(new DtPart("literal", ". "));
+            }
+
+            parts.Add(new DtPart("month", monthNames[monthIndex]));
+            if (c.Year is not null)
+            {
+                parts.Add(new DtPart("literal", " "));
+                parts.Add(new DtPart(yearType, DtfNum(st, yearValue, c.Year)));
             }
 
             return;

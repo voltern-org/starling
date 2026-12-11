@@ -66,6 +66,21 @@ public class IntlTests
             .AsString.Should().Be("02.01.1970");
     }
 
+    // Expected strings follow the CLDR 49 de gregorian names and availableFormats yMMMMEd
+    // "E, d. MMMM y", yMMM "MMM y" and the stand-alone LLL and ccc forms.
+    [Spec("ecma402", "https://tc39.es/ecma402/#sec-formatdatetimepattern", "11.5.6 FormatDateTimePattern")]
+    [SpecFact]
+    public void DateTimeFormat_uses_the_german_month_and_weekday_names()
+    {
+        const string Utc = "timeZone: 'UTC'";
+        Eval($"new Intl.DateTimeFormat('de', {{ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', {Utc} }}).format(Date.UTC(2022, 11, 24));")
+            .AsString.Should().Be("Samstag, 24. Dezember 2022");
+        Eval($"new Intl.DateTimeFormat('de', {{ month: 'short', year: 'numeric', {Utc} }}).format(Date.UTC(2022, 2, 1));")
+            .AsString.Should().Be("März 2022");
+        Eval($"new Intl.DateTimeFormat('de', {{ month: 'short', {Utc} }}).format(Date.UTC(2022, 2, 1));").AsString.Should().Be("Mär");
+        Eval($"new Intl.DateTimeFormat('de', {{ weekday: 'short', {Utc} }}).format(Date.UTC(2022, 11, 24));").AsString.Should().Be("Sa");
+    }
+
     [TestMethod]
     public void DateTimeFormat_formats_utc_dates_and_resolves_supported_subset()
     {
