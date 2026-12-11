@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Measures one property read with an inline shape check on four object
+    layouts, two of them in native memory. It references no Starling project,
+    so the same source runs on CoreCLR and as a Native AOT executable. See
+    bench/README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- The native layouts read objects through pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>

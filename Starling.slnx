@@ -16,6 +16,7 @@
   <Folder Name="/tests/">
     <Project Path="bench/Starling.Bench/Starling.Bench.csproj" />
     <Project Path="bench/Starling.JsEngineBench/Starling.JsEngineBench.csproj" />
+    <Project Path="bench/Starling.NativeHeapProbe/Starling.NativeHeapProbe.csproj" />
     <Project Path="bench/Starling.PageLoadBench/Starling.PageLoadBench.csproj" />
     <Project Path="bench/Starling.PageReplay/Starling.PageReplay.csproj" />
     <Project Path="bench/Starling.RegExp.Benchmarks/Starling.RegExp.Benchmarks.csproj" />

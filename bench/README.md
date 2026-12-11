@@ -41,6 +41,22 @@ BenchmarkDotNet JSON report. Without a report the script prints the V8 times
 only. A short job has three iterations: use the default job to judge a
 difference below 10%.
 
+`Starling.NativeHeapProbe` times one property read with an inline shape check
+on five object layouts. Two are managed objects that refer to a slot array, as
+the JS engine's objects do, read with and without bounds checks. One is a
+managed object that holds its slots. Two are objects in native memory, one with
+16-byte tagged slots and one with 8-byte NaN-boxed slots. It prints the bytes
+per object and the least time per read, for 4,096 objects read in order and for
+524,288 objects read in a shuffled order. The first row is the loop with no
+read. The project references no Starling project. Run it on CoreCLR, then as a
+Native AOT executable for the runtime identifier of the machine:
+
+```bash
+dotnet run -c Release --project bench/Starling.NativeHeapProbe
+dotnet publish bench/Starling.NativeHeapProbe -c Release -r osx-arm64 -p:PublishAot=true -o artifacts/native-heap-probe
+artifacts/native-heap-probe/Starling.NativeHeapProbe
+```
+
 `PaintBench` measures display-list build, not raster. `BackgroundPaintBench`
 times CPU raster of one full-viewport background at a 2x device scale: a 20px
 grid, a `cover` image, a repeating-linear stripe and a conic gradient, each
