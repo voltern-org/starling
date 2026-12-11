@@ -73,6 +73,8 @@ internal static class JitMembers
     public static readonly MethodInfo LoadGlobal = VmMethod(nameof(JsVm.JitLoadGlobal), typeof(CallFrame), typeof(int));
     public static readonly MethodInfo LoadGlobalChecked = VmMethod(nameof(JsVm.JitLoadGlobalChecked), typeof(CallFrame), typeof(int));
     public static readonly MethodInfo StoreGlobal = VmMethod(nameof(JsVm.JitStoreGlobal), typeof(CallFrame), typeof(int), typeof(JsValue));
+    public static readonly MethodInfo TryLoadOwnSlot = VmMethod(nameof(JsVm.JitTryLoadOwnSlot), typeof(JsVm), typeof(CallFrame), typeof(JsValue).MakeByRefType(), typeof(int), typeof(int), typeof(JsValue).MakeByRefType());
+    public static readonly MethodInfo TryStoreSlot = VmMethod(nameof(JsVm.JitTryStoreSlot), typeof(CallFrame), typeof(JsValue).MakeByRefType(), typeof(JsValue).MakeByRefType(), typeof(int));
     public static readonly MethodInfo LoadProperty = VmMethod(nameof(JsVm.JitLoadProperty), typeof(CallFrame), typeof(JsValue), typeof(int), typeof(int));
     public static readonly MethodInfo StoreProperty = VmMethod(nameof(JsVm.JitStoreProperty), typeof(CallFrame), typeof(JsValue), typeof(JsValue), typeof(int), typeof(int));
     public static readonly MethodInfo TryReadGlobalData = VmMethod(nameof(JsVm.JitTryReadGlobalData), typeof(CallFrame), typeof(int), typeof(JsValue).MakeByRefType());

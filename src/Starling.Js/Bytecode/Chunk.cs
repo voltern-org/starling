@@ -154,6 +154,24 @@ public sealed class Chunk
     /// <summary>The literals that <see cref="Opcode.LoadConstWide"/> pushes.</summary>
     internal Runtime.JsValue[] WideLiteralValues { get; init; } = System.Array.Empty<Runtime.JsValue>();
 
+    private string?[]? _nameConstants;
+
+    /// <summary>The strings of <see cref="Constants"/> at the same indices;
+    /// every other entry is null. Compiled code reads a property name from
+    /// here without a type test. Built at the first read.</summary>
+    internal string?[] NameConstants => _nameConstants ??= ToNameConstants(Constants);
+
+    private static string?[] ToNameConstants(IReadOnlyList<object?> constants)
+    {
+        var names = new string?[constants.Count];
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = constants[i] as string;
+        }
+
+        return names;
+    }
+
     internal static Runtime.JsValue[] ToLiteralValues(IReadOnlyList<object?> constants)
     {
         if (constants.Count == 0)

@@ -663,6 +663,7 @@ internal sealed partial class LoopCompiler
                 break;
 
             case Opcode.LoadProperty:
+                var loaded = EmitTryLoadOwnSlot(insn, top);
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
                 EmitHelperFrame();
@@ -670,10 +671,12 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldc_I4, insn.A);
                 _il.Emit(OpCodes.Ldc_I4, insn.B);
                 _il.Emit(OpCodes.Call, JitMembers.LoadProperty);
+                MarkIfAny(loaded);
                 ReplaceTop(1, LocalKind.Value);
                 EmitInvalidateGlobals(_stack, insn.Next);
                 break;
             case Opcode.StoreProperty:
+                var stored = EmitTryStoreSlot(insn, top);
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
                 EmitHelperFrame();
@@ -682,6 +685,7 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldc_I4, insn.A);
                 _il.Emit(OpCodes.Ldc_I4, insn.B);
                 _il.Emit(OpCodes.Call, JitMembers.StoreProperty);
+                MarkIfAny(stored);
                 MoveEntry(top, top - 1);
                 EmitInvalidateGlobals(_stack, insn.Next);
                 break;
