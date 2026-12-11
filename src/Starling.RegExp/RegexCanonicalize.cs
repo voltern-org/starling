@@ -7,7 +7,7 @@ namespace Starling.RegExp;
 /// <summary>Canonicalize (ECMA-262 §22.2.2.7.3) and the sets of characters
 /// that share one canonical value, which a case-insensitive class needs: it
 /// matches a character when any member canonicalizes to the same value.</summary>
-internal static class RegexCanonicalize
+public static class RegexCanonicalize
 {
     private static readonly Lazy<FrozenDictionary<int, int[]>> s_unicodeClasses = new(() => BuildUnicodeClasses());
     private static readonly Lazy<FrozenDictionary<int, int[]>> s_legacyClasses = new(() => BuildLegacyClasses());

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
+using System.Text;
 using System.Text.RegularExpressions;
 using Starling.Dom.Events;
 using Starling.RegExp;
@@ -32,8 +33,10 @@ public sealed class ValidityState
 /// <summary>Constraint validation (HTML §4.10.20).</summary>
 public static partial class HtmlFormControls
 {
-    // A compiled pattern, or null when the pattern does not compile with the v flag.
-    private static readonly ConcurrentDictionary<string, CompiledRegex?> Patterns = new(StringComparer.Ordinal);
+    // Pike program plus an optional .NET regex, or null when the pattern does not compile with the v flag.
+    private static readonly ConcurrentDictionary<string, CompiledPattern?> Patterns = new(StringComparer.Ordinal);
+
+    private sealed record CompiledPattern(CompiledRegex Pike, Regex? DotNet);
 
     public static ValidityState ValidityStateOf(Element element) =>
         element.FormState.Validity ??= new ValidityState(element);
@@ -218,7 +221,8 @@ public static partial class HtmlFormControls
     }
 
     // HTML §4.10.5.3.6: the pattern compiles as "^(?:" + pattern + ")$" with the v flag. A
-    // pattern that does not compile sets no constraint.
+    // pattern that does not compile sets no constraint. Safe patterns also match with the
+    // .NET interpreter; anything else stays on the Pike VM and its step budget.
     private static bool PatternMismatch(Element input, string type, string value)
     {
         if (value.Length == 0 || input.GetAttribute("pattern") is not { } pattern)
@@ -239,32 +243,332 @@ public static partial class HtmlFormControls
         return !Matches(regex, value);
     }
 
-    private static CompiledRegex? Compile(string pattern)
+    private static CompiledPattern? Compile(string pattern)
     {
+        var wrapped = "^(?:" + pattern + ")$";
+        CompiledRegex pike;
         try
         {
-            return CompiledRegex.Compile("^(?:" + pattern + ")$", RegexFlags.UnicodeSets);
+            pike = CompiledRegex.Compile(wrapped, RegexFlags.UnicodeSets);
         }
         catch (RegexSyntaxException)
         {
             return null;
         }
+
+        return new CompiledPattern(pike, TryCompileDotNet(wrapped));
     }
 
-    // Script controls both the pattern and the value, so the match runs with a step budget. A
-    // pattern that exhausts it counts as not matching, so the control stays invalid.
+    // Script controls both the pattern and the value. The Pike VM runs with a step budget, and
+    // the .NET interpreter with a match timeout. Exhausting either counts as not matching, so
+    // the control stays invalid.
     private const long PatternStepBudget = 1_000_000;
 
-    private static bool Matches(CompiledRegex regex, string value)
+    private static readonly TimeSpan PatternMatchTimeout = TimeSpan.FromMilliseconds(100);
+
+    private static bool Matches(CompiledPattern compiled, string value)
     {
+        if (compiled.DotNet is { } dotNet)
+        {
+            try
+            {
+                return dotNet.IsMatch(value);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return false;
+            }
+        }
+
         try
         {
-            return regex.Exec(value, 0, PatternStepBudget) is not null;
+            return compiled.Pike.Exec(value, 0, PatternStepBudget) is not null;
         }
         catch (Exception ex) when (ex is RegexBacktrackLimitException or RegexStepLimitException)
         {
             return false;
         }
+    }
+
+    private static Regex? TryCompileDotNet(string wrapped)
+    {
+        if (RewriteForDotNet(wrapped) is not { } source)
+        {
+            return null;
+        }
+
+        try
+        {
+            return new Regex(source, RegexOptions.ECMAScript | RegexOptions.CultureInvariant, PatternMatchTimeout);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    // ECMAScript \w also contains U+0130 and U+0131. \s there is ASCII-only.
+    private const string AsciiWordChars = "0-9A-Za-z_";
+
+    private const string JsWhitespaceSet =
+        "\\t-\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff";
+
+    // .NET's ECMAScript \b and \B include U+0130 and U+0131. These lookarounds use the ASCII word set.
+    private const string WordBoundary =
+        "(?:(?<=^|[^0-9A-Za-z_])(?=[0-9A-Za-z_])|(?<=[0-9A-Za-z_])(?=$|[^0-9A-Za-z_]))";
+
+    private const string NonWordBoundary =
+        "(?:(?<=^|[^0-9A-Za-z_])(?=$|[^0-9A-Za-z_])|(?<=[0-9A-Za-z_])(?=[0-9A-Za-z_]))";
+
+    // Null when the pattern is outside the single-code-unit subset. The caller keeps Pike.
+    private static string? RewriteForDotNet(string source)
+    {
+        var sb = new StringBuilder(source.Length + 32);
+        var inClass = false;
+        var shorthandBefore = false;
+        for (var i = 0; i < source.Length; i++)
+        {
+            var c = source[i];
+            if (c == '\\')
+            {
+                if (!TryAppendEscape(source, ref i, sb, inClass, ref shorthandBefore))
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            if (char.IsSurrogate(c))
+            {
+                return null;
+            }
+
+            if (!inClass && c == '.')
+            {
+                return null;
+            }
+
+            if (c == '[')
+            {
+                if (inClass || (i + 1 < source.Length && source[i + 1] == '^'))
+                {
+                    return null;
+                }
+
+                inClass = true;
+                shorthandBefore = false;
+                sb.Append('[');
+                continue;
+            }
+
+            if (inClass && c == ']')
+            {
+                inClass = false;
+                shorthandBefore = false;
+                sb.Append(']');
+                continue;
+            }
+
+            // Intersection and subtraction. .NET reads both as ranges or literals.
+            if (inClass && i + 1 < source.Length
+                && ((c == '&' && source[i + 1] == '&') || (c == '-' && source[i + 1] == '-')))
+            {
+                return null;
+            }
+
+            if (!inClass && c == '(' && IsModifierGroup(source, i))
+            {
+                return null;
+            }
+
+            // .NET $ matches before a final newline. Non-multiline JS $ does not.
+            if (!inClass && c == '$')
+            {
+                sb.Append("\\z");
+                shorthandBefore = false;
+                continue;
+            }
+
+            if (inClass && c == '-')
+            {
+                var besideShorthand = shorthandBefore || IsClassShorthand(source, i + 1);
+                sb.Append(besideShorthand ? "\\-" : "-");
+                shorthandBefore = false;
+                continue;
+            }
+
+            sb.Append(c);
+            shorthandBefore = false;
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool TryAppendEscape(string source, ref int i, StringBuilder sb, bool inClass, ref bool shorthandBefore)
+    {
+        if (i + 1 >= source.Length)
+        {
+            return false;
+        }
+
+        var n = source[i + 1];
+        switch (n)
+        {
+            case 'd':
+                sb.Append("\\d");
+                shorthandBefore = inClass;
+                i++;
+                return true;
+            case 'w':
+                AppendSet(sb, inClass, AsciiWordChars);
+                shorthandBefore = inClass;
+                i++;
+                return true;
+            case 's':
+                AppendSet(sb, inClass, JsWhitespaceSet);
+                shorthandBefore = inClass;
+                i++;
+                return true;
+            case 'D' or 'W' or 'S' or 'p' or 'P' or 'q':
+                return false;
+            case 'b' when !inClass:
+                sb.Append(WordBoundary);
+                shorthandBefore = false;
+                i++;
+                return true;
+            case 'B' when !inClass:
+                sb.Append(NonWordBoundary);
+                shorthandBefore = false;
+                i++;
+                return true;
+            case 'u':
+                if (!TryAppendUnicodeEscape(source, ref i, sb))
+                {
+                    return false;
+                }
+
+                shorthandBefore = false;
+                return true;
+            // .NET keeps a capture across iterations; JS clears it. Named refs too.
+            case >= '1' and <= '9':
+            case 'k':
+                return false;
+            default:
+                if (char.IsSurrogate(n))
+                {
+                    return false;
+                }
+
+                sb.Append('\\').Append(n);
+                shorthandBefore = false;
+                i++;
+                return true;
+        }
+    }
+
+    private static void AppendSet(StringBuilder sb, bool inClass, string contents)
+    {
+        if (inClass)
+        {
+            sb.Append(contents);
+            return;
+        }
+
+        sb.Append('[').Append(contents).Append(']');
+    }
+
+    private static bool IsClassShorthand(string source, int index)
+        => index + 1 < source.Length && source[index] == '\\' && source[index + 1] is 'd' or 'w' or 's';
+
+    private static bool IsModifierGroup(string source, int open)
+        => open + 2 < source.Length && source[open + 1] == '?' && source[open + 2] is 'i' or 'm' or 's' or '-';
+
+    // \u{…} above U+FFFF is a non-BMP atom. A surrogate escape can pair into one too.
+    private static bool TryAppendUnicodeEscape(string source, ref int i, StringBuilder sb)
+    {
+        var start = i + 2;
+        if (start >= source.Length)
+        {
+            return false;
+        }
+
+        int value;
+        int last;
+        if (source[start] == '{')
+        {
+            var j = start + 1;
+            value = 0;
+            var digits = 0;
+            while (j < source.Length && Hex(source[j]) is >= 0 and var digit)
+            {
+                digits++;
+                if (digits > 6)
+                {
+                    return false;
+                }
+
+                value = (value << 4) + digit;
+                j++;
+            }
+
+            if (digits == 0 || j >= source.Length || source[j] != '}')
+            {
+                return false;
+            }
+
+            last = j;
+        }
+        else
+        {
+            if (start + 4 > source.Length)
+            {
+                return false;
+            }
+
+            value = 0;
+            for (var k = 0; k < 4; k++)
+            {
+                if (Hex(source[start + k]) is not (>= 0 and var digit))
+                {
+                    return false;
+                }
+
+                value = (value << 4) + digit;
+            }
+
+            last = start + 3;
+        }
+
+        if (value > 0xFFFF || (value >= 0xD800 && value <= 0xDFFF))
+        {
+            return false;
+        }
+
+        sb.Append("\\u");
+        sb.Append(value.ToString("x4"));
+        i = last;
+        return true;
+    }
+
+    private static int Hex(char c)
+    {
+        if (c is >= '0' and <= '9')
+        {
+            return c - '0';
+        }
+
+        if (c is >= 'a' and <= 'f')
+        {
+            return c - 'a' + 10;
+        }
+
+        if (c is >= 'A' and <= 'F')
+        {
+            return c - 'A' + 10;
+        }
+
+        return -1;
     }
 
     // HTML §4.10.5.3.1: maxlength and minlength constrain only a value the user edited.

@@ -71,7 +71,7 @@ Bytecode is not shared between loads. A `Chunk` holds inline caches that point a
 
 ## RegExp backends
 
-`Starling.RegExp` compiles a pattern to a Pike virtual machine, which defines the JavaScript semantics. By default the engine runs a pattern on `System.Text.RegularExpressions` when it can translate the pattern with the same semantics, and runs it on the Pike virtual machine when it cannot. Set `STARLING_REGEX_ENGINE=starling` to run every pattern on the Pike virtual machine.
+`Starling.RegExp` compiles a pattern to a Pike virtual machine, which defines the JavaScript semantics. By default the engine runs a pattern on `System.Text.RegularExpressions` when it can translate the pattern with the same semantics, and runs it on the Pike virtual machine when it cannot. Where the runtime can emit dynamic code, that translated pattern is compiled. NativeAOT keeps the interpreter. Set `STARLING_REGEX_ENGINE=starling` to run every pattern on the Pike virtual machine.
 
 ## Loop JIT
 

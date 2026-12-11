@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using Starling.Js.Runtime.Regex;
 using Starling.RegExp;
@@ -50,6 +53,22 @@ public class RegexBackendParityTests
             new object[] { @"a{2,3}?b", "aaab", RegexFlags.None },                          // lazy counted loop
             new object[] { @"(?:ab){2,}", "abababx", RegexFlags.None },                     // counted loop, no max
             new object[] { @"(?:(?:a{1,100})b){1,100}x", "aabaaabx", RegexFlags.None },     // nested counted loops
+            new object[] { @"abc", "xxABCyy", RegexFlags.IgnoreCase },                      // ASCII case fold
+            new object[] { @"k", "\u212Ak", RegexFlags.IgnoreCase },                        // legacy: Kelvin is not k
+            new object[] { @"k", "\u212A", RegexFlags.IgnoreCase | RegexFlags.Unicode },    // simple fold: Kelvin is k
+            new object[] { @"s", "\u017F", RegexFlags.IgnoreCase | RegexFlags.Unicode },    // simple fold: long s
+            new object[] { @"\bword\b", "a word here", RegexFlags.None },                   // word boundary
+            new object[] { @"\b", "a\u0130", RegexFlags.None },                             // U+0130 is not a word char
+            new object[] { @"a.c", "a\nc", RegexFlags.DotAll },                             // dotAll, one code unit
+            new object[] { @"[0-9]+", "ab12", RegexFlags.Unicode },                         // u flag, BMP class
+            new object[] { @"[^]", "\n", RegexFlags.None },                                 // any code unit, including newline
+            new object[] { @"[^]", "\U0001F600", RegexFlags.None },                         // one code unit of an emoji
+            new object[] { @"[]a]", "a]", RegexFlags.None },                                // empty class, then literal
+            new object[] { @"[\D]", "a1", RegexFlags.None },                                // lone complemented escape
+            new object[] { @"[\D]", "1a", RegexFlags.None },
+            new object[] { @"[a-\s]", "-", RegexFlags.None },                               // '-' beside \s is literal
+            new object[] { @"(.)(?<a>a)(?<b>\1)(\2)", "baba", RegexFlags.None },            // renumbered backreference
+            new object[] { @"(?<a>x)(y)\2", "xyy", RegexFlags.None },                       // \2 is the unnamed group
         };
 
     // ------------------------------------------------------------------
@@ -60,21 +79,22 @@ public class RegexBackendParityTests
         {
             new object[] { @"\p{L}+", "abc", RegexFlags.None },                  // \p{ property escape
             new object[] { @"\P{L}", "a-b", RegexFlags.None },                   // \P{ property escape
-            new object[] { @".", "café", RegexFlags.Unicode },                  // u flag
-            // dotAll: .NET rejects RegexOptions.ECMAScript | Singleline at
-            // construction, so the translator falls back to the Pike VM. The
-            // pattern still works correctly there — this is a safe fallback.
-            new object[] { @"a.c", "a\nc", RegexFlags.DotAll },
+            new object[] { @".", "café", RegexFlags.Unicode },                  // u flag, code-point atom
+            // dotAll with u/v: '.' consumes a code point, which ECMAScript
+            // mode cannot. Without u/v the translator rewrites '.' instead.
+            new object[] { @"a.c", "a\U0001F600c", RegexFlags.DotAll | RegexFlags.Unicode },
+            new object[] { @"[^]", "\U0001F600", RegexFlags.Unicode },           // [^] with u is any code point
             new object[] { @"café", "a café", RegexFlags.IgnoreCase },          // i + non-ASCII literal
-            new object[] { @"é", "é", RegexFlags.IgnoreCase },             // i + \u escape > 0x7F
+            new object[] { @"é", "é", RegexFlags.IgnoreCase },             // i + non-ASCII literal
+            // A backreference keeps its own case folding; .NET IgnoreCase would
+            // also fold the referent, and it is not set.
+            new object[] { @"(a)\1", "aA", RegexFlags.IgnoreCase },
             // .NET keeps a capture from an earlier iteration; JS clears it.
             new object[] { @"(z)((a+)?(b+)?(c))*", "zaacbbbcac", RegexFlags.None },
             new object[] { @"(?:(a)|(b)){2}", "ab", RegexFlags.None },
             new object[] { @"(?=(abc))?a", "abc", RegexFlags.None },
             new object[] { @"(a\1)+", "aaa", RegexFlags.None },
             new object[] { @"(a\1){2}", "aaa", RegexFlags.None },
-            // .NET numbers named groups after unnamed ones.
-            new object[] { @"(.)(?<a>a)(?<b>\1)(\2)", "baba", RegexFlags.None },
             // .NET merges duplicate names into one group.
             new object[] { @"(?<x>a)|(?<x>b)", "b", RegexFlags.None },
             // .NET inline options are not JS modifiers.
@@ -88,8 +108,8 @@ public class RegexBackendParityTests
             new object[] { @"(?<a>x)\<a>", "xx<a>", RegexFlags.None },
             // .NET splices a class escape beside '-' into a range.
             new object[] { @"[\d-a-z]", "b-", RegexFlags.None },
-            // JS [] is an empty class; .NET takes the ']' as a member.
-            new object[] { @"[]a]", "a]", RegexFlags.None },
+            // v-mode set syntax is not an ECMAScript class.
+            new object[] { @"[\p{L}--[a-z]]", "B", RegexFlags.UnicodeSets },
         };
 
     // .NET's ECMAScript mode differs from JS here: its \w and \b include
@@ -98,22 +118,49 @@ public class RegexBackendParityTests
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-wordcharacters", "22.2.2.9.4 WordCharacters")]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-regular-expressions-patterns", "B.1.2 Regular Expressions Patterns")]
     [SpecFact]
-    [DataRow(@"\w", "\u0130a", RegexFlags.None, 1, 2)]
-    [DataRow(@"[\w]", "\u0130a", RegexFlags.None, 1, 2)]
-    [DataRow(@"[^\w]\b", "\u0130", RegexFlags.None, -1, -1)]
-    [DataRow(@"a\B", "a\u0130", RegexFlags.None, -1, -1)]
-    [DataRow(@"[\b]", "a\b", RegexFlags.None, 1, 2)]
-    [DataRow(@"[\b]x", "a\bx", RegexFlags.None, 1, 3)]
-    [DataRow(@"\\b", @"a\b", RegexFlags.None, 1, 3)]
-    [DataRow(@"\bword\b", "a word here", RegexFlags.None, 2, 6)]
-    [DataRow(@"[\x0\w]", "!a", RegexFlags.None, 1, 2)]
-    [DataRow(@"[^\x0\w]", "!a", RegexFlags.None, 0, 1)]
-    [DataRow(@"k", "\u212Ak", RegexFlags.IgnoreCase, 1, 2)]
-    [DataRow(@"HELLO", "say hello", RegexFlags.IgnoreCase, 4, 9)]
+    [DataRow(@"\w", "\u0130a", RegexFlags.None, 1, 2, true)]
+    [DataRow(@"[\w]", "\u0130a", RegexFlags.None, 1, 2, true)]
+    [DataRow(@"[^\w]\b", "\u0130", RegexFlags.None, -1, -1, true)]
+    [DataRow(@"a\B", "a\u0130", RegexFlags.None, -1, -1, true)]
+    [DataRow(@"\ba\b", "\u0130a ", RegexFlags.None, 1, 2, true)]
+    [DataRow(@"a\B", "a\u017F", RegexFlags.IgnoreCase | RegexFlags.Unicode, 0, 1, true)]
+    [DataRow(@"a\B", "a\u212A", RegexFlags.IgnoreCase | RegexFlags.Unicode, 0, 1, true)]
+    [DataRow(@"[\b]", "a\b", RegexFlags.None, 1, 2, true)]
+    [DataRow(@"[\b]x", "a\bx", RegexFlags.None, 1, 3, true)]
+    [DataRow(@"\\b", @"a\b", RegexFlags.None, 1, 3, true)]
+    [DataRow(@"\bword\b", "a word here", RegexFlags.None, 2, 6, true)]
+    [DataRow(@"[\x0\w]", "!a", RegexFlags.None, 1, 2, false)]
+    [DataRow(@"[^\x0\w]", "!a", RegexFlags.None, 0, 1, false)]
+    [DataRow(@"k", "\u212Ak", RegexFlags.IgnoreCase, 1, 2, true)]
+    [DataRow(@"HELLO", "say hello", RegexFlags.IgnoreCase, 4, 9, true)]
+    [DataRow(@"k", "\u212A", RegexFlags.IgnoreCase | RegexFlags.Unicode, 0, 1, true)]
+    [DataRow(@"s", "\u017F", RegexFlags.IgnoreCase | RegexFlags.Unicode, 0, 1, true)]
+    [DataRow(@"(a)\1", "aA", RegexFlags.IgnoreCase, 0, 2, false)]
+    [DataRow(@"\b", "a\u0130", RegexFlags.None, 0, 0, true)]
+    [DataRow(@"abc", "xxABCyy", RegexFlags.IgnoreCase, 2, 5, true)]
+    [DataRow(@"a.c", "a\nc", RegexFlags.DotAll, 0, 3, true)]
+    [DataRow(@"[^]", "\n", RegexFlags.None, 0, 1, true)]
+    [DataRow(@"[^]", "\U0001F600", RegexFlags.None, 0, 1, true)]
+    [DataRow(@"[^]", "\U0001F600", RegexFlags.Unicode, 0, 2, false)]
+    [DataRow(@"[0-9]+", "ab12", RegexFlags.Unicode, 2, 4, true)]
+    [DataRow(@"[]a]", "a]", RegexFlags.None, -1, -1, true)]
+    [DataRow(@"[\D]", "a1", RegexFlags.None, 0, 1, true)]
+    [DataRow(@"[\D]", "1", RegexFlags.None, -1, -1, true)]
+    [DataRow(@"[a-\s]", "-", RegexFlags.None, 0, 1, true)]
     public void Both_backends_give_the_js_match_where_dotnet_differs(string pattern, string input,
-        RegexFlags flags, int start, int end)
+        RegexFlags flags, int start, int end, bool translates)
     {
-        foreach (var matcher in new[] { Starling(pattern, flags), DotNet(pattern, flags) })
+        var dotnet = DotNet(pattern, flags);
+        if (translates)
+        {
+            dotnet.Should().BeOfType<DotNetRegexMatcher>($"/{pattern}/ ({flags}) translates");
+        }
+        else
+        {
+            dotnet.Should().BeOfType<StarlingRegexMatcher>($"/{pattern}/ ({flags}) stays on the Pike VM");
+        }
+
+        foreach (var matcher in new[] { Starling(pattern, flags), dotnet })
         {
             var m = matcher.Exec(input, 0);
             if (start < 0)
@@ -162,6 +209,45 @@ public class RegexBackendParityTests
         d.CaptureCount.Should().Be(s.CaptureCount).And.Be(3);
         d.NamedCaptures.Should().BeEquivalentTo(s.NamedCaptures);
         d.NamedCaptures["mid"].Should().Be(2); // JS left-to-right index, not .NET's post-unnamed numbering
+    }
+
+    [TestMethod]
+    public void DotNet_backend_compiles_when_the_runtime_can_emit()
+    {
+        var matcher = DotNet(@"\bword\b", RegexFlags.None);
+        matcher.Should().BeOfType<DotNetRegexMatcher>();
+        matcher.Exec(" word ", 0).Should().NotBeNull();
+
+        var canEmit = RuntimeFeature.IsDynamicCodeSupported && RuntimeFeature.IsDynamicCodeCompiled;
+        var count = 0;
+        foreach (var options in NetRegexOptions(matcher))
+        {
+            count++;
+            if (canEmit)
+            {
+                options.Should().HaveFlag(RegexOptions.Compiled);
+            }
+            else
+            {
+                options.Should().NotHaveFlag(RegexOptions.Compiled);
+            }
+        }
+
+        // The exact pattern and the native-\b fast pattern.
+        count.Should().Be(2);
+    }
+
+    private static IEnumerable<RegexOptions> NetRegexOptions(IRegexMatcher matcher)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = matcher.GetType();
+        foreach (var name in new[] { "_regex", "_fastRegex" })
+        {
+            if (type.GetField(name, flags)?.GetValue(matcher) is Regex regex)
+            {
+                yield return regex.Options;
+            }
+        }
     }
 
     [TestMethod]

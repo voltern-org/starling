@@ -131,6 +131,21 @@ public sealed class HtmlFormControlTests
         (upper, HtmlFormControls.Validity(input).PatternMismatch).Should().Be((false, true));
     }
 
+    [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute", "4.10.5.3.6")]
+    [SpecFact]
+    public void Simple_pattern_matches_the_whole_value()
+    {
+        var (doc, _) = MakeTree();
+        var input = Input(doc, "text");
+        input.SetAttribute("pattern", "[0-9]{4}");
+        HtmlFormControls.SetValue(input, "2026");
+        var year = HtmlFormControls.Validity(input).PatternMismatch;
+
+        HtmlFormControls.SetValue(input, "abcd");
+
+        (year, HtmlFormControls.Validity(input).PatternMismatch).Should().Be((false, true));
+    }
+
     [Spec("html", "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm", "4.10.21.3")]
     [SpecFact]
     public void Requested_submission_fires_invalid_and_stops_when_a_control_is_invalid()

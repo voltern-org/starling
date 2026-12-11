@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Starling.RegExp;
 using NetRegex = System.Text.RegularExpressions.Regex;
@@ -24,20 +26,37 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     private readonly NetRegex _regex;
     private readonly bool _sticky;
 
-    // The pattern with each JS '.' left as the .NET '.', which excludes only
-    // \n. On an input without \r, U+2028 or U+2029 it matches exactly what
-    // _regex does, and .NET scans a '.' loop with a vectorized search where
-    // it tests the [^\n\r\u2028\u2029] class one character at a time.
-    // Null when the pattern has no '.' to rewrite.
-    private readonly string? _bareDotSource;
-    private NetRegex? _bareDotRegex;
-    private LineBreakScan? _lastScan;
+    // A faster pattern that matches _regex on inputs containing none of
+    // _useExactWhen. Two rewrites qualify: leaving '.' as '.', which .NET
+    // scans with a vectorized search, and leaving \b / \B as .NET's
+    // word-boundary scanner. The lookaround form of \b is several times
+    // slower than that scanner. Null when neither rewrite applies.
+    private readonly string? _fastSource;
+    private readonly SearchValues<char>? _useExactWhen;
+    private NetRegex? _fastRegex;
+    private InputScan? _lastScan;
 
-    private static readonly System.Buffers.SearchValues<char> s_otherLineTerminators =
-        System.Buffers.SearchValues.Create("\r\u2028\u2029");
+    // '.' excludes \n, \r, U+2028 and U+2029. .NET's '.' excludes only \n.
+    private static readonly SearchValues<char> s_otherLineTerminators =
+        SearchValues.Create("\r\u2028\u2029");
 
-    /// <summary>Whether <see cref="Input"/> has a line terminator other than \n.</summary>
-    private sealed record LineBreakScan(string Input, bool HasOther);
+    // .NET's ECMAScript \b treats U+0130 as a word character. JS does not.
+    // With u and i, JS also treats U+017F and U+212A as word characters,
+    // and that scanner does not.
+    private static readonly SearchValues<char> s_wordDiff =
+        SearchValues.Create("\u0130");
+
+    private static readonly SearchValues<char> s_wordDiffUnicodeIgnoreCase =
+        SearchValues.Create("\u0130\u017F\u212A");
+
+    private static readonly SearchValues<char> s_lineAndWord =
+        SearchValues.Create("\r\u2028\u2029\u0130");
+
+    private static readonly SearchValues<char> s_lineAndWordUnicodeIgnoreCase =
+        SearchValues.Create("\r\u2028\u2029\u0130\u017F\u212A");
+
+    /// <summary>Whether <see cref="Input"/> must run the exact pattern.</summary>
+    private sealed record InputScan(string Input, bool UseExact);
 
     // JS group index (0-based array over groups 0..CaptureCount) → resolver.
     // .NET numbers named groups after unnamed; JS numbers strictly
@@ -76,10 +95,11 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             : RegexFor(input).Replace(input, literalReplacement, 1);
     }
 
-    private DotNetRegexMatcher(NetRegex regex, string? bareDotSource, bool sticky, string[] groupKey, CompiledRegex pikeForm)
+    private DotNetRegexMatcher(NetRegex regex, string? fastSource, SearchValues<char>? useExactWhen, bool sticky, string[] groupKey, CompiledRegex pikeForm)
     {
         _regex = regex;
-        _bareDotSource = bareDotSource;
+        _fastSource = fastSource;
+        _useExactWhen = useExactWhen;
         _sticky = sticky;
         _groupNumber = new int[groupKey.Length];
         for (var i = 0; i < groupKey.Length; i++)
@@ -112,38 +132,91 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             return null;
         }
 
-        var rewritten = RewriteForDotNet(source, flags, pikeForm.NamedCaptures.Count > 0, bareDot: false);
+        var names = pikeForm.GroupNames;
+        var rewritten = RewriteForDotNet(source, flags, names, FastForm.None);
         if (rewritten is null)
         {
             return null;
         }
 
-        source = rewritten;
-
+        // ECMAScript cannot be combined with Singleline or IgnoreCase. DotAll
+        // and ignore-case are rewritten into the pattern instead.
+        // Compiled emits the matcher. IsDynamicCodeSupported is the guard the
+        // NativeAOT compiler recognizes, so this branch is dropped there and
+        // the interpreter remains. Where the runtime cannot compile the IL,
+        // .NET treats Compiled as a no-op.
         var options = RegexOptions.ECMAScript | RegexOptions.CultureInvariant;
-        if ((flags & RegexFlags.DotAll) != 0)
+        if (RuntimeFeature.IsDynamicCodeSupported)
         {
-            options |= RegexOptions.Singleline;
+            if (RuntimeFeature.IsDynamicCodeCompiled)
+            {
+                options |= RegexOptions.Compiled;
+            }
         }
 
         NetRegex regex;
         try
         {
-            regex = new NetRegex(source, options);
+            regex = new NetRegex(rewritten, options);
         }
         catch (ArgumentException)
         {
-            // RegexOptions.ECMAScript rejects some constructs (e.g. it cannot be
-            // combined with certain features) and bad-for-.NET patterns throw
-            // here (RegexParseException derives from ArgumentException). Fall back
-            // to the Pike VM rather than surfacing a non-JS error.
+            // RegexOptions.ECMAScript rejects some constructs and bad-for-.NET
+            // patterns throw here (RegexParseException derives from
+            // ArgumentException). Fall back to the Pike VM rather than
+            // surfacing a non-JS error.
             return null;
         }
 
         var groupKey = BuildGroupKey(pikeForm);
         var sticky = (flags & RegexFlags.Sticky) != 0;
-        var bareDot = RewriteForDotNet(pikeForm.Source, flags, pikeForm.NamedCaptures.Count > 0, bareDot: true);
-        return new DotNetRegexMatcher(regex, bareDot == source ? null : bareDot, sticky, groupKey, pikeForm);
+        var fast = RewriteForDotNet(source, flags, names, FastForm.BareDot | FastForm.NativeBoundary);
+        string? fastSource = null;
+        SearchValues<char>? useExactWhen = null;
+        if (fast is not null && fast != rewritten)
+        {
+            var boundaryOnly = RewriteForDotNet(source, flags, names, FastForm.NativeBoundary);
+            var dotOnly = RewriteForDotNet(source, flags, names, FastForm.BareDot);
+            if (boundaryOnly is not null && dotOnly is not null)
+            {
+                bool scanLines = fast != boundaryOnly;
+                bool scanWord = fast != dotOnly;
+                if (scanLines || scanWord)
+                {
+                    bool unicodeIgnoreCase = (flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0
+                        && (flags & RegexFlags.IgnoreCase) != 0;
+                    fastSource = fast;
+                    useExactWhen = SlowInputChars(scanLines, scanWord, unicodeIgnoreCase);
+                }
+            }
+        }
+
+        return new DotNetRegexMatcher(regex, fastSource, useExactWhen, sticky, groupKey, pikeForm);
+    }
+
+    // Characters that make the fast pattern disagree with JS. The exact
+    // pattern runs when the input contains any of them.
+    private static SearchValues<char> SlowInputChars(bool lineBreaks, bool wordDiff, bool unicodeIgnoreCase)
+    {
+        if (lineBreaks && wordDiff)
+        {
+            return unicodeIgnoreCase ? s_lineAndWordUnicodeIgnoreCase : s_lineAndWord;
+        }
+
+        if (wordDiff)
+        {
+            return unicodeIgnoreCase ? s_wordDiffUnicodeIgnoreCase : s_wordDiff;
+        }
+
+        return s_otherLineTerminators;
+    }
+
+    [Flags]
+    private enum FastForm
+    {
+        None = 0,
+        BareDot = 1,
+        NativeBoundary = 2,
     }
 
     private static bool HasDuplicateNames(CompiledRegex pikeForm)
@@ -266,59 +339,128 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
     // ------------------------------------------------------------------
     //                       Translatability check
     // ------------------------------------------------------------------
-    // Fall back to the Pike VM whenever any of these is present:
-    //   * the u (Unicode) or v (UnicodeSets) flag
-    //   * the i flag: .NET case equivalence is not JS Canonicalize, even for
-    //     ASCII patterns (it matches U+212A KELVIN SIGN for k)
-    //   * \p{ or \P{ property escapes
-    //   * \b or \B outside a class (the .NET word class has U+0130 and U+0131)
-    // These are the spots where .NET's ECMAScript mode and JS diverge.
+    // Fall back to the Pike VM when a textual rewrite cannot match JS:
+    //   * \p / \P, v-mode set syntax, and a code-point atom (. [^ \D \W \S,
+    //     a non-BMP code unit, \u{…} above U+FFFF) under u/v
+    //   * ignore-case together with a backreference, a non-ASCII literal, or
+    //     a character class (class folding is range-sensitive)
+    //   * Annex B identity escapes and a '-' beside \d \D \w \W in a class
+    // \b / \B, dotAll, [] / [^], and ASCII ignore-case are rewritten below.
     private static bool IsTranslatable(string source, RegexFlags flags, int captureCount, bool hasNamedGroups)
     {
-        if ((flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets | RegexFlags.IgnoreCase)) != 0)
-        {
-            return false;
-        }
-
+        bool unicode = (flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0;
+        bool unicodeSets = (flags & RegexFlags.UnicodeSets) != 0;
+        bool ignoreCase = (flags & RegexFlags.IgnoreCase) != 0;
         bool inClass = false;
 
         for (int i = 0; i < source.Length; i++)
         {
             char c = source[i];
+            if (unicode && char.IsSurrogate(c))
+            {
+                return false;
+            }
+
+            if (ignoreCase && c > 0x7F)
+            {
+                return false;
+            }
+
             if (c == '[' && !inClass)
             {
-                // JS reads [] and [^] as an empty class and any character;
-                // .NET takes the ']' as a class member.
-                var first = i + 1 < source.Length && source[i + 1] == '^' ? i + 2 : i + 1;
-                if (first < source.Length && source[first] == ']')
+                // A class under ignore-case needs range-aware folding. Literals
+                // are expanded; the class stays on the Pike VM.
+                if (ignoreCase)
                 {
                     return false;
                 }
 
+                int p = i + 1;
+                if (p < source.Length && source[p] == '^' && unicode)
+                {
+                    return false;
+                }
+
+                // [] and [^] are rewritten; don't treat the closing ']' as a member.
+                if (p < source.Length && source[p] == ']')
+                {
+                    i = p;
+                    continue;
+                }
+
+                if (p + 1 < source.Length && source[p] == '^' && source[p + 1] == ']')
+                {
+                    i = p + 1;
+                    continue;
+                }
+
                 inClass = true;
+                continue;
             }
-            else if (c == ']')
+
+            if (c == ']' && inClass)
             {
                 inClass = false;
+                continue;
+            }
+
+            if (inClass && unicodeSets && (c == '[' || IsSetOperator(source, i)))
+            {
+                return false;
+            }
+
+            if (unicode && !inClass && c == '.')
+            {
+                return false;
             }
 
             if (c == '\\' && i + 1 < source.Length)
             {
                 char n = source[i + 1];
+                if (unicodeSets && n == 'q')
+                {
+                    return false;
+                }
+
+                if (n == 'u' && i + 2 < source.Length && source[i + 2] == '{')
+                {
+                    if (!unicode || !TryReadBracedHex(source, i + 3, out var cp, out var end) || cp > 0xFFFF
+                        || (ignoreCase && cp > 0x7F))
+                    {
+                        return false;
+                    }
+
+                    i = end;
+                    continue;
+                }
+
                 if (IsAnnexBEscape(source, i + 1, inClass, captureCount, hasNamedGroups))
                 {
                     return false;
                 }
 
                 // \p{...} / \P{...} Unicode property escapes — not in ECMAScript mode.
-                if (n == 'p' || n == 'P')
+                if (n is 'p' or 'P')
                 {
                     return false;
                 }
 
-                // .NET's \b and \B test its own word class, which also has
-                // U+0130 and U+0131. In a class, \b is a backspace.
-                if (!inClass && n is 'b' or 'B')
+                // Under u/v these match a whole code point. A lone class of one
+                // of them is the same set, so it is not one code unit either.
+                if (unicode && n is 'D' or 'W' or 'S')
+                {
+                    return false;
+                }
+
+                // IgnoreCase would fold the backreference itself. JS folds only
+                // the characters the referent matched.
+                if (ignoreCase && !inClass
+                    && (n is >= '1' and <= '9' || (n == 'k' && i + 2 < source.Length && source[i + 2] == '<')))
+                {
+                    return false;
+                }
+
+                if (ignoreCase && EscapeValueAboveAscii(source, i))
                 {
                     return false;
                 }
@@ -346,21 +488,59 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         return true;
     }
 
+    private static bool IsSetOperator(string source, int i)
+        => i + 1 < source.Length && source[i] == source[i + 1] && source[i] is '&' or '-';
+
+    private static bool EscapeValueAboveAscii(string source, int slash)
+    {
+        if (slash + 1 >= source.Length)
+        {
+            return false;
+        }
+
+        char n = source[slash + 1];
+        if (n == 'x' && slash + 3 < source.Length && IsHex(source[slash + 2]) && IsHex(source[slash + 3]))
+        {
+            return ((Hex(source[slash + 2]) << 4) + Hex(source[slash + 3])) > 0x7F;
+        }
+
+        if (n == 'u' && slash + 5 < source.Length
+            && IsHex(source[slash + 2]) && IsHex(source[slash + 3])
+            && IsHex(source[slash + 4]) && IsHex(source[slash + 5]))
+        {
+            int value = (Hex(source[slash + 2]) << 12) + (Hex(source[slash + 3]) << 8)
+                + (Hex(source[slash + 4]) << 4) + Hex(source[slash + 5]);
+            return value > 0x7F;
+        }
+
+        return false;
+    }
+
     // JS \s (WhiteSpace + LineTerminator), as .NET class contents.
     private const string JsWhitespaceSet =
         "\\t-\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff";
 
     // .NET's ECMAScript mode still diverges from JS on a few constructs:
     //   * \s is ASCII-only there, JS includes the Unicode spaces
+    //   * \w / \b treat U+0130 as a word character
     //   * the NEGATED escapes (\S/\W/\D) match with Unicode tables
-    //   * '.' excludes only \n, JS also excludes \r/\u2028/\u2029
+    //   * '.' excludes only \n, JS also excludes \r/\u2028/\u2029 (or, with
+    //     dotAll and no u/v, matches every UTF-16 code unit)
     //   * '$' (non-multiline) also matches before a trailing \n
-    // Rewrite those to exact JS-semantics equivalents; return null (fall back
-    // to the Pike VM) for the spots a textual rewrite cannot express safely.
-    private static string? RewriteForDotNet(string source, RegexFlags flags, bool hasNamedGroups, bool bareDot)
+    //   * IgnoreCase folds U+212A to k; JS Canonicalize does not, unless u/v
+    //   * named groups are numbered after unnamed groups
+    // Rewrite those in one pass. Text appended for the exact \b / \B is
+    // already the final .NET pattern: its ^ and $ must not be rewritten again.
+    // <paramref name="fast"/> leaves '.' and \b / \B in the forms .NET scans
+    // quickly. Callers use that text only when the input has none of the
+    // characters that would make it disagree.
+    // Returns null (fall back to the Pike VM) when a rewrite cannot be proven.
+    private static string? RewriteForDotNet(string source, RegexFlags flags, System.Collections.Generic.IReadOnlyList<string?> groupNames, FastForm fast)
     {
         bool multiline = (flags & RegexFlags.Multiline) != 0;
         bool dotAll = (flags & RegexFlags.DotAll) != 0;
+        bool unicode = (flags & (RegexFlags.Unicode | RegexFlags.UnicodeSets)) != 0;
+        bool ignoreCase = (flags & RegexFlags.IgnoreCase) != 0;
 
         var sb = new System.Text.StringBuilder(source.Length + 16);
         bool inClass = false;
@@ -371,31 +551,37 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
             if (c == '\\' && i + 1 < source.Length)
             {
                 char n = source[i + 1];
-                // Decimal escapes: fine for a backward reference, but .NET
-                // resolves a forward/ambiguous \1 as octal where JS sees a
-                // backreference, and in-class \1 is Annex B octal. Those two
-                // stay on the Pike VM.
+                // Decimal escapes: a backward reference is renumbered onto
+                // .NET's unnamed-first numbering. A forward reference, and an
+                // in-class decimal (Annex B octal), stay on the Pike VM.
                 if (n >= '1' && n <= '9')
                 {
-                    // .NET numbers named groups after the unnamed ones, so a
-                    // numbered backreference can name a different group.
-                    if (inClass || hasNamedGroups)
-                    {
-                        return null;
-                    }
-
                     var num = 0;
                     var j = i + 1;
                     while (j < source.Length && source[j] >= '0' && source[j] <= '9')
                     {
-                        num = num * 10 + (source[j] - '0');
+                        num = (num * 10) + (source[j] - '0');
                         j++;
                     }
 
-                    if (num > groupsOpened)
+                    if (inClass || num > groupsOpened || num >= groupNames.Count)
                     {
                         return null;
                     }
+
+                    var name = groupNames[num];
+                    if (name is not null)
+                    {
+                        sb.Append(@"\k<").Append(name).Append('>');
+                    }
+                    else
+                    {
+                        sb.Append('\\');
+                        sb.Append(UnnamedOrdinal(groupNames, num).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    }
+
+                    i = j - 1;
+                    continue;
                 }
 
                 switch (n)
@@ -403,13 +589,6 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                     case 's':
                         if (inClass)
                         {
-                            // A neighbouring '-' would splice the inserted set
-                            // into a range; leave those to the Pike VM.
-                            if ((i > 0 && source[i - 1] == '-') || (i + 2 < source.Length && source[i + 2] == '-'))
-                            {
-                                return null;
-                            }
-
                             sb.Append(JsWhitespaceSet);
                         }
                         else
@@ -429,8 +608,9 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                         i++;
                         continue;
                     case 'w':
-                        // .NET's ECMAScript word class also has U+0130 and U+0131.
-                        sb.Append(inClass ? "0-9A-Za-z_" : "[0-9A-Za-z_]");
+                        // .NET's ECMAScript word class also matches U+0130.
+                        var word = WordClassBody(unicode, ignoreCase);
+                        sb.Append(inClass ? word : "[" + word + "]");
                         i++;
                         continue;
                     case 'W':
@@ -439,7 +619,7 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                             return null;
                         }
 
-                        sb.Append("[^0-9A-Za-z_]");
+                        sb.Append("[^").Append(WordClassBody(unicode, ignoreCase)).Append(']');
                         i++;
                         continue;
                     case 'D':
@@ -451,7 +631,56 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                         sb.Append("[^0-9]");
                         i++;
                         continue;
+                    case 'b':
+                    case 'B':
+                        if (inClass || (fast & FastForm.NativeBoundary) != 0)
+                        {
+                            // \b in a class is a backspace. Outside a class, the
+                            // fast form is .NET's own \b scanner.
+                            sb.Append('\\').Append(n);
+                        }
+                        else
+                        {
+                            sb.Append(WordBoundary(n == 'b', unicode, ignoreCase));
+                        }
+
+                        i++;
+                        continue;
                     default:
+                        if (n == 'u' && i + 2 < source.Length && source[i + 2] == '{')
+                        {
+                            if (!unicode || !TryReadBracedHex(source, i + 3, out var braced, out var end) || braced > 0xFFFF)
+                            {
+                                return null;
+                            }
+
+                            if (ignoreCase)
+                            {
+                                if (braced > 0x7F || !AppendFolded(sb, braced, unicode))
+                                {
+                                    return null;
+                                }
+                            }
+                            else
+                            {
+                                AppendPatternAtom(sb, braced);
+                            }
+
+                            i = end;
+                            continue;
+                        }
+
+                        if (ignoreCase && !inClass && TryReadFixedCharEscape(source, i, out var decoded, out var next))
+                        {
+                            if (decoded > 0x7F || !AppendFolded(sb, decoded, unicode))
+                            {
+                                return null;
+                            }
+
+                            i = next - 1;
+                            continue;
+                        }
+
                         sb.Append(c).Append(n);
                         i++;
                         continue;
@@ -478,6 +707,18 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
 
             if (c == '[' && !inClass)
             {
+                if (TryRewriteSpecialClass(source, i, unicode, ignoreCase, out var special, out var close))
+                {
+                    if (special is null)
+                    {
+                        return null;
+                    }
+
+                    sb.Append(special);
+                    i = close;
+                    continue;
+                }
+
                 inClass = true;
                 sb.Append(c);
                 continue;
@@ -490,9 +731,51 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
                 continue;
             }
 
-            if (!inClass && c == '.' && !dotAll && !bareDot)
+            if (inClass && c == '-')
             {
-                sb.Append("[^\\n\\r\\u2028\\u2029]");
+                char neighbor = ClassEscapeBesideDash(source, i);
+                if (neighbor is 'd' or 'D' or 'w' or 'W')
+                {
+                    return null;
+                }
+
+                if (neighbor is 's' or 'S')
+                {
+                    sb.Append(@"\-");
+                    continue;
+                }
+            }
+
+            if (!inClass && c == '.')
+            {
+                if (unicode)
+                {
+                    return null;
+                }
+
+                // ECMAScript | Singleline throws, so dotAll is a class of every
+                // UTF-16 code unit. The same text is produced for the bare-dot
+                // form, which disables that fast path (it would not match \n).
+                if (dotAll)
+                {
+                    sb.Append(@"[\u0000-\uFFFF]");
+                    continue;
+                }
+
+                if ((fast & FastForm.BareDot) == 0)
+                {
+                    sb.Append(@"[^\n\r\u2028\u2029]");
+                    continue;
+                }
+            }
+
+            if (!inClass && ignoreCase && char.IsAsciiLetter(c))
+            {
+                if (!AppendFolded(sb, c, unicode))
+                {
+                    return null;
+                }
+
                 continue;
             }
 
@@ -516,12 +799,255 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         return sb.ToString();
     }
 
-    /// <summary>The bare-'.' form when <paramref name="input"/> has no line
-    /// terminator other than \n, else the exact form. The scan is cached for
-    /// the last input, so a global loop over one string scans it once.</summary>
+    // JS group N that is unnamed is its position among unnamed groups, which
+    // is the number .NET assigns. Named group N is addressed by name.
+    private static int UnnamedOrdinal(System.Collections.Generic.IReadOnlyList<string?> groupNames, int jsIndex)
+    {
+        var n = 0;
+        for (var i = 1; i <= jsIndex; i++)
+        {
+            if (groupNames[i] is null)
+            {
+                n++;
+            }
+        }
+
+        return n;
+    }
+
+    /// <summary>§22.2.2.9.4 WordCharacters. U+017F and U+212A join the ASCII
+    /// word set only when both a unicode flag and ignore-case are set.</summary>
+    private static string WordClassBody(bool unicode, bool ignoreCase)
+        => unicode && ignoreCase ? @"0-9A-Za-z_\u017F\u212A" : "0-9A-Za-z_";
+
+    // Fixed-width lookaround. ^ and $ here are .NET anchors (no Multiline):
+    // callers append this text and do not scan it again. \b is not
+    // multiline-sensitive.
+    private static string WordBoundary(bool boundary, bool unicode, bool ignoreCase)
+    {
+        var w = WordClassBody(unicode, ignoreCase);
+        return boundary
+            ? $"(?:(?<=^|[^{w}])(?=[{w}])|(?<=[{w}])(?=$|[^{w}]))"
+            : $"(?:(?<=^|[^{w}])(?=$|[^{w}])|(?<=[{w}])(?=[{w}]))";
+    }
+
+    // [] , [^] , and a class whose only member is one class escape (optionally
+    // negated). Returns false when <paramref name="open"/> is an ordinary class.
+    // <paramref name="rewritten"/> is null when the form is recognized but not
+    // one code unit under u/v.
+    private static bool TryRewriteSpecialClass(string source, int open, bool unicode, bool ignoreCase, out string? rewritten, out int close)
+    {
+        rewritten = null;
+        close = open;
+        int i = open + 1;
+        if (i >= source.Length)
+        {
+            return false;
+        }
+
+        if (source[i] == ']')
+        {
+            rewritten = "(?!)";
+            close = i;
+            return true;
+        }
+
+        bool neg = false;
+        if (source[i] == '^')
+        {
+            neg = true;
+            i++;
+            if (i < source.Length && source[i] == ']')
+            {
+                close = i;
+                rewritten = unicode ? null : @"[\u0000-\uFFFF]";
+                return true;
+            }
+        }
+
+        if (i + 2 < source.Length && source[i] == '\\' && source[i + 2] == ']'
+            && source[i + 1] is 'd' or 'D' or 'w' or 'W' or 's' or 'S')
+        {
+            close = i + 2;
+            rewritten = RewriteLoneClass(source[i + 1], neg, unicode, ignoreCase);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? RewriteLoneClass(char n, bool negated, bool unicode, bool ignoreCase)
+    {
+        bool complement = n is 'D' or 'W' or 'S';
+        bool finalNeg = complement ^ negated;
+        // A complemented set under u/v matches a code point, not one code unit.
+        if (unicode && finalNeg)
+        {
+            return null;
+        }
+
+        string set = n is 'd' or 'D'
+            ? "0-9"
+            : n is 'w' or 'W'
+                ? WordClassBody(unicode, ignoreCase)
+                : JsWhitespaceSet;
+        return finalNeg ? "[^" + set + "]" : "[" + set + "]";
+    }
+
+    private static char ClassEscapeBesideDash(string source, int dash)
+    {
+        if (dash >= 2 && source[dash - 2] == '\\'
+            && source[dash - 1] is 'd' or 'D' or 'w' or 'W' or 's' or 'S')
+        {
+            return source[dash - 1];
+        }
+
+        if (dash + 2 < source.Length && source[dash + 1] == '\\'
+            && source[dash + 2] is 'd' or 'D' or 'w' or 'W' or 's' or 'S')
+        {
+            return source[dash + 2];
+        }
+
+        return '\0';
+    }
+
+    // Canonicalize (§22.2.2.7.3). Equivalents includes cp, or is empty when
+    // cp is alone. Never RegexOptions.IgnoreCase: that matches U+212A for k.
+    private static bool AppendFolded(System.Text.StringBuilder sb, int cp, bool unicode)
+    {
+        var eqs = RegexCanonicalize.Equivalents(cp, unicode);
+        if (eqs.Length == 0)
+        {
+            AppendPatternAtom(sb, cp);
+            return true;
+        }
+
+        sb.Append('[');
+        for (var i = 0; i < eqs.Length; i++)
+        {
+            if ((uint)eqs[i] > 0xFFFF)
+            {
+                return false;
+            }
+
+            AppendPatternAtom(sb, eqs[i]);
+        }
+
+        sb.Append(']');
+        return true;
+    }
+
+    private static void AppendPatternAtom(System.Text.StringBuilder sb, int cp)
+    {
+        if (cp is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '_')
+        {
+            sb.Append((char)cp);
+            return;
+        }
+
+        sb.Append("\\u");
+        sb.Append(cp.ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static bool TryReadFixedCharEscape(string source, int slash, out int cp, out int next)
+    {
+        cp = 0;
+        next = slash;
+        if (slash + 1 >= source.Length || source[slash] != '\\')
+        {
+            return false;
+        }
+
+        int at = slash + 1;
+        char n = source[at];
+        switch (n)
+        {
+            case 'n': cp = '\n'; next = at + 1; return true;
+            case 'r': cp = '\r'; next = at + 1; return true;
+            case 't': cp = '\t'; next = at + 1; return true;
+            case 'f': cp = '\f'; next = at + 1; return true;
+            case 'v': cp = '\v'; next = at + 1; return true;
+            case 'x':
+                if (at + 2 < source.Length && IsHex(source[at + 1]) && IsHex(source[at + 2]))
+                {
+                    cp = (Hex(source[at + 1]) << 4) + Hex(source[at + 2]);
+                    next = at + 3;
+                    return true;
+                }
+
+                return false;
+            case 'u':
+                if (at + 4 < source.Length && IsHex(source[at + 1]) && IsHex(source[at + 2])
+                    && IsHex(source[at + 3]) && IsHex(source[at + 4]))
+                {
+                    cp = (Hex(source[at + 1]) << 12) + (Hex(source[at + 2]) << 8)
+                        + (Hex(source[at + 3]) << 4) + Hex(source[at + 4]);
+                    next = at + 5;
+                    return true;
+                }
+
+                return false;
+            case 'c':
+                if (at + 1 < source.Length && char.IsAsciiLetter(source[at + 1]))
+                {
+                    cp = source[at + 1] % 32;
+                    next = at + 2;
+                    return true;
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryReadBracedHex(string source, int start, out int cp, out int end)
+    {
+        cp = 0;
+        end = start;
+        int i = start;
+        int value = 0;
+        int digits = 0;
+        while (i < source.Length && source[i] != '}')
+        {
+            if (!IsHex(source[i]) || digits >= 6)
+            {
+                return false;
+            }
+
+            value = (value << 4) + Hex(source[i]);
+            digits++;
+            i++;
+        }
+
+        if (digits == 0 || i >= source.Length || source[i] != '}')
+        {
+            return false;
+        }
+
+        cp = value;
+        end = i;
+        return true;
+    }
+
+    private static bool IsHex(char c) => Hex(c) >= 0;
+
+    private static int Hex(char c)
+        => c switch
+        {
+            >= '0' and <= '9' => c - '0',
+            >= 'a' and <= 'f' => c - 'a' + 10,
+            >= 'A' and <= 'F' => c - 'A' + 10,
+            _ => -1,
+        };
+
+    /// <summary>The fast form when <paramref name="input"/> contains none of
+    /// the characters that would make it disagree, else the exact form. The
+    /// scan is cached for the last input, so a global loop over one string
+    /// scans it once.</summary>
     private NetRegex RegexFor(string input)
     {
-        if (_bareDotSource is null)
+        if (_fastSource is null || _useExactWhen is null)
         {
             return _regex;
         }
@@ -529,10 +1055,10 @@ public sealed partial class DotNetRegexMatcher : IRegexMatcher
         var scan = _lastScan;
         if (scan is null || !ReferenceEquals(scan.Input, input))
         {
-            _lastScan = scan = new LineBreakScan(input, input.AsSpan().IndexOfAny(s_otherLineTerminators) >= 0);
+            _lastScan = scan = new InputScan(input, input.AsSpan().ContainsAny(_useExactWhen));
         }
 
-        return scan.HasOther ? _regex : (_bareDotRegex ??= new NetRegex(_bareDotSource, _regex.Options));
+        return scan.UseExact ? _regex : (_fastRegex ??= new NetRegex(_fastSource, _regex.Options));
     }
 
     // ------------------------------------------------------------------
