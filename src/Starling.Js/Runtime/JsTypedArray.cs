@@ -254,7 +254,9 @@ public sealed class JsTypedArray : JsObject
                 return null;
             }
 
-            return PropertyDescriptor.Data(GetElement((int)index), writable: true, enumerable: true, configurable: true);
+            // Immutable ArrayBuffer proposal §10.4.5.1 step 1.b.iv.
+            var mutable = !Buffer.IsImmutable;
+            return PropertyDescriptor.Data(GetElement((int)index), writable: mutable, enumerable: true, configurable: mutable);
         }
 
         return base.GetOwnPropertyDescriptor(name);
@@ -294,7 +296,12 @@ public sealed class JsTypedArray : JsObject
             return false;
         }
 
-        if (present.HasConfigurable && !desc.Configurable)
+        // Immutable ArrayBuffer proposal §10.4.5.3 step 1.b.ii: validate
+        // against the current non-configurable, non-writable element, so a
+        // value that differs (even one that would cast to the same element)
+        // is rejected.
+        var immutable = Buffer.IsImmutable;
+        if (present.HasConfigurable && desc.Configurable == immutable)
         {
             return false;
         }
@@ -304,9 +311,14 @@ public sealed class JsTypedArray : JsObject
             return false;
         }
 
-        if (present.HasWritable && !desc.Writable)
+        if (present.HasWritable && desc.Writable == immutable)
         {
             return false;
+        }
+
+        if (immutable)
+        {
+            return !present.HasValue || AbstractOperations.SameValue(desc.Value, GetElement((int)index));
         }
 
         if (present.HasValue)

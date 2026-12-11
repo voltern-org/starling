@@ -682,6 +682,14 @@ public static class AbstractOperations
             // OrdinarySet's create-on-receiver.
             if (o is JsTypedArray ta && key.IsString && JsTypedArray.TryCanonicalNumericIndex(key.AsString, out var taIndex))
             {
+                // Immutable ArrayBuffer proposal §10.4.5.5 step 1.b.ii: every
+                // canonical numeric write through an immutable view fails
+                // before the value is coerced, whatever the receiver or index.
+                if (ta.Buffer.IsImmutable)
+                {
+                    return false;
+                }
+
                 if (receiver.IsObject && ReferenceEquals(receiver.AsObject, ta))
                 {
                     ta.SetIntegerIndexed(taIndex, value, vm?.Realm ?? ta.Realm);
