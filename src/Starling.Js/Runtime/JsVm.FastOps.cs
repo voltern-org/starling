@@ -171,6 +171,14 @@ public sealed partial class JsVm
         ref int ipRef, ref int spRef, ref int maxSpRef, ref int stepRef)
     {
         const int AbortCheckMask = 0x3FF;
+        var chunk = frame.Chunk;
+        if (!chunk.HasBuilderLayout || code != chunk.Code || locals.Length < chunk.LocalCount)
+        {
+            // The readers without a bounds check rely on the builder's layout
+            // of this code and on a full locals array.
+            return false;
+        }
+
         var ip = ipRef;
         var sp = spRef;
         var maxSp = maxSpRef;
@@ -192,7 +200,7 @@ public sealed partial class JsVm
                         goto Decline;
                     }
 
-                    JsValue.Copy(in frame.Chunk.LiteralValues[code[ip + 1] | (code[ip + 2] << 8)], ref stack[sp++]);
+                    JsValue.Copy(in Literal(chunk, OperandU16(code, ip + 1)), ref stack[sp++]);
                     ip += 3;
                     goto Pushed;
                 case FastOp.LoadTrue:
@@ -243,29 +251,29 @@ public sealed partial class JsVm
 
                 // ----- Locals -----
                 case FastOp.DeclareLocal:
-                    locals[code[ip + 1] | (code[ip + 2] << 8)] = default;
+                    LocalSlot(locals, OperandU16(code, ip + 1)) = default;
                     ip += 3;
                     break;
                 case FastOp.LoadLocal:
                     {
-                        var slot = code[ip + 1] | (code[ip + 2] << 8);
-                        ref var local = ref locals[slot];
+                        var slot = OperandU16(code, ip + 1);
+                        ref var local = ref LocalSlot(locals, slot);
 
                         // Two short sequences run without the operand stack.
                         // Nothing jumps between their opcodes, so running them
                         // as one step is the same as running them in order.
-                        switch ((Opcode)code[ip + 3])
+                        switch ((Opcode)OperandByte(code, ip + 3))
                         {
                             // `x++` or `x--` as a statement:
                             // LoadLocal s; Inc|Dec; StoreLocal s.
                             case Opcode.Inc:
                             case Opcode.Dec:
                                 if (local.Kind == JsValueKind.Number
-                                    && (Opcode)code[ip + 4] == Opcode.StoreLocal
-                                    && (code[ip + 5] | (code[ip + 6] << 8)) == slot)
+                                    && (Opcode)OperandByte(code, ip + 4) == Opcode.StoreLocal
+                                    && OperandU16(code, ip + 5) == slot)
                                 {
                                     local = JsValue.Number(local.NumericPayload
-                                        + ((Opcode)code[ip + 3] == Opcode.Inc ? 1 : -1));
+                                        + ((Opcode)OperandByte(code, ip + 3) == Opcode.Inc ? 1 : -1));
                                     ip += 7;
                                     goto Next;
                                 }
@@ -278,17 +286,17 @@ public sealed partial class JsVm
                             case Opcode.LoadLocal:
                             case Opcode.LoadConst:
                                 {
-                                    var op = (Opcode)code[ip + 6];
+                                    var op = (Opcode)OperandByte(code, ip + 6);
                                     var kind = s_numberOpKinds[(byte)op];
                                     if (kind == NumberOpKind.None || sp >= stack.Length)
                                     {
                                         break;
                                     }
 
-                                    var index = code[ip + 4] | (code[ip + 5] << 8);
-                                    ref readonly var right = ref (Opcode)code[ip + 3] == Opcode.LoadLocal
-                                        ? ref locals[index]
-                                        : ref frame.Chunk.LiteralValues[index];
+                                    var index = OperandU16(code, ip + 4);
+                                    ref readonly var right = ref (Opcode)OperandByte(code, ip + 3) == Opcode.LoadLocal
+                                        ? ref LocalSlot(locals, index)
+                                        : ref Literal(chunk, index);
                                     if (local.Kind != JsValueKind.Number || right.Kind != JsValueKind.Number)
                                     {
                                         break;
@@ -308,7 +316,7 @@ public sealed partial class JsVm
                             // A local tested by a conditional jump.
                             case Opcode.JumpIfFalse:
                                 {
-                                    var d = ReadI32At(code, ip + 4);
+                                    var d = OperandI32(code, ip + 4);
                                     if (ToBooleanFast(in local))
                                     {
                                         ip += 8;
@@ -335,13 +343,13 @@ public sealed partial class JsVm
                         goto Pushed;
                     }
                 case FastOp.StoreLocal:
-                    JsValue.Copy(in stack[--sp], ref locals[code[ip + 1] | (code[ip + 2] << 8)]);
+                    JsValue.Copy(in stack[--sp], ref LocalSlot(locals, OperandU16(code, ip + 1)));
                     ip += 3;
                     break;
                 case FastOp.LoadCellLocal:
                     {
                         if (sp >= stack.Length
-                            || locals[code[ip + 1] | (code[ip + 2] << 8)].AsObjectOrNull is not Cell cell)
+                            || LocalSlot(locals, OperandU16(code, ip + 1)).AsObjectOrNull is not Cell cell)
                         {
                             goto Decline;
                         }
@@ -352,7 +360,7 @@ public sealed partial class JsVm
                     }
                 case FastOp.StoreCellLocal:
                     {
-                        if (locals[code[ip + 1] | (code[ip + 2] << 8)].AsObjectOrNull is not Cell cell)
+                        if (LocalSlot(locals, OperandU16(code, ip + 1)).AsObjectOrNull is not Cell cell)
                         {
                             goto Decline;
                         }
@@ -366,7 +374,7 @@ public sealed partial class JsVm
                         // Every upvalue is a Cell; Dispatch handles the rest.
                         if (sp >= stack.Length
                             || frame.Upvalues is not JsValue[] upvalues
-                            || upvalues[code[ip + 1] | (code[ip + 2] << 8)].AsObjectOrNull is not Cell cell)
+                            || upvalues[OperandU16(code, ip + 1)].AsObjectOrNull is not Cell cell)
                         {
                             goto Decline;
                         }
@@ -378,7 +386,7 @@ public sealed partial class JsVm
                 case FastOp.StoreUpvalue:
                     {
                         if (frame.Upvalues is not JsValue[] upvalues
-                            || upvalues[code[ip + 1] | (code[ip + 2] << 8)].AsObjectOrNull is not Cell cell)
+                            || upvalues[OperandU16(code, ip + 1)].AsObjectOrNull is not Cell cell)
                         {
                             goto Decline;
                         }
@@ -546,7 +554,7 @@ public sealed partial class JsVm
                             goto Decline;
                         }
 
-                        top = JsValue.Number(top.NumericPayload + ((Opcode)code[ip] == Opcode.Inc ? 1 : -1));
+                        top = JsValue.Number(top.NumericPayload + ((Opcode)OperandByte(code, ip) == Opcode.Inc ? 1 : -1));
                         ip += 1;
                         break;
                     }
@@ -570,7 +578,7 @@ public sealed partial class JsVm
                             equal = JsValue.StrictEquals(a, b);
                         }
 
-                        condition = equal == ((Opcode)code[ip] == Opcode.StrictEq);
+                        condition = equal == ((Opcode)OperandByte(code, ip) == Opcode.StrictEq);
                         sp -= 2;
                         ip += 1;
                         goto Condition;
@@ -591,7 +599,7 @@ public sealed partial class JsVm
                         // ordering false, as the undefined result does in JS.
                         var x = a.NumericPayload;
                         var y = b.NumericPayload;
-                        condition = (Opcode)code[ip] switch
+                        condition = (Opcode)OperandByte(code, ip) switch
                         {
                             Opcode.Lt => x < y,
                             Opcode.LtEq => x <= y,
@@ -613,7 +621,7 @@ public sealed partial class JsVm
                 // ----- Control flow -----
                 case FastOp.Jump:
                     {
-                        var d = ReadI32At(code, ip + 1);
+                        var d = OperandI32(code, ip + 1);
                         if (d < 0 && JitMode != Jit.JitMode.Off)
                         {
                             goto Decline;
@@ -629,7 +637,7 @@ public sealed partial class JsVm
                     }
                 case FastOp.JumpIfTrue:
                     {
-                        var d = ReadI32At(code, ip + 1);
+                        var d = OperandI32(code, ip + 1);
                         if (d < 0 && JitMode != Jit.JitMode.Off)
                         {
                             goto Decline;
@@ -651,7 +659,7 @@ public sealed partial class JsVm
                     }
                 case FastOp.JumpIfFalse:
                     {
-                        var d = ReadI32At(code, ip + 1);
+                        var d = OperandI32(code, ip + 1);
                         if (ToBooleanFast(in stack[--sp]))
                         {
                             ip += 5;
@@ -668,7 +676,7 @@ public sealed partial class JsVm
                     }
                 case FastOp.JumpIfNotNullish:
                     {
-                        var d = ReadI32At(code, ip + 1);
+                        var d = OperandI32(code, ip + 1);
                         ip += stack[--sp].IsNullish ? 5 : 5 + d;
                         break;
                     }
@@ -688,14 +696,14 @@ public sealed partial class JsVm
             // without a trip through the operand stack.
         Condition:
             {
-                var jump = (Opcode)code[ip];
+                var jump = (Opcode)OperandByte(code, ip);
                 if (jump != Opcode.JumpIfFalse && jump != Opcode.JumpIfTrue)
                 {
                     stack[sp++] = JsValue.Boolean(condition);
                     goto Pushed;
                 }
 
-                var d = ReadI32At(code, ip + 1);
+                var d = OperandI32(code, ip + 1);
                 if (jump == Opcode.JumpIfTrue && d < 0 && JitMode != Jit.JitMode.Off)
                 {
                     // Dispatch runs the jump and reports the back edge.
@@ -745,10 +753,6 @@ public sealed partial class JsVm
         stepRef = steps;
         return executed;
     }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int ReadI32At(byte[] code, int at) =>
-        code[at] | (code[at + 1] << 8) | (code[at + 2] << 16) | (code[at + 3] << 24);
 
     /// <summary>§7.1.2 ToBoolean with the Boolean and Number cases inline. A
     /// Number is false for ±0 and NaN, the only values whose magnitude is not

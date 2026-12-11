@@ -181,6 +181,14 @@ public sealed class Chunk
     private static readonly Runtime.InlineCache[] EmptyCaches = System.Array.Empty<Runtime.InlineCache>();
     private static readonly Runtime.Regex.IRegexMatcher[] EmptyRegexLiterals = System.Array.Empty<Runtime.Regex.IRegexMatcher>();
 
+    /// <summary>True when <see cref="ChunkBuilder.Build"/> made this chunk, so
+    /// its instructions are complete, its LoadConst operands name a constant,
+    /// and the slot operands that the interpreter's fast loop reads are below
+    /// <see cref="LocalCount"/>. The fast loop reads operands without a bounds
+    /// check only then; a chunk from a public constructor runs with every
+    /// check.</summary>
+    internal bool HasBuilderLayout { get; init; }
+
     /// <summary>Per-site compiled regex literals, indexed by the <c>u16</c> cache
     /// id operand on <see cref="Opcode.LoadRegExp"/>. A regex literal compiles
     /// once and is reused across re-evaluations (e.g. in a loop); a fresh
@@ -454,11 +462,30 @@ public sealed class ChunkBuilder
         _code.Add(arg);
     }
 
+    /// <summary>The greatest slot operand of an opcode that the interpreter's
+    /// fast loop executes, or -1.</summary>
+    private int _maxFastSlotOperand = -1;
+
     public void EmitU16(Opcode op, int arg)
     {
         if (arg is < 0 or > 0xFFFF)
         {
             throw TooLarge("a 16-bit operand cannot hold " + arg);
+        }
+
+        // The interpreter's fast loop indexes the literals and a frame's
+        // locals with these operands without a bounds check.
+        if (op == Opcode.LoadConst)
+        {
+            if (arg >= _constants.Count)
+            {
+                throw new InvalidOperationException($"LoadConst names constant {arg} of {_constants.Count}.");
+            }
+        }
+        else if (op is Opcode.LoadLocal or Opcode.StoreLocal or Opcode.DeclareLocal
+            or Opcode.LoadCellLocal or Opcode.StoreCellLocal)
+        {
+            _maxFastSlotOperand = Math.Max(_maxFastSlotOperand, arg);
         }
 
         _code.Add((byte)op);
@@ -669,9 +696,16 @@ public sealed class ChunkBuilder
     public string? SourcePath { get; set; }
 
     public Chunk Build(string? name = null)
-        => new(_code.ToArray(), _constants.ToArray(), LocalCount, name, _capturedSlots,
+    {
+        if (_maxFastSlotOperand >= LocalCount)
+        {
+            throw new InvalidOperationException($"A local-slot operand names slot {_maxFastSlotOperand} of {LocalCount}.");
+        }
+
+        return new(_code.ToArray(), _constants.ToArray(), LocalCount, name, _capturedSlots,
             _positions is null ? null : _positions.ToArray(), _cacheCount, _regexCacheCount)
         {
+            HasBuilderLayout = true,
             IsStrict = IsStrict,
             HasPrologue = HasPrologue,
             CapturesWith = CapturesWith,
@@ -687,4 +721,5 @@ public sealed class ChunkBuilder
             CallerOwnNames = CallerOwnNames,
             CallerOuterWithCount = CallerOuterWithCount,
         };
+    }
 }
