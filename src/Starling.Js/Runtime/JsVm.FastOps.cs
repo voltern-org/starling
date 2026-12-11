@@ -57,6 +57,7 @@ public sealed partial class JsVm
         JumpIfNotNullish,
         LoadProperty,
         StoreProperty,
+        LoadLocalChecked,
     }
 
     /// <summary>The <see cref="FastOp"/> of each opcode byte, or
@@ -149,6 +150,7 @@ public sealed partial class JsVm
             Opcode.JumpIfNotNullish,
             Opcode.LoadProperty,
             Opcode.StoreProperty,
+            Opcode.LoadLocalChecked,
         ];
         for (var i = 0; i < ops.Length; i++)
         {
@@ -271,6 +273,18 @@ public sealed partial class JsVm
                     LocalSlot(locals, OperandU16(code, ip + 1)) = default;
                     ip += 3;
                     break;
+                case FastOp.LoadLocalChecked:
+                    {
+                        // Dispatch throws for a binding in its temporal dead
+                        // zone. Any other binding reads as LoadLocal does.
+                        ref var binding = ref LocalSlot(locals, OperandU16(code, ip + 1));
+                        if (binding.IsObject && ReferenceEquals(binding.AsObject, _runtime.Realm.TdzSentinel))
+                        {
+                            goto Decline;
+                        }
+
+                        goto case FastOp.LoadLocal;
+                    }
                 case FastOp.LoadLocal:
                     {
                         var slot = OperandU16(code, ip + 1);

@@ -500,7 +500,7 @@ public sealed class ChunkBuilder
                 throw new InvalidOperationException($"LoadConst names constant {arg} of {_constants.Count}.");
             }
         }
-        else if (op is Opcode.LoadLocal or Opcode.StoreLocal or Opcode.DeclareLocal
+        else if (op is Opcode.LoadLocal or Opcode.LoadLocalChecked or Opcode.StoreLocal or Opcode.DeclareLocal
             or Opcode.LoadCellLocal or Opcode.StoreCellLocal)
         {
             _maxFastSlotOperand = Math.Max(_maxFastSlotOperand, arg);
