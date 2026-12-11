@@ -773,7 +773,7 @@ public sealed class AnimationCompositor
     public void ForgetDisconnected()
     {
         List<Element>? gone = null;
-        foreach (var element in _lastDecls.Keys.Concat(_transitions.ActiveElements))
+        foreach (var element in TrackedElements())
         {
             if (!element.IsConnected || InUndisplayedSubtree(element))
             {
@@ -799,7 +799,7 @@ public sealed class AnimationCompositor
     private void ForgetUndisplayedDescendants(Element hidden)
     {
         List<Element>? gone = null;
-        foreach (var element in _lastDecls.Keys.Concat(_transitions.ActiveElements))
+        foreach (var element in TrackedElements())
         {
             if (!ReferenceEquals(element, hidden) && hidden.Contains(element))
             {
@@ -814,6 +814,11 @@ public sealed class AnimationCompositor
             Forget(element);
         }
     }
+
+    // A host can register an element's CSS animations from its laid-out style without a cascade
+    // through this compositor, so the animation engine's elements count too.
+    private HashSet<Element> TrackedElements()
+        => new(_lastDecls.Keys.Concat(_transitions.ActiveElements).Concat(_animations.CssAnimatedElements), ReferenceEqualityComparer.Instance);
 
     private static bool IsUndisplayed(ComputedStyle style)
         => style.Get(PropertyId.Display) is CssKeyword { Name: var display } && display.Equals("none", StringComparison.OrdinalIgnoreCase);

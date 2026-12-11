@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Spec;
 namespace Starling.Engine.Tests;
 
 /// <summary>
@@ -98,6 +99,26 @@ public class AnimationFrameRenderTests
                 File.Delete(fixture);
             }
         }
+    }
+
+    // An animation the engine registered from the laid-out tree, before any frame sampled the element,
+    // ends when the element leaves the document.
+    [TestMethod]
+    [Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animations", "3")]
+    public async Task Removing_an_element_cancels_an_animation_no_frame_sampled()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine,
+            "<!doctype html><html><head><style>@keyframes grow { from { width: 10px } to { width: 100px } }" +
+            "#box { height: 10px; animation: grow 10s }</style></head><body><div id=box></div></body></html>");
+        engine.HasActiveAnimations(page).Should().BeTrue();
+
+        var box = page.Document.GetElementById("box")!;
+        box.ParentNode!.RemoveChild(box);
+        using var frame = engine.RenderFrame(page, nowMs: 100);
+
+        engine.HasActiveAnimations(page).Should().BeFalse();
+        page.Style.AnimationEngine.ActiveElements.Should().NotContain(box);
     }
 
     [TestMethod]

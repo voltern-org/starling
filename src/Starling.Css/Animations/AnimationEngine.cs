@@ -115,6 +115,9 @@ public sealed class AnimationEngine
         }
     }
 
+    /// <summary>The elements with at least one CSS animation, however it was cascaded.</summary>
+    internal IEnumerable<Element> CssAnimatedElements => _active.Keys;
+
     /// <summary>
     /// Register (or replace) a parsed <c>@keyframes</c> rule by name. The
     /// most recent registration wins per spec — later <c>@keyframes</c> in
