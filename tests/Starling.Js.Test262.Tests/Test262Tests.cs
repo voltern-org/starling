@@ -55,7 +55,7 @@ public class Test262Tests
 
     private const double AnnexBFloor = 100d;
 
-    private const double StagingFloor = 99.28d;
+    private const double StagingFloor = 100d;
 
     [TestMethod]
     public void Conformance_default_scope() =>
