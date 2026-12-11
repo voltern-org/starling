@@ -164,18 +164,19 @@ public sealed partial class JsVm
 
     internal static JsValue JitReadUpvalue(IReadOnlyList<JsValue> upvalues, int index)
     {
-        var upV = upvalues[index];
+        var upV = upvalues is JsValue[] array ? array[index] : upvalues[index];
         return upV.IsObject && upV.AsObject is Cell c ? c.Value : upV;
     }
 
-    internal static Cell JitUpvalueCell(IReadOnlyList<JsValue> upvalues, int index) => (Cell)upvalues[index].AsObject;
+    internal static Cell JitUpvalueCell(IReadOnlyList<JsValue> upvalues, int index)
+        => (Cell)(upvalues is JsValue[] array ? array[index] : upvalues[index]).AsObject;
 
     /// <summary>The upvalue's cell. An upvalue that is not a cell, which
     /// <see cref="JitReadUpvalue"/> reads as itself, gets a new cell with its
     /// value, which reads the same.</summary>
     internal static Cell JitUpvalueCellOrValue(IReadOnlyList<JsValue> upvalues, int index)
     {
-        var upV = upvalues[index];
+        var upV = upvalues is JsValue[] array ? array[index] : upvalues[index];
         return upV.IsObject && upV.AsObject is Cell c ? c : new Cell(upV);
     }
 
