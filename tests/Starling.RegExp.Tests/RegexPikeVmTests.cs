@@ -60,6 +60,17 @@ public class RegexPikeVmTests
         Run("\u017F??\\ba", "iv", "S\u017F\u212A-a")!.Start.Should().Be(4);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-compiledisjunction", "22.2.2.3 Disjunction")]
+    [SpecFact]
+    public void Literal_alternatives_keep_priority_and_drop_failed_captures()
+    {
+        Run("\\b(?:fox|dog)\\b", "", "foxy dog")!.Start.Should().Be(5);
+        Run("do|dog", "", "a dog")!.Group(0).Should().Be("do");
+        var m = Run("(ab)\\b|a", "", "xabc");
+        m!.Group(0).Should().Be("a");
+        m.Group(1).Should().BeNull();
+    }
+
     [TestMethod]
     public void Dot_matches_any_except_newline_unless_dotAll()
     {

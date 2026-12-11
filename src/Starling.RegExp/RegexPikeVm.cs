@@ -31,6 +31,10 @@ public sealed class RegexPikeVm
     // index 0 can start a match.
     private readonly bool _anchoredStart;
 
+    // Set when every path from the start to Match is zero-width steps around one
+    // literal; Exec then compares strings instead of running threads.
+    private readonly LiteralSet? _literalSet;
+
     // Pike VM scratch, reused by each Exec. Callers serialize Exec calls.
     private ThreadList? _curr;
     private ThreadList? _next;
@@ -70,6 +74,11 @@ public sealed class RegexPikeVm
         if (_prefix is null && !_anchoredStart)
         {
             _startChars = AnalyzeStartChars(program, _unicode);
+        }
+
+        if (!_needSlow)
+        {
+            _literalSet = LiteralSet.TryCreate(_code);
         }
     }
 
@@ -115,6 +124,11 @@ public sealed class RegexPikeVm
         if (_needSlow)
         {
             return ExecBacktrack(input, start, sticky);
+        }
+
+        if (_literalSet is not null)
+        {
+            return ExecLiteralSet(input, start, sticky);
         }
 
         // Most matches start where the search does. An attempt anchored there
@@ -347,6 +361,308 @@ public sealed class RegexPikeVm
         }
 
         return cp;
+    }
+
+    /// <summary>A loop-free program whose paths to Match each run zero-width steps, one
+    /// literal and more zero-width steps. <see cref="Alts"/> keeps the paths' priority
+    /// order, and every path runs the <see cref="Lead"/> steps first.</summary>
+    private sealed class LiteralSet
+    {
+        // Bounds the paths, their length and the Split nesting, so analysis stays
+        // small and the per-candidate work stays below MaxPaths * MaxPaths steps.
+        private const int MaxPaths = 64;
+
+        // Building a multi-string search costs about as much as compiling the pattern,
+        // so a short search uses the start-character search instead.
+        private const int MinScanLength = 256;
+
+        private SearchValues<string>? _scan;
+        private bool _scanBuilt;
+
+        private LiteralSet(int[] lead, Alt[] alts)
+        {
+            Lead = lead;
+            Alts = alts;
+        }
+
+        public int[] Lead { get; }
+
+        public Alt[] Alts { get; }
+
+        /// <summary>A search for the next start of any literal, built on the first search
+        /// of at least <see cref="MinScanLength"/> code units. Null for a shorter search
+        /// or one literal, which the prefix or start-character search finds.</summary>
+        public SearchValues<string>? ScanFor(int length)
+        {
+            if (!_scanBuilt && length >= MinScanLength)
+            {
+                _scanBuilt = true;
+                var distinct = Alts.Select(a => a.Literal).Distinct(StringComparer.Ordinal).ToArray();
+                _scan = distinct.Length > 1 ? SearchValues.Create(distinct, StringComparison.Ordinal) : null;
+            }
+
+            return length >= MinScanLength ? _scan : null;
+        }
+
+        public readonly record struct Alt(int[] Pre, string Literal, int[] Post);
+
+        public static LiteralSet? TryCreate(RegexInst[] code)
+        {
+            // Reject most patterns, such as any with a class or a loop, without allocating.
+            for (var pc = 0; pc < code.Length; pc++)
+            {
+                if (!IsAllowed(code[pc], pc))
+                {
+                    return null;
+                }
+            }
+
+            var paths = new List<int[]>();
+            if (!Walk(code, 0, 0, [], paths))
+            {
+                return null;
+            }
+
+            var first = paths[0];
+            int lead = 0;
+            while (lead < first.Length && IsZeroWidth(code[first[lead]].Op) && AllPathsShare(paths, lead))
+            {
+                lead++;
+            }
+
+            var alts = new Alt[paths.Count];
+            for (int i = 0; i < alts.Length; i++)
+            {
+                var p = paths[i];
+                int j = lead;
+                while (IsZeroWidth(code[p[j]].Op))
+                {
+                    j++;
+                }
+
+                int literalStart = j;
+                while (code[p[j]].Op == RegexOp.Char)
+                {
+                    j++;
+                }
+
+                int postStart = j;
+                while (IsZeroWidth(code[p[j]].Op))
+                {
+                    j++;
+                }
+
+                // Each path holds exactly one literal, so j stops at its Match.
+                if (postStart == literalStart || j != p.Length - 1)
+                {
+                    return null;
+                }
+
+                var literal = string.Create(postStart - literalStart, (code, p, literalStart), static (dest, s) =>
+                {
+                    for (var k = 0; k < dest.Length; k++)
+                    {
+                        dest[k] = (char)s.code[s.p[s.literalStart + k]].Arg1;
+                    }
+                });
+                alts[i] = new Alt(p[lead..literalStart], literal, p[postStart..j]);
+            }
+
+            return new LiteralSet(first[..lead], alts);
+        }
+
+        /// <summary>Appends each path from <paramref name="pc"/> to Match in priority
+        /// order. Every instruction has passed <see cref="IsAllowed"/>. False for too
+        /// many paths, a path too long or Splits nested too deep.</summary>
+        private static bool Walk(RegexInst[] code, int pc, int depth, List<int> current, List<int[]> paths)
+        {
+            var mark = current.Count;
+            try
+            {
+                while (pc < code.Length && current.Count <= MaxPaths && depth <= MaxPaths)
+                {
+                    var ins = code[pc];
+                    switch (ins.Op)
+                    {
+                        case RegexOp.Jmp:
+                            pc = ins.Arg1;
+                            continue;
+                        case RegexOp.Split:
+                            if (!Walk(code, ins.Arg1, depth + 1, current, paths))
+                            {
+                                return false;
+                            }
+
+                            pc = ins.Arg2;
+                            continue;
+                        case RegexOp.Match:
+                            current.Add(pc);
+                            paths.Add([.. current]);
+                            return paths.Count <= MaxPaths;
+                        default:
+                            current.Add(pc);
+                            pc++;
+                            continue;
+                    }
+                }
+
+                return false;
+            }
+            finally
+            {
+                current.RemoveRange(mark, current.Count - mark);
+            }
+        }
+
+        private static bool AllPathsShare(List<int[]> paths, int index)
+        {
+            foreach (var p in paths)
+            {
+                if (index >= p.Length || p[index] != paths[0][index])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool IsAllowed(RegexInst ins, int pc) => ins.Op switch
+        {
+            RegexOp.Jmp => ins.Arg1 > pc,
+            RegexOp.Split => ins.Arg1 > pc && ins.Arg2 > pc,
+            RegexOp.Char => ins.Arg1 <= 0xFFFF && !char.IsSurrogate((char)ins.Arg1),
+            RegexOp.Match => true,
+            _ => IsZeroWidth(ins.Op),
+        };
+
+        public static bool IsZeroWidth(RegexOp op) => op is RegexOp.SaveStart or RegexOp.SaveEnd
+            or RegexOp.ResetCaptures or RegexOp.AssertStart or RegexOp.AssertEnd
+            or RegexOp.AssertWordBoundary or RegexOp.AssertNonWordBoundary;
+    }
+
+    /// <summary>Tries each literal path in priority order at each candidate start.
+    /// Without loops, the first path that reaches Match at the leftmost start is the
+    /// thread the Pike VM would accept.</summary>
+    private RegexMatch? ExecLiteralSet(string input, int start, bool sticky)
+    {
+        var set = _literalSet!;
+        var span = input.AsSpan();
+        if (_work.Length != _slotCount)
+        {
+            _work = new int[_slotCount];
+            _best = new int[_slotCount];
+        }
+
+        var scan = sticky ? null : set.ScanFor(span.Length - start);
+        for (int candidate = start; ; candidate = AdvanceInputIndex(input, candidate))
+        {
+            if (!sticky)
+            {
+                if (scan is not null)
+                {
+                    int skip = span[candidate..].IndexOfAny(scan);
+                    candidate = skip < 0 ? -1 : candidate + skip;
+                }
+                else
+                {
+                    candidate = NextCandidate(span, candidate);
+                }
+
+                if (candidate < 0)
+                {
+                    return null;
+                }
+            }
+
+            if (MatchLiteralsAt(span, candidate, set))
+            {
+                return MakeMatch(input, _work);
+            }
+
+            if (sticky || candidate >= span.Length)
+            {
+                return null;
+            }
+        }
+    }
+
+    private bool MatchLiteralsAt(ReadOnlySpan<char> span, int candidate, LiteralSet set)
+    {
+        var work = _work;
+        work.AsSpan().Fill(-1);
+        if (!RunZeroWidth(span, candidate, set.Lead, work))
+        {
+            return false;
+        }
+
+        var rest = span[candidate..];
+        foreach (var alt in set.Alts)
+        {
+            if (!rest.StartsWith(alt.Literal))
+            {
+                continue;
+            }
+
+            if (alt.Pre.Length == 0 && alt.Post.Length == 0)
+            {
+                return true;
+            }
+
+            // A path that fails after writing a capture must not leave it for the next path.
+            work.AsSpan().CopyTo(_best);
+            if (RunZeroWidth(span, candidate, alt.Pre, work)
+                && RunZeroWidth(span, candidate + alt.Literal.Length, alt.Post, work))
+            {
+                return true;
+            }
+
+            _best.AsSpan().CopyTo(work);
+        }
+
+        return false;
+    }
+
+    /// <summary>Runs capture writes and assertions at <paramref name="pos"/>; false when
+    /// an assertion fails.</summary>
+    private bool RunZeroWidth(ReadOnlySpan<char> span, int pos, int[] pcs, int[] work)
+    {
+        foreach (var pc in pcs)
+        {
+            var ins = _code[pc];
+            bool ok = true;
+            switch (ins.Op)
+            {
+                case RegexOp.SaveStart:
+                    work[ins.Arg1 * 2] = pos;
+                    break;
+                case RegexOp.SaveEnd:
+                    work[ins.Arg1 * 2 + 1] = pos;
+                    break;
+                case RegexOp.ResetCaptures:
+                    work.AsSpan(ins.Arg1 * 2, (ins.Arg2 - ins.Arg1 + 1) * 2).Fill(-1);
+                    break;
+                case RegexOp.AssertStart:
+                    ok = pos == 0 || (ins.Arg1 != 0 && RegexCharClass.IsLineTerminator(span[pos - 1]));
+                    break;
+                case RegexOp.AssertEnd:
+                    ok = pos == span.Length || (ins.Arg1 != 0 && RegexCharClass.IsLineTerminator(span[pos]));
+                    break;
+                case RegexOp.AssertWordBoundary:
+                    ok = IsWordBoundary(span, pos, ins.Arg1 != 0);
+                    break;
+                default:
+                    ok = !IsWordBoundary(span, pos, ins.Arg1 != 0);
+                    break;
+            }
+
+            if (!ok)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HasBackrefOrLookaround(RegexInst[] code)
