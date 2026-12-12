@@ -408,6 +408,18 @@ public sealed class BrowserSession : IDisposable
     public LaidOutPage RelayoutCurrent(LaidOutPage page, RenderOptions options)
         => _engine.RelayoutPage(page, options);
 
+    /// <summary>Runs one rendering opportunity at the elapsed milliseconds since navigation. Returns true
+    /// when script or an animation needs a new frame, including the final sample of a transition.</summary>
+    public bool PumpFrame(LaidOutPage page, long elapsedMs)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        var animating = HasActiveAnimations(page);
+        var before = page.Document.MutationVersion;
+        var changed = page.Scripting?.PumpFrame(elapsedMs, page.Viewport.Height) == true;
+        _engine.PrepareAnimationFrame(page, elapsedMs, advanceClock: page.Scripting is null);
+        return changed || before != page.Document.MutationVersion || animating || HasActiveAnimations(page);
+    }
+
     /// <summary>Advance the page's animation/transition clocks to
     /// <paramref name="nowMs"/> (and import script animations) so the next
     /// render samples the animated values.</summary>

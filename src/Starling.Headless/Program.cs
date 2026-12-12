@@ -214,11 +214,12 @@ internal static class Program
     {
         var input = UrlOrFileArgument();
         var allowLocalFiles = AllowLocalFilesOption();
-        var command = new Command("browse", "Open the page in the terminal.") { input, allowLocalFiles };
+        var touch = new Option<bool>("--touch") { Description = "Send primary presses and drags as one touch contact." };
+        var command = new Command("browse", "Open the page in the terminal.") { input, allowLocalFiles, touch };
         command.SetAction(async (parseResult, ct) =>
         {
             // The shared logger factory writes to stderr, which is the terminal the outline is drawn on.
-            using var driver = new PageDriver(NullLoggerFactory.Instance, LocalFiles(parseResult.GetValue(allowLocalFiles)));
+            using var driver = new PageDriver(NullLoggerFactory.Instance, LocalFiles(parseResult.GetValue(allowLocalFiles)), parseResult.GetValue(touch));
             return await BrowseApp.RunAsync(driver, NormalizeUrlOrPath(parseResult.GetRequiredValue(input)), ct);
         });
         return command;

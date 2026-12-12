@@ -151,6 +151,12 @@ internal sealed class ScreenReplay
     {
         var control = command.Split(';')[0];
         var keys = control.Split(',').Select(static k => k.Split('=')).Where(static k => k.Length == 2).ToDictionary(static k => k[0], static k => k[1]);
+        // A strip changes pixels inside the picture without changing its bounds.
+        if (keys.GetValueOrDefault("i") == "3")
+        {
+            return;
+        }
+
         if (keys.GetValueOrDefault("a") == "d")
         {
             Picture = null;
@@ -210,7 +216,26 @@ internal sealed class BrowseRun : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"starling-browse-{Guid.NewGuid():N}");
     private readonly BrowseLoop _loop = new();
-    private readonly MemoryStream _output = new();
+    private readonly TerminalOutput _output = new();
+
+    private sealed class TerminalOutput : MemoryStream
+    {
+        public Action? OnFlush { get; set; }
+
+        public override void Flush() => OnFlush?.Invoke();
+    }
+
+    public void QuitWhenShown(string text)
+    {
+        _output.OnFlush = () =>
+        {
+            if (Output.Contains(text, StringComparison.Ordinal))
+            {
+                _output.OnFlush = null;
+                Keys(TestKeys.Char('q'));
+            }
+        };
+    }
 
     public BrowseRun(TerminalSize size)
     {
@@ -220,7 +245,7 @@ internal sealed class BrowseRun : IDisposable
 
     public TerminalSize Size { get; }
 
-    public PageDriver Driver { get; } = new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict);
+    public PageDriver Driver { get; } = new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict, touch: false);
 
     public string Output => Encoding.UTF8.GetString(_output.ToArray());
 

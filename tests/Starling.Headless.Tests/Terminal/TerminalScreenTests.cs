@@ -169,6 +169,65 @@ public sealed partial class TerminalScreenTests
     }
 
     [TestMethod]
+    public void Replacing_a_picture_is_one_synchronized_terminal_update()
+    {
+        var screen = new TerminalScreen(_output);
+        screen.Draw(Frame, Picture(1));
+        Written();
+
+        var next = Picture(2);
+        screen.Draw(Frame, next);
+
+        var update = Written();
+        update.Should().StartWith("\u001B[?2026h").And.EndWith("\u001B[?2026l");
+        InlinePixels(update).Should().Equal(next.Picture.Rgba);
+    }
+
+    [TestMethod]
+    public void Local_changes_replace_one_strip_and_reverting_reveals_the_original_picture()
+    {
+        var screen = new TerminalScreen(_output);
+        var original = Picture(1);
+        Array.Fill(original.Picture.Rgba, byte.MaxValue);
+        screen.Draw(Frame, original);
+        Written();
+
+        foreach (var row in new[] { 1, 0 })
+        {
+            var changed = Picture(1);
+            Array.Fill(changed.Picture.Rgba, byte.MaxValue);
+            var start = row * 64;
+            changed.Picture.Rgba[start + 4] = 0;
+            screen.Draw(Frame, changed);
+            var update = Written();
+            update.Should().Contain($"\u001B[{row + 2};1H\u001B_Ga=T,f=32,o=z,s=8,v=2,i=3,q=2,C=1,c=4,r=1,");
+            InlinePixels(update).Should().Equal(changed.Picture.Rgba[start..(start + 64)]);
+        }
+
+        screen.Draw(Frame, original);
+        Written().Should().Be("\u001B[?2026h\u001B_Ga=d,d=I,i=3,q=2\u001B\\\u001B[?2026l");
+    }
+
+    [TestMethod]
+    public void A_transparent_change_removes_the_strip_and_replaces_the_whole_picture()
+    {
+        var screen = new TerminalScreen(_output);
+        screen.Draw(Frame, Picture(1));
+        Written();
+        var opaque = Picture(1);
+        Array.Fill(opaque.Picture.Rgba, byte.MaxValue, 0, 64);
+        screen.Draw(Frame, opaque);
+        Written().Should().Contain("i=3,");
+
+        var transparent = Picture(1);
+        transparent.Picture.Rgba[3] = 128;
+        screen.Draw(Frame, transparent);
+        var update = Written();
+        update.Should().Contain("a=d,d=I,i=3").And.Contain("v=4,i=1,");
+        InlinePixels(update).Should().Equal(transparent.Picture.Rgba);
+    }
+
+    [TestMethod]
     public void A_frame_and_picture_already_on_screen_write_nothing()
     {
         var screen = new TerminalScreen(_output);

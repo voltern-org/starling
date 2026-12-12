@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using AwesomeAssertions;
 using Starling.Dom.Events;
 using Starling.Headless.Browse.Terminal;
+using Starling.Spec;
 using static Starling.Headless.Tests.Terminal.TestKeys;
 
 namespace Starling.Headless.Tests.Terminal;
@@ -323,6 +324,38 @@ public sealed class BrowseLoopTests
 
         run.Output.Should().Contain(AnsiFrame.CopySequence("Copy this line"));
         screen.Lines[^1].Should().Be(BrowseLoop.CopiedStatus);
+    }
+
+    [TestMethod]
+    [Spec("css-transitions-1", "https://www.w3.org/TR/css-transitions-1/#starting")]
+    public async Task Hover_paints_intermediate_frames_and_finishes_without_more_input()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("animate.html", """
+            <!doctype html><title>Start</title>
+            <style>body{margin:0}div{height:80px;background:red;transition:background-color 400ms linear}
+            div:hover{background:blue}</style><div></div>
+            <script>document.addEventListener('transitionend', () => document.title = 'Finished')</script>
+            """);
+        run.Pointers(new PointerInput.Move(new ScreenCell(2, 1)));
+        run.QuitWhenShown("Finished");
+
+        await run.RunAsync(home, BrowseView.Picture, CancellationToken.None);
+
+        run.Output.Should().Contain("Finished");
+        run.Output.Split("a=T,", StringSplitOptions.None).Length.Should().BeGreaterThan(3);
+    }
+
+    [TestMethod]
+    public async Task A_link_changes_the_terminal_pointer_until_exit_without_a_repaint()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Pointers(new PointerInput.Move(new ScreenCell(2, 1)));
+        await RunUntilQuitAsync(run, home, BrowseView.Picture);
+
+        run.Screen.StatusReports.Where(static s => s.StartsWith("\u001B]22;", StringComparison.Ordinal))
+            .Should().Equal("\u001B]22;pointer\u001B\\", "\u001B]22;\u001B\\");
     }
 
     [TestMethod]

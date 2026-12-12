@@ -113,6 +113,12 @@ tools/run-browse.sh https://example.com
 
 The script builds the `starling` tool into `artifacts/browse` when a source file is newer than the last build, then runs `starling browse` with its arguments. It takes a URL or a file path. Add `--allow-local-files` to let a `file:` page load files from its own folder.
 
+Picture view runs animation frames while you browse or type. CSS transitions and `requestAnimationFrame` callbacks continue when the pointer stops. Starling skips missed frames when painting or terminal output takes longer than the frame interval. Hover needs terminal motion tracking (mode 1003). Terminals that support [Kitty pointer shapes](https://sw.kovidgoyal.net/kitty/pointer-shapes/) (OSC 22) also change the mouse cursor.
+
+Starling skips identical pictures. For small, opaque changes, it sends only the affected band of terminal rows through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/#display-images-on-screen). Shared memory transfers still use the full picture.
+
+Use `starling browse --touch <url-or-file>` to send one touch contact instead of mouse input. A tap activates the target unless the page cancels the touch. Swipe horizontally or vertically to scroll. The scroll starts in the innermost container that can move and chains to the page. Cancelling `touchstart` or the first `touchmove` prevents scrolling. Terminal reports identify cells, not fingers.
+
 ## Select the paint backend
 
 CPU paint is the default. AppHost selection flags become environment variables for Headless. Direct CLI commands use environment variables instead:

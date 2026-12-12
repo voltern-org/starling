@@ -2,7 +2,9 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
+using Starling.Engine;
 
 namespace Starling.Headless.Browse.Terminal;
 
@@ -35,10 +37,33 @@ internal sealed class TerminalScreen(Stream output)
 
     private readonly Queue<string> _segments = new();
     private bool _entered;
+    private PageCursor _cursor;
+
+    public void SetCursor(PageCursor cursor)
+    {
+        // Kitty OSC 22 supports a subset of CSS cursor names.
+        cursor = cursor switch
+        {
+            PageCursor.ContextMenu or PageCursor.None => PageCursor.Default,
+            PageCursor.ColResize => PageCursor.EwResize,
+            PageCursor.RowResize => PageCursor.NsResize,
+            PageCursor.AllScroll => PageCursor.Move,
+            _ => cursor,
+        };
+        if (_cursor == cursor)
+        {
+            return;
+        }
+
+        var name = cursor == PageCursor.Default ? "" : JsonNamingPolicy.KebabCaseLower.ConvertName(cursor.ToString());
+        Write("\u001B]22;" + name + "\u001B\\");
+        _cursor = cursor;
+    }
 
     // Null when the screen's lines are unknown.
     private IReadOnlyList<FrameLine>? _lines;
     private PlacedPicture? _shown;
+    private PlacedPicture? _underlay;
     private bool _shownLost;
     private PictureTransport _transport = new PictureTransport.Inline();
 
@@ -118,9 +143,11 @@ internal sealed class TerminalScreen(Stream output)
             return;
         }
 
+        SetCursor(PageCursor.Default);
         _entered = false;
         Write((_shown is null ? "" : AnsiFrame.ClearPicturesSequence) + AnsiFrame.LeaveSequence + ProgramStatus.Clear);
         _shown = null;
+        _underlay = null;
     }
 
     /// <summary>The terminal may have dropped or rewrapped its lines, so the next <see cref="Draw"/> writes them all.</summary>
@@ -139,9 +166,16 @@ internal sealed class TerminalScreen(Stream output)
             : "";
         var draw = picture is null || (!_shownLost && Shows(picture)) ? "" : ComposePicture(picture);
         var pointerOn = _shown is null && picture is not null ? AnsiFrame.PointerOnSequence : "";
-        Write(clear + AnsiFrame.Compose(frame, _lines) + draw + pointerOn);
+        // A terminal can remove the old picture as soon as the first chunk of its replacement arrives.
+        var lines = AnsiFrame.Compose(frame, _lines);
+        Write(draw.Length == 0 ? clear + lines : "\u001B[?2026h" + lines + draw + pointerOn + "\u001B[?2026l");
         _lines = frame;
         _shown = picture;
+        if (picture is null)
+        {
+            _underlay = null;
+        }
+
         _shownLost = false;
     }
 
@@ -154,17 +188,33 @@ internal sealed class TerminalScreen(Stream output)
 
     private string ComposePicture(PlacedPicture picture)
     {
+        // Replacing the strip uncovers the original image, not the previous frame.
+        var background = _underlay ?? _shown;
+        var clear = _underlay is null ? "" : AnsiFrame.ClearStrip;
+        _underlay = null;
+        if (!_shownLost && _transport is PictureTransport.Inline && background is not null
+            && AnsiFrame.ComposeStrip(background, picture) is { } strip)
+        {
+            if (strip.Length == 0)
+            {
+                return clear;
+            }
+
+            _underlay = background;
+            return strip;
+        }
+
         if (_transport is PictureTransport.SharedMemory)
         {
             if (WriteSegment(picture.Picture.Rgba) is { } segment)
             {
-                return AnsiFrame.ComposeSharedPicture(picture, segment);
+                return clear + AnsiFrame.ComposeSharedPicture(picture, segment);
             }
 
             _transport = new PictureTransport.Inline();
         }
 
-        return AnsiFrame.ComposePicture(picture);
+        return clear + AnsiFrame.ComposePicture(picture);
     }
 
     /// <summary>Returns null when this machine cannot make the segment.</summary>
@@ -223,6 +273,8 @@ internal static class AnsiFrame
 
     public const int PictureImageId = 1;
     public const int QueryImageId = 2;
+    private const int StripImageId = 3;
+    public static readonly string ClearStrip = FormattableString.Invariant($"\u001B_Ga=d,d=I,i={StripImageId},q=2\u001B\\");
 
     // Bracketed paste (2004) marks pasted text, so a paste is not read as keys.
     public const string EnterSequence = "\u001B[?1049h\u001B[?7l\u001B[?25l\u001B[?2004h\u001B[2J" + ClickSequence;
@@ -304,7 +356,7 @@ internal static class AnsiFrame
 
     // Fastest: the terminal is usually on this machine, where encoding time
     // costs more than the extra bytes.
-    private static byte[] Deflate(byte[] bytes)
+    private static string Compress(ReadOnlySpan<byte> bytes)
     {
         using var deflated = new MemoryStream();
         using (var zlib = new ZLibStream(deflated, CompressionLevel.Fastest, leaveOpen: true))
@@ -312,19 +364,69 @@ internal static class AnsiFrame
             zlib.Write(bytes);
         }
 
-        return deflated.ToArray();
+        return Convert.ToBase64String(deflated.GetBuffer(), 0, (int)deflated.Length);
     }
 
-    /// <summary>
-    /// Builds the bytes that draw <paramref name="picture"/> from the second
-    /// screen line, with its pixels in the command. Sending the same image id
-    /// again replaces the last picture.
-    /// </summary>
-    public static string ComposePicture(PlacedPicture picture)
+    // Null requires a new base image. An empty strip reveals the base unchanged.
+    public static string? ComposeStrip(PlacedPicture background, PlacedPicture picture)
     {
-        var data = Convert.ToBase64String(Deflate(picture.Picture.Rgba));
+        var rows = picture.Box.Rows;
+        var image = picture.Picture;
+        if (background.Box != picture.Box || background.Picture.Width != image.Width
+            || background.Picture.Height != image.Height || image.Height % rows != 0)
+        {
+            return null;
+        }
+
+        var stride = image.Rgba.Length / rows;
+        bool Matches(int row) => image.Rgba.AsSpan(row * stride, stride)
+            .SequenceEqual(background.Picture.Rgba.AsSpan(row * stride, stride));
+
+        var top = 0;
+        while (top < rows && Matches(top))
+        {
+            top++;
+        }
+
+        if (top == rows)
+        {
+            return "";
+        }
+
+        var end = rows;
+        while (end > top && Matches(end - 1))
+        {
+            end--;
+        }
+
+        // Rebase after large changes such as scrolling. Transparent pixels would blend twice.
+        var count = end - top;
+        if (count > rows / 2)
+        {
+            return null;
+        }
+
+        var pixels = image.Rgba.AsSpan(top * stride, count * stride);
+        for (var alpha = 3; alpha < pixels.Length; alpha += 4)
+        {
+            if (pixels[alpha] != 255)
+            {
+                return null;
+            }
+        }
+
+        return Inline(picture, pixels, top, count, StripImageId);
+    }
+
+    public static string ComposePicture(PlacedPicture picture) =>
+        Inline(picture, picture.Picture.Rgba, 0, picture.Box.Rows, PictureImageId);
+
+    private static string Inline(PlacedPicture picture, ReadOnlySpan<byte> pixels, int top, int rows, int imageId)
+    {
+        var data = Compress(pixels);
+        var height = pixels.Length / (picture.Picture.Width * 4);
         var builder = new StringBuilder(data.Length + 256)
-            .Append(CultureInfo.InvariantCulture, $"\u001B[{PictureBox.TopRow + 1};1H");
+            .Append(CultureInfo.InvariantCulture, $"\u001B[{PictureBox.TopRow + top + 1};1H");
         for (var offset = 0; offset < data.Length; offset += PictureChunkChars)
         {
             var length = Math.Min(PictureChunkChars, data.Length - offset);
@@ -333,7 +435,7 @@ internal static class AnsiFrame
             {
                 // C=1 leaves the cursor in place, so the picture cannot scroll the screen.
                 builder.Append(CultureInfo.InvariantCulture,
-                    $"a=T,f=32,o=z,s={picture.Picture.Width},v={picture.Picture.Height},i={PictureImageId},q=2,C=1,c={picture.Box.Columns},r={picture.Box.Rows},");
+                    $"a=T,f=32,o=z,s={picture.Picture.Width},v={height},i={imageId},q=2,C=1,c={picture.Box.Columns},r={rows},");
             }
 
             builder.Append(offset + length < data.Length ? "m=1;" : "m=0;")
@@ -420,10 +522,39 @@ internal sealed class BrowseLoop
             var picture = await CurrentPictureAsync(driver, state, ct);
             var placed = Draw(screen, state, picture, size);
             TerminalInput? pending = null;
+            using var frames = new PeriodicTimer(PageDriver.FrameInterval);
+            Task<bool>? tick = null;
 
             while (true)
             {
-                var next = pending ?? await input.ReadAsync(ct);
+                // Keep one read outstanding. A slow paint drops missed ticks, never terminal input.
+                if (pending is null)
+                {
+                    var read = input.ReadAsync(ct).AsTask();
+                    while (placed is not null && state.Mode is BrowseMode.Browsing or BrowseMode.Typing && !read.IsCompleted)
+                    {
+                        tick ??= frames.WaitForNextTickAsync(ct).AsTask();
+                        await Task.WhenAny(read, tick);
+                        if (read.IsCompleted)
+                        {
+                            break;
+                        }
+
+                        await tick;
+                        tick = null;
+                        if (await driver.AdvanceAsync(ct) is { } frame)
+                        {
+                            state = Apply(state, frame.Result, toTop: false, size);
+                            picture = frame.Picture;
+                            placed = Draw(screen, state, picture, size);
+                            screen.SetCursor(driver.Cursor);
+                        }
+                    }
+
+                    pending = await read;
+                }
+
+                var next = pending;
                 (next, pending) = Coalesce(input, next);
                 switch (next)
                 {
@@ -441,6 +572,15 @@ internal sealed class BrowseLoop
                     case TerminalInput.Key key:
                         var height = OutlineRenderer.ViewportHeight(size);
                         var (reduced, effect) = BrowseReducer.Reduce(state, key.Value, height);
+                        if (placed is not null && state.Mode is BrowseMode.Browsing or BrowseMode.Typing
+                            && (reduced.View != BrowseView.Picture || reduced.Mode is BrowseMode.EnteringUrl)
+                            && await driver.HoverAsync(null, ct).WaitAsync(ct) is { } left)
+                        {
+                            var mode = reduced.Mode;
+                            reduced = Apply(reduced, left, toTop: false, size).WithMode(mode);
+                            picture = await CurrentPictureAsync(driver, reduced, ct);
+                        }
+
                         if (effect is BrowseEffect.PressKey first)
                         {
                             (reduced, var keys, pending) = TakeTyping(input, reduced, first.Key, height);
@@ -479,6 +619,8 @@ internal sealed class BrowseLoop
                 }
 
                 placed = Draw(screen, state, picture, size);
+                screen.SetCursor(placed is not null && state.Mode is BrowseMode.Browsing or BrowseMode.Typing
+                    ? driver.Cursor : PageCursor.Default);
             }
         }
         finally

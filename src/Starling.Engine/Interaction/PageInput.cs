@@ -40,7 +40,9 @@ public sealed partial class PageInput
     // suppresses mousedown, mousemove and mouseup until the last button is released.
     private bool _preventMouseEvents;
 
-    // The viewport point the pointer last moved to, or null before the first move of a page.
+    /// <summary>The last viewport point of the mouse, or null outside the page.</summary>
+    public (double X, double Y)? MousePosition => _pointerPosition;
+
     private (double X, double Y)? _pointerPosition;
     private ClickRun? _clickRun;
 
@@ -118,6 +120,7 @@ public sealed partial class PageInput
     public void Reset()
     {
         _pressTargets.Clear();
+        _contact = null;
         _pointerPosition = null;
         _clickRun = null;
         ActiveElement = null;
@@ -193,7 +196,28 @@ public sealed partial class PageInput
             return false;
         }
 
-        var target = _hitTest(x, y);
+        return ChangeHover(x, y, _hitTest(x, y));
+    }
+
+    /// <summary>Ends an interrupted gesture and fires boundary events when the pointer leaves the viewport.</summary>
+    public void Leave()
+    {
+        if (_contact is { } contact)
+        {
+            FinishTouch(contact, contact.Last, cancelled: true);
+            return;
+        }
+
+        CancelPointer();
+        if (_pointerPosition is { } at)
+        {
+            _pointerPosition = null;
+            ChangeHover(at.X, at.Y, null);
+        }
+    }
+
+    private bool ChangeHover(double x, double y, Element? target)
+    {
         var previous = Hovered;
         if (target == previous)
         {
@@ -223,14 +247,17 @@ public sealed partial class PageInput
             Dispatch(element, PointerOf(pointer, "pointerleave", -1, _heldButtons, default, target, 0, NoMovement));
         }
 
-        if (!removed && previous is not null)
+        if (_contact is null)
         {
-            Dispatch(previous, MouseOf(pointer, "mouseout", 0, _heldButtons, BoundaryInit, target, 0, NoMovement));
-        }
+            if (!removed && previous is not null)
+            {
+                Dispatch(previous, MouseOf(pointer, "mouseout", 0, _heldButtons, BoundaryInit, target, 0, NoMovement));
+            }
 
-        foreach (var element in left)
-        {
-            Dispatch(element, MouseOf(pointer, "mouseleave", 0, _heldButtons, default, target, 0, NoMovement));
+            foreach (var element in left)
+            {
+                Dispatch(element, MouseOf(pointer, "mouseleave", 0, _heldButtons, default, target, 0, NoMovement));
+            }
         }
 
         if (target is not null)
@@ -241,10 +268,13 @@ public sealed partial class PageInput
                 Dispatch(element, PointerOf(pointer, "pointerenter", -1, _heldButtons, default, related, 0, NoMovement));
             }
 
-            Dispatch(target, MouseOf(pointer, "mouseover", 0, _heldButtons, BoundaryInit, related, 0, NoMovement));
-            foreach (var element in entered)
+            if (_contact is null)
             {
-                Dispatch(element, MouseOf(pointer, "mouseenter", 0, _heldButtons, default, related, 0, NoMovement));
+                Dispatch(target, MouseOf(pointer, "mouseover", 0, _heldButtons, BoundaryInit, related, 0, NoMovement));
+                foreach (var element in entered)
+                {
+                    Dispatch(element, MouseOf(pointer, "mouseenter", 0, _heldButtons, default, related, 0, NoMovement));
+                }
             }
         }
 
@@ -694,7 +724,7 @@ public sealed partial class PageInput
             Dispatch(target, new PointerEvent(type, new EventInit(Bubbles: true, Composed: true))
             {
                 PointerId = PointerEvent.MousePointerId,
-                PointerType = "mouse",
+                PointerType = _contact is null ? "mouse" : "touch",
                 IsPrimary = true,
                 Buttons = _heldButtons,
                 View = document.WindowTarget,
@@ -738,7 +768,7 @@ public sealed partial class PageInput
             Detail = detail,
             View = _page().Document.WindowTarget,
             PointerId = PointerEvent.MousePointerId,
-            PointerType = "mouse",
+            PointerType = _contact is null ? "mouse" : "touch",
             IsPrimary = true,
             Pressure = pressure ?? (buttons == 0 ? 0 : 0.5f),
             CoalescedEvents = coalesced ?? [],

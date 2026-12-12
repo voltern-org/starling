@@ -1319,8 +1319,10 @@ public sealed partial class StarlingEngine
             page.Scripting?.SetDevicePixelRatio(options.DeviceScaleFactor);
         }
 
-        var session = page.GetOrCreateLayoutSession(_loggerFactory);
-        var incRoot = _painter.LayoutDocumentIncremental(session, page.Document, viewport, page.WebFonts);
+        // Live frames sample transitions and track selector changes without a DOM mutation.
+        var incRoot = page.Scripting is not null
+            ? LayoutWithPageStyle(page, viewport, page.Style.AnimationEngine.NowMs)
+            : _painter.LayoutDocumentIncremental(page.GetOrCreateLayoutSession(_loggerFactory), page.Document, viewport, page.WebFonts);
         var successor = page.Relayout(incRoot, page.Style, viewport);
         if (mediaChanged)
         {

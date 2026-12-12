@@ -6,6 +6,7 @@ using Starling.Engine;
 using Starling.Engine.Accessibility;
 using Starling.Headless.Browse;
 using Starling.Headless.Browse.Terminal;
+using Starling.Spec;
 
 namespace Starling.Headless.Tests;
 
@@ -674,6 +675,114 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
+    [DataRow("", "75,90,0")]
+    [DataRow("touchstart", "0,0,0")]
+    [DataRow("touchmove", "0,0,0")]
+    [Spec("touch-events", "https://www.w3.org/TR/touch-events/#the-touchmove-event")]
+    public async Task Swipe_scrolls_the_original_container_unless_prevented(string prevent, string offsets)
+    {
+        using var driver = new PageDriver(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict, touch: true);
+        var url = Page("swipe.html", $$"""
+            <!doctype html><style>body{margin:0;height:1800px}#pad{overflow:auto;width:240px;height:180px}</style>
+            <div id="pad"><div style="width:600px;height:700px"></div></div><p id="log"></p>
+            <script>
+              const pad = document.getElementById('pad');
+              if ('{{prevent}}') pad.addEventListener('{{prevent}}', e => e.preventDefault(), {passive:false});
+              pad.addEventListener('touchend', () => {
+                document.getElementById('log').textContent = [pad.scrollLeft,pad.scrollTop,window.scrollY].join(',');
+              });
+            </script>
+            """);
+        var ct = CancellationToken.None;
+        await driver.OpenAsync(url, ct);
+        await driver.PressAsync(new ViewportPoint(100, 130), EventModifiers.None, ct);
+        await driver.HoverAsync(new ViewportPoint(60, 75), ct);
+        var result = Loaded(await driver.ReleaseAsync(new ViewportPoint(25, 40), ct));
+        result.Rows.Should().Contain(r => r.Name == offsets);
+    }
+
+    [TestMethod]
+    [Spec("touch-events", "https://www.w3.org/TR/touch-events/#touchevent-interface")]
+    [Spec("pointerevents", "https://www.w3.org/TR/pointerevents/#implicit-pointer-capture")]
+    public async Task Touch_drag_keeps_the_start_target_and_only_a_tap_clicks()
+    {
+        using var driver = new PageDriver(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict, touch: true);
+        var url = Page("touch.html", """
+            <!doctype html><style>body {margin:0} #pad {height:60px}</style>
+            <div id="pad"></div><p id="log"></p>
+            <script>
+              var seen = [];
+              for (const type of ['pointerdown','pointermove','pointerup','touchstart','touchmove','touchend','click']) {
+                document.addEventListener(type, function(e) {
+                  const detail = e.pointerType || (e.touches.length + '/' + e.changedTouches.item(0).clientY);
+                  seen.push((e.isTrusted ? e.target.id : 'untrusted') + ':' + type + ':' + detail);
+                  document.getElementById('log').textContent = seen.join(' ');
+                });
+              }
+            </script>
+            """);
+        var ct = CancellationToken.None;
+        await driver.OpenAsync(url, ct);
+        var start = new ViewportPoint(20, 30);
+        var end = new ViewportPoint(20, 110);
+        (await driver.HoverAsync(start, ct)).Should().BeNull();
+        await driver.PressAsync(start, EventModifiers.None, ct);
+        await driver.HoverAsync(end, ct);
+        var drag = Loaded(await driver.ReleaseAsync(end, ct));
+        drag.Rows.Should().Contain(static r => r.Name == "pad:pointerdown:touch pad:touchstart:1/30 pad:pointermove:touch pad:touchmove:1/110 pad:pointerup:touch pad:touchend:0/110");
+
+        var tap = Loaded(await ClickAsync(driver, start, ct));
+        tap.Rows.Should().Contain(static r => r.Name.EndsWith("pad:touchend:0/30 pad:click:touch", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    [Spec("touch-events", "https://www.w3.org/TR/touch-events/#the-touchcancel-event")]
+    public async Task Interrupted_and_prevented_contacts_do_not_activate_a_link()
+    {
+        using var driver = new PageDriver(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict, touch: true);
+        var url = Page("cancel.html", """
+            <!doctype html><style>a {display:block;height:80px}</style><a href="next.html">Link</a>
+            <script>
+              const a = document.querySelector('a');
+              a.addEventListener('touchcancel', () => a.textContent = 'Cancelled');
+              a.addEventListener('touchstart', e => e.preventDefault(), {passive:false});
+            </script>
+            """);
+        Page("next.html", "<p>Next</p>");
+        var ct = CancellationToken.None;
+        await driver.OpenAsync(url, ct);
+        var point = new ViewportPoint(30, 30);
+        await driver.PressAsync(point, EventModifiers.None, ct);
+        var left = await driver.HoverAsync(null, ct);
+        Loaded(left!).Rows.Should().Contain(static r => r.Name == "Cancelled");
+        Loaded(await ClickAsync(driver, point, ct)).Url.Should().Be(url);
+    }
+
+    [TestMethod]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#useraction-pseudos")]
+    public async Task Hover_and_press_repaint_css_without_script()
+    {
+        using var driver = NewDriver();
+        var url = Page("css.html", """
+            <!doctype html><style>body { margin:0 } div { height:60px }
+            div:hover { background:red } div:active { background:blue }</style><div></div>
+            """);
+        var ct = CancellationToken.None;
+        await driver.OpenAsync(url, ct);
+        var point = new ViewportPoint(20, 20);
+        (await driver.HoverAsync(point, ct)).Should().NotBeNull();
+        ShowsRed((await driver.PictureAsync(new PictureScroll.Stay(), ct))!, 20).Should().BeTrue();
+        (await driver.HoverAsync(new ViewportPoint(30, 20), ct)).Should().BeNull();
+        await driver.PressAsync(point, EventModifiers.None, ct);
+        var pressed = (await driver.PictureAsync(new PictureScroll.Stay(), ct))!;
+        pressed.Rgba.AsSpan((20 * pressed.Width + 100) * 4, 3).ToArray().Should().Equal([0, 0, 255]);
+        await driver.ReleaseAsync(point, ct);
+        ShowsRed((await driver.PictureAsync(new PictureScroll.Stay(), ct))!, 20).Should().BeTrue();
+        (await driver.HoverAsync(new ViewportPoint(20, 100), ct)).Should().NotBeNull();
+        ShowsRed((await driver.PictureAsync(new PictureScroll.Stay(), ct))!, 20).Should().BeFalse();
+    }
+
+    [TestMethod]
     public async Task Hover_reports_a_change_only_when_page_handlers_change_it()
     {
         var url = Page("a.html", PointerPage);
@@ -941,7 +1050,7 @@ public sealed class PageDriverTests
         return await driver.ReleaseAsync(point, ct);
     }
 
-    private static PageDriver NewDriver() => new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict);
+    private static PageDriver NewDriver() => new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict, touch: false);
 
     private string Page(string name, string html)
     {

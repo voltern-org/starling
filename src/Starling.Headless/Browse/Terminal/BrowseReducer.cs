@@ -63,8 +63,7 @@ internal static class BrowseReducer
                 new BrowseTransition(state, new BrowseEffect.Press(point, press.Modifiers)),
             PointerInput.Release release => new BrowseTransition(state, new BrowseEffect.Release(Nearest(release.Cell))),
             PointerInput.Drag drag => new BrowseTransition(state, new BrowseEffect.Drag(Nearest(drag.Cell))),
-            PointerInput.Move move when At(move.Cell) is { } point =>
-                new BrowseTransition(state, new BrowseEffect.Hover(point)),
+            PointerInput.Move move => new BrowseTransition(state, new BrowseEffect.Hover(At(move.Cell))),
             _ => Next(state),
         };
     }

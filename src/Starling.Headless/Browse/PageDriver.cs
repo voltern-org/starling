@@ -25,7 +25,7 @@ internal sealed class PageDriver : IDisposable
 
     // Keys arrive faster than whole settles, so they give scripts fewer frames.
     private const int KeySettleFrames = 2;
-    private const int FrameMs = 16;
+    public static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(1000d / 60);
     private const double LinePixels = 80;
 
     // A page scroll keeps this much of the previous viewport in view.
@@ -34,10 +34,8 @@ internal sealed class PageDriver : IDisposable
     private readonly BrowserSession _session;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    // Page time only advances while the driver pumps, so timers do not pile up
-    // while the user reads the outline.
     private readonly Stopwatch _scriptClock = new();
-    private PageScripting? _clockOwner;
+    private Document? _clockOwner;
 
     private PageFrame _frame = PageFrame.Unscaled(new ViewportSize(1280, 800));
     private RenderOptions _options;
@@ -50,6 +48,11 @@ internal sealed class PageDriver : IDisposable
     // The input of the open page's document. It outlives relayouts, so held buttons and press targets carry over.
     private PageInput? _input;
     private Document? _inputDocument;
+    private readonly bool _touch;
+
+    public PageCursor Cursor => _open is { } open && open.Page.Document == _inputDocument && _input?.MousePosition is { } point
+        ? BoxHitTester.ResolveCursor(Hit(open.Page, new ViewportPoint(point.X, point.Y)))
+        : PageCursor.Default;
 
     // The CLI has no session clipboard of its own, so copy and paste keys share one for the driver's life.
     private readonly SessionClipboard _clipboard = new();
@@ -57,16 +60,14 @@ internal sealed class PageDriver : IDisposable
     // The clipboard change that TakeCopiedText last reported, or that a paste made.
     private long _clipboardSeen;
 
-    // Page time stands still between actions, so double clicks and type-ahead runs are timed on the user's clock.
-    private readonly Stopwatch _userClock = Stopwatch.StartNew();
-
     private readonly ViewportEditing _editing = new();
 
-    public PageDriver(ILoggerFactory loggerFactory, LocalFileAccess localFiles)
+    public PageDriver(ILoggerFactory loggerFactory, LocalFileAccess localFiles, bool touch)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(localFiles);
         _session = new BrowserSession(loggerFactory);
+        _touch = touch;
         _options = new RenderOptions(new ViewportSize(1280, 800), 16f) { LocalFiles = localFiles };
     }
 
@@ -129,9 +130,8 @@ internal sealed class PageDriver : IDisposable
     public Task<DriveResult> ReleaseAsync(ViewportPoint point, CancellationToken ct)
         => GatedAsync(() => ReleaseCoreAsync(point, ct), ct);
 
-    /// <summary>Moves the pointer, which extends a selection while the button is held. Returns null when the DOM did
-    /// not change.</summary>
-    public Task<DriveResult?> HoverAsync(ViewportPoint point, CancellationToken ct)
+    /// <summary>A null point leaves the picture. Returns null when neither styles nor the DOM changed.</summary>
+    public Task<DriveResult?> HoverAsync(ViewportPoint? point, CancellationToken ct)
         => GatedAsync(() => HoverCoreAsync(point, ct), ct);
 
     /// <summary>Presses each key in turn, then follows the link or sends the form a key activates. Keys after one
@@ -176,6 +176,35 @@ internal sealed class PageDriver : IDisposable
     // The modifier of the platform's copy, cut and paste shortcuts, which pages check for.
     private static EventModifiers ShortcutModifier => OperatingSystem.IsMacOS() ? EventModifiers.Meta : EventModifiers.Control;
 
+    /// <summary>Runs a picture frame without repainting an unchanged page.</summary>
+    public async Task<(DriveResult.Loaded Result, PagePicture Picture)?> AdvanceAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_open is not { } open || !PumpPicture(open))
+            {
+                return null;
+            }
+
+            var shown = await SettleAsync(open, domChanged: true, settleFrames: null, ct).ConfigureAwait(false);
+            return (Loaded(shown), Paint(shown.Page));
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private bool PumpPicture(OpenPage open)
+    {
+        var page = open.Page;
+        var offsets = page.ScrollState.OffsetVersion;
+        return _session.PumpFrame(page, _scriptClock.ElapsedMilliseconds)
+            || page.Document.LayoutInvalidationVersion != open.LaidOutVersion || page.ResourcesChangedSinceLayout
+            || offsets != page.ScrollState.OffsetVersion;
+    }
+
     /// <summary>Returns null when no page is open.</summary>
     public async Task<PagePicture?> PictureAsync(PictureScroll scroll, CancellationToken ct)
     {
@@ -191,25 +220,30 @@ internal sealed class PageDriver : IDisposable
             var page = open.Page;
             var root = page.ScrollState.Root;
             var target = Math.Clamp(ScrollTarget(open.Outline, scroll, root.OffsetY, page.Viewport.Height), 0, root.MaxOffsetY);
+            var scrolled = target != root.OffsetY;
             page.ScrollState.WriteRoot(root.OffsetX, target);
 
             // A picture is a rendering opportunity: the page runs a frame for the scroll, and takes up finished loads.
-            if (await PumpAsync(page, settleFrames: 0, ct).ConfigureAwait(false)
-                || page.Document.LayoutInvalidationVersion != open.LaidOutVersion || page.ResourcesChangedSinceLayout)
+            if (PumpPicture(open) || (scrolled && Rehover(page)))
             {
-                page = (await SettleAsync(open, domChanged: true, settleFrames: 0, ct).ConfigureAwait(false)).Page;
+                page = (await SettleAsync(open, domChanged: true, settleFrames: null, ct).ConfigureAwait(false)).Page;
             }
 
-            var frame = _frame;
-            using var bitmap = _session.RenderViewport(page, (float)frame.Scale, _editing, ScrollbarMode.Overlay);
-            var width = Math.Min(frame.PictureWidth, bitmap.Width);
-            var height = Math.Min(frame.PictureHeight, bitmap.Height);
-            return new PagePicture(Rows(bitmap.Rgba, bitmap.Width, width, height), width, height, frame.Scale);
+            return Paint(page);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private PagePicture Paint(LaidOutPage page)
+    {
+        var frame = _frame;
+        using var bitmap = _session.RenderViewport(page, (float)frame.Scale, _editing, ScrollbarMode.Overlay);
+        var width = Math.Min(frame.PictureWidth, bitmap.Width);
+        var height = Math.Min(frame.PictureHeight, bitmap.Height);
+        return new PagePicture(Rows(bitmap.Rgba, bitmap.Width, width, height), width, height, frame.Scale);
     }
 
     public void Dispose()
@@ -297,7 +331,7 @@ internal sealed class PageDriver : IDisposable
 
         _open?.Page.Dispose();
         _open = null;
-        return Loaded(await SettleAsync(loaded, loaded.Document.LayoutInvalidationVersion, false, SettleFrames, ct).ConfigureAwait(false));
+        return Loaded(await SettleAsync(loaded, loaded.Document.LayoutInvalidationVersion, false, SettleFrames, true, ct).ConfigureAwait(false));
     }
 
     private async Task<DriveResult> ActivateCoreAsync(int row, CancellationToken ct)
@@ -345,9 +379,13 @@ internal sealed class PageDriver : IDisposable
         return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
     }
 
-    // The painted bitmap goes back to the painter, so the picture keeps its own copy.
     private static byte[] Rows(byte[] rgba, int sourceWidth, int width, int height)
     {
+        if (sourceWidth == width && rgba.Length == width * height * 4)
+        {
+            return rgba;
+        }
+
         var rows = new byte[width * height * 4];
         for (var row = 0; row < height; row++)
         {
@@ -375,7 +413,7 @@ internal sealed class PageDriver : IDisposable
         open.Page.Dispose();
         _open = null;
         successor.Scripting?.Resize(frame.Viewport.Width, frame.Viewport.Height);
-        var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, false, SettleFrames, ct)
+        var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, false, SettleFrames, true, ct)
             .ConfigureAwait(false);
         return Loaded(settled);
     }
@@ -389,10 +427,21 @@ internal sealed class PageDriver : IDisposable
 
         var document = open.Page.Document;
         var before = document.MutationVersion;
-        Input(open).Press(Pointer(point) with { Modifiers = modifiers });
+        var input = Input(open);
+        var pointer = Pointer(point) with { Modifiers = modifiers };
+        if (_touch)
+        {
+            input.StartTouch(pointer);
+        }
+        else
+        {
+            input.Press(pointer);
+        }
+
+        var restyle = UpdateInteraction(open.Page, input);
 
         // A press moves focus and the selection, which need a new picture but not the frames that a click gets.
-        return Loaded(await SettleAsync(_open ?? open, document.MutationVersion != before, settleFrames: 0, ct).ConfigureAwait(false));
+        return Loaded(await SettleAsync(_open ?? open, restyle || document.MutationVersion != before, settleFrames: 0, ct).ConfigureAwait(false));
     }
 
     private async Task<DriveResult> ReleaseCoreAsync(ViewportPoint point, CancellationToken ct)
@@ -404,8 +453,9 @@ internal sealed class PageDriver : IDisposable
 
         var document = WatchClick(open.Page.Document);
         var before = document.MutationVersion;
-        var click = Input(open).Release(Pointer(point));
-        var domChanged = document.MutationVersion != before;
+        var input = Input(open);
+        var click = _touch ? input.EndTouch(Pointer(point)) : input.Release(Pointer(point));
+        var domChanged = UpdateInteraction(open.Page, input) || document.MutationVersion != before;
         open = _open ?? open;
         return click?.Target is Element target
             ? await AfterClickAsync(open, target, click, domChanged, ct).ConfigureAwait(false)
@@ -490,7 +540,7 @@ internal sealed class PageDriver : IDisposable
         return Loaded(await SettleAsync(_open ?? open, document.MutationVersion != before, settleFrames: 0, ct).ConfigureAwait(false));
     }
 
-    private async Task<DriveResult?> HoverCoreAsync(ViewportPoint point, CancellationToken ct)
+    private async Task<DriveResult?> HoverCoreAsync(ViewportPoint? point, CancellationToken ct)
     {
         if (_open is not { } open)
         {
@@ -499,18 +549,45 @@ internal sealed class PageDriver : IDisposable
 
         var document = open.Page.Document;
         var before = document.MutationVersion;
-        Input(open).Move(Pointer(point));
-        var domChanged = document.MutationVersion != before;
+        var input = Input(open);
+        if (point is not { } at)
+        {
+            input.Leave();
+        }
+        else if (_touch)
+        {
+            input.MoveTouch(Pointer(at));
+        }
+        else
+        {
+            input.Move(Pointer(at));
+        }
+
+        var domChanged = UpdateInteraction(open.Page, input) || document.MutationVersion != before;
         open = _open ?? open;
 
         // Pointer moves arrive many times a second, so they skip the settle frames.
         return domChanged ? Loaded(await SettleAsync(open, domChanged, settleFrames: 0, ct).ConfigureAwait(false)) : null;
     }
 
-    private static Element? HitElement(LaidOutPage page, ViewportPoint point)
+    private static bool UpdateInteraction(LaidOutPage page, PageInput input)
+    {
+        var style = page.Style;
+        var previous = style.InteractionContext;
+        if (previous?.HoveredElement == input.Hovered && previous?.ActiveElement == input.ActiveElement)
+        {
+            return false;
+        }
+
+        style.InteractionContext = new() { HoveredElement = input.Hovered, ActiveElement = input.ActiveElement };
+        return previous?.ActiveElement != input.ActiveElement
+            || style.HoverStyleTarget(previous?.HoveredElement) != style.HoverStyleTarget(input.Hovered);
+    }
+
+    private static BoxHitTester.HitResult Hit(LaidOutPage page, ViewportPoint point)
     {
         var scroll = page.ScrollState.Root;
-        var hit = BoxHitTester.HitTest(
+        return BoxHitTester.HitTest(
             page.Root,
             point.X + scroll.OffsetX,
             point.Y + scroll.OffsetY,
@@ -520,6 +597,10 @@ internal sealed class PageDriver : IDisposable
             page.StickyShiftLookup,
             static box => box.Style,
             index: null);
+    }
+
+    private static Element? HitElement(BoxHitTester.HitResult hit)
+    {
         for (var box = hit.Box; box is not null; box = box.Parent)
         {
             if ((box.BackdropOf ?? box.Element) is { } element)
@@ -538,9 +619,9 @@ internal sealed class PageDriver : IDisposable
         if (_input is null || !ReferenceEquals(_inputDocument, open.Page.Document))
         {
             _inputDocument = open.Page.Document;
-            _input = new PageInput(CurrentPage, (x, y) => HitElement(CurrentPage(), new ViewportPoint(x, y)),
+            _input = new PageInput(CurrentPage, (x, y) => HitElement(Hit(CurrentPage(), new ViewportPoint(x, y))),
                 static box => box.Style, CurrentPage,
-                () => _userClock.ElapsedMilliseconds, static _ => { }, _editing.ControlScrollX, _clipboard);
+                () => _scriptClock.ElapsedMilliseconds, static _ => { }, _editing.ControlScrollX, _clipboard);
         }
 
         return _input;
@@ -672,8 +753,8 @@ internal sealed class PageDriver : IDisposable
         return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
     }
 
-    private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)
-        => SettleAsync(open.Page, open.LaidOutVersion, domChanged, settleFrames, ct);
+    private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int? settleFrames, CancellationToken ct)
+        => SettleAsync(open.Page, open.LaidOutVersion, domChanged, settleFrames, rehover: true, ct);
 
     /// <summary>
     /// Pumps the page's event loop, loads the documents the page navigated to, lays
@@ -684,12 +765,25 @@ internal sealed class PageDriver : IDisposable
         LaidOutPage page,
         long laidOutVersion,
         bool domChanged,
-        int settleFrames,
+        int? settleFrames,
+        bool rehover,
         CancellationToken ct)
     {
         for (var hop = 0; ; hop++)
         {
-            domChanged |= await PumpAsync(page, settleFrames, ct).ConfigureAwait(false);
+            if (page.Document != _clockOwner)
+            {
+                _clockOwner = page.Document;
+                _scriptClock.Restart();
+                // Sample the loaded styles before the first input can start a transition.
+                domChanged = true;
+            }
+
+            if (settleFrames is { } frames)
+            {
+                domChanged |= await PumpAsync(page, frames, ct).ConfigureAwait(false);
+            }
+
             if (hop == PageSession.MaxPageNavigationsPerCall
                 || await _session.FollowPageNavigationsAsync(page, _options, ct).ConfigureAwait(false) is not { IsOk: true } followed)
             {
@@ -704,6 +798,7 @@ internal sealed class PageDriver : IDisposable
 
             page.Dispose();
             page = followed.Value;
+            settleFrames ??= 0;
             laidOutVersion = page.Document.LayoutInvalidationVersion;
             domChanged = false;
         }
@@ -719,54 +814,39 @@ internal sealed class PageDriver : IDisposable
         var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page));
         _open = open;
 
-        // Content may have moved under a still pointer. The boundary events it fires can change the page again; a
-        // second pass finds the same element under the pointer and fires none.
-        if (_input is { } input && ReferenceEquals(_inputDocument, page.Document))
+        // A hover rule can move its own target away. Limit the correction to one per frame.
+        if (rehover && Rehover(page))
         {
-            var before = page.Document.MutationVersion;
-            if (input.RehoverAtPointer() && page.Document.MutationVersion != before)
-            {
-                return await SettleAsync(page, laidOutVersion, domChanged: true, settleFrames: 0, ct).ConfigureAwait(false);
-            }
+            return await SettleAsync(page, laidOutVersion, domChanged: true, settleFrames: 0, rehover: false, ct).ConfigureAwait(false);
         }
 
         return open;
     }
 
-    // Runs the page's script tasks for settleFrames frames. True when the DOM changed.
+    private bool Rehover(LaidOutPage page)
+    {
+        var before = page.Document.MutationVersion;
+        return _input is { } input && _inputDocument == page.Document && input.RehoverAtPointer()
+            && (UpdateInteraction(page, input) || page.Document.MutationVersion != before);
+    }
+
     private async Task<bool> PumpAsync(LaidOutPage page, int settleFrames, CancellationToken ct)
     {
-        var domChanged = false;
-        if (page.Scripting is { } scripting)
+        var changed = _session.PumpFrame(page, _scriptClock.ElapsedMilliseconds);
+        try
         {
-            if (!ReferenceEquals(scripting, _clockOwner))
+            for (var i = 0; i < settleFrames; i++)
             {
-                _clockOwner = scripting;
-                _scriptClock.Reset();
-            }
-
-            _scriptClock.Start();
-            try
-            {
-                domChanged |= scripting.PumpFrame(_scriptClock.ElapsedMilliseconds, page.Viewport.Height);
-                for (var i = 0; i < settleFrames; i++)
-                {
-                    await Task.Delay(FrameMs, ct).ConfigureAwait(false);
-                    domChanged |= scripting.PumpFrame(_scriptClock.ElapsedMilliseconds, page.Viewport.Height);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // The page or DOM has already changed, so cancelling only cuts the
-                // settle short; the rows must still be rebuilt to match the page.
-            }
-            finally
-            {
-                _scriptClock.Stop();
+                await Task.Delay(FrameInterval, ct).ConfigureAwait(false);
+                changed |= _session.PumpFrame(page, _scriptClock.ElapsedMilliseconds);
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The rows must still be rebuilt to match any changes already made.
+        }
 
-        return domChanged;
+        return changed;
     }
 
     private (OpenPage Open, BuiltRow Row)? Row(int row)

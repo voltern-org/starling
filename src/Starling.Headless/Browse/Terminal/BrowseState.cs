@@ -61,7 +61,7 @@ internal abstract record BrowseEffect
 
     internal sealed record Release(ViewportPoint Point) : BrowseEffect;
 
-    internal sealed record Hover(ViewportPoint Point) : BrowseEffect;
+    internal sealed record Hover(ViewportPoint? Point) : BrowseEffect;
 
     /// <summary>Moves the pointer with the primary button held, which extends a selection.</summary>
     internal sealed record Drag(ViewportPoint Point) : BrowseEffect;
