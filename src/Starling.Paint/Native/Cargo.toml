@@ -1,0 +1,16 @@
+[package]
+name = "starling_vello"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "u8_pipeline"] }
+
+[profile.release]
+strip = "symbols"
+lto = "thin"
