@@ -13,8 +13,10 @@ internal static class Brushes
 {
     public static Brush Solid(Color color) => new SolidBrush(color.Pixel);
 
-    private sealed class SolidBrush(Rgba32 color) : Brush
+    internal sealed class SolidBrush(Rgba32 color) : Brush
     {
+        internal Rgba32 Color => color;
+
         internal override void Apply(Span<Rgba32> destination, ReadOnlySpan<byte> coverage, int x, int y, float opacity)
         {
             if (color.A == 255 && opacity == 1 && !coverage.ContainsAnyExcept((byte)255))

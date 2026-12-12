@@ -18,7 +18,8 @@ internal sealed class ImageSampler : Brush
     {
         public int X { get; } = x;
         public double[] Widths { get; } = new double[width];
-        public Vector4[][] Samples { get; } = [new Vector4[width], new Vector4[width]];
+        // Planar channels let each SIMD lane filter and blend one output pixel.
+        public float[][] Samples { get; } = [new float[4 * width], new float[4 * width]];
         public int[] Rows { get; } = [-1, -1];
     }
 
@@ -49,6 +50,12 @@ internal sealed class ImageSampler : Brush
         _radiusU = 0.5 * Math.Max(1, Math.Sqrt((_ux * _ux) + (_uy * _uy)));
         _radiusV = 0.5 * Math.Max(1, Math.Sqrt((_vx * _vx) + (_vy * _vy)));
     }
+
+    // Large upscales reuse adjacent scanlines through a mutable row cache.
+    private bool UsesRowCache => Math.Abs(_vy) <= 0.25 && _radiusU == 0.5;
+
+    internal bool CanSampleIndependently(RasterSurface target) =>
+        !UsesRowCache && !_source.Overlaps(target);
 
     internal override void Apply(Span<Rgba32> destination, ReadOnlySpan<byte> coverage, int x, int y, float opacity)
     {
@@ -88,24 +95,14 @@ internal sealed class ImageSampler : Brush
         var secondWeight = (float)(bottom - (firstY + 1));
 
         // At least four output rows per texel amortize the two scanlines (40 bytes per column).
-        if (!next.IsEmpty && Math.Abs(_vy) <= 0.25 && _radiusU == 0.5 && coverage.Length is >= 16 and <= 8192 &&
+        if (!next.IsEmpty && UsesRowCache && coverage.Length is >= 16 and <= 8192 &&
             (_cache is null || (_cache.X == x && _cache.Widths.Length == coverage.Length)) &&
             !destination.Overlaps(row) && !destination.Overlaps(next))
         {
             var cache = _cache ??= new RowCache(x, coverage.Length);
             var first = CachedRow(cache, row, firstY);
             var second = CachedRow(cache, next, firstY + 1);
-            for (var i = 0; i < coverage.Length; i++)
-            {
-                if (coverage[i] == 0 || (first[i].W == 0 && second[i].W == 0))
-                {
-                    continue;
-                }
-
-                var sum = (first[i] * firstWeight) + (second[i] * secondWeight);
-                var pixel = Normalize(sum, cache.Widths[i] * (bottom - top));
-                PixelBlend.Over(ref destination[i], pixel, coverage[i] * scale);
-            }
+            BlendCached(destination, coverage, scale, cache.Widths, bottom - top, first, second, firstWeight, secondWeight);
 
             return;
         }
@@ -159,16 +156,21 @@ internal sealed class ImageSampler : Brush
         return (Math.Max(_bounds.Left, u - _radiusU), Math.Min(_bounds.Right, u + _radiusU));
     }
 
-    private ReadOnlySpan<Vector4> CachedRow(RowCache cache, ReadOnlySpan<Rgba32> row, int y)
+    private float[] CachedRow(RowCache cache, ReadOnlySpan<Rgba32> row, int y)
     {
         var slot = y & 1;
         var samples = cache.Samples[slot];
         if (cache.Rows[slot] != y)
         {
-            for (var i = 0; i < samples.Length; i++)
+            var width = cache.Widths.Length;
+            for (var i = 0; i < width; i++)
             {
                 var (left, right) = HorizontalBounds(cache.X + i);
-                samples[i] = Horizontal(row, left, right);
+                var sample = Horizontal(row, left, right);
+                samples[i] = sample.W;
+                samples[width + i] = sample.X;
+                samples[(2 * width) + i] = sample.Y;
+                samples[(3 * width) + i] = sample.Z;
                 cache.Widths[i] = right - left;
             }
 
@@ -176,6 +178,62 @@ internal sealed class ImageSampler : Brush
         }
 
         return samples;
+    }
+
+    private static void BlendCached(Span<Rgba32> destination, ReadOnlySpan<byte> coverage, float scale,
+        double[] widths, double height, float[] first, float[] second, float firstWeight, float secondWeight)
+    {
+        var width = widths.Length;
+        var output = MemoryMarshal.Cast<Rgba32, Vector<uint>>(destination);
+        var mask = new Vector<uint>(0xff000000u);
+        var vectorize = BitConverter.IsLittleEndian && Vector.IsHardwareAccelerated && scale == 1 / 255f;
+        var i = 0;
+        while (i < width)
+        {
+            var end = Math.Min(i + Vector<float>.Count, width);
+            var block = i / Vector<float>.Count;
+            if (vectorize && end - i == Vector<float>.Count && (output[block] & mask) == mask &&
+                !coverage.Slice(i, Vector<float>.Count).ContainsAnyExcept((byte)255))
+            {
+                var alpha = Interpolate(i);
+                if (alpha != Vector<float>.Zero)
+                {
+                    // Round the area to float only after multiplying, as in Normalize.
+                    var area = Vector.Narrow(new Vector<double>(widths, i) * height,
+                        new Vector<double>(widths, i + Vector<double>.Count) * height);
+                    var divisor = Vector.ConditionalSelect(Vector.Equals(alpha, Vector<float>.Zero), Vector<float>.One, alpha);
+                    var pixels = Pack(Interpolate(i + width) / divisor)
+                        | (Pack(Interpolate(i + (2 * width)) / divisor) << 8)
+                        | (Pack(Interpolate(i + (3 * width)) / divisor) << 16)
+                        | (Pack(alpha / area) << 24);
+                    output[block] = BlendOpaque(pixels, output[block]) | mask;
+                }
+
+                i = end;
+                continue;
+            }
+
+            for (; i < end; i++)
+            {
+                if (coverage[i] == 0 || (first[i] == 0 && second[i] == 0))
+                {
+                    continue;
+                }
+
+                var sum = (SampleAt(first, i) * firstWeight) + (SampleAt(second, i) * secondWeight);
+                var pixel = Normalize(sum, widths[i] * height);
+                PixelBlend.Over(ref destination[i], pixel, coverage[i] * scale);
+            }
+        }
+
+        Vector<float> Interpolate(int offset) =>
+            (new Vector<float>(first, offset) * firstWeight) + (new Vector<float>(second, offset) * secondWeight);
+
+        static Vector<uint> Pack(Vector<float> channel) =>
+            Vector.ConvertToUInt32((Vector.Min(channel, Vector<float>.One) * 255f) + new Vector<float>(0.5f));
+
+        Vector4 SampleAt(float[] row, int offset) =>
+            new(row[offset + width], row[offset + (2 * width)], row[offset + (3 * width)], row[offset]);
     }
 
     private static void BlendAligned(Span<Rgba32> destination, ReadOnlySpan<Rgba32> source, ReadOnlySpan<byte> coverage, float scale)

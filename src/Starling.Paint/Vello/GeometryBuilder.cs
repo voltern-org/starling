@@ -115,6 +115,35 @@ internal sealed class RectanglePolygon(float x, float y, float width, float heig
     {
     }
 
+    internal readonly record struct MaskKey(double X0, double Y0, double X1, double Y1, System.Drawing.Size Size);
+
+    internal MaskKey GetMaskKey(Rectangle area)
+    {
+        var points = Commands.Span;
+        return new MaskKey(points[1] - area.X, points[2] - area.Y, points[7] - area.X, points[8] - area.Y, area.Size);
+    }
+
+    internal RectangleF TransformedBounds(System.Numerics.Matrix4x4 matrix)
+    {
+        // Affine extrema occur at corners. Match VectorPath.Transform's double arithmetic.
+        var points = Commands.Span;
+        var left = double.PositiveInfinity;
+        var top = double.PositiveInfinity;
+        var right = double.NegativeInfinity;
+        var bottom = double.NegativeInfinity;
+        for (var i = 1; i < points.Length; i += 3)
+        {
+            var px = points[i] * matrix.M11 + points[i + 1] * matrix.M21 + matrix.M41;
+            var py = points[i] * matrix.M12 + points[i + 1] * matrix.M22 + matrix.M42;
+            left = Math.Min(left, px);
+            top = Math.Min(top, py);
+            right = Math.Max(right, px);
+            bottom = Math.Max(bottom, py);
+        }
+
+        return RectangleF.FromLTRB((float)left, (float)top, (float)right, (float)bottom);
+    }
+
     public bool TryGetPixelBounds(System.Numerics.Matrix4x4 matrix, Rectangle limit, out Rectangle bounds)
     {
         bounds = default;

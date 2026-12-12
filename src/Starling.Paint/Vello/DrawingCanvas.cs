@@ -15,6 +15,7 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
     private readonly record struct State(DrawingOptions Options, Mask? Clip, RasterSurface Surface, float Opacity);
 
     private readonly Stack<State> _stack = new();
+    private Dictionary<RectanglePolygon.MaskKey, byte[]>? _rectangleMasks;
     private State _state = new(new DrawingOptions(), null, target, 1);
 
     public void Save(DrawingOptions options)
@@ -68,11 +69,44 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
         }
 
         var paint = brush.Transform(_state.Options.Transform);
+        if (TrySampleRows(paint, area, coverage))
+        {
+            return;
+        }
+
         for (var y = 0; y < area.Height; y++)
         {
             var row = _state.Surface.Row(area.Y + y).Slice(area.X, area.Width);
             paint.Apply(row, coverage.AsSpan(y * area.Width, area.Width), area.X, area.Y + y, 1);
         }
+    }
+
+    private bool TrySampleRows(Brush paint, Rectangle area, byte[]? coverage)
+    {
+        if (area.Width * area.Height < 262144 || paint is not ImageSampler sampler || Environment.ProcessorCount == 1
+            || !sampler.CanSampleIndependently(_state.Surface))
+        {
+            return false;
+        }
+
+        SampleRows(sampler, area, coverage);
+        return true;
+    }
+
+    private void SampleRows(ImageSampler sampler, Rectangle area, byte[]? coverage)
+    {
+        var stride = coverage is null ? 0 : area.Width;
+        if (coverage is null)
+        {
+            coverage = new byte[area.Width];
+            coverage.AsSpan().Fill(255);
+        }
+
+        Parallel.For(0, area.Height, y =>
+        {
+            var row = _state.Surface.Row(area.Y + y).Slice(area.X, area.Width);
+            sampler.Apply(row, coverage.AsSpan(y * stride, area.Width), area.X, area.Y + y, 1);
+        });
     }
 
     // Every pixel in an aligned rectangle has full coverage. Only the clip can vary by row.
@@ -84,6 +118,21 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
         }
 
         var clip = _state.Clip;
+        if (clip is null && paint is Brushes.SolidBrush { Color.A: 255 } solid)
+        {
+            for (var y = area.Top; y < area.Bottom; y++)
+            {
+                _state.Surface.Row(y).Slice(area.X, area.Width).Fill(solid.Color);
+            }
+
+            return;
+        }
+
+        if (clip is null && TrySampleRows(paint, area, null))
+        {
+            return;
+        }
+
         Span<byte> full = clip is not null ? [] : area.Width <= 512 ? stackalloc byte[area.Width] : new byte[area.Width];
         full.Fill(255);
         for (var y = area.Top; y < area.Bottom; y++)
@@ -147,7 +196,9 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
     private Mask Rasterize(VectorPath path, bool cropToClip = true)
     {
         var options = _state.Options;
-        var bounds = path.Transform(options.Transform).Bounds;
+        var bounds = path is RectanglePolygon rectangle
+            ? rectangle.TransformedBounds(options.Transform)
+            : path.Transform(options.Transform).Bounds;
         var limit = cropToClip && _state.Clip is { } mask ? mask.Area : target.Bounds;
         var left = Math.Clamp(Math.Floor(bounds.Left), limit.Left, limit.Right);
         var top = Math.Clamp(Math.Floor(bounds.Top), limit.Top, limit.Bottom);
@@ -159,6 +210,27 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
         }
 
         var area = Rectangle.FromLTRB((int)left, (int)top, (int)right, (int)bottom);
+        // With identity transform Vello sees only the rectangle relative to the mask origin.
+        // Keep at most 128 KiB of coverage per canvas. Clipping mutates the mask below.
+        if (path is RectanglePolygon rect && _state.Clip is null && options.Transform.IsIdentity
+            && (long)area.Width * area.Height <= 4096)
+        {
+            var masks = _rectangleMasks ??= [];
+            var key = rect.GetMaskKey(area);
+            if (!masks.TryGetValue(key, out var coverage))
+            {
+                if (masks.Count == 32)
+                {
+                    masks.Clear();
+                }
+
+                coverage = VelloRaster.Fill(path, options.Transform, options.IntersectionRule, area);
+                masks.Add(key, coverage);
+            }
+
+            return new Mask(area, coverage);
+        }
+
         var pixels = VelloRaster.Fill(path, options.Transform, options.IntersectionRule, area);
         if (_state.Clip is { } clip)
         {

@@ -29,6 +29,7 @@ internal sealed partial class RasterSurface : IDisposable
     public int Width { get; private set; }
     public int Height { get; private set; }
     public Rectangle Bounds => new(0, 0, Width, Height);
+    internal bool Overlaps(RasterSurface other) => _pixels.Span.Overlaps(other._pixels.Span);
 
     public Rgba32 this[int x, int y]
     {
@@ -59,7 +60,7 @@ internal sealed partial class RasterSurface : IDisposable
             return;
         }
 
-        if (_pixels.Span.Overlaps(source._pixels.Span))
+        if (Overlaps(source))
         {
             using var snapshot = source.Clone();
             DrawImage(snapshot, location, opacity);
