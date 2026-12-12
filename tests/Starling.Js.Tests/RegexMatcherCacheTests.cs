@@ -15,7 +15,7 @@ public class RegexMatcherCacheTests
     [TestMethod]
     public void Repeated_source_and_flags_share_one_matcher()
     {
-        var cache = new RegexMatcherCache(capacity: 4, maxSourceLength: 64, RegexBackendKind.DotNet);
+        var cache = new RegexMatcherCache(capacity: 4);
 
         var first = cache.GetOrCompile("a+", RegexFlags.None);
 
@@ -27,7 +27,7 @@ public class RegexMatcherCacheTests
     [TestMethod]
     public void Full_cache_evicts_the_least_recently_used_entry()
     {
-        var cache = new RegexMatcherCache(capacity: 2, maxSourceLength: 64, RegexBackendKind.DotNet);
+        var cache = new RegexMatcherCache(capacity: 2);
         var a = cache.GetOrCompile("a", RegexFlags.None);
         var b = cache.GetOrCompile("b", RegexFlags.None);
         cache.GetOrCompile("a", RegexFlags.None);
@@ -41,35 +41,27 @@ public class RegexMatcherCacheTests
     [TestMethod]
     public void Source_over_the_limit_compiles_without_an_entry()
     {
-        var cache = new RegexMatcherCache(capacity: 2, maxSourceLength: 3, RegexBackendKind.DotNet);
-        var small = cache.GetOrCompile("abc", RegexFlags.None);
+        var cache = new RegexMatcherCache(capacity: 2);
+        var atLimit = new string('a', 1024);
+        var overLimit = atLimit + "b";
+        var small = cache.GetOrCompile(atLimit, RegexFlags.None);
 
-        var large = cache.GetOrCompile("abcd", RegexFlags.None);
+        var large = cache.GetOrCompile(overLimit, RegexFlags.None);
 
-        cache.GetOrCompile("abcd", RegexFlags.None).Should().NotBeSameAs(large);
-        cache.GetOrCompile("abc", RegexFlags.None).Should().BeSameAs(small);
+        cache.GetOrCompile(overLimit, RegexFlags.None).Should().NotBeSameAs(large);
+        cache.GetOrCompile(atLimit, RegexFlags.None).Should().BeSameAs(small);
     }
 
     [TestMethod]
     public void Invalid_pattern_throws_on_every_call()
     {
-        var cache = new RegexMatcherCache(capacity: 2, maxSourceLength: 64, RegexBackendKind.DotNet);
+        var cache = new RegexMatcherCache(capacity: 2);
 
         for (var i = 0; i < 2; i++)
         {
             var act = () => cache.GetOrCompile("[a-", RegexFlags.None);
             act.Should().Throw<RegexSyntaxException>();
         }
-    }
-
-    [TestMethod]
-    public void Cache_compiles_with_its_backend()
-    {
-        var pike = new RegexMatcherCache(capacity: 2, maxSourceLength: 64, RegexBackendKind.Starling);
-        var dotNet = new RegexMatcherCache(capacity: 2, maxSourceLength: 64, RegexBackendKind.DotNet);
-
-        pike.GetOrCompile(@"\d+", RegexFlags.None).Should().BeOfType<StarlingRegexMatcher>();
-        dotNet.GetOrCompile(@"\d+", RegexFlags.None).Should().BeOfType<DotNetRegexMatcher>();
     }
 
     [TestMethod]
@@ -108,7 +100,7 @@ public class RegexMatcherCacheTests
     [TestMethod]
     public void Cached_matcher_does_not_keep_its_last_input_alive()
     {
-        var cache = new RegexMatcherCache(capacity: 2, maxSourceLength: 64, RegexBackendKind.DotNet);
+        var cache = new RegexMatcherCache(capacity: 2);
         var matcher = cache.GetOrCompile("a.b", RegexFlags.None);
 
         var input = MatchLongInput(matcher);
@@ -121,7 +113,7 @@ public class RegexMatcherCacheTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference MatchLongInput(IRegexMatcher matcher)
+    private static WeakReference MatchLongInput(CompiledRegex matcher)
     {
         var input = new string('x', 4096) + "a-b";
         matcher.Exec(input, 0)!.Start.Should().Be(4096);

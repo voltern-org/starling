@@ -393,8 +393,6 @@ public class RegExpTests
         Run("/(?:(?:(?:a{1,100}){1,100}){1,100}){1,100}x/.test('aaa');").AsBool.Should().BeFalse();
     }
 
-    // Counts this large compile as a counted loop; the u flag keeps the
-    // pattern off the .NET backend.
     [Spec("ecma262", RepeatMatcherUrl, "22.2.2.3.1 RepeatMatcher")]
     [SpecFact]
     public void Counted_loop_honors_min_max_and_greediness()

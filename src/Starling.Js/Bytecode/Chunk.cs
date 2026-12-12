@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Starling.RegExp;
 
 namespace Starling.Js.Bytecode;
 
@@ -143,7 +144,7 @@ public sealed class Chunk
         CapturedSlots = capturedSlots ?? EmptyCaptured;
         Positions = positions ?? EmptyPositions;
         Caches = inlineCacheCount == 0 ? EmptyCaches : new Runtime.InlineCache[inlineCacheCount];
-        RegexLiterals = regexLiteralCount == 0 ? EmptyRegexLiterals : new Runtime.Regex.IRegexMatcher[regexLiteralCount];
+        RegexLiterals = regexLiteralCount == 0 ? [] : new CompiledRegex?[regexLiteralCount];
     }
 
     /// <summary>The Number, String and BigInt literals of <see cref="Constants"/>
@@ -197,7 +198,6 @@ public sealed class Chunk
     private static readonly IReadOnlySet<int> EmptyCaptured = new HashSet<int>();
     private static readonly IReadOnlyList<(int, int, int)> EmptyPositions = [];
     private static readonly Runtime.InlineCache[] EmptyCaches = System.Array.Empty<Runtime.InlineCache>();
-    private static readonly Runtime.Regex.IRegexMatcher[] EmptyRegexLiterals = System.Array.Empty<Runtime.Regex.IRegexMatcher>();
 
     /// <summary>True when <see cref="ChunkBuilder.Build"/> made this chunk, so
     /// its instructions are complete, its LoadConst operands name a constant,
@@ -213,7 +213,7 @@ public sealed class Chunk
     /// <c>JsRegExp</c> wrapper is still created each time per spec. Write-once
     /// from the VM; the matcher is immutable and realm-independent so sharing
     /// across realms/threads is safe.</summary>
-    internal Runtime.Regex.IRegexMatcher?[] RegexLiterals { get; }
+    internal CompiledRegex?[] RegexLiterals { get; }
 
     /// <summary>Per-property-site inline caches, indexed by the <c>u16</c> cache
     /// id operand the compiler emits on <see cref="Opcode.LoadProperty"/> /

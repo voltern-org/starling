@@ -1,5 +1,4 @@
 using Starling.RegExp;
-using Starling.Js.Runtime.Regex;
 
 namespace Starling.Js.Runtime;
 
@@ -19,13 +18,13 @@ public sealed class JsRegExp : JsObject
     // and flags), so inline caches and migration are unaffected.
     internal static readonly Shape LastIndexShape = Shape.Root.Transition("lastIndex", Shape.Writable);
 
-    public IRegexMatcher Compiled { get; private set; }
+    public CompiledRegex Compiled { get; private set; }
     public string Source => EscapeSource(Compiled.Source);
     public RegexFlags Flags => Compiled.Flags;
 
     /// <summary>Annex B §B.2.3.1 <c>RegExp.prototype.compile</c> — re-initialize
     /// this regexp in place with a freshly compiled matcher.</summary>
-    internal void Recompile(IRegexMatcher compiled) => Compiled = compiled;
+    internal void Recompile(CompiledRegex compiled) => Compiled = compiled;
 
     /// <summary>The realm whose %RegExp% allocated this object.</summary>
     internal JsRealm Realm { get; }
@@ -34,7 +33,7 @@ public sealed class JsRegExp : JsObject
     /// another realm; <c>compile</c> then throws (Annex B legacy features).</summary>
     internal bool LegacyFeaturesEnabled { get; }
 
-    public JsRegExp(JsRealm realm, IRegexMatcher compiled, bool legacyFeaturesEnabled) : base(realm.RegExpPrototype)
+    public JsRegExp(JsRealm realm, CompiledRegex compiled, bool legacyFeaturesEnabled) : base(realm.RegExpPrototype)
     {
         Realm = realm;
         LegacyFeaturesEnabled = legacyFeaturesEnabled;

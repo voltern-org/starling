@@ -18,7 +18,7 @@ namespace Starling.JsEngineBench;
 /// <item>prop-write-add — write IC add-transition + shape sharing (constructor fields).</item>
 /// <item>prop-write-existing — existing-slot write inline cache.</item>
 /// <item>obj-literal — hidden-class shape sharing across object literals.</item>
-/// <item>regex-exec — regex backend (System.Text vs Pike VM, per STARLING_REGEX_ENGINE).</item>
+/// <item>regex-exec — Pike VM matching and capture access.</item>
 /// <item>regex-split — regex per-match marshaling via the lean @@split path.</item>
 /// <item>regex-replace — regex @@replace path (the known remaining regex gap).</item>
 /// <item>wide-object — dictionary mode for objects used as hash maps.</item>
@@ -31,8 +31,7 @@ namespace Starling.JsEngineBench;
 /// </list>
 /// Each script ends in a numeric checksum so the loop body cannot be elided and
 /// the returned value is consumed by BenchmarkDotNet. Run just these with
-/// <c>--filter '*StarlingFeatureBench*'</c>; set <c>STARLING_REGEX_ENGINE</c> to
-/// compare regex backends.
+/// <c>--filter '*StarlingFeatureBench*'</c>.
 /// </summary>
 [MemoryDiagnoser]
 [Orderer(SummaryOrderPolicy.FastestToSlowest)]
@@ -96,9 +95,6 @@ public class StarlingFeatureBench
             "for (var i = 0; i < 300000; i++) { var o = { a: i, b: i + 1, c: i + 2, d: i + 3 }; s += o.a + o.d; }\n" +
             "s;",
 
-        // Regex exec with captures on a translatable pattern: exercises the
-        // selected regex backend (System.Text by default, Pike VM under
-        // STARLING_REGEX_ENGINE=starling).
         ["regex-exec"] =
             "var re = /(\\w+)@(\\w+)\\.(\\w+)/;\n" +
             "var str = 'user@example.com';\n" +

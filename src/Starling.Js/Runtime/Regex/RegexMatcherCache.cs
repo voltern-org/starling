@@ -19,42 +19,32 @@ namespace Starling.Js.Runtime.Regex;
 /// </remarks>
 public sealed class RegexMatcherCache
 {
+    private const int MaxSourceLength = 1024;
     private readonly int _capacity;
-    private readonly int _maxSourceLength;
-    private readonly RegexBackendKind _kind;
     private readonly Lock _gate = new();
     private readonly Dictionary<(string Source, RegexFlags Flags), LinkedListNode<Entry>> _entries;
     private readonly LinkedList<Entry> _recency = new();
 
-    private readonly record struct Entry((string Source, RegexFlags Flags) Key, IRegexMatcher Matcher);
+    private readonly record struct Entry((string Source, RegexFlags Flags) Key, CompiledRegex Matcher);
 
-    /// <summary>Creates an empty cache that compiles with the process's regex backend.</summary>
-    /// <param name="capacity">The most matchers the cache keeps. A page's regex literals
-    /// all pass through it, so a cache shared across loads of one site needs room for
-    /// that site's distinct literals to avoid compiling them again.</param>
+    /// <summary>Retains up to <paramref name="capacity"/> compiled patterns across
+    /// all runtimes that share the cache.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="capacity"/> is not positive.</exception>
     public RegexMatcherCache(int capacity)
-        : this(capacity, maxSourceLength: 1024, RegexBackendSelector.Selected)
-    {
-    }
-
-    internal RegexMatcherCache(int capacity, int maxSourceLength, RegexBackendKind kind)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         _capacity = capacity;
-        _maxSourceLength = maxSourceLength;
-        _kind = kind;
         _entries = new(capacity);
     }
 
     /// <summary>Returns the cached matcher for (<paramref name="source"/>, <paramref name="flags"/>),
     /// or compiles one. A source longer than the limit always compiles a new matcher.</summary>
     /// <exception cref="RegexSyntaxException">The pattern is invalid.</exception>
-    internal IRegexMatcher GetOrCompile(string source, RegexFlags flags)
+    internal CompiledRegex GetOrCompile(string source, RegexFlags flags)
     {
-        if (source.Length > _maxSourceLength)
+        if (source.Length > MaxSourceLength)
         {
-            return RegexBackendSelector.Compile(source, flags, _kind);
+            return CompiledRegex.Compile(source, flags);
         }
 
         var key = (source, flags);
@@ -67,7 +57,7 @@ public sealed class RegexMatcherCache
             }
         }
 
-        var compiled = RegexBackendSelector.Compile(source, flags, _kind);
+        var compiled = CompiledRegex.Compile(source, flags);
         lock (_gate)
         {
             if (_entries.TryGetValue(key, out var raced))

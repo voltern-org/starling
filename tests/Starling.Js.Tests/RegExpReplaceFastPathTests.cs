@@ -5,13 +5,6 @@ using Starling.Js.Runtime;
 
 namespace Starling.Js.Tests;
 
-/// <summary>
-/// Pins the fast @@replace path (built-in, non-sticky, no named captures):
-/// literal replacements delegate to a single-pass backend replace, $-patterns
-/// and functional replacements go through the span-based builder. The
-/// empty-match cases guard against the .NET Regex.Replace delegation diverging
-/// from JS's §22.2.6.11 empty-match advance.
-/// </summary>
 [TestClass]
 public class RegExpReplaceFastPathTests
 {

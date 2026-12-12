@@ -17,7 +17,7 @@ Conformance is measured with the official Test262 suite. [The Test262 runner](..
 | Set methods | `Set.prototype` `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf` and `isDisjointFrom`. | None known. |
 | Float16 | `Float16Array`, `Math.f16round`, `DataView.prototype.getFloat16` and `setFloat16`. | None known. |
 | Base64 and hex | `Uint8Array.fromBase64`, `fromHex`, and the prototype methods `toBase64`, `toHex`, `setFromBase64` and `setFromHex`. | None known. |
-| RegExp | Flags `dgimsuvy`, modifier groups such as `(?i:…)` and `(?-m:…)`, and `RegExp.escape`. | See [RegExp backends](#regexp-backends). |
+| RegExp | Flags `dgimsuvy`, modifier groups such as `(?i:…)` and `(?-m:…)`, and `RegExp.escape`. | See [RegExp execution](#regexp-execution). |
 | Atomics and SharedArrayBuffer | Growable `SharedArrayBuffer`, the `Atomics` operations, `Atomics.wait`, `Atomics.waitAsync`, `Atomics.notify` and `Atomics.pause`. | `Atomics.wait` throws a `TypeError` unless the host sets `JsRuntime.CanBlock`. When the stored value matches, `Atomics.waitAsync` with a timeout of 0 returns `"timed-out"` at once. A positive finite timeout fires only when the host sets `JsRuntime.EnqueueTimeoutJob`; without it, the wait ends only on `Atomics.notify`. |
 | Decorators | Class, method, getter, setter, field and `accessor` decorators run. They apply in the proposal's order: static methods, instance methods, static fields, instance fields, then the class. Each decorator receives the decorated value (`undefined` for a field) and a context. A class decorator's context has `kind` and `name`; an element decorator's context also has `static` and `private`. All decorator expressions are evaluated in source order. Class decorator expressions are evaluated outside the class's private environment, and element decorator expressions inside it. A member decorator such as `@obj.dec`, `@(obj?.dec)` or `@(super.dec)` is called with its base as `this`. | A decorator that returns a value other than `undefined`, and a call to `context.addInitializer`, throw a `TypeError` ([#138](https://github.com/voltern-org/starling/issues/138)). The context has no `access` or `metadata`. Known order gaps: [#304](https://github.com/voltern-org/starling/issues/304) and [#305](https://github.com/voltern-org/starling/issues/305). |
 
@@ -70,9 +70,9 @@ Bytecode is not shared between loads. A `Chunk` holds inline caches that point a
 - **Modules:** the module loader compiles each fetched JavaScript module in the background while it fetches the rest of the graph. `BackgroundCompile.ParseModule` parses module text into a cache ahead of its load, so the loader finds the tree.
 - **One caller:** a second `Take` throws `InvalidOperationException`.
 
-## RegExp backends
+## RegExp execution
 
-`Starling.RegExp` compiles a pattern to a Pike virtual machine, which defines the JavaScript semantics. By default the engine runs a pattern on `System.Text.RegularExpressions` when it can translate the pattern with the same semantics, and runs it on the Pike virtual machine when it cannot. Set `STARLING_REGEX_ENGINE=starling` to run every pattern on the Pike virtual machine.
+`Starling.RegExp` compiles every JavaScript pattern for the Pike virtual machine. The VM scans some literals, character runs and fixed-width sequences directly. It uses its own backtracking matcher for backreferences, lookarounds and counted loops. A runtime can share a compiled pattern across literals and constructors. Each `RegExp` object keeps its own `lastIndex`.
 
 ## Loop JIT
 

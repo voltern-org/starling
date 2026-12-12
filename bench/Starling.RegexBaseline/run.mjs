@@ -23,8 +23,8 @@ if (process.argv[2] === 'v8') {
     const allConfigs = [
         ['V8', [process.execPath, self, 'v8', fixtureName]],
         ['V8-interp-regex', [process.execPath, '--regexp-interpret-all', self, 'v8', fixtureName]],
-        ['CoreCLR', managed, 'dotnet'], ['CoreCLR-Pike', managed, 'starling'],
-        ['NativeAOT', [native, fixture], 'dotnet'], ['NativeAOT-Pike', [native, fixture], 'starling']
+        ['CoreCLR', managed],
+        ['NativeAOT', [native, fixture]]
     ];
     const selected = process.argv[3]?.split(',');
     const configs = selected ? allConfigs.filter(([name]) => selected.includes(name)) : allConfigs;
@@ -38,8 +38,8 @@ if (process.argv[2] === 'v8') {
     };
     for (let pass = 0; pass < 3; pass++) {
         for (let i = 0; i < configs.length; i++) {
-            const [name, [command, ...args], backend] = configs[(i + 2 * pass) % configs.length];
-            const env = {...process.env, STARLING_JS_JIT: 'tiered', STARLING_REGEX_ENGINE: backend ?? ''};
+            const [name, [command, ...args]] = configs[(i + pass) % configs.length];
+            const env = {...process.env, STARLING_JS_JIT: 'tiered'};
             const lines = execFileSync(command, args, {encoding: 'utf8', env});
             (runs[name] ??= []).push(lines.trim().split('\n').map(line => JSON.parse(line)));
         }

@@ -3,7 +3,6 @@ using System.Diagnostics;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
-using Starling.Js.Runtime.Regex;
 using Starling.RegExp;
 
 var runtime = new JsRuntime();
@@ -17,7 +16,7 @@ runtime.RegisterGlobal("writeRow", args =>
 });
 runtime.RegisterGlobal("prepareMatcher", args =>
 {
-    var matcher = RegexBackendSelector.Compile(JsValue.ToStringValue(args[0]), RegexFlags.None);
+    var matcher = CompiledRegex.Compile(JsValue.ToStringValue(args[0]), RegexFlags.None);
     var input = JsValue.ToStringValue(args[1]);
     var spans = new int[2 * (1 + matcher.CaptureCount)];
     runtime.RegisterGlobal("matchBatch", batch =>
@@ -26,7 +25,7 @@ runtime.RegisterGlobal("prepareMatcher", args =>
         int count = (int)batch[0].AsNumber;
         for (int i = 0; i < count; i++)
         {
-            sum += matcher.ExecSpans(input, 0, spans, out var start, out _) ? start : -1;
+            sum += matcher.ExecSpans(input, 0, spans) ? spans[0] : -1;
         }
 
         return JsValue.Number(sum);

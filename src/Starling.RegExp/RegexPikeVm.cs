@@ -31,9 +31,12 @@ public sealed class RegexPikeVm
     // index 0 can start a match.
     private readonly bool _anchoredStart;
 
-    // Set when every path from the start to Match is zero-width steps around one
-    // literal; Exec then compares strings instead of running threads.
-    private readonly LiteralSet? _literalSet;
+    // Whole programs that can run without scheduling Pike threads.
+    private abstract record DirectSearch;
+    private readonly DirectSearch? _direct;
+
+    // Short inputs rarely repay the cost of building a search table.
+    private const int MinScanLength = 256;
 
     // Pike VM scratch, reused by each Exec. Callers serialize Exec calls.
     private ThreadList? _curr;
@@ -71,14 +74,25 @@ public sealed class RegexPikeVm
         _needSlow = HasBackrefOrLookaround(_code) || program.LoopCount > 0 || program.RepeatArray.Length > 0;
         _slotCount = (program.CaptureCount + 1) * 2;
         (_prefix, _anchoredStart) = AnalyzeStart(_code);
-        if (_prefix is null && !_anchoredStart)
-        {
-            _startChars = AnalyzeStartChars(program, _unicode);
-        }
-
         if (!_needSlow)
         {
-            _literalSet = LiteralSet.TryCreate(_code);
+            if (program.KlassArray.Length == 0)
+            {
+                _direct = LiteralSet.TryCreate(_code);
+            }
+            else
+            {
+                _direct = ClassRun.TryCreate(program, _anchoredStart);
+                if (_direct is null && !_unicode && _prefix is null)
+                {
+                    _direct = _anchoredStart ? DelimitedRuns.TryCreate(program) : FixedSequence.TryCreate(_code);
+                }
+            }
+        }
+
+        if (_prefix is null && !_anchoredStart && _direct is null or LiteralSet { Alts.Length: > 1 })
+        {
+            _startChars = AnalyzeStartChars(program, _unicode);
         }
     }
 
@@ -171,9 +185,16 @@ public sealed class RegexPikeVm
             return ExecBacktrack(input, start, sticky);
         }
 
-        if (_literalSet is not null)
+        switch (_direct)
         {
-            return ExecLiteralSet(input, start, sticky);
+            case LiteralSet set:
+                return ExecLiteralSet(input, start, sticky, set);
+            case ClassRun run:
+                return ExecClassRun(input, start, sticky, run);
+            case DelimitedRuns runs:
+                return ExecDelimitedRuns(input, runs);
+            case FixedSequence sequence:
+                return ExecFixedSequence(input, start, sticky, sequence);
         }
 
         // Most matches start where the search does. An attempt anchored there
@@ -408,45 +429,294 @@ public sealed class RegexPikeVm
         return cp;
     }
 
+    private static bool IsGreedyClassRun(RegexInst[] code, int head) =>
+        code[head].Op == RegexOp.CharClass
+        && code[head + 1] == new RegexInst(RegexOp.Split, head + 2, head + 4)
+        && code[head + 2].Op == RegexOp.CharClass
+        && code[head + 3] == new RegexInst(RegexOp.Jmp, head + 1, 0);
+
+    // H T* and ^H T*$, where H and T each consume one code point. With no
+    // suffix to satisfy, the first head and longest tail always win. Only an
+    // anchored start permits an end check without rescanning a failed tail.
+    private sealed record ClassRun(RegexCharClass Head, RegexCharClass Tail, bool RequireEnd) : DirectSearch
+    {
+        public SearchValues<char>? TailScan { get; set; }
+
+        public static ClassRun? TryCreate(RegexProgram program, bool anchored)
+        {
+            var code = program.CodeArray;
+            var head = anchored ? 2 : 1;
+            if (program.CaptureCount != 0 || code.Length != (anchored ? 9 : 7)
+                || code[0] is not { Op: RegexOp.SaveStart, Arg1: 0 }
+                || !IsGreedyClassRun(code, head)
+                || (anchored && code[^3] is not { Op: RegexOp.AssertEnd, Arg1: 0 })
+                || code[^2] is not { Op: RegexOp.SaveEnd, Arg1: 0 }
+                || code[^1].Op != RegexOp.Match)
+            {
+                return null;
+            }
+
+            return new(program.KlassArray[code[head].Arg1], program.KlassArray[code[head + 2].Arg1], anchored);
+        }
+    }
+
+    private int[]? ExecClassRun(ReadOnlySpan<char> input, int start, bool sticky, ClassRun run)
+    {
+        while (start < input.Length)
+        {
+            int cp = CodePointAt(input, start, out int width);
+            if (!run.Head.Contains(cp, _unicode))
+            {
+                if (sticky)
+                {
+                    return null;
+                }
+
+                start += width;
+                continue;
+            }
+
+            int end = start + width;
+            if (input.Length - end >= MinScanLength && (run.TailScan ??= run.Tail.CreateAsciiSearch()) is { } scan)
+            {
+                int stop = input[end..].IndexOfAnyExcept(scan);
+                end = stop < 0 ? input.Length : end + stop;
+            }
+            else
+            {
+                while (end < input.Length && run.Tail.Contains(CodePointAt(input, end, out width), _unicode))
+                {
+                    end += width;
+                }
+            }
+
+            if (run.RequireEnd && end != input.Length)
+            {
+                return null;
+            }
+
+            return WholeMatch(start, end);
+        }
+
+        return null;
+    }
+
+    private int[] WholeMatch(int start, int end)
+    {
+        if (_work.Length == 0)
+        {
+            _work = new int[2];
+        }
+
+        _work[0] = start;
+        _work[1] = end;
+        return _work;
+    }
+
+    // ^A+:B+...$ with single-code-unit separators. Each run must stop at
+    // its separator, except that the final separator may also be in the run.
+    private sealed record DelimitedRuns(RegexCharClass[] Classes, char[] Separators) : DirectSearch
+    {
+        public static DelimitedRuns? TryCreate(RegexProgram program)
+        {
+            var code = program.CodeArray;
+            if (program.CaptureCount != 0 || code.Length < 14 || (code.Length - 4) % 5 != 0
+                || code[0] is not { Op: RegexOp.SaveStart, Arg1: 0 }
+                || code[^3] is not { Op: RegexOp.AssertEnd, Arg1: 0 }
+                || code[^2] is not { Op: RegexOp.SaveEnd, Arg1: 0 }
+                || code[^1].Op != RegexOp.Match)
+            {
+                return null;
+            }
+
+            int count = (code.Length - 4) / 5;
+            var classes = new RegexCharClass[count];
+            var separators = new char[count - 1];
+            for (int i = 0; i < count; i++)
+            {
+                int head = 2 + 5 * i;
+                if (!IsGreedyClassRun(code, head)
+                    || program.KlassArray[code[head].Arg1] != program.KlassArray[code[head + 2].Arg1])
+                {
+                    return null;
+                }
+
+                classes[i] = program.KlassArray[code[head].Arg1];
+                if (i < separators.Length)
+                {
+                    var separator = code[head + 4];
+                    if (separator.Op != RegexOp.Char || (i < count - 2 && classes[i].Contains(separator.Arg1, false)))
+                    {
+                        return null;
+                    }
+
+                    separators[i] = (char)separator.Arg1;
+                }
+            }
+
+            return new(classes, separators);
+        }
+    }
+
+    private int[]? ExecDelimitedRuns(ReadOnlySpan<char> input, DelimitedRuns runs)
+    {
+        int pos = 0;
+        for (int i = 0; ; i++)
+        {
+            var klass = runs.Classes[i];
+            int start = pos;
+            while (pos < input.Length && klass.Contains(input[pos], false))
+            {
+                pos++;
+            }
+
+            if (pos == start)
+            {
+                return null;
+            }
+
+            if (i == runs.Separators.Length)
+            {
+                return pos == input.Length ? WholeMatch(0, pos) : null;
+            }
+
+            char separator = runs.Separators[i];
+            if (pos == input.Length || input[pos] != separator)
+            {
+                // Leave at least one character on each side. If the last run
+                // fails here, an earlier split would include the same failure.
+                int limit = Math.Min(pos, input.Length - 1);
+                if (i != runs.Separators.Length - 1 || limit <= start + 1)
+                {
+                    return null;
+                }
+
+                int split = input[(start + 1)..limit].LastIndexOf(separator);
+                if (split < 0)
+                {
+                    return null;
+                }
+
+                pos = start + 1 + split;
+            }
+
+            pos++;
+        }
+    }
+
+    // Outside u/v, every Char and CharClass consumes one code unit. A literal
+    // at a known offset identifies candidate starts even after leading classes.
+    private sealed record FixedSequence(int Width, int Offset, char Literal) : DirectSearch
+    {
+        public static FixedSequence? TryCreate(RegexInst[] code)
+        {
+            // Bound the work at each candidate when the literal is common.
+            if (code.Length > 64 || code[^1].Op != RegexOp.Match)
+            {
+                return null;
+            }
+
+            int width = 0, offset = -1;
+            char literal = default;
+            foreach (var ins in code.AsSpan(..^1))
+            {
+                switch (ins.Op)
+                {
+                    case RegexOp.SaveStart or RegexOp.SaveEnd:
+                        continue;
+                    case RegexOp.Char when offset < 0:
+                        offset = width;
+                        literal = (char)ins.Arg1;
+                        break;
+                    case RegexOp.Char or RegexOp.CharClass:
+                        break;
+                    default:
+                        return null;
+                }
+
+                width++;
+            }
+
+            return offset >= 0 ? new(width, offset, literal) : null;
+        }
+    }
+
+    private int[]? ExecFixedSequence(ReadOnlySpan<char> input, int start, bool sticky, FixedSequence sequence)
+    {
+        if (_work.Length == 0)
+        {
+            // Every participating group is written on every successful path.
+            // Groups omitted by {0} have no save instructions.
+            _work = new int[_slotCount];
+            Array.Fill(_work, -1);
+        }
+
+        int last = input.Length - sequence.Width;
+        for (int candidate = start; candidate <= last; candidate++)
+        {
+            if (!sticky)
+            {
+                int skip = input.Slice(candidate + sequence.Offset, last - candidate + 1).IndexOf(sequence.Literal);
+                if (skip < 0)
+                {
+                    return null;
+                }
+
+                candidate += skip;
+            }
+
+            int pos = candidate;
+            foreach (var ins in _code)
+            {
+                switch (ins.Op)
+                {
+                    case RegexOp.SaveStart:
+                        _work[ins.Arg1 * 2] = pos;
+                        continue;
+                    case RegexOp.SaveEnd:
+                        _work[ins.Arg1 * 2 + 1] = pos;
+                        continue;
+                    case RegexOp.Char when input[pos] == ins.Arg1:
+                    case RegexOp.CharClass when _prog.KlassArray[ins.Arg1].Contains(input[pos], unicode: false):
+                        pos++;
+                        continue;
+                    case RegexOp.Match:
+                        return _work;
+                }
+
+                break;
+            }
+
+            if (sticky)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>A loop-free program whose paths to Match each run zero-width steps, one
     /// literal and more zero-width steps. <see cref="Alts"/> keeps the paths' priority
     /// order, and every path runs the <see cref="Lead"/> steps first.</summary>
-    private sealed class LiteralSet
+    private sealed record LiteralSet(int[] Lead, LiteralSet.Alt[] Alts) : DirectSearch
     {
         // Bounds the paths, their length and the Split nesting, so analysis stays
         // small and the per-candidate work stays below MaxPaths * MaxPaths steps.
         private const int MaxPaths = 64;
 
-        // Building a multi-string search costs about as much as compiling the pattern,
-        // so a short search uses the start-character search instead.
-        private const int MinScanLength = 256;
-
         private SearchValues<string>? _scan;
-        private bool _scanBuilt;
-
-        private LiteralSet(int[] lead, Alt[] alts)
-        {
-            Lead = lead;
-            Alts = alts;
-        }
-
-        public int[] Lead { get; }
-
-        public Alt[] Alts { get; }
 
         /// <summary>A search for the next start of any literal, built on the first search
-        /// of at least <see cref="MinScanLength"/> code units. Null for a shorter search
-        /// or one literal, which the prefix or start-character search finds.</summary>
+        /// of at least <see cref="MinScanLength"/> code units.</summary>
         public SearchValues<string>? ScanFor(int length)
         {
-            if (!_scanBuilt && length >= MinScanLength)
+            if (length < MinScanLength)
             {
-                _scanBuilt = true;
-                var distinct = Alts.Select(a => a.Literal).Distinct(StringComparer.Ordinal).ToArray();
-                _scan = distinct.Length > 1 ? SearchValues.Create(distinct, StringComparison.Ordinal) : null;
+                return null;
             }
 
-            return length >= MinScanLength ? _scan : null;
+            return _scan ??= SearchValues.Create(Alts.Select(a => a.Literal).ToArray(), StringComparison.Ordinal);
         }
 
         public readonly record struct Alt(int[] Pre, string Literal, int[] Post);
@@ -586,17 +856,83 @@ public sealed class RegexPikeVm
             or RegexOp.AssertWordBoundary or RegexOp.AssertNonWordBoundary;
     }
 
+    // Leading assertions don't change the literal's offset. A single path
+    // overwrites every participating capture, even after an assertion failed.
+    private int[]? ExecSingleLiteral(ReadOnlySpan<char> input, int start, bool sticky, LiteralSet set)
+    {
+        var alt = set.Alts[0];
+        var literal = alt.Literal.AsSpan();
+        if (sticky)
+        {
+            if (!input[start..].StartsWith(literal))
+            {
+                return null;
+            }
+        }
+        else if (input.Length - start >= MinScanLength)
+        {
+            // A single-character scan skips a sparse prefix cheaply.
+            int skip = input[start..].IndexOf(literal[0]);
+            if (skip < 0)
+            {
+                return null;
+            }
+
+            start += skip;
+        }
+
+        while (true)
+        {
+            if (!sticky)
+            {
+                int skip = input[start..].IndexOf(literal);
+                if (skip < 0)
+                {
+                    return null;
+                }
+
+                start += skip;
+            }
+
+            if (RunZeroWidth(input, start, set.Lead, _work)
+                && RunZeroWidth(input, start + literal.Length, alt.Post, _work))
+            {
+                return _work;
+            }
+
+            if (sticky)
+            {
+                return null;
+            }
+
+            start++;
+        }
+    }
+
     /// <summary>Tries each literal path in priority order at each candidate start.
     /// Without loops, the first path that reaches Match at the leftmost start is the
     /// thread the Pike VM would accept.</summary>
-    private int[]? ExecLiteralSet(string input, int start, bool sticky)
+    private int[]? ExecLiteralSet(string input, int start, bool sticky, LiteralSet set)
     {
-        var set = _literalSet!;
         var span = input.AsSpan();
+        bool single = set.Alts.Length == 1;
         if (_work.Length != _slotCount)
         {
             _work = new int[_slotCount];
-            _best = new int[_slotCount];
+            if (!single)
+            {
+                _best = new int[_slotCount];
+            }
+            else if (_slotCount > 2)
+            {
+                // A group inside {0} has slots but no capture instructions.
+                Array.Fill(_work, -1);
+            }
+        }
+
+        if (single)
+        {
+            return ExecSingleLiteral(span, start, sticky, set);
         }
 
         var scan = sticky ? null : set.ScanFor(span.Length - start);

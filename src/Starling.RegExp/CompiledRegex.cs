@@ -13,14 +13,10 @@ public sealed class CompiledRegex
     public System.Collections.Generic.IReadOnlyDictionary<string, int> NamedCaptures => Program.NamedCaptures;
     public System.Collections.Generic.IReadOnlyList<string?> GroupNames => Program.GroupNames;
 
-    /// <summary>True when the pattern has a modifier group <c>(?ims-ims:…)</c>.</summary>
-    public bool HasModifiers { get; }
-
     private readonly RegexPikeVm _vm;
 
-    public CompiledRegex(string source, RegexFlags flags, RegexProgram program, bool hasModifiers)
+    public CompiledRegex(string source, RegexFlags flags, RegexProgram program)
     {
-        HasModifiers = hasModifiers;
         Source = source;
         Flags = flags;
         Program = program;
@@ -80,6 +76,6 @@ public sealed class CompiledRegex
         var ast = parser.Parse();
         var compiler = new RegexCompiler(flags, parser.CaptureCount, parser.NamedCaptures, parser.GroupNames);
         var program = compiler.Compile(ast);
-        return new CompiledRegex(pattern, flags, program, parser.HasModifiers);
+        return new CompiledRegex(pattern, flags, program);
     }
 }

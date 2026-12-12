@@ -19,6 +19,45 @@ public class RegexPikeVmTests
         return re.Exec(input, start);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-canonicalize-ch", "22.2.2.7.3 Canonicalize")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-wordcharacters", "22.2.2.9.4 WordCharacters")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regular-expressions-patterns", "B.1.2 Regular Expressions Patterns")]
+    [SpecFact]
+    [DataRow(@"\w", "\u0130a", RegexFlags.None, 1, 2)]
+    [DataRow(@"[\w]", "\u0130a", RegexFlags.None, 1, 2)]
+    [DataRow(@"[^\w]\b", "\u0130", RegexFlags.None, -1, -1)]
+    [DataRow(@"a\B", "a\u0130", RegexFlags.None, -1, -1)]
+    [DataRow(@"[\b]", "a\b", RegexFlags.None, 1, 2)]
+    [DataRow(@"[\b]x", "a\bx", RegexFlags.None, 1, 3)]
+    [DataRow(@"\\b", @"a\b", RegexFlags.None, 1, 3)]
+    [DataRow(@"\bword\b", "a word here", RegexFlags.None, 2, 6)]
+    [DataRow(@"[\x0\w]", "!a", RegexFlags.None, 1, 2)]
+    [DataRow(@"[^\x0\w]", "!a", RegexFlags.None, 0, 1)]
+    [DataRow(@"k", "\u212Ak", RegexFlags.IgnoreCase, 1, 2)]
+    [DataRow(@"HELLO", "say hello", RegexFlags.IgnoreCase, 4, 9)]
+    public void Word_characters_escapes_and_case_folding_follow_js_rules(string pattern, string input,
+        RegexFlags flags, int start, int end)
+    {
+        var match = CompiledRegex.Compile(pattern, flags).Exec(input, 0);
+        (match?.Start ?? -1).Should().Be(start);
+        (match?.End ?? -1).Should().Be(end);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-regexpbuiltinexec", "22.2.7.2 RegExpBuiltinExec")]
+    [SpecFact]
+    public void Global_scans_skip_gaps_unless_sticky()
+    {
+        var bounds = new List<int>();
+        var sticky = CompiledRegex.Compile(@"\d", RegexFlags.Sticky | RegexFlags.Global);
+        sticky.ExecAll("12a34", 0, false, bounds);
+        bounds.Should().Equal(0, 1, 1, 2);
+
+        bounds.Clear();
+        var words = CompiledRegex.Compile(@"\w+", RegexFlags.Global);
+        words.ExecAll("  foo   bar baz ", 0, false, bounds);
+        bounds.Should().Equal(2, 5, 8, 11, 12, 15);
+    }
+
     [TestMethod]
     public void Literal_string_matches_at_first_occurrence()
     {
@@ -58,6 +97,18 @@ public class RegexPikeVmTests
         // A failed \b at index 2 must not hide the seed at the next candidate.
         Run("x??\\ba", "", "xxy-a")!.Start.Should().Be(4);
         Run("\u017F??\\ba", "iv", "S\u017F\u212A-a")!.Start.Should().Be(4);
+
+        // The first separator belongs to a failed candidate that overlaps the match.
+        Run(@"[\d-]-\d", "", "1--2")!.Start.Should().Be(1);
+        Run(@"[\d-]-\d", "y", "1--2").Should().BeNull();
+        Run(@"[\d-]-\d", "y", "1--2", start: 1)!.End.Should().Be(4);
+        Run(@"[\d-]-\d", "", "1--2", start: 2).Should().BeNull();
+        Run(@"[\s\S]-\d", "u", "😀-2")!.Start.Should().Be(0);
+        Run(@"\bword\b", "", new string('x', 300) + "word word")!.Start.Should().Be(305);
+        Run(@"aba\b", "", "ababa")!.Start.Should().Be(2);
+        Run(@"\bword\b", "y", " word").Should().BeNull();
+        Run(@"\bword\b", "y", " word", start: 1)!.End.Should().Be(5);
+        Run(@"(x){0}\b(word)\b", "", "words word")!.Captures.ToArray().Should().Equal(6, 10, -1, -1, 6, 10);
     }
 
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-compiledisjunction", "22.2.2.3 Disjunction")]
@@ -110,6 +161,44 @@ public class RegexPikeVmTests
         Run("[^0-9]+", "", "12abc34")!.Group(0).Should().Be("abc");
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-repeatmatcher-abstract-operation", "22.2.2.3.1 RepeatMatcher")]
+    [SpecFact]
+    public void Greedy_runs_leave_a_separator_and_a_nonempty_suffix()
+    {
+        const string pattern = @"^[a-z]+@[a-z.]+\.[a-z.]+$";
+        Run(pattern, "", "a@b.c.")!.Group(0).Should().Be("a@b.c.");
+        Run(pattern, "", "a@b..")!.End.Should().Be(5);
+        Run(pattern, "", "a@.c").Should().BeNull();
+        Run(pattern, "", "a@b.").Should().BeNull();
+        Run(pattern, "", "a@b.c!d").Should().BeNull();
+        Run(pattern, "", "a@b.c", start: 1).Should().BeNull();
+        Run(@"^[a.]+\.[a]+:[b]+$", "", "a.a:b")!.End.Should().Be(5);
+        Run(@"^[a]+:[b]+$", "m", "!\na:b\n")!.Start.Should().Be(2);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-repeatmatcher-abstract-operation", "22.2.2.3.1 RepeatMatcher")]
+    [SpecFact]
+    public void Class_runs_preserve_greediness_and_position_constraints()
+    {
+        Run(@"\p{L}+", "u", "😀𐐀a!")!.Captures.ToArray().Should().Equal(2, 5);
+        Run(@"[\p{L}--[a-z]]+", "v", "a𐐀Éb")!.Group(0).Should().Be("𐐀É");
+        Run("[a-z]+", "iu", "Kat")!.Group(0).Should().Be("Kat");
+        Run("[a-z]+", "y", "!cat").Should().BeNull();
+        Run("[a-z]+", "y", "!cat", start: 1)!.Group(0).Should().Be("cat");
+        Run(@"^[a-z]\d*$", "", "a").Should().NotBeNull();
+        Run(@"^[a-z]\d*$", "", "a1\n").Should().BeNull();
+        Run(@"^[a-z]\d*$", "m", "!\na1\n")!.Group(0).Should().Be("a1");
+        Run("[a-z]+?", "", "ab")!.Group(0).Should().Be("a");
+        Run("[a-z]+$", "", "a!b")!.Start.Should().Be(2);
+        Run("[a-z]+z", "", "az")!.Group(0).Should().Be("az");
+
+        var letters = new string('a', 300);
+        Run("[a-z]+", "u", letters + "K!")!.End.Should().Be(300);
+        Run("[a-z]+", "iu", letters + "K!")!.End.Should().Be(301);
+        Run("^[a-z][a-z0-9]*$", "", letters + "9").Should().NotBeNull();
+        Run("^[a-z][a-z0-9]*$", "", letters + "!").Should().BeNull();
+    }
+
     [TestMethod]
     public void Alternation_matches_first_alternative()
     {
@@ -155,6 +244,10 @@ public class RegexPikeVmTests
         var m = re.Exec("2024-01", 0);
         m!.Group(re.NamedCaptures["y"]).Should().Be("2024");
         m.Group(re.NamedCaptures["m"]).Should().Be("01");
+
+        var mixed = CompiledRegex.Compile("(a)(?<mid>b)(c)", RegexFlags.None);
+        mixed.CaptureCount.Should().Be(3);
+        mixed.NamedCaptures["mid"].Should().Be(2);
     }
 
     [TestMethod]
@@ -478,6 +571,13 @@ public class RegexPikeVmTests
         pike.ExecSpans("x@.com a@b.com", 15, spans).Should().BeFalse();
         pike.ExecSpans("no mail", 0, spans).Should().BeFalse();
         spans.Should().Equal(7, 14, 7, 8, 9, 10);
+
+        var sequence = CompiledRegex.Compile(@"(x){0}((\d{2})-\d)", RegexFlags.None);
+        var pairs = new int[8];
+        sequence.ExecSpans("12-x34-5", 0, pairs).Should().BeTrue();
+        pairs.Should().Equal(4, 8, -1, -1, 4, 8, 4, 6);
+        sequence.ExecSpans("67-x", 0, pairs).Should().BeFalse();
+        pairs.Should().Equal(4, 8, -1, -1, 4, 8, 4, 6);
 
         var backtrack = CompiledRegex.Compile("(\\w)\\1", RegexFlags.Sticky);
         var two = new int[] { 9, 9, 9, 9, 9 };

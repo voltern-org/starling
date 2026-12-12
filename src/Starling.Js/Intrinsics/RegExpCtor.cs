@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Text;
 using Starling.RegExp;
 using Starling.Js.Runtime;
-using Starling.Js.Runtime.Regex;
 
 namespace Starling.Js.Intrinsics;
 
@@ -283,7 +282,7 @@ public static class RegExpCtor
             throw new JsThrow(realm.NewSyntaxError(err!));
         }
 
-        IRegexMatcher compiled;
+        CompiledRegex compiled;
         try
         {
             compiled = realm.RegexMatcherCache.GetOrCompile(source, flags);
@@ -362,7 +361,7 @@ public static class RegExpCtor
             }
         }
 
-        IRegexMatcher compiled;
+        CompiledRegex compiled;
         try
         {
             compiled = realm.RegexMatcherCache.GetOrCompile(source, flags);
@@ -431,7 +430,7 @@ public static class RegExpCtor
         var spanBuffer = ArrayPool<int>.Shared.Rent(bufLen);
         try
         {
-            if (!MatchSpans(realm, re, input, start, spanBuffer, out _, out var matchEnd))
+            if (!MatchSpans(realm, re, input, start, spanBuffer))
             {
                 if (advancing)
                 {
@@ -442,7 +441,7 @@ public static class RegExpCtor
             }
             if (advancing)
             {
-                SetLastIndexOrThrow(realm, re, matchEnd);
+                SetLastIndexOrThrow(realm, re, spanBuffer[1]);
             }
 
             RecordLegacyMatch(realm, re, input, spanBuffer);
@@ -580,11 +579,11 @@ public static class RegExpCtor
 
     // The backtracking matcher can exceed its stack of pending choices; a
     // script sees that as a RangeError, as in other engines.
-    private static bool MatchSpans(JsRealm realm, JsRegExp re, string input, int start, int[] spans, out int matchStart, out int matchEnd)
+    private static bool MatchSpans(JsRealm realm, JsRegExp re, string input, int start, int[] spans)
     {
         try
         {
-            return re.Compiled.ExecSpans(input, start, spans, out matchStart, out matchEnd);
+            return re.Compiled.ExecSpans(input, start, spans);
         }
         catch (RegexBacktrackLimitException ex)
         {
@@ -592,7 +591,7 @@ public static class RegExpCtor
         }
     }
 
-    private static IRegexMatch? MatchAt(JsRealm realm, JsRegExp re, string input, int start)
+    private static RegexMatch? MatchAt(JsRealm realm, JsRegExp re, string input, int start)
     {
         try
         {
@@ -627,7 +626,7 @@ public static class RegExpCtor
     private static readonly Shape IndexedMatchArrayShape = MatchArrayShape.Transition("indices", Shape.DefaultData);
 
     // Build the §22.2.7.2 result array from a span buffer already filled by
-    // IRegexMatcher.ExecSpans. spanBuffer holds (start,end) pairs for groups
+    // CompiledRegex.ExecSpans. spanBuffer holds (start,end) pairs for groups
     // 0..CaptureCount, with (-1,-1) for a non-participating group. Substrings
     // are cut from `input` only at the point a group's text is materialized,
     // and the d-flag indices block reads the same spans (no extra GroupSpan
@@ -1253,21 +1252,6 @@ public static class RegExpCtor
             }
         }
 
-        // Literal replacement (no '$' substitution tokens) on a backend that can
-        // do a single-pass whole-string replace (the .NET engine): delegate the
-        // whole operation, skipping the per-match scan and its allocations. The
-        // Pike VM returns null here so its (already light) scan runs below.
-        // A result that could pass the longest string runs the checked scan.
-        if (!functional && replStr is not null && replStr.IndexOf('$') < 0
-            && (long)(s.Length + 1) * replStr.Length + s.Length <= JsValue.MaxStringLength)
-        {
-            var whole = re.Compiled.TryReplaceLiteral(s, replStr, global);
-            if (whole is not null)
-            {
-                return JsValue.String(whole);
-            }
-        }
-
         var spans = ArrayPool<int>.Shared.Rent(2 * (captureCount + 1));
         try
         {
@@ -1277,8 +1261,9 @@ public static class RegExpCtor
             // §22.2.6.11 collects every match before it calls a replacer, so a
             // replacer that recompiles the RegExp cannot change later matches.
             var collected = functional ? new List<int[]>() : null;
-            while (MatchSpans(realm, re, s, pos, spans, out int matchStart, out int matchEnd))
+            while (MatchSpans(realm, re, s, pos, spans))
             {
+                int matchStart = spans[0], matchEnd = spans[1];
                 int matchLen = matchEnd - matchStart;
                 if (collected is not null)
                 {
@@ -1629,7 +1614,7 @@ public static class RegExpCtor
             if (s.Length == 0)
             {
                 // Per spec, if pattern matches empty string return [], else [""].
-                if (!MatchSpans(realm, re, s, 0, spanBuffer, out _, out _))
+                if (!MatchSpans(realm, re, s, 0, spanBuffer))
                 {
                     arr.Push(JsValue.String(string.Empty));
                 }
@@ -1641,12 +1626,12 @@ public static class RegExpCtor
             while (pos < s.Length)
             {
                 // The spec tries positions below the length only.
-                if (!MatchSpans(realm, re, s, pos, spanBuffer, out var matchStart, out var matchEnd)
-                    || matchStart >= s.Length)
+                if (!MatchSpans(realm, re, s, pos, spanBuffer) || spanBuffer[0] >= s.Length)
                 {
                     break;
                 }
 
+                int matchStart = spanBuffer[0], matchEnd = spanBuffer[1];
                 if (matchEnd == prev)
                 {
                     pos = AdvanceStringIndex(s, pos, unicode);
@@ -1693,7 +1678,7 @@ public static class RegExpCtor
             throw new JsThrow(realm.NewSyntaxError(err!));
         }
 
-        IRegexMatcher compiled;
+        CompiledRegex compiled;
         try
         {
             compiled = realm.RegexMatcherCache.GetOrCompile(source, f);

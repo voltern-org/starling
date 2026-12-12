@@ -21,12 +21,6 @@ public sealed class RegexProgram
     /// counted loop.</summary>
     public int LoopCount { get; }
 
-    /// <summary>True when a loop iteration can leave a capture of an earlier
-    /// iteration undefined (§22.2.2.3.1 step 4), or a possibly-empty loop body
-    /// holds a capture. Backtracking engines that keep the last value of each
-    /// group, such as System.Text.RegularExpressions, disagree on these.</summary>
-    public required bool ResetsLoopCaptures { get; init; }
-
     /// <summary>Group name of each capture index; null for index 0 and for
     /// unnamed groups. Duplicate named groups share a name.</summary>
     public required IReadOnlyList<string?> GroupNames { get; init; }

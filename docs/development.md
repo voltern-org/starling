@@ -151,7 +151,7 @@ STARLING_PAINT_BACKEND=imagesharp \
   dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
 
-The Starling JS engine is the only JavaScript backend. [The JavaScript engine page](javascript.md) lists its features, its host responsibilities and the `STARLING_REGEX_ENGINE` switch. CPU paint is the supported path. The ImageSharp WebGPU rasterizer is an opt-in backend (`STARLING_PAINT_BACKEND=imagesharp-webgpu`) and is not a supported validation path. Starling has no layered GPU compositor.
+The Starling JS engine is the only JavaScript backend. [The JavaScript engine page](javascript.md) lists its features and host responsibilities. CPU paint is the supported path. The ImageSharp WebGPU rasterizer is an opt-in backend (`STARLING_PAINT_BACKEND=imagesharp-webgpu`) and is not a supported validation path. Starling has no layered GPU compositor.
 
 ## Inspect runtime telemetry
 

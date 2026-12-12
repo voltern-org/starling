@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers;
+
 namespace Starling.RegExp;
 
 /// <summary>
@@ -26,6 +28,7 @@ public sealed class RegexCharClass
     // Membership of code points 0-127, negation included, for each
     // canonicalization (u/v or not). Bit n of Lo is code point n; of Hi, 64+n.
     private readonly ulong _asciiLo, _asciiHi, _asciiLoU, _asciiHiU;
+    private long[]? _rangeHints;
 
     private (ulong Lo, ulong Hi) AsciiBitmap(bool unicode)
     {
@@ -71,6 +74,27 @@ public sealed class RegexCharClass
 
     private static bool HasBit(ulong lo, ulong hi, int cp) =>
         ((cp < 64 ? lo >> cp : hi >> (cp - 64)) & 1) != 0;
+
+    // Exclude case folding: an ASCII range can also match non-ASCII input.
+    internal SearchValues<char>? CreateAsciiSearch()
+    {
+        if (Negated || CaseInsensitive || _ranges.Count == 0 || _ranges[^1].Hi >= 128)
+        {
+            return null;
+        }
+
+        Span<char> values = stackalloc char[128];
+        int count = 0;
+        for (int cp = 0; cp < 128; cp++)
+        {
+            if (HasBit(_asciiLo, _asciiHi, cp))
+            {
+                values[count++] = (char)cp;
+            }
+        }
+
+        return SearchValues.Create(values[..count]);
+    }
 
     /// <summary>Copies this class's (already coalesced) ranges into
     /// <paramref name="dest"/>; a negated class copies its complement. Used by
@@ -146,6 +170,41 @@ public sealed class RegexCharClass
         return Negated ? !hit : hit;
     }
 
+    private bool ContainsExact(int codePoint)
+    {
+        const int hintCount = 64;
+        if (_ranges.Count < hintCount || codePoint < 128)
+        {
+            return FindRange(codePoint) >= 0;
+        }
+
+        // Memoize one interval per slot, or ~codePoint for a miss. A class can
+        // serve several programs, so publish both endpoints in one atomic write.
+        var hints = _rangeHints ??= new long[hintCount];
+        ref long slot = ref hints[codePoint & (hintCount - 1)];
+        long hint = Volatile.Read(ref slot);
+        if (codePoint >= (int)(hint >> 32) && codePoint <= (int)hint)
+        {
+            return true;
+        }
+
+        if (~hint == codePoint)
+        {
+            return false;
+        }
+
+        int index = FindRange(codePoint);
+        if (index < 0)
+        {
+            Volatile.Write(ref slot, ~codePoint);
+            return false;
+        }
+
+        var range = _ranges[index];
+        Volatile.Write(ref slot, ((long)range.Lo << 32) | (uint)range.Hi);
+        return true;
+    }
+
     private bool ContainsEquivalent(int codePoint, bool unicode)
     {
         foreach (var member in RegexCanonicalize.Equivalents(codePoint, unicode))
@@ -159,7 +218,7 @@ public sealed class RegexCharClass
         return false;
     }
 
-    private bool ContainsExact(int codePoint)
+    private int FindRange(int codePoint)
     {
         // _ranges is sorted and coalesced; binary search keeps large
         // property tables (hundreds of ranges) cheap on the match path.
@@ -179,11 +238,11 @@ public sealed class RegexCharClass
             }
             else
             {
-                return true;
+                return mid;
             }
         }
 
-        return false;
+        return -1;
     }
 
     // ---------------- Builders for predefined classes ----------------

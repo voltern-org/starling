@@ -43,9 +43,6 @@ public sealed class RegexParser
     private readonly HashSet<string> _activeNames = new();
     public int CaptureCount => _captureCount;
 
-    /// <summary>True when the pattern has a modifier group, even one that
-    /// compiles to no instructions.</summary>
-    public bool HasModifiers { get; private set; }
     public Dictionary<string, int> NamedCaptures { get; } = new();
 
     /// <summary>Group name of each capture index (index 0 and unnamed groups
@@ -459,7 +456,6 @@ public sealed class RegexParser
     /// a flag other than i, m, s; a flag twice; both lists empty.</summary>
     private ModifierNode ParseModifierGroup()
     {
-        HasModifiers = true;
         var add = ParseModifierFlags(RegexFlags.None);
         var remove = RegexFlags.None;
         if (_i < _src.Length && _src[_i] == '-')

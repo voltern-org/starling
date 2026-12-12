@@ -19,7 +19,6 @@ public sealed class RegexCompiler
     private readonly bool _reversed;
     private int _loopCount;
     private readonly List<RegexRepeat> _repeats = new();
-    private bool _resetsLoopCaptures;
 
     public RegexCompiler(RegexFlags flags, int captureCount, IReadOnlyDictionary<string, int> named, IReadOnlyList<string?> groupNames,
         bool captureGroups = true, bool reversed = false)
@@ -43,7 +42,6 @@ public sealed class RegexCompiler
         Emit(RegexOp.Match, 0, 0);
         return new RegexProgram(_code, _klasses, _subs, _captureCount, _namedCaptures, _reversed, _loopCount, _repeats)
         {
-            ResetsLoopCaptures = _resetsLoopCaptures,
             GroupNames = _groupNames,
         };
     }
@@ -61,7 +59,6 @@ public sealed class RegexCompiler
         Emit(RegexOp.Match, 0, 0);
         return new RegexProgram(_code, _klasses, _subs, _captureCount, _namedCaptures, _reversed, _loopCount, _repeats)
         {
-            ResetsLoopCaptures = _resetsLoopCaptures,
             GroupNames = _groupNames,
         };
     }
@@ -203,7 +200,6 @@ public sealed class RegexCompiler
                     var subCompiler = new RegexCompiler(subFlags, _captureCount, _namedCaptures, _groupNames,
                         captureGroups: _captureGroups, reversed: la.Behind);
                     var subProg = subCompiler.Compile(la.Child);
-                    _resetsLoopCaptures |= subProg.ResetsLoopCaptures;
                     var subIdx = AddSub(subProg);
                     int arg2 = (la.Negative ? 1 : 0) | (la.Behind ? 2 : 0);
                     Emit(RegexOp.Lookaround, subIdx, arg2);
@@ -264,11 +260,6 @@ public sealed class RegexCompiler
         // captures positioned inside it, so a group that doesn't participate
         // in the final iteration reads back undefined.
         var hasReset = TryGetCaptureRange(q.Child, out var minGroup, out var maxGroup) && _captureGroups;
-        if (hasReset && ((q.Max != 1 && (HasConditionalCapture(q.Child) || HasBackrefInto(q.Child, minGroup, maxGroup)))
-            || CanMatchEmpty(q.Child)))
-        {
-            _resetsLoopCaptures = true;
-        }
 
         // Copies of the body keep the pattern on the linear-time Pike path,
         // but nested counts multiply their size; past the budget the
@@ -496,47 +487,6 @@ public sealed class RegexCompiler
 
         return false;
     }
-
-    /// <summary>True when the subtree holds a backreference to a group in
-    /// <paramref name="min"/>..<paramref name="max"/>.</summary>
-    private bool HasBackrefInto(RegexNode node, int min, int max) => node switch
-    {
-        BackrefNode b => b.Group >= min && b.Group <= max,
-        NamedBackrefNode nb => HasNamedGroupIn(nb.Name, min, max),
-        GroupNode g => HasBackrefInto(g.Child, min, max),
-        ModifierNode m => HasBackrefInto(m.Child, min, max),
-        SequenceNode seq => seq.Items.Any(i => HasBackrefInto(i, min, max)),
-        AlternationNode alt => alt.Alternatives.Any(a => HasBackrefInto(a, min, max)),
-        QuantifierNode q => HasBackrefInto(q.Child, min, max),
-        LookaroundNode la => HasBackrefInto(la.Child, min, max),
-        _ => false,
-    };
-
-    private bool HasNamedGroupIn(string name, int min, int max)
-    {
-        for (var g = min; g <= max && g < _groupNames.Count; g++)
-        {
-            if (_groupNames[g] == name)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>True when a capture inside the subtree can stay unset while
-    /// the subtree matches: it sits in an alternative, an optional
-    /// quantifier or a lookaround.</summary>
-    private static bool HasConditionalCapture(RegexNode node) => node switch
-    {
-        GroupNode g => HasConditionalCapture(g.Child),
-        ModifierNode m => HasConditionalCapture(m.Child),
-        SequenceNode seq => seq.Items.Any(HasConditionalCapture),
-        AlternationNode or LookaroundNode => TryGetCaptureRange(node, out _, out _),
-        QuantifierNode q => q.Min == 0 ? TryGetCaptureRange(q.Child, out _, out _) : HasConditionalCapture(q.Child),
-        _ => false,
-    };
 
     /// <summary>Finds the (contiguous, source-ordered) capture index range
     /// inside a subtree. False when the subtree captures nothing.</summary>
