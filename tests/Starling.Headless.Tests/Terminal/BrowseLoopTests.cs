@@ -83,10 +83,9 @@ public sealed class BrowseLoopTests
         using var run = new BrowseRun(Wide);
         var home = run.Page("home.html", HomePage);
         var about = run.Page("about.html", AboutPage);
-        run.Pointers(Press(155), Release(155)).Paste(about).Keys(Named(NamedKey.Enter))
+        run.Pointers(Press(152), Release(152)).Paste(about).Keys(Named(NamedKey.Enter))
             .Resize(new TerminalSize(100, 15, new CellSize.Unknown()))
-            .Pointers(Press(87), Release(87), Press(92), Release(92))
-            .Keys(new BrowseKey.Chord('w', EventModifiers.Control)).Pointers(Press(98));
+            .Pointers(Press(82), Release(82), Press(86), Release(86), Press(89), Release(89), Press(97));
 
         var exit = await run.RunAsync(home, BrowseView.Picture, CancellationToken.None);
 
@@ -102,7 +101,7 @@ public sealed class BrowseLoopTests
     {
         using var run = new BrowseRun(Wide);
         var home = run.Page("home.html", HomePage);
-        run.Pointers(Press(155), Release(155)).Type("draft").Pointers(Press(158), Release(158))
+        run.Pointers(Press(152), Release(152)).Type("draft").Pointers(Press(158), Release(158))
             .Keys(Named(NamedKey.Enter)).Type("-kept").Pointers(Press(158), Release(158))
             .Keys(Char('n'), new BrowseKey.Chord('p', EventModifiers.Alt), Char('q'), Char('y'));
 
@@ -126,7 +125,7 @@ public sealed class BrowseLoopTests
         run.Output.IndexOf(BrowseLoop.LoadingStatus, StringComparison.Ordinal)
             .Should().BeLessThan(run.Output.IndexOf("Welcome", StringComparison.Ordinal));
         var screen = run.Screen;
-        screen.Lines[0].Should().StartWith($" ←  →  ↻  {home} ").And.EndWith(" Home  +  × ");
+        screen.Lines[0].Should().StartWith($" ←  →  ↻  {home} ").And.EndWith(" Home  +  EXIT ");
         screen.Lines.Skip(1).Take(6).Should().Equal(
             "  [link] About us",
             "> [field] Email: a@b.test",
@@ -257,11 +256,11 @@ public sealed class BrowseLoopTests
     {
         using var run = new BrowseRun(Wide);
         var home = run.Page("home.html", HomePage);
-        run.Keys(Char('G')).Resize(new TerminalSize(14, 4, new CellSize.Unknown())).Pointers(Press(12), Release(12));
+        run.Keys(Char('G')).Resize(new TerminalSize(17, 4, new CellSize.Unknown())).Pointers(Press(14), Release(14));
 
         await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
 
-        run.Screen.Lines.Take(4).Should().Equal(" ←  →  ↻  f × ", "  Fine print", "> ### Footer", "");
+        run.Screen.Lines.Take(4).Should().Equal(" ←  →  ↻  f EXIT ", "  Fine print", "> ### Footer", "");
     }
 
     [TestMethod]

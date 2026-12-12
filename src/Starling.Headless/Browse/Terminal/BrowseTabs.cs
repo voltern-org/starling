@@ -32,7 +32,7 @@ internal sealed class BrowseTabs(PageDriver first, BrowseState initial) : IDispo
     public static TabCommand Shortcut(BrowseKey key) => key switch
     {
         BrowseKey.Chord('t', EventModifiers.Control) => TabCommand.New,
-        BrowseKey.Chord('w', EventModifiers.Control) => TabCommand.Close,
+        BrowseKey.Chord('w', EventModifiers.Control or EventModifiers.Alt) => TabCommand.Close,
         BrowseKey.Chord('p', EventModifiers.Alt)
             or BrowseKey.Named { Key: NamedKey.PageUp or NamedKey.ShiftTab, Modifiers: EventModifiers.Control } => TabCommand.Previous,
         BrowseKey.Chord('n', EventModifiers.Alt)
@@ -42,10 +42,10 @@ internal sealed class BrowseTabs(PageDriver first, BrowseState initial) : IDispo
 
     public string Controls(int width)
     {
-        var available = width - Toolbar.ButtonsWidth - Toolbar.ButtonWidth - 1;
+        var available = width - Toolbar.ButtonsWidth - Toolbar.QuitWidth - 1;
         if (HasMultiple)
         {
-            var controls = $" ‹ {_index + 1}/{_tabs.Count} ›  + ";
+            var controls = $" ‹ {_index + 1}/{_tabs.Count} ›  ×  + ";
             if (controls.Length <= available)
             {
                 return controls;
@@ -68,7 +68,7 @@ internal sealed class BrowseTabs(PageDriver first, BrowseState initial) : IDispo
         }
 
         var controls = Controls(width);
-        var offset = column - (width - Toolbar.ButtonWidth - controls.Length);
+        var offset = column - (width - Toolbar.QuitWidth - controls.Length);
         if (offset < 0 || offset >= controls.Length)
         {
             return TabCommand.None;
@@ -77,7 +77,8 @@ internal sealed class BrowseTabs(PageDriver first, BrowseState initial) : IDispo
         return ((controls.Length - offset - 1) / Toolbar.ButtonWidth) switch
         {
             0 => TabCommand.New,
-            1 => TabCommand.Next,
+            1 => TabCommand.Close,
+            2 => TabCommand.Next,
             _ => TabCommand.Previous,
         };
     }

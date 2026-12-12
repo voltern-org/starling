@@ -21,14 +21,15 @@ internal static class Toolbar
     public const int ButtonWidth = 3;
     public const int ReloadColumn = 2 * ButtonWidth;
     public const int ButtonsWidth = 3 * ButtonWidth;
-    private const string Close = " × ";
+    private const string Quit = " EXIT ";
+    public const int QuitWidth = 6;
 
-    public static bool HasClose(int width) => width >= ButtonsWidth + ButtonWidth;
+    public static bool HasQuit(int width) => width >= ButtonsWidth + QuitWidth;
 
     public static FrameLine Render(BrowseState state, int width, string? loadingUrl, string tabControls)
     {
         var buttons = loadingUrl is null ? " ←  →  ↻ " : " ←  →  ■ ";
-        var close = HasClose(width) ? tabControls + Close : "";
+        var close = HasQuit(width) ? tabControls + Quit : "";
         var space = width - ButtonsWidth - close.Length;
         if (space <= 0)
         {

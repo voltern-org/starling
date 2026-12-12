@@ -21,7 +21,7 @@ public sealed class OutlineRendererTests
         var frame = OutlineRenderer.Render(state, new TerminalSize(60, 12, new CellSize.Unknown()));
 
         Text(frame).Should().Equal(
-            " ←  →  ↻  https://example.test/".PadRight(49) + "Example  × ",
+            " ←  →  ↻  https://example.test/".PadRight(46) + "Example  EXIT ",
             "> # Welcome",
             "    Intro text",
             "    [link] About us",
@@ -59,7 +59,7 @@ public sealed class OutlineRendererTests
 
         var shortPage = BrowseState.Create(Numbered(2));
         Text(OutlineRenderer.Render(shortPage, new TerminalSize(40, 6, new CellSize.Unknown()))).Should().Equal(
-            " ←  →  ↻  https://example.test/".PadRight(37) + " × ", "> Row 0", "  Row 1", "", "", "");
+            " ←  →  ↻  https://example.test/".PadRight(34) + " EXIT ", "> Row 0", "  Row 1", "", "", "");
     }
 
     [TestMethod]
@@ -79,7 +79,7 @@ public sealed class OutlineRendererTests
 
         var lines = Text(OutlineRenderer.Render(BrowseState.Create(outline), new TerminalSize(40, 3, new CellSize.Unknown())));
 
-        lines[0].Should().Be(" ←  →  ↻  u".PadRight(31) + "T [2J  × ");
+        lines[0].Should().Be(" ←  →  ↻  u".PadRight(28) + "T [2J  EXIT ");
         lines[1].Should().Be("> [link] a b c");
     }
 
@@ -90,7 +90,7 @@ public sealed class OutlineRendererTests
         OutlineRenderer.Render(editing, new TerminalSize(40, 6, new CellSize.Unknown()))[^1].Text.Should().Be("Email: hello");
 
         var url = BrowseState.Create(Page()).WithMode(new BrowseMode.EnteringUrl("https://long.example.test/path"));
-        OutlineRenderer.Render(url, new TerminalSize(15, 6, new CellSize.Unknown()))[0].Text.Should().Be(" ←  →  ↻  h▏ × ");
+        OutlineRenderer.Render(url, new TerminalSize(18, 6, new CellSize.Unknown()))[0].Text.Should().Be(" ←  →  ↻  h▏ EXIT ");
     }
 
     [TestMethod]

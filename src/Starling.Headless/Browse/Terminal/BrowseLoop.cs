@@ -316,7 +316,7 @@ internal static class AnsiFrame
             if (line.Style is LineStyle.Toolbar or LineStyle.Address)
             {
                 var split = Math.Min(Toolbar.ButtonsWidth, line.Text.Length);
-                var end = Toolbar.HasClose(line.Text.Length) ? line.Text.Length - Toolbar.ButtonWidth : line.Text.Length;
+                var end = Toolbar.HasQuit(line.Text.Length) ? line.Text.Length - Toolbar.QuitWidth : line.Text.Length;
                 builder.Append(line.Text.AsSpan(0, split))
                     .Append(line.Style == LineStyle.Address ? "\u001B[1;7m" : "\u001B[7m")
                     .Append(line.Text.AsSpan(split, end - split)).Append("\u001B[0m")
@@ -484,7 +484,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
                     }
 
                     var width = _columns;
-                    if (Toolbar.HasClose(width) && press.Cell.Column >= width - Toolbar.ButtonWidth && press.Cell.Column < width)
+                    if (Toolbar.HasQuit(width) && press.Cell.Column >= width - Toolbar.QuitWidth && press.Cell.Column < width)
                     {
                         input = new TerminalInput.Close();
                     }

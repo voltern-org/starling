@@ -67,7 +67,7 @@ Load the script in the shell's startup file. Tab then completes commands, option
 
 `browse` shows a picture of the page in terminals with the Kitty graphics protocol. `v` switches between the picture and a text outline of the page.
 
-Both views have a toolbar. Click `←` or `→` to move through history. Click `↻` to reload. While a page loads, click `■` or press Escape to stop. Click `×` at the right to quit the browser. Click the address box or press Ctrl+L to type or paste a URL. Press Enter to open it or Escape to cancel. In terminals that support it, hold Shift to select outline text with the mouse.
+Both views have a toolbar. Click `←` or `→` to move through history. Click `↻` to reload. While a page loads, click `■` or press Escape to stop. Click `EXIT` at the right to quit the browser. Click the address box or press Ctrl+L to type or paste a URL. Press Enter to open it or Escape to cancel. In terminals that support it, hold Shift to select outline text with the mouse.
 
 Each tab keeps its page, view, scroll position and history. Tabs share cookies. Links and forms with `target="_blank"` and user-activated `window.open()` calls open foreground tabs. A named target reuses its tab until you close it. The toolbar shows the active tab number and total, such as `2/3`.
 
@@ -78,12 +78,12 @@ In picture view, Ctrl+click or middle-click a link to open a new background tab.
 | Open a tab and type an address | `+` | Ctrl+T |
 | Switch to the previous tab | `‹` | Alt+P, Ctrl+Page Up or Ctrl+Shift+Tab |
 | Switch to the next tab | `›` | Alt+N, Ctrl+Page Down or Ctrl+Tab |
-| Close the active tab | | Ctrl+W. Closing the last tab quits. |
-| Quit the browser | `×` on the right | `q` while browsing |
+| Close the active tab | `×` | Ctrl+W or Alt+W. Closing the last tab quits. |
+| Quit the browser | `EXIT` | `q` while browsing |
 
-With more than one tab open, `×` and `q` ask “Do you want to close all tabs?” Press Y to quit. N, Enter or Escape keeps all tabs open.
+With more than one tab open, `EXIT` and `q` ask “Do you want to close all tabs?” Press Y to quit. N, Enter or Escape keeps all tabs open.
 
-Some terminals send Ctrl+Tab as Tab. Use Alt+N or Alt+P in those terminals.
+Some terminals send Ctrl+Tab as Tab or keep Ctrl+W for themselves. Use Alt+N, Alt+P or Alt+W in those terminals.
 
 | Input | Picture | Outline |
 |---|---|---|
