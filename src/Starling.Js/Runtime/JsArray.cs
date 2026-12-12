@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Starling.Js.Runtime;
 
@@ -191,6 +192,7 @@ public sealed class JsArray : JsObject
 
     /// <summary>Dense fast-path read: true when <paramref name="index"/> hits
     /// a materialized slot that is neither a hole nor bag-resident.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryGetDense(long index, out JsValue value)
     {
         if ((ulong)index < (ulong)_items.Count && IsPlainSlot((uint)index))

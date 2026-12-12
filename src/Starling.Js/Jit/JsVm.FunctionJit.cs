@@ -548,6 +548,18 @@ public sealed partial class JsVm
         }
     }
 
+    internal static JsValue[] JitRentConstructArgs(JitFrameStack frames, int count)
+    {
+        if (count > 0 && count < frames.ConstructArgs.Length && (frames.BusyConstructArgs & (1 << count)) == 0)
+        {
+            var args = frames.ConstructArgs[count] ??= new JsValue[count];
+            frames.BusyConstructArgs |= 1 << count;
+            return args;
+        }
+
+        return RentArgs(count);
+    }
+
     /// <summary>The New instruction of a compiled function. Takes ownership
     /// of <paramref name="args"/>. <paramref name="context"/> and
     /// <paramref name="ip"/> place the TypeError for a primitive callee, as
@@ -566,7 +578,15 @@ public sealed partial class JsVm
         }
         finally
         {
-            ReturnArgs(args);
+            if (args.Length < frames.ConstructArgs.Length && ReferenceEquals(frames.ConstructArgs[args.Length], args))
+            {
+                Array.Clear(args);
+                frames.BusyConstructArgs &= ~(1 << args.Length);
+            }
+            else
+            {
+                ReturnArgs(args);
+            }
         }
     }
 

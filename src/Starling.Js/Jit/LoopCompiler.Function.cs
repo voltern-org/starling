@@ -826,8 +826,9 @@ internal sealed partial class LoopCompiler
         var first = _stack.Count - argc - 1;
         StoreIp(insn.Next);
         EmitCallIp(insn.Next);
+        _il.Emit(OpCodes.Ldarg, ArgFunctionFrames);
         _il.Emit(OpCodes.Ldc_I4, argc);
-        _il.Emit(OpCodes.Call, JitMembers.RentArgs);
+        _il.Emit(OpCodes.Call, JitMembers.RentConstructArgs);
         _il.Emit(OpCodes.Stloc, _arrayTemp);
         for (var i = 0; i < argc; i++)
         {

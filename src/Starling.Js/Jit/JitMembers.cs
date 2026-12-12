@@ -70,6 +70,7 @@ internal static class JitMembers
     public static readonly MethodInfo Cold = VmMethod(nameof(JsVm.JitCold), typeof(CallFrame), typeof(Bytecode.Opcode), typeof(int), typeof(int), typeof(JsValue), typeof(JsValue));
     public static readonly MethodInfo ToStringValue = VmMethod(nameof(JsVm.JitToStringValue), typeof(JsValue));
     public static readonly MethodInfo RentArgs = VmMethod(nameof(JsVm.JitRentArgs), typeof(int));
+    public static readonly MethodInfo RentConstructArgs = VmMethod(nameof(JsVm.JitRentConstructArgs), typeof(JitFrameStack), typeof(int));
     public static readonly MethodInfo LoadGlobal = VmMethod(nameof(JsVm.JitLoadGlobal), typeof(CallFrame), typeof(int));
     public static readonly MethodInfo LoadGlobalChecked = VmMethod(nameof(JsVm.JitLoadGlobalChecked), typeof(CallFrame), typeof(int));
     public static readonly MethodInfo StoreGlobal = VmMethod(nameof(JsVm.JitStoreGlobal), typeof(CallFrame), typeof(int), typeof(JsValue));

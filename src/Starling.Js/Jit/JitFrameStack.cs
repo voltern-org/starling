@@ -48,6 +48,11 @@ internal sealed class JitFrameStack
 
     public JitFrameRecord[] Records = new JitFrameRecord[InitialCapacity];
 
+    // One buffer per arity avoids a thread-local pool lookup on each compiled new.
+    // A set bit sends nested calls of that arity to the pool until JitNew returns.
+    public readonly JsValue[]?[] ConstructArgs = new JsValue[]?[JitFunctionState.MaxConstructArity + 1];
+    public int BusyConstructArgs;
+
     /// <summary>Number of live records.</summary>
     public int Depth;
 

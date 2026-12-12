@@ -221,6 +221,32 @@ public class BaselineJitTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-global-environment-records-getbindingvalue-n-s", "9.1.1.4.6 GetBindingValue ( N, S )")]
+    public void Reused_loop_reads_the_current_realms_property_then_a_shadowing_lexical()
+    {
+        // Skip the read before the first back-edge so the interpreter cannot refresh it.
+        var chunk = JsCompiler.Compile(new JsParser("""
+            var result = 0;
+            for (var i = 0; i < 10; i++) {
+                if (i > 0) { result += x; }
+            }
+            """).ParseProgram());
+        var first = new JsVm(new JsRuntime()) { JitMode = JitMode.Eager };
+        var second = new JsVm(new JsRuntime()) { JitMode = JitMode.Eager };
+        first.Run(JsCompiler.Compile(new JsParser("globalThis.x = 1;").ParseProgram()));
+        second.Run(JsCompiler.Compile(new JsParser("globalThis.x = 2;").ParseProgram()));
+
+        first.Run(chunk);
+        first.Realm.GlobalObject.Get("result").AsNumber.Should().Be(9);
+        second.Run(chunk);
+        second.Realm.GlobalObject.Get("result").AsNumber.Should().Be(18);
+
+        second.Run(JsCompiler.Compile(new JsParser("let x = 3;").ParseProgram()));
+        second.Run(chunk);
+        second.Realm.GlobalObject.Get("result").AsNumber.Should().Be(27);
+    }
+
+    [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-global-environment-records", "9.1.1.4 Global Environment Records")]
     public void Globals_deleted_redefined_or_backed_by_getters_mid_loop_match()
     {

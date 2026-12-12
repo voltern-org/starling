@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Starling.Js.Runtime;
 
 namespace Starling.Js.Intrinsics;
@@ -1404,32 +1405,29 @@ public sealed class JsArrayIterator : JsObject
     /// <see cref="JsArray"/> whose next element is plain, or that is done:
     /// 1 with the element, 0 when done. -1, with nothing changed, when the
     /// step could read through the prototype chain or throw.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int TryStepPlain(out JsValue value)
     {
-        value = JsValue.Undefined;
-        if (_done)
+        if (_done || _kind != ArrayIteratorKind.Value || _iterated is not JsArray array)
         {
-            return 0;
+            value = JsValue.Undefined;
+            return _done ? 0 : -1;
         }
 
-        if (_kind != ArrayIteratorKind.Value || _iterated is not JsArray array)
+        // Shrinking an array trims its dense prefix, so a hit is in bounds.
+        if (array.TryGetDense(_nextIndex, out value))
         {
-            return -1;
+            _nextIndex++;
+            return 1;
         }
 
-        if (_nextIndex >= array.Length)
-        {
-            _done = true;
-            return 0;
-        }
-
-        if (!array.TryGetDense(_nextIndex, out value))
+        if (_nextIndex < array.Length)
         {
             return -1;
         }
 
-        _nextIndex++;
-        return 1;
+        _done = true;
+        return 0;
     }
 
     /// <summary>The steps of %ArrayIteratorPrototype%.next without its result

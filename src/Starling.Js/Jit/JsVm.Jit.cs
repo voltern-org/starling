@@ -285,7 +285,22 @@ public sealed partial class JsVm
     /// getter holds its result is kept, read-only, until the next helper call,
     /// since only host code clears the held result. Like the interpreter's first
     /// read, this installs a deferred intrinsic.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal CachedGlobalKind JitReadGlobalBinding(CallFrame frame, int nameIdx, out JsValue value)
+    {
+        // Calls invalidate the local value, not necessarily the property's slot.
+        if (frame.FrameVarStore is null
+            && frame.Chunk.GlobalBindingCaches?[nameIdx] is GlobalPropertyCache property
+            && JitTryReadGlobalProperty(property, _runtime.Realm, out value, out var flags)
+            && (flags & PropertyDescriptor.WritableFlag) != 0)
+        {
+            return CachedGlobalKind.Writable;
+        }
+
+        return JitReadGlobalBindingSlow(frame, nameIdx, out value);
+    }
+
+    private CachedGlobalKind JitReadGlobalBindingSlow(CallFrame frame, int nameIdx, out JsValue value)
     {
         var name = (string)frame.Constants[nameIdx]!;
         var realm = _runtime.Realm;
@@ -310,6 +325,7 @@ public sealed partial class JsVm
             value = descriptor.Value;
             if (descriptor.Writable)
             {
+                CacheGlobalProperty(frame.Chunk, nameIdx, realm, name);
                 return CachedGlobalKind.Writable;
             }
 
@@ -321,6 +337,27 @@ public sealed partial class JsVm
 
         value = default;
         return CachedGlobalKind.Unavailable;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool JitTryReadGlobalProperty(GlobalPropertyCache property, JsRealm realm, out JsValue value, out byte flags)
+    {
+        if (ReferenceEquals(property.Realm, realm)
+            && property.Layout == property.Properties.Layout
+            && property.LexicalCount == realm.GlobalLexicals.Count)
+        {
+            ref var entry = ref property.Properties.EntryAt(property.Index);
+            flags = entry.Flags;
+            if ((flags & (PropertyMap.Live | PropertyDescriptor.AccessorFlag)) == PropertyMap.Live)
+            {
+                value = entry.Value;
+                return true;
+            }
+        }
+
+        flags = default;
+        value = default;
+        return false;
     }
 
     /// <summary>The hit of <see cref="LoadGlobalChecked"/> and
@@ -337,17 +374,10 @@ public sealed partial class JsVm
             var cache = caches[nameIdx];
             if (cache is GlobalPropertyCache property)
             {
-                if (ReferenceEquals(property.Realm, realm)
-                    && property.Layout == property.Properties.Layout
-                    && property.LexicalCount == realm.GlobalLexicals.Count)
+                if (JitTryReadGlobalProperty(property, realm, out value, out _))
                 {
-                    ref var entry = ref property.Properties.EntryAt(property.Index);
-                    if ((entry.Flags & (PropertyMap.Live | PropertyDescriptor.AccessorFlag)) == PropertyMap.Live)
-                    {
-                        _lastLoadName = property.Name;
-                        value = entry.Value;
-                        return true;
-                    }
+                    _lastLoadName = property.Name;
+                    return true;
                 }
             }
             else if (cache is GlobalLexicalCache lexical && ReferenceEquals(lexical.Realm, realm) && lexical.Binding.Initialized)
@@ -511,6 +541,7 @@ public sealed partial class JsVm
     /// <see cref="IteratorSteps.StepValue"/>) and the step reads a plain
     /// element or finds the iterator done. 1 with the value, 0 when done (the
     /// record is then Done), -1 with nothing changed otherwise.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int JitForOfStepPlain(JsValue handle, out JsValue value)
     {
         ref var record = ref ((JsIteratorRecordHandle)handle.AsObject).Record;
