@@ -1,5 +1,8 @@
+using System.Buffers.Binary;
+using System.Globalization;
 using AwesomeAssertions;
 using SixLabors.Fonts;
+using SixLabors.Fonts.Unicode;
 using SixLabors.ImageSharp.Drawing.Text;
 using Starling.Common.Text;
 using Starling.Css.FontFace;
@@ -350,6 +353,55 @@ public sealed class ImageSharpFontLookupTests
         glyphs[0].Font.Family.Should().Be(geist.Family);
         glyphs[1].Font.Family.Should().Be(openSans.Family);
         glyphs[1].GlyphId.Should().NotBe(0);
+    }
+
+    [TestMethod]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-matching-algorithm", section: "5")]
+    [Spec("opentype-cmap", "https://learn.microsoft.com/en-us/typography/opentype/spec/cmap", "#windows-platform-platform-id--3")]
+    public void Fallback_checks_symbol_fonts_when_the_native_match_lacks_the_glyph()
+    {
+        var geist = Resolve(Spec(["Geist"])).Family;
+
+        // Mark Open Sans's only cmap record as Windows Symbol. Its ranges alone
+        // cannot rule out a glyph because symbol fonts can remap characters.
+        var bytes = BundledOpenSansBytes();
+        var record = bytes.AsSpan().IndexOf("cmap"u8);
+        var cmap = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(record + 8));
+        BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(cmap + 6), 0);
+        using var stream = new MemoryStream(bytes);
+        var symbol = new FontCollection().Add(stream);
+        var fallback = new SystemFontFallback(new NativeMatch(geist), [geist, symbol]);
+
+        fallback.TryResolve(new CodePoint('Γ'), geist, FontStyle.Regular, null, out var greek).Should().BeTrue();
+        greek.Should().Be(symbol);
+        fallback.TryResolve(new CodePoint('A'), geist, FontStyle.Regular, null, out var latin).Should().BeTrue();
+        latin.Should().Be(geist);
+        fallback.TryResolve(new CodePoint(0x1F4C8), geist, FontStyle.Regular, null, out _).Should().BeFalse();
+    }
+
+    [TestMethod]
+    [Spec("opentype-cmap", "https://learn.microsoft.com/en-us/typography/opentype/spec/cmap", "#format-12-segmented-coverage")]
+    public void Fallback_finds_supplementary_ideographs_in_a_font_collection()
+    {
+        if (!SystemFonts.TryGet("Noto Sans CJK SC", out var chinese))
+        {
+            Assert.Inconclusive("Requires Noto Sans CJK SC.");
+        }
+
+        var geist = Resolve(Spec(["Geist"])).Family;
+        var fallback = new SystemFontFallback(new NativeMatch(geist), [geist, chinese]);
+        var ideograph = new CodePoint(0x2000B);
+        fallback.TryResolve(ideograph, geist, FontStyle.Regular, null, out var family).Should().BeTrue();
+        family.Should().Be(chinese);
+    }
+
+    private sealed class NativeMatch(FontFamily match) : IFontFallbackResolver
+    {
+        public bool TryResolve(CodePoint codePoint, FontFamily requestedFamily, FontStyle style, CultureInfo? culture, out FontFamily family)
+        {
+            family = match;
+            return true;
+        }
     }
 
     [TestMethod]

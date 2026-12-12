@@ -62,19 +62,18 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
                 return null;
             }
 
-            switch (Check(matched, codePoint, style))
+            switch (Check(matched, codePoint, style, screenByCmap: false))
             {
                 case Coverage.Drawable:
                     return Remember(matched);
                 case Coverage.BitmapOnly:
-                    // A full search would load every font for an unsupported emoji.
                     return null;
             }
         }
 
         foreach (var hit in Volatile.Read(ref _hits))
         {
-            if (Check(hit, codePoint, style) == Coverage.Drawable)
+            if (Check(hit, codePoint, style, screenByCmap: false) == Coverage.Drawable)
             {
                 return hit;
             }
@@ -82,7 +81,7 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
 
         foreach (var candidate in _installed)
         {
-            if (Check(candidate, codePoint, style) == Coverage.Drawable)
+            if (Check(candidate, codePoint, style, screenByCmap: true) == Coverage.Drawable)
             {
                 return Remember(candidate);
             }
@@ -109,7 +108,7 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
         return family;
     }
 
-    private Coverage Check(FontFamily family, CodePoint codePoint, FontStyle requested)
+    private static Coverage Check(FontFamily family, CodePoint codePoint, FontStyle requested, bool screenByCmap)
     {
         if (!TryPickStyle(family, requested, out var style) || !family.TryGetMetrics(style, out var metrics))
         {
@@ -118,7 +117,8 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
 
         try
         {
-            if ((_system is null && !FontCmapCoverage.MayContain(metrics, codePoint.Value)) || !LoadableFontFaces.CanLoad(metrics))
+            // Only the installed-family scan benefits from ruling out cold faces.
+            if ((screenByCmap && !FontCmapCoverage.MayContain(metrics, codePoint.Value)) || !LoadableFontFaces.CanLoad(metrics))
             {
                 return Coverage.Unusable;
             }
