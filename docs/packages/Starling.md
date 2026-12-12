@@ -34,7 +34,7 @@ Each [GitHub release](https://github.com/voltern-org/starling/releases) has a na
    | Windows x64 | `starling-<version>-win-x64.zip` |
    | Checksums | `starling-<version>-SHA256SUMS.txt` |
 
-2. Check the archive in the download folder. On Linux, run `sha256sum -c --ignore-missing starling-<version>-SHA256SUMS.txt`. On macOS, run `shasum -a 256 -c --ignore-missing starling-<version>-SHA256SUMS.txt`. On Windows, compare `(Get-FileHash starling-<version>-win-x64.zip).Hash` with the archive's line in the file.
+2. Check the archive in the download folder. On Linux, run `sha256sum -c --ignore-missing starling-<version>-SHA256SUMS.txt`. On macOS, run `shasum -a 256 -c --ignore-missing starling-<version>-SHA256SUMS.txt`. On Windows, compare `(Get-FileHash starling-<version>-win-x64.zip).Hash` with the archive's line in the file, ignoring case.
 3. Extract the archive. It holds a `starling-<version>-<platform>` folder with the `starling` executable, its native libraries and the license notices. Keep these files together.
 4. Add that folder to `PATH` in the shell's startup file, then run `starling --version`.
 
