@@ -762,17 +762,28 @@ public sealed class PageSessionFrameTests
             first.GetPixel(10, 10).Should().Be(expected);
         }
 
-        // The 16 ms delay starts after the real time that tick takes, so frames 20 ms apart leave room for the
-        // timer to fire once per frame.
-        foreach (var time in new long[] { 20, 40, 60, 80 })
+        // A timer's delay starts after the time spent in tick. Observe each style
+        // change independently of the dirty flag, advancing at most one tick at a time.
+        var previous = (await session.QueryAsync("#box")).Single().Html;
+        var changes = 0;
+        for (var time = 16; changes < 4 && time <= 1_000; time += 16)
         {
             await session.AdvanceAsync(clock, time);
-            expected = expected == Blue ? Red : Blue;
+            var current = (await session.QueryAsync("#box")).Single().Html;
+            if (current == previous)
+            {
+                continue;
+            }
 
+            previous = current;
+            changes++;
+            expected = expected == Blue ? Red : Blue;
             (await session.NeedsRenderAsync()).Should().BeTrue($"the colour changed at {time} ms");
             using var frame = await session.RenderAsync();
             frame.GetPixel(10, 10).Should().Be(expected);
         }
+
+        changes.Should().Be(4);
     }
 
     [TestMethod]

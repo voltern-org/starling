@@ -38,6 +38,12 @@
     <NoWarn>$(NoWarn);RCS1163;RCS1124;RCS1118;RCS1158;RCS1192;RCS1238</NoWarn>
   </PropertyGroup>
 
+  <!-- Keep Debug assertions and Debug-only tests in the optimized suite. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'FastTests'">
+    <DefineConstants>$(DefineConstants);DEBUG</DefineConstants>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
   <!--
     The committed key is assembly-scoped: it validates only the assemblies
     named when it was issued, Starling.Paint and Starling.Package. The Six

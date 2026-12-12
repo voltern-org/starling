@@ -8,25 +8,33 @@
   </Target>
 
   <Target Name="VSTest">
-    <MSBuild Projects="@(TestProject)" Targets="Build" BuildInParallel="true" Condition="'$(VSTestNoBuild)' != 'true'" />
+    <PropertyGroup>
+      <Configuration Condition="'$(Configuration)' == ''">FastTests</Configuration>
+      <SuiteProperties>Configuration=$(Configuration)</SuiteProperties>
+      <SuiteProperties Condition="'$(Configuration)' == 'FastTests'">$(SuiteProperties);RunSettingsFilePath=$(MSBuildThisFileDirectory)NonE2E.runsettings</SuiteProperties>
+    </PropertyGroup>
+    <MSBuild Projects="@(TestProject)" Targets="Build" Properties="$(SuiteProperties)" BuildInParallel="true" Condition="'$(VSTestNoBuild)' != 'true'" />
 
     <!-- Keep large allocations and heap measurements in one serial test host. -->
     <PropertyGroup>
       <Engine>Starling.Engine.Tests/Starling.Engine.Tests.csproj</Engine>
       <Bindings>Starling.Bindings.Tests/Starling.Bindings.Tests.csproj</Bindings>
-      <!-- Each GC otherwise budgets for the whole machine. Limit each Engine
-           heap to 1.5 GiB and Bindings to 768 MiB (hexadecimal bytes). -->
+      <!-- Each GC otherwise budgets for the whole machine. Limits are hex bytes. -->
       <HeapLimit>VSTestCLIRunSettings=RunConfiguration.EnvironmentVariables.DOTNET_GCHeapHardLimit</HeapLimit>
     </PropertyGroup>
     <ItemGroup Condition="'$(VSTestTestCaseFilter)' == ''">
+      <!-- Start longer projects first so small projects can fill the remaining slots. -->
+      <LongRunning Include="Starling.Js.Tests/*.csproj;Starling.Css.Tests/*.csproj;Starling.Paint.Tests/*.csproj;
+                            Starling.Wasm.Tests/*.csproj;Starling.Headless.Tests/*.csproj;Starling.Mcp.Tests/*.csproj" />
       <Run Include="$(Engine)" AdditionalProperties="$(HeapLimit)=60000000;VSTestTestCaseFilter=TestCategory=MemoryIntensive;VSTestResultsDirectory=$(MSBuildThisFileDirectory)Starling.Engine.Tests/TestResults/MemoryIntensive" />
       <Run Include="$(Engine)" AdditionalProperties="$(HeapLimit)=60000000;VSTestTestCaseFilter=TestCategory!=MemoryIntensive" />
-      <Run Include="$(Bindings)" AdditionalProperties="$(HeapLimit)=30000000" />
-      <Run Include="@(TestProject)" Exclude="$(Engine);$(Bindings)" />
+      <Run Include="$(Bindings)" AdditionalProperties="$(HeapLimit)=40000000" />
+      <Run Include="@(LongRunning)" />
+      <Run Include="@(TestProject)" Exclude="$(Engine);$(Bindings);@(LongRunning)" />
     </ItemGroup>
     <ItemGroup Condition="'$(VSTestTestCaseFilter)' != ''">
       <Run Include="@(TestProject)" />
     </ItemGroup>
-    <MSBuild Projects="@(Run)" Targets="VSTest" Properties="VSTestNoBuild=true" BuildInParallel="true" />
+    <MSBuild Projects="@(Run)" Targets="VSTest" Properties="$(SuiteProperties);VSTestNoBuild=true" BuildInParallel="true" />
   </Target>
 </Project>

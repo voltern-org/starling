@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Text;
 using AwesomeAssertions;
 using Starling.Net;
 using Starling.Spec;
@@ -79,12 +80,13 @@ public sealed class FrameFetchGuardTests
     // A body over the cap, with or without a Content-Length that announces it.
     private static byte[] Oversized(string contentType, string prefix, bool declared)
     {
-        var body = new byte[GuardedFetch.MaxResponseBytes + 1];
-        body.AsSpan().Fill((byte)' ');
-        System.Text.Encoding.ASCII.GetBytes(prefix).CopyTo(body, 0);
-        return declared
-            ? ImageRouteServer.Response(200, contentType, body)
-            : [.. System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 200 X\r\nContent-Type: {contentType}\r\nConnection: close\r\n\r\n"), .. body];
+        const int length = GuardedFetch.MaxResponseBytes + 1;
+        var size = declared ? $"Content-Length: {length}\r\n" : "";
+        var header = $"HTTP/1.1 200 X\r\nContent-Type: {contentType}\r\n{size}Connection: close\r\n\r\n";
+        var response = new byte[header.Length + length];
+        var written = Encoding.ASCII.GetBytes(header + prefix, response);
+        response.AsSpan(written).Fill((byte)' ');
+        return response;
     }
 
     [SpecFact]
@@ -306,7 +308,14 @@ public sealed class FrameFetchGuardTests
             <iframe srcdoc="<iframe src='{{Leak(3)}}'></iframe>"></iframe>
             <iframe id=child src="/child"></iframe>
             <script>
-              function frame(src) { var f = document.createElement('iframe'); document.body.appendChild(f); f.src = src; return f; }
+              function loaded(f) { return new Promise(resolve => { f.onload = () => resolve(f); }); }
+              function frame(src) {
+                var f = document.createElement('iframe');
+                document.body.appendChild(f);
+                var ready = loaded(f);
+                f.src = src;
+                return ready;
+              }
               var old = document.createElement('frame');
               document.body.appendChild(old);
               old.src = '{{Leak(4)}}';
@@ -316,10 +325,10 @@ public sealed class FrameFetchGuardTests
               function frames(f) { return f.contentDocument === null ? 'error' : f.contentDocument.getElementsByTagName('iframe').length; }
               window.onload = function () {
                 var child = document.getElementById('child');
-                try { child.contentWindow.location.href = '{{Leak(8)}}'; } catch (e) { }
-                setTimeout(function () {
-                  document.getElementById('out').textContent = [frames(child), frames(blob), frames(js)].join(' ');
-                }, 50);
+                Promise.all([loaded(child), blob, js]).then(loadedFrames => {
+                  document.getElementById('out').textContent = loadedFrames.map(frames).join(' ');
+                });
+                child.contentWindow.location.href = '{{Leak(8)}}';
               };
             </script>
             """);

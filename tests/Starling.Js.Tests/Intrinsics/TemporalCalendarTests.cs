@@ -88,24 +88,29 @@ public class TemporalCalendarTests
     {
         foreach (var id in new[] { "iso8601", "gregory", "buddhist", "roc", "japanese", "coptic", "ethiopic", "ethioaa", "indian", "persian", "islamic-civil", "islamic-tbla" })
         {
-            var cal = CalendarSystem.ForId(id)!;
-            var prev = cal.FromEpochDays(-800_000);
-            for (var d = -800_000L + 1; d < 400_000; d += 1)
+            AssertDailyRoundTrips(id);
+        }
+    }
+
+    internal static void AssertDailyRoundTrips(string id)
+    {
+        var cal = CalendarSystem.ForId(id);
+        var prev = cal.FromEpochDays(-800_000);
+        for (var d = -800_000L + 1; d < 400_000; d++)
+        {
+            var ymd = cal.FromEpochDays(d);
+            if (cal.ToEpochDays(ymd) != d || ymd.Day < 1 || ymd.Day > cal.DaysInMonth(ymd.Year, ymd.Month))
             {
-                var ymd = cal.FromEpochDays(d);
-                if (cal.ToEpochDays(ymd) != d || ymd.Day < 1 || ymd.Day > cal.DaysInMonth(ymd.Year, ymd.Month))
-                {
-                    Assert.Fail($"{id}: epoch day {d} gives {ymd}, which does not convert back");
-                }
-
-                if (ymd.Day == 1 && ymd.Month == 1 &&
-                    (prev.Month != cal.MonthsInYear(prev.Year) || prev.Day != cal.DaysInMonth(prev.Year, prev.Month)))
-                {
-                    Assert.Fail($"{id}: the day before {ymd} is {prev}, not the last day of its year");
-                }
-
-                prev = ymd;
+                Assert.Fail($"{id}: epoch day {d} gives {ymd}, which does not convert back");
             }
+
+            if (ymd.Day == 1 && ymd.Month == 1 &&
+                (prev.Month != cal.MonthsInYear(prev.Year) || prev.Day != cal.DaysInMonth(prev.Year, prev.Month)))
+            {
+                Assert.Fail($"{id}: the day before {ymd} is {prev}, not the last day of its year");
+            }
+
+            prev = ymd;
         }
     }
 

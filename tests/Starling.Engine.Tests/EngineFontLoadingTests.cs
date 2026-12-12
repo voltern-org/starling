@@ -334,6 +334,7 @@ public sealed class EngineFontLoadingTests
         var mono = BundledFontBytes("GeistMono-Variable.ttf");
         server.Raw("/mono.ttf?w=400", () => ImageRouteServer.Response(200, "font/ttf", mono));
         server.Raw("/mono.ttf?w=700", () => ImageRouteServer.Response(200, "font/ttf", mono));
+        server.Hold("/mono.ttf?w=700");
         server.Page("/page", """
             <style>
               @font-face { font-family: Probe; font-weight: 400; src: url(/mono.ttf?w=400) }
@@ -358,6 +359,7 @@ public sealed class EngineFontLoadingTests
 
         await session.ClickAsync("#out");
         (await session.QueryAsync("#out")).Single().Text.Should().Be("before 400:loaded 700:unloaded");
+        server.Release("/mono.ttf?w=700");
         await session.AdvanceAsync();
 
         (await AdvanceUntilDoneAsync(session)).Should().Be("done 400:loaded 700:loaded");

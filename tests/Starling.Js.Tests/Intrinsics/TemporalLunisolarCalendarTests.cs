@@ -57,20 +57,7 @@ public class TemporalLunisolarCalendarTests
     {
         foreach (var id in new[] { "hebrew", "islamic-umalqura", "chinese", "dangi" })
         {
-            var cal = CalendarSystem.ForId(id);
-            var prev = cal.FromEpochDays(-800_000);
-            for (var d = -800_000L + 1; d < 400_000; d++)
-            {
-                var ymd = cal.FromEpochDays(d);
-                cal.ToEpochDays(ymd).Should().Be(d, $"{id} {ymd}");
-                ymd.Day.Should().BeInRange(1, cal.DaysInMonth(ymd.Year, ymd.Month));
-                if (ymd.Day == 1 && ymd.Month == 1)
-                {
-                    (prev.Month, prev.Day).Should().Be((cal.MonthsInYear(prev.Year), cal.DaysInMonth(prev.Year, prev.Month)), $"{id} {ymd}");
-                }
-
-                prev = ymd;
-            }
+            TemporalCalendarTests.AssertDailyRoundTrips(id);
         }
     }
 

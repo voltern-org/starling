@@ -3,8 +3,13 @@
 Run all `Starling.*.Tests` projects without `Starling.E2E` from the repository root:
 
 ```bash
-dotnet test tests/NonE2E.proj -c Debug
+dotnet test tests/NonE2E.proj
 ```
+
+The runner builds optimized binaries under `bin/FastTests` with `DEBUG` defined.
+Use `--no-build` to rerun them. The [suite settings](NonE2E.runsettings) disable
+dynamic profile-guided optimization and background garbage collection in test hosts.
+Use `-c Debug` for unoptimized binaries without these settings.
 
 `MemoryIntensive` Engine tests run one at a time in a separate process.
 Other Engine tests can run while those tests measure heap growth.

@@ -841,7 +841,7 @@ public sealed class RetainedCascadeAgreementTests
                 var expected = PropertyChange.Unknown;
                 foreach (var (property, name) in Properties)
                 {
-                    if (old.GetPropertyValue(name) != now.GetPropertyValue(name) && PropertyRegistry.ChangeOf(property) > expected)
+                    if (PropertyRegistry.ChangeOf(property) > expected && !SameSerialization(old, now, property, name))
                     {
                         expected = PropertyRegistry.ChangeOf(property);
                     }
@@ -1018,12 +1018,20 @@ public sealed class RetainedCascadeAgreementTests
             _ => node.NodeName,
         };
 
+        private static bool SameSerialization(ComputedStyle a, ComputedStyle b, PropertyId property, string name)
+        {
+            // Logical properties can resolve to different sides in the two styles.
+            var physical = StyleEngine.PhysicalProperty(a, property);
+            return (physical == StyleEngine.PhysicalProperty(b, property) && ReferenceEquals(a.Get(physical), b.Get(physical)))
+                || a.GetPropertyValue(name) == b.GetPropertyValue(name);
+        }
+
         // The first property or custom property whose value differs, or null.
         private static string? Difference(ComputedStyle actual, ComputedStyle expected)
         {
-            foreach (var (_, name) in Properties)
+            foreach (var (property, name) in Properties)
             {
-                if (actual.GetPropertyValue(name) != expected.GetPropertyValue(name))
+                if (!SameSerialization(actual, expected, property, name))
                 {
                     return $"{name}: {actual.GetPropertyValue(name)} instead of {expected.GetPropertyValue(name)}";
                 }

@@ -4,13 +4,13 @@ Use the SDK selected by [global.json](../global.json). All projects target .NET 
 
 ## Build and test
 
-Run the non-E2E tests from the repository root:
+Run the non-E2E tests from the repository root. The default `FastTests` configuration keeps Debug checks and optimizes the code.
 
 ```bash
-dotnet test tests/NonE2E.proj -c Debug
+dotnet test tests/NonE2E.proj
 ```
 
-To build the full solution first, reuse its test binaries:
+Add `--no-build` to repeat the run without source changes. To reuse a full Debug build instead, specify `-c Debug`:
 
 ```bash
 dotnet build -c Debug

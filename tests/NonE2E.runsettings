@@ -1,0 +1,13 @@
+<RunSettings>
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <!-- Short-lived hosts share cores and memory. Avoid background profiling
+           and collection, and compact fragmented large-object heaps. -->
+      <DOTNET_TieredPGO>0</DOTNET_TieredPGO>
+      <!-- Reserve optimized recompilation for hot methods (hex call count). -->
+      <DOTNET_TC_CallCountThreshold>1000</DOTNET_TC_CallCountThreshold>
+      <DOTNET_gcConcurrent>0</DOTNET_gcConcurrent>
+      <DOTNET_GCConserveMemory>5</DOTNET_GCConserveMemory>
+    </EnvironmentVariables>
+  </RunConfiguration>
+</RunSettings>

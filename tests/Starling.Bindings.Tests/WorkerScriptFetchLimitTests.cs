@@ -27,14 +27,17 @@ public sealed class WorkerScriptFetchLimitTests
     [Spec("fetch", FetchUrl, "4.1")]
     public async Task A_worker_script_over_the_size_cap_is_refused_and_one_at_the_cap_loads()
     {
+        var chunk = new byte[64 * 1024];
+        Array.Fill(chunk, (byte)' ');
         await using var server = await LocalServer.Start(async ctx =>
         {
             var length = WorkerScriptFetch.MaxScriptBytes + (ctx.Request.Url!.AbsolutePath == "/big.js" ? 1 : 0);
-            var body = new byte[length];
-            Array.Fill(body, (byte)' ');
             ctx.Response.ContentType = "text/javascript";
             ctx.Response.SendChunked = true;
-            await ctx.Response.OutputStream.WriteAsync(body);
+            for (var remaining = length; remaining > 0; remaining -= chunk.Length)
+            {
+                await ctx.Response.OutputStream.WriteAsync(chunk.AsMemory(0, Math.Min(remaining, chunk.Length)));
+            }
         });
         using var http = new StarlingHttpClient();
 
