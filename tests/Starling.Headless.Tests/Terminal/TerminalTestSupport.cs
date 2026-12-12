@@ -215,7 +215,7 @@ internal sealed class ScreenReplay
 internal sealed class BrowseRun : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"starling-browse-{Guid.NewGuid():N}");
-    private readonly BrowseLoop _loop = new();
+    private readonly BrowseLoop _loop;
     private readonly TerminalOutput _output = new();
 
     private sealed class TerminalOutput : MemoryStream
@@ -240,10 +240,8 @@ internal sealed class BrowseRun : IDisposable
     public BrowseRun(TerminalSize size)
     {
         Directory.CreateDirectory(_dir);
-        Size = size;
+        _loop = new BrowseLoop(size);
     }
-
-    public TerminalSize Size { get; }
 
     public PageDriver Driver { get; } = new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict, touch: false);
 
@@ -308,7 +306,7 @@ internal sealed class BrowseRun : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        return await _loop.RunAsync(Driver, new TerminalScreen(_output), Size, startUrl, startView, timeout.Token);
+        return await _loop.RunAsync(Driver, new TerminalScreen(_output), startUrl, startView, timeout.Token);
     }
 
     public void Dispose()

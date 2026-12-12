@@ -13,14 +13,11 @@ internal sealed class ConsoleInput : IDisposable
 
     private ConsoleInput(TerminalSize size)
     {
-        InitialSize = size;
+        Loop = new BrowseLoop(size);
         _lastSize = size;
     }
 
-    public BrowseLoop Loop { get; } = new();
-
-    /// <summary>The console size when reading started.</summary>
-    public TerminalSize InitialSize { get; }
+    public BrowseLoop Loop { get; }
 
     public static ConsoleInput Start()
     {

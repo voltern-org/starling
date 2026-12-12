@@ -42,7 +42,6 @@ internal static class BrowseApp
             return await input.Loop.RunAsync(
                 driver,
                 new TerminalScreen(stdout),
-                input.InitialSize,
                 startUrl,
                 BrowseView.Picture,
                 interrupted.Token);

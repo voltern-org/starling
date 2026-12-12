@@ -21,20 +21,24 @@ internal static class Toolbar
     public const int ButtonWidth = 3;
     public const int ReloadColumn = 2 * ButtonWidth;
     public const int ButtonsWidth = 3 * ButtonWidth;
+    private const string Close = " × ";
+
+    public static bool HasClose(int width) => width >= ButtonsWidth + ButtonWidth;
 
     public static FrameLine Render(BrowseState state, int width, string? loadingUrl)
     {
-        var buttons = loadingUrl is null ? " ←  →  ↻ " : " ←  →  × ";
-        var space = width - ButtonsWidth;
+        var buttons = loadingUrl is null ? " ←  →  ↻ " : " ←  →  ■ ";
+        var close = HasClose(width) ? Close : "";
+        var space = width - ButtonsWidth - close.Length;
         if (space <= 0)
         {
-            return new(buttons[..width], LineStyle.Toolbar);
+            return new(buttons[..(width - close.Length)] + close, LineStyle.Toolbar);
         }
 
         if (state.Mode is BrowseMode.EnteringUrl edit)
         {
             var address = TextFit.KeepTail("", TextFit.Sanitize(edit.Buffer) + "▏", space - 1);
-            return new(buttons + (space == 1 ? "▏" : (" " + address).PadRight(space)), LineStyle.Address);
+            return new(buttons + (space == 1 ? "▏" : (" " + address).PadRight(space)) + close, LineStyle.Address);
         }
 
         var url = TextFit.Sanitize(loadingUrl ?? state.Outline.Url);
@@ -42,7 +46,7 @@ internal static class Toolbar
         var field = title.Length > 0 && url.Length + title.Length + 5 <= space
             ? " " + url.PadRight(space - title.Length - 2) + title + " "
             : TextFit.Truncate(" " + url, space).PadRight(space);
-        return new(buttons + field, LineStyle.Toolbar);
+        return new(buttons + field + close, LineStyle.Toolbar);
     }
 }
 

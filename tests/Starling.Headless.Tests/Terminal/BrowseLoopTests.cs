@@ -41,7 +41,7 @@ public sealed class BrowseLoopTests
         run.Output.IndexOf(BrowseLoop.LoadingStatus, StringComparison.Ordinal)
             .Should().BeLessThan(run.Output.IndexOf("Welcome", StringComparison.Ordinal));
         var screen = run.Screen;
-        screen.Lines[0].Should().StartWith($" ←  →  ↻  {home} ").And.EndWith(" Home ");
+        screen.Lines[0].Should().StartWith($" ←  →  ↻  {home} ").And.EndWith(" Home  × ");
         screen.Lines.Skip(1).Take(6).Should().Equal(
             "  [link] About us",
             "> [field] Email: a@b.test",
@@ -172,11 +172,11 @@ public sealed class BrowseLoopTests
     {
         using var run = new BrowseRun(Wide);
         var home = run.Page("home.html", HomePage);
-        run.Keys(Char('G')).Resize(new TerminalSize(14, 4, new CellSize.Unknown())).Keys(Char('q'));
+        run.Keys(Char('G')).Resize(new TerminalSize(14, 4, new CellSize.Unknown())).Pointers(Press(12), Release(12));
 
         await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
 
-        run.Screen.Lines.Take(4).Should().Equal(" ←  →  ↻  file", "  Fine print", "> ### Footer", "");
+        run.Screen.Lines.Take(4).Should().Equal(" ←  →  ↻  f × ", "  Fine print", "> ### Footer", "");
     }
 
     [TestMethod]
@@ -460,6 +460,21 @@ public sealed class BrowseLoopTests
     }
 
     [TestMethod]
+    public async Task Close_interrupts_a_pending_load_and_leaves_the_terminal()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var run = new BrowseRun(Wide);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var running = run.RunAsync($"http://{listener.LocalEndpoint}/", BrowseView.Picture, timeout.Token);
+        using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
+        run.Pointers(Press(Wide.Columns - 2));
+
+        (await running).Should().Be(BrowseApp.ExitQuit);
+        run.Output.Should().Contain(AnsiFrame.LeaveSequence);
+    }
+
+    [TestMethod]
     public async Task Refresh_retries_the_start_address_after_stop()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -492,7 +507,7 @@ public sealed class BrowseLoopTests
         run.Pointers(Press(7), Release(7)).Keys(Char('q'));
 
         (await running).Should().Be(BrowseApp.ExitQuit);
-        run.Output.Should().Contain(" ←  →  × ").And.Contain(target);
+        run.Output.Should().Contain(" ←  →  ■ ").And.Contain(target);
         run.Screen.Lines[0].Should().Contain(home);
         run.Screen.Lines[1].Should().Be("> [link] About us");
         run.Screen.Lines[^1].Should().Be("Stopped");

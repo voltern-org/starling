@@ -16,6 +16,8 @@ internal abstract record TerminalInput
 
     internal sealed record Key(BrowseKey Value) : TerminalInput;
 
+    internal sealed record Close : TerminalInput;
+
     internal sealed record Resized(TerminalSize Size) : TerminalInput;
 
     internal sealed record Pointer(PointerInput Value) : TerminalInput;
@@ -314,9 +316,11 @@ internal static class AnsiFrame
             if (line.Style is LineStyle.Toolbar or LineStyle.Address)
             {
                 var split = Math.Min(Toolbar.ButtonsWidth, line.Text.Length);
+                var end = Toolbar.HasClose(line.Text.Length) ? line.Text.Length - Toolbar.ButtonWidth : line.Text.Length;
                 builder.Append(line.Text.AsSpan(0, split))
                     .Append(line.Style == LineStyle.Address ? "\u001B[1;7m" : "\u001B[7m")
-                    .Append(line.Text.AsSpan(split)).Append("\u001B[0m");
+                    .Append(line.Text.AsSpan(split, end - split)).Append("\u001B[0m")
+                    .Append(line.Text.AsSpan(end));
             }
             else if (line.Style == LineStyle.Reverse)
             {
@@ -447,7 +451,7 @@ internal static class AnsiFrame
     }
 }
 
-internal sealed class BrowseLoop
+internal sealed class BrowseLoop(TerminalSize initialSize)
 {
     public const string LoadingStatus = "Loading…";
     public const string CopiedStatus = "Copied";
@@ -455,18 +459,29 @@ internal sealed class BrowseLoop
     private readonly Channel<TerminalInput> _inputs = Channel.CreateUnbounded<TerminalInput>();
     private readonly Lock _loadLock = new();
     private CancellationTokenSource? _load;
+    private volatile int _columns = initialSize.Columns;
     private bool _toolbarPress;
 
     // Stop must reach the driver while the loop is awaiting it. Keep the rest of
     // the gesture out of the page, even if the pointer leaves the toolbar.
     public void Post(TerminalInput input)
     {
-        if (input is TerminalInput.Pointer pointer)
+        if (input is TerminalInput.Resized resized)
+        {
+            _columns = resized.Size.Columns;
+        }
+        else if (input is TerminalInput.Pointer pointer)
         {
             switch (pointer.Value)
             {
                 case PointerInput.Press press:
                     _toolbarPress = press.Cell.Row == 0;
+                    var width = _columns;
+                    if (_toolbarPress && Toolbar.HasClose(width) && press.Cell.Column >= width - Toolbar.ButtonWidth && press.Cell.Column < width)
+                    {
+                        input = new TerminalInput.Close();
+                    }
+
                     break;
                 case PointerInput.Release when _toolbarPress:
                     _toolbarPress = false;
@@ -476,7 +491,7 @@ internal sealed class BrowseLoop
             }
         }
 
-        if (input is TerminalInput.Key { Value: BrowseKey.Named { Key: NamedKey.Escape } }
+        if (input is TerminalInput.Close or TerminalInput.Key { Value: BrowseKey.Named { Key: NamedKey.Escape } }
             or TerminalInput.Pointer { Value: PointerInput.Press { Cell.Row: 0, Cell.Column: >= Toolbar.ReloadColumn and < Toolbar.ButtonsWidth } })
         {
             lock (_loadLock)
@@ -484,7 +499,10 @@ internal sealed class BrowseLoop
                 if (_load is not null)
                 {
                     _load.Cancel();
-                    return;
+                    if (input is not TerminalInput.Close)
+                    {
+                        return;
+                    }
                 }
             }
         }
@@ -496,21 +514,20 @@ internal sealed class BrowseLoop
 
     /// <summary>
     /// Runs the browser until the user quits, then returns <see cref="BrowseApp.ExitQuit"/>.
-    /// <paramref name="size"/> is the terminal size at the start; later sizes
-    /// arrive as <see cref="TerminalInput.Resized"/>. Cancellation surfaces as
+    /// Size changes arrive as <see cref="TerminalInput.Resized"/>. Cancellation surfaces as
     /// <see cref="OperationCanceledException"/>. The screen is left on every
     /// exit path. The driver is not disposed.
     /// </summary>
     public async Task<int> RunAsync(
         PageDriver driver,
         TerminalScreen screen,
-        TerminalSize size,
         string startUrl,
         BrowseView startView,
         CancellationToken ct)
     {
         try
         {
+            var size = initialSize;
             var input = _inputs.Reader;
             screen.Enter();
 
@@ -558,6 +575,8 @@ internal sealed class BrowseLoop
                 (next, pending) = Coalesce(input, next);
                 switch (next)
                 {
+                    case TerminalInput.Close:
+                        return BrowseApp.ExitQuit;
                     case TerminalInput.Resized resized:
                         size = resized.Size;
                         screen.Resized();
