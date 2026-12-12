@@ -4,8 +4,6 @@ This package starts a Model Context Protocol (MCP) server on a Starling `PageSes
 
 The package is a preview. It targets .NET 11. NuGet installs the `Starling.Engine` package of the same version with it.
 
-`Starling.Engine` depends on a `SixLabors.Fonts` preview that only the Six Labors feed has. Add that feed with the source and package mapping in [Starling’s NuGet configuration](https://github.com/voltern-org/starling/blob/main/nuget.config).
-
 ```csharp
 using Starling.Engine;
 using Starling.Mcp;

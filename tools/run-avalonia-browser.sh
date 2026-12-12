@@ -70,7 +70,7 @@ stale() {
     [[ -n "$changed" ]] && return 0
     changed="$(find \
         "$root/Directory.Build.props" "$root/Directory.Packages.props" \
-        "$root/global.json" "$root/nuget.config" "$root/sixlabors.lic" \
+        "$root/global.json" "$root/nuget.config" \
         -newer "$stamp" -print -quit 2>/dev/null || true)"
     [[ -n "$changed" ]]
 }

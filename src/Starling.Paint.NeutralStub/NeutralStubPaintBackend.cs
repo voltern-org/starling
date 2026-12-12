@@ -9,10 +9,8 @@ using PaintList = Starling.Paint.DisplayList.DisplayList;
 namespace Starling.Paint.NeutralStub;
 
 /// <summary>
-/// A minimal paint backend written entirely against the renderer-neutral seam —
-/// no SixLabors type appears here. It walks the neutral <see cref="DisplayList"/>
-/// and fills solid rectangles into a raw RGBA bitmap, proving the display-list
-/// contract is consumable without any drawing library.
+/// Fills solid rectangles from the display list into a raw RGBA bitmap
+/// without a drawing library.
 /// </summary>
 internal sealed class NeutralStubPaintBackend : IPaintBackend
 {

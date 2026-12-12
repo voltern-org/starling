@@ -2,10 +2,7 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
-  <!-- Proof of the renderer-neutral seam: this project references no SixLabors
-       package and uses no SixLabors type. It implements the paint seam against
-       neutral types only, so its mere compilation proves a second
-       backend (e.g. Vello) is expressible. -->
+  <!-- Keep this backend independent of drawing and font libraries. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Starling.Paint.Tests" />
   </ItemGroup>

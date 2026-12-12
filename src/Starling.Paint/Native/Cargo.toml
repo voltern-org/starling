@@ -11,7 +11,12 @@ crate-type = ["cdylib"]
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 moxcms = "0.8"
+parley = { version = "0.14", default-features = false, features = ["std", "complex-scripts"] }
+skrifa = "0.50"
 vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "u8_pipeline"] }
+
+[target.'cfg(not(any(target_arch = "wasm32", target_abi = "macabi")))'.dependencies]
+fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
 
 # libwebp is C, and the browser build has no C compiler for its target.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]

@@ -9,10 +9,6 @@ namespace Starling.Paint;
 /// <summary>
 /// Converts a WOFF 2.0 file to the sfnt (TrueType or OpenType) font it
 /// encodes, per <see href="https://www.w3.org/TR/WOFF2/">WOFF File Format 2.0</see>.
-/// SixLabors.Fonts reads WOFF2 itself, but misreads a transformed <c>glyf</c>
-/// table in which a composite glyph references a composite glyph with a
-/// higher index. The registry gives the library the sfnt from this decoder
-/// instead.
 /// </summary>
 internal static class Woff2Decoder
 {
@@ -36,6 +32,59 @@ internal static class Woff2Decoder
 
     public static bool IsWoff2(ReadOnlySpan<byte> data) =>
         data.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(data) == Signature;
+
+    // WOFF 1.0 §5 stores individual sfnt tables, optionally compressed with zlib.
+    public static byte[] DecodeWoff(byte[] data)
+    {
+        if (data.Length < 44 || BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(8)) != data.Length)
+        {
+            throw new InvalidDataException("Invalid WOFF header.");
+        }
+
+        var count = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(12));
+        var expected = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(16));
+        if (count == 0 || expected > MaxDecodedSize || 44 + (20 * count) > data.Length)
+        {
+            throw new InvalidDataException("Invalid WOFF directory.");
+        }
+
+        var tables = new Dictionary<uint, byte[]>();
+        var size = 12L + (16 * count);
+        for (var i = 0; i < count; i++)
+        {
+            var entry = data.AsSpan(44 + (i * 20));
+            var tag = BinaryPrimitives.ReadUInt32BigEndian(entry);
+            var start = BinaryPrimitives.ReadUInt32BigEndian(entry[4..]);
+            var compressed = BinaryPrimitives.ReadUInt32BigEndian(entry[8..]);
+            var length = BinaryPrimitives.ReadUInt32BigEndian(entry[12..]);
+            size += (length + 3L) & ~3L;
+            if (size > expected || compressed > length || start + (long)compressed > data.Length || start < 44 + (20 * count))
+            {
+                throw new InvalidDataException("Invalid WOFF table.");
+            }
+
+            var table = new byte[length];
+            if (compressed == length)
+            {
+                data.AsSpan((int)start, (int)length).CopyTo(table);
+            }
+            else
+            {
+                using var input = new MemoryStream(data, (int)start, (int)compressed, writable: false);
+                using var zlib = new ZLibStream(input, CompressionMode.Decompress);
+                zlib.ReadExactly(table);
+                if (zlib.ReadByte() != -1)
+                {
+                    throw new InvalidDataException("Oversized WOFF table.");
+                }
+            }
+
+            tables.Add(tag, table);
+        }
+
+        return size == expected ? WriteSfnt(BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(4)), tables)
+            : throw new InvalidDataException("Incorrect WOFF size.");
+    }
 
     /// <summary>
     /// Returns the sfnt bytes of <paramref name="woff2"/>.

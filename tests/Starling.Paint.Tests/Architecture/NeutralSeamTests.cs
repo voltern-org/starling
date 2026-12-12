@@ -5,25 +5,25 @@ using Starling.Paint.Backend;
 
 namespace Starling.Paint.Tests.Architecture;
 
-/// <summary>
-/// Guards the renderer-neutral seam: the contract types in
-/// <c>Starling.Paint.Backend</c> and <c>.DisplayList</c> —
-/// must not expose SixLabors types in member signatures.
-/// </summary>
 [TestClass]
 public sealed class NeutralSeamTests
 {
     [TestMethod]
-    public void Seam_types_expose_no_SixLabors_types()
+    public void Seam_types_expose_only_renderer_neutral_types()
     {
         var asm = typeof(IPaintBackend).Assembly;
+        AssertNeutralSignatures(asm.GetTypes().Where(IsContractType));
+    }
+
+    internal static void AssertNeutralSignatures(IEnumerable<Type> types)
+    {
         var leaks = new SortedSet<string>(StringComparer.Ordinal);
 
-        foreach (var t in asm.GetTypes())
+        foreach (var t in types)
         {
-            if (!IsContractType(t))
+            if (t.Name.StartsWith('<'))
             {
-                continue;
+                continue; // compiler-generated
             }
 
             const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic
@@ -39,11 +39,6 @@ public sealed class NeutralSeamTests
 
             foreach (var m in t.GetMethods(F))
             {
-                if (m.IsSpecialName)
-                {
-                    continue; // property/event accessors covered below
-                }
-
                 Record(leaks, t, m.Name, m.ReturnType);
                 foreach (var p in m.GetParameters())
                 {
@@ -62,7 +57,7 @@ public sealed class NeutralSeamTests
             }
         }
 
-        leaks.Should().BeEmpty("the neutral seam must not expose SixLabors types");
+        leaks.Should().BeEmpty("a second backend must not depend on Vello or third-party drawing types");
     }
 
     /// <summary>
@@ -73,11 +68,6 @@ public sealed class NeutralSeamTests
     /// </summary>
     private static bool IsContractType(Type t)
     {
-        if (t.Name.StartsWith('<'))
-        {
-            return false; // compiler-generated
-        }
-
         return t.Namespace == "Starling.Paint.DisplayList"
             || (t.Namespace == "Starling.Paint.Backend" && !t.IsNested && t.IsInterface);
     }
@@ -86,9 +76,13 @@ public sealed class NeutralSeamTests
     {
         foreach (var r in Flatten(t))
         {
-            if ((r.Namespace ?? "").StartsWith("SixLabors", StringComparison.Ordinal))
+            var ns = r.Namespace ?? string.Empty;
+            if (ns.StartsWith("Starling.Paint.Vello", StringComparison.Ordinal)
+                || (ns == "Starling.Paint.Backend" && r.Name.StartsWith("Vello", StringComparison.Ordinal))
+                || (!r.IsGenericParameter && ns != "System" && !ns.StartsWith("System.", StringComparison.Ordinal)
+                    && !ns.StartsWith("Starling.", StringComparison.Ordinal)))
             {
-                leaks.Add($"{owner.Name}.{member} => {r.Name}");
+                leaks.Add($"{owner.Name}.{member} => {r.FullName}");
             }
         }
     }

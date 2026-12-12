@@ -4,7 +4,7 @@ Use the SDK selected by [global.json](../global.json). All projects target .NET 
 
 ## Build and test
 
-Install stable Rust with Cargo and a C compiler for libwebp. The `Starling.Paint` build compiles `starling_vello` from [the locked Rust crate](../src/Starling.Paint/Native/Cargo.toml). Deploy the native library with the app. SixLabors.Fonts still shapes text and supplies glyph outlines. Vello CPU rasterizes paths, including glyphs, to coverage masks. Starling composites the masks into straight-alpha RGBA frames.
+Install stable Rust with Cargo and a C compiler for libwebp. The `Starling.Paint` build compiles `starling_vello` from [the locked Rust crate](../src/Starling.Paint/Native/Cargo.toml). Deploy the native library with the app. Parley shapes text and Skrifa supplies glyph outlines. Vello CPU rasterizes paths, including glyphs, to coverage masks. Starling composites the masks into straight-alpha RGBA frames.
 
 Run the non-E2E tests from the repository root. The default `FastTests` configuration keeps Debug checks and optimizes the code.
 
@@ -20,10 +20,6 @@ dotnet test tests/NonE2E.proj -c Debug --no-build
 ```
 
 `dotnet test -c Debug` on the solution also runs the end-to-end tests in `Starling.E2E`.
-
-Release builds validate the Six Labors license in [sixlabors.lic](../sixlabors.lic). Debug builds skip the check.
-
-The key is an assembly-scoped community key, which Six Labors permits in a public repository. It covers two assemblies, `Starling.Paint` and `Starling.Package`, and expires on 2028-03-01. A Release build fails for any other project that references a Six Labors package directly, and for either project if its assembly name changes. Adding an assembly needs a new key from [Six Labors licensing](https://licensing.sixlabors.com/). Do not commit an unrestricted or commercial key.
 
 If a sandbox prevents apphost replacement, add `-p:UseAppHost=false`.
 
@@ -71,8 +67,6 @@ ReadyToRun retains intermediate language (IL) and JIT fallback. Add `-p:PublishR
 
 ## Pack the NuGet packages
 
-The engine package depends on the Six Labors preview of `SixLabors.Fonts` for variable-weight composite glyphs. To restore an engine package built from this checkout in another project, add the `sixlabors` source and its package mapping from [nuget.config](../nuget.config) to that project’s NuGet configuration.
-
 By default a local pack includes `starling_vello` for the build machine only. To pack prebuilt libraries, pass `-p:StarlingVelloNativeRoot=/absolute/path` with one file per `runtimes/<rid>/native/` directory under that path. Set `-p:StarlingVelloRequireAllRuntimeIdentifiers=true` to check the release set. The [release workflow](../.github/workflows/pack.yml) collects these files before packing. Package consumers need no Rust compiler.
 
 | Package | Project | Contents |
@@ -89,8 +83,6 @@ dotnet pack src/Starling.Headless -c Release -r any -p:PublishAot=false -o artif
 ```
 
 The second command makes the pointer package and the native package for the machine that runs it. A native package for another platform must be packed on that operating system. `ToolPackageRuntimeIdentifiers` in the project file lists the platforms.
-
-Packing builds in Release and uses the Six Labors license described above. Consumers need no key: the package dependencies exclude the Six Labors build-time license check.
 
 `Starling.Engine` also produces a `.snupkg` symbol package. Its PDBs link to the sources on GitHub at the built commit, so pack from a commit that is pushed. `Starling.any` keeps its PDBs inside the package. The native packages have no debug symbols.
 

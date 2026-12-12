@@ -45,16 +45,6 @@
   </PropertyGroup>
 
   <!--
-    The committed key is assembly-scoped: it validates only the assemblies
-    named when it was issued, Starling.Paint and Starling.Package. The Six
-    Labors targets search downward from each project folder, so point them at
-    the repo root.
-  -->
-  <PropertyGroup>
-    <SixLaborsLicenseFile Condition="'$(SixLaborsLicenseFile)' == ''">$(MSBuildThisFileDirectory)sixlabors.lic</SixLaborsLicenseFile>
-  </PropertyGroup>
-
-  <!--
     Analyzers are shared across every project. PrivateAssets="all" prevents
     them from being treated as transitive package references.
   -->

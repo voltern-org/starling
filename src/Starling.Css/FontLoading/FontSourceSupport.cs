@@ -7,8 +7,6 @@ namespace Starling.Css.FontLoading;
 /// format or needing another technology is skipped without a request.</summary>
 public static class FontSourceSupport
 {
-    // The technologies SixLabors.Fonts reads. AAT and Graphite shaping, bitmap
-    // colour glyphs, palettes and incremental transfer are not supported.
     private const FontSourceTechnologies SupportedTechnologies =
         FontSourceTechnologies.Variations
         | FontSourceTechnologies.FeaturesOpenType

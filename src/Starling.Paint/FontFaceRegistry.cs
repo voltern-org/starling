@@ -1,7 +1,4 @@
 using System.Collections.Frozen;
-using System.Globalization;
-using SixLabors.Fonts;
-using SixLabors.Fonts.WellKnownIds;
 using System.Runtime.CompilerServices;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
@@ -41,7 +38,7 @@ public sealed class FontFaceRegistry : IDisposable
     private readonly Dictionary<string, List<RegisteredFace>> _byFamily =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<CssFontFace, ScriptFace> _scriptFaces = new(ReferenceEqualityComparer.Instance);
-    private readonly ConditionalWeakTable<byte[], StrongBox<DecodedFont?>> _decoded = new();
+    private readonly ConditionalWeakTable<byte[], StrongBox<FontSource?>> _decoded = new();
     private readonly HashSet<FontSpec> _requested = [];
     private readonly Lock _requestedLock = new();
     private readonly Lock _selectorLock = new();
@@ -77,41 +74,17 @@ public sealed class FontFaceRegistry : IDisposable
             return false;
         }
 
-        Register(family, new RegisteredFace(face, decoded.Face(face), Owner: null));
+        Register(family, new RegisteredFace(face, decoded, Owner: null));
         return true;
-    }
-
-    // The traits the font data declares, for the descriptors left auto.
-    private static FontFaceTraits OwnTraits(byte[] font)
-    {
-        using var stream = new MemoryStream(font, writable: false);
-        return SfntFaces.ReadTraits(stream) is [var first, ..] ? first : FontFaceTraits.Default;
     }
 
     // Registration is the boundary where bad src entries must fail so CSS
     // Fonts fallback can continue to the next source.
-    private static DecodedFont? Decode(ReadOnlySpan<byte> fontBytes)
+    private static FontSource? Decode(ReadOnlySpan<byte> fontBytes)
     {
         try
         {
-            var decoded = Woff2Decoder.IsWoff2(fontBytes) ? Woff2Decoder.Decode(fontBytes) : fontBytes.ToArray();
-            using var stream = new MemoryStream(decoded, writable: false);
-            var loaded = new FontCollection().Add(stream);
-
-            // Add reads only the name table. Force the glyph tables to load
-            // here, or a font SixLabors cannot decode throws later, from
-            // layout, where nothing can fall back to the next source.
-            foreach (var style in loaded.GetAvailableStyles().Span)
-            {
-                if (!loaded.TryGetMetrics(style, out var metrics))
-                {
-                    return null;
-                }
-
-                _ = metrics.UnitsPerEm;
-            }
-
-            return new DecodedFont(loaded, OwnTraits(decoded));
+            return FontSource.Decode(fontBytes.ToArray());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -151,8 +124,8 @@ public sealed class FontFaceRegistry : IDisposable
         return FontData.IsFont(data) && Decoded(data) is not null;
     }
 
-    private DecodedFont? Decoded(byte[] data) =>
-        _decoded.GetValue(data, static d => new StrongBox<DecodedFont?>(Decode(d))).Value;
+    private FontSource? Decoded(byte[] data) =>
+        _decoded.GetValue(data, static d => new StrongBox<FontSource?>(Decode(d))).Value;
 
     /// <summary>Records a font request that text layout made. Safe to call
     /// from any thread.</summary>
@@ -218,7 +191,7 @@ public sealed class FontFaceRegistry : IDisposable
             {
                 if (_selector is null || _selectorVersion != Version)
                 {
-                    _selector = new FontSelector(this, SnapshotFaces());
+                    _selector = new FontSelector(this, SnapshotFaces(), SystemFontFallback.Default);
                     _selectorVersion = Version;
                 }
 
@@ -240,7 +213,7 @@ public sealed class FontFaceRegistry : IDisposable
             var handles = new FontFaceHandle[registered.Count];
             for (var i = 0; i < registered.Count; i++)
             {
-                handles[i] = registered[i].Data.Handle;
+                handles[i] = registered[i].Handle;
             }
 
             faces[family] = handles;
@@ -276,10 +249,9 @@ public sealed class FontFaceRegistry : IDisposable
             var descriptors = new WebFontFace(family, DeclaredFontFaceTraits.Of(face.Traits), face.UnicodeRange.Length == 0 ? null : face.UnicodeRanges, FontFaceParser.ParseDisplay(face.Display));
             wanted[face] = _scriptFaces.TryGetValue(face, out var current)
                 && current.Face.Descriptors == descriptors
-                && current.Face.Data is FetchedFont currentFont
-                && ReferenceEquals(currentFont.Source, decoded)
+                && ReferenceEquals(current.Face.Source, decoded)
                 ? current
-                : new ScriptFace(family, new RegisteredFace(descriptors, decoded.Face(descriptors), face));
+                : new ScriptFace(family, new RegisteredFace(descriptors, decoded, face));
         }
 
         var changed = false;
@@ -323,20 +295,12 @@ public sealed class FontFaceRegistry : IDisposable
 
     private sealed record ScriptFace(string Family, RegisteredFace Face);
 
-    // Font matching uses the same family that passed source validation.
-    private sealed record DecodedFont(FontFamily Family, FontFaceTraits Traits)
-    {
-        public FetchedFont Face(WebFontFace descriptors) => new(this,
-            FontFaceHandle.FromFamily(descriptors.Traits.Resolve(Traits), descriptors.UnicodeRange, Family));
-    }
-
     /// <summary>
     /// Registers the installed font face that <c>local(<paramref name="faceName"/>)</c>
     /// names with the descriptors of <paramref name="face"/>. Per CSS Fonts 4
     /// §4.3.3.1 the name matches one face by its full font name or PostScript
     /// name, never a family. Returns <c>false</c> when no installed face has
-    /// that name. Faces inside font collection files (<c>.ttc</c>,
-    /// <c>.otc</c>) are not matched.
+    /// that name.
     /// </summary>
     public bool TryAddLocal(WebFontFace face, string faceName)
     {
@@ -344,12 +308,13 @@ public sealed class FontFaceRegistry : IDisposable
         ArgumentNullException.ThrowIfNull(face);
         ArgumentException.ThrowIfNullOrEmpty(face.Family);
         var family = FontFamilyKey.Normalize(face.Family);
-        if (family.Length == 0 || !s_installedFaces.Value.TryGetValue(faceName.Trim(), out var path))
+        if (family.Length == 0 || !s_installedFaces.Value.TryGetValue(faceName.Trim(), out var handle)
+            || handle.Source is not { } source)
         {
             return false;
         }
 
-        Register(family, new RegisteredFace(face, new InstalledFont(path, FontFaceHandle.FromFile(face.Traits.Resolve(OwnTraits(File.ReadAllBytes(path))), face.UnicodeRange, path)), Owner: null));
+        Register(family, new RegisteredFace(face, source, Owner: null));
         return true;
     }
 
@@ -365,54 +330,19 @@ public sealed class FontFaceRegistry : IDisposable
         Version++;
     }
 
-    // Full font name and PostScript name of each installed single-face font
-    // file, mapped to its path. Built on the first local() lookup.
-    private static readonly Lazy<FrozenDictionary<string, string>> s_installedFaces = new(IndexInstalledFaces);
+    private static readonly Lazy<FrozenDictionary<string, FontFaceHandle>> s_installedFaces = new(IndexInstalledFaces);
 
-    private static FrozenDictionary<string, string> IndexInstalledFaces()
+    private static FrozenDictionary<string, FontFaceHandle> IndexInstalledFaces()
     {
-        var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try
+        var byName = new Dictionary<string, FontFaceHandle>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in InstalledFonts.SystemFaces)
         {
-            foreach (var family in SystemFonts.Families)
-            {
-                if (!family.TryGetPaths(out var paths))
-                {
-                    continue;
-                }
-
-                foreach (var path in paths.Span)
-                {
-                    IndexInstalledFace(path, byName);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // No readable system fonts: every local() lookup misses.
+            byName.TryAdd(entry.Names.FullName, entry.Handle);
+            byName.TryAdd(entry.Names.PostScriptName, entry.Handle);
         }
 
+        byName.Remove(string.Empty);
         return byName.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static void IndexInstalledFace(string path, Dictionary<string, string> byName)
-    {
-        if (path.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".otc", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        try
-        {
-            var description = FontDescription.LoadDescription(path);
-            byName.TryAdd(description.FontNameInvariantCulture, path);
-            byName.TryAdd(description.GetNameById(CultureInfo.InvariantCulture, KnownNameIds.PostscriptName), path);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // An unreadable font file is not a local() candidate.
-        }
     }
 
     /// <summary>
@@ -443,17 +373,11 @@ public sealed class FontFaceRegistry : IDisposable
         Version++;
     }
 
-    /// <summary>Where a registered face's data comes from, with the face
-    /// handle font matching draws it through.</summary>
-    private abstract record FaceData(FontFaceHandle Handle);
-
-    /// <summary>The decoded family of a fetched <c>url()</c> source.</summary>
-    private sealed record FetchedFont(DecodedFont Source, FontFaceHandle Handle) : FaceData(Handle);
-
-    /// <summary>The file of the installed face a <c>local()</c> source matched.</summary>
-    private sealed record InstalledFont(string Path, FontFaceHandle Handle) : FaceData(Handle);
-
     /// <summary><paramref name="Owner"/> is the script <c>FontFace</c> the
     /// face came from, or null for an <c>@font-face</c> rule's face.</summary>
-    private sealed record RegisteredFace(WebFontFace Descriptors, FaceData Data, CssFontFace? Owner);
+    private sealed record RegisteredFace(WebFontFace Descriptors, FontSource Source, CssFontFace? Owner)
+    {
+        public FontFaceHandle Handle { get; } = FontFaceHandle.FromSource(
+            Descriptors.Traits.Resolve(Source.Description.Traits), Descriptors.UnicodeRange, Source);
+    }
 }

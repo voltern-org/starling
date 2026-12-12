@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "target": "wasm32",
-  "applicationStaticDataEnd": 3010860,
+  "applicationStaticDataEnd": 2074416,
   "managedExecutableEntryPoint": null,
   "runtimeFeatures": [
     "ephemeron-handles",
@@ -58,14 +58,6 @@
     },
     {
       "libraryName": "libc",
-      "entryPoint": "cosf",
-      "parameters": [
-        "f32"
-      ],
-      "returnType": "f32"
-    },
-    {
-      "libraryName": "libc",
       "entryPoint": "exp",
       "parameters": [
         "f64"
@@ -95,14 +87,6 @@
         "f64"
       ],
       "returnType": "f64"
-    },
-    {
-      "libraryName": "libc",
-      "entryPoint": "sinf",
-      "parameters": [
-        "f32"
-      ],
-      "returnType": "f32"
     },
     {
       "libraryName": "libc",
@@ -148,6 +132,44 @@
         "i32"
       ],
       "returnType": null
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_shaper_new",
+      "parameters": [],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_shaper_free",
+      "parameters": [
+        "i32"
+      ],
+      "returnType": null
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_image_info",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_image_decode",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
     },
     {
       "libraryName": "starling_vello",
@@ -202,51 +224,85 @@
       "returnType": "i32"
     },
     {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_font_files",
+      "parameters": [
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_font_metrics",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_font_glyph",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_glyph",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "f32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_shaper_register",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_shape",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
       "libraryName": "libSystem.IO.Compression.Native",
       "entryPoint": "BrotliDecoderDecompress",
       "parameters": [
         "i32",
         "i32",
         "i32",
-        "i32"
-      ],
-      "returnType": "i32"
-    },
-    {
-      "libraryName": "libSystem.IO.Compression.Native",
-      "entryPoint": "BrotliDecoderDestroyInstance",
-      "parameters": [
-        "i32"
-      ],
-      "returnType": null
-    },
-    {
-      "libraryName": "libSystem.IO.Compression.Native",
-      "entryPoint": "BrotliDecoderCreateInstance",
-      "parameters": [
-        "i32",
-        "i32",
-        "i32"
-      ],
-      "returnType": "i32"
-    },
-    {
-      "libraryName": "libSystem.IO.Compression.Native",
-      "entryPoint": "BrotliDecoderDecompressStream",
-      "parameters": [
-        "i32",
-        "i32",
-        "i32",
-        "i32",
-        "i32",
-        "i32"
-      ],
-      "returnType": "i32"
-    },
-    {
-      "libraryName": "libSystem.IO.Compression.Native",
-      "entryPoint": "BrotliDecoderIsFinished",
-      "parameters": [
         "i32"
       ],
       "returnType": "i32"

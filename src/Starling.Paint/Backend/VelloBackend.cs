@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using SixLabors.Fonts;
 using Starling.Paint.Vello;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
@@ -1085,13 +1084,12 @@ internal sealed partial class VelloBackend : IPaintBackend
         }
 
         var size = (float)d.FontSize;
-        var font = ResolveFont(d.Font, size);
-        var fm = font.FontMetrics;
-        var unitsScale = fm.UnitsPerEm > 0 ? size / (float)fm.UnitsPerEm : size / 1000f;
+        var fm = ResolveFont(d.Font, size);
+        var unitsScale = size / fm.UnitsPerEm;
 
         // Real font metrics (design units → CSS px). OpenType underline/strikeout
         // positions are measured from the baseline, positive = up.
-        var ascender = Math.Abs(fm.HorizontalMetrics.Ascender) * unitsScale;
+        var ascender = Math.Abs(fm.Ascender) * unitsScale;
         var underlinePosFromBaseline = fm.UnderlinePosition * unitsScale; // typically negative (below)
         var underlineThickness = fm.UnderlineThickness * unitsScale;
         var strikeoutPosFromBaseline = fm.StrikeoutPosition * unitsScale; // positive (above baseline)
@@ -1222,12 +1220,14 @@ internal sealed partial class VelloBackend : IPaintBackend
         // shadow offset. The buffer is sized in CSS px (1:1) with padding for
         // the blur spread; the canvas transform handles device scaling when the
         // blurred bitmap is blitted back.
-        var em = font.FontMetrics.UnitsPerEm > 0 ? size / (float)font.FontMetrics.UnitsPerEm : size / 1000f;
-        var ascent = Math.Abs(font.FontMetrics.HorizontalMetrics.Ascender) * em;
-        var descent = Math.Abs(font.FontMetrics.HorizontalMetrics.Descender) * em;
-        var advance = TextMeasurer.MeasureAdvance(s.Text, FontLookup.BaselineTextOptions(font, s.Font.DisableKerning));
+        var em = size / font.UnitsPerEm;
+        var ascent = Math.Abs(font.Ascender) * em;
+        var descent = Math.Abs(font.Descender) * em;
+        var run = s.Shaped is VelloShapedRun prepared && prepared.CanReuseAtSize(size)
+            ? prepared
+            : ShapeFallback(new FallbackKey(s.Text, s.Font, size, s.Shaped?.LetterSpacing ?? 0));
         var pad = MathF.Ceiling((float)s.Blur * 3) + 2;
-        var layerWidth = Math.Ceiling(advance.Width) + 2d * pad;
+        var layerWidth = Math.Ceiling(run.Advance) + 2d * pad;
         var layerHeight = Math.Ceiling(ascent + descent) + 2d * pad;
         if (layerWidth <= 0 || layerHeight <= 0 || layerWidth * layerHeight > MaxLayerPixels
             || !Intersects(TransformedAabb(new LayoutRect(originX - pad, originY - ascent - pad, layerWidth, layerHeight), current), target))
@@ -1250,7 +1250,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         {
             var toLayer = Matrix4x4.CreateScale(1f / reduction);
             c.Save(new DrawingOptions { Transform = toLayer });
-            DrawTextRun(c, s.Text, s.Shaped, s.Font, size, pad, pad + ascent, toLayer, color,
+            DrawTextRun(c, s.Text, run, s.Font, size, pad, pad + ascent, toLayer, color,
                 GlyphFitX.ForTranslation(current, scale, cssOffset: s.X - pad));
             c.Restore();
         });

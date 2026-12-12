@@ -31,9 +31,7 @@ internal static class Woff2TestEncoder
         var xMins = glyphs.Select(g => g.Length == 0 ? (short)0 : BinaryPrimitives.ReadInt16BigEndian(g.AsSpan(2))).ToArray();
         var hmtx = transformHmtx ? TransformHmtx(tables["hmtx"], tables["hhea"], xMins) : null;
 
-        // Tag order with loca right after glyf, as §4.1 requires. SixLabors.Fonts
-        // reads the empty transformed loca from the stream, so it fails when
-        // loca is the last table.
+        // WOFF2 §4.1 requires loca immediately after glyf.
         var order = tables.Keys.Where(t => t != "loca").Order(StringComparer.Ordinal).ToList();
         order.Insert(order.IndexOf("glyf") + 1, "loca");
         var directory = new MemoryStream();

@@ -304,10 +304,6 @@
     },
     {
       "interface": "wasi:filesystem/types@0.3.2",
-      "function": "[method]descriptor.read-directory"
-    },
-    {
-      "interface": "wasi:filesystem/types@0.3.2",
       "function": "[method]descriptor.read-via-stream"
     },
     {

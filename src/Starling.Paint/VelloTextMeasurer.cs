@@ -1,41 +1,19 @@
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
-using System.Numerics;
-using System.Runtime.CompilerServices;
-using SixLabors.Fonts;
-using SixLabors.Fonts.Tables.AdvancedTypographic;
+using System.Runtime.InteropServices;
+using System.Text;
 using Starling.Layout.Text;
-using ShapedGlyph = Starling.Layout.Text.ShapedGlyph;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint;
 
 /// <summary>
-/// <see cref="ITextMeasurer"/> backed by SixLabors.Fonts: real shaped glyph
-/// advances and sized font metrics via <see cref="TextMeasurer"/>. Used by the
-/// Vello paint backend.
-/// <para>
-/// Typefaces are loaded from the same embedded TTF/OTF resources
-/// <see cref="FontResolver"/> uses (bundled OpenSans plus anything else
-/// stamped into <c>Resources/Fonts/</c>). SixLabors.Fonts owns no native
-/// resources, so disposal is bookkeeping only — but we still flag and guard
-/// re-entry so misuse trips loudly instead of returning stale measurements.
-/// </para>
+/// Shares Parley's positioned glyphs between layout and paint.
 /// </summary>
 public sealed class VelloTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDisposable
 {
     private readonly FontResolver _fonts;
     private readonly FontSelector _selector;
-    // SixLabors.Fonts applies kerning and contextual shaping within the text
-    // passed to one Shape call; separate Starling layout runs are shaped
-    // independently, so no adjustment can cross those boundaries. With the font
-    // collection and text options fixed for this measurer, the same
-    // (text, size, spec) produces the same origin-relative glyph advances.
-    // Layout and paint treat the cached run as read-only, so the same instance
-    // can back many TextFragments. Article-class pages repeat common tokens
-    // ("the", " ", ",", digits) hundreds of times; without the cache, those
-    // repeated runs and fallback per-word shapes would re-enter SixLabors.Fonts
-    // each time.
     private readonly ShapeCache _shapeCache = new();
     private bool _disposed;
 
@@ -170,54 +148,96 @@ public sealed class VelloTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDispo
         return shaped;
     }
 
-    /// <summary>
-    /// Lays out <paramref name="text"/> in <paramref name="font"/> once and keeps both the layout pen positions
-    /// and the glyph ids and origins paint draws, so glyph-mask paint never lays the text out again. The run
-    /// does not keep the SixLabors text block, which costs several times the glyph data.
-    /// </summary>
-    internal static VelloShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing)
+    internal static VelloShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing, bool? rightToLeft = null)
     {
-        var options = FontLookup.BaselineTextOptions(font, disableKerning);
-        options.Tracking += (float)(letterSpacing / font.Size);
-        var textBlock = new TextBlock(text, options);
-        var measured = textBlock.Measure(-1);
-        var metrics = measured.GetGlyphMetrics().Span;
-
+        var metrics = ShapeNative(text, font, disableKerning, letterSpacing, rightToLeft, out var faces);
         var glyphs = new ShapedGlyph[metrics.Length];
-        var paintGlyphs = new List<PaintGlyph>(metrics.Length);
-        var faces = new List<Font>(1) { font };
+        var paintGlyphs = new PaintGlyph[metrics.Length];
         var origins = new float[metrics.Length];
         var pen = 0f;
-        var inSourceOrder = true;
+        var inSourceOrder = metrics.Length == text.Length;
         for (var i = 0; i < metrics.Length; i++)
         {
             var gm = metrics[i];
-            inSourceOrder &= gm.StringIndex == i;
-            glyphs[i] = new ShapedGlyph((uint)gm.CodePoint.Value, pen, 0f);
-            pen += gm.Advance.Width;
-            var offset = GlyphInkOffset(gm.Font, gm.GlyphId);
-            origins[i] = gm.Bounds.X - offset.X;
-
-            // A glyph with no ink box (a space, a joiner) draws nothing.
-            if (gm.Bounds.Width <= 0 || gm.Bounds.Height <= 0)
-            {
-                continue;
-            }
-
-            var face = faces.IndexOf(gm.Font);
-            if (face < 0)
-            {
-                face = faces.Count;
-                faces.Add(gm.Font);
-            }
-
-            paintGlyphs.Add(new PaintGlyph(i, gm.GlyphId, face, gm.Bounds.X - offset.X, gm.Bounds.Y - offset.Y));
+            inSourceOrder &= gm.Cluster == i;
+            var codePoint = Rune.TryGetRuneAt(text, gm.Cluster, out var rune) ? rune : Rune.ReplacementChar;
+            glyphs[i] = new ShapedGlyph((uint)codePoint.Value, pen, 0f);
+            origins[i] = pen + gm.X;
+            paintGlyphs[i] = new PaintGlyph(i, checked((ushort)gm.GlyphId), gm.Face, origins[i], gm.Y);
+            pen += gm.Advance;
         }
 
-        return new VelloShapedRun(text, font, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning, letterSpacing)
+        return new VelloShapedRun(text, font, glyphs, pen, faces, paintGlyphs, origins, disableKerning, letterSpacing)
         {
             GlyphsInSourceOrder = inSourceOrder,
+            RightToLeft = rightToLeft,
         };
+    }
+
+    // Consume the borrowed glyphs before another shape on this thread.
+    private static unsafe ReadOnlySpan<VelloNative.ShapeGlyph> ShapeNative(string text, Font font, bool disableKerning,
+        double letterSpacing, bool? rightToLeft, out Font[] faces)
+    {
+        if (text.Length == 0)
+        {
+            faces = [font];
+            return [];
+        }
+
+        var fonts = new List<Font> { font };
+        var spans = new List<VelloNative.ShapeSpan>();
+        var start = 0;
+        Font? previous = null;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            // Joiners and variation selectors belong to the preceding face even without cmap entries.
+            var current = previous != null && rune.Value is 0x200C or 0x200D or >= 0xFE00 and <= 0xFE0F or >= 0xE0100 and <= 0xE01EF
+                ? previous : font.Resolve(rune.Value);
+            if (current != previous)
+            {
+                var index = fonts.IndexOf(current);
+                if (index < 0)
+                {
+                    index = fonts.Count;
+                    fonts.Add(current);
+                }
+
+                spans.Add(new(start, index));
+                previous = current;
+            }
+
+            start += rune.Utf16SequenceLength;
+        }
+
+        faces = [.. fonts];
+        var shaper = VelloNative.Shaper.ForRun();
+        var styles = new VelloNative.ShapeFace[faces.Length];
+        var axes = new List<VelloNative.ShapeAxis>();
+        for (var i = 0; i < faces.Length; i++)
+        {
+            var face = faces[i];
+            var spacing = (float)letterSpacing + (face.SyntheticBold ? face.Size / 31f : 0f);
+            var firstAxis = axes.Count;
+            foreach (var (tag, value) in face.Variations)
+            {
+                if (tag.Length == 4)
+                {
+                    axes.Add(new((uint)(tag[0] << 24 | tag[1] << 16 | tag[2] << 8 | tag[3]), value));
+                }
+            }
+
+            styles[i] = new(shaper.Register(face.Data), face.Size, spacing, (nuint)(axes.Count - firstAxis));
+        }
+
+        var data = VelloNative.Shape(shaper, text, (nuint)text.Length, styles, (nuint)styles.Length,
+            CollectionsMarshal.AsSpan(axes), (nuint)axes.Count, CollectionsMarshal.AsSpan(spans), (nuint)spans.Count,
+            disableKerning ? (byte)1 : (byte)0, rightToLeft switch { true => 1, false => 0, null => -1 }, out var count);
+        if (data == 0)
+        {
+            throw new InvalidOperationException("Parley could not shape the text.");
+        }
+
+        return new ReadOnlySpan<VelloNative.ShapeGlyph>((void*)data, checked((int)count));
     }
 
     int[] IBidiTextMeasurer.GetRightToLeftOrder(string[] fragments)
@@ -237,11 +257,10 @@ public sealed class VelloTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDispo
 
         // The Unicode bidi algorithm uses the characters and paragraph direction.
         // Layout retains the widths measured with each fragment's CSS font.
-        var options = new TextOptions(GetFont(16, FontSpec.Default)) { TextDirection = TextDirection.RightToLeft };
-        var glyphs = new TextBlock(text, options).Measure(-1).GetGlyphMetrics().Span;
+        var glyphs = ShapeNative(text, GetFont(16, FontSpec.Default), false, 0, true, out _);
         for (var i = 0; i < glyphs.Length; i++)
         {
-            var owner = owners[glyphs[i].StringIndex];
+            var owner = owners[glyphs[i].Cluster];
             firstGlyph[owner] = Math.Min(firstGlyph[owner], i);
         }
 
@@ -256,24 +275,6 @@ public sealed class VelloTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDispo
         Array.Sort(firstGlyph, order);
         return order;
     }
-
-    // Layout reports each glyph's ink box, and the ink box sits a fixed offset from the glyph origin that a
-    // glyph-id draw takes. Subtracting it recovers the origin, with any shaping offset of the glyph included.
-    private static Vector2 GlyphInkOffset(Font font, ushort glyphId)
-    {
-        var offsets = s_inkOffsets.GetValue(font, static _ => new ConcurrentDictionary<ushort, Vector2>());
-        if (offsets.TryGetValue(glyphId, out var offset))
-        {
-            return offset;
-        }
-
-        var bounds = TextMeasurer.MeasureBounds(glyphId, new GlyphOptions { Font = font, TextBaseline = TextBaseline.Alphabetic });
-        offset = new Vector2(bounds.X, bounds.Y);
-        offsets.TryAdd(glyphId, offset);
-        return offset;
-    }
-
-    private static readonly ConditionalWeakTable<Font, ConcurrentDictionary<ushort, Vector2>> s_inkOffsets = new();
 
     public double NormalLineHeight(double fontSize, FontSpec spec)
     {
@@ -314,9 +315,10 @@ public sealed class VelloTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDispo
 
     public CharWidths? CharWidths(double fontSize, FontSpec spec)
     {
-        var metrics = GetFont((float)fontSize, spec).FontMetrics;
-        if (!metrics.TryGetTableData(Tag.Parse("OS/2"), out var os2) || os2.Length < 4
-            || !metrics.TryGetTableData(Tag.Parse("head"), out var head) || head.Length < 44)
+        var metrics = GetFont((float)fontSize, spec);
+        var os2 = metrics.Table("OS/2");
+        var head = metrics.Table("head");
+        if (os2.Length < 4 || head.Length < 44)
         {
             return null;
         }
@@ -343,41 +345,45 @@ public sealed class VelloTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDispo
         // Chrome uses the OS/2 sxHeight, or for a font without one the height
         // of its 'x' glyph rounded out to whole pixels.
         var font = GetFont((float)fontSize, spec);
-        var fm = font.FontMetrics;
-        if (fm.XHeight > 0)
+        if (font.XHeight > 0)
         {
-            return fm.XHeight * font.Size / fm.UnitsPerEm;
+            return font.XHeight * font.Size / font.UnitsPerEm;
         }
 
-        var bounds = TextMeasurer.MeasureBounds("x", FontLookup.BaselineTextOptions(font));
-        return bounds.Height > 0 ? Math.Ceiling(-bounds.Top) : fontSize * 0.5;
+        var run = ShapeRun("x", font, false, 0);
+        if (run.PaintGlyphs is [var glyph, ..])
+        {
+            var bounds = TextPathRenderer.Outline(run.Faces[glyph.Face], glyph.GlyphId).Bounds;
+            if (bounds.Height > 0)
+            {
+                return Math.Ceiling(-bounds.Top);
+            }
+        }
+
+        return fontSize * 0.5;
     }
 
-    // SixLabors.Fonts exposes ascender/descender/line-gap in font design units
-    // on HorizontalMetrics; scale by (fontSize / UnitsPerEm) to get CSS px.
     // Descender is signed (negative below baseline in OpenType) — abs it so
     // it composes additively with ascender. Each metric is rounded to whole
     // pixels on its own, as Chrome does, so a normal line box and its
     // baseline land on the same pixels as Chrome's.
     private static (double Ascent, double Descent, double Leading) ScaledMetrics(Font font)
     {
-        var fm = font.FontMetrics;
-        var h = fm.HorizontalMetrics;
-        var descentUnits = Math.Abs(h.Descender);
-        if (h.LineGap == 0 && h.Ascender + descentUnits == fm.UnitsPerEm)
+        var descentUnits = Math.Abs(font.Descender);
+        if (font.LineGap == 0 && font.Ascender + descentUnits == font.UnitsPerEm)
         {
             // Match the glyph paths' 26.6 fixed-point grid. Whole-pixel
             // rounding moves the ink away from the edges of a full-em line.
             const double fontGrid = 64;
-            var scaledAscent = (double)h.Ascender * font.Size / fm.UnitsPerEm;
+            var scaledAscent = (double)font.Ascender * font.Size / font.UnitsPerEm;
             var exactAscent = Math.Round(scaledAscent * fontGrid, MidpointRounding.AwayFromZero) / fontGrid;
             return (exactAscent, font.Size - exactAscent, 0);
         }
 
-        var scale = font.Size / fm.UnitsPerEm;
-        var ascent = Math.Round(h.Ascender * scale, MidpointRounding.AwayFromZero);
+        var scale = font.Size / font.UnitsPerEm;
+        var ascent = Math.Round(font.Ascender * scale, MidpointRounding.AwayFromZero);
         var descent = Math.Round(descentUnits * scale, MidpointRounding.AwayFromZero);
-        var leading = Math.Round(h.LineGap * scale, MidpointRounding.AwayFromZero);
+        var leading = Math.Round(font.LineGap * scale, MidpointRounding.AwayFromZero);
         return (ascent, descent, leading);
     }
 
@@ -412,8 +418,8 @@ internal readonly record struct PaintGlyph(int GlyphIndex, ushort GlyphId, int F
 /// </summary>
 internal sealed class VelloShapedRun : ShapedRun
 {
-    private TextBlock? _textBlock;
     private readonly bool _disableKerning;
+    internal bool? RightToLeft { get; init; }
 
     public VelloShapedRun(string text, Font font, ShapedGlyph[] glyphs, double advance,
         Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning, double letterSpacing)
@@ -433,9 +439,6 @@ internal sealed class VelloShapedRun : ShapedRun
     /// </summary>
     public string Text { get; }
 
-    /// <summary>
-    /// The concrete SixLabors.Fonts face used to prepare <see cref="TextBlock"/>.
-    /// </summary>
     public Font Font { get; }
 
     /// <summary>The faces the glyphs come from: <see cref="Font"/> first, then any fallback faces.</summary>
@@ -447,25 +450,12 @@ internal sealed class VelloShapedRun : ShapedRun
     /// </summary>
     public float[] Origins { get; }
 
-    /// <summary>The glyphs that have ink, in drawing order.</summary>
+    /// <summary>The font glyphs in drawing order, including glyphs without ink.</summary>
     public PaintGlyph[] PaintGlyphs { get; }
-
-    /// <summary>
-    /// The SixLabors text block for a draw the glyph raster cache cannot serve, shaped on first use.
-    /// </summary>
-    public TextBlock TextBlock => Volatile.Read(ref _textBlock) ?? CreateTextBlock();
-
-    private TextBlock CreateTextBlock()
-    {
-        var options = FontLookup.BaselineTextOptions(Font, _disableKerning);
-        options.Tracking += (float)(LetterSpacing / Font.Size);
-        var block = new TextBlock(Text, options);
-        return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
-    }
 
     public override ShapedRun WithLetterSpacing(string text, double spacing) => spacing == 0
         ? this
-        : VelloTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing);
+        : VelloTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing, RightToLeft);
 
     /// <summary>The run can be drawn as shaped when the draw size matches the
     /// font this run was shaped with.</summary>
@@ -513,6 +503,10 @@ internal sealed class VelloShapedRun : ShapedRun
             }
         }
 
-        return new VelloShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing);
+        return new VelloShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing)
+        {
+            RightToLeft = RightToLeft,
+            GlyphsInSourceOrder = GlyphsInSourceOrder,
+        };
     }
 }

@@ -1,176 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Collections.Concurrent;
-using System.Globalization;
-using SixLabors.Fonts;
-using SixLabors.Fonts.Tables.AdvancedTypographic;
-using SixLabors.Fonts.Unicode;
+using Starling.Common.Text;
+using Starling.Css.FontLoading;
 
 namespace Starling.Paint;
 
-/// <summary>
-/// Per-code-point fallback to an installed font. If no native matcher is
-/// available, or its chosen face is unreadable, search the installed families.
-/// </summary>
-internal sealed class SystemFontFallback : IFontFallbackResolver
+internal sealed class SystemFontFallback
 {
-    private static readonly Tag[] s_bitmapTables = [Tag.Parse("sbix"), Tag.Parse("CBDT")];
-    private static readonly Tag[] s_colorTables = [Tag.Parse("COLR"), Tag.Parse("SVG ")];
+    private readonly FontFaceHandle[][] _families;
+    private readonly Lock _gate = new();
+    private readonly List<FontFaceHandle[]> _hits = [];
 
-    private readonly IFontFallbackResolver? _system;
-    private readonly IReadOnlyList<FontFamily> _installed;
-    private readonly ConcurrentDictionary<(int CodePoint, FontStyle Style), FontFamily?> _resolved = new();
+    public static Lazy<SystemFontFallback> Default { get; } = new(() => new(InstalledFonts.SystemFaces));
 
-    // Families that resolved an earlier code point are tried before the full
-    // list, so a run of one script stays in one face and skips the search.
-    private readonly Lock _hitsLock = new();
-    private FontFamily[] _hits = [];
-
-    public SystemFontFallback(IFontFallbackResolver? system, IReadOnlyList<FontFamily> installed)
+    public SystemFontFallback(IEnumerable<InstalledFonts.Entry> entries)
     {
-        _system = system;
-        _installed = installed;
+        // Prefer text faces over decorative fonts that cover the same characters.
+        _families = InstalledFonts.Group(entries).OrderBy(static pair => pair.Key switch
+        {
+            ".SF Arabic" or "Hiragino Sans GB" or "Segoe UI" or "Noto Sans" or "DejaVu Sans" => 0,
+            "Geeza Pro" or "Noto Sans CJK SC" => 1,
+            _ => 2,
+        }).ThenBy(static pair => pair.Key, StringComparer.Ordinal).Select(static pair => pair.Value).ToArray();
     }
 
-    public bool TryResolve(
-        CodePoint codePoint,
-        FontFamily requestedFamily,
-        FontStyle style,
-        CultureInfo? culture,
-        out FontFamily family)
+    public FontFaceHandle? Resolve(int codePoint, FontSelection selection)
     {
-        var resolved = _resolved.GetOrAdd(
-            (codePoint.Value, style),
-            static (_, state) => state.Self.Search(state.CodePoint, state.Requested, state.Style, state.Culture),
-            (Self: this, CodePoint: codePoint, Requested: requestedFamily, Style: style, Culture: culture));
-
-        if (resolved is { } found)
+        var scratch = new List<FontFaceHandle>();
+        lock (_gate)
         {
-            family = found;
-            return true;
-        }
-
-        family = default;
-        return false;
-    }
-
-    private FontFamily? Search(CodePoint codePoint, FontFamily requested, FontStyle style, CultureInfo? culture)
-    {
-        if (_system is not null)
-        {
-            if (!_system.TryResolve(codePoint, requested, style, culture, out var matched))
+            foreach (var family in _hits)
             {
-                return null;
-            }
-
-            switch (Check(matched, codePoint, style, screenByCmap: false))
-            {
-                case Coverage.Drawable:
-                    return Remember(matched);
-                case Coverage.BitmapOnly:
-                    return null;
+                if (Match(family, codePoint, selection, scratch) is { } hit)
+                {
+                    return hit;
+                }
             }
         }
 
-        foreach (var hit in Volatile.Read(ref _hits))
+        foreach (var family in _families)
         {
-            if (Check(hit, codePoint, style, screenByCmap: false) == Coverage.Drawable)
+            if (Match(family, codePoint, selection, scratch) is { } match)
             {
-                return hit;
-            }
-        }
+                lock (_gate)
+                {
+                    if (!_hits.Contains(family))
+                    {
+                        _hits.Add(family);
+                    }
+                }
 
-        foreach (var candidate in _installed)
-        {
-            if (Check(candidate, codePoint, style, screenByCmap: true) == Coverage.Drawable)
-            {
-                return Remember(candidate);
+                return match;
             }
         }
 
         return null;
     }
 
-    private FontFamily Remember(FontFamily family)
+    private static FontFaceHandle? Match(FontFaceHandle[] family, int codePoint, FontSelection selection, List<FontFaceHandle> scratch)
     {
-        lock (_hitsLock)
+        scratch.Clear();
+        scratch.AddRange(family);
+        FontMatcher.Narrow(scratch, selection);
+        foreach (var face in scratch)
         {
-            foreach (var hit in _hits)
+            if (face.HasGlyph(codePoint))
             {
-                if (hit.Equals(family))
-                {
-                    return family;
-                }
-            }
-
-            _hits = [.. _hits, family];
-        }
-
-        return family;
-    }
-
-    private static Coverage Check(FontFamily family, CodePoint codePoint, FontStyle requested, bool screenByCmap)
-    {
-        if (!TryPickStyle(family, requested, out var style) || !family.TryGetMetrics(style, out var metrics))
-        {
-            return Coverage.Unusable;
-        }
-
-        try
-        {
-            // Only the installed-family scan benefits from ruling out cold faces.
-            if ((screenByCmap && !FontCmapCoverage.MayContain(metrics, codePoint.Value)) || !LoadableFontFaces.CanLoad(metrics))
-            {
-                return Coverage.Unusable;
-            }
-
-            var font = family.CreateFont(16f, style);
-            if (!font.TryGetGlyphId(codePoint, out _))
-            {
-                return Coverage.Unusable;
-            }
-
-            // SixLabors.Fonts draws outlines and COLR/SVG color glyphs, not
-            // embedded bitmaps, so a bitmap-only emoji face draws nothing.
-            return HasAnyTable(font.FontMetrics, s_bitmapTables) && !HasAnyTable(font.FontMetrics, s_colorTables)
-                ? Coverage.BitmapOnly
-                : Coverage.Drawable;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return Coverage.Unusable;
-        }
-    }
-
-    private static bool TryPickStyle(FontFamily family, FontStyle requested, out FontStyle style)
-    {
-        var styles = family.GetAvailableStyles().Span;
-        if (styles.Length == 0)
-        {
-            style = default;
-            return false;
-        }
-
-        style = styles.Contains(requested) ? requested : styles[0];
-        return true;
-    }
-
-    private static bool HasAnyTable(FontMetrics metrics, Tag[] tags)
-    {
-        foreach (var tag in tags)
-        {
-            if (metrics.TryGetTableData(tag, out _))
-            {
-                return true;
+                return face;
             }
         }
 
-        return false;
-    }
-
-    private enum Coverage
-    {
-        Unusable,
-        Drawable,
-        BitmapOnly,
+        return null;
     }
 }

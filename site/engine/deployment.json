@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "semanticBuildId": "8d8bd2cd6d075d2d2dc82eba67351024d1d83a6d3fd2438b81ed4ef2f51942b7",
+  "semanticBuildId": "695e38e5c9b2fbf6a4ab0ffbb41f6c27c0d733511331a11f85d0b55696bbf80b",
   "deploymentKind": "raw",
   "profile": "netwasm0.1",
   "target": "wasm32",
@@ -14,7 +14,7 @@
     "hosting": "0.16.1",
     "toolchain": "0.16.1"
   },
-  "buildFingerprint": "63533d046e83d55562f822d4bbf8fb50eb88f2e15c7e61257b48cc9f6d909765",
+  "buildFingerprint": "c5e0e0916ad248f3b02db954f538932e96e92036528159bdc2228758066fec2b",
   "runtimeFeatures": [
     "local-time"
   ],
@@ -23,28 +23,28 @@
       "relativePath": "StarlingDemo.raw-adapter.mjs",
       "role": "raw-adapter",
       "mediaType": "text/javascript",
-      "sha256": "f71c60c910c50a5a85f0607f54d3e176fb35bd3e39cd974f4f8bcd1d283957db",
+      "sha256": "cd1144bf2e0a563deb4e250859748ea2282f10738479be64dc6840189adfa7d5",
       "schemaVersion": null
     },
     {
       "relativePath": "StarlingDemo.wasm",
       "role": "application",
       "mediaType": "application/wasm",
-      "sha256": "95ce4fe1e7c1db9568aeaf17440609f4c5663c064c0f3d84029881f7f9ea262a",
+      "sha256": "555de3850ff92c519fcfa25c8c32de406e4aac4547fc4fcb3455929f2ff7efd3",
       "schemaVersion": null
     },
     {
       "relativePath": "StarlingDemo.wasm.type-symbols",
       "role": "type-symbols",
       "mediaType": "application/vnd.netwasm.type-symbols;version=1",
-      "sha256": "d164da74ee309a6599845559e1f8e3468833f1f4093292da5f7647aa3a665796",
+      "sha256": "d0fb860a7ab5c0d2ce6976aa03553f1c02cbb8e177e542c2197a7940cac19cfe",
       "schemaVersion": 1
     },
     {
       "relativePath": "interop.json",
       "role": "interop-manifest",
       "mediaType": "application/json",
-      "sha256": "ebcae34ae39865ad7e7fd78120deb86c39d02d020bec8f2a40597f090b28691d",
+      "sha256": "3b7c4e37c3ec4e9a36d2274581162dfa9cfe22f08f0acb9f5baebb61eecc0250",
       "schemaVersion": 1
     },
     {
@@ -58,7 +58,7 @@
       "relativePath": "runtime-layout.json",
       "role": "runtime-layout",
       "mediaType": "application/json",
-      "sha256": "07255f5a253a55519d8afa1e5a83a32e8c5a97c57145e95402bedb0839da2ba7",
+      "sha256": "9f7ba0d6f6c405f7d5a56b1875788c4cbd7936de7f94ecdf5db140fd4fa3b6df",
       "schemaVersion": 1
     }
   ],
@@ -134,16 +134,6 @@
       ],
       "results": [
         "result\u003Cown\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E,wasi:filesystem/types@0.3.2#error-code\u003E"
-      ]
-    },
-    {
-      "interface": "wasi:filesystem/types@0.3.2",
-      "name": "[method]descriptor.read-directory",
-      "parameters": [
-        "borrow\u003Cwasi:filesystem/types@0.3.2#descriptor\u003E"
-      ],
-      "results": [
-        "tuple\u003Cstream\u003Cwasi:filesystem/types@0.3.2#directory-entry\u003E,future\u003Cresult\u003Cunit,wasi:filesystem/types@0.3.2#error-code\u003E\u003E\u003E"
       ]
     },
     {

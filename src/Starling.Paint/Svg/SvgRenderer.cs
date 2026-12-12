@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.Fonts;
 using Starling.Css.Transforms;
+using Starling.Layout.Text;
 using Starling.Paint.Compositing;
 using Starling.Paint.DisplayList;
 using Starling.Paint.Vello;
@@ -649,43 +649,10 @@ internal static partial class SvgRenderer
     /// the font library can read, at <paramref name="size"/>, else a common fallback.</summary>
     private static Font ResolveFont(string? families, float size)
     {
-        if (size <= 0)
-        {
-            size = 16f;
-        }
-
-        if (families is not null)
-        {
-            foreach (var name in families.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (TryGetLoadableSystemFamily(name.Trim('\'', '"', ' '), out var family))
-                {
-                    return family.CreateFont(size, FontStyle.Regular);
-                }
-            }
-        }
-
-        foreach (var name in FallbackFontFamilies)
-        {
-            if (TryGetLoadableSystemFamily(name, out var family))
-            {
-                return family.CreateFont(size, FontStyle.Regular);
-            }
-        }
-
-        foreach (var family in SystemFonts.Families)
-        {
-            if (LoadableFontFaces.CanLoad(family, FontStyle.Regular))
-            {
-                return family.CreateFont(size, FontStyle.Regular);
-            }
-        }
-
-        return SystemFonts.Families.First().CreateFont(size, FontStyle.Regular);
+        string[] names = families is null ? FallbackFontFamilies
+            : [.. families.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), .. FallbackFontFamilies];
+        return FontSelector.For(null).Resolve(FontSpec.Default with { Families = names }, size > 0 ? size : 16f);
     }
-
-    private static bool TryGetLoadableSystemFamily(string name, out FontFamily family)
-        => SystemFonts.TryGet(name, out family) && LoadableFontFaces.CanLoad(family, FontStyle.Regular);
 
     /// <summary>Draws a text's runs. Any failure leaves the text unpainted.</summary>
     private static void RenderText(DrawingCanvas canvas, SvgNode.Text text, SvgStyle style, Matrix3x2 transform, SvgRenderContext ctx)
@@ -708,7 +675,7 @@ internal static partial class SvgRenderer
                 }
 
                 canvas.Save(new DrawingOptions { Transform = To4x4(transform) });
-                canvas.DrawText(new TextBlock(run.Text, run.Options), run.Origin, -1, Brushes.Solid(runStyle.EffectiveFill() ?? Color.Black), null);
+                canvas.DrawText(run.Shaped, run.Origin, Brushes.Solid(runStyle.EffectiveFill() ?? Color.Black), null);
                 canvas.Restore();
             }
         }
@@ -727,7 +694,7 @@ internal static partial class SvgRenderer
             var glyphs = new List<VectorPath>();
             foreach (var run in TextRuns(text, viewport))
             {
-                var outline = TextPathRenderer.Outline(new TextBlock(run.Text, run.Options), run.Origin);
+                var outline = TextPathRenderer.Outline(run.Shaped, run.Origin);
                 if (!outline.Commands.IsEmpty)
                 {
                     glyphs.Add(outline);
@@ -748,12 +715,14 @@ internal static partial class SvgRenderer
     {
         foreach (var run in TextRuns(text, viewport))
         {
-            var advance = TextMeasurer.MeasureAdvance(run.Text, new TextOptions(run.Options) { Origin = Vector2.Zero });
-            yield return (run.Owner, new RectangleF(run.Origin.X, run.Origin.Y, advance.Width, advance.Height));
+            var font = run.Shaped.Font;
+            var scale = font.Size / font.UnitsPerEm;
+            yield return (run.Owner, new RectangleF(run.Origin.X, run.Origin.Y - font.Ascender * scale,
+                (float)run.Shaped.Advance, (font.Ascender - font.Descender) * scale));
         }
     }
 
-    private readonly record struct TextRun(string Text, SvgNode Owner, TextOptions Options, PointF Origin);
+    private readonly record struct TextRun(VelloShapedRun Shaped, SvgNode Owner, PointF Origin);
 
     // A first cut of SVG text layout: x and y on the text and its tspans, dx
     // and dy on tspans, one line, XML white space collapsed.
@@ -805,12 +774,9 @@ internal static partial class SvgRenderer
             }
 
             var font = ResolveFont(owner.FontFamily, size);
-            var options = new TextOptions(font) { FontFallbackResolver = FontLookup.SystemFallback };
-
-            // SVG y is the baseline; SixLabors.Fonts lays out from the top, so lift by the ascent.
-            float ascent = font.FontMetrics.HorizontalMetrics.Ascender / (float)font.FontMetrics.UnitsPerEm * font.Size;
-            var run = new TextRun(data, owner, options, new PointF(penX, penY - ascent));
-            penX += TextMeasurer.MeasureAdvance(data, options).Width;
+            var shaped = VelloTextMeasurer.ShapeRun(data, font, false, 0);
+            var run = new TextRun(shaped, owner, new PointF(penX, penY));
+            penX += (float)shaped.Advance;
             return run;
         }
     }

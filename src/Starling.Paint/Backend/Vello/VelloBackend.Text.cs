@@ -62,7 +62,7 @@ internal sealed partial class VelloBackend
             return;
         }
 
-        canvas.DrawText(run.TextBlock, new PointF((float)(x + offsetX), (float)baselineY), -1, Brushes.Solid(color), null);
+        canvas.DrawText(run, new PointF((float)(x + offsetX), (float)baselineY), Brushes.Solid(color), null);
     }
 
     private bool TryDrawGlyphMasks(DrawingCanvas canvas, VelloShapedRun run, double x, double baselineY,

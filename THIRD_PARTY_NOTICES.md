@@ -215,20 +215,6 @@ unchanged.
 
 License: Unicode License v3 (`Unicode-3.0`).
 
-## SixLabors.Fonts
-
-Package: `SixLabors.Fonts` 3.2.2-alpha.0.7, Copyright (c) Six Labors.
-
-Source: <https://github.com/SixLabors/Fonts>
-
-License: Six Labors Split License, Version 1.0, plus any commercial terms that
-apply to your use.
-
-See `LICENSE`, `THIRD-PARTY-NOTICES` and `FTL.TXT` in the package. Release
-builds require a valid Six Labors license key. The repo ships an assembly-scoped
-community key in `sixlabors.lic`. It is valid only for the `Starling.Paint` and
-`Starling.Package` assemblies.
-
 ## Clipper2
 
 Package: `Clipper2` 2.0.0, Copyright © 2010-2025 Angus Johnson.
@@ -237,11 +223,13 @@ Source: <https://github.com/AngusJohnson/Clipper2>
 
 License: Boost Software License 1.0 (`BSL-1.0`). See `License.txt` in the package.
 
-## Vello CPU and native image codecs
+## Vello CPU, text rendering and native image codecs
 
 Path: `src/Starling.Paint/Native/` (`starling_vello`)
 
 Sources: [Vello](https://github.com/linebender/vello),
+[Parley and Fontique](https://github.com/linebender/parley),
+[Skrifa](https://github.com/googlefonts/fontations),
 [image](https://github.com/image-rs/image), [moxcms](https://github.com/awxkee/moxcms)
 and [webp](https://github.com/jaredforth/webp). The list includes build and
 target-specific dependencies from [Cargo.lock](src/Starling.Paint/Native/Cargo.lock).
@@ -262,6 +250,7 @@ cc 1.14.0
 cfg-if 1.0.5
 color 0.3.3
 crc32fast 1.5.6
+displaydoc 0.2.7
 etagere 0.3.1
 euclid 0.22.14
 fdeflate 0.3.7
@@ -270,6 +259,7 @@ fearless_simd_macros 0.1.0
 find-msvc-tools 0.1.18
 flate2 1.1.11
 font-types 0.12.7
+fontique 0.14.0
 getrandom 0.4.4
 gif 0.14.2
 glifo 0.6.0
@@ -283,12 +273,20 @@ kurbo 0.13.1
 libc 0.2.191
 linebender_resource_handle 0.1.1
 log 0.4.35
+memmap2 0.9.12
 miniz_oxide 0.8.9
 miniz_oxide 0.9.1
 moxcms 0.8.2
 num-traits 0.2.19
+objc2-core-foundation 0.3.2
+objc2-core-text 0.3.2
 once_cell 1.21.4
+parlance 0.1.2
+parley 0.14.0
+parley_data 0.14.0
+parley_engine 0.14.0
 peniko 0.6.1
+pkg-config 0.3.34
 png 0.18.1
 polycool 0.4.0
 proc-macro2 1.0.107
@@ -297,17 +295,35 @@ quick-error 2.0.1
 quote 1.0.47
 r-efi 7.2.0
 read-fonts 0.47.0
+roxmltree 0.21.3
+serde 1.0.230
+serde_core 1.0.230
+serde_derive 1.0.230
 shlex 2.0.1
 skrifa 0.50.0
 smallvec 1.16.6
 stable_deref_trait 1.2.1
+syn 2.0.119
 syn 3.0.10
 thiserror 2.0.21
 thiserror-impl 2.0.21
+utf8_iter 1.1.0
+utf_types 1.0.0
 vello_common 0.5.0
 vello_cpu 0.5.0
 webp 0.3.1
 weezl 0.1.12
+windows 0.62.2
+windows-collections 0.3.2
+windows-core 0.62.2
+windows-future 0.3.2
+windows-implement 0.60.2
+windows-interface 0.59.3
+windows-link 0.2.1
+windows-numerics 0.3.1
+windows-result 0.4.1
+windows-strings 0.5.1
+windows-threading 0.2.1
 zune-core 0.5.4
 zune-jpeg 0.5.15
 ```
@@ -318,18 +334,55 @@ zune-jpeg 0.5.15
 
 See the Unicode-3.0 terms under [Unicode CLDR](#unicode-cldr).
 
+- Unicode data in `harfrust 0.16.2`: Copyright © 1991-2026 Unicode, Inc.
 - `unicode-ident 1.0.27`: Copyright © 1991-2023 Unicode, Inc.
   License: `(MIT OR Apache-2.0) AND Unicode-3.0`.
-- `yoke 0.8.4`, `yoke-derive 0.8.4`, `zerofrom 0.1.8` and
-  `zerofrom-derive 0.1.8`: Copyright © 2020-2024 Unicode, Inc.
+
+The following crates carry Copyright © 2020-2024 Unicode, Inc.
+
+```text
+icu_collections 2.4.0
+icu_locale_core 2.4.0
+icu_locale_fallback 2.4.0
+icu_locale_fallback_data 2.4.0
+icu_normalizer 2.4.0
+icu_normalizer_data 2.4.0
+icu_properties 2.4.0
+icu_properties_data 2.4.0
+icu_provider 2.4.0
+icu_segmenter 2.4.0
+icu_segmenter_data 2.4.0
+litemap 0.8.3
+potential_utf 0.1.6
+tinystr 0.8.5
+writeable 0.6.4
+yoke 0.8.4
+yoke-derive 0.8.4
+zerofrom 0.1.8
+zerofrom-derive 0.1.8
+zerotrie 0.2.5
+zerovec 0.11.9
+zerovec-derive 0.11.7
+```
 
 ### MIT License
 
 - `byteorder-lite 0.1.0`: Copyright (c) 2015 Andrew Gallant (Unlicense OR MIT).
 - `color_quant 1.1.0`: Copyright (c) 2016 PistonDevelopers.
+- `dlib 0.5.3`: Copyright (c) 2015 Victor Berger.
+- `harfrust 0.16.2`: Copyright (c) HarfBuzz developers.
+  Copyright (c) 2020 Yevhenii Reizner.
 - `libwebp-sys 0.9.6`: XianYou and Kornel Lesiński (package authors).
+- `memchr 2.8.4`: Copyright (c) 2015 Andrew Gallant (Unlicense OR MIT).
+- `objc2 0.6.5`, `objc2-encode 4.1.0` and `objc2-foundation 0.3.2`:
+  [objc2 contributors](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md).
+- `parley_emoji 0.14.0`: Copyright 2020 the Parley Authors.
+  Copyright (c) 2026 Christian Hansen <chansen@cpan.org> (<https://github.com/chansen/c-emoji>).
 - `simd-adler32 0.3.10`: Copyright (c) [2021] [Marvin Countryman].
 - `synstructure 0.14.0`: Copyright 2016 Nika Layzell.
+- `yeslogic-fontconfig-sys 6.0.2`: Copyright 2019 YesLogic Pty. Ltd.
+  Copyright 2016 Manuel Reinhardt. Copyright 2014 Austin Bonander.
+  Copyright 2013 The Servo Project Developers.
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -349,6 +402,25 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### ISC License
+
+`libloading 0.8.9`:
+
+```text
+Copyright © 2015, Simonas Kazlauskas
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+fee is hereby granted, provided that the above copyright notice and this permission notice appear
+in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
 ```
 
 ### Zlib License

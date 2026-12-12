@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
+using System.Text;
 using Starling.Common.Text;
 using Starling.Css.FontLoading;
 
@@ -8,10 +9,7 @@ namespace Starling.Paint;
 /// <summary>
 /// Reads the style data of the faces in an OpenType file or collection
 /// (<c>.ttc</c>), and copies one face of a collection out as a standalone
-/// font. SixLabors.Fonts files the faces of a family by Regular, Bold,
-/// Italic and BoldItalic only, so it cannot hand out a Light or Medium face
-/// on its own. Only the table directories and the small style tables are
-/// read, so a large collection costs a few kilobytes.
+/// font. Discovery reads only directories, names and style tables.
 /// </summary>
 internal static class SfntFaces
 {
@@ -24,13 +22,15 @@ internal static class SfntFaces
     private const uint SlntTag = 0x736C6E74;       // 'slnt'
     private const int MaxStyleTableLength = 64 * 1024;
 
-    /// <summary>The traits of each face in <paramref name="font"/>, in file
-    /// order. Empty when the stream is not an OpenType font.</summary>
-    public static FontFaceTraits[] ReadTraits(Stream font)
+    internal sealed record Names(string Family, string Subfamily, string FullName, string PostScriptName);
+    internal readonly record struct Axis(string Tag, FontRange Range, float Default);
+    internal sealed record Description(Names Names, FontFaceTraits Traits, Axis[] Axes, TableRecord Cmap);
+
+    public static Description?[] ReadFaces(Stream font)
     {
         ArgumentNullException.ThrowIfNull(font);
         var directories = FaceDirectories(font);
-        var faces = new FontFaceTraits[directories.Length];
+        var faces = new Description?[directories.Length];
         for (var i = 0; i < directories.Length; i++)
         {
             faces[i] = ReadFace(font, directories[i]);
@@ -69,6 +69,11 @@ internal static class SfntFaces
         var total = headerLength;
         foreach (var record in records)
         {
+            if (record.Length > 128 * 1024 * 1024 - total)
+            {
+                return null;
+            }
+
             total += Pad4(record.Length);
         }
 
@@ -95,7 +100,7 @@ internal static class SfntFaces
         return face;
     }
 
-    private readonly record struct TableRecord(uint Tag, long Offset, int Length);
+    internal readonly record struct TableRecord(uint Tag, long Offset, int Length);
 
     private static int Pad4(int length) => (length + 3) & ~3;
 
@@ -160,19 +165,31 @@ internal static class SfntFaces
         return records;
     }
 
-    private static FontFaceTraits ReadFace(Stream font, long directory)
+    private static Description? ReadFace(Stream font, long directory)
     {
         var records = TableRecords(font, directory);
         if (records is null)
         {
-            return FontFaceTraits.Default;
+            return null;
         }
 
         byte[]? os2 = null;
         byte[]? head = null;
         byte[]? fvar = null;
+        Names? names = null;
+        TableRecord cmap = default;
         foreach (var record in records)
         {
+            if (record.Tag == 0x636D6170) // cmap
+            {
+                cmap = record;
+            }
+
+            if (record.Tag == 0x6E616D65 && record.Length <= 1024 * 1024) // name
+            {
+                names = ReadNames(ReadAt(font, record.Offset, record.Length));
+            }
+
             if (record.Length > MaxStyleTableLength)
             {
                 continue;
@@ -216,43 +233,81 @@ internal static class SfntFaces
         }
 
         var slope = italic ? FontFaceSlope.Italic : FontFaceSlope.Upright;
-        if (fvar is not null)
+        var axes = ReadAxes(fvar, ref weight, ref width, ref slope);
+        return names is null ? null : new Description(names, new FontFaceTraits(weight, width, slope), axes, cmap);
+    }
+
+    private static Names? ReadNames(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 6)
         {
-            ReadAxes(fvar, ref weight, ref width, ref slope);
+            return null;
         }
 
-        return new FontFaceTraits(weight, width, slope);
+        int count = BinaryPrimitives.ReadUInt16BigEndian(data[2..]);
+        var storage = BinaryPrimitives.ReadUInt16BigEndian(data[4..]);
+        var names = new string?[18];
+        Span<int> ranks = stackalloc int[18];
+        ranks.Clear();
+        for (var i = 0; i < count && 18 + (i * 12) <= data.Length; i++)
+        {
+            var record = data[(6 + (i * 12))..];
+            var platform = BinaryPrimitives.ReadUInt16BigEndian(record);
+            var language = BinaryPrimitives.ReadUInt16BigEndian(record[4..]);
+            var id = BinaryPrimitives.ReadUInt16BigEndian(record[6..]);
+            var length = BinaryPrimitives.ReadUInt16BigEndian(record[8..]);
+            var start = storage + BinaryPrimitives.ReadUInt16BigEndian(record[10..]);
+            if (id is not (1 or 2 or 4 or 6 or 16 or 17) || length == 0 || start + length > data.Length)
+            {
+                continue;
+            }
+
+            var rank = platform switch
+            {
+                3 when language == 0x0409 => 4,
+                0 => 3,
+                3 => 2,
+                1 when language == 0 => 1,
+                _ => 0,
+            };
+            if (rank > ranks[id])
+            {
+                ranks[id] = rank;
+                names[id] = (platform == 1 ? Encoding.Latin1 : Encoding.BigEndianUnicode).GetString(data.Slice(start, length));
+            }
+        }
+
+        return (names[16] ?? names[1]) is { } family
+            ? new Names(family, names[17] ?? names[2] ?? "", names[4] ?? "", names[6] ?? "")
+            : null;
     }
 
     // A variable face supports the whole range of its wght and wdth axes. A
     // slnt axis makes an upright face an oblique range; slnt is negative for
     // a forward slant and oblique positive.
-    private static void ReadAxes(ReadOnlySpan<byte> fvar, ref FontRange weight, ref FontRange width, ref FontFaceSlope slope)
+    private static Axis[] ReadAxes(ReadOnlySpan<byte> fvar, ref FontRange weight, ref FontRange width, ref FontFaceSlope slope)
     {
         if (fvar.Length < 16)
         {
-            return;
+            return [];
         }
 
         var axesOffset = BinaryPrimitives.ReadUInt16BigEndian(fvar[4..]);
         var axisCount = BinaryPrimitives.ReadUInt16BigEndian(fvar[8..]);
         var axisSize = BinaryPrimitives.ReadUInt16BigEndian(fvar[10..]);
-        if (axisSize < 20)
+        if (axisSize < 20 || axesOffset + ((long)axisSize * axisCount) > fvar.Length)
         {
-            return;
+            return [];
         }
 
+        var axes = new Axis[axisCount];
         for (var a = 0; a < axisCount; a++)
         {
             var start = axesOffset + (a * axisSize);
-            if (start + 20 > fvar.Length)
-            {
-                return;
-            }
-
             var axis = fvar[start..];
             var min = Fixed(axis[4..]);
             var max = Fixed(axis[12..]);
+            axes[a] = new Axis(Encoding.ASCII.GetString(axis[..4]), new FontRange(min, max), Fixed(axis[8..]));
             switch (BinaryPrimitives.ReadUInt32BigEndian(axis))
             {
                 case WghtTag:
@@ -266,6 +321,8 @@ internal static class SfntFaces
                     break;
             }
         }
+
+        return axes;
     }
 
     private static float Fixed(ReadOnlySpan<byte> value) => BinaryPrimitives.ReadInt32BigEndian(value) / 65536f;

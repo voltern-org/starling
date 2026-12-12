@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using AwesomeAssertions;
-using SixLabors.Fonts;
 using Starling.Css.Cascade;
+using Starling.Css.FontLoading;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
@@ -98,7 +98,7 @@ public sealed class VelloTextMeasurerTests
     [TestMethod]
     public void Slice_clamps_text_substring_when_glyphs_exceed_chars()
     {
-        var font = SystemFonts.Families.First().CreateFont(16f);
+        var font = FontSelector.For(null).Resolve(FontLookupTests.Spec(["Open Sans"]), 16f);
         var glyphs = new[]
         {
             new ShapedGlyph(1, 0, 0), new ShapedGlyph(2, 4, 0),
@@ -120,7 +120,11 @@ public sealed class VelloTextMeasurerTests
     [TestMethod]
     public void Bold_advance_differs_from_regular_advance()
     {
-        if (!(HostHasInstalledFontStyle(FontStyle.Bold))) { Assert.Inconclusive("no system Bold face on this host; can't differentiate Bold vs Regular"); return; }
+        if (!HostHasInstalledBoldFace())
+        {
+            Assert.Inconclusive("no system Bold face on this host; can't differentiate Bold vs Regular");
+            return;
+        }
 
         using var measurer = new VelloTextMeasurer();
         var regular = measurer.MeasureWidth(Probe, FontSize,
@@ -144,7 +148,11 @@ public sealed class VelloTextMeasurerTests
     [TestMethod]
     public void System_sans_serif_measures_differently_than_bundled_open_sans()
     {
-        if (!(HostHasInstalledSansSerif())) { Assert.Inconclusive("no system sans-serif on this host; nothing to compare against bundled OpenSans"); return; }
+        if (!HostHasInstalledSansSerif())
+        {
+            Assert.Inconclusive("no system sans-serif on this host; nothing to compare against bundled OpenSans");
+            return;
+        }
 
         using var measurer = new VelloTextMeasurer();
 
@@ -235,22 +243,13 @@ public sealed class VelloTextMeasurerTests
             => box.Element?.LocalName == "input" ? box : box.Children.Select(FindInput).FirstOrDefault(b => b is not null);
     }
 
-    /// <summary>
-    /// Regression: when VelloTextMeasurer replaced SkiaTextMeasurer the
-    /// per-instance shape cache from commit 499ce3d was dropped. Article-class
-    /// pages with hundreds of repeats of common tokens then re-shaped each
-    /// token via SixLabors.Fonts on every call. The cache should return the
-    /// same <see cref="ShapedRun"/> instance for an identical (text, size,
-    /// spec) call, proving the cache is engaged.
-    /// </summary>
     [TestMethod]
     public void Shape_returns_same_instance_for_repeated_identical_calls()
     {
         using var measurer = new VelloTextMeasurer();
         var first = measurer.Shape(Probe, FontSize, FontSpec.Default);
         var second = measurer.Shape(Probe, FontSize, FontSpec.Default);
-        second.Should().BeSameAs(first,
-            "the shape-result cache must hand the same ShapedRun back for an identical (text, size, spec) — otherwise repeated tokens on a page re-shape via SixLabors every call");
+        second.Should().BeSameAs(first, "repeated tokens with the same size and font spec should reuse the shaped run");
     }
 
     [TestMethod]
@@ -342,43 +341,43 @@ public sealed class VelloTextMeasurerTests
 
     private static bool HostHasInstalledSansSerif()
     {
-        try
-        {
-            var sys = SystemFonts.Collection;
-            return sys.TryGet("Helvetica Neue", out _)
-                || sys.TryGet("Helvetica", out _)
-                || sys.TryGet("Arial", out _)
-                || sys.TryGet("Segoe UI", out _)
-                || sys.TryGet("DejaVu Sans", out _)
-                || sys.TryGet("Liberation Sans", out _)
-                || sys.TryGet("Inter", out _);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return false;
-        }
+        string[] names = ["Helvetica Neue", "Helvetica", "Arial", "Segoe UI", "DejaVu Sans", "Liberation Sans", "Inter"];
+        return HostFontProbe.Faces.Any(face => names.Contains(face.Names.Family, StringComparer.OrdinalIgnoreCase));
     }
 
-    private static bool HostHasInstalledFontStyle(FontStyle style)
+    private static bool HostHasInstalledBoldFace() => HostFontProbe.Faces.Any(static face =>
+        face.Handle.Traits.Slope == FontFaceSlope.Upright && face.Handle.Traits.Weight.Clamp(700) == 700);
+}
+
+// Probe font directories independently so a failure to enumerate system fonts
+// or resolve CSS families cannot turn a regression into an inconclusive test.
+internal static class HostFontProbe
+{
+    private static readonly Lazy<InstalledFonts.Entry[]> s_files = new(() => InstalledFonts.Discover(FontFiles()));
+
+    public static IEnumerable<InstalledFonts.Entry> Faces => s_files.Value.Concat(InstalledFonts.SystemFaces);
+
+    private static IEnumerable<string> FontFiles()
     {
-        try
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string[] roots = OperatingSystem.IsWindows()
+            ? [Environment.GetFolderPath(Environment.SpecialFolder.Fonts),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Fonts")]
+            : OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst()
+                ? ["/System/Library/Fonts", "/Library/Fonts", Path.Combine(home, "Library", "Fonts")]
+                : ["/usr/share/fonts", "/usr/local/share/fonts", Path.Combine(home, ".fonts"), Path.Combine(home, ".local", "share", "fonts")];
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        foreach (var root in roots.Where(Directory.Exists))
         {
-            foreach (var family in SystemFonts.Collection.Families)
+            foreach (var path in Directory.EnumerateFiles(root, "*", options))
             {
-                var styles = family.GetAvailableStyles().Span;
-                for (var i = 0; i < styles.Length; i++)
+                var extension = Path.GetExtension(path.AsSpan());
+                if (extension.Equals(".ttf", StringComparison.OrdinalIgnoreCase) || extension.Equals(".ttc", StringComparison.OrdinalIgnoreCase)
+                    || extension.Equals(".otf", StringComparison.OrdinalIgnoreCase) || extension.Equals(".otc", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (styles[i] == style)
-                    {
-                        return true;
-                    }
+                    yield return path;
                 }
             }
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // System fonts unavailable on this host.
-        }
-        return false;
     }
 }

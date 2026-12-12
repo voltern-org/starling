@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.Fonts.Rendering;
 using Starling.Common.Canvas;
 using Starling.Paint.Canvas;
-using GlyphPaint = SixLabors.Fonts.Rendering.Paint;
 
 namespace Starling.Paint.Vello;
+
+// OpenType COLR CompositeMode values cross the native boundary unchanged.
+internal enum CompositeMode
+{
+    Clear = 0, Src, Dest, SrcOver, DestOver, SrcIn, DestIn, SrcOut, DestOut, SrcAtop, DestAtop,
+    Xor, Plus, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight,
+    Difference, Exclusion, Multiply, Hue, Saturation, Color, Luminosity,
+}
 
 /// <summary>Isolates color font operations so a layer can erase earlier ink but not the page.</summary>
 internal sealed class TextGlyphGroup(Rectangle area, Matrix4x4 transform)
@@ -13,27 +19,18 @@ internal sealed class TextGlyphGroup(Rectangle area, Matrix4x4 transform)
     private readonly Stack<(byte[] Parent, CompositeMode Mode)> _groups = new();
     private byte[] _pixels = new byte[checked(area.Width * area.Height * 4)];
 
-    public void Fill(VectorPath path, Brush foreground, PointF origin, GlyphPaint? paint, FillRule rule)
+    public void Fill(VectorPath path, Brush foreground, GlyphOp op, ReadOnlySpan<double> paint, Matrix3x2 toGlyph)
     {
         if (area.IsEmpty)
         {
             return;
         }
 
-        var mode = paint?.CompositeMode ?? CompositeMode.SrcOver;
-        if (mode != CompositeMode.SrcOver)
-        {
-            Push(mode);
-        }
-
         using var image = new RasterSurface(_pixels, area.Width, area.Height);
         var canvas = new DrawingCanvas(image);
         canvas.Save(new DrawingOptions { Transform = transform });
-        canvas.FillTextPath(path, foreground, origin, paint, rule);
-        if (mode != CompositeMode.SrcOver)
-        {
-            Pop();
-        }
+        var toDevice = new Matrix3x2(transform.M11, transform.M12, transform.M21, transform.M22, transform.M41, transform.M42);
+        canvas.Fill(TextGradientBrush.Create(op, paint, toGlyph * toDevice, foreground), path);
     }
 
     public void Push(CompositeMode mode)
@@ -99,7 +96,7 @@ internal sealed class TextGlyphGroup(Rectangle area, Matrix4x4 transform)
         CompositeMode.Saturation => CanvasCompositeOperation.Saturation,
         CompositeMode.Color => CanvasCompositeOperation.Color,
         CompositeMode.Luminosity => CanvasCompositeOperation.Luminosity,
-        _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+        _ => CanvasCompositeOperation.SourceOver,
     };
 
     private sealed class Layer(Rectangle bounds, byte[] pixels) : CanvasLayer(bounds)

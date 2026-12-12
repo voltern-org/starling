@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using SixLabors.Fonts;
-using SixLabors.Fonts.Tables.AdvancedTypographic;
 using Starling.Paint.Vello;
 
 namespace Starling.Paint.Backend;
@@ -49,7 +47,7 @@ internal sealed class GlyphRasterCache
 
     private const int MaxOutlines = 16384;
 
-    private static readonly Tag[] ColorTables = [Tag.Parse("COLR"), Tag.Parse("sbix"), Tag.Parse("CBDT"), Tag.Parse("SVG ")];
+    private static readonly string[] ColorTables = ["COLR", "sbix", "CBDT", "SVG "];
 
     private readonly long _budgetBytes;
     private readonly object _gate = new();
@@ -82,7 +80,7 @@ internal sealed class GlyphRasterCache
         {
             foreach (var table in ColorTables)
             {
-                if (f.FontMetrics.TryGetTableData(table, out _))
+                if (!f.Table(table).IsEmpty)
                 {
                     return new StrongBox<bool>(true);
                 }

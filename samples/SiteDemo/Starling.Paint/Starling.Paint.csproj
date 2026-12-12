@@ -9,7 +9,6 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <EngineSource>$(MSBuildThisFileDirectory)../../../src/</EngineSource>
-    <SixLaborsLicenseFile>$(MSBuildThisFileDirectory)../../../sixlabors.lic</SixLaborsLicenseFile>
     <EngineExclude>$(EngineSource)**/obj/**;$(EngineSource)**/bin/**</EngineExclude>
     <VelloCrate>$(EngineSource)Starling.Paint/Native/</VelloCrate>
     <VelloTargetDir>$(MSBuildThisFileDirectory)obj/cargo/</VelloTargetDir>
@@ -30,7 +29,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.9" />
     <PackageReference Include="Clipper2" Version="2.0.0" />
-    <PackageReference Include="SixLabors.Fonts" Version="3.2.2-alpha.0.7" />
   </ItemGroup>
   <ItemGroup>
     <NativeLibrary Include="$(VelloTargetDir)wasm32-unknown-emscripten/release/libstarling_vello.a"

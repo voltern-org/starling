@@ -73,7 +73,7 @@ mkdir -p "$out"
 
 if [[ ! -f "$lib/libStarling.Native.dylib" ]] || newer_than "$lib_stamp" "$root/src" \
     "$root/Directory.Build.props" "$root/Directory.Packages.props" \
-    "$root/global.json" "$root/nuget.config" "$root/sixlabors.lic"; then
+    "$root/global.json" "$root/nuget.config"; then
     # Mark the start so edits made during the build still count as newer.
     started="$(mktemp)"
     # Publish into a fresh folder so no files from an earlier publish remain.

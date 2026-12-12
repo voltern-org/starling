@@ -53,7 +53,7 @@ done
 ```
 
 Keep the preview server running in another terminal. Use the SDK pinned in
-[global.json](../global.json). A Debug build does not need a Release license key.
+[global.json](../global.json).
 
 Keep font stacks written out in `css/styles.css`. Starling does not resolve `var()` inside `font-family` yet.
 

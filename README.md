@@ -19,7 +19,7 @@ The [Model Context Protocol (MCP) server](docs/mcp.md) lets an agent drive a pag
 
 ## Quick start
 
-Install the SDK selected by [global.json](global.json), stable Rust with Cargo, and a C compiler. Source builds compile Vello CPU and the image codecs.
+Install the SDK selected by [global.json](global.json), stable Rust with Cargo, and a C compiler. Source builds compile Vello CPU, the text engine and the image codecs.
 
 ```bash
 dotnet restore
@@ -27,7 +27,7 @@ dotnet build
 dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
 
-The repo includes the Six Labors license key that Release builds need. See [build and test instructions](docs/development.md).
+See [build and test instructions](docs/development.md).
 
 ## Docs
 

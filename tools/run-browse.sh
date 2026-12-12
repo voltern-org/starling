@@ -61,7 +61,7 @@ stale() {
     changed="$(find \
         "$root/tools/run-browse.sh" \
         "$root/Directory.Build.props" "$root/Directory.Packages.props" \
-        "$root/global.json" "$root/nuget.config" "$root/sixlabors.lic" \
+        "$root/global.json" "$root/nuget.config" \
         "$root/LICENSE" "$root/NOTICE" "$root/THIRD_PARTY_NOTICES.md" \
         -newer "$stamp" -print -quit 2>/dev/null || true)"
     [[ -n "$changed" ]]

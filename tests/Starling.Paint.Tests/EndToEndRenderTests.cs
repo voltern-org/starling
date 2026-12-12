@@ -139,7 +139,7 @@ public sealed class EndToEndRenderTests
     [DataRow("هذا", "دون", DisplayName = "Arabic letters")]
     public void Glyphs_missing_from_the_font_fall_back_to_a_system_font(string first, string second)
     {
-        // Mac Catalyst has fonts for both scripts even when SixLabors reports no system families.
+        // Mac Catalyst ships both scripts, so a discovery failure must fail the test.
         if (!OperatingSystem.IsMacCatalyst() && (!HostHasFontCovering(first[0]) || !HostHasFontCovering(second[0])))
         {
             Assert.Inconclusive("no installed font covers this script on this host");
@@ -223,36 +223,7 @@ public sealed class EndToEndRenderTests
     private static int CountInk(RenderedBitmap image)
         => BitmapPixels.Count(image, static (r, g, b, _) => r < 128 && g < 128 && b < 128);
 
-    private static bool HostHasFontCovering(char c)
-    {
-        IEnumerable<SixLabors.Fonts.FontFamily> families;
-        try
-        {
-            families = [.. SixLabors.Fonts.SystemFonts.Families];
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return false;
-        }
-
-        foreach (var family in families)
-        {
-            var styles = family.GetAvailableStyles().Span;
-            try
-            {
-                if (styles.Length > 0 && family.CreateFont(16f, styles[0]).TryGetGlyphId(new SixLabors.Fonts.Unicode.CodePoint(c), out _))
-                {
-                    return true;
-                }
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Some installed faces use outline formats SixLabors.Fonts cannot read.
-            }
-        }
-
-        return false;
-    }
+    private static bool HostHasFontCovering(char c) => HostFontProbe.Faces.Any(face => face.Handle.HasGlyph(c));
 
     [TestMethod]
     public void Backend_reuses_context_for_two_sequential_renders()

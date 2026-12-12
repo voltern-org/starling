@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
-using SixLabors.Fonts;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Common.Text;
@@ -226,8 +225,8 @@ public sealed class FontWeightMatchingTests
 
     private static double Advance(int weight, string text, float size)
     {
-        var font = new FontCollection().Add(FixturePath(weight)).CreateFont(size);
-        return TextMeasurer.MeasureAdvance(text, new TextOptions(font)).Width;
+        var font = Font.FromBytes(File.ReadAllBytes(FixturePath(weight)), size);
+        return VelloTextMeasurer.ShapeRun(text, font, false, 0).Advance;
     }
 
     private static int DarkPixels(RenderedBitmap image, int top, int height)

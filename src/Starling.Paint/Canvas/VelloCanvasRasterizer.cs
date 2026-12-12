@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.Fonts;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Layout.Text;
@@ -36,26 +35,22 @@ public sealed class VelloCanvasRasterizer : ICanvasRasterizer
         ArgumentNullException.ThrowIfNull(font);
         ArgumentNullException.ThrowIfNull(options);
         var (resolved, factor) = ResolveFont(font);
-        var textOptions = TextOptions(resolved, font, options);
-        var advance = text.Length == 0 ? 0 : TextMeasurer.MeasureAdvance(text, textOptions).Width * factor;
-        var ink = text.Length == 0 ? FontRectangle.Empty : TextMeasurer.MeasureBounds(text, textOptions);
-        var f = (float)factor;
-        ink = new FontRectangle(ink.X * f, ink.Y * f, ink.Width * f, ink.Height * f);
-        var metrics = resolved.FontMetrics;
-        var scale = resolved.Size / metrics.UnitsPerEm * factor;
-        var ascent = metrics.HorizontalMetrics.Ascender * scale;
-        var descent = Math.Abs(metrics.HorizontalMetrics.Descender * scale);
+        var shaped = text.Length == 0 ? null : Shape(text, resolved, font, options);
+        var ink = shaped is null ? RectangleF.Empty : TextPathRenderer.Outline(shaped, default).Bounds;
+        var scale = resolved.Size / resolved.UnitsPerEm * factor;
+        var ascent = resolved.Ascender * scale;
+        var descent = Math.Abs(resolved.Descender * scale);
 
         // The em box splits in the ratio of the font's ascent and descent;
         // the hanging baseline sits at 80% of the ascent, as in Chromium.
         var emAscent = ascent + descent > 0 ? font.SizePx * ascent / (ascent + descent) : font.SizePx;
         return new CanvasTextMeasure
         {
-            Advance = advance,
-            InkLeft = ink.IsEmpty ? 0 : -ink.Left,
-            InkRight = ink.IsEmpty ? 0 : ink.Right,
-            InkAscent = ink.IsEmpty ? 0 : -ink.Top,
-            InkDescent = ink.IsEmpty ? 0 : ink.Bottom,
+            Advance = (shaped?.Advance ?? 0) * factor,
+            InkLeft = ink.IsEmpty ? 0 : -ink.Left * factor,
+            InkRight = ink.IsEmpty ? 0 : ink.Right * factor,
+            InkAscent = ink.IsEmpty ? 0 : -ink.Top * factor,
+            InkDescent = ink.IsEmpty ? 0 : ink.Bottom * factor,
             FontAscent = ascent,
             FontDescent = descent,
             EmAscent = emAscent,
@@ -83,8 +78,7 @@ public sealed class VelloCanvasRasterizer : ICanvasRasterizer
     internal RectangleF TextDeviceBounds(CanvasTextRun run, CanvasStrokeStyle? stroke, CanvasMatrix transform)
     {
         var (font, factor) = ResolveFont(run.Font);
-        var options = TextOptions(font, run.Font, run.Options);
-        var ink = TextMeasurer.MeasureBounds(run.Text, options);
+        var ink = TextPathRenderer.Outline(Shape(run.Text, font, run.Font, run.Options), default).Bounds;
         var pad = (Math.Min(stroke?.LineWidth ?? 0, CanvasGeometry.MaxLineWidth) * Math.Max(1, stroke?.MiterLimit ?? 1) + 1) / factor;
         double left = ink.Left - pad, top = ink.Top - pad, right = ink.Right + pad, bottom = ink.Bottom + pad;
         var local = RunTransform(run, transform, factor);
@@ -104,13 +98,13 @@ public sealed class VelloCanvasRasterizer : ICanvasRasterizer
     internal CanvasCoverage RasterizeText(Rectangle area, CanvasTextRun run, CanvasStrokeStyle? stroke, CanvasMatrix transform)
     {
         var (font, factor) = ResolveFont(run.Font);
-        var options = TextOptions(font, run.Font, run.Options);
+        var shaped = Shape(run.Text, font, run.Font, run.Options);
         var toDevice = CanvasGeometry.ToMatrix(RunTransform(run, transform, factor));
         return CanvasCoverage.RasterizeText(area, toDevice, canvas =>
         {
             if (stroke is null)
             {
-                canvas.DrawText(options, run.Text, Brushes.Solid(Color.White), null);
+                canvas.DrawText(shaped, default, Brushes.Solid(Color.White), null);
                 return;
             }
 
@@ -133,7 +127,7 @@ public sealed class VelloCanvasRasterizer : ICanvasRasterizer
                     MiterLimit = stroke.MiterLimit,
                 },
             };
-            canvas.DrawText(options, run.Text, null, pen);
+            canvas.DrawText(shaped, default, null, pen);
         });
     }
 
@@ -142,15 +136,9 @@ public sealed class VelloCanvasRasterizer : ICanvasRasterizer
     private static CanvasMatrix RunTransform(CanvasTextRun run, CanvasMatrix transform, double factor) =>
         transform.Multiply(new CanvasMatrix(run.ScaleX * factor, 0, 0, factor, run.X, run.Y));
 
-    // Tracking is in em of the requested size, which the outline factor keeps.
-    private static TextOptions TextOptions(Font font, CanvasFont requested, CanvasTextOptions options) => new(font)
-    {
-        TextBaseline = TextBaseline.Alphabetic,
-        FontFallbackResolver = FontLookup.FallbackFor(font),
-        TextDirection = options.RightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight,
-        KerningMode = options.Kerning ? KerningMode.Standard : KerningMode.None,
-        Tracking = (requested.SizePx > 0 ? (float)(options.LetterSpacing / requested.SizePx) : 0) + FontLookup.SyntheticBoldTracking(font),
-    };
+    private static VelloShapedRun Shape(string text, Font font, CanvasFont requested, CanvasTextOptions options) =>
+        VelloTextMeasurer.ShapeRun(text, font, !options.Kerning,
+            requested.SizePx > 0 ? options.LetterSpacing * font.Size / requested.SizePx : 0, options.RightToLeft);
 
     // The font at its outline size, and the factor from that size to the requested one.
     private (Font Font, double Factor) ResolveFont(CanvasFont font)

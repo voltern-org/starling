@@ -1,8 +1,5 @@
 using System.Buffers.Binary;
-using System.Globalization;
 using AwesomeAssertions;
-using SixLabors.Fonts;
-using SixLabors.Fonts.Unicode;
 using Starling.Common.Text;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
@@ -31,7 +28,7 @@ public sealed class FontLookupTests
     /// <summary>
     /// Skip on platforms where the host has no installed sans-serif (sandboxed
     /// CI without any system fonts). The probe consults
-    /// <see cref="SystemFonts"/> directly so a regression that prevents the
+    /// <see cref="InstalledFonts.SystemFaces"/> directly so a regression that prevents the
     /// lookup from consulting system fonts fails the test rather than
     /// skipping it.
     /// </summary>
@@ -45,7 +42,7 @@ public sealed class FontLookupTests
         // sans-serif must expand to a non-OpenSans system family when one is
         // present. Resolving to OpenSans on a host that has Helvetica/Arial
         // is the regression this test guards against.
-        font.Family.Name.Should().NotContain("Open Sans",
+        font.FamilyName.Should().NotContain("Open Sans",
             "sans-serif should expand to a system family on a host that has one — the regression collapsed it back to bundled OpenSans");
     }
 
@@ -57,19 +54,19 @@ public sealed class FontLookupTests
     [TestMethod]
     public void Bold_request_resolves_to_a_bold_face_when_one_exists()
     {
-        if (!SansSerifFamilyHasStyle(FontStyle.Bold)) { Assert.Inconclusive("the host's sans-serif family has no Bold face; can't verify Bold selection"); return; }
+        if (!SansSerifFamilyHasStyle("Bold")) { Assert.Inconclusive("the host's sans-serif family has no Bold face; can't verify Bold selection"); return; }
 
         var font = Resolve(Spec(["sans-serif"], weight: 700));
 
-        font.IsBold.Should().BeTrue(
+        font.SyntheticBold.Should().BeFalse();
+        font.Variations.GetValueOrDefault("wght", font.Source.Description.Traits.Weight.Min).Should().Be(700f,
             "a CSS Bold spec must round-trip to a real Bold face — synthesised bold doesn't fix the regression");
     }
 
     /// <summary>
     /// Some system families also carry width variants of a style. macOS
     /// HelveticaNeue.ttc files "Condensed Bold" under the "Helvetica Neue"
-    /// family as a second Bold face, and SixLabors.Fonts may return it for a
-    /// Bold request. With <c>font-stretch: normal</c>, a Bold request must land
+    /// family as a second Bold face. With <c>font-stretch: normal</c>, a Bold request must land
     /// on the normal-width Bold face.
     /// </summary>
     [TestMethod]
@@ -83,8 +80,8 @@ public sealed class FontLookupTests
         {
             var font = Resolve(Spec([family], weight: 700));
 
-            font.FontMetrics.Description.FontSubFamilyNameInvariantCulture.Should().Be("Bold",
-                $"a Bold request for {family} must resolve to its normal-width Bold face, not {font.FontMetrics.Description.FontNameInvariantCulture}");
+            font.Source.Description.Names.Subfamily.Should().Be("Bold",
+                $"a Bold request for {family} must resolve to its normal-width Bold face, not {font.Source.Description.Names.FullName}");
         }
     }
 
@@ -102,46 +99,22 @@ public sealed class FontLookupTests
     {
         if (!HostHasFace("Helvetica Neue", subfamily)) { Assert.Inconclusive($"Helvetica Neue {subfamily} is not installed on this host"); return; }
 
-        Resolve(Spec(["Helvetica Neue"], weight)).FontMetrics.Description.FontSubFamilyNameInvariantCulture.Should().Be(subfamily);
+        Resolve(Spec(["Helvetica Neue"], weight)).Source.Description.Names.Subfamily.Should().Be(subfamily);
     }
 
-    private static bool HostHasFace(string family, string subfamily)
-    {
-        try
-        {
-            if (!SystemFonts.TryGet(family, out var installed) || !installed.TryGetPaths(out var paths))
-            {
-                return false;
-            }
-
-            foreach (var path in paths.ToArray().Distinct(StringComparer.Ordinal))
-            {
-                var faces = path.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
-                    ? FontDescription.LoadFontCollectionDescriptions(path).ToArray()
-                    : [FontDescription.LoadDescription(path)];
-                if (faces.Any(f => f.FontFamilyInvariantCulture == family && f.FontSubFamilyNameInvariantCulture == subfamily))
-                {
-                    return true;
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // System fonts unavailable on this host.
-        }
-
-        return false;
-    }
+    private static bool HostHasFace(string family, string subfamily) =>
+        InstalledFonts.SystemFaces.Any(entry => entry.Names.Family == family && entry.Names.Subfamily == subfamily);
 
     /// <summary>Same regression, italic variant.</summary>
     [TestMethod]
     public void Italic_request_resolves_to_an_italic_face_when_one_exists()
     {
-        if (!SansSerifFamilyHasStyle(FontStyle.Italic)) { Assert.Inconclusive("the host's sans-serif family has no Italic face; can't verify Italic selection"); return; }
+        if (!SansSerifFamilyHasStyle("Italic")) { Assert.Inconclusive("the host's sans-serif family has no Italic face; can't verify Italic selection"); return; }
 
         var font = Resolve(Spec(["sans-serif"], style: FontStyleRequest.Italic));
 
-        font.IsItalic.Should().BeTrue(
+        font.SyntheticOblique.Should().BeFalse();
+        font.Source.Description.Traits.Slope.Kind.Should().Be(FontStyleKind.Italic,
             "a CSS Italic spec must round-trip to a real Italic face");
     }
 
@@ -155,7 +128,7 @@ public sealed class FontLookupTests
     {
         var font = Resolve(Spec(["This Family Definitely Does Not Exist 12345"]));
 
-        font.Family.Name.Should().Contain("Open Sans",
+        font.FamilyName.Should().Contain("Open Sans",
             "the bundled OpenSans is the documented terminal fallback");
     }
 
@@ -170,14 +143,14 @@ public sealed class FontLookupTests
     [TestMethod]
     public void Bold_and_regular_measure_different_widths()
     {
-        if (!SansSerifFamilyHasStyle(FontStyle.Bold)) { Assert.Inconclusive("the host's sans-serif family has no Bold face; can't compare Regular vs Bold metrics"); return; }
+        if (!SansSerifFamilyHasStyle("Bold")) { Assert.Inconclusive("the host's sans-serif family has no Bold face; can't compare Regular vs Bold metrics"); return; }
 
         const string Probe = "The quick brown fox jumps over the lazy dog";
         var regularFont = Resolve(Spec(["sans-serif"]));
         var boldFont = Resolve(Spec(["sans-serif"], weight: 700));
 
-        var regularWidth = TextMeasurer.MeasureAdvance(Probe, new TextOptions(regularFont)).Width;
-        var boldWidth = TextMeasurer.MeasureAdvance(Probe, new TextOptions(boldFont)).Width;
+        var regularWidth = VelloTextMeasurer.ShapeRun(Probe, regularFont, false, 0).Advance;
+        var boldWidth = VelloTextMeasurer.ShapeRun(Probe, boldFont, false, 0).Advance;
 
         boldWidth.Should().NotBe(regularWidth,
             "bold and regular faces must produce different advance widths; identical means we fell back to the same Regular face");
@@ -188,90 +161,31 @@ public sealed class FontLookupTests
     /// <see cref="FontSelector"/>), so a regression that ignores
     /// system fonts fails the dependent test rather than skipping it.
     /// </summary>
-    private static bool HostHasInstalledSansSerif()
-    {
-        try
-        {
-            var sys = SystemFonts.Collection;
-            return sys.TryGet("Helvetica Neue", out _)
-                || sys.TryGet("Helvetica", out _)
-                || sys.TryGet("Arial", out _)
-                || sys.TryGet("Segoe UI", out _)
-                || sys.TryGet("DejaVu Sans", out _)
-                || sys.TryGet("Liberation Sans", out _)
-                || sys.TryGet("Inter", out _);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return false;
-        }
-    }
+    private static bool HostHasInstalledSansSerif() => InstalledFonts.SystemFaces.Any(entry =>
+        entry.Names.Family is "Helvetica Neue" or "Helvetica" or "Arial" or "Segoe UI" or "DejaVu Sans" or "Liberation Sans" or "Inter");
 
     private static List<string> SystemFamiliesWithNormalAndWidthVariantBold()
     {
-        var found = new List<string>();
-        try
-        {
-            foreach (var family in SystemFonts.Families)
-            {
-                if (!family.TryGetPaths(out var paths))
-                {
-                    continue;
-                }
-
-                bool normal = false;
-                bool variant = false;
-                foreach (var path in paths.ToArray().Distinct(StringComparer.Ordinal))
-                {
-                    var faces = path.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
-                        ? FontDescription.LoadFontCollectionDescriptions(path).ToArray()
-                        : [FontDescription.LoadDescription(path)];
-                    foreach (var face in faces)
-                    {
-                        if (face.Style != FontStyle.Bold || face.FontFamilyInvariantCulture != family.Name)
-                        {
-                            continue;
-                        }
-
-                        var sub = face.FontSubFamilyNameInvariantCulture;
-                        normal |= sub == "Bold";
-                        variant |= sub.Contains("Condensed", StringComparison.OrdinalIgnoreCase)
-                            || sub.Contains("Narrow", StringComparison.OrdinalIgnoreCase);
-                    }
-                }
-
-                if (normal && variant)
-                {
-                    found.Add(family.Name);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // System fonts unavailable on this host.
-        }
-
-        return found;
+        return InstalledFonts.SystemFaces.Where(entry => entry.Handle.Traits.Weight.Min == 700
+                && entry.Handle.Traits.Slope.Kind == FontStyleKind.Normal)
+            .GroupBy(entry => entry.Names.Family, StringComparer.Ordinal)
+            .Where(group => group.Any(entry => entry.Names.Subfamily == "Bold")
+                && group.Any(entry => entry.Names.Subfamily.Contains("Condensed", StringComparison.OrdinalIgnoreCase)
+                    || entry.Names.Subfamily.Contains("Narrow", StringComparison.OrdinalIgnoreCase)))
+            .Select(group => group.Key).ToList();
     }
 
     // CSS Fonts 4 §5.2 picks a style within the family that sans-serif resolves to, and does not move to another
     // family that has the style. The probe reads the first installed family of the generic list from the host's
     // font collection, not through FontSelector, so a selector regression fails the dependent test.
-    private static bool SansSerifFamilyHasStyle(FontStyle style)
+    private static bool SansSerifFamilyHasStyle(string style)
     {
-        try
+        foreach (var name in FontLookup.ExpandGeneric("sans-serif"))
         {
-            foreach (var name in FontLookup.ExpandGeneric("sans-serif"))
+            if (InstalledFonts.SystemFaces.Any(entry => entry.Names.Family == name))
             {
-                if (SystemFonts.Collection.TryGet(name, out var family))
-                {
-                    return family.GetAvailableStyles().Span.Contains(style);
-                }
+                return HostHasFace(name, style) || (style == "Italic" && HostHasFace(name, "Oblique"));
             }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // System fonts unavailable on this host.
         }
 
         return false;
@@ -288,7 +202,7 @@ public sealed class FontLookupTests
         registry.TryAdd(Face("WebProbe"), BundledOpenSansBytes()).Should().BeTrue(
             "the bundled OpenSans is valid font data and should register cleanly");
 
-        Resolve(Spec(["WebProbe", "Geist"]), registry).Family.Name.Should().Contain("Open Sans");
+        Resolve(Spec(["WebProbe", "Geist"]), registry).FamilyName.Should().Contain("Open Sans");
     }
 
     /// <summary>
@@ -306,7 +220,7 @@ public sealed class FontLookupTests
         registry.TryAdd(Face("Probe", new UnicodeRangeSet([(0x0400, 0x04FF)])), BundledOpenSansBytes())
             .Should().BeTrue("the bytes are valid OpenSans; the subset face registers");
 
-        Resolve(Spec(["Probe", "Geist"]), registry).Family.Name.Should().Be("Geist");
+        Resolve(Spec(["Probe", "Geist"]), registry).FamilyName.Should().Be("Geist");
     }
 
     [SpecFact]
@@ -320,11 +234,12 @@ public sealed class FontLookupTests
 
         // Geist covers Latin and lacks Greek capital gamma. The Greek subset
         // precedes Geist but cannot be primary because it omits the space.
-        var text = new TextBlock("AΓ", FontLookup.BaselineTextOptions(font));
-        var glyphs = text.Measure(-1).GetGlyphMetrics().Span;
+        var run = VelloTextMeasurer.ShapeRun("AΓ", font, false, 0);
+        var glyphs = run.PaintGlyphs;
         glyphs.Length.Should().Be(2);
-        glyphs[0].Font.Family.Name.Should().Be("Geist");
-        glyphs[1].Font.Family.Name.Should().Be("Open Sans");
+        run.Faces[glyphs[0].Face].FamilyName.Should().Be("Geist");
+        run.Faces[glyphs[1].Face].FamilyName.Should().Be("Open Sans");
+        glyphs[1].GlyphId.Should().NotBe(0);
     }
 
     [SpecFact]
@@ -334,7 +249,7 @@ public sealed class FontLookupTests
         using var registry = new FontFaceRegistry();
         registry.TryAdd(Face("Probe", new UnicodeRangeSet([(0x0000, 0x00FF)])), BundledOpenSansBytes()).Should().BeTrue();
 
-        Resolve(Spec(["Probe", "Geist"]), registry).Family.Name.Should().Contain("Open Sans");
+        Resolve(Spec(["Probe", "Geist"]), registry).FamilyName.Should().Contain("Open Sans");
     }
 
     [TestMethod]
@@ -343,24 +258,22 @@ public sealed class FontLookupTests
     {
         var geist = Resolve(Spec(["Geist"]));
         var openSans = Resolve(Spec(["Open Sans"]));
-        var options = new TextOptions(geist)
-        {
-            FontFallbackResolver = new SystemFontFallback(null, [geist.Family, openSans.Family]),
-        };
-        var glyphs = new TextBlock("AΓ", options).Measure(-1).GetGlyphMetrics().Span;
+        var font = WithFallback(geist, [Entry(geist), Entry(openSans)]);
+        var run = VelloTextMeasurer.ShapeRun("AΓ", font, false, 0);
+        var glyphs = run.PaintGlyphs;
 
         glyphs.Length.Should().Be(2);
-        glyphs[0].Font.Family.Should().Be(geist.Family);
-        glyphs[1].Font.Family.Should().Be(openSans.Family);
+        run.Faces[glyphs[0].Face].Data.Should().BeSameAs(geist.Data);
+        run.Faces[glyphs[1].Face].Data.Should().BeSameAs(openSans.Data);
         glyphs[1].GlyphId.Should().NotBe(0);
     }
 
     [TestMethod]
     [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-matching-algorithm", section: "5")]
     [Spec("opentype-cmap", "https://learn.microsoft.com/en-us/typography/opentype/spec/cmap", "#windows-platform-platform-id--3")]
-    public void Fallback_checks_symbol_fonts_when_the_native_match_lacks_the_glyph()
+    public void Fallback_checks_symbol_fonts_when_the_primary_face_lacks_the_glyph()
     {
-        var geist = Resolve(Spec(["Geist"])).Family;
+        var geist = Resolve(Spec(["Geist"]));
 
         // Mark Open Sans's only cmap record as Windows Symbol. Its ranges alone
         // cannot rule out a glyph because symbol fonts can remap characters.
@@ -368,40 +281,35 @@ public sealed class FontLookupTests
         var record = bytes.AsSpan().IndexOf("cmap"u8);
         var cmap = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(record + 8));
         BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(cmap + 6), 0);
-        using var stream = new MemoryStream(bytes);
-        var symbol = new FontCollection().Add(stream);
-        var fallback = new SystemFontFallback(new NativeMatch(geist), [geist, symbol]);
-
-        fallback.TryResolve(new CodePoint('Γ'), geist, FontStyle.Regular, null, out var greek).Should().BeTrue();
-        greek.Should().Be(symbol);
-        fallback.TryResolve(new CodePoint('A'), geist, FontStyle.Regular, null, out var latin).Should().BeTrue();
-        latin.Should().Be(geist);
-        fallback.TryResolve(new CodePoint(0x1F4C8), geist, FontStyle.Regular, null, out _).Should().BeFalse();
+        var symbol = Font.FromBytes(bytes, Size);
+        var font = WithFallback(geist, [Entry(geist), Entry(symbol)]);
+        font.Resolve('Γ').Data.Should().BeSameAs(symbol.Data);
+        font.Resolve('A').Data.Should().BeSameAs(geist.Data);
+        font.Resolve(0x1F4C8).Source.HasGlyph(0x1F4C8).Should().BeFalse();
     }
 
     [TestMethod]
     [Spec("opentype-cmap", "https://learn.microsoft.com/en-us/typography/opentype/spec/cmap", "#format-12-segmented-coverage")]
     public void Fallback_finds_supplementary_ideographs_in_a_font_collection()
     {
-        if (!SystemFonts.TryGet("Noto Sans CJK SC", out var chinese))
+        var chinese = InstalledFonts.SystemFaces.Where(entry => entry.Names.Family == "Noto Sans CJK SC").ToArray();
+        if (chinese.Length == 0)
         {
             Assert.Inconclusive("Requires Noto Sans CJK SC.");
         }
 
-        var geist = Resolve(Spec(["Geist"])).Family;
-        var fallback = new SystemFontFallback(new NativeMatch(geist), [geist, chinese]);
-        var ideograph = new CodePoint(0x2000B);
-        fallback.TryResolve(ideograph, geist, FontStyle.Regular, null, out var family).Should().BeTrue();
-        family.Should().Be(chinese);
+        var geist = Resolve(Spec(["Geist"]));
+        var font = WithFallback(geist, [Entry(geist), .. chinese]);
+        font.Resolve(0x2000B).FamilyName.Should().Be("Noto Sans CJK SC");
     }
 
-    private sealed class NativeMatch(FontFamily match) : IFontFallbackResolver
+    private static InstalledFonts.Entry Entry(Font font) => new(font.Source.Description.Names,
+        FontFaceHandle.FromSource(font.Source.Description.Traits, null, font.Source));
+
+    private static Font WithFallback(Font primary, InstalledFonts.Entry[] entries)
     {
-        public bool TryResolve(CodePoint codePoint, FontFamily requestedFamily, FontStyle style, CultureInfo? culture, out FontFamily family)
-        {
-            family = match;
-            return true;
-        }
+        var selector = new FontSelector(null, new Dictionary<string, FontFaceHandle[]>(), new(() => new SystemFontFallback(entries)));
+        return selector.Resolve(Spec([primary.FamilyName]), Size);
     }
 
     [TestMethod]
@@ -413,22 +321,18 @@ public sealed class FontLookupTests
             Assert.Inconclusive("Requires the Mac system fonts.");
         }
 
-        var font = Resolve(Spec(["Open Sans"]));
-        var options = new TextOptions(font)
-        {
-            FontFallbackResolver = new SystemFontFallback(null, MacCatalystFonts.LoadFallbackFamilies()),
-        };
+        var font = WithFallback(Resolve(Spec(["Open Sans"])), InstalledFonts.Discover(MacCatalystFonts.Files()));
         foreach (var text in new[]
         {
             "هذا النطاق مُخصص للاستخدام في أمثلة التوثيق دون الحاجة إلى إذن. هذه ليست خدمة، يُرجى تجنب الاعتماد عليها لأغراض الاختبار والمراقبة.",
             "该域名仅用于文档示例，无需获得许可。这并非一项服务，请勿将其用于测试和监控目的。",
         })
         {
-            var glyphs = new TextBlock(text, options).Measure(-1).GetGlyphMetrics().Span;
+            var glyphs = VelloTextMeasurer.ShapeRun(text, font, false, 0).PaintGlyphs;
             glyphs.Length.Should().BeGreaterThan(0);
             foreach (var glyph in glyphs)
             {
-                glyph.GlyphId.Should().NotBe(0, $"the font must cover U+{glyph.CodePoint.Value:X4}");
+                glyph.GlyphId.Should().NotBe(0, $"the font must cover {text}");
             }
         }
     }
@@ -448,8 +352,8 @@ public sealed class FontLookupTests
 
         var font = Resolve(Spec(["Probe", "Geist"]), registry);
 
-        font.Family.Name.Should().Contain("Open Sans");
-        TextMeasurer.MeasureAdvance("netclaw init", new TextOptions(font)).Width
+        font.FamilyName.Should().Contain("Open Sans");
+        VelloTextMeasurer.ShapeRun("netclaw init", font, false, 0).Advance
             .Should().BeGreaterThan(0, "ASCII must shape to real glyphs from the Latin face");
     }
 
@@ -464,22 +368,21 @@ public sealed class FontLookupTests
     public void Family_whose_face_cannot_load_is_skipped_for_the_next_family()
     {
         var broken = FontFaceHandle.FromBytes(FontFaceTraits.Default, unicodeRange: null, BundledOpenSansWithRenamedTable("loca"u8));
-        var selector = new FontSelector(registry: null, new Dictionary<string, FontFaceHandle[]> { ["Broken"] = [broken] });
+        var selector = new FontSelector(registry: null, new Dictionary<string, FontFaceHandle[]> { ["Broken"] = [broken] }, SystemFontFallback.Default);
 
         FontSpec[] specs = [Spec(["Broken", "Geist"]), Spec(["Broken", "Geist"], weight: 700)];
         foreach (var spec in specs)
         {
             var font = selector.Resolve(spec, Size);
 
-            font.Family.Name.Should().Be("Geist");
-            TextMeasurer.MeasureAdvance("Hello", FontLookup.BaselineTextOptions(font)).Width
+            font.FamilyName.Should().Be("Geist");
+            VelloTextMeasurer.ShapeRun("Hello", font, false, 0).Advance
                 .Should().BeGreaterThan(0);
         }
     }
 
     /// <summary>
-    /// macOS lists PingFang SC, but SixLabors.Fonts 3.2.1 cannot load
-    /// <c>PingFangUI.ttc</c>. Text that names it measures as the next family.
+    /// When macOS lists an unreadable PingFang SC face, use the next family.
     /// </summary>
     [SpecFact]
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
@@ -494,23 +397,8 @@ public sealed class FontLookupTests
             .Should().Be(measurer.MeasureWidth(Text, Size, Spec(["Geist"])));
     }
 
-    internal static bool InstalledFamilyFailsToLoad(string name)
-    {
-        try
-        {
-            if (!SystemFonts.TryGet(name, out var family))
-            {
-                return false;
-            }
-
-            _ = family.CreateFont(Size, family.GetAvailableStyles().Span[0]).FontMetrics.UnitsPerEm;
-            return false;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return true;
-        }
-    }
+    internal static bool InstalledFamilyFailsToLoad(string name) =>
+        InstalledFonts.TryGetFaces(name, out var faces) && faces.All(face => face.Source is null);
 
     private static byte[] BundledOpenSansWithRenamedTable(ReadOnlySpan<byte> table)
     {
@@ -555,9 +443,8 @@ public sealed class FontLookupTests
     }
 
     /// <summary>
-    /// <c>FontCollection.Add</c> reads only the name table, so a font whose
-    /// glyph tables cannot be read registers and then throws from layout. It
-    /// must fail at registration, where the loader can still try the next
+    /// A font with unreadable glyph tables must fail at registration,
+    /// where the loader can still try the next
     /// <c>src</c> entry. The bytes are Open Sans with its <c>glyf</c> table
     /// directory entry renamed.
     /// </summary>
@@ -638,7 +525,7 @@ public sealed class FontLookupTests
 
             var font = Resolve(Spec(["Alias"]), registry);
 
-            font.FontMetrics.Description.FontNameInvariantCulture.Should().Be(installed.FullName);
+            font.Source.Description.Names.FullName.Should().Be(installed.FullName);
         }
     }
 
@@ -709,29 +596,11 @@ public sealed class FontLookupTests
 
     private static (string FullName, string PostScriptName)? FirstInstalledFace()
     {
-        foreach (var family in SystemFonts.Families)
+        foreach (var entry in InstalledFonts.SystemFaces)
         {
-            if (!family.TryGetPaths(out var paths))
+            if (entry.Names.FullName.Length > 0 && entry.Names.PostScriptName.Length > 0 && entry.Handle.Source is not null)
             {
-                continue;
-            }
-
-            foreach (var path in paths.Span)
-            {
-                if (!path.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)
-                    && !path.EndsWith(".otf", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var description = FontDescription.LoadDescription(path);
-                var postScriptName = description.GetNameById(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    SixLabors.Fonts.WellKnownIds.KnownNameIds.PostscriptName);
-                if (description.FontNameInvariantCulture.Length > 0 && postScriptName.Length > 0)
-                {
-                    return (description.FontNameInvariantCulture, postScriptName);
-                }
+                return (entry.Names.FullName, entry.Names.PostScriptName);
             }
         }
 

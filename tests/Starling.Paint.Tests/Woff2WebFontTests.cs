@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
 using AwesomeAssertions;
-using SixLabors.Fonts;
 using Starling.Paint.Vello;
 using Starling.Spec;
 
@@ -105,20 +104,21 @@ public sealed class Woff2WebFontTests
 
     private static byte[] SingleComponentGlyph(byte[] componentRecord, int componentIndex)
     {
-        const ushort ArgsAreWords = 0x0001, ArgsAreXyValues = 0x0002;
+        // The replacement must inherit the component's left bearing as well as its contours.
+        const ushort ArgsAreWords = 0x0001, ArgsAreXyValues = 0x0002, UseMyMetrics = 0x0200;
         var record = new byte[18];
         BinaryPrimitives.WriteInt16BigEndian(record, -1);
         componentRecord.AsSpan(2, 8).CopyTo(record.AsSpan(2));
-        BinaryPrimitives.WriteUInt16BigEndian(record.AsSpan(10), ArgsAreWords | ArgsAreXyValues);
+        BinaryPrimitives.WriteUInt16BigEndian(record.AsSpan(10), ArgsAreWords | ArgsAreXyValues | UseMyMetrics);
         BinaryPrimitives.WriteUInt16BigEndian(record.AsSpan(12), (ushort)componentIndex);
         return record;
     }
 
     private static Font LoadFont(byte[] bytes, float weight = 0)
     {
-        using var stream = new MemoryStream(bytes);
-        var font = new FontCollection().Add(stream).CreateFont(1000);
-        return weight == 0 ? font : new Font(font, new FontVariation("wght", weight));
+        return weight == 0
+            ? Font.FromBytes(bytes, 1000)
+            : new Font(FontSource.Decode(bytes), 1000, new Dictionary<string, float> { ["wght"] = weight });
     }
 
     private static double[] Outline(Font font, int glyph) =>

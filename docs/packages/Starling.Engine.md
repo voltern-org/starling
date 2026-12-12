@@ -6,8 +6,6 @@ The package is a preview. It targets .NET 11 and is not a sandbox for hostile co
 
 The package includes native libraries for Vello CPU and Wasmtime. Keep the native assets for your platform when deploying. You do not need Rust to use the package.
 
-The package depends on a `SixLabors.Fonts` preview that only the Six Labors feed has. Add that feed with the source and package mapping in [Starling’s NuGet configuration](https://github.com/voltern-org/starling/blob/main/nuget.config).
-
 ```csharp
 using Starling.Engine;
 

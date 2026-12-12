@@ -1,99 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
-using SixLabors.Fonts;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
 
 namespace Starling.Paint;
 
-/// <summary>
-/// One font face the matcher can pick, with the traits it is matched by and
-/// the code points it may draw. The face is loaded into a SixLabors family
-/// of its own on first use, so faces that share a family and a
-/// Regular/Bold/Italic style in their <c>name</c> tables stay distinct.
-/// </summary>
 internal sealed class FontFaceHandle : IFontFaceCandidate
 {
-    private readonly Lazy<LoadedFamily?> _family;
+    private readonly Lazy<FontSource?> _source;
+    private readonly Lazy<byte[]>? _cmap;
+    private readonly UnicodeRangeSet? _range;
 
-    private FontFaceHandle(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, Func<FontFamily?> load)
+    private FontFaceHandle(FontFaceTraits traits, UnicodeRangeSet? range, Func<FontSource> load, Lazy<byte[]>? cmap)
     {
         Traits = traits;
-        UnicodeRange = unicodeRange;
-        _family = new Lazy<LoadedFamily?>(() => Load(load), LazyThreadSafetyMode.ExecutionAndPublication);
+        _range = range;
+        _cmap = cmap;
+        _source = new Lazy<FontSource?>(() =>
+        {
+            try
+            {
+                return load();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        });
     }
 
     public FontFaceTraits Traits { get; }
+    public FontSource? Source => _source.Value;
 
-    /// <summary>The code points the face may draw; null covers all.</summary>
-    public UnicodeRangeSet? UnicodeRange { get; }
-
-    /// <summary>A face held as decoded font bytes.</summary>
     public static FontFaceHandle FromBytes(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, byte[] bytes) =>
-        new(traits, unicodeRange, () =>
+        new(traits, unicodeRange, () => FontSource.Decode(bytes), null);
+
+    public static FontFaceHandle FromSource(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, FontSource source) =>
+        new(traits, unicodeRange, () => source, null);
+
+    public static FontFaceHandle FromFile(SfntFaces.Description description, string path, int? collectionIndex)
+    {
+        var cmap = new Lazy<byte[]>(() =>
         {
-            using var stream = new MemoryStream(bytes, writable: false);
-            return new FontCollection().Add(stream);
+            try
+            {
+                using var file = File.OpenRead(path);
+                file.Position = description.Cmap.Offset;
+                var bytes = new byte[description.Cmap.Length];
+                file.ReadExactly(bytes);
+                return bytes;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return [];
+            }
         });
-
-    /// <summary>A family whose font data the registry already decoded.</summary>
-    public static FontFaceHandle FromFamily(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, FontFamily family) =>
-        new(traits, unicodeRange, () => family);
-
-    /// <summary>A single-face font file.</summary>
-    public static FontFaceHandle FromFile(FontFaceTraits traits, UnicodeRangeSet? unicodeRange, string path) =>
-        new(traits, unicodeRange, () => new FontCollection().Add(path));
-
-    /// <summary>Face <paramref name="index"/> of a font collection file.</summary>
-    public static FontFaceHandle FromCollectionFile(FontFaceTraits traits, string path, int index) =>
-        new(traits, unicodeRange: null, () =>
+        return new FontFaceHandle(description.Traits, null, () =>
         {
+            if (collectionIndex is not { } index)
+            {
+                return FontSource.Decode(File.ReadAllBytes(path));
+            }
+
             using var file = File.OpenRead(path);
-            if (SfntFaces.ExtractCollectionFace(file, index) is not { } face)
-            {
-                return null;
-            }
-
-            using var stream = new MemoryStream(face, writable: false);
-            return new FontCollection().Add(stream);
-        });
-
-    /// <summary>True when <paramref name="codePoint"/> is in the face's
-    /// <c>unicode-range</c>.</summary>
-    public bool Covers(int codePoint) => UnicodeRange is not { } range || range.Contains(codePoint);
-
-    /// <summary>The face's family and the Regular/Bold/Italic style its own
-    /// tables give, or false when the face cannot be read.</summary>
-    public bool TryGetFamily(out FontFamily family, out FontStyle ownStyle)
-    {
-        if (_family.Value is { } loaded)
-        {
-            family = loaded.Family;
-            ownStyle = loaded.Style;
-            return true;
-        }
-
-        family = default;
-        ownStyle = FontStyle.Regular;
-        return false;
+            return FontSource.Decode(SfntFaces.ExtractCollectionFace(file, index) ?? throw new InvalidDataException());
+        }, cmap);
     }
 
-    private sealed record LoadedFamily(FontFamily Family, FontStyle Style);
+    public bool Covers(int codePoint) => _range is null || _range.Contains(codePoint);
 
-    private static LoadedFamily? Load(Func<FontFamily?> load)
-    {
-        try
-        {
-            if (load() is not { } family)
-            {
-                return null;
-            }
-
-            var styles = family.GetAvailableStyles().Span;
-            return styles.Length > 0 && LoadableFontFaces.CanLoad(family, styles[0]) ? new LoadedFamily(family, styles[0]) : null;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return null;
-        }
-    }
+    public bool HasGlyph(int codePoint) => Covers(codePoint)
+        && (_source.IsValueCreated || _cmap is null || FontCmapCoverage.MayContain(_cmap.Value, codePoint))
+        && Source is { } source && source.HasGlyph(codePoint);
 }

@@ -15,7 +15,7 @@ namespace Starling.Paint.Tests;
 /// quote-insensitive, so a face registered under any quoting/casing/padding of
 /// a name must be found by every other form, on both keying sides —
 /// <see cref="FontFaceRegistry"/> registration and the
-/// <see cref="FontLookup"/> resolve walk that shaping uses.
+/// <see cref="FontSelector"/> resolve walk that shaping uses.
 /// </summary>
 [TestClass]
 public sealed class FontFaceNameKeyTests
@@ -81,7 +81,7 @@ public sealed class FontFaceNameKeyTests
 
         var font = FontSelector.For(registry).Resolve(spec, Size);
 
-        font.Family.Name.Should().Contain("Geist",
+        font.FamilyName.Should().Contain("Geist",
             "the @font-face-registered family must be matched quote-insensitively before any fallback");
     }
 
@@ -99,7 +99,7 @@ public sealed class FontFaceNameKeyTests
 
         var font = FontSelector.For(registry).Resolve(spec, Size);
 
-        font.Family.Name.Should().Contain("Geist",
+        font.FamilyName.Should().Contain("Geist",
             "resolution must skip the missing family and take the next (registered, case-variant) one");
     }
 
@@ -117,9 +117,9 @@ public sealed class FontFaceNameKeyTests
 
         var font = FontSelector.For(registry).Resolve(spec, Size);
 
-        font.Family.Name.Should().NotContain("Geist",
+        font.FamilyName.Should().NotContain("Geist",
             "nothing registered TwitterChirp, so it must fall through to the generic expansion");
-        font.Family.Name.Should().NotBeNullOrEmpty();
+        font.FamilyName.Should().NotBeNullOrEmpty();
     }
 
     // --- End to end: real @font-face rule + real cascade, both keying sides ---
@@ -159,14 +159,14 @@ public sealed class FontFaceNameKeyTests
 
         var font = FontSelector.For(registry).Resolve(spec, Size);
 
-        font.Family.Name.Should().Contain("Geist",
+        font.FamilyName.Should().Contain("Geist",
             "the @font-face family and the cascade's font-family must meet at one registry key");
     }
 
     // Geist is bundled but no generic family expands to it, so resolving to
     // it proves the registered face matched.
     private static bool Resolves(FontFaceRegistry registry, string family) =>
-        FontSelector.For(registry).Resolve(FontLookupTests.Spec([family]), Size).Family.Name.Contains("Geist", StringComparison.Ordinal);
+        FontSelector.For(registry).Resolve(FontLookupTests.Spec([family]), Size).FamilyName.Contains("Geist", StringComparison.Ordinal);
 
     private static byte[] OpenSansBytes() => BundledFontBytes("OpenSans-Regular.ttf");
 

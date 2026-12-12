@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Reflection;
 using AwesomeAssertions;
 using Starling.Css.Values;
 using Starling.Layout;
@@ -10,12 +9,6 @@ using PaintList = Starling.Paint.DisplayList.DisplayList;
 
 namespace Starling.Paint.Tests.Architecture;
 
-/// <summary>
-/// The capstone "unleak" proof: a paint backend living in the SixLabors-free
-/// <c>Starling.Paint.NeutralStub</c> assembly implements the whole seam against
-/// neutral types only. Its compilation (no SixLabors PackageReference) plus these
-/// tests demonstrate a second renderer is expressible.
-/// </summary>
 [TestClass]
 public sealed class NeutralStubProofTests
 {
@@ -41,74 +34,9 @@ public sealed class NeutralStubProofTests
     }
 
     [TestMethod]
-    public void Stub_assembly_uses_no_SixLabors_type()
+    public void Stub_assembly_uses_only_renderer_neutral_types()
     {
         var asm = typeof(NeutralStubBackendFactory).Assembly;
-        var leaks = new SortedSet<string>(StringComparer.Ordinal);
-        const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic
-            | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
-
-        foreach (var t in asm.GetTypes())
-        {
-            if (t.Name.StartsWith('<'))
-            {
-                continue;
-            }
-
-            foreach (var c in t.GetConstructors(F))
-            {
-                foreach (var p in c.GetParameters())
-                {
-                    Check(leaks, t, p.ParameterType);
-                }
-            }
-
-            foreach (var m in t.GetMethods(F))
-            {
-                Check(leaks, t, m.ReturnType);
-                foreach (var p in m.GetParameters())
-                {
-                    Check(leaks, t, p.ParameterType);
-                }
-            }
-            foreach (var pr in t.GetProperties(F))
-            {
-                Check(leaks, t, pr.PropertyType);
-            }
-
-            foreach (var fl in t.GetFields(F))
-            {
-                Check(leaks, t, fl.FieldType);
-            }
-        }
-
-        leaks.Should().BeEmpty("the proof backend implements the seam without any SixLabors type");
-    }
-
-    private static void Check(SortedSet<string> leaks, Type owner, Type t)
-    {
-        foreach (var r in Flatten(t))
-        {
-            if ((r.Namespace ?? "").StartsWith("SixLabors", StringComparison.Ordinal))
-            {
-                leaks.Add($"{owner.Name} => {r.Name}");
-            }
-        }
-    }
-
-    private static IEnumerable<Type> Flatten(Type t)
-    {
-        if (t.HasElementType) { foreach (var e in Flatten(t.GetElementType()!)) { yield return e; } yield break; }
-        yield return t;
-        if (t.IsGenericType)
-        {
-            foreach (var a in t.GetGenericArguments())
-            {
-                foreach (var e in Flatten(a))
-                {
-                    yield return e;
-                }
-            }
-        }
+        NeutralSeamTests.AssertNeutralSignatures(asm.GetTypes());
     }
 }

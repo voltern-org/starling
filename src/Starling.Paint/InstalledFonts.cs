@@ -1,186 +1,98 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Collections.Concurrent;
 using System.Collections.Frozen;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-using SixLabors.Fonts;
+using System.Runtime.InteropServices;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint;
 
-/// <summary>
-/// The faces of each installed font family: the fonts embedded in
-/// <c>Starling.Paint.dll</c>, then the host's system fonts. Every face of a
-/// family is listed with the weight, width and slope its OS/2, head and fvar
-/// tables declare, so font matching can pick Light, Medium or Black faces as
-/// well as Regular and Bold.
-/// </summary>
 internal static class InstalledFonts
 {
-    private static readonly Lazy<FrozenDictionary<string, FontFaceHandle[]>> s_embedded = new(LoadEmbedded);
-    private static readonly ConcurrentDictionary<string, FontFaceHandle[]> s_system = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Lazy<IReadOnlyCollection<FontFamily>?> s_systemFamilies = new(LoadSystemFamilies);
+    internal sealed record Entry(SfntFaces.Names Names, FontFaceHandle Handle);
 
-    /// <summary>The family every lookup falls back to last.</summary>
+    private static readonly Lazy<FrozenDictionary<string, FontFaceHandle[]>> s_embedded = new(() => Group(Embedded()));
+    private static readonly Lazy<Entry[]> s_system = new(() => Discover(SystemFiles()));
+    private static readonly Lazy<FrozenDictionary<string, FontFaceHandle[]>> s_families = new(() => Group(SystemFaces));
+
     public const string LastResortFamily = "Open Sans";
+    public static Entry[] SystemFaces => s_system.Value;
 
-    /// <summary>The faces of the installed family <paramref name="name"/>,
-    /// or false when no such family is installed.</summary>
-    public static bool TryGetFaces(string name, out FontFaceHandle[] faces)
+    public static bool TryGetFaces(string name, out FontFaceHandle[] faces) =>
+        s_embedded.Value.TryGetValue(name, out faces!) || s_families.Value.TryGetValue(name, out faces!);
+
+    public static IEnumerable<FontFaceHandle> AnyFaces() => s_embedded.Value.Values.SelectMany(static faces => faces);
+
+    internal static FrozenDictionary<string, FontFaceHandle[]> Group(IEnumerable<Entry> entries) =>
+        entries.GroupBy(static entry => entry.Names.Family, StringComparer.OrdinalIgnoreCase)
+            .ToFrozenDictionary(static group => group.Key, static group => group.Select(static entry => entry.Handle).ToArray(), StringComparer.OrdinalIgnoreCase);
+
+    private static IEnumerable<Entry> Embedded()
     {
-        if (s_embedded.Value.TryGetValue(name, out var embedded))
+        var assembly = typeof(InstalledFonts).Assembly;
+        foreach (var name in assembly.GetManifestResourceNames())
         {
-            faces = embedded;
-            return true;
-        }
-
-        faces = s_system.GetOrAdd(name, LoadSystemFamily);
-        return faces.Length > 0;
-    }
-
-    /// <summary>The faces of the first embedded family, for when no named
-    /// family resolves.</summary>
-    public static FontFaceHandle[] AnyFaces()
-    {
-        foreach (var faces in s_embedded.Value.Values)
-        {
-            return faces;
-        }
-
-        return [];
-    }
-
-    private static FrozenDictionary<string, FontFaceHandle[]> LoadEmbedded()
-    {
-        var log = NullLoggerFactory.Instance.CreateLogger(typeof(InstalledFonts));
-        var byFamily = new Dictionary<string, List<FontFaceHandle>>(StringComparer.OrdinalIgnoreCase);
-        var asm = typeof(InstalledFonts).Assembly;
-        foreach (var name in asm.GetManifestResourceNames())
-        {
-            if (!name.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)
-                && !name.EndsWith(".otf", StringComparison.OrdinalIgnoreCase))
+            if (!name.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".otf", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            using var resource = asm.GetManifestResourceStream(name);
-            if (resource is null)
+            using var stream = assembly.GetManifestResourceStream(name)!;
+            var bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+            FontSource source;
+            try
+            {
+                source = FontSource.Decode(bytes);
+            }
+            catch (InvalidDataException)
+            {
+                continue;
+            }
+
+            yield return new Entry(source.Description.Names, FontFaceHandle.FromSource(source.Description.Traits, null, source));
+        }
+    }
+
+    private static IEnumerable<string> SystemFiles()
+    {
+        if (OperatingSystem.IsMacCatalyst())
+        {
+            return MacCatalystFonts.Files();
+        }
+
+        var pointer = VelloNative.FontFiles(out var length);
+        return length == 0 ? [] : Marshal.PtrToStringUTF8(pointer, checked((int)length)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    internal static Entry[] Discover(IEnumerable<string> files)
+    {
+        var result = new List<Entry>();
+        foreach (var path in files)
+        {
+            // Apple's last-resort font maps entire scripts to one placeholder.
+            if (Path.GetFileName(path).Equals("LastResort.otf", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
             try
             {
-                var bytes = new byte[resource.Length];
-                resource.ReadExactly(bytes);
-                using var stream = new MemoryStream(bytes, writable: false);
-                new FontCollection().Add(stream, out var description);
-                stream.Position = 0;
-                var traits = SfntFaces.ReadTraits(stream);
-                if (traits.Length == 0)
+                using var file = File.OpenRead(path);
+                var collection = file.ReadByte() == 't' && file.ReadByte() == 't' && file.ReadByte() == 'c' && file.ReadByte() == 'f';
+                var faces = SfntFaces.ReadFaces(file);
+                for (var i = 0; i < faces.Length; i++)
                 {
-                    continue;
-                }
-
-                if (!byFamily.TryGetValue(description.FontFamilyInvariantCulture, out var faces))
-                {
-                    faces = [];
-                    byFamily[description.FontFamilyInvariantCulture] = faces;
-                }
-
-                faces.Add(FontFaceHandle.FromBytes(traits[0], unicodeRange: null, bytes));
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                InstalledFontsLog.EmbeddedFontSkipped(log, ex, name);
-            }
-        }
-
-        return byFamily.ToFrozenDictionary(kv => kv.Key, kv => kv.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static IReadOnlyCollection<FontFamily>? LoadSystemFamilies()
-    {
-        try
-        {
-            return [.. SystemFonts.Families];
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // System fonts unavailable (sandbox, unsupported platform, etc.).
-            // The embedded fonts still serve as the fallback.
-            InstalledFontsLog.SystemFontsUnavailable(NullLoggerFactory.Instance.CreateLogger(typeof(InstalledFonts)), ex);
-            return null;
-        }
-    }
-
-    private static FontFaceHandle[] LoadSystemFamily(string name)
-    {
-        if (s_systemFamilies.Value is null)
-        {
-            return [];
-        }
-
-        FontFamily family;
-        try
-        {
-            if (!SystemFonts.TryGet(name, out family) || !family.TryGetPaths(out var paths))
-            {
-                return [];
-            }
-
-            var faces = new List<FontFaceHandle>();
-            foreach (var path in paths.ToArray().Distinct(StringComparer.Ordinal))
-            {
-                AddFileFaces(path, family.Name, faces);
-            }
-
-            return [.. faces];
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return [];
-        }
-    }
-
-    private static void AddFileFaces(string path, string familyName, List<FontFaceHandle> faces)
-    {
-        try
-        {
-            using var file = File.OpenRead(path);
-            var traits = SfntFaces.ReadTraits(file);
-            if (path.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
-                || path.EndsWith(".otc", StringComparison.OrdinalIgnoreCase))
-            {
-                // A collection can hold faces of other families.
-                var descriptions = FontDescription.LoadFontCollectionDescriptions(path).Span;
-                for (var i = 0; i < traits.Length && i < descriptions.Length; i++)
-                {
-                    if (string.Equals(descriptions[i].FontFamilyInvariantCulture, familyName, StringComparison.OrdinalIgnoreCase))
+                    if (faces[i] is { } face)
                     {
-                        faces.Add(FontFaceHandle.FromCollectionFile(traits[i], path, i));
+                        result.Add(new Entry(face.Names, FontFaceHandle.FromFile(face, path, collection ? i : null)));
                     }
                 }
-
-                return;
             }
-
-            if (traits.Length > 0)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                faces.Add(FontFaceHandle.FromFile(traits[0], unicodeRange: null, path));
+                // A file may disappear between discovery and first use.
             }
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // An unreadable font file adds no face.
-        }
+
+        return [.. result];
     }
-}
-
-internal static partial class InstalledFontsLog
-{
-    [LoggerMessage(Level = LogLevel.Debug, Message = "skipping malformed embedded font resource '{ResourceName}'")]
-    public static partial void EmbeddedFontSkipped(ILogger logger, Exception ex, string resourceName);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "system fonts unavailable; bundled fonts will be used as fallback")]
-    public static partial void SystemFontsUnavailable(ILogger logger, Exception ex);
 }
