@@ -55,7 +55,7 @@ public sealed class ViewportClipTests
         var viewport = new LayoutRect(0, 0, 800, 600);
         var dl = new DisplayListBuilder().Build(root, viewport);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, viewport);
 
         bmp.Width.Should().Be(800);
@@ -147,7 +147,7 @@ public sealed class ViewportClipTests
         var list = new PaintList();
         list.Add(new FillRect(new LayoutRect(0, 10000, 800, 100), new CssColor(255, 0, 0, 255), FillRectPixelAlignment.Preserve));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         var viewport = new LayoutRect(0, 10000, 800, 600);
         using var bmp = backend.Render(list, viewport);
 

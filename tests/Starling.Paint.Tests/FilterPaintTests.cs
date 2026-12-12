@@ -19,7 +19,7 @@ namespace Starling.Paint.Tests;
 /// <summary>
 /// Filter Effects 1 §10 — `filter` / `backdrop-filter` painting (Tier 4 item
 /// 18). Pixel probes drive hand-built display lists through
-/// <see cref="ImageSharpBackend"/>; builder tests check that the CSS property
+/// <see cref="VelloBackend"/>; builder tests check that the CSS property
 /// resolves to the typed chain and the right bracket / item shape.
 /// </summary>
 [TestClass]
@@ -29,7 +29,7 @@ public sealed class FilterPaintTests
 
     private static RenderedBitmap Render(PaintList list, int w, int h)
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(w, h));
     }
 
@@ -87,7 +87,7 @@ public sealed class FilterPaintTests
         var list = FilteredRect(new LayoutRect(left, 20, right - left, 360), Red,
             new FilterFunction(FilterFunctionKind.Blur, sigma));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(600, 400), scale);
 
         foreach (var offset in new[] { -1.5, -0.5, 0, 0.5, 1.5 })
@@ -411,7 +411,7 @@ public sealed class FilterPaintTests
     {
         var dl = Build("<body style=\"margin:0\"><div style=\"background-color:#ff0000;width:100px;height:100px;filter:grayscale(1)\">x</div></body>");
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 400));
 
         var px = bmp.GetPixel(80, 50);

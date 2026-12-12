@@ -18,7 +18,7 @@ public sealed class CanvasRasterizerTests
     private const string Html = "https://html.spec.whatwg.org/multipage/canvas.html";
     private const string Compositing = "https://drafts.fxtf.org/compositing/";
 
-    private static readonly ImageSharpCanvasRasterizer Rasterizer = new(webFonts: null);
+    private static readonly VelloCanvasRasterizer Rasterizer = new(webFonts: null);
 
     private static CanvasDrawState State(CanvasCompositeOperation op = CanvasCompositeOperation.SourceOver, double alpha = 1) =>
         new(CanvasMatrix.Identity, alpha, op);

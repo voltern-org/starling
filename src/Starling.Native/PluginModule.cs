@@ -22,7 +22,7 @@ internal sealed class PluginModule : IDisposable
     private readonly WasmInstance _instance;
     private readonly WasmMemory _memory;
     private readonly PluginExport _realloc;
-    private readonly ImageSharpTextMeasurer _measurer = new(FontResolver.Default);
+    private readonly VelloTextMeasurer _measurer = new(FontResolver.Default);
 
     // A trap leaves the module's memory in an unknown state, so no later call may enter it.
     private string? _trap;

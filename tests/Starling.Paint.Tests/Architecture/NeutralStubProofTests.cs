@@ -14,7 +14,7 @@ namespace Starling.Paint.Tests.Architecture;
 /// The capstone "unleak" proof: a paint backend living in the SixLabors-free
 /// <c>Starling.Paint.NeutralStub</c> assembly implements the whole seam against
 /// neutral types only. Its compilation (no SixLabors PackageReference) plus these
-/// tests demonstrate a non-ImageSharp renderer (e.g. Vello) is expressible.
+/// tests demonstrate a second renderer is expressible.
 /// </summary>
 [TestClass]
 public sealed class NeutralStubProofTests

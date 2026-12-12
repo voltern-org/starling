@@ -1,27 +1,10 @@
 // Aspire AppHost: brings up the Starling dashboard (port printed on stdout —
 // typically http://localhost:18888) and launches the registered resources.
-// Run with:
-//
-//     aspire run                         # defaults: --imagesharp (CPU)
-//     aspire run -- --imagesharp-gpu     # opt-in WebGPU paint backend
-//
-// Runtime-selection flags (everything after `aspire run --` lands in args) are
-// parsed here and forwarded to the headless resource:
-//
-//     --imagesharp | --imagesharp-gpu    paint backend (default: --imagesharp)
-//
-// A command-line flag wins over STARLING_PAINT_BACKEND; the env var wins over
-// the built-in default.
-//
 // The dashboard surfaces stdout/stderr and (when the resource wires it via
 // Starling.Telemetry) OpenTelemetry traces + metrics + logs.
 
-// Resolve selection up front so the flags can be stripped from the args handed
-// to Aspire. Left in, they'd be parsed as bogus configuration keys.
-var paintBackend = SelectPaintBackend(args) ?? Env("STARLING_PAINT_BACKEND") ?? "imagesharp";
-
-var builder = DistributedApplication.CreateBuilder(
-    args.Where(a => !IsStarlingSelectionFlag(a)).ToArray());
+var paintBackend = Env("STARLING_PAINT_BACKEND") ?? "vello-cpu";
+var builder = DistributedApplication.CreateBuilder(args);
 
 // Anchor everything to the repo root so relative paths in args don't blow up
 // under Aspire's per-resource cwd (which defaults to each project's csproj
@@ -31,23 +14,13 @@ var repoRoot = LocateRepoRoot();
 // Headless CLI. Pre-baked to render the bundled hello.html fixture; the args
 // are absolute paths because Aspire's default cwd for a project resource is
 // the csproj directory (src/Starling.Headless/), not the repo root.
-var headless = builder.AddProject<Projects.Starling_Headless>("headless")
+builder.AddProject<Projects.Starling_Headless>("headless")
     .WithArgs(
         "render",
         Path.Combine(repoRoot, "testdata", "hello.html"),
         "-o", Path.Combine(Path.GetTempPath(), "starling-headless-out.png"))
     .WithEnvironment("STARLING_PAINT_BACKEND", paintBackend)
     .WithOtlpExporter();
-
-// wgpu-native (Rust) honors RUST_LOG for tracing. Forward it through so we
-// can see why wgpuCreateInstance fails when it does — RUST_LOG=trace dumps
-// backend selection, adapter enumeration, and Metal/Vulkan/D3D init failures
-// to stderr (which Aspire captures).
-var rustLog = Env("RUST_LOG");
-if (rustLog is not null)
-{
-    headless.WithEnvironment("RUST_LOG", rustLog);
-}
 
 // Test sites. A YARP resource serves the testdata/sites/ directory as static
 // files, so every subfolder is reachable at a stable localhost path
@@ -85,46 +58,3 @@ static string? Env(string name)
     var value = Environment.GetEnvironmentVariable(name);
     return string.IsNullOrWhiteSpace(value) ? null : value;
 }
-
-// --imagesharp/--cpu | --imagesharp-gpu/--imagesharp-webgpu/--gpu  ->  STARLING_PAINT_BACKEND.
-static string? SelectPaintBackend(string[] args) => SelectFlag(
-    args, "paint backend",
-    ("--imagesharp", "imagesharp"),
-    ("--cpu", "imagesharp"),
-    ("--imagesharp-gpu", "imagesharp-gpu"),
-    ("--imagesharp-webgpu", "imagesharp-gpu"),
-    ("--gpu", "imagesharp-gpu"));
-
-// Scan args for any of the given flag->value mappings; return the selected value
-// (null if none present). Throws on conflicting selections (e.g. --imagesharp --imagesharp-gpu).
-static string? SelectFlag(string[] args, string label, params (string Flag, string Value)[] mappings)
-{
-    string? selected = null;
-    string? selectedFlag = null;
-    foreach (var arg in args)
-    {
-        foreach (var (flag, value) in mappings)
-        {
-            if (arg != flag)
-            {
-                continue;
-            }
-
-            if (selected is not null && selected != value)
-            {
-                throw new InvalidOperationException(
-                    $"Conflicting {label} flags: {selectedFlag} and {flag}. Pass only one.");
-            }
-
-            (selected, selectedFlag) = (value, flag);
-        }
-    }
-
-    return selected;
-}
-
-// True for any flag SelectPaintBackend recognizes, so it can be
-// stripped before the args reach Aspire's command-line configuration provider.
-static bool IsStarlingSelectionFlag(string arg) => arg is
-    "--imagesharp" or "--cpu"
-    or "--imagesharp-gpu" or "--imagesharp-webgpu" or "--gpu";

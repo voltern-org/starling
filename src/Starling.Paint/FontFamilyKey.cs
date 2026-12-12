@@ -8,7 +8,7 @@ namespace Starling.Paint;
 /// names can also arrive as raw strings (the CSS Font Loading API's
 /// <c>FontFace(family, …)</c> constructor, hand-built <c>FontSpec</c>s, tool
 /// input), so both keying sides — <see cref="FontFaceRegistry"/> registration
-/// and <see cref="ImageSharpFontLookup"/> candidate resolution — normalise
+/// and <see cref="FontLookup"/> candidate resolution — normalise
 /// through this helper. Case-insensitivity itself is handled by the
 /// <see cref="StringComparer.OrdinalIgnoreCase"/> dictionaries on those types;
 /// this helper only removes surrounding whitespace and one matching pair of

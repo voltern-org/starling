@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.Drawing.Processing;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Canvas;
 
@@ -22,34 +18,41 @@ internal sealed class CanvasCoverage
 
     public byte[] Alpha { get; }
 
-    /// <summary>Rasterizes what <paramref name="draw"/> paints in white over
-    /// <paramref name="area"/>. <paramref name="toDevice"/> maps drawing
-    /// coordinates to device pixels.</summary>
-    public static CanvasCoverage Rasterize(Rectangle area, Matrix4x4 toDevice, IntersectionRule rule, Action<DrawingCanvas> draw)
+    public static CanvasCoverage RasterizeText(Rectangle area, Matrix4x4 toDevice, Action<DrawingCanvas> draw)
     {
-        var alpha = new byte[area.Width * area.Height];
-        if (alpha.Length == 0)
+        if (area.IsEmpty)
         {
-            return new CanvasCoverage(area, alpha);
+            return new CanvasCoverage(area, []);
         }
 
-        using var mask = Image.WrapMemory<L8>(alpha.AsMemory(), area.Width, area.Height);
+        using var mask = new RasterSurface(area.Width, area.Height);
         var options = new DrawingOptions
         {
             Transform = toDevice * Matrix4x4.CreateTranslation(-area.X, -area.Y, 0),
-            IntersectionRule = rule,
+            IntersectionRule = IntersectionRule.NonZero,
         };
-        mask.Mutate(context => context.Paint(canvas =>
+        mask.Paint(canvas =>
         {
             canvas.Save(options);
             draw(canvas);
             canvas.Restore();
-        }));
+        });
+
+        var alpha = new byte[checked(area.Width * area.Height)];
+        for (var y = 0; y < area.Height; y++)
+        {
+            var row = mask.Row(y);
+            for (var x = 0; x < area.Width; x++)
+            {
+                alpha[y * area.Width + x] = row[x].A;
+            }
+        }
+
         return new CanvasCoverage(area, alpha);
     }
 
-    public static CanvasCoverage Fill(Rectangle area, IPath path, IntersectionRule rule) =>
-        Rasterize(area, Matrix4x4.Identity, rule, canvas => canvas.Fill(Brushes.Solid(Color.White), path));
+    public static CanvasCoverage Fill(Rectangle area, VectorPath path, IntersectionRule rule) =>
+        new(area, VelloRaster.Fill(path, Matrix4x4.Identity, rule, area));
 
     /// <summary>The device pixels that <paramref name="bounds"/> touches, as a
     /// whole-pixel rectangle inside <paramref name="limit"/>.</summary>

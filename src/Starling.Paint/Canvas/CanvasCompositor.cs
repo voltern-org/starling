@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.ImageSharp;
 using Starling.Common.Canvas;
 using Starling.Paint.Compositing;
 using Starling.Paint.DisplayList;

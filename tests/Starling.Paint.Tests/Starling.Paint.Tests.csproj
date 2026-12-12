@@ -3,9 +3,6 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
-  <!-- ImageSharp.Drawing 3 is now the engine's sole paint backend
-       (wp:M5-skia-removal). No conditional compilation symbols are needed —
-       the test source includes the ImageSharp tests unconditionally. -->
   <ItemGroup>
     <PackageReference Include="MSTest" />
     <PackageReference Include="AwesomeAssertions" />

@@ -13,7 +13,7 @@ namespace Starling.Paint;
 /// <summary>
 /// <see cref="ITextMeasurer"/> backed by SixLabors.Fonts: real shaped glyph
 /// advances and sized font metrics via <see cref="TextMeasurer"/>. Used by the
-/// ImageSharp paint backend.
+/// Vello paint backend.
 /// <para>
 /// Typefaces are loaded from the same embedded TTF/OTF resources
 /// <see cref="FontResolver"/> uses (bundled OpenSans plus anything else
@@ -22,7 +22,7 @@ namespace Starling.Paint;
 /// re-entry so misuse trips loudly instead of returning stale measurements.
 /// </para>
 /// </summary>
-public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDisposable
+public sealed class VelloTextMeasurer : ITextMeasurer, IBidiTextMeasurer, IDisposable
 {
     private readonly FontResolver _fonts;
     private readonly FontSelector _selector;
@@ -112,7 +112,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         }
     }
 
-    public ImageSharpTextMeasurer(FontResolver? fonts = null, FontFaceRegistry? webFonts = null)
+    public VelloTextMeasurer(FontResolver? fonts = null, FontFaceRegistry? webFonts = null)
     {
         _fonts = fonts ?? FontResolver.Default;
         _selector = FontSelector.For(webFonts);
@@ -143,7 +143,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
     /// selection and hit testing read it as a character. The positions are what
     /// layout uses, to slice a whole-run shape into per-word <c>TextFragment</c>s
     /// without re-shaping each word. The paint backend draws the run's
-    /// <see cref="ImageSharpShapedRun.PaintGlyphs"/>, which hold the font's glyph ids.
+    /// <see cref="VelloShapedRun.PaintGlyphs"/>, which hold the font's glyph ids.
     /// </para>
     /// <para>
     /// Inline layout slices runs with one glyph per UTF-16 code unit in source order.
@@ -175,9 +175,9 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
     /// and the glyph ids and origins paint draws, so glyph-mask paint never lays the text out again. The run
     /// does not keep the SixLabors text block, which costs several times the glyph data.
     /// </summary>
-    internal static ImageSharpShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing)
+    internal static VelloShapedRun ShapeRun(string text, Font font, bool disableKerning, double letterSpacing)
     {
-        var options = ImageSharpFontLookup.BaselineTextOptions(font, disableKerning);
+        var options = FontLookup.BaselineTextOptions(font, disableKerning);
         options.Tracking += (float)(letterSpacing / font.Size);
         var textBlock = new TextBlock(text, options);
         var measured = textBlock.Measure(-1);
@@ -214,7 +214,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             paintGlyphs.Add(new PaintGlyph(i, gm.GlyphId, face, gm.Bounds.X - offset.X, gm.Bounds.Y - offset.Y));
         }
 
-        return new ImageSharpShapedRun(text, font, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning, letterSpacing)
+        return new VelloShapedRun(text, font, glyphs, measured.Advance.Width, [.. faces], [.. paintGlyphs], origins, disableKerning, letterSpacing)
         {
             GlyphsInSourceOrder = inSourceOrder,
         };
@@ -349,7 +349,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             return fm.XHeight * font.Size / fm.UnitsPerEm;
         }
 
-        var bounds = TextMeasurer.MeasureBounds("x", ImageSharpFontLookup.BaselineTextOptions(font));
+        var bounds = TextMeasurer.MeasureBounds("x", FontLookup.BaselineTextOptions(font));
         return bounds.Height > 0 ? Math.Ceiling(-bounds.Top) : fontSize * 0.5;
     }
 
@@ -400,22 +400,22 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 }
 
 /// <summary>
-/// One glyph paint draws: the font's glyph id, the face in <see cref="ImageSharpShapedRun.Faces"/>, and the
+/// One glyph paint draws: the font's glyph id, the face in <see cref="VelloShapedRun.Faces"/>, and the
 /// glyph origin on the baseline in CSS px from the run origin. <see cref="GlyphIndex"/> is the glyph's index
 /// in <see cref="ShapedRun.Glyphs"/>.
 /// </summary>
 internal readonly record struct PaintGlyph(int GlyphIndex, ushort GlyphId, int Face, float X, float Y);
 
 /// <summary>
-/// ImageSharp-backed shaped run that carries the positioned glyphs through
+/// Vello-backed shaped run that carries the positioned glyphs through
 /// layout into paint.
 /// </summary>
-internal sealed class ImageSharpShapedRun : ShapedRun
+internal sealed class VelloShapedRun : ShapedRun
 {
     private TextBlock? _textBlock;
     private readonly bool _disableKerning;
 
-    public ImageSharpShapedRun(string text, Font font, ShapedGlyph[] glyphs, double advance,
+    public VelloShapedRun(string text, Font font, ShapedGlyph[] glyphs, double advance,
         Font[] faces, PaintGlyph[] paintGlyphs, float[] origins, bool disableKerning, double letterSpacing)
         : base(glyphs, advance)
     {
@@ -434,7 +434,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     public string Text { get; }
 
     /// <summary>
-    /// The concrete ImageSharp font used to prepare <see cref="TextBlock"/>.
+    /// The concrete SixLabors.Fonts face used to prepare <see cref="TextBlock"/>.
     /// </summary>
     public Font Font { get; }
 
@@ -457,7 +457,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     private TextBlock CreateTextBlock()
     {
-        var options = ImageSharpFontLookup.BaselineTextOptions(Font, _disableKerning);
+        var options = FontLookup.BaselineTextOptions(Font, _disableKerning);
         options.Tracking += (float)(LetterSpacing / Font.Size);
         var block = new TextBlock(Text, options);
         return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
@@ -465,7 +465,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     public override ShapedRun WithLetterSpacing(string text, double spacing) => spacing == 0
         ? this
-        : ImageSharpTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing);
+        : VelloTextMeasurer.ShapeRun(Text, Font, _disableKerning, LetterSpacing + spacing);
 
     /// <summary>The run can be drawn as shaped when the draw size matches the
     /// font this run was shaped with.</summary>
@@ -513,6 +513,6 @@ internal sealed class ImageSharpShapedRun : ShapedRun
             }
         }
 
-        return new ImageSharpShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing);
+        return new VelloShapedRun(sliceText, Font, glyphs, advance, Faces, paintGlyphs, origins, _disableKerning, LetterSpacing);
     }
 }

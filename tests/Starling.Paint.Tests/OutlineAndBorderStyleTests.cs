@@ -18,7 +18,7 @@ namespace Starling.Paint.Tests;
 /// Tier 4 items 11+12 — CSS UI 4 §3 outline painting and css-backgrounds-3
 /// §4.2 dashed / dotted / double border styles. Backend pixel probes follow
 /// the <see cref="RoundedRectAndShadowTests"/> pattern (hand-built display
-/// lists through <see cref="ImageSharpBackend"/>); builder tests drive real
+/// lists through <see cref="VelloBackend"/>); builder tests drive real
 /// HTML through layout so emission geometry and bracket order are covered.
 /// </summary>
 [TestClass]
@@ -92,7 +92,7 @@ public sealed class OutlineAndBorderStyleTests
 
     private static RenderedBitmap Render(PaintList list, int w, int h)
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(w, h));
     }
 

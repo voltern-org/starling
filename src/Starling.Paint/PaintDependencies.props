@@ -1,8 +1,6 @@
 <Project>
   <ItemGroup>
-    <PackageReference Include="SixLabors.ImageSharp" />
+    <PackageReference Include="Clipper2" />
     <PackageReference Include="SixLabors.Fonts" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" />
   </ItemGroup>
 </Project>

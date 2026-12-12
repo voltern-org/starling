@@ -230,12 +230,12 @@ public sealed class BackgroundLayerPaintTests
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
         var scroller = document.GetElementById("s");
         var list = new DisplayListBuilder().Build(root, viewport: null, scrollOffsets: e => ReferenceEquals(e, scroller) ? (0, 50) : (0, 0));
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         bmp.GetPixel(5, 5).Should().Be(White, "the tile scrolled up out of view with the content");
 
-        using var unscrolled = new ImageSharpBackend(FontResolver.Default, webFonts: null)
+        using var unscrolled = new VelloBackend(FontResolver.Default, webFonts: null)
             .Render(new DisplayListBuilder().Build(root, viewport: null, scrollOffsets: _ => (0, 0)), new LayoutSize(100, 100));
         unscrolled.GetPixel(5, 5).Should().Be(Red);
     }
@@ -250,7 +250,7 @@ public sealed class BackgroundLayerPaintTests
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
         var canvas = new LayoutRect(0, 0, 100, 100);
         var list = new DisplayListBuilder().Build(root, viewport: null, canvasRect: canvas);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         bmp.GetPixel(2, 2).Should().Be(Red, "the canvas paints the body's image outside the body's margin");
@@ -281,7 +281,7 @@ public sealed class BackgroundLayerPaintTests
             """);
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(100, 100));
         var list = new DisplayListBuilder().Build(root, viewport, canvasRect: viewport);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, viewport);
 
         bmp.GetPixel(5, 5).Should().Be(Red);
@@ -310,7 +310,7 @@ public sealed class BackgroundLayerPaintTests
         var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:40px; height:10px; background:{Halves} 0 0 / 10px 10px"></div></body>""");
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(40, 10));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(40, 10), scale: 2);
 
         // A 10px tile is 20 device pixels: red 0-9, blue 10-19, red again from 20.
@@ -508,7 +508,7 @@ public sealed class BackgroundLayerPaintTests
             : new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images);
         var root = engine.LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: images);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
     }
 
@@ -517,7 +517,7 @@ public sealed class BackgroundLayerPaintTests
         var document = HtmlParser.Parse(html);
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, viewport: null, canvasRect: new LayoutRect(0, 0, width, height));
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
     }
 
@@ -526,7 +526,7 @@ public sealed class BackgroundLayerPaintTests
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(viewport.Width, viewport.Height));
         var list = new DisplayListBuilder().Build(root, viewport, canvasRect: viewport);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, viewport);
     }
 

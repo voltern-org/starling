@@ -16,14 +16,8 @@ namespace Starling.Bench;
 /// The <c>animtrace</c> run-mode: drive the live <c>testdata/sites/animations</c>
 /// page through N synthetic animation frames and read the per-frame
 /// <c>raster.text.shaped_reused</c> / <c>raster.text.shaped_rebuilt</c> counters
-/// straight off the <c>paint.raster.command_record</c> span (ImageSharpBackend.cs).
-///
-/// Lays the animation page out with <see cref="ImageSharpTextMeasurer"/>
-/// so layout produces <c>ImageSharpShapedRun</c>s that the backend can reuse
-/// at paint time. Rebuilds the whole frame each tick and rasters through the
-/// opt-in WebGPU backend. If <c>shaped_rebuilt</c> dominates, paint-time reshaping is
-/// real and the page is on the heavy path; if <c>shaped_reused</c> dominates,
-/// the reshape suspicion is wrong and the cost lives upstream (relayout/raster).
+/// from the <c>paint.raster.command_record</c> span. Each tick rebuilds the
+/// frame and measures how often Vello reuses text shaped during layout.
 /// </summary>
 internal static class AnimationTraceProgram
 {
@@ -64,10 +58,10 @@ internal static class AnimationTraceProgram
         var style = new StyleEngine(new CustomPropertyRegistry());
         style.AddStyleSheet(CssParser.ParseStyleSheet(css));
         var viewport = new Size(1024, 768);
-        using var measurer = new ImageSharpTextMeasurer(FontResolver.Default);
+        using var measurer = new VelloTextMeasurer(FontResolver.Default);
 
         var frameData = new FrameCounters();
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: true);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
 
         using var listener = new ActivityListener
         {
@@ -100,7 +94,7 @@ internal static class AnimationTraceProgram
         var steadyRebuilt = 0;
 
         Console.WriteLine($"animtrace: testdata/sites/animations  scale {scale.ToString(CultureInfo.InvariantCulture)}  backend {backend.Name}");
-        Console.WriteLine($"frames {frames} ({warmup} warmup)  measurer ImageSharpTextMeasurer  path full-relayout/frame + flat render");
+        Console.WriteLine($"frames {frames} ({warmup} warmup)  measurer VelloTextMeasurer  path full-relayout/frame + flat render");
         Console.WriteLine();
 
         for (var f = 0; f < total; f++)

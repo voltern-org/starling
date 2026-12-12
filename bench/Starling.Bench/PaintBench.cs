@@ -9,9 +9,7 @@ using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
-// Display-list IR build cost. The raster step is excluded from BDN because
-// timings vary by host (CPU/GPU), but `DisplayListBuilder.Build` is pure
-// managed and is the seam every backend reads from.
+// Measure display-list construction separately from layout and rasterization.
 [MemoryDiagnoser]
 public class PaintBench
 {

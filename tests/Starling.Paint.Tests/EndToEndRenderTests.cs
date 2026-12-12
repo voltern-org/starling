@@ -170,7 +170,7 @@ public sealed class EndToEndRenderTests
 
         var lines = words.GroupBy(word => word.BaselineY).Select(line => string.Join(' ', line.Select(word => word.Text)));
         lines.Should().Equal(visual.Split('\n'));
-        using var measurer = new ImageSharpTextMeasurer();
+        using var measurer = new VelloTextMeasurer();
         foreach (var word in words)
         {
             var expected = measurer.Shape(word.Text, word.FontSize, word.Font);
@@ -257,7 +257,7 @@ public sealed class EndToEndRenderTests
     [TestMethod]
     public void Backend_reuses_context_for_two_sequential_renders()
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
 
         using var first = backend.Render(
             SolidFillList(new CssColor(255, 0, 0)), new LayoutSize(32, 32));

@@ -17,7 +17,7 @@ namespace Starling.Paint.Tests;
 
 /// <summary>
 /// CSS Images 3 §3 — pixel-probe coverage for gradient background layers
-/// (<see cref="DrawBackgroundLayer"/>) rasterized through <see cref="ImageSharpBackend"/>'s gradient
+/// (<see cref="DrawBackgroundLayer"/>) rasterized through <see cref="VelloBackend"/>'s gradient
 /// brushes. The headline check: a left→right red→blue linear gradient must be
 /// red-dominant near the left edge and blue-dominant near the right edge.
 /// </summary>
@@ -41,7 +41,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 40), gradient));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 40));
 
         // Probe at 10% width (x=10) and 90% width (x=90), mid-height.
@@ -71,7 +71,7 @@ public sealed class GradientPaintTests
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 80, 10), gradient, pill)); // rounded fill
         list.Add(new PopClip());
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 10));
 
         // Mid-fill must carry the red→blue gradient (so near-zero green and a real
@@ -93,7 +93,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 20), gradient));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 20));
 
         bmp.GetPixel(5, 10).Item1.Should().BeGreaterThan(bmp.GetPixel(5, 10).Item3);
@@ -114,7 +114,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 60, 60), gradient));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(60, 60));
 
         // Center is the first stop (red); a corner trends toward the last (blue).
@@ -134,7 +134,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 20), gradient));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 20));
 
         var (mr, mg, mb, _) = bmp.GetPixel(50, 10);
@@ -176,7 +176,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradient));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         var (rr, _, rb, _) = bmp.GetPixel(90, 50); // quarter turn clockwise
@@ -215,7 +215,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 50, 50), gradient));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(50, 50));
 
         // The 50x50 box covers the entire 50x50 canvas; effectively no white left.
@@ -293,7 +293,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradient, radii));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         // The four corner pixels must be white (transparent fill → white canvas).
@@ -319,7 +319,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradient, radii));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         // Corners must be white — outside the circle.
@@ -361,7 +361,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 60, 60), gradient));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp1 = backend.Render(list, new LayoutSize(60, 60));
         using var bmp2 = backend.Render(list, new LayoutSize(60, 60));
 
@@ -388,7 +388,7 @@ public sealed class GradientPaintTests
         var list = new PaintList();
         list.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradient));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         // Sample a few pixels near the seam. The primary regression check is that
@@ -430,7 +430,7 @@ public sealed class GradientPaintTests
         var listOklab = new PaintList();
         listOklab.Add(BackgroundLayerItems.Gradient(new LayoutRect(0, 0, 100, 100), gradOklab));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmpSrgb = backend.Render(listSrgb, new LayoutSize(100, 100));
         using var bmpOklab = backend.Render(listOklab, new LayoutSize(100, 100));
 
@@ -574,7 +574,7 @@ public sealed class GradientPaintTests
         var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:100px; height:100px; background:conic-gradient(at 50.25px 50%, {stops}) {repeat}"></div></body>""");
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images: null).LayoutDocument(document, new LayoutSize(100, 100));
         var list = new DisplayListBuilder().Build(root);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutRect(0, 0, 100, 100), scale);
 
         var edge = scale == 1 ? 50 : 100;
@@ -611,7 +611,7 @@ public sealed class GradientPaintTests
         var document = HtmlParser.Parse($"""<body style="margin:0"><div style="width:64px; height:48px; background:conic-gradient({stops}) no-repeat"></div></body>""");
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images: null).LayoutDocument(document, new LayoutSize(64, 48));
         var list = new DisplayListBuilder().Build(root);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var coarse = backend.Render(list, new LayoutRect(0, 0, 64, 48), 1f);
         using var fine = backend.Render(list, new LayoutRect(0, 0, 64, 48), 4f);
 
@@ -698,7 +698,7 @@ public sealed class GradientPaintTests
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, images: null);
         var root = engine.LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: null);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
     }
 }

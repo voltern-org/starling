@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
@@ -131,7 +130,7 @@ internal sealed class SvgStyle
             return null;
         }
 
-        var px = c.Value.ToPixel<SixLabors.ImageSharp.PixelFormats.Rgba32>();
+        var px = c.Value.Pixel;
         float a = px.A / 255f * Math.Clamp(alphaScale, 0f, 1f);
         if (a <= 0f)
         {

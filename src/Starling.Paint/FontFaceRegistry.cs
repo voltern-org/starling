@@ -198,7 +198,7 @@ public sealed class FontFaceRegistry : IDisposable
             return true;
         }
 
-        foreach (var substitute in ImageSharpFontLookup.ExpandGeneric(name))
+        foreach (var substitute in FontLookup.ExpandGeneric(name))
         {
             if (InstalledFonts.TryGetFaces(substitute, out _))
             {

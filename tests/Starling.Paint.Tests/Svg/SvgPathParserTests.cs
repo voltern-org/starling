@@ -1,7 +1,7 @@
+using System.Drawing;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
 using Starling.Paint.Svg;
+using Starling.Paint.Vello;
 using Starling.Spec;
 
 namespace Starling.Paint.Tests.Svg;
@@ -9,7 +9,7 @@ namespace Starling.Paint.Tests.Svg;
 /// <summary>
 /// Unit tests for the SVG path-data (<c>d</c> attribute) parser. Asserts the
 /// command set — absolute and relative — and the elliptical-arc conversion via
-/// the geometry of the produced <see cref="IPath"/> (its bounds and flattened
+/// the geometry of the produced <see cref="VectorPath"/> (its bounds and flattened
 /// vertices).
 /// </summary>
 [TestClass]

@@ -10,20 +10,13 @@ using Starling.Css.PropertiesValues;
 
 namespace Starling.Bench;
 
-// Raster cost — the actual renderer number, separate from layout and from
-// display-list build. Uses the opt-in WebGPU ImageSharp backend
-// (useWebGpu: true), not the supported CPU path. Each display
-// list is built once in Setup; the benchmark times only backend.Render. Scope:
-// raster-only. The host must expose a working WebGPU adapter; the backend
-// throws on Render if none is available.
-//
-// PaintBench is the matching display-list-build benchmark; the two together
-// separate "build the paint list" from "draw it to pixels".
+// Setup builds each display list once to isolate Vello CPU raster cost.
+// PaintBench measures display-list construction separately.
 [MemoryDiagnoser]
 public class RasterBench
 {
     private static readonly Size Viewport = new(1024, 768);
-    private ImageSharpBackend _backend = null!;
+    private VelloBackend _backend = null!;
     private DisplayList _solid = null!;
     private DisplayList _borders = null!;
     private DisplayList _text = null!;
@@ -31,7 +24,7 @@ public class RasterBench
     [GlobalSetup]
     public void Setup()
     {
-        _backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: true);
+        _backend = new VelloBackend(FontResolver.Default, webFonts: null);
         _solid = BuildList(Fixtures.SolidBackgrounds(150), Fixtures.SolidBackgroundsCss);
         _borders = BuildList(Fixtures.ManyBorders(150), Fixtures.ManyBordersCss);
         _text = BuildList(Fixtures.TextHeavyParagraphs(80), css: null);

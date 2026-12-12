@@ -285,7 +285,7 @@ public sealed class BackgroundOriginClipPaintTests
 
     private static RenderedBitmap Render(PaintList list, int width, int height)
     {
-        using var backend = new Starling.Paint.Backend.ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new Starling.Paint.Backend.VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
     }
 }

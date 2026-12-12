@@ -1,7 +1,7 @@
 namespace Starling.Paint;
 
 /// <summary>
-/// Public seam for font resolution. ImageSharp.Drawing owns the
+/// Public seam for font resolution. SixLabors.Fonts owns the
 /// <see cref="SixLabors.Fonts.FontCollection"/>. This type provides family
 /// fallback order and keeps the <see cref="Painter"/> constructor stable.
 /// </summary>
@@ -24,7 +24,7 @@ public sealed class FontResolver : IDisposable
     /// <summary>
     /// Iterates the candidate families for the given CSS font-family list,
     /// expanding generic keywords (<c>serif</c>, <c>sans-serif</c>,
-    /// <c>monospace</c>, etc.) into ordered platform fallbacks. The ImageSharp
+    /// <c>monospace</c>, etc.) into ordered platform fallbacks. The SixLabors.Fonts
     /// text path consults <see cref="SixLabors.Fonts.FontCollection"/> family-by-family
     /// in this order before picking the bundled default.
     /// </summary>

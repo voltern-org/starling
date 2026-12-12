@@ -1,10 +1,10 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Tree;
+using Starling.Paint.Vello;
 using LayoutSize = Starling.Layout.Size;
 
 namespace Starling.Paint.Tests;
@@ -16,10 +16,7 @@ public sealed class ImagePaintGoldenTests
     [TestMethod]
     public void Inline_png_image_paints_image_pixels()
     {
-        // 40x20 solid red; the layout + paint pipeline should blit those red
-        // pixels into the output PNG. We bypass the engine's fetch step by
-        // populating an in-memory resolver directly.
-        using var swatch = SolidSwatch(40, 20, new Rgba32(255, 0, 0));
+        using var swatch = RoundTrip(40, 20, new Rgba32(255, 0, 0, 255), CanvasImageFormat.Png);
         const string Html = "<body><p>before<img id=swatch>after</p></body>";
         var document = HtmlParser.Parse(Html);
         var imgElement = FindById(document, "swatch");
@@ -37,10 +34,8 @@ public sealed class ImagePaintGoldenTests
     [TestMethod]
     public void Inline_jpeg_image_paints_image_pixels()
     {
-        // Round-trip through a JPEG byte buffer so the test also exercises
-        // ImageSharp's decoder path. JPEG is lossy, so we sample by counting
-        // pixels in a wide colour band rather than exact matches.
-        using var swatch = JpegRoundTrip(SolidSwatch(60, 20, new Rgba32(0, 0, 255)));
+        // JPEG is lossy, so count pixels in a colour band instead of exact matches.
+        using var swatch = RoundTrip(60, 20, new Rgba32(0, 0, 255, 255), CanvasImageFormat.Jpeg);
         const string Html = "<body><p>before<img id=swatch>after</p></body>";
         var document = HtmlParser.Parse(Html);
         var imgElement = FindById(document, "swatch");
@@ -71,31 +66,12 @@ public sealed class ImagePaintGoldenTests
             30, "alt text should render as glyphs when the image fails to resolve");
     }
 
-    private static Image<Rgba32> SolidSwatch(int w, int h, Rgba32 color)
+    private static DecodedImage RoundTrip(int width, int height, Rgba32 color, CanvasImageFormat format)
     {
-        var image = new Image<Rgba32>(w, h);
-        image.ProcessPixelRows(rows =>
-        {
-            for (var y = 0; y < rows.Height; y++)
-            {
-                var row = rows.GetRowSpan(y);
-                for (var x = 0; x < row.Length; x++)
-                {
-                    row[x] = color;
-                }
-            }
-        });
-        return image;
-    }
-
-    private static Image<Rgba32> JpegRoundTrip(Image<Rgba32> source)
-    {
-        using var ms = new MemoryStream();
-        source.SaveAsJpeg(ms);
-        source.Dispose();
-        ms.Position = 0;
-        using var decoded = Image.Load(ms);
-        return decoded.CloneAs<Rgba32>();
+        using var surface = new RasterSurface(width, height, color);
+        using var source = DecodedImage.CreatePooled(width, height, surface.CopyPixelDataTo);
+        var bytes = RasterImageEncoder.Encode(source, format, null);
+        return RasterImageDecoder.Decode(bytes);
     }
 
     private static Element FindById(Document document, string id)
@@ -121,13 +97,9 @@ public sealed class ImagePaintGoldenTests
 
         private readonly Dictionary<Element, ResolvedImage> _byElement = [];
 
-        // Copies the ImageSharp pixels into a backend-neutral DecodedImage so
-        // the caller's `using var swatch` can dispose its bitmap independently.
-        public void Add(Element element, Image<Rgba32> image)
+        public void Add(Element element, DecodedImage image)
         {
-            var decoded = DecodedImage.CreatePooled(
-                image.Width, image.Height, span => image.CopyPixelDataTo(span));
-            _byElement[element] = new ResolvedImage(NaturalSize.Of(image.Width, image.Height), decoded);
+            _byElement[element] = new ResolvedImage(NaturalSize.Of(image.Width, image.Height), image);
         }
 
         public bool TryResolve(Element element, out ResolvedImage image)

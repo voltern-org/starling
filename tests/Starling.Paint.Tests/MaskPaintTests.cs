@@ -18,7 +18,7 @@ namespace Starling.Paint.Tests;
 
 /// <summary>
 /// CSS Masking 1 §6 — pixel probes of <see cref="PushMask"/> groups
-/// rasterized through <see cref="ImageSharpBackend"/>: alpha and luminance
+/// rasterized through <see cref="VelloBackend"/>: alpha and luminance
 /// masking, gradient mask sources, corner-radius clipping, and mask tiling.
 /// </summary>
 [TestClass]
@@ -39,7 +39,7 @@ public sealed class MaskPaintTests
         list.Add(new PushMask(bounds, radii, new MaskSource.Tiled(mask, tiling), mode));
         list.Add(new FillRect(bounds, Red, FillRectPixelAlignment.Preserve));
         list.Add(PopMask.Instance);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(bounds.Right, bounds.Bottom));
     }
 
@@ -52,7 +52,7 @@ public sealed class MaskPaintTests
         var document = HtmlParser.Parse($"""<body style="margin:0">{body}</body>""");
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
     }
 
@@ -292,7 +292,7 @@ public sealed class MaskPaintTests
         list.Add(new FillRect(new LayoutRect(0, 0, 100, 5), Green, FillRectPixelAlignment.Preserve));
         list.Add(PopMask.Instance);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         // Left half (mask opaque) — both red background and green border should show.
@@ -332,7 +332,7 @@ public sealed class MaskPaintTests
         list.Add(new FillRect(bounds, Red, FillRectPixelAlignment.Preserve));
         list.Add(PopMask.Instance);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(100, 100));
 
         bmp.GetPixel(20, 50).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));

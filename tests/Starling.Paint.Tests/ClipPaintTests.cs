@@ -114,7 +114,7 @@ public sealed class ClipPaintTests
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         // Well inside the parent box: should be red.
@@ -151,7 +151,7 @@ public sealed class ClipPaintTests
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         // Inside the parent — green.
@@ -188,7 +188,7 @@ public sealed class ClipPaintTests
         var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         bmp.GetPixel(keptX, keptY).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the clip keeps this point");
@@ -216,7 +216,7 @@ public sealed class ClipPaintTests
         var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         bmp.GetPixel(x, y).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255), "the border paints over nothing the box clips");
@@ -245,7 +245,7 @@ public sealed class ClipPaintTests
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         // Center of the box — blue.
@@ -286,7 +286,7 @@ public sealed class ClipPaintTests
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         // Inside the inner clip — red.
@@ -314,7 +314,7 @@ public sealed class ClipPaintTests
         list.Add(new FillRect(new LayoutRect(0, 0, 200, 200), new CssColor(255, 0, 0, 255), FillRectPixelAlignment.Preserve));
         list.Add(PopClip.Instance);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 200));
 
         // Inside the 50×50 clip — red.
@@ -345,7 +345,7 @@ public sealed class ClipPaintTests
         list.Add(new FillRect(new LayoutRect(0, 0, 300, 300), new CssColor(255, 0, 0, 255), FillRectPixelAlignment.Preserve));
         list.Add(PopClip.Instance);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 200));
 
         // Center — red.
@@ -375,7 +375,7 @@ public sealed class ClipPaintTests
         list.Add(PopClip.Instance);
         list.Add(new FillRect(new LayoutRect(0, 0, 200, 200), new CssColor(0, 0, 255, 255), FillRectPixelAlignment.Preserve));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 200));
 
         // After PopClip the blue rect covers everything, including the area that was
@@ -422,7 +422,7 @@ public sealed class ClipPaintTests
         list.Add(PopClip.Instance);
         list.Add(PopClip.Instance);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 200));
 
         bmp.GetPixel(30, 50).Should().Be(

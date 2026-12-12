@@ -1,21 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.Drawing.Processing;
 using Starling.Css.Values;
 using Starling.Layout.Text;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Backend;
 
-internal sealed partial class ImageSharpBackend
+internal sealed partial class VelloBackend
 {
     private GlyphRasterCache Glyphs => Caches.Glyphs;
-
-    private GlyphMaskBatch GlyphBatch => _glyphBatch ??= new GlyphMaskBatch(Glyphs);
-
-    private GlyphMaskBatch? _glyphBatch;
 
     /// <summary>
     /// Draws <paramref name="text"/> with its baseline origin at (<paramref name="x"/>, <paramref name="baselineY"/>)
@@ -24,22 +18,18 @@ internal sealed partial class ImageSharpBackend
     private void DrawTextRun(DrawingCanvas canvas, string text, ShapedRun? shaped, FontSpec spec, float size,
         double x, double baselineY, Matrix4x4 toDevice, Color color, GlyphFitX? fit = null, double offsetX = 0)
     {
-        var run = shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
+        var run = shaped is VelloShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
-            : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0);
+            : VelloTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0);
         if (TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
         {
             return;
         }
 
-        // A rotated, skewed or stretched run, or one with color glyphs, goes through the text renderer. Its
-        // glyph cache reuses an outline built at one sub-pixel position at every other, so it is cleared before
-        // each run to keep the run's pixels independent of what was drawn before it.
-        _textCache.Clear();
         canvas.DrawText(run.TextBlock, new PointF((float)(x + offsetX), (float)baselineY), -1, Brushes.Solid(color), null);
     }
 
-    private bool TryDrawGlyphMasks(DrawingCanvas canvas, ImageSharpShapedRun run, double x, double baselineY,
+    private bool TryDrawGlyphMasks(DrawingCanvas canvas, VelloShapedRun run, double x, double baselineY,
         Matrix4x4 toDevice, Color color, GlyphFitX? fit, double offsetX)
     {
         if (Math.Abs(toDevice.M12) > GlyphFitX.ZeroTolerance * toDevice.M11
@@ -84,7 +74,7 @@ internal sealed partial class ImageSharpBackend
                 origins[i] = (pixelX, pixelY);
             }
 
-            Glyphs.GetMasks(keys.AsSpan(0, glyphs.Length), masks.AsSpan(0, glyphs.Length), GlyphBatch);
+            Glyphs.GetMasks(keys.AsSpan(0, glyphs.Length), masks.AsSpan(0, glyphs.Length));
 
             var count = 0;
             int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
@@ -120,7 +110,7 @@ internal sealed partial class ImageSharpBackend
             }
 
             canvas.Save(new DrawingOptions());
-            canvas.Fill(new GlyphRunBrush(color, placed, GlyphBatch), new RectanglePolygon(left, top, right - left, bottom - top));
+            canvas.Fill(new GlyphRunBrush(color, placed), new RectanglePolygon(left, top, right - left, bottom - top));
             canvas.Restore();
             return true;
         }

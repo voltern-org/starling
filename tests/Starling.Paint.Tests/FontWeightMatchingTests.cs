@@ -126,7 +126,7 @@ public sealed class FontWeightMatchingTests
         AddFace(registry, file: 300, new FontFaceTraits(FontRange.Single(400), FontRange.Single(75), FontFaceSlope.Upright));
         AddFace(registry, file: 500, new FontFaceTraits(FontRange.Single(400), FontRange.Single(100), FontFaceSlope.Upright));
         AddFace(registry, file: 700, new FontFaceTraits(FontRange.Single(700), FontRange.Single(100), FontFaceSlope.Upright));
-        var rasterizer = new ImageSharpCanvasRasterizer(registry);
+        var rasterizer = new VelloCanvasRasterizer(registry);
         var options = new CanvasTextOptions(RightToLeft: false, LetterSpacing: 0, WordSpacing: 0, Kerning: true);
 
         double Measure(string font) =>
@@ -204,8 +204,8 @@ public sealed class FontWeightMatchingTests
 
     private static double Width(FontFaceRegistry registry, float weight)
     {
-        using var measurer = new ImageSharpTextMeasurer(webFonts: registry);
-        return measurer.MeasureWidth("HHHHHHHHHH", 100, ImageSharpFontLookupTests.Spec(["Probe"], weight));
+        using var measurer = new VelloTextMeasurer(webFonts: registry);
+        return measurer.MeasureWidth("HHHHHHHHHH", 100, FontLookupTests.Spec(["Probe"], weight));
     }
 
     private static FontFaceRegistry Register(params int[] weights)

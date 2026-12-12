@@ -22,7 +22,7 @@ namespace Starling.Paint;
 
 /// <summary>
 /// Paint façade for the full pipeline: parse → style → layout → display list →
-/// raster. CPU paint uses managed ImageSharp.Drawing.
+/// raster. CPU paint uses Vello CPU.
 /// </summary>
 public sealed class Painter
 {
@@ -55,7 +55,7 @@ public sealed class Painter
 
     /// <summary>
     /// Run the full pipeline: build a box tree, lay it out, build a paint
-    /// display list, and rasterize it with ImageSharp.Drawing. The caller
+    /// display list, and rasterize it with Vello CPU. The caller
     /// supplies a parsed <see cref="Document"/> and the viewport size in CSS
     /// px. Pass an <paramref name="images"/> resolver to render
     /// <c>&lt;img&gt;</c> elements; without one, every <c>&lt;img&gt;</c>
@@ -151,10 +151,7 @@ public sealed class Painter
             }
             catch (Exception ex)
             {
-                // Surface failures (backend construction, WebGPU init, native
-                // shim missing, etc.) through diagnostics before unwinding so
-                // Aspire shows the full exception on the raster span instead
-                // of just a silently failed activity.
+                // Record the exception on the raster span before unwinding.
                 PainterLog.RasterBackendFailed(_log, ex, PaintBackendSelector.Selected.ToString());
                 throw;
             }
@@ -208,7 +205,7 @@ public sealed class Painter
         }
 
         AddOverlay(list, overlay);
-        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = CachesFor(webFonts) };
+        using var backend = new VelloBackend(_fonts, webFonts) { Caches = CachesFor(webFonts) };
         return backend.Render(list, viewport, scale);
     }
 
@@ -269,7 +266,7 @@ public sealed class Painter
             canvasRect: viewport,
             stickyShifts: scrollState is null ? null : scrollState.GetStickyShift,
             overlayScrollbars: OverlayScrollbarState(scrollbars, scrollState));
-        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = CachesFor(webFonts) };
+        using var backend = new VelloBackend(_fonts, webFonts) { Caches = CachesFor(webFonts) };
         return backend.Render(list, viewport, scale);
     }
 
@@ -378,14 +375,14 @@ public sealed class Painter
         // differently, so the canvas is the whole frame. A filter's halo then lies on it too.
         var canvas = new LayoutRect(viewport.X, viewport.Y, width / (double)scale, height / (double)scale);
 
-        using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false) { Caches = CachesFor(webFonts) };
+        using var backend = new VelloBackend(_fonts, webFonts) { Caches = CachesFor(webFonts) };
         backend.RenderCpuInto(list, canvas, scale, pixels, left, top, right, bottom);
         return true;
     }
 
     /// <summary>Width and height in device pixels of a CPU viewport bitmap, without painting.</summary>
     public static (int Width, int Height) CpuViewportPixelSize(double width, double height, float scale)
-        => (ImageSharpBackend.DeviceExtent(width, scale), ImageSharpBackend.DeviceExtent(height, scale));
+        => (VelloBackend.DeviceExtent(width, scale), VelloBackend.DeviceExtent(height, scale));
 
     /// <summary>
     /// Paint an existing box tree without running cascade or layout. With a

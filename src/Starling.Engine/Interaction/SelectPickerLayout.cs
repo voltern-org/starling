@@ -212,7 +212,7 @@ internal sealed class SelectPickerLayout
         }
 
         var widths = kept is not null && kept.Font == font ? kept.Widths : new Dictionary<(string, bool), double>();
-        using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
+        using var measurer = new VelloTextMeasurer(webFonts: page.WebFonts);
         var rows = HtmlSelectPicker.Rows(select);
         var labels = new string[rows.Count];
         var index = new Dictionary<Element, int>(rows.Count, ReferenceEqualityComparer.Instance);

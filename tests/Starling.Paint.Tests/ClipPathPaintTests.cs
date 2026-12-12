@@ -87,7 +87,7 @@ public sealed class ClipPathPaintTests
 
     private static RenderedBitmap RenderList(PaintList list, int width, int height)
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
     }
 
@@ -453,7 +453,7 @@ public sealed class ClipPathPaintTests
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         // Center — red (inside the 40px circle).
@@ -507,7 +507,7 @@ public sealed class ClipPathPaintTests
         var document = HtmlParser.Parse(html);
         var engine = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance);
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(new DisplayListBuilder().Build(root), new LayoutSize(400, 300));
     }
 
@@ -531,7 +531,7 @@ public sealed class ClipPathPaintTests
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         // Center (50, 50) — blue.
@@ -568,7 +568,7 @@ public sealed class ClipPathPaintTests
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         // Bottom center (50, 90) — inside the triangle.
@@ -610,7 +610,7 @@ public sealed class ClipPathPaintTests
         var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
         var dl = new DisplayListBuilder().Build(root);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(dl, new LayoutSize(400, 300));
 
         var white = ((byte)255, (byte)255, (byte)255, (byte)255);

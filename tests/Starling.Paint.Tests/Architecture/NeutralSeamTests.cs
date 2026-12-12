@@ -8,10 +8,7 @@ namespace Starling.Paint.Tests.Architecture;
 /// <summary>
 /// Guards the renderer-neutral seam: the contract types in
 /// <c>Starling.Paint.Backend</c> and <c>.DisplayList</c> —
-/// everything a non-ImageSharp backend (e.g. Vello) must implement against —
-/// must not expose any SixLabors type in their member signatures. The ImageSharp
-/// <i>adapter</i> implementations (types whose name starts with "ImageSharp") are
-/// exempt; they are allowed to use SixLabors freely behind the seam.
+/// must not expose SixLabors types in member signatures.
 /// </summary>
 [TestClass]
 public sealed class NeutralSeamTests
@@ -76,11 +73,6 @@ public sealed class NeutralSeamTests
     /// </summary>
     private static bool IsContractType(Type t)
     {
-        if (t.Name.StartsWith("ImageSharp", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
         if (t.Name.StartsWith('<'))
         {
             return false; // compiler-generated

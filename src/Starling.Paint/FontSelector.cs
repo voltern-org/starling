@@ -76,7 +76,7 @@ internal sealed class FontSelector
         // Resolving an installed family can read every face in a system font
         // collection. A primary face with all requested glyphs needs none of
         // those later families. Materialize the fallback list on its first use.
-        ImageSharpFontLookup.SetFallback(font, new FaceChainFallback(() =>
+        FontLookup.SetFallback(font, new FaceChainFallback(() =>
         {
             var faces = candidates.ToList();
             faces.Remove(primary);
@@ -127,7 +127,7 @@ internal sealed class FontSelector
             return installed;
         }
 
-        foreach (var substitute in ImageSharpFontLookup.ExpandGeneric(name))
+        foreach (var substitute in FontLookup.ExpandGeneric(name))
         {
             if (InstalledFace(substitute, selection, scratch) is { } generic)
             {
@@ -227,7 +227,7 @@ internal sealed class FontSelector
             {
                 // The emboldening stroke widens each glyph; the advance grows
                 // with it, so layout leaves room for the ink paint draws.
-                ImageSharpFontLookup.SetSyntheticBoldTracking(font, SyntheticBoldStrokeEm);
+                FontLookup.SetSyntheticBoldTracking(font, SyntheticBoldStrokeEm);
             }
 
             return font;
@@ -287,7 +287,7 @@ internal sealed class FontSelector
                 return true;
             }
 
-            if (ImageSharpFontLookup.SystemFallback is { } system)
+            if (FontLookup.SystemFallback is { } system)
             {
                 return system.TryResolve(codePoint, requestedFamily, style, culture, out family);
             }

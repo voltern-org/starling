@@ -93,7 +93,7 @@ public sealed class RetainedFrameAgreementTests
         var session = new LayoutSession(style);
         var viewport = new Size(400, 1000);
         var painter = new Painter();
-        using var measurer = new ImageSharpTextMeasurer();
+        using var measurer = new VelloTextMeasurer();
         session.LayoutFrame(document, viewport, measurer, nowMs: null);
 
         for (var round = 0; round < Rounds; round++)

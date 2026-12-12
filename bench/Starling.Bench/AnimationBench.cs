@@ -30,16 +30,8 @@ namespace Starling.Bench;
 //
 // Three phases bracket the per-frame cost:
 //   * SampleOnly — tick + read sampled values, no layout/paint. Interpolation only.
-//   * Frame — tick + layout + display-list build, NO raster. The CPU-side frame.
-//   * FrameWithRaster — Frame plus the shipped WebGPU backend render (the
-//     dominant phase the earlier config omitted): the box tree is rasterized to
-//     pixels every frame, the work the live loop actually does. The gap
-//     FrameWithRaster − Frame is the raster cost the previous AnimationBench
-//     never measured.
-//
-// Layout uses ImageSharpTextMeasurer, so text
-// is shaped into ImageSharpShapedRuns the backend reuses at paint time — the
-// faithful path, matching RasterBench and replay.
+//   * Frame — tick + layout + display-list build, without rasterization.
+//   * FrameWithRaster — Frame plus Vello CPU rasterization.
 [MemoryDiagnoser]
 public class AnimationBench
 {
@@ -53,8 +45,8 @@ public class AnimationBench
 
     private const double FrameMs = 1000.0 / 60.0;
     private static readonly Size Viewport = new(1024, 768);
-    private ImageSharpTextMeasurer _measurer = null!;
-    private ImageSharpBackend _backend = null!;
+    private VelloTextMeasurer _measurer = null!;
+    private VelloBackend _backend = null!;
 
     private Document _doc = null!;
     private StyleEngine _style = null!;
@@ -69,8 +61,8 @@ public class AnimationBench
         _doc.RecordLayoutMutations = true;
         _style = new StyleEngine(new CustomPropertyRegistry());
         _style.AddStyleSheet(CssParser.ParseStyleSheet(css));
-        _measurer = new ImageSharpTextMeasurer(FontResolver.Default);
-        _backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: true);
+        _measurer = new VelloTextMeasurer(FontResolver.Default);
+        _backend = new VelloBackend(FontResolver.Default, webFonts: null);
         _session = new LayoutSession(_style) { VerifyAgainstFullRebuild = false };
         // Warm: full build + cascade. The cascade's AnimationCompositor.Compose
         // starts the animations (OnAnimationsCascaded), so later frames just tick

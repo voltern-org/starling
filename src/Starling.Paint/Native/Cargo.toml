@@ -9,7 +9,10 @@ license = "Apache-2.0"
 crate-type = ["cdylib"]
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+moxcms = "0.8"
 vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "u8_pipeline"] }
+webp = { version = "0.3", default-features = false }
 
 [profile.release]
 strip = "symbols"

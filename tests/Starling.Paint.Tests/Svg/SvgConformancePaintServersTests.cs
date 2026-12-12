@@ -80,6 +80,25 @@ public sealed class SvgConformancePaintServersTests
             "the ramp restarts at the next tile");
     }
 
+    [Spec("svg11", U, section: "pservers.html#LinearGradientElementSpreadMethodAttribute")]
+    [SpecFact]
+    public void LinearGradient_reflect_reverses_the_ramp_on_both_sides()
+    {
+        using var img = SvgRaster.Decode("""
+            <svg width="30" height="10">
+              <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="10" x2="20" spreadMethod="reflect">
+                <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+              </linearGradient>
+              <rect width="30" height="10" fill="url(#g)"/>
+            </svg>
+            """);
+
+        SvgRaster.At(img, 1, 5).B.Should().BeGreaterThan(200);
+        SvgRaster.At(img, 8, 5).R.Should().BeGreaterThan(200);
+        SvgRaster.At(img, 21, 5).B.Should().BeGreaterThan(200);
+        SvgRaster.At(img, 28, 5).R.Should().BeGreaterThan(200);
+    }
+
     [Spec("svg11", U, section: "pservers.html#GradientStops")]
     [SpecFact]
     public void LinearGradient_inherits_stops_via_href()

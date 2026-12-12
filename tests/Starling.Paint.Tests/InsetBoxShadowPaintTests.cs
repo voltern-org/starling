@@ -20,7 +20,7 @@ namespace Starling.Paint.Tests;
 /// fills the ring between the padding edge and the inner silhouette (the
 /// padding box offset by the shadow offset and shrunk by spread), clipped to
 /// the padding box. Pixel probes drive hand-built display lists through
-/// <see cref="ImageSharpBackend"/>; builder tests check geometry + paint order.
+/// <see cref="VelloBackend"/>; builder tests check geometry + paint order.
 /// </summary>
 [TestClass]
 public sealed class InsetBoxShadowPaintTests
@@ -31,7 +31,7 @@ public sealed class InsetBoxShadowPaintTests
 
     private static RenderedBitmap Render(PaintList list, int w, int h)
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(w, h));
     }
 

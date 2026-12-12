@@ -179,7 +179,7 @@ public sealed class TransformPaintTests
         var list = new DisplayListBuilder().Build(
             root, viewport: null, styleOverride: null, images: null,
             scrollOffsets: store.GetOffset, canvasRect: null, stickyShifts: store.GetStickyShift);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(View, View));
 
         IsRed(bmp.GetPixel(100, 66)).Should().BeFalse("the receding top edge drops to y 70");

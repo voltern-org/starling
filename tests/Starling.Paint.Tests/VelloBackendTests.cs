@@ -11,21 +11,25 @@ using PaintList = Starling.Paint.DisplayList.DisplayList;
 
 namespace Starling.Paint.Tests;
 
-/// <summary>
-/// Drives <see cref="ImageSharpBackend"/> with hand-built display lists so
-/// failure modes in the backend itself surface independently of layout. The
-/// suite locks down two regressions that snuck past the engine-level renders:
-/// <list type="bullet">
-/// <item>Swapped sourceRect / destinationRect arguments to
-/// <c>DrawingCanvas.DrawImage</c>, which silently rendered nothing.</item>
-/// <item>The source image disposed inside the Mutate/Paint closure before the
-/// deferred canvas timeline rasterised it (ObjectDisposedException once the
-/// args were corrected).</item>
-/// </list>
-/// </summary>
 [TestClass]
-public sealed class ImageSharpBackendTests
+public sealed class VelloBackendTests
 {
+    [TestMethod]
+    public void Translucent_fill_preserves_coverage_across_wide_surface()
+    {
+        var list = new PaintList();
+        list.Add(new FillRect(new LayoutRect(0, 1, 65538, 1), new CssColor(9, 65, 251, 128), FillRectPixelAlignment.Preserve));
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
+        using var image = backend.Render(list, new LayoutSize(65539, 2));
+
+        foreach (var x in new[] { 0, 1023, 1024, 65535, 65537 })
+        {
+            image.GetPixel(x, 1).Should().Be(((byte)132, (byte)160, (byte)253, (byte)255));
+        }
+
+        image.GetPixel(65538, 1).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+    }
+
     [TestMethod]
     [DataRow(1f)]
     [DataRow(2f)]
@@ -42,7 +46,7 @@ public sealed class ImageSharpBackendTests
         });
         var list = new PaintList();
         list.Add(new DrawImage(new LayoutRect(0, 0, 80, 20), source));
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var image = backend.Render(list, new LayoutSize(80, 20), scale);
 
         for (var x = (int)(10 * scale); x < 70 * scale; x++)
@@ -77,7 +81,7 @@ public sealed class ImageSharpBackendTests
         var list = new PaintList();
         list.Add(new DrawImage(new LayoutRect(destX, destY, W, H), swatch));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 100));
 
         // At least half the swatch's pixels should survive bicubic resampling;
@@ -105,7 +109,7 @@ public sealed class ImageSharpBackendTests
         list.Add(new DrawImage(new LayoutRect(0, 0, 20, 20), red));
         list.Add(new DrawImage(new LayoutRect(40, 0, 20, 20), blue));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         var act = () =>
         {
             using var bmp = backend.Render(list, new LayoutSize(80, 40));
@@ -118,7 +122,7 @@ public sealed class ImageSharpBackendTests
 
     /// <summary>
     /// Renders the same text+image scene through both backends and asserts the
-    /// ImageSharp output is no longer a no-op for images: regression had
+    /// Vello output is no longer a no-op for images: regression had
     /// images missing entirely, so the destination rectangle would contain
     /// nothing but the white background.
     /// </summary>
@@ -130,7 +134,7 @@ public sealed class ImageSharpBackendTests
         var list = new PaintList();
         list.Add(new DrawImage(new LayoutRect(20, 20, 50, 30), green));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(120, 80));
 
         BitmapPixels.CountNonWhite(bmp).Should().BeGreaterThan(
@@ -139,7 +143,7 @@ public sealed class ImageSharpBackendTests
 
     /// <summary>
     /// Image draws honor the display-list transform stack through the
-    /// ImageSharp canvas state. A translated blit must move away from its
+    /// Vello canvas state. A translated blit must move away from its
     /// original bounds instead of painting at the untransformed rectangle.
     /// </summary>
     [TestMethod]
@@ -152,7 +156,7 @@ public sealed class ImageSharpBackendTests
         list.Add(new DrawImage(new LayoutRect(0, 0, 10, 10), red));
         list.Add(PopTransform.Instance);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(80, 40));
 
         bmp.GetPixel(5, 5).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255),
@@ -162,30 +166,7 @@ public sealed class ImageSharpBackendTests
     }
 
     /// <summary>
-    /// Pages that exceed wgpu's <c>maxTextureDimension2D</c> default (8192 px)
-    /// must fail before invoking <c>wgpuDeviceCreateTexture</c>. wgpu's default
-    /// uncaptured-error handler turns a CreateTexture validation error into a
-    /// process <c>abort()</c>, which no C# try/catch can intercept.
-    /// </summary>
-    [TestMethod]
-    public void Oversized_viewport_fails_before_allocating_gpu_texture()
-    {
-        var list = new PaintList();
-        list.Add(new FillRect(new LayoutRect(0, 0, 100, 100), new Starling.Css.Values.CssColor(0, 0, 255, 255), FillRectPixelAlignment.Preserve));
-
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: true);
-
-        Action act = () =>
-        {
-            using var bmp = backend.Render(list, new LayoutSize(1024, 9000));
-        };
-
-        act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*exceeds*8192*");
-    }
-
-    /// <summary>
-    /// Identity-transform text renders through ImageSharp's prepared text
+    /// Identity-transform text renders through Vello's prepared text
     /// path so color/layered glyphs keep their own paints. This pins the
     /// visible side: text must still leave non-background pixels on the
     /// canvas, so a future text-path refactor cannot silently become a no-op.
@@ -204,7 +185,7 @@ public sealed class ImageSharpBackendTests
             Font = FontSpec.Default,
         });
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 60));
 
         BitmapPixels.CountNonWhite(bmp).Should().BeGreaterThan(0,
@@ -216,7 +197,7 @@ public sealed class ImageSharpBackendTests
     [DataRow(2f)]
     public void Upright_text_preserves_subpixel_position_when_scrolled(float scale)
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var integral = Render(12);
         using var actual = Render(12.2);
         using var scrolled = Render(12.2, left: 4);
@@ -273,7 +254,7 @@ public sealed class ImageSharpBackendTests
         var integralList = new PaintList();
         integralList.Add(shadow with { OffsetX = 1 });
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var actual = backend.Render(actualList, new LayoutSize(80, 50), scale);
         using var expected = backend.Render(expectedList, new LayoutSize(80, 50), scale);
         using var integral = backend.Render(integralList, new LayoutSize(80, 50), scale);
@@ -323,7 +304,7 @@ public sealed class ImageSharpBackendTests
         mask.Add(new FillRect(box, black, FillRectPixelAlignment.Preserve));
         mask.Add(PopMask.Instance);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var expected = backend.Render(foreground, new LayoutSize(80, 50), scale);
         using var actual = backend.Render(mask, new LayoutSize(80, 50), scale);
 
@@ -359,9 +340,9 @@ public sealed class ImageSharpBackendTests
         var elsewhere = new PaintList();
         elsewhere.Add(Hello(40.85, 50.4));
 
-        using var fresh = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var fresh = new VelloBackend(FontResolver.Default, webFonts: null);
         using var expected = fresh.Render(first, new LayoutSize(220, 90));
-        using var warmed = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var warmed = new VelloBackend(FontResolver.Default, webFonts: null);
         using (warmed.Render(elsewhere, new LayoutSize(220, 90)))
         {
         }
@@ -378,7 +359,7 @@ public sealed class ImageSharpBackendTests
     [TestMethod]
     public void Variable_font_text_paints_at_the_requested_weight()
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
 
         int InkAtWeight(float weight)
         {
@@ -422,7 +403,7 @@ public sealed class ImageSharpBackendTests
             Font = FontSpec.Default,
         });
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 80));
 
         BitmapPixels.CountExact(bmp, 255, 0, 0).Should().BeGreaterThan(
@@ -456,7 +437,7 @@ public sealed class ImageSharpBackendTests
             Font = FontSpec.Default,
         });
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         RenderedBitmap? bmp = null;
         var act = () => bmp = backend.Render(list, new LayoutSize(200, 80));
         act.Should().NotThrow();
@@ -487,7 +468,7 @@ public sealed class ImageSharpBackendTests
             Font = FontSpec.Default,
         });
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 80));
 
         BitmapPixels.CountExact(bmp, 255, 0, 0).Should().BeGreaterThan(
@@ -515,7 +496,7 @@ public sealed class ImageSharpBackendTests
             Font = FontSpec.Default,
         });
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         RenderedBitmap? bmp = null;
         var act = () => bmp = backend.Render(list, new LayoutSize(200, 80));
         act.Should().NotThrow("the blurred-shadow off-screen path must not throw");
@@ -550,7 +531,7 @@ public sealed class ImageSharpBackendTests
                 Font = FontSpec.Default,
             });
 
-            using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+            using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
             using var bmp = backend.Render(list, new LayoutSize(560, 280));
             var ink = 0d;
             for (var y = 0; y < bmp.Height; y++)
@@ -589,7 +570,7 @@ public sealed class ImageSharpBackendTests
             Font = FontSpec.Default,
         });
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         var act = () =>
         {
             using var bmp = backend.Render(list, new LayoutSize(200, 80));
@@ -600,7 +581,7 @@ public sealed class ImageSharpBackendTests
 
     /// <summary>
     /// A layout-sized image draw far below the viewport (the github.com
-    /// geometry) must be culled. ImageSharp otherwise resizes the source to the
+    /// geometry) must be culled. Vello otherwise resizes the source to the
     /// full destination size and throws InvalidMemoryOperationException when
     /// the lazy canvas timeline rasterizes.
     /// </summary>
@@ -611,7 +592,7 @@ public sealed class ImageSharpBackendTests
         var list = new PaintList();
         list.Add(new DrawImage(new LayoutRect(0, 676_000, 1_000_000, 853_659), red));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         RenderedBitmap? bmp = null;
         var act = () => bmp = backend.Render(list, new LayoutSize(1280, 800));
 
@@ -654,7 +635,7 @@ public sealed class ImageSharpBackendTests
         var list = new PaintList();
         list.Add(new DrawImage(new LayoutRect(1050, 520, 400, 400), grid));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutRect(1000, 500, 300, 300), scale: 2f);
 
         var (r, g, b, a) = bmp.GetPixel(400, 540);
@@ -678,7 +659,7 @@ public sealed class ImageSharpBackendTests
         list.Add(new DrawImage(new LayoutRect(900, 40, 20, 20), red));
         list.Add(PopFilter.Instance);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(1280, 100));
 
         bmp.GetPixel(910, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
@@ -711,7 +692,7 @@ public sealed class ImageSharpBackendTests
         using var mask = Checkerboard();
         var list = LayerScene(kind, new LayoutRect(0, 0, 200, 200), mask);
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var full = backend.Render(list, new LayoutRect(0, 0, 200, 200), scale);
         using var part = backend.Render(list, new LayoutRect(120, 70, 200, 200), scale);
 
@@ -754,7 +735,7 @@ public sealed class ImageSharpBackendTests
         var list = LayerScene(kind, new LayoutRect(0, 100_000, 4000, 4000), mask);
         list.Add(new FillRect(new LayoutRect(10, 10, 20, 20), new CssColor(0, 0, 255, 255), FillRectPixelAlignment.Preserve));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 100));
 
         bmp.GetPixel(20, 20).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));

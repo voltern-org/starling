@@ -199,7 +199,7 @@ public sealed class ListMarkerPaintTests
         var engine = new LayoutEngine(style, DefaultTextMeasurer.Instance, images);
         var root = engine.LayoutDocument(document, new LayoutSize(200, 40));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: images);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(200, 40));
     }
 

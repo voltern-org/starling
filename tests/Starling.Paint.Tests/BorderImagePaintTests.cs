@@ -261,7 +261,7 @@ public sealed class BorderImagePaintTests
             : new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance, images);
         var root = engine.LayoutDocument(document, new LayoutSize(width, height));
         var list = new DisplayListBuilder().Build(root, styleOverride: null, images: images);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new LayoutSize(width, height));
     }
 

@@ -3,11 +3,11 @@ using System.Globalization;
 using AwesomeAssertions;
 using SixLabors.Fonts;
 using SixLabors.Fonts.Unicode;
-using SixLabors.ImageSharp.Drawing.Text;
 using Starling.Common.Text;
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
 using Starling.Layout.Text;
+using Starling.Paint.Vello;
 using Starling.Spec;
 namespace Starling.Paint.Tests;
 
@@ -16,7 +16,7 @@ namespace Starling.Paint.Tests;
 /// families, CSS generic families, web font faces and their fallback.
 /// </summary>
 [TestClass]
-public sealed class ImageSharpFontLookupTests
+public sealed class FontLookupTests
 {
     private const float Size = 16f;
 
@@ -261,7 +261,7 @@ public sealed class ImageSharpFontLookupTests
     {
         try
         {
-            foreach (var name in ImageSharpFontLookup.ExpandGeneric("sans-serif"))
+            foreach (var name in FontLookup.ExpandGeneric("sans-serif"))
             {
                 if (SystemFonts.Collection.TryGet(name, out var family))
                 {
@@ -320,7 +320,7 @@ public sealed class ImageSharpFontLookupTests
 
         // Geist covers Latin and lacks Greek capital gamma. The Greek subset
         // precedes Geist but cannot be primary because it omits the space.
-        var text = new TextBlock("AΓ", ImageSharpFontLookup.BaselineTextOptions(font));
+        var text = new TextBlock("AΓ", FontLookup.BaselineTextOptions(font));
         var glyphs = text.Measure(-1).GetGlyphMetrics().Span;
         glyphs.Length.Should().Be(2);
         glyphs[0].Font.Family.Name.Should().Be("Geist");
@@ -472,7 +472,7 @@ public sealed class ImageSharpFontLookupTests
             var font = selector.Resolve(spec, Size);
 
             font.Family.Name.Should().Be("Geist");
-            TextMeasurer.MeasureAdvance("Hello", ImageSharpFontLookup.BaselineTextOptions(font)).Width
+            TextMeasurer.MeasureAdvance("Hello", FontLookup.BaselineTextOptions(font)).Width
                 .Should().BeGreaterThan(0);
         }
     }
@@ -487,7 +487,7 @@ public sealed class ImageSharpFontLookupTests
     {
         if (!InstalledFamilyFailsToLoad("PingFang SC")) { Assert.Inconclusive("PingFang SC is not installed, or it loads on this host"); return; }
 
-        using var measurer = new ImageSharpTextMeasurer();
+        using var measurer = new VelloTextMeasurer();
         const string Text = "你好，世界 Hello";
 
         measurer.MeasureWidth(Text, Size, Spec(["PingFang SC", "Geist"]))
@@ -532,7 +532,7 @@ public sealed class ImageSharpFontLookupTests
 
     private static byte[] BundledFontBytes(string fileName)
     {
-        var asm = typeof(ImageSharpFontLookup).Assembly;
+        var asm = typeof(FontLookup).Assembly;
         var res = asm.GetManifestResourceNames()
             .First(n => n.EndsWith(fileName, StringComparison.OrdinalIgnoreCase));
         using var stream = asm.GetManifestResourceStream(res)!;
@@ -577,7 +577,7 @@ public sealed class ImageSharpFontLookupTests
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
     public void Variable_font_is_measured_at_the_requested_weight()
     {
-        using var measurer = new ImageSharpTextMeasurer();
+        using var measurer = new VelloTextMeasurer();
 
         var light = measurer.MeasureWidth(StemText, Size, GeistAtWeight(200));
         var black = measurer.MeasureWidth(StemText, Size, GeistAtWeight(900));
@@ -596,7 +596,7 @@ public sealed class ImageSharpFontLookupTests
     {
         using var registry = new FontFaceRegistry();
         registry.TryAdd(Face("Alias"), BundledFontBytes("Geist-Variable.ttf")).Should().BeTrue();
-        using var measurer = new ImageSharpTextMeasurer(webFonts: registry);
+        using var measurer = new VelloTextMeasurer(webFonts: registry);
 
         measurer.MeasureWidth(StemText, Size, Spec(["Alias"], 900))
             .Should().Be(measurer.MeasureWidth(StemText, Size, GeistAtWeight(900)))
@@ -607,7 +607,7 @@ public sealed class ImageSharpFontLookupTests
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-optical-sizing-def")]
     public void Opsz_variation_leaves_a_font_without_the_axis_unchanged()
     {
-        using var measurer = new ImageSharpTextMeasurer();
+        using var measurer = new VelloTextMeasurer();
         var withOpsz = Spec(["Geist"], variations: [new Starling.Layout.Text.FontVariation("opsz", 48)]);
 
         measurer.MeasureWidth(StemText, Size, withOpsz)
@@ -618,7 +618,7 @@ public sealed class ImageSharpFontLookupTests
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
     public void Weight_outside_the_axis_range_is_clamped_to_the_range()
     {
-        using var measurer = new ImageSharpTextMeasurer();
+        using var measurer = new VelloTextMeasurer();
 
         measurer.MeasureWidth(StemText, Size, GeistAtWeight(1000))
             .Should().Be(measurer.MeasureWidth(StemText, Size, GeistAtWeight(900)));
@@ -677,8 +677,7 @@ public sealed class ImageSharpFontLookupTests
     private static double ContourArea(Font font, int glyph)
     {
         var area = 0d;
-        foreach (var path in TextBuilder.GeneratePaths([(ushort)glyph], [System.Numerics.Vector2.Zero], new GlyphOptions { Font = font })
-            .SelectMany(p => p.Flatten()))
+        foreach (var path in TextPathRenderer.Outline(font, (ushort)glyph).Flatten())
         {
             var points = path.Points.Span;
             for (var i = 0; i < points.Length; i++)

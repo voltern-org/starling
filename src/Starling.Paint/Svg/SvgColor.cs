@@ -1,11 +1,10 @@
 using System.Globalization;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
 /// <summary>
-/// Parses SVG/CSS color values into ImageSharp <see cref="Color"/>s. Supports
+/// Parses SVG/CSS color values into <see cref="Color"/>s. Supports
 /// the subset real-world icons use: <c>#rgb</c> / <c>#rrggbb</c> hex,
 /// <c>rgb()</c> / <c>rgba()</c> functional notation, the CSS named colors,
 /// <c>currentColor</c> (resolved against a supplied current color), and
@@ -65,7 +64,7 @@ internal static class SvgColor
             return TryParseRgbFunc(s, out color);
         }
 
-        return TryParseNamed(s, out color);
+        return Color.TryParse(s, out color);
     }
 
     private static bool TryParseHex(string s, out Color color)
@@ -332,9 +331,4 @@ internal static class SvgColor
 
         return p;
     }
-
-    private static bool TryParseNamed(string s, out Color color)
-        // ImageSharp's Color.TryParse resolves the CSS/SVG named colors
-        // (e.g. "red", "cornflowerblue", "darkslategray") as well as hex.
-        => Color.TryParse(s, out color);
 }

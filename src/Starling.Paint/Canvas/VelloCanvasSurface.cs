@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Canvas;
 
 /// <summary>
 /// A canvas bitmap stored as straight-alpha RGBA bytes. Every drawing
-/// operation rasterizes a coverage mask with ImageSharp.Drawing, fills it with
+/// operation rasterizes a coverage mask with Vello, fills it with
 /// the paint, draws the shadow and then composites the result.
 /// </summary>
-internal sealed class ImageSharpCanvasSurface : ICanvasSurface
+internal sealed class VelloCanvasSurface : ICanvasSurface
 {
     private const double MaxShadowOffset = 3e7;
 
-    private readonly ImageSharpCanvasRasterizer _rasterizer;
+    private readonly VelloCanvasRasterizer _rasterizer;
     private readonly byte[] _pixels;
     private readonly bool _opaque;
     private DecodedImage? _snapshot;
 
-    public ImageSharpCanvasSurface(ImageSharpCanvasRasterizer rasterizer, int width, int height, bool opaque)
+    public VelloCanvasSurface(VelloCanvasRasterizer rasterizer, int width, int height, bool opaque)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);

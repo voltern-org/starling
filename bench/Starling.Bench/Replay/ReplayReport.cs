@@ -189,7 +189,7 @@ internal static class ReplayReport
             + "and a layout number is not a raster number. For browser feel, p95 and p99 matter more than the mean.");
         sb.AppendLine();
         sb.AppendLine("**Scope labels:** `full-frame` = animation tick + layout + display-list + raster. "
-            + "`layout` = box tree + text measure. `raster` = draw the paint list to pixels (pure-CPU backend). "
+            + "`layout` = box tree + text measure. `raster` = draw the paint list to pixels. "
             + "`style` = the cascade. Frame budgets: 16.67 ms at 60 frames per second, 8.33 ms at 120.");
         sb.AppendLine();
 
@@ -244,7 +244,7 @@ internal static class ReplayReport
                 page = r.Page;
                 sb.AppendLine($"### {page}");
                 sb.AppendLine();
-                sb.AppendLine($"_{r.FrameCount} frames ({r.WarmupFrames} warmup), {Ms(r.FrameDeltaMs)} ms/frame, backend `{r.PaintBackend}`._");
+                sb.AppendLine($"_{r.FrameCount} frames ({r.WarmupFrames} warmup), {Ms(r.FrameDeltaMs)} ms/frame._");
                 sb.AppendLine();
                 sb.AppendLine("| Scope | frame p50 | frame p95 | frame p99 | drop&gt;16.7 | drop&gt;8.3 | alloc/frame | layout p95 | raster p95 | text meas/frame | shape cache hit |");
                 sb.AppendLine("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|");
@@ -253,7 +253,7 @@ internal static class ReplayReport
             var frame = r.Phases.GetValueOrDefault("frame");
             var layout = r.Phases.TryGetValue("layout", out var l) ? Ms(l.P95Ms) : "—";
             var raster = r.Phases.TryGetValue("raster", out var ra) ? Ms(ra.P95Ms) : "—";
-            var scope = r.ScopeLabel + (r.RasterEnabled ? "" : " (no raster)");
+            var scope = r.ScopeLabel + (r.RasterEnabled ? $" (`{r.PaintBackend}`)" : " (no raster)");
             sb.AppendLine(
                 $"| {scope} | {Ms(frame.P50Ms)} | **{Ms(frame.P95Ms)}** | {Ms(frame.P99Ms)} | "
                 + $"{frame.DroppedOver16_67ms} | {frame.DroppedOver8_33ms} | {Bytes(frame.MeanAllocBytes)} | "

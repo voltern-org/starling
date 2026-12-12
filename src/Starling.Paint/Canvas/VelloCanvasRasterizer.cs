@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
 using SixLabors.Fonts;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.Drawing.Processing;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 using Starling.Common.Canvas;
 using Starling.Common.Image;
 using Starling.Layout.Text;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Canvas;
 
@@ -20,7 +13,7 @@ namespace Starling.Paint.Canvas;
 /// canvas finds the same bundled, system and <c>@font-face</c> fonts as text
 /// in the page.
 /// </summary>
-public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
+public sealed class VelloCanvasRasterizer : ICanvasRasterizer
 {
     /// <summary>The largest size a glyph outline is built at. Larger text
     /// scales this outline, so a huge font size costs no more than this one.</summary>
@@ -30,12 +23,12 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
 
     /// <summary>Creates a rasterizer that also finds the page's web fonts.</summary>
     /// <param name="webFonts">The page's <c>@font-face</c> fonts, or null for none.</param>
-    public ImageSharpCanvasRasterizer(FontFaceRegistry? webFonts)
+    public VelloCanvasRasterizer(FontFaceRegistry? webFonts)
     {
         _webFonts = webFonts;
     }
 
-    public ICanvasSurface CreateSurface(int width, int height, bool opaque) => new ImageSharpCanvasSurface(this, width, height, opaque);
+    public ICanvasSurface CreateSurface(int width, int height, bool opaque) => new VelloCanvasSurface(this, width, height, opaque);
 
     public CanvasTextMeasure MeasureText(string text, CanvasFont font, CanvasTextOptions options)
     {
@@ -83,28 +76,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     public byte[] Encode(DecodedImage image, CanvasImageFormat format, double? quality)
     {
         ArgumentNullException.ThrowIfNull(image);
-        using var bitmap = SixLabors.ImageSharp.Image.LoadPixelData<Rgba32>(image.Pixels.Span, image.Width, image.Height);
-        using var output = new MemoryStream();
-        var level = quality is { } q && q >= 0 && q <= 1 ? (int?)Math.Round(q * 100) : null;
-        switch (format)
-        {
-            case CanvasImageFormat.Jpeg:
-                // JPEG has no alpha: canvas serialization composites onto opaque black.
-                using (var opaque = bitmap.Clone(context => context.BackgroundColor(Color.Black)))
-                {
-                    opaque.SaveAsJpeg(output, new JpegEncoder { Quality = level ?? 92 });
-                }
-
-                break;
-            case CanvasImageFormat.Webp:
-                bitmap.SaveAsWebp(output, new WebpEncoder { FileFormat = WebpFileFormatType.Lossy, Quality = level ?? 80 });
-                break;
-            default:
-                bitmap.SaveAsPng(output, new PngEncoder());
-                break;
-        }
-
-        return output.ToArray();
+        return RasterImageEncoder.Encode(image, format, quality);
     }
 
     /// <summary>Device-space bounds that hold every pixel the text can touch.</summary>
@@ -132,26 +104,17 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     internal CanvasCoverage RasterizeText(Rectangle area, CanvasTextRun run, CanvasStrokeStyle? stroke, CanvasMatrix transform)
     {
         var (font, factor) = ResolveFont(run.Font);
-        var plain = TextOptions(font, run.Font, run.Options);
-        var options = new RichTextOptions(font)
-        {
-            TextBaseline = plain.TextBaseline,
-            FontFallbackResolver = plain.FontFallbackResolver,
-            TextDirection = plain.TextDirection,
-            KerningMode = plain.KerningMode,
-            Tracking = plain.Tracking,
-        };
+        var options = TextOptions(font, run.Font, run.Options);
         var toDevice = CanvasGeometry.ToMatrix(RunTransform(run, transform, factor));
-        return CanvasCoverage.Rasterize(area, toDevice, IntersectionRule.NonZero, canvas =>
+        return CanvasCoverage.RasterizeText(area, toDevice, canvas =>
         {
-            var white = Brushes.Solid(Color.White);
             if (stroke is null)
             {
-                canvas.DrawText(options, run.Text, white, null);
+                canvas.DrawText(options, run.Text, Brushes.Solid(Color.White), null);
                 return;
             }
 
-            var pen = new SolidPen(new PenOptions(Color.White, (float)(Math.Min(stroke.LineWidth, CanvasGeometry.MaxLineWidth) / factor))
+            var pen = Pens.Solid(Color.White, (float)(Math.Min(stroke.LineWidth, CanvasGeometry.MaxLineWidth) / factor)) with
             {
                 StrokeOptions = new StrokeOptions
                 {
@@ -169,7 +132,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
                     },
                     MiterLimit = stroke.MiterLimit,
                 },
-            });
+            };
             canvas.DrawText(options, run.Text, null, pen);
         });
     }
@@ -183,10 +146,10 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     private static TextOptions TextOptions(Font font, CanvasFont requested, CanvasTextOptions options) => new(font)
     {
         TextBaseline = TextBaseline.Alphabetic,
-        FontFallbackResolver = ImageSharpFontLookup.FallbackFor(font),
+        FontFallbackResolver = FontLookup.FallbackFor(font),
         TextDirection = options.RightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight,
         KerningMode = options.Kerning ? KerningMode.Standard : KerningMode.None,
-        Tracking = (requested.SizePx > 0 ? (float)(options.LetterSpacing / requested.SizePx) : 0) + ImageSharpFontLookup.SyntheticBoldTracking(font),
+        Tracking = (requested.SizePx > 0 ? (float)(options.LetterSpacing / requested.SizePx) : 0) + FontLookup.SyntheticBoldTracking(font),
     };
 
     // The font at its outline size, and the factor from that size to the requested one.

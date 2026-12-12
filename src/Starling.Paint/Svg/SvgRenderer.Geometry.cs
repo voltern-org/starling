@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
@@ -134,7 +133,7 @@ internal static partial class SvgRenderer
         => SvgPathParser.Parse(data) is { } path ? Region(path, evenOdd, transform) : ClipShape.Empty.Instance;
 
     // Flattened to contours, so hit testing and paint fill the same polygons.
-    internal static ClipShape Region(IPath path, bool evenOdd, Matrix3x2 transform)
+    internal static ClipShape Region(VectorPath path, bool evenOdd, Matrix3x2 transform)
     {
         var contours = new List<IReadOnlyList<(double X, double Y)>>();
         foreach (var simple in path.Flatten())
@@ -148,7 +147,7 @@ internal static partial class SvgRenderer
             var contour = new (double X, double Y)[points.Length];
             for (var i = 0; i < points.Length; i++)
             {
-                var p = Vector2.Transform(points[i], transform);
+                var p = Vector2.Transform(points[i].ToVector2(), transform);
                 contour[i] = (p.X, p.Y);
             }
 
@@ -436,7 +435,7 @@ internal static partial class SvgRenderer
     private static bool HasStroke(SvgStyle style) => style.Stroke is not null || style.StrokeRef is not null;
 
     // The shape's cached fill and stroke areas serve when it has one.
-    private static bool HitsArea(SvgNode.Shape? shape, IPath path, Matrix3x2 transform, Vector2 point, SvgStyle style, SvgPointerEvents pointerEvents,
+    private static bool HitsArea(SvgNode.Shape? shape, VectorPath path, Matrix3x2 transform, Vector2 point, SvgStyle style, SvgPointerEvents pointerEvents,
         bool hasFill, bool hasStroke, bool nonScalingStroke)
     {
         if (!Matrix3x2.Invert(transform, out var inverse))
@@ -488,15 +487,15 @@ internal static partial class SvgRenderer
 
     /// <summary>The outline of the area the style strokes along <paramref name="path"/>,
     /// with its width, caps, joins, miter limit and dashes.</summary>
-    internal static IPath StrokeOutline(IPath path, SvgStyle style)
+    internal static VectorPath StrokeOutline(VectorPath path, SvgStyle style)
         => BuildPen(Color.Black, style, style.StrokeWidth).GeneratePath(path);
 
     /// <summary>True when <paramref name="point"/>, in the path's space, is in its fill area.</summary>
-    internal static bool FillContains(IPath path, bool evenOdd, Vector2 point)
+    internal static bool FillContains(VectorPath path, bool evenOdd, Vector2 point)
         => Region(path, evenOdd, Matrix3x2.Identity).Contains(point.X, point.Y);
 
     /// <summary>The length of the flattened outline, closing segments included.</summary>
-    internal static double OutlineLength(IPath path)
+    internal static double OutlineLength(VectorPath path)
     {
         var length = 0d;
         foreach (var (from, to) in Segments(path))
@@ -509,7 +508,7 @@ internal static partial class SvgRenderer
 
     /// <summary>The outline point <paramref name="distance"/> along the flattened
     /// outline, clamped to its ends; null for an empty outline.</summary>
-    internal static Vector2? PointAlong(IPath path, double distance)
+    internal static Vector2? PointAlong(VectorPath path, double distance)
     {
         Vector2? last = null;
         var remaining = Math.Max(0, distance);
@@ -529,7 +528,7 @@ internal static partial class SvgRenderer
         return last;
     }
 
-    private static IEnumerable<(Vector2 From, Vector2 To)> Segments(IPath path)
+    private static IEnumerable<(Vector2 From, Vector2 To)> Segments(VectorPath path)
     {
         foreach (var simple in path.Flatten())
         {

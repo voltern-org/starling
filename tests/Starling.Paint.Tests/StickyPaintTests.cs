@@ -47,7 +47,7 @@ public sealed class StickyPaintTests
         var dl = new DisplayListBuilder().Build(
             root, viewport: null, styleOverride: null, images: null,
             scrollOffsets: store.GetOffset, canvasRect: null, stickyShifts: store.GetStickyShift);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(dl, new LayoutSize(200, 150));
     }
 

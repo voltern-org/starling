@@ -2,7 +2,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
-using SixLabors.ImageSharp;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -10,6 +9,7 @@ using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout.Tree;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
@@ -977,7 +977,7 @@ public sealed class InlineSvgScene
 /// <see cref="StrokeWidth"/> is in user units.
 /// </summary>
 public sealed record SvgElementGeometry(
-    Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, Matrix3x2 UserToNearestViewport, SixLabors.ImageSharp.Drawing.IPath? Path, bool EvenOdd, float StrokeWidth)
+    Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, Matrix3x2 UserToNearestViewport, VectorPath? Path, bool EvenOdd, float StrokeWidth)
 {
     /// <summary>The length of the outline; 0 for an element that is not a shape.</summary>
     public double TotalLength => Path is null ? 0 : SvgRenderer.OutlineLength(Path);

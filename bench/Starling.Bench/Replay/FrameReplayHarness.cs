@@ -16,9 +16,7 @@ public sealed record ReplayOptions
     public double FrameDeltaMs { get; init; } = 1000.0 / 60.0;
     public bool Incremental { get; init; } = true;
     public bool RunRaster { get; init; } = true;
-    // Device pixel scale handed to the backend each frame. 1.0 = logical pixels;
-    // 2.0 doubles each dimension, which quadruples the raster
-    // surface (and its GPU readback) — a real per-frame cost worth measuring.
+    // A scale of 2 doubles each dimension and quadruples the raster area.
     public float Scale { get; init; } = 1.0f;
 }
 
@@ -36,7 +34,7 @@ public sealed class FrameReplayHarness : IDisposable
     private readonly ReplayScenario _scenario;
     private readonly ReplayOptions _options;
     private readonly CountingTextMeasurer _measurer;
-    private readonly ImageSharpBackend _backend;
+    private readonly VelloBackend _backend;
     private readonly LayoutSession? _session;
 
     public FrameReplayHarness(ReplayScenario scenario, ReplayOptions options)
@@ -45,11 +43,8 @@ public sealed class FrameReplayHarness : IDisposable
         ArgumentNullException.ThrowIfNull(options);
         _scenario = scenario;
         _options = options;
-        _measurer = new CountingTextMeasurer(new ImageSharpTextMeasurer(FontResolver.Default));
-        // Opt-in WebGPU backend, constructed once and reused across frames so
-        // per-frame backend-init noise stays out of the raster numbers. The host
-        // must expose a working WebGPU adapter or Render throws.
-        _backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: true);
+        _measurer = new CountingTextMeasurer(new VelloTextMeasurer(FontResolver.Default));
+        _backend = new VelloBackend(FontResolver.Default, webFonts: null);
         _session = options.Incremental ? new LayoutSession(scenario.Style) : null;
     }
 
@@ -139,7 +134,7 @@ public sealed class FrameReplayHarness : IDisposable
             FrameCount = n,
             WarmupFrames = _options.WarmupFrames,
             FrameDeltaMs = _options.FrameDeltaMs,
-            PaintBackend = _options.RunRaster ? "imagesharp-webgpu" : "none",
+            PaintBackend = _options.RunRaster ? _backend.Name : "none",
             RasterEnabled = _options.RunRaster,
             Scale = _options.Scale,
             CapturedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),

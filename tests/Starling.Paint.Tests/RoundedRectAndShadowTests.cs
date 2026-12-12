@@ -16,7 +16,7 @@ namespace Starling.Paint.Tests;
 /// <summary>
 /// Pixel probes for wp:M5-css-14 — <c>border-radius</c> rounded fills and
 /// <c>box-shadow</c> outer drop shadows, driven through
-/// <see cref="ImageSharpBackend"/> with hand-built display lists so the paint
+/// <see cref="VelloBackend"/> with hand-built display lists so the paint
 /// behaviour is exercised independently of layout.
 /// </summary>
 [TestClass]
@@ -47,7 +47,7 @@ public sealed class RoundedRectAndShadowTests
         var list = new PaintList();
         list.Add(new FillRoundedRect(new LayoutRect(boxX, boxY, boxW, boxH), radii, Red));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(160, 160));
 
         // Extreme corner pixel — well inside the 24px corner quadrant — is cut.
@@ -80,7 +80,7 @@ public sealed class RoundedRectAndShadowTests
         var list = new PaintList();
         list.Add(new DrawBoxShadow(box, CornerRadii.None, OffsetX: 12, OffsetY: 12, Blur: 8, Spread: 0, shadowColor, Inset: false));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 200));
 
         // A point just below-right of the box, inside the offset shadow.
@@ -110,7 +110,7 @@ public sealed class RoundedRectAndShadowTests
         // silhouette, so corner rounding is directly observable.
         list.Add(new DrawBoxShadow(box, radii, OffsetX: 0, OffsetY: 0, Blur: 0, Spread: 0, shadowColor, Inset: false));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(220, 220));
 
         // The extreme corner of the box's bounding square is outside the rounded

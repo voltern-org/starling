@@ -11,9 +11,7 @@ namespace Starling.Bench;
 
 // Full HTML+CSS → DOM → cascade → layout → display list pipeline on the
 // vendored `nginx.org` snapshot.
-// Stops at the display list — raster timings vary by host (CPU/GPU) and
-// would make this bench machine-dependent. Use this as the holistic
-// regression signal; the per-stage benches localize the cause.
+// RasterBench measures rasterization separately.
 [MemoryDiagnoser]
 public class EndToEndBench
 {

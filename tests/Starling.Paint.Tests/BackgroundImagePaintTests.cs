@@ -149,7 +149,7 @@ public sealed class BackgroundImagePaintTests
 
     private static RenderedBitmap Render(Starling.Paint.DisplayList.DisplayList list, int width, int height)
     {
-        using var backend = new Starling.Paint.Backend.ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new Starling.Paint.Backend.VelloBackend(FontResolver.Default, webFonts: null);
         return backend.Render(list, new Size(width, height));
     }
 

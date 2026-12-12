@@ -5,8 +5,7 @@ namespace Starling.Paint.Backend;
 
 internal enum PaintBackendKind
 {
-    ImageSharp,
-    ImageSharpWebGpu,
+    VelloCpu,
     NeutralStub,
 }
 
@@ -15,9 +14,6 @@ internal enum PaintBackendKind
 /// backend and text measurer so layout and raster never disagree within a
 /// single render.
 /// <para>
-/// The default is the ImageSharp.Drawing CPU rasterizer (equivalent to
-/// <c>STARLING_PAINT_BACKEND=imagesharp</c>). The WebGPU target
-/// (<c>STARLING_PAINT_BACKEND=imagesharp-webgpu</c>) is opt-in.
 /// Any other non-empty value is rejected loudly rather than silently falling
 /// back, so a typo in an Aspire manifest or CI matrix surfaces immediately.
 /// </para>
@@ -36,16 +32,15 @@ internal static class PaintBackendSelector
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return PaintBackendKind.ImageSharp;
+            return PaintBackendKind.VelloCpu;
         }
 
         return raw.Trim().ToLowerInvariant() switch
         {
-            "imagesharp" => PaintBackendKind.ImageSharp,
-            "imagesharp-webgpu" or "imagesharp-gpu" => PaintBackendKind.ImageSharpWebGpu,
+            "vello-cpu" => PaintBackendKind.VelloCpu,
             "neutral-stub" => PaintBackendKind.NeutralStub,
             _ => throw new InvalidOperationException(
-                $"{EnvVar}='{raw}' is not a recognised paint backend. Allowed values: 'imagesharp', 'imagesharp-webgpu'."),
+                $"{EnvVar}='{raw}' is not a recognised paint backend. Allowed values: 'vello-cpu'."),
         };
     }
 
@@ -53,10 +48,10 @@ internal static class PaintBackendSelector
     internal static IPaintBackendFactory Factory => FactoryFor(Selected);
 
     /// <summary>Single registration point: map each backend kind to its factory.
-    /// A non-ImageSharp backend adds an arm here.</summary>
+    /// A non-VelloCpu backend adds an arm here.</summary>
     private static readonly ConcurrentDictionary<PaintBackendKind, IPaintBackendFactory> Registered = new();
 
-    /// <summary>Register an externally-provided backend factory (a non-ImageSharp
+    /// <summary>Register an externally-provided backend factory (a non-VelloCpu
     /// backend living in its own assembly). This is the plug-in point a second
     /// renderer uses; the registered factory takes precedence for its kind.</summary>
     internal static void RegisterFactory(IPaintBackendFactory factory)
@@ -75,10 +70,9 @@ internal static class PaintBackendSelector
 
         return kind switch
         {
-            PaintBackendKind.ImageSharp => new ImageSharpPaintBackendFactory(useWebGpu: false),
-            PaintBackendKind.ImageSharpWebGpu => new ImageSharpPaintBackendFactory(useWebGpu: true),
+            PaintBackendKind.VelloCpu => new VelloPaintBackendFactory(),
             _ => throw new InvalidOperationException(
-                $"No paint backend registered for {kind}. A non-ImageSharp backend must call RegisterFactory."),
+                $"No paint backend registered for {kind}. A non-VelloCpu backend must call RegisterFactory."),
         };
     }
 

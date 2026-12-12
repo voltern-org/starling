@@ -1,24 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 using Starling.Codecs;
 using Starling.Common.Image;
+using Starling.Paint.Vello;
 using ImageFormat = Starling.Codecs.ImageFormat;
 
 namespace Starling.Paint;
 
 public static class RasterImageDecoder
 {
-    private static readonly DecoderOptions FirstFrame = new()
-    {
-        MaxFrames = 1,
-        SkipMetadata = true,
-        ColorProfileHandling = ColorProfileHandling.Convert,
-    };
-
     /// <summary>Decodes the first raster frame to straight RGBA pixels. The caller owns the result.</summary>
     public static DecodedImage Decode(ReadOnlyMemory<byte> bytes)
     {
@@ -43,37 +33,58 @@ public static class RasterImageDecoder
             return DecodeNative(bytes.Span);
         }
 
-        try
+        var codec = format switch
         {
-            using var image = format switch
-            {
-                ImageFormat.Bmp => DecodeBitmap(bytes.Span),
-                ImageFormat.Gif => DecodeGif(bytes.Span),
-                ImageFormat.Png or ImageFormat.Jpeg or ImageFormat.Webp => DecodeWithinLimit(format, bytes.Span),
-                ImageFormat.Svg => throw new ImageDecodeException("Use the managed SVG rasterizer for an SVG document."),
-                _ => throw new ImageDecodeException("Unrecognised image format."),
-            };
+            ImageFormat.Bmp => CodecFormat.Bmp,
+            ImageFormat.Gif => CodecFormat.Gif,
+            ImageFormat.Png => CodecFormat.Png,
+            ImageFormat.Jpeg => CodecFormat.Jpeg,
+            ImageFormat.Webp => CodecFormat.Webp,
+            ImageFormat.Svg => throw new ImageDecodeException("Use the managed SVG rasterizer for an SVG document."),
+            _ => throw new ImageDecodeException("Unrecognised image format."),
+        };
+
+        if (codec == CodecFormat.Gif)
+        {
+            ValidateGif(bytes.Span);
+        }
+
+        var (width, height) = Info(bytes.Span, codec);
+        if (codec is CodecFormat.Bmp or CodecFormat.Gif)
+        {
+            NativeImageDecoder.ValidateDecodedDimensions(width, height);
+        }
+        else
+        {
+            NativeImageDecoder.ValidateSourceDimensions(width, height);
 
             // Native decoders can scale an oversized image before allocating its RGBA buffer.
-            if (image is null)
+            if (NeedsNativeScaling(format, (int)width, (int)height))
             {
                 return DecodeNative(bytes.Span);
             }
-
-            var width = image.Width;
-            var height = image.Height;
-            var (targetWidth, targetHeight) = NativeImageDecoder.ClampDecodeTarget(width, height);
-            if (targetWidth != width || targetHeight != height)
-            {
-                image.Mutate(context => context.Resize(targetWidth, targetHeight, KnownResamplers.Box));
-            }
-
-            return DecodedImage.CreatePooled(image.Width, image.Height, width, height, image.CopyPixelDataTo);
         }
-        catch (Exception ex) when (ex is ImageFormatException or IOException or NotSupportedException or ArgumentException or OverflowException)
+
+        var decoded = DecodedImage.CreatePooled((int)width, (int)height, pixels =>
         {
-            throw new ImageDecodeException($"Invalid {format} image.", ex);
+            var status = VelloNative.ImageDecode(bytes.Span, (nuint)bytes.Length, codec, pixels, (nuint)pixels.Length);
+            if (status != CodecStatus.Ok)
+            {
+                throw new ImageDecodeException($"Invalid {format} image: {status}.");
+            }
+        });
+        return NativeImageDecoder.ClampToDecodeCap(decoded);
+    }
+
+    private static (uint Width, uint Height) Info(ReadOnlySpan<byte> bytes, CodecFormat codec)
+    {
+        var status = VelloNative.ImageInfo(bytes, (nuint)bytes.Length, codec, out var width, out var height);
+        if (status != CodecStatus.Ok)
+        {
+            throw new ImageDecodeException($"Invalid {codec} image: {status}.");
         }
+
+        return (width, height);
     }
 
     private static DecodedImage DecodeNative(ReadOnlySpan<byte> bytes) =>
@@ -81,8 +92,8 @@ public static class RasterImageDecoder
 
     private static bool PngNeedsNativeScaling(ReadOnlySpan<byte> bytes)
     {
-        // IHDR has a fixed location. Route large PNGs without starting
-        // ImageSharp to identify dimensions the platform decoder will verify.
+        // IHDR has a fixed location. Route large PNGs to the platform decoder,
+        // which verifies the dimensions, without a native probe.
         if (bytes.Length < 33 || BinaryPrimitives.ReadUInt32BigEndian(bytes[8..]) != 13
             || !bytes.Slice(12, 4).SequenceEqual("IHDR"u8))
         {
@@ -101,27 +112,13 @@ public static class RasterImageDecoder
             return true;
         }
 
-        // WIC may lack a WebP extension. Use ImageSharp for WebP within the cap.
+        // WIC may lack a WebP extension. Decode WebP within the cap here.
         bool supportsScaling = OperatingSystem.IsMacOS()
             || (OperatingSystem.IsWindows() && format != ImageFormat.Webp);
         return supportsScaling && NativeImageDecoder.ClampDecodeTarget(width, height) != (width, height);
     }
 
-    private static Image<Rgba32>? DecodeWithinLimit(ImageFormat format, ReadOnlySpan<byte> bytes)
-    {
-        var info = Image.Identify(FirstFrame, bytes);
-        NativeImageDecoder.ValidateSourceDimensions(info.Width, info.Height);
-        return NeedsNativeScaling(format, info.Width, info.Height) ? null : Image.Load<Rgba32>(FirstFrame, bytes);
-    }
-
-    private static Image<Rgba32> DecodeBitmap(ReadOnlySpan<byte> bytes)
-    {
-        var info = Image.Identify(FirstFrame, bytes);
-        NativeImageDecoder.ValidateDecodedDimensions(info.Width, info.Height);
-        return Image.Load<Rgba32>(FirstFrame, bytes);
-    }
-
-    private static Image<Rgba32> DecodeGif(ReadOnlySpan<byte> bytes)
+    private static void ValidateGif(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length < 13)
         {
@@ -136,16 +133,8 @@ public static class RasterImageDecoder
             offset += 3 * (2 << (flags & 7));
         }
 
-        // A still image starts on a transparent screen. Disposal only describes
-        // what to do after this frame when rendering an animation.
-        int disposalOffset = -1;
         while (offset <= bytes.Length - 3 && bytes[offset] == 0x21)
         {
-            if (bytes[offset + 1] == 0xf9 && bytes[offset + 2] == 4 && offset <= bytes.Length - 4)
-            {
-                disposalOffset = offset + 3;
-            }
-
             offset += 2;
             while (offset < bytes.Length)
             {
@@ -169,16 +158,8 @@ public static class RasterImageDecoder
             throw new ImageDecodeException("Missing GIF image descriptor.");
         }
 
+        // The codec reports the logical screen size; the first frame must meet the same contract.
         ValidateGifSize(bytes[(offset + 5)..]);
-
-        if (disposalOffset >= 0 && ((bytes[disposalOffset] >> 2) & 7) is 2 or 3)
-        {
-            var still = bytes.ToArray();
-            still[disposalOffset] &= 0xe3;
-            return Image.Load<Rgba32>(FirstFrame, still);
-        }
-
-        return Image.Load<Rgba32>(FirstFrame, bytes);
     }
 
     private static void ValidateGifSize(ReadOnlySpan<byte> size) =>

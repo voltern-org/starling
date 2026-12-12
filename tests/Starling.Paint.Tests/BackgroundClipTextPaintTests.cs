@@ -75,7 +75,7 @@ public sealed class BackgroundClipTextPaintTests
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#background-clip", section: "3.8")]
     public void Gradient_clipped_text_paints_glyphs_and_leaves_corners_transparent()
     {
-        // End-to-end through the real ImageSharp painter: the gradient must show
+        // End-to-end through the real Vello painter: the gradient must show
         // up where the glyphs are, and the box corners must stay white (the
         // page background), proving the gradient did not fill the whole box.
         var painter = new Painter();
@@ -188,7 +188,7 @@ public sealed class BackgroundClipTextPaintTests
             """);
         var root = new LayoutEngine(new StyleEngine(new CustomPropertyRegistry()), DefaultTextMeasurer.Instance).LayoutDocument(document, new LayoutSize(600, 120));
         var list = new DisplayListBuilder().Build(root);
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(600, 120));
 
         var redInStripe = 0;

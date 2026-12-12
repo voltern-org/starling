@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers.Binary;
-using System.Numerics;
 using AwesomeAssertions;
 using SixLabors.Fonts;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing.Text;
+using Starling.Paint.Vello;
 using Starling.Spec;
 
 namespace Starling.Paint.Tests;
@@ -38,7 +36,7 @@ public sealed class Woff2WebFontTests
         });
 
         using var registry = new FontFaceRegistry();
-        registry.TryAdd(ImageSharpFontLookupTests.Face("Probe"), woff2).Should().BeTrue();
+        registry.TryAdd(FontLookupTests.Face("Probe"), woff2).Should().BeTrue();
         var decoded = Woff2Decoder.Decode(woff2);
 
         Outline(LoadFont(decoded), PlusMinus).Should().Equal(
@@ -61,7 +59,7 @@ public sealed class Woff2WebFontTests
         var ttf = BundledFont(file);
         using var registry = new FontFaceRegistry();
         var woff2 = Woff2TestEncoder.Encode(ttf, transformHmtx);
-        registry.TryAdd(ImageSharpFontLookupTests.Face("Probe"), woff2).Should().BeTrue();
+        registry.TryAdd(FontLookupTests.Face("Probe"), woff2).Should().BeTrue();
         var decoded = Woff2Decoder.Decode(woff2);
 
         var expectedFont = LoadFont(ttf, weight);
@@ -101,7 +99,7 @@ public sealed class Woff2WebFontTests
         var woff2 = Woff2TestEncoder.Encode(BundledFont("OpenSans-Regular.ttf"), transformHmtx: true);
         using var registry = new FontFaceRegistry();
 
-        registry.TryAdd(ImageSharpFontLookupTests.Face("Probe"), woff2.AsSpan(0, woff2.Length / 2))
+        registry.TryAdd(FontLookupTests.Face("Probe"), woff2.AsSpan(0, woff2.Length / 2))
             .Should().BeFalse("a truncated download must fall through to the next src entry");
     }
 
@@ -123,11 +121,8 @@ public sealed class Woff2WebFontTests
         return weight == 0 ? font : new Font(font, new FontVariation("wght", weight));
     }
 
-    private static PointF[] Outline(Font font, int glyph) =>
-        TextBuilder.GeneratePaths([(ushort)glyph], [Vector2.Zero], new GlyphOptions { Font = font })
-            .SelectMany(path => path.Flatten())
-            .SelectMany(path => path.Points.ToArray())
-            .ToArray();
+    private static double[] Outline(Font font, int glyph) =>
+        TextPathRenderer.Outline(font, (ushort)glyph).Commands.ToArray();
 
     private static byte[] BundledFont(string file)
     {

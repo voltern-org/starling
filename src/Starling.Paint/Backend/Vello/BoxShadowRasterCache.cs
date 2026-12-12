@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Backend;
 
@@ -43,7 +42,7 @@ internal readonly record struct BoxShadowCacheKey(
     double RasterScale = 1,
     object? Partition = null)
 {
-    public static BoxShadowCacheKey From(DrawBoxShadow shadow, ImageSharpBackend.BoxShadowRasterGeometry geometry, double rasterScale = 1)
+    public static BoxShadowCacheKey From(DrawBoxShadow shadow, VelloBackend.BoxShadowRasterGeometry geometry, double rasterScale = 1)
         => new(
             geometry.ImageWidth,
             geometry.ImageHeight,
@@ -91,9 +90,9 @@ internal readonly record struct BoxShadowCacheKey(
 /// </summary>
 internal sealed class BoxShadowRaster
 {
-    private readonly Rgba32[] _pixels;
+    private readonly byte[] _pixels;
 
-    private BoxShadowRaster(Rgba32[] pixels, int width, int height)
+    private BoxShadowRaster(byte[] pixels, int width, int height)
     {
         _pixels = pixels;
         Width = width;
@@ -104,17 +103,17 @@ internal sealed class BoxShadowRaster
 
     public int Height { get; }
 
-    public long Bytes => _pixels.LongLength * 4;
+    public long Bytes => _pixels.LongLength;
 
-    public static BoxShadowRaster CopyOf(Image<Rgba32> image)
+    public static BoxShadowRaster CopyOf(RasterSurface image)
     {
-        var pixels = new Rgba32[image.Width * image.Height];
+        var pixels = new byte[checked(image.Width * image.Height * 4)];
         image.CopyPixelDataTo(pixels);
         return new BoxShadowRaster(pixels, image.Width, image.Height);
     }
 
     /// <summary>An image over the raster's pixels; disposing it leaves the raster intact.</summary>
-    public Image<Rgba32> Wrap() => Image.WrapMemory<Rgba32>(_pixels.AsMemory(), Width, Height);
+    public RasterSurface Wrap() => new(_pixels, Width, Height);
 }
 
 /// <summary>Box-shadow rasters keyed by value, bounded by bytes and evicted least recently used first.</summary>

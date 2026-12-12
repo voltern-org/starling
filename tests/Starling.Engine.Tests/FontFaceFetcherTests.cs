@@ -250,7 +250,7 @@ public sealed class FontFaceFetcherTests
 
     private static double MeasureFace(FontFaceRegistry registry)
     {
-        using var measurer = new ImageSharpTextMeasurer(webFonts: registry);
+        using var measurer = new VelloTextMeasurer(webFonts: registry);
         return measurer.MeasureWidth(Probe, 32, FaceSpec);
     }
 

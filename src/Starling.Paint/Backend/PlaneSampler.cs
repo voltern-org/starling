@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using System.Runtime.InteropServices;
 using Starling.Css.Transforms;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Backend;
 
@@ -66,12 +66,12 @@ internal sealed class PlaneSampler : IDisposable
     // The level at which the chain reaches one pixel; coarser levels add nothing.
     private readonly int _coarsest;
 
-    public PlaneSampler(Image<Rgba32> layer)
+    public PlaneSampler(RasterSurface layer)
     {
         Width = layer.Width;
         Height = layer.Height;
         _base = ArrayPool<Rgba32>.Shared.Rent(Width * Height);
-        layer.CopyPixelDataTo(_base.AsSpan(0, Width * Height));
+        layer.CopyPixelDataTo(MemoryMarshal.AsBytes(_base.AsSpan(0, Width * Height)));
         _coarsest = (int)Math.Ceiling(Math.Log2(Math.Max(Width, Height)));
     }
 

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing.Processing;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using System.Runtime.InteropServices;
 using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Dom.Svg;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
@@ -89,7 +87,7 @@ public sealed class SvgImage : VectorImage
     {
         if (!Equals(CurrentColor, currentColor) || _natural == default)
         {
-            _rootStyle = new SvgStyle { CurrentColor = ToImageSharpColor(currentColor) };
+            _rootStyle = new SvgStyle { CurrentColor = ToColor(currentColor) };
         }
 
         CurrentColor = currentColor;
@@ -101,7 +99,7 @@ public sealed class SvgImage : VectorImage
         _byteSize = (long)Math.Ceiling(width) * (long)Math.Ceiling(height) * 4;
     }
 
-    private static Color ToImageSharpColor(CssColor? color)
+    private static Color ToColor(CssColor? color)
     {
         if (color is not { } c)
         {
@@ -170,13 +168,8 @@ public sealed class SvgImage : VectorImage
         };
 
         // The canvas's Save replaces its transform rather than composing it, so the renderer passes full matrices down.
-        using var raster = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 0));
-        raster.Mutate(imageCtx => imageCtx.Paint(canvas => SvgRenderer.Draw(canvas, Root, _rootStyle, viewportTransform, ctx)));
-        foreach (var disposable in ctx.Pending)
-        {
-            disposable.Dispose();
-        }
-
+        using var raster = new RasterSurface(width, height);
+        raster.Paint(canvas => SvgRenderer.Draw(canvas, Root, _rootStyle, viewportTransform, ctx));
         raster.CopyPixelDataTo(rgba);
     }
 
@@ -217,24 +210,17 @@ public sealed class SvgImage : VectorImage
             Cull = new RectangleF(0, 0, regionWidth, regionHeight),
             RootToDevice = transform,
         };
-        using var region = new Image<Rgba32>(regionWidth, regionHeight, new Rgba32(0, 0, 0, 0));
-        region.Mutate(imageCtx => imageCtx.Paint(canvas => SvgRenderer.Draw(canvas, Root, _rootStyle, transform, ctx)));
-        foreach (var disposable in ctx.Pending)
-        {
-            disposable.Dispose();
-        }
-
+        using var region = new RasterSurface(regionWidth, regionHeight);
+        region.Paint(canvas => SvgRenderer.Draw(canvas, Root, _rootStyle, transform, ctx));
         if (ctx.NeedsFullDraw)
         {
             return false;
         }
 
-        var pixels = new byte[regionWidth * regionHeight * 4];
-        region.CopyPixelDataTo(pixels);
-        var row = regionWidth * 4;
         for (var y = 0; y < regionHeight; y++)
         {
-            pixels.AsSpan(y * row, row).CopyTo(rgba.Slice((((y0 + y) * width) + x0) * 4, row));
+            var offset = (((y0 + y) * width) + x0) * 4;
+            MemoryMarshal.AsBytes(region.Row(y)).CopyTo(rgba[offset..]);
         }
 
         return true;

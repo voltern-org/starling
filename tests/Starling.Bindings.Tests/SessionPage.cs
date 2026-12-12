@@ -77,7 +77,7 @@ internal sealed class SessionPage : IDisposable
             AbortToken = abortToken,
             Clock = LoopClock.Stepped,
             WorkQueued = null,
-            CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage, new PixelScope(pixels ?? new PixelBudget(DefaultPixelBytes)))
+            CanvasHost = new CanvasHost(new VelloCanvasRasterizer(webFonts: null), resolveImage, new PixelScope(pixels ?? new PixelBudget(DefaultPixelBytes)))
             {
                 DecodeImage = static bytes =>
                 {

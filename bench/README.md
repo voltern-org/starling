@@ -204,15 +204,16 @@ directory. A new run overwrites reports with the same name. Copy the baseline
 aside before measuring a change. Add `--job dry` for a one-shot smoke run,
 not a timing result.
 
-`RasterBench`, `animtrace`, and replay raster mode use the opt-in ImageSharp
-WebGPU rasterizer, which is not a supported check for the CPU renderer. Select
-a benchmark class rather than running every class in `Starling.Bench`.
+`RasterBench`, `animtrace`, and frame replay use the Vello CPU backend
+(`vello-cpu`). `RasterBench` measures rasterization of prebuilt display lists.
 
 ## Frame replay
 
-Measure layout without GPU raster:
+Measure a frame with rasterization, or use `--no-raster` to stop after
+display-list construction:
 
 ```bash
+dotnet run -c Release --project bench/Starling.Bench -- replay flex-status
 dotnet run -c Release --project bench/Starling.Bench -- replay flex-status --no-raster
 ```
 
@@ -220,8 +221,9 @@ Pages: `flex-status`, `list`, `nginx`, `spinner-status`. Use `--frames N` and
 `--warmup N` to set run length. Layout defaults to incremental. Use `--full`
 for a full rebuild, or `--incremental` to select the default explicitly.
 
-Results go to `bench/results/<date>/<page>-<scope>-noraster.json`. Runs with
-the same page and scope on the same day overwrite that file.
+At the default scale, replay writes `bench/results/<date>/<page>-<scope>.json`.
+`--no-raster` adds `-noraster` before the extension. A repeat run on the same
+day overwrites the same file.
 
 Compare two replay files for the same page and scope:
 

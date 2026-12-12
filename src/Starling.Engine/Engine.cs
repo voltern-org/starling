@@ -1386,7 +1386,7 @@ public sealed partial class StarlingEngine
             return false;
         }
 
-        using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
+        using var measurer = new VelloTextMeasurer(webFonts: page.WebFonts);
         var layout = new Starling.Layout.LayoutEngine(page.Style, measurer, page.Images, _loggerFactory) { ScrollState = page.ScrollState };
         var pending = new Stack<Starling.Layout.Box.Box>();
         pending.Push(root);

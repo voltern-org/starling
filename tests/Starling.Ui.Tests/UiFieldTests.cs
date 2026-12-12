@@ -445,7 +445,7 @@ public sealed class UiFieldTests
     [TestMethod]
     public void A_typed_trailing_space_moves_the_caret_with_the_real_measurer()
     {
-        using var measurer = new ImageSharpTextMeasurer();
+        using var measurer = new VelloTextMeasurer();
         var view = Focused("ab", measurer);
         var before = Caret(view)!.Value.X;
 
@@ -467,7 +467,7 @@ public sealed class UiFieldTests
     [DataRow("plain fi text")]
     public void Real_shaping_hit_tests_only_cluster_boundaries_and_caret_x_grows_with_the_offset(string value)
     {
-        using var measurer = new ImageSharpTextMeasurer();
+        using var measurer = new VelloTextMeasurer();
         var view = Field(value, measurer);
 
         for (var x = Left - 4; x < Left + 120; x += 0.5)

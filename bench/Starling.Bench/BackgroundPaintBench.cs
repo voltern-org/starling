@@ -35,7 +35,7 @@ public class BackgroundPaintBench
     [Params(false, true)]
     public bool WarmCache { get; set; }
 
-    private ImageSharpBackend? _warm;
+    private VelloBackend? _warm;
 
     [GlobalSetup]
     public void Setup()
@@ -45,7 +45,7 @@ public class BackgroundPaintBench
         _cover = BuildList($"background: url({ImageUrl}) center / cover no-repeat");
         _stripes = BuildList("background: repeating-linear-gradient(45deg, #36c 0 10px, #fff 10px 20px)");
         _conic = BuildList("background: conic-gradient(from 30deg, red, yellow, lime, aqua, blue, magenta, red)");
-        _warm = WarmCache ? new ImageSharpBackend(FontResolver.Default, webFonts: null) : null;
+        _warm = WarmCache ? new VelloBackend(FontResolver.Default, webFonts: null) : null;
     }
 
     [GlobalCleanup]
@@ -75,7 +75,7 @@ public class BackgroundPaintBench
             return cached.Width;
         }
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, Viewport, Scale);
         return bmp.Width;
     }

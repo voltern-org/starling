@@ -37,7 +37,7 @@ public class CpuBlurBench
         .inset { width: 1024px; height: 600px; box-shadow: inset 0 0 80px 10px #000; }
         """;
 
-    private ImageSharpBackend _backend = null!;
+    private VelloBackend _backend = null!;
     private DisplayList _filter = null!;
     private DisplayList _backdrop = null!;
     private DisplayList _textShadow = null!;
@@ -46,7 +46,7 @@ public class CpuBlurBench
     [GlobalSetup]
     public void Setup()
     {
-        _backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        _backend = new VelloBackend(FontResolver.Default, webFonts: null);
         _filter = BuildList($"<div class=\"filtered\">{Content}</div>");
         _backdrop = BuildList($"{Content}<div class=\"glass\"></div>");
         _textShadow = BuildList("<p class=\"shadowed\">Shadowed text<br>over two lines</p>");

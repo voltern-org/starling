@@ -16,7 +16,7 @@ namespace Starling.Paint.Tests;
 /// Tier 4 item 17 — form-control chrome. Pixel probes drive real HTML through
 /// the full <see cref="Painter"/> pipeline (UA stylesheet included), so the
 /// probes cover the UA sizing rules, the display-list emission, and the
-/// ImageSharp <c>StrokeSegments</c>/<c>FillRoundedRect</c> rasterization
+/// Vello <c>StrokeSegments</c>/<c>FillRoundedRect</c> rasterization
 /// together. Glyphs are stroked in the element's <c>color</c>, so each test
 /// tints the control red and probes for strongly red pixels — the UA border
 /// gray (#767676) and white background can never satisfy the predicate.

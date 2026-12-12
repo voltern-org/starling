@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing.Processing;
 using Starling.Dom.Svg;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
@@ -190,7 +189,7 @@ internal static class SvgNodeAttributes
             stopOpacity = Math.Clamp(o, 0f, 1f);
         }
 
-        var px = stopColor.ToPixel<SixLabors.ImageSharp.PixelFormats.Rgba32>();
+        var px = stopColor.Pixel;
         px.A = (byte)Math.Clamp((int)Math.Round(px.A / 255f * stopOpacity * 255f), 0, 255);
         stop.Color = Color.FromPixel(px);
     }
@@ -232,7 +231,7 @@ internal static class SvgNodeAttributes
                 var color = SvgColor.TryParse(attr("flood-color") ?? "black", Color.Black, out var fc, out var none) && !none ? fc : Color.Black;
                 if (float.TryParse(attr("flood-opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fo))
                 {
-                    var px = color.ToPixel<SixLabors.ImageSharp.PixelFormats.Rgba32>();
+                    var px = color.Pixel;
                     var a = px.A / 255f * Math.Clamp(fo, 0f, 1f);
                     if (a > 0)
                     {

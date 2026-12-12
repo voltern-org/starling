@@ -61,7 +61,7 @@ public sealed class InlineShapeOptimizationTests
         // Direct cache check: re-issuing Shape for the run text must hand
         // back the same ShapedRun instance — proves the measurer cache is
         // populated by the layout pass and reusable across renders.
-        var spec = ImageSharpFontLookupTests.Spec(["sans-serif"]);
+        var spec = FontLookupTests.Spec(["sans-serif"]);
         var first = measurer.Shape("the quick brown fox jumps over the lazy dog", 16, spec);
         var second = measurer.Shape("the quick brown fox jumps over the lazy dog", 16, spec);
         second.Should().BeSameAs(first);

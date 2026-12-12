@@ -1,6 +1,4 @@
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Dom;
@@ -9,6 +7,7 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Vello;
 using Starling.Spec;
 using Starling.Css.PropertiesValues;
 using LayoutSize = Starling.Layout.Size;
@@ -27,9 +26,9 @@ namespace Starling.Paint.Tests;
 [TestCategory("GoldenImage")]
 public sealed class ObjectFitTransformOriginTests
 {
-    private static readonly Rgba32 Red = new(255, 0, 0);
-    private static readonly Rgba32 Blue = new(0, 0, 255);
-    private static readonly Rgba32 Magenta = new(255, 0, 255);
+    private static readonly Rgba32 Red = new(255, 0, 0, 255);
+    private static readonly Rgba32 Blue = new(0, 0, 255, 255);
+    private static readonly Rgba32 Magenta = new(255, 0, 255, 255);
 
     // The body carries a lime background so letterbox / uncovered regions
     // probe as lime (the painter does not paint backgrounds on replaced
@@ -89,7 +88,7 @@ public sealed class ObjectFitTransformOriginTests
         var (ox, oy) = ImageBoxOrigin();
         // 10x10 source in a 40x20 box: none keeps 10x10, centred at
         // (15,5)..(25,15).
-        using var swatch = SolidSwatch(10, 10, Red);
+        using var swatch = new RasterSurface(10, 10, Red);
         using var bmp = Render(ImgDoc("object-fit:none"), swatch);
 
         IsRed(bmp.GetPixel(ox + 20, oy + 10)).Should().BeTrue(
@@ -104,7 +103,7 @@ public sealed class ObjectFitTransformOriginTests
     public void Object_position_zero_zero_pins_top_left()
     {
         var (ox, oy) = ImageBoxOrigin();
-        using var swatch = SolidSwatch(10, 10, Red);
+        using var swatch = new RasterSurface(10, 10, Red);
         using var bmp = Render(ImgDoc("object-fit:none;object-position:0 0"), swatch);
 
         IsRed(bmp.GetPixel(ox + 2, oy + 2)).Should().BeTrue(
@@ -124,7 +123,7 @@ public sealed class ObjectFitTransformOriginTests
         var (ox, oy) = ImageBoxOrigin();
         // border-radius:50% on the 40x20 box is an ellipse with radii 20 and
         // 10. The corner pixel lies outside it; (2,10) lies inside it.
-        using var swatch = SolidSwatch(40, 20, Red);
+        using var swatch = new RasterSurface(40, 20, Red);
         using var bmp = Render(ImgDoc($"border-radius:50%;{fitStyle}"), swatch);
 
         IsLime(bmp.GetPixel(ox + 1, oy + 1)).Should().BeTrue("the rounded corner clips the image away");
@@ -139,7 +138,7 @@ public sealed class ObjectFitTransformOriginTests
         var (ox, oy) = ImageBoxOrigin();
         // 10x10 source in 40x20: contain would UPSCALE to 20x20 (x 10..30);
         // scale-down must keep the smaller `none` size (10x10 at x 15..25).
-        using var swatch = SolidSwatch(10, 10, Red);
+        using var swatch = new RasterSurface(10, 10, Red);
         using var bmp = Render(ImgDoc("object-fit:scale-down"), swatch);
 
         IsRed(bmp.GetPixel(ox + 20, oy + 10)).Should().BeTrue(
@@ -154,7 +153,7 @@ public sealed class ObjectFitTransformOriginTests
         var (ox, oy) = ImageBoxOrigin();
         // 80x80 source in 40x20: none would cover the whole box; scale-down
         // must pick contain (20x20 at x 10..30).
-        using var swatch = SolidSwatch(80, 80, Red);
+        using var swatch = new RasterSurface(80, 80, Red);
         using var bmp = Render(ImgDoc("object-fit:scale-down"), swatch);
 
         IsRed(bmp.GetPixel(ox + 20, oy + 10)).Should().BeTrue(
@@ -355,20 +354,22 @@ public sealed class ObjectFitTransformOriginTests
     /// </summary>
     private static (int X, int Y) ImageBoxOrigin()
     {
-        using var magenta = SolidSwatch(40, 20, Magenta);
+        using var magenta = new RasterSurface(40, 20, Magenta);
         using var reference = Render(ImgDoc("object-fit:fill"), magenta);
         return FirstMatch(reference, p => p.R > 150 && p.B > 150 && p.G < 150);
     }
 
-    private static RenderedBitmap Render(string html, Image<Rgba32>? swatch, int viewW = 200, int viewH = 100)
+    private static RenderedBitmap Render(string html, RasterSurface? swatch, int viewW = 200, int viewH = 100)
     {
         var document = HtmlParser.Parse(html);
+        using var image = swatch is null ? null : DecodedImage.CreatePooled(swatch.Width, swatch.Height, swatch.CopyPixelDataTo);
         ManualImageResolver? resolver = null;
-        if (swatch is not null)
+        if (image is not null)
         {
             resolver = new ManualImageResolver();
-            resolver.Add(FindImg(document), swatch);
+            resolver.Add(FindImg(document), image);
         }
+
         var painter = new Painter();
         return painter.RenderDocument(document, new LayoutSize(viewW, viewH), defaultFontSize: 16f, images: resolver);
     }
@@ -393,57 +394,27 @@ public sealed class ObjectFitTransformOriginTests
     private static bool IsBlue((byte R, byte G, byte B, byte A) p) => p.B > 180 && p.R < 80 && p.G < 80;
     private static bool IsLime((byte R, byte G, byte B, byte A) p) => p.G > 180 && p.R < 80 && p.B < 80;
 
-    private static Image<Rgba32> SolidSwatch(int w, int h, Rgba32 color)
-    {
-        var image = new Image<Rgba32>(w, h);
-        image.ProcessPixelRows(rows =>
-        {
-            for (var y = 0; y < rows.Height; y++)
-            {
-                var row = rows.GetRowSpan(y);
-                for (var x = 0; x < row.Length; x++)
-                {
-                    row[x] = color;
-                }
-            }
-        });
-        return image;
-    }
-
     /// <summary>Left quarter <paramref name="left"/>, the rest <paramref name="rest"/>.</summary>
-    private static Image<Rgba32> LeftQuarterSwatch(int w, int h, Rgba32 left, Rgba32 rest)
+    private static RasterSurface LeftQuarterSwatch(int w, int h, Rgba32 left, Rgba32 rest)
     {
-        var image = new Image<Rgba32>(w, h);
-        image.ProcessPixelRows(rows =>
+        var image = new RasterSurface(w, h, rest);
+        for (var y = 0; y < h; y++)
         {
-            for (var y = 0; y < rows.Height; y++)
-            {
-                var row = rows.GetRowSpan(y);
-                for (var x = 0; x < row.Length; x++)
-                {
-                    row[x] = x < w / 4 ? left : rest;
-                }
-            }
-        });
+            image.Row(y)[..(w / 4)].Fill(left);
+        }
+
         return image;
     }
 
     /// <summary>Top half <paramref name="top"/>, bottom half <paramref name="bottom"/>.</summary>
-    private static Image<Rgba32> TopBottomSwatch(int w, int h, Rgba32 top, Rgba32 bottom)
+    private static RasterSurface TopBottomSwatch(int w, int h, Rgba32 top, Rgba32 bottom)
     {
-        var image = new Image<Rgba32>(w, h);
-        image.ProcessPixelRows(rows =>
+        var image = new RasterSurface(w, h, bottom);
+        for (var y = 0; y < h / 2; y++)
         {
-            for (var y = 0; y < rows.Height; y++)
-            {
-                var row = rows.GetRowSpan(y);
-                var color = y < h / 2 ? top : bottom;
-                for (var x = 0; x < row.Length; x++)
-                {
-                    row[x] = color;
-                }
-            }
-        });
+            image.Row(y).Fill(top);
+        }
+
         return image;
     }
 
@@ -472,11 +443,9 @@ public sealed class ObjectFitTransformOriginTests
 
         private readonly Dictionary<Element, ResolvedImage> _byElement = [];
 
-        public void Add(Element element, Image<Rgba32> image)
+        public void Add(Element element, DecodedImage image)
         {
-            var decoded = DecodedImage.CreatePooled(
-                image.Width, image.Height, span => image.CopyPixelDataTo(span));
-            _byElement[element] = new ResolvedImage(NaturalSize.Of(image.Width, image.Height), decoded);
+            _byElement[element] = new ResolvedImage(NaturalSize.Of(image.Width, image.Height), image);
         }
 
         public bool TryResolve(Element element, out ResolvedImage image)

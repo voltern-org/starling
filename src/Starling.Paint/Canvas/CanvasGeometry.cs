@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.Drawing.Processing;
 using Starling.Common.Canvas;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Canvas;
 
-/// <summary>Converts canvas geometry to ImageSharp.Drawing paths and strokes.</summary>
 internal static class CanvasGeometry
 {
     // Points far outside any bitmap still rasterize correctly when clamped,
@@ -17,9 +14,9 @@ internal static class CanvasGeometry
     /// <summary>The widest line a stroke uses: wide enough to cover every clamped coordinate.</summary>
     public const double MaxLineWidth = 4 * CoordinateLimit;
 
-    /// <summary>The path as ImageSharp figures, or null when it has no figure
+    /// <summary>The path as figures, or null when it has no figure
     /// with more than one point.</summary>
-    public static IPath? ToPath(CanvasPath path)
+    public static VectorPath? ToPath(CanvasPath path)
     {
         var builder = new PathBuilder();
         var verbs = path.Verbs;
@@ -80,7 +77,7 @@ internal static class CanvasGeometry
     /// the transform, as the canvas stroke steps require. Null when nothing
     /// would be drawn.
     /// </summary>
-    public static IPath? StrokeOutline(CanvasPath path, CanvasStrokeStyle style, CanvasMatrix transform)
+    public static VectorPath? StrokeOutline(CanvasPath path, CanvasStrokeStyle style, CanvasMatrix transform)
     {
         if (transform.Invert() is not { } inverse || !(style.LineWidth > 0) || !double.IsFinite(style.LineWidth))
         {
@@ -112,10 +109,10 @@ internal static class CanvasGeometry
             MiterLimit = style.MiterLimit,
         };
 
-        IPath outline;
+        VectorPath outline;
         if (style.Dash.Count > 0 && DashSegments(user, style) <= MaxDashSegments)
         {
-            // ImageSharp measures dashes in multiples of the line width.
+            // GenerateOutline measures dashes in multiples of the line width.
             var pattern = new float[style.Dash.Count];
             for (var i = 0; i < pattern.Length; i++)
             {
@@ -136,7 +133,7 @@ internal static class CanvasGeometry
     // billions of segments. Past this count the stroke is drawn solid.
     private const double MaxDashSegments = 1 << 16;
 
-    private static double DashSegments(IPath path, CanvasStrokeStyle style)
+    private static double DashSegments(VectorPath path, CanvasStrokeStyle style)
     {
         var period = 0d;
         foreach (var dash in style.Dash)
@@ -155,12 +152,12 @@ internal static class CanvasGeometry
             var points = figure.Points.Span;
             for (var i = 1; i < points.Length; i++)
             {
-                length += Vector2.Distance(points[i - 1], points[i]);
+                length += Vector2.Distance((Vector2)points[i - 1], (Vector2)points[i]);
             }
 
             if (figure.IsClosed && points.Length > 1)
             {
-                length += Vector2.Distance(points[^1], points[0]);
+                length += Vector2.Distance((Vector2)points[^1], (Vector2)points[0]);
             }
         }
 

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.Drawing.Processing;
 using Starling.Css.Transforms;
 using Starling.Css.Values;
 using Starling.Paint.DisplayList;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
@@ -250,7 +248,7 @@ internal abstract class SvgNode
     /// <summary>A basic shape or path, drawn from <see cref="Geometry"/>.</summary>
     public sealed class Shape(SvgGeometry geometry) : SvgNode
     {
-        private (Vector2 Viewport, IPath? Path)? _path;
+        private (Vector2 Viewport, VectorPath? Path)? _path;
 
         public SvgGeometry Geometry
         {
@@ -264,7 +262,7 @@ internal abstract class SvgNode
 
         /// <summary>The outline in user space for a viewport of
         /// <paramref name="viewport"/>, or null when it draws nothing.</summary>
-        public IPath? PathFor(Vector2 viewport)
+        public VectorPath? PathFor(Vector2 viewport)
         {
             if (_path is { } cached && (cached.Viewport == viewport || !Geometry.UsesViewport))
             {
@@ -276,11 +274,11 @@ internal abstract class SvgNode
             return path;
         }
 
-        private (IPath Path, bool EvenOdd, ClipShape Region)? _fill;
-        private (IPath Path, SvgStyle Pen, ClipShape Region)? _stroke;
+        private (VectorPath Path, bool EvenOdd, ClipShape Region)? _fill;
+        private (VectorPath Path, SvgStyle Pen, ClipShape Region)? _stroke;
 
         /// <summary>The fill area of <paramref name="path"/>, this shape's outline, in its user space.</summary>
-        public ClipShape FillRegion(IPath path, bool evenOdd)
+        public ClipShape FillRegion(VectorPath path, bool evenOdd)
         {
             if (_fill is not { } cached || !ReferenceEquals(cached.Path, path) || cached.EvenOdd != evenOdd)
             {
@@ -296,7 +294,7 @@ internal abstract class SvgNode
         /// this shape's outline, in its user space: the same outline for hit
         /// testing and <c>isPointInStroke</c>, kept while the pen is unchanged.
         /// </summary>
-        public ClipShape StrokeRegion(IPath path, SvgStyle pen)
+        public ClipShape StrokeRegion(VectorPath path, SvgStyle pen)
         {
             if (_stroke is not { } cached || !ReferenceEquals(cached.Path, path) || !SamePen(cached.Pen, pen))
             {
@@ -614,13 +612,13 @@ internal abstract record SvgGeometry
     public abstract bool UsesViewport { get; }
 
     /// <summary>The outline in user space, or null when the geometry draws nothing.</summary>
-    public abstract IPath? Build(Vector2 viewport);
+    public abstract VectorPath? Build(Vector2 viewport);
 
     public sealed record Rect(SvgLength? X, SvgLength? Y, SvgLength? Width, SvgLength? Height, float? Rx, float? Ry) : SvgGeometry
     {
         public override bool UsesViewport => X?.Percent == true || Y?.Percent == true || Width?.Percent == true || Height?.Percent == true;
 
-        public override IPath? Build(Vector2 viewport)
+        public override VectorPath? Build(Vector2 viewport)
         {
             var x = X?.Resolve(viewport.X) ?? 0;
             var y = Y?.Resolve(viewport.Y) ?? 0;
@@ -643,7 +641,7 @@ internal abstract record SvgGeometry
         }
 
         // Each corner is a quarter ellipse traced as one cubic Bézier.
-        private static IPath RoundedRect(float x, float y, float w, float h, float rx, float ry)
+        private static VectorPath RoundedRect(float x, float y, float w, float h, float rx, float ry)
         {
             const float k = 0.5522847498f;
             var pb = new PathBuilder();
@@ -665,7 +663,7 @@ internal abstract record SvgGeometry
     {
         public override bool UsesViewport => Cx?.Percent == true || Cy?.Percent == true || R?.Percent == true;
 
-        public override IPath? Build(Vector2 viewport)
+        public override VectorPath? Build(Vector2 viewport)
         {
             var cx = Cx?.Resolve(viewport.X) ?? 0;
             var cy = Cy?.Resolve(viewport.Y) ?? 0;
@@ -679,7 +677,7 @@ internal abstract record SvgGeometry
     {
         public override bool UsesViewport => Cx?.Percent == true || Cy?.Percent == true || Rx?.Percent == true || Ry?.Percent == true;
 
-        public override IPath? Build(Vector2 viewport)
+        public override VectorPath? Build(Vector2 viewport)
         {
             var cx = Cx?.Resolve(viewport.X) ?? 0;
             var cy = Cy?.Resolve(viewport.Y) ?? 0;
@@ -693,7 +691,7 @@ internal abstract record SvgGeometry
     {
         public override bool UsesViewport => X1?.Percent == true || Y1?.Percent == true || X2?.Percent == true || Y2?.Percent == true;
 
-        public override IPath? Build(Vector2 viewport)
+        public override VectorPath? Build(Vector2 viewport)
         {
             var pb = new PathBuilder();
             pb.AddLine(
@@ -708,7 +706,7 @@ internal abstract record SvgGeometry
     {
         public override bool UsesViewport => false;
 
-        public override IPath? Build(Vector2 viewport)
+        public override VectorPath? Build(Vector2 viewport)
         {
             if (Points.Length < 2)
             {
@@ -749,11 +747,11 @@ internal abstract record SvgGeometry
     }
 
     /// <summary>A <c>&lt;path&gt;</c>'s parsed <c>d</c>, null when it draws nothing.</summary>
-    public sealed record PathData(IPath? Path) : SvgGeometry
+    public sealed record PathData(VectorPath? Path) : SvgGeometry
     {
         public override bool UsesViewport => false;
 
-        public override IPath? Build(Vector2 viewport) => Path;
+        public override VectorPath? Build(Vector2 viewport) => Path;
 
         public static PathData Parse(string? d) => new(SvgPathParser.Parse(d));
     }

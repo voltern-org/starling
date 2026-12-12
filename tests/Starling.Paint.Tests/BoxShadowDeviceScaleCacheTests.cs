@@ -40,7 +40,7 @@ public sealed class BoxShadowDeviceScaleCacheTests
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#box-shadow", section: "6")]
     public void Scale2_render_rasterizes_the_shadow_once_and_serves_repeats_from_cache()
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         var list = OuterShadowList();
 
         backend.Render(list, new LayoutSize(220, 200), 2f).Dispose();
@@ -84,11 +84,11 @@ public sealed class BoxShadowDeviceScaleCacheTests
         var pageA = new object();
         var list = OuterShadowList();
 
-        using var first = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = Page(pageA) };
+        using var first = new VelloBackend(FontResolver.Default, webFonts: null) { Caches = Page(pageA) };
         first.Render(list, new LayoutSize(220, 200), 1f).Dispose();
-        using var samePage = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = Page(pageA) };
+        using var samePage = new VelloBackend(FontResolver.Default, webFonts: null) { Caches = Page(pageA) };
         samePage.Render(list, new LayoutSize(220, 200), 1f).Dispose();
-        using var otherPage = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = Page(new object()) };
+        using var otherPage = new VelloBackend(FontResolver.Default, webFonts: null) { Caches = Page(new object()) };
         otherPage.Render(list, new LayoutSize(220, 200), 1f).Dispose();
 
         samePage.BoxShadowRasterizationsForTest.Should().Be(0);
@@ -99,7 +99,7 @@ public sealed class BoxShadowDeviceScaleCacheTests
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#box-shadow", section: "6")]
     public void Scale2_shadow_lands_at_device_coordinates()
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(OuterShadowList(), new LayoutSize(220, 200), 2f);
 
         // Shadow rect CSS (50,50,80,60) → device (100,100)–(260,220).
@@ -120,7 +120,7 @@ public sealed class BoxShadowDeviceScaleCacheTests
         list.Add(new DrawBoxShadow(new LayoutRect(40, 40, 80, 60), CornerRadii.None,
             OffsetX: 0, OffsetY: 0, Blur: 16, Spread: 0, Black, Inset: false));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(220, 200), 2f);
 
         // Silhouette edge at CSS x = 40 → device x = 80; probe 8 device px out.
@@ -139,7 +139,7 @@ public sealed class BoxShadowDeviceScaleCacheTests
         list.Add(new DrawBoxShadow(new LayoutRect(40, 40, 120, 80), CornerRadii.None,
             OffsetX: 0, OffsetY: 0, Blur: 0, Spread: 20, Black, Inset: true));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         backend.Render(list, new LayoutSize(220, 200), 2f).Dispose();
         backend.Render(list, new LayoutSize(220, 200), 2f).Dispose();
         backend.BoxShadowRasterizationsForTest.Should().Be(1,
@@ -155,7 +155,7 @@ public sealed class BoxShadowDeviceScaleCacheTests
     [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#box-shadow", section: "6")]
     public void Different_device_scales_use_distinct_cache_entries()
     {
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         var list = OuterShadowList();
 
         backend.Render(list, new LayoutSize(220, 200), 1f).Dispose();
@@ -181,7 +181,7 @@ public sealed class BoxShadowDeviceScaleCacheTests
         list.Add(new DrawBoxShadow(new LayoutRect(60, 60, 80, 60), CornerRadii.None,
             OffsetX: 10, OffsetY: 10, Blur: 40, Spread: 0, Black, Inset: false));
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new VelloBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(260, 240), 2f);
 
         // Centre of the offset box (CSS 110,100 → device 220,200): solidly dark.
@@ -199,12 +199,12 @@ public sealed class BoxShadowDeviceScaleCacheTests
     {
         var caches = new PaintCaches();
         var size = new LayoutSize(220, 200);
-        using (var first = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = caches })
+        using (var first = new VelloBackend(FontResolver.Default, webFonts: null) { Caches = caches })
         {
             first.Render(OuterShadowList(), size, 2f).Dispose();
         }
 
-        using var repeat = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = caches };
+        using var repeat = new VelloBackend(FontResolver.Default, webFonts: null) { Caches = caches };
         using var bmp = repeat.Render(OuterShadowList(), size, 2f);
         repeat.BoxShadowRasterizationsForTest.Should().Be(0, "the next frame's backend takes the painter's cache");
         IsDark(bmp.GetPixel(200, 180)).Should().BeTrue("the reused raster still paints the shadow");
@@ -212,7 +212,7 @@ public sealed class BoxShadowDeviceScaleCacheTests
         var changed = new PaintList();
         changed.Add(new DrawBoxShadow(new LayoutRect(40, 40, 80, 60), CornerRadii.None,
             OffsetX: 10, OffsetY: 10, Blur: 4, Spread: 0, Black, Inset: false));
-        using var next = new ImageSharpBackend(FontResolver.Default, webFonts: null) { Caches = caches };
+        using var next = new VelloBackend(FontResolver.Default, webFonts: null) { Caches = caches };
         next.Render(changed, size, 2f).Dispose();
         next.BoxShadowRasterizationsForTest.Should().Be(1, "a different blur is a different raster");
         caches.BoxShadows.Count.Should().Be(2);

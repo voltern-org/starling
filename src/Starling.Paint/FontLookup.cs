@@ -7,12 +7,12 @@ using SixLabors.Fonts;
 namespace Starling.Paint;
 
 /// <summary>
-/// Text options and font fallback shared by the ImageSharp backend, the text
+/// Text options and font fallback shared by the Vello backend, the text
 /// measurer and the canvas rasterizer. <see cref="FontSelector"/> chooses
 /// the font; this class supplies the per-code-point fallback that goes with
 /// it, so measurement and paint draw missing glyphs from the same faces.
 /// </summary>
-internal static class ImageSharpFontLookup
+internal static class FontLookup
 {
     // The fallback chain of each font FontSelector created. A font lives in
     // the selector's cache, so the entry lives as long as the font is used.
@@ -81,8 +81,8 @@ internal static class ImageSharpFontLookup
         {
             // Without a platform font service, missing glyphs keep the
             // missing-glyph outline.
-            ImageSharpFontLookupLog.SystemFallbackUnavailable(
-                NullLoggerFactory.Instance.CreateLogger(typeof(ImageSharpFontLookup)), ex);
+            FontLookupLog.SystemFallbackUnavailable(
+                NullLoggerFactory.Instance.CreateLogger(typeof(FontLookup)), ex);
             return null;
         }
     }
@@ -116,7 +116,7 @@ internal static class ImageSharpFontLookup
     }
 }
 
-internal static partial class ImageSharpFontLookupLog
+internal static partial class FontLookupLog
 {
     [LoggerMessage(Level = LogLevel.Debug, Message = "system font fallback unavailable; missing glyphs will draw as boxes")]
     public static partial void SystemFallbackUnavailable(ILogger logger, Exception ex);

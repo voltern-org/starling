@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Buffers;
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Compositing;
 
@@ -38,7 +36,7 @@ internal static class LayerBlur
 
     private const int MaxReduction = 16;
 
-    public static void Blur(Image<Rgba32> image, float sigma, BlurEdge edge)
+    public static void Blur(RasterSurface image, float sigma, BlurEdge edge)
     {
         if (!(sigma > 0) || image.Width == 0 || image.Height == 0)
         {
@@ -47,7 +45,7 @@ internal static class LayerBlur
 
         if (sigma < ReducedSigma)
         {
-            image.Mutate(ctx => ctx.GaussianBlur(sigma));
+            Gaussian(image, sigma, edge);
             return;
         }
 
@@ -75,31 +73,108 @@ internal static class LayerBlur
     /// <summary>How far the blur spreads a pixel, in the units of <paramref name="sigma"/>.</summary>
     public static double Extent(double sigma) => sigma > 0 ? Math.Ceiling(3 * sigma) : 0;
 
+    private static void Gaussian(RasterSurface image, float sigma, BlurEdge edge)
+    {
+        var radius = (int)Extent(sigma);
+        Span<float> kernel = stackalloc float[(2 * radius) + 1];
+        var total = 0f;
+        for (var i = 0; i < kernel.Length; i++)
+        {
+            var distance = (i - radius) / sigma;
+            kernel[i] = MathF.Exp(-0.5f * distance * distance);
+            total += kernel[i];
+        }
+
+        for (var i = 0; i < kernel.Length; i++)
+        {
+            kernel[i] /= total;
+        }
+
+        // Keep only the horizontally blurred rows needed by the vertical pass.
+        // A row can be overwritten in the surface once it enters the ring.
+        var width = image.Width;
+        var rows = Math.Min(kernel.Length, image.Height);
+        var rented = ArrayPool<Vector4>.Shared.Rent(checked((rows + 1) * width));
+        try
+        {
+            var work = rented.AsSpan(rows * width, width);
+            var next = 0;
+            for (var y = 0; y < image.Height; y++)
+            {
+                while (next <= y + radius && next < image.Height)
+                {
+                    var source = image.Row(next);
+                    var horizontal = rented.AsSpan((next % rows) * width, width);
+                    for (var x = 0; x < width; x++)
+                    {
+                        work[x] = LayerComposite.Premultiply(source[x]);
+                    }
+
+                    for (var x = 0; x < width; x++)
+                    {
+                        var sum = Vector4.Zero;
+                        for (var i = 0; i < kernel.Length; i++)
+                        {
+                            sum += At(work, 0, 1, width, x + i - radius, edge) * kernel[i];
+                        }
+
+                        horizontal[x] = sum;
+                    }
+
+                    next++;
+                }
+
+                work.Clear();
+                for (var i = 0; i < kernel.Length; i++)
+                {
+                    var index = y + i - radius;
+                    if (edge == BlurEdge.Transparent && (uint)index >= (uint)image.Height)
+                    {
+                        continue;
+                    }
+
+                    var row = Math.Clamp(index, 0, image.Height - 1) % rows;
+                    var horizontal = rented.AsSpan(row * width, width);
+                    for (var x = 0; x < width; x++)
+                    {
+                        work[x] += horizontal[x] * kernel[i];
+                    }
+                }
+
+                var target = image.Row(y);
+                for (var x = 0; x < width; x++)
+                {
+                    target[x] = LayerComposite.Unpremultiply(work[x]);
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<Vector4>.Shared.Return(rented);
+        }
+    }
+
     // Area average of each factor-by-factor block, premultiplied. A block
     // cut by the image edge averages the pixels it has under Clamp and counts
     // the missing ones as transparent otherwise.
-    private static void Reduce(Image<Rgba32> image, Vector4[] small, int factor, int smallWidth, int smallHeight, BlurEdge edge)
+    private static void Reduce(RasterSurface image, Vector4[] small, int factor, int smallWidth, int smallHeight, BlurEdge edge)
     {
         var length = smallWidth * smallHeight;
         Array.Clear(small, 0, length);
         var counts = edge == BlurEdge.Clamp ? new int[length] : null;
-        var row = new Vector4[image.Width];
-        image.ProcessPixelRows(accessor =>
+        for (var y = 0; y < image.Height; y++)
         {
-            for (var y = 0; y < accessor.Height; y++)
+            var row = image.Row(y);
+            var target = (y / factor) * smallWidth;
+            for (var x = 0; x < row.Length; x++)
             {
-                PixelOperations<Rgba32>.Instance.ToVector4(Configuration.Default, accessor.GetRowSpan(y), row, PixelConversionModifiers.Premultiply);
-                var target = (y / factor) * smallWidth;
-                for (var x = 0; x < row.Length; x++)
+                small[target + (x / factor)] += LayerComposite.Premultiply(row[x]);
+                if (counts is not null)
                 {
-                    small[target + (x / factor)] += row[x];
-                    if (counts is not null)
-                    {
-                        counts[target + (x / factor)]++;
-                    }
+                    counts[target + (x / factor)]++;
                 }
             }
-        });
+        }
 
         var full = 1f / (factor * factor);
         for (var i = 0; i < length; i++)
@@ -110,13 +185,12 @@ internal static class LayerBlur
 
     // Bilinear upscale of the reduced copy back over the whole image, with
     // pixel centres aligned, then back to straight alpha.
-    private static void Expand(Vector4[] source, Image<Rgba32> image, int factor, int smallWidth, int smallHeight)
+    private static void Expand(Vector4[] source, RasterSurface image, int factor, int smallWidth, int smallHeight)
     {
-        var row = new Vector4[image.Width];
         var x0 = new int[image.Width];
         var x1 = new int[image.Width];
         var fx = new float[image.Width];
-        for (var x = 0; x < row.Length; x++)
+        for (var x = 0; x < image.Width; x++)
         {
             var u = Math.Clamp(((x + 0.5f) / factor) - 0.5f, 0, smallWidth - 1);
             x0[x] = (int)u;
@@ -124,26 +198,22 @@ internal static class LayerBlur
             fx[x] = u - x0[x];
         }
 
-        image.ProcessPixelRows(accessor =>
+        for (var y = 0; y < image.Height; y++)
         {
-            for (var y = 0; y < accessor.Height; y++)
+            var row = image.Row(y);
+            var v = Math.Clamp(((y + 0.5f) / factor) - 0.5f, 0, smallHeight - 1);
+            var top = (int)v;
+            var bottom = Math.Min(top + 1, smallHeight - 1);
+            var fy = v - top;
+            var topRow = top * smallWidth;
+            var bottomRow = bottom * smallWidth;
+            for (var x = 0; x < row.Length; x++)
             {
-                var v = Math.Clamp(((y + 0.5f) / factor) - 0.5f, 0, smallHeight - 1);
-                var top = (int)v;
-                var bottom = Math.Min(top + 1, smallHeight - 1);
-                var fy = v - top;
-                var topRow = top * smallWidth;
-                var bottomRow = bottom * smallWidth;
-                for (var x = 0; x < row.Length; x++)
-                {
-                    var upper = Vector4.Lerp(source[topRow + x0[x]], source[topRow + x1[x]], fx[x]);
-                    var lower = Vector4.Lerp(source[bottomRow + x0[x]], source[bottomRow + x1[x]], fx[x]);
-                    row[x] = Vector4.Lerp(upper, lower, fy);
-                }
-
-                PixelOperations<Rgba32>.Instance.FromVector4Destructive(Configuration.Default, row, accessor.GetRowSpan(y), PixelConversionModifiers.Premultiply);
+                var upper = Vector4.Lerp(source[topRow + x0[x]], source[topRow + x1[x]], fx[x]);
+                var lower = Vector4.Lerp(source[bottomRow + x0[x]], source[bottomRow + x1[x]], fx[x]);
+                row[x] = LayerComposite.Unpremultiply(Vector4.Lerp(upper, lower, fy));
             }
-        });
+        }
     }
 
     /// <summary>

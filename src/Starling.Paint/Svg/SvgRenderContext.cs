@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
@@ -13,10 +12,6 @@ internal sealed class SvgRenderContext(ISvgReferences refs, Vector2 viewport)
     /// <summary>The user-space size percentages resolve against.</summary>
     public Vector2 Viewport { get; } = viewport;
 
-    /// <summary>Offscreen images a brush samples after the call that made
-    /// them returns, disposed when the draw ends.</summary>
-    public List<IDisposable> Pending { get; } = [];
-
     /// <summary>How deep reference chains nest; past a limit a reference draws nothing.</summary>
     public int RefDepth { get; set; }
 
@@ -24,7 +19,7 @@ internal sealed class SvgRenderContext(ISvgReferences refs, Vector2 viewport)
     public HashSet<SvgNode> ActiveRefs { get; } = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The active clip region in device pixels, or null.</summary>
-    public IPath? ClipDevice { get; set; }
+    public VectorPath? ClipDevice { get; set; }
 
     /// <summary>The device size, which effect layers take.</summary>
     public int DeviceWidth { get; init; }

@@ -96,7 +96,7 @@ public sealed class HoverDisplayListTests
             "background:#cc3344;transform:rotate(10deg)\">box text here</div></body>");
         var root = new Painter().LayoutDocument(doc, new Starling.Layout.Size(W, H), defaultFontSize: 16f);
         var viewport = new Starling.Layout.Rect(0, 0, W, H);
-        using var backend = new Backend.ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new Backend.VelloBackend(FontResolver.Default, webFonts: null);
 
         using var baseline = backend.Render(new DisplayListBuilder().Build(root), viewport);
         using var identity = backend.Render(new DisplayListBuilder().Build(root, styleOverride: b => b.Style), viewport);

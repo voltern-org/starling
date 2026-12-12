@@ -1,13 +1,12 @@
 using System.Globalization;
 using System.Numerics;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
+using Starling.Paint.Vello;
 
 namespace Starling.Paint.Svg;
 
 /// <summary>
-/// Parses an SVG <c>path</c> <c>d</c> attribute into an ImageSharp
-/// <see cref="IPath"/> in user space. Supports the full first-cut command set:
+/// Parses an SVG <c>path</c> <c>d</c> attribute into an
+/// <see cref="VectorPath"/> in user space. Supports the full first-cut command set:
 /// <c>M m L l H h V v C c S s Q q T t A a Z z</c> (absolute + relative).
 /// </summary>
 /// <remarks>
@@ -19,10 +18,10 @@ namespace Starling.Paint.Svg;
 internal static class SvgPathParser
 {
     /// <summary>
-    /// Build an <see cref="IPath"/> from a path <c>d</c> string. Returns
+    /// Build an <see cref="VectorPath"/> from a path <c>d</c> string. Returns
     /// <c>null</c> when the data is empty or yields no drawable geometry.
     /// </summary>
-    public static IPath? Parse(string? d)
+    public static VectorPath? Parse(string? d)
     {
         if (string.IsNullOrWhiteSpace(d))
         {
@@ -235,7 +234,7 @@ internal static class SvgPathParser
         return Done(pb, any);
     }
 
-    private static IPath? Done(PathBuilder pb, bool any)
+    private static VectorPath? Done(PathBuilder pb, bool any)
         => any ? pb.Build() : null;
 
     private static PointF ToPoint(Vector2 v) => new(v.X, v.Y);
@@ -244,7 +243,7 @@ internal static class SvgPathParser
     /// Convert one SVG elliptical-arc segment to cubic Béziers and append them.
     /// Endpoint → center parameterization per SVG 1.1 Appendix F.6.5.
     /// </summary>
-    private static void AppendArc(
+    internal static void AppendArc(
         PathBuilder pb, Vector2 from, Vector2 to,
         float rx, float ry, float xAxisRotationDeg, bool largeArc, bool sweep)
     {

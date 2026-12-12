@@ -90,7 +90,7 @@ internal static class ReplayProgram
 
     private static void PrintReport(ReplayResult r)
     {
-        var rasterLabel = r.RasterEnabled ? "GPU raster" : "no raster";
+        var rasterLabel = r.RasterEnabled ? "CPU raster" : "no raster";
         Console.WriteLine($"Benchmark: {r.Page}   Scope: full-frame ({r.ScopeLabel} layout, {rasterLabel})");
         Console.WriteLine($"Frames: {r.FrameCount} ({r.WarmupFrames} warmup)   Frame delta: {r.FrameDeltaMs.ToString("F3", CultureInfo.InvariantCulture)} ms   Backend: {r.PaintBackend}   Scale: {r.Scale.ToString("0.0", CultureInfo.InvariantCulture)}x");
         Console.WriteLine();

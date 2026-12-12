@@ -100,7 +100,7 @@ public sealed class SvgConformanceMaskingTextFiltersTests
     [SpecFact]
     public void Text_in_an_installed_family_that_cannot_load_draws_with_the_next_family()
     {
-        if (!ImageSharpFontLookupTests.InstalledFamilyFailsToLoad("PingFang SC")) { Assert.Inconclusive("PingFang SC is not installed, or it loads on this host"); return; }
+        if (!FontLookupTests.InstalledFamilyFailsToLoad("PingFang SC")) { Assert.Inconclusive("PingFang SC is not installed, or it loads on this host"); return; }
 
         using var img = SvgRaster.Decode(
             "<svg width='80' height='30' viewBox='0 0 80 30'>" +

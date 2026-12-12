@@ -235,7 +235,7 @@ public sealed class UiLayoutTests
     [TestMethod]
     public void A_view_from_the_real_text_measurer_rasterizes_with_the_cut_text_inside_the_view()
     {
-        var measurer = new Starling.Paint.ImageSharpTextMeasurer();
+        var measurer = new Starling.Paint.VelloTextMeasurer();
         var title = string.Concat(Enumerable.Repeat("Bookmark title that runs long ", 5));
         var view = new UiView(measurer, W.Column(W.Body(title), W.Items(5)), 200, 200);
 

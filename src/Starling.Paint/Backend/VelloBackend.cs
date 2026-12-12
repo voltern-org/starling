@@ -2,13 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SixLabors.Fonts;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.Drawing.Processing;
-using SixLabors.ImageSharp.Drawing.Processing.Backends;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Processing.Processors.Transforms;
+using Starling.Paint.Vello;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
 using Starling.Css.Transforms;
@@ -22,40 +16,8 @@ using PaintList = Starling.Paint.DisplayList.DisplayList;
 
 namespace Starling.Paint.Backend;
 
-/// <summary>
-/// Cross-platform paint backend that replays a <see cref="DisplayList"/> through
-/// ImageSharp.Drawing's canvas API. Supports two destinations: the CPU
-/// rasterizer (<c>Image&lt;Rgba32&gt;</c>) and the WebGPU render target in
-/// <see cref="WebGPURenderTarget"/>, selected via
-/// <c>STARLING_PAINT_BACKEND=imagesharp-webgpu</c>. Both destinations consume
-/// the same display-list replay because each exposes a <see cref="DrawingCanvas"/>.
-/// </summary>
-/// <remarks>
-/// <para>
-/// The starting canvas is filled opaque white so a fresh render lands on a
-/// predictable background regardless of viewport size.
-/// </para>
-/// <para>
-/// Text renders through <see cref="TextBlock"/> so SixLabors owns glyph
-/// painting, including layered and color glyphs. When layout supplied an
-/// ImageSharp-shaped run, the backend reuses its prepared block; otherwise it
-/// creates a block from the resolved font at paint time.
-/// </para>
-/// <para>
-/// Fonts: the backend resolves a <see cref="FontSpec"/> through the
-/// <see cref="FontSelector"/> that text measurement uses, so a run paints
-/// with the face layout measured.
-/// </para>
-/// </remarks>
-internal sealed partial class ImageSharpBackend : IPaintBackend
+internal sealed partial class VelloBackend : IPaintBackend
 {
-    private readonly IResampler _resampler = KnownResamplers.Bicubic;
-
-    // The text cache of every CPU paint scope, used only by text drawn through the library's text renderer.
-    // That draw clears it first: a cached glyph run serves later runs of the same glyphs at other sub-pixel
-    // positions, so a run's pixels would depend on which run of those glyphs the list drew first.
-    private readonly DrawingTextCache _textCache = new();
-
     // Largest offscreen layer (or visible part of one) a single item may
     // rasterize: 64M px, 256 MB of RGBA.
     private const long MaxLayerPixels = 64L * 1024 * 1024;
@@ -63,18 +25,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     // Keeps whole-layer sizes inside int arithmetic even when only a small
     // window of the layer is rasterized.
     private const double MaxLayerAxisPixels = 1 << 29;
-    private readonly FontResolver _fonts;
-    private readonly FontFaceRegistry? _webFonts;
-    private readonly bool _useWebGpu;
     private readonly FontSelector _fontSelector;
-    private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
-    public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
+    public VelloBackend(FontResolver fonts, FontFaceRegistry? webFonts)
     {
         ArgumentNullException.ThrowIfNull(fonts);
-        _fonts = fonts;
-        _webFonts = webFonts;
-        _useWebGpu = useWebGpu;
         _fontSelector = FontSelector.For(webFonts);
     }
 
@@ -93,7 +48,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     private BackgroundTileCache BackgroundTiles => Caches.BackgroundTiles;
 
-    public string Name => _useWebGpu ? "imagesharp-webgpu" : "imagesharp";
+    public string Name => "vello-cpu";
 
     public RenderedBitmap Render(PaintList list, LayoutSize viewport, float scale = 1.0f)
         => Render(list, new LayoutRect(0, 0, viewport.Width, viewport.Height), scale);
@@ -126,54 +81,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         Activity.Current?.SetTag("raster.scale", scale);
         Activity.Current?.SetTag("raster.items", list.Items.Count);
 
-        if (_useWebGpu && (width > MaxWebGpuTextureDimension || height > MaxWebGpuTextureDimension))
-        {
-            ThrowWebGpuTargetOversized(width, height);
-        }
-
-        return _useWebGpu
-            ? RenderWebGpu(list, width, height, scale, viewportTransform)
-            : RenderCpu(list, width, height, scale, viewportTransform);
+        return RenderCpu(list, width, height, scale, viewportTransform);
     }
 
     /// <summary>Device pixels covering <paramref name="length"/> CSS pixels at <paramref name="scale"/>, rounded up.</summary>
     internal static int DeviceExtent(double length, float scale) => (int)Math.Ceiling(length * scale);
-
-    // 8192 is WebGPU's guaranteed minimum maxTextureDimension2D. Larger
-    // surfaces can fail texture creation on constrained adapters, and wgpu's
-    // default uncaptured-error handler aborts the process before C# can catch
-    // anything, so detect the overflow before allocating a texture.
-    private const int MaxWebGpuTextureDimension = 8192;
-
-    private static void ThrowWebGpuTargetOversized(int width, int height)
-    {
-        // wgpu's default uncaptured-error handler aborts the process when
-        // texture creation exceeds maxTextureDimension2D. GPU sessions are
-        // strict: an oversize texture is a render failure, not a CPU fallback.
-        Activity.Current?.SetTag("raster.webgpu.failure_reason", "exceeds_max_texture_dimension");
-        throw new InvalidOperationException(
-            $"WebGPU paint target {width}x{height} exceeds the supported " +
-            $"{MaxWebGpuTextureDimension}x{MaxWebGpuTextureDimension} texture limit.");
-    }
-
-    private static void EnsureWebGpuAvailable()
-    {
-        // Probe the WebGPU environment before constructing a render target so a
-        // missing or blocked wgpu-native binary reports a clear error.
-        var probe = _webGpuAvailability.Value;
-        if (probe != WebGPUEnvironmentError.Success)
-        {
-            throw new InvalidOperationException(
-                $"WebGPU paint backend requested via STARLING_PAINT_BACKEND=imagesharp-webgpu, " +
-                $"but WebGPUEnvironment.ProbeAvailability returned {probe}. " +
-                Environment.NewLine + Environment.NewLine +
-                "Common causes: the wgpu-native library was not copied into the runtime layout " +
-                "(check runtimes/<rid>/native/libwgpu_native.{dylib,so} in the app bundle), " +
-                "no compatible GPU adapter is visible to the process, or a sandbox blocks " +
-                "Metal/Vulkan/D3D12 access. Fall back to STARLING_PAINT_BACKEND=imagesharp " +
-                "to use the pure-CPU rasterizer.");
-        }
-    }
 
     /// <summary>Rasterizes <paramref name="list"/> on the CPU over the whole <paramref name="viewport"/> and
     /// copies only the device pixel rows <paramref name="top"/> to <paramref name="bottom"/> and columns
@@ -183,34 +95,25 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     {
         var width = DeviceExtent(viewport.Width, scale);
         var height = DeviceExtent(viewport.Height, scale);
-        using var image = new Image<Rgba32>(width, height, new Rgba32(255, 255, 255, 255));
-        using (var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) })
+        using var image = new RasterSurface(width, height, new Rgba32(255, 255, 255, 255));
+        using (var frame = new FrameResources { Backdrops = PlanBackdrops(list.Items) })
         {
-            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
+            frame.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Matrix3x2.Identity));
             PaintSurface(image, list.Items, 0, list.Items.Count, Matrix2D.Translate(-viewport.X, -viewport.Y),
-                new LayoutRect(0, 0, width / scale, height / scale), scale, pendingImageSources);
+                new LayoutRect(0, 0, width / scale, height / scale), scale, frame);
         }
 
-        image.ProcessPixelRows(rows =>
+        for (var y = top; y < bottom; y++)
         {
-            for (var y = top; y < bottom; y++)
-            {
-                var row = MemoryMarshal.AsBytes(rows.GetRowSpan(y)[left..right]);
-                row.CopyTo(target.AsSpan(((y * width) + left) * 4, row.Length));
-            }
-        });
+            var row = MemoryMarshal.AsBytes(image.Row(y)[left..right]);
+            row.CopyTo(target.AsSpan(((y * width) + left) * 4, row.Length));
+        }
     }
 
     private RenderedBitmap RenderCpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform)
     {
-        using (StarlingTelemetry.Span("paint", "raster.context_init"))
-        {
-            // ImageSharp has no persistent CPU context; the span is kept so
-            // the diagnostics trace shape stays stable for tooling.
-        }
-
         byte[] pixels;
-        Image<Rgba32> image;
+        RasterSurface image;
         var start = 0;
         using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
         {
@@ -230,121 +133,23 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 pixels.AsSpan().Fill(255);
             }
 
-            image = Image.WrapMemory<Rgba32>(pixels.AsMemory(), width, height);
+            image = new RasterSurface(pixels.AsMemory(), width, height);
         }
 
         using (image)
         {
-            // Image sources used by DrawImage outlive the canvas closure: the
-            // DrawingCanvas records commands and rasterizes them when the
-            // Mutate/Paint scope unwinds, so disposing image sources inside
-            // the closure throws ObjectDisposedException from ImageBrushRenderer.
-            // Stage them in a bag that is disposed after rasterization/readback.
-            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
-            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
+            using var frame = new FrameResources { Backdrops = PlanBackdrops(list.Items) };
+            frame.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Matrix3x2.Identity));
 
             using (StarlingTelemetry.Span("paint", "raster.command_record"))
             {
-                // The CPU image is allocated pre-filled with the background
-                // color, so the replay does not clear it again. ImageSharp
-                // rasterizes each paint scope when it unwinds.
                 PaintSurface(image, list.Items, start, list.Items.Count, viewportTransform,
-                    new LayoutRect(0, 0, width / scale, height / scale), scale, pendingImageSources);
+                    new LayoutRect(0, 0, width / scale, height / scale), scale, frame);
             }
 
             using (StarlingTelemetry.Span("paint", "raster.readback"))
             {
                 return new RenderedBitmap(width, height, pixels);
-            }
-        }
-    }
-
-    // GPU path: WebGPURenderTarget allocates an offscreen surface and exposes
-    // the same DrawingCanvas API as the CPU path, so display-list replay stays
-    // shared. The target starts transparent, so clear it to opaque white to
-    // match the CPU image allocation.
-    private RenderedBitmap RenderWebGpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform)
-    {
-        EnsureWebGpuAvailable();
-
-        WebGPURenderTarget target;
-        using (StarlingTelemetry.Span("paint", "raster.context_init"))
-        {
-            target = new WebGPURenderTarget(width, height);
-        }
-
-        using (target)
-        {
-            // The WebGPU page surface cannot be read mid-replay, so a backdrop
-            // that reads it is skipped.
-            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
-            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, null, Inline: false, Matrix3x2.Identity));
-
-            DrawingCanvas canvas;
-            using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
-            {
-                canvas = target.CreateCanvas();
-            }
-
-            using (canvas)
-            using (StarlingTelemetry.Span("paint", "raster.command_record"))
-            {
-                // Flush seals queued commands into the canvas timeline so the GPU
-                // pipeline executes before ReadbackImage samples the texture.
-                // Without it, readback races the (un)submitted command buffer and
-                // returns the initial clear color.
-                ReplayList(canvas, list, width, height, scale, viewportTransform,
-                    clearWhite: true, pendingImageSources, flush: true);
-            }
-
-            byte[] pixels;
-            using (StarlingTelemetry.Span("paint", "raster.readback"))
-            {
-                using var image = target.ReadbackImage<Rgba32>();
-                pixels = new byte[checked(width * height * 4)];
-                image.CopyPixelDataTo(pixels);
-            }
-
-            return new RenderedBitmap(width, height, pixels);
-        }
-    }
-
-    /// <summary>
-    /// Shared display-list replay: optionally clears to opaque white, applies the
-    /// viewport (scroll) transform, walks every <see cref="DisplayItem"/> through
-    /// <see cref="Apply"/>, then optionally flushes the GPU timeline. The offscreen
-    /// GPU and CPU renders both funnel through here so the exact same geometry
-    /// reaches every destination. <paramref name="pendingImageSources"/> is owned by
-    /// the caller and must outlive rasterization (DrawImage records the source and
-    /// samples it when the canvas timeline executes).
-    /// </summary>
-    private void ReplayList(DrawingCanvas canvas, PaintList list, int width, int height, float scale, Matrix2D viewportTransform, bool clearWhite, DisposableBag pendingImageSources, bool flush)
-    {
-        if (clearWhite)
-        {
-            canvas.Clear(Brushes.Solid(Color.White), new Rectangle(0, 0, width, height));
-        }
-
-        var transforms = new Stack<Matrix2D>();
-        transforms.Push(viewportTransform);
-        canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(viewportTransform, scale) });
-
-        var target = new LayoutRect(0, 0, width / scale, height / scale);
-        var items = list.Items;
-        // Use index-based loop so PushMask can jump past its matching PopMask.
-        var idx = 0;
-        while (idx < items.Count)
-        {
-            idx = ApplyAt(canvas, items, idx, scale, pendingImageSources, transforms, target);
-        }
-
-        canvas.Restore();
-
-        if (flush)
-        {
-            using (StarlingTelemetry.Span("paint", "raster.flush"))
-            {
-                canvas.Flush();
             }
         }
     }
@@ -356,7 +161,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// <see cref="PopMask"/> (the bracketed items are composited internally).
     /// </summary>
     private int ApplyAt(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int idx, float scale,
-        DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
+        FrameResources frame, Stack<Matrix2D> transforms, LayoutRect target)
     {
         var item = items[idx];
 
@@ -380,7 +185,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
             // end now points past the PopMask (or at items.Count if unbalanced).
             // Render the bracketed slice into an offscreen layer, apply mask, blit.
-            ApplyMaskGroup(canvas, items, idx + 1, end - 1, pushMask, scale, pendingImageSources, transforms, target);
+            ApplyMaskGroup(canvas, items, idx + 1, end - 1, pushMask, scale, frame, transforms, target);
             return end;
         }
 
@@ -404,14 +209,14 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
             // Render the bracketed slice into an offscreen layer, run the
             // filter chain, blit the result (Filter Effects 1 §10).
-            ApplyFilterGroup(canvas, items, idx + 1, end - 1, pushFilter, scale, pendingImageSources, transforms, target);
+            ApplyFilterGroup(canvas, items, idx + 1, end - 1, pushFilter, scale, frame, transforms, target);
             return end;
         }
 
         if (item is PushPlane pushPlane)
         {
             var end = DisplayItemBounds.MatchingPopPlane(items, idx);
-            ApplyPlaneGroup(canvas, items, idx + 1, end - 1, pushPlane, scale, pendingImageSources, transforms, target);
+            ApplyPlaneGroup(canvas, items, idx + 1, end - 1, pushPlane, scale, frame, transforms, target);
             return end;
         }
 
@@ -433,11 +238,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 end++;
             }
 
-            ApplyBlendGroup(canvas, items, idx + 1, end - 1, pushBlendGroup, scale, pendingImageSources, transforms, target);
+            ApplyBlendGroup(canvas, items, idx + 1, end - 1, pushBlendGroup, scale, frame, transforms, target);
             return end;
         }
 
-        Apply(canvas, item, scale, pendingImageSources, transforms, target);
+        Apply(canvas, item, scale, frame, transforms, target);
         return idx + 1;
     }
 
@@ -450,7 +255,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// applies. The pieces of a split plane share one layer per render.
     /// </summary>
     private void ApplyPlaneGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
-        PushPlane pushPlane, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
+        PushPlane pushPlane, float scale, FrameResources frame, Stack<Matrix2D> transforms, LayoutRect target)
     {
         var bounds = DisplayItemBounds.UnionGroupBounds(items, start, end, pushPlane.Bounds);
         if (bounds.Width <= 0 || bounds.Height <= 0)
@@ -474,27 +279,25 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         PlaneRaster raster;
         if (pushPlane.Layer is { } shared)
         {
-            pendingImageSources.PlaneLayers ??= new Dictionary<PlaneLayer, PlaneRaster>(ReferenceEqualityComparer.Instance);
-            if (!pendingImageSources.PlaneLayers.TryGetValue(shared, out raster!))
+            frame.PlaneLayers ??= new Dictionary<PlaneLayer, PlaneRaster>(ReferenceEqualityComparer.Instance);
+            if (!frame.PlaneLayers.TryGetValue(shared, out raster!))
             {
-                raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
-                pendingImageSources.Add(raster);
-                pendingImageSources.PlaneLayers[shared] = raster;
+                raster = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, frame);
+                frame.PlaneLayers[shared] = raster;
             }
         }
         else
         {
-            using var whole = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, pendingImageSources);
-            DrawWarped(canvas, WarpPlane(whole, toDevice, visible, pushPlane.Clip), visible, pendingImageSources);
+            using var whole = RasterizePlane(items, start, end, pushPlane, bounds, s, scale, frame);
+            DrawWarped(canvas, WarpPlane(whole, toDevice, visible, pushPlane.Clip), visible);
             return;
         }
 
-        DrawWarped(canvas, WarpPlane(raster, toDevice, visible, pushPlane.Clip), visible, pendingImageSources);
+        DrawWarped(canvas, WarpPlane(raster, toDevice, visible, pushPlane.Clip), visible);
     }
 
-    private static void DrawWarped(DrawingCanvas canvas, Image<Rgba32> warped, Rectangle visible, DisposableBag pendingImageSources)
+    private static void DrawWarped(DrawingCanvas canvas, RasterSurface warped, Rectangle visible)
     {
-        pendingImageSources.Add(warped);
         canvas.Save(new DrawingOptions());
         try
         {
@@ -503,6 +306,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         finally
         {
             canvas.Restore();
+            warped.Dispose();
         }
     }
 
@@ -512,7 +316,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// would exceed the pixel budget; a smaller layer still paints.
     /// </summary>
     private PlaneRaster RasterizePlane(IReadOnlyList<DisplayItem> items, int start, int end, PushPlane pushPlane,
-        LayoutRect bounds, float s, float scale, DisposableBag pendingImageSources)
+        LayoutRect bounds, float s, float scale, FrameResources frame)
     {
         var layerScale = (double)s;
         var area = bounds.Width * bounds.Height * layerScale * layerScale;
@@ -523,12 +327,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
         var layerW = Math.Max(1, (int)Math.Ceiling(bounds.Width * layerScale));
         var layerH = Math.Max(1, (int)Math.Ceiling(bounds.Height * layerScale));
-        using var layer = new Image<Rgba32>(layerW, layerH, new Rgba32(0, 0, 0, 0));
+        using var layer = new RasterSurface(layerW, layerH);
         var layerTransform = Matrix2D.Scale(layerScale / s, layerScale / s).Multiply(Matrix2D.Translate(-bounds.X, -bounds.Y));
         var layerTarget = new LayoutRect(0, 0, layerW / (double)s, layerH / (double)s);
-        using (EnterSurface(pendingImageSources, pushPlane, layer, Matrix3x2.Identity))
+        using (EnterSurface(frame, pushPlane, layer, Matrix3x2.Identity))
         {
-            PaintSurface(layer, items, start, end, layerTransform, layerTarget, scale, pendingImageSources);
+            PaintSurface(layer, items, start, end, layerTransform, layerTarget, scale, frame);
         }
 
         return new PlaneRaster(new PlaneSampler(layer), bounds, layerScale);
@@ -564,9 +368,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// plane point falls outside a boundary edge of <paramref name="clip"/>
     /// stay transparent; split edges antialias by device distance.
     /// </summary>
-    private static Image<Rgba32> WarpPlane(PlaneRaster raster, in TransformMatrix toDevice, Rectangle visible, PlaneClip? clip)
+    private static RasterSurface WarpPlane(PlaneRaster raster, in TransformMatrix toDevice, Rectangle visible, PlaneClip? clip)
     {
-        var result = new Image<Rgba32>(visible.Width, visible.Height, new Rgba32(0, 0, 0, 0));
+        var result = new RasterSurface(visible.Width, visible.Height);
         if (!PlaneInverse.TryCreate(toDevice, out var inverse))
         {
             return result;
@@ -577,69 +381,66 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var originY = raster.Bounds.Y;
         var layerScale = raster.LayerScale;
         var splits = clip is null ? [] : SplitEdgeLines(clip, toDevice);
-        result.ProcessPixelRows(target =>
+        for (var y = 0; y < result.Height; y++)
         {
-            for (var y = 0; y < target.Height; y++)
+            var row = result.Row(y);
+            var deviceY = visible.Top + y + 0.5;
+            var deviceX = visible.Left + 0.5;
+
+            // The three numerators are affine in device x, so they step by
+            // a constant per pixel along the row.
+            var nu = (inverse.A * deviceX) + (inverse.B * deviceY) + inverse.C;
+            var nv = (inverse.D * deviceX) + (inverse.E * deviceY) + inverse.F;
+            var nw = (inverse.G * deviceX) + (inverse.H * deviceY) + inverse.I;
+            for (var x = 0; x < row.Length; x++, nu += inverse.A, nv += inverse.D, nw += inverse.G)
             {
-                var row = target.GetRowSpan(y);
-                var deviceY = visible.Top + y + 0.5;
-                var deviceX = visible.Left + 0.5;
-
-                // The three numerators are affine in device x, so they step by
-                // a constant per pixel along the row.
-                var nu = (inverse.A * deviceX) + (inverse.B * deviceY) + inverse.C;
-                var nv = (inverse.D * deviceX) + (inverse.E * deviceY) + inverse.F;
-                var nw = (inverse.G * deviceX) + (inverse.H * deviceY) + inverse.I;
-                for (var x = 0; x < row.Length; x++, nu += inverse.A, nv += inverse.D, nw += inverse.G)
+                if (nw * inverse.Sign <= 0)
                 {
-                    if (nw * inverse.Sign <= 0)
-                    {
-                        continue;
-                    }
-
-                    var lx = nu / nw;
-                    var ly = nv / nw;
-                    if (clip is not null && !clip.ContainsWithinBoundaries(lx, ly))
-                    {
-                        continue;
-                    }
-
-                    if (OutsideSplits(splits, deviceX + x, deviceY))
-                    {
-                        continue;
-                    }
-
-                    // Layer pixel centres sit at half-pixel offsets.
-                    var u = ((lx - originX) * layerScale) - 0.5;
-                    var v = ((ly - originY) * layerScale) - 0.5;
-                    if (u <= -1 || v <= -1 || u >= sampler.Width || v >= sampler.Height)
-                    {
-                        continue;
-                    }
-
-                    // The footprint of one device pixel in layer pixels: the
-                    // derivatives of (u, v) along device x and y.
-                    var scale = layerScale / nw;
-                    var dux = (inverse.A - (lx * inverse.G)) * scale;
-                    var dvx = (inverse.D - (ly * inverse.G)) * scale;
-                    var duy = (inverse.B - (lx * inverse.H)) * scale;
-                    var dvy = (inverse.E - (ly * inverse.H)) * scale;
-                    var sample = sampler.Sample(u, v, dux, dvx, duy, dvy);
-                    sample *= SplitCoverage(splits, deviceX + x, deviceY, opaque: sample.W >= 1 - (0.5f / 255f));
-                    if (sample.W <= 0.5f / 255f)
-                    {
-                        continue;
-                    }
-
-                    var straight = new Vector4(sample.X, sample.Y, sample.Z, 1) * (255f / sample.W);
-                    row[x] = new Rgba32(
-                        (byte)Math.Clamp(MathF.Round(straight.X), 0, 255),
-                        (byte)Math.Clamp(MathF.Round(straight.Y), 0, 255),
-                        (byte)Math.Clamp(MathF.Round(straight.Z), 0, 255),
-                        (byte)Math.Clamp(MathF.Round(sample.W * 255f), 0, 255));
+                    continue;
                 }
+
+                var lx = nu / nw;
+                var ly = nv / nw;
+                if (clip is not null && !clip.ContainsWithinBoundaries(lx, ly))
+                {
+                    continue;
+                }
+
+                if (OutsideSplits(splits, deviceX + x, deviceY))
+                {
+                    continue;
+                }
+
+                // Layer pixel centres sit at half-pixel offsets.
+                var u = ((lx - originX) * layerScale) - 0.5;
+                var v = ((ly - originY) * layerScale) - 0.5;
+                if (u <= -1 || v <= -1 || u >= sampler.Width || v >= sampler.Height)
+                {
+                    continue;
+                }
+
+                // The footprint of one device pixel in layer pixels: the
+                // derivatives of (u, v) along device x and y.
+                var scale = layerScale / nw;
+                var dux = (inverse.A - (lx * inverse.G)) * scale;
+                var dvx = (inverse.D - (ly * inverse.G)) * scale;
+                var duy = (inverse.B - (lx * inverse.H)) * scale;
+                var dvy = (inverse.E - (ly * inverse.H)) * scale;
+                var sample = sampler.Sample(u, v, dux, dvx, duy, dvy);
+                sample *= SplitCoverage(splits, deviceX + x, deviceY, opaque: sample.W >= 1 - (0.5f / 255f));
+                if (sample.W <= 0.5f / 255f)
+                {
+                    continue;
+                }
+
+                var straight = new Vector4(sample.X, sample.Y, sample.Z, 1) * (255f / sample.W);
+                row[x] = new Rgba32(
+                    (byte)Math.Clamp(MathF.Round(straight.X), 0, 255),
+                    (byte)Math.Clamp(MathF.Round(straight.Y), 0, 255),
+                    (byte)Math.Clamp(MathF.Round(straight.Z), 0, 255),
+                    (byte)Math.Clamp(MathF.Round(sample.W * 255f), 0, 255));
             }
-        });
+        }
         return result;
     }
 
@@ -764,7 +565,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// compositing.
     /// </summary>
     private void ApplyMaskGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
-        PushMask pushMask, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
+        PushMask pushMask, float scale, FrameResources frame, Stack<Matrix2D> transforms, LayoutRect target)
     {
         // The group paints only inside the mask box, so a box that misses the
         // target skips the group and its children; the caller resumes past
@@ -781,27 +582,25 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         // holds the window of the box. The enclosing transform is not
         // composed in: the blit maps the layer through it, as for filter groups.
         var layerViewportTransform = Matrix2D.Translate(-bounds.X - window.X / (double)scale, -bounds.Y - window.Y / (double)scale);
-        var contentLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-        pendingImageSources.Add(contentLayer);
+        using var contentLayer = new RasterSurface(window.Width, window.Height);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
 
-        using (EnterSurface(pendingImageSources, pushMask, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
+        using (EnterSurface(frame, pushMask, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
         {
-            PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, pendingImageSources);
+            PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, frame);
         }
 
         // The mask layer covers the same window at the same resolution.
-        var maskLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-        pendingImageSources.Add(maskLayer);
+        using var maskLayer = new RasterSurface(window.Width, window.Height);
         var toLayer = PageToLayer(bounds, px, py, window);
         var glyphGrid = GlyphFitX.ForTranslation(current, scale);
-        maskLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
+        maskLayer.Paint(c =>
         {
             c.Save(new DrawingOptions { Transform = toLayer });
             switch (pushMask.Source)
             {
                 case MaskSource.Tiled tiled:
-                    c.Fill(new BackgroundLayerBrush(tiled.Image, tiled.Tiling, BackgroundTiles, Caches.Partition, _resampler), ToRectPath(bounds));
+                    c.Fill(new BackgroundLayerBrush(tiled.Image, tiled.Tiling, BackgroundTiles, Caches.Partition), ToRectPath(bounds));
                     break;
                 case MaskSource.Glyphs glyphs:
                     DrawGlyphCoverage(c, glyphs.Runs, toLayer, glyphGrid);
@@ -809,7 +608,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
 
             c.Restore();
-        }));
+        });
 
         if (pushMask.Mode == MaskModeKind.Luminance)
         {
@@ -829,7 +628,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             ApplyClipMask(contentLayer, clipPath);
         }
 
-        BlitLayerWindow(canvas, contentLayer, bounds, px, py, window, current, target, scale, pendingImageSources);
+        BlitLayerWindow(canvas, contentLayer, bounds, px, py, window);
     }
 
     /// <summary>
@@ -856,19 +655,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
     }
 
-    /// <summary>
-    /// Applies the specified <paramref name="item"/> to the given <paramref name="canvas"/>
-    /// at the provided <paramref name="scale"/> using the transformation stack <paramref name="transforms"/>.
-    /// Uses <paramref name="pendingImageSources"/> for managing temporary image assets.
-    /// The operation is confined to the designated <paramref name="target"/> layout bounds.
-    /// </summary>
-    /// <param name="canvas">The drawing surface on which the display item is applied.</param>
-    /// <param name="item">The visual element that will be rendered on the canvas.</param>
-    /// <param name="scale">The scaling factor to adjust for rendering resolution.</param>
-    /// <param name="pendingImageSources">A collection of disposable image resources used during the rendering process.</param>
-    /// <param name="transforms">A stack of transformation matrices applied to the display item.</param>
-    /// <param name="target">The layout bounds restricting the rendering area on the canvas.</param>
-    private void Apply(DrawingCanvas canvas, DisplayItem item, float scale, DisposableBag pendingImageSources,
+    private void Apply(DrawingCanvas canvas, DisplayItem item, float scale, FrameResources frame,
         Stack<Matrix2D> transforms, LayoutRect target)
     {
         switch (item)
@@ -963,28 +750,28 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                     return;
                 }
 
-                DrawBoxShadow(canvas, shadow, scale, transforms.Peek(), pendingImageSources);
+                DrawBoxShadow(canvas, shadow, scale, transforms.Peek());
                 break;
             case DrawText text:
                 DrawText(canvas, text, transforms.Peek(), scale);
                 break;
             case DrawTextShadow shadow:
-                DrawTextShadow(canvas, shadow, transforms.Peek(), scale, target, pendingImageSources);
+                DrawTextShadow(canvas, shadow, transforms.Peek(), scale, target);
                 break;
             case DrawTextDecoration decoration:
                 DrawTextDecoration(canvas, decoration);
                 break;
             case DrawImage img:
-                DrawImage(canvas, img, scale, transforms.Peek(), target, pendingImageSources);
+                DrawImage(canvas, img, transforms.Peek(), target);
                 break;
             case DrawVectorImage vector:
-                DrawVectorImage(canvas, vector, scale, transforms.Peek(), target, pendingImageSources);
+                DrawVectorImage(canvas, vector, scale, transforms.Peek(), target);
                 break;
             case DrawBackgroundLayer layer:
-                DrawBackgroundLayer(canvas, layer, transforms.Peek(), scale, target, pendingImageSources);
+                DrawBackgroundLayer(canvas, layer, transforms.Peek(), target);
                 break;
             case DrawBorderImage borderImage:
-                DrawBorderImage(canvas, borderImage, transforms.Peek(), scale, target, pendingImageSources);
+                DrawBorderImage(canvas, borderImage, transforms.Peek(), target);
                 break;
             // PushMask / PopMask are processed by ApplyAt / ApplyMaskGroup.
             // They should never arrive in the Apply dispatch (Apply is only called
@@ -1003,7 +790,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             case PopPlane:
                 break;
             case DrawBackdropFilter backdrop:
-                ApplyBackdropFilter(canvas, backdrop, transforms.Peek(), scale, target, pendingImageSources);
+                ApplyBackdropFilter(canvas, backdrop, transforms.Peek(), scale, target, frame);
                 break;
         }
     }
@@ -1024,13 +811,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         // A zero-size clip keeps the saved state balanced without a clip.
         if (pushClip.Bounds.Width > 0 && pushClip.Bounds.Height > 0)
         {
-            canvas.Clip(ClipOperation.Intersection, BuildClipPath(pushClip.Bounds, pushClip.Radii));
+            canvas.Clip(BuildClipPath(pushClip.Bounds, pushClip.Radii));
         }
     }
 
     /// <summary>
     /// CSS Masking 1 §7 — clip-path basic shapes. Resolve the shape against
-    /// the element's reference box, build the IPath in CSS space, and push an
+    /// the element's reference box, build the VectorPath in CSS space, and push an
     /// Intersection clip onto the canvas stack. Like
     /// <see cref="ApplyPushClip"/>, <paramref name="composed"/> is explicit so
     /// the segmented backdrop replay can re-open the bracket.
@@ -1038,19 +825,19 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private static void ApplyPushClipPath(DrawingCanvas canvas, PushClipPath pushClipPath, Matrix2D composed, float scale)
     {
         canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(composed, scale) });
-        canvas.Clip(ClipOperation.Intersection, ToPath(pushClipPath.Shape));
+        canvas.Clip(ToPath(pushClipPath.Shape));
     }
 
     /// <summary>
-    /// CSS Masking 1 §7: <paramref name="shape"/> as an ImageSharp path in CSS
+    /// CSS Masking 1 §7: <paramref name="shape"/> as a Vello path in CSS
     /// px, built from the region hit testing also uses. A shape with no area
     /// is an empty path, which clips everything.
     /// </summary>
-    internal static IPath ToPath(ClipShape shape) => shape switch
+    internal static VectorPath ToPath(ClipShape shape) => shape switch
     {
         ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
         ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
-        ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
+        ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, 2 * (float)e.RadiusX, 2 * (float)e.RadiusY),
         ClipShape.Polygon polygon => ToPath(polygon),
         ClipShape.Union union => Combine(union.Parts, BooleanOperation.Union),
         ClipShape.Intersection both => Combine([both.First, both.Second], BooleanOperation.Intersection),
@@ -1059,9 +846,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     // Empty parts add nothing to a union and empty an intersection; the
     // boolean operations are not given them.
-    private static IPath Combine(IReadOnlyList<ClipShape> parts, BooleanOperation operation)
+    private static VectorPath Combine(IReadOnlyList<ClipShape> parts, BooleanOperation operation)
     {
-        IPath? region = null;
+        VectorPath? region = null;
         foreach (var part in parts)
         {
             if (part is ClipShape.Empty)
@@ -1083,16 +870,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     // The canvas clips by the nonzero rule. An even-odd region is first
     // resolved into contours that nonzero fills the same way.
-    private static IPath ToPath(ClipShape.Polygon polygon)
+    private static VectorPath ToPath(ClipShape.Polygon polygon)
     {
-        IPath region;
+        VectorPath region;
         if (polygon.Contours.Count == 1)
         {
             region = new Polygon(ToPoints(polygon.Contours[0]));
         }
         else
         {
-            var pieces = new IPath[polygon.Contours.Count];
+            var pieces = new VectorPath[polygon.Contours.Count];
             for (var i = 0; i < pieces.Length; i++)
             {
                 pieces[i] = new Polygon(ToPoints(polygon.Contours[i]));
@@ -1128,8 +915,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// [Spec] CSS Backgrounds 3 §3: the layer composites source-over onto the
     /// layers and color already painted below it.
     /// </summary>
-    private void DrawBackgroundLayer(DrawingCanvas canvas, DrawBackgroundLayer item, Matrix2D current, float scale, LayoutRect target,
-        DisposableBag pendingImageSources)
+    private void DrawBackgroundLayer(DrawingCanvas canvas, DrawBackgroundLayer item, Matrix2D current, LayoutRect target)
     {
         var area = item.PaintingArea;
         if (area.Width <= 0 || area.Height <= 0 || !Intersects(TransformedAabb(area, current), target))
@@ -1137,17 +923,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, Caches.Partition, _resampler);
+        var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, Caches.Partition);
         var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
-        FillTiled(canvas, brush, area, path, current, scale, target, pendingImageSources);
+        canvas.Fill(brush, path);
     }
 
     /// <summary>
     /// Paints a border image: fills each region with tiles of its slice.
     /// [Spec] CSS Backgrounds 3 §6.6: border-radius does not clip the image.
     /// </summary>
-    private void DrawBorderImage(DrawingCanvas canvas, DrawBorderImage item, Matrix2D current, float scale, LayoutRect target,
-        DisposableBag pendingImageSources)
+    private void DrawBorderImage(DrawingCanvas canvas, DrawBorderImage item, Matrix2D current, LayoutRect target)
     {
         if (!Intersects(TransformedAabb(item.Bounds, current), target))
         {
@@ -1163,39 +948,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             }
 
             var window = new TileWindow(region.Slice, item.ImageWidth, item.ImageHeight);
-            var brush = new BackgroundLayerBrush(item.Image, region.Tiling, BackgroundTiles, Caches.Partition, _resampler, window);
-            FillTiled(canvas, brush, area, ToRectPath(area), current, scale, target, pendingImageSources);
+            var brush = new BackgroundLayerBrush(item.Image, region.Tiling, BackgroundTiles, Caches.Partition, window);
+            canvas.Fill(brush, ToRectPath(area));
         }
-    }
-
-    private void FillTiled(DrawingCanvas canvas, BackgroundLayerBrush brush, LayoutRect area, IPath path, Matrix2D current, float scale, LayoutRect target,
-        DisposableBag pendingImageSources)
-    {
-        if (!_useWebGpu)
-        {
-            canvas.Fill(brush, path);
-            return;
-        }
-
-        // The WebGPU scene encoder accepts only its built-in brushes, so the
-        // layer fills an offscreen CPU raster of its visible window first.
-        if (!TryGetLayerWindow(area, scale, current, target, 0, out var pw, out var ph, out var window) || IsOversizedLayer(window))
-        {
-            return;
-        }
-
-        var layer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-        pendingImageSources.Add(layer);
-        var toLayer = Matrix4x4.CreateTranslation((float)-area.X, (float)-area.Y, 0)
-            * Matrix4x4.CreateScale((float)(pw / area.Width), (float)(ph / area.Height), 1)
-            * Matrix4x4.CreateTranslation(-window.X, -window.Y, 0);
-        layer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
-        {
-            c.Save(new DrawingOptions { Transform = toLayer });
-            c.Fill(brush, path);
-            c.Restore();
-        }));
-        BlitLayerWindow(canvas, layer, area, pw, ph, window, current, target, scale, pendingImageSources);
     }
 
     /// <summary>
@@ -1205,25 +960,22 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// keep the background paint only where a glyph was drawn, and by the default
     /// (<c>alpha</c>/<c>match-source</c>) mask-mode path.
     /// </summary>
-    private static void MultiplyAlphaByMask(Image<Rgba32> target, Image<Rgba32> mask)
+    private static void MultiplyAlphaByMask(RasterSurface target, RasterSurface mask)
     {
         var height = Math.Min(target.Height, mask.Height);
-        target.ProcessPixelRows(mask, (targetAccessor, maskAccessor) =>
+        for (var y = 0; y < height; y++)
         {
-            for (var y = 0; y < height; y++)
+            var targetRow = target.Row(y);
+            var maskRow = mask.Row(y);
+            var width = Math.Min(targetRow.Length, maskRow.Length);
+            for (var x = 0; x < width; x++)
             {
-                var targetRow = targetAccessor.GetRowSpan(y);
-                var maskRow = maskAccessor.GetRowSpan(y);
-                var width = Math.Min(targetRow.Length, maskRow.Length);
-                for (var x = 0; x < width; x++)
-                {
-                    // mask alpha 0..255 scales the fill alpha; (a*m + 127)/255
-                    // rounds to nearest.
-                    var a = (targetRow[x].A * maskRow[x].A + 127) / 255;
-                    targetRow[x].A = (byte)a;
-                }
+                // mask alpha 0..255 scales the fill alpha; (a*m + 127)/255
+                // rounds to nearest.
+                var a = (targetRow[x].A * maskRow[x].A + 127) / 255;
+                targetRow[x].A = (byte)a;
             }
-        });
+        }
     }
 
     /// <summary>
@@ -1236,32 +988,29 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// transparent → 0% mask), matching the CSS spec's "luminance × alpha"
     /// product (CSS Masking 1 §6.1 step 3).
     /// </summary>
-    private static void MultiplyAlphaByLuminanceMask(Image<Rgba32> target, Image<Rgba32> mask)
+    private static void MultiplyAlphaByLuminanceMask(RasterSurface target, RasterSurface mask)
     {
         var height = Math.Min(target.Height, mask.Height);
-        target.ProcessPixelRows(mask, (targetAccessor, maskAccessor) =>
+        for (var y = 0; y < height; y++)
         {
-            for (var y = 0; y < height; y++)
+            var targetRow = target.Row(y);
+            var maskRow = mask.Row(y);
+            var width = Math.Min(targetRow.Length, maskRow.Length);
+            for (var x = 0; x < width; x++)
             {
-                var targetRow = targetAccessor.GetRowSpan(y);
-                var maskRow = maskAccessor.GetRowSpan(y);
-                var width = Math.Min(targetRow.Length, maskRow.Length);
-                for (var x = 0; x < width; x++)
-                {
-                    var mp = maskRow[x];
-                    // CSS Masking 1 §6.1: luminanceMask = Luma(mask) × maskAlpha/255.
-                    // Luma uses Rec 709; sRGB gamma-decode with the standard piecewise.
-                    var mr = SrgbToLinear(mp.R);
-                    var mg = SrgbToLinear(mp.G);
-                    var mb = SrgbToLinear(mp.B);
-                    var luma = 0.2126 * mr + 0.7152 * mg + 0.0722 * mb; // 0..1
-                    // Combine luma with mask alpha.
-                    var maskVal = luma * mp.A / 255.0; // 0..1
-                    var a = (int)Math.Round(targetRow[x].A * maskVal);
-                    targetRow[x].A = (byte)Math.Clamp(a, 0, 255);
-                }
+                var mp = maskRow[x];
+                // CSS Masking 1 §6.1: luminanceMask = Luma(mask) × maskAlpha/255.
+                // Luma uses Rec 709; sRGB gamma-decode with the standard piecewise.
+                var mr = SrgbToLinear(mp.R);
+                var mg = SrgbToLinear(mp.G);
+                var mb = SrgbToLinear(mp.B);
+                var luma = 0.2126 * mr + 0.7152 * mg + 0.0722 * mb; // 0..1
+                                                                    // Combine luma with mask alpha.
+                var maskVal = luma * mp.A / 255.0; // 0..1
+                var a = (int)Math.Round(targetRow[x].A * maskVal);
+                targetRow[x].A = (byte)Math.Clamp(a, 0, 255);
             }
-        });
+        }
     }
 
     /// <summary>
@@ -1280,15 +1029,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// mask image and multiplying alphas. Used to apply border-radius clipping to
     /// a device-resolution offscreen layer before blitting it to the canvas.
     /// </summary>
-    private static void ApplyClipMask(Image<Rgba32> layer, IPath clipPath)
+    private static void ApplyClipMask(RasterSurface layer, VectorPath clipPath)
     {
         // Rasterize the clip path into a temporary mask at the same resolution:
         // fill the clip shape with solid white so alpha=255 inside, alpha=0 outside.
         var w = layer.Width;
         var h = layer.Height;
-        using var clipMask = new Image<Rgba32>(w, h, new Rgba32(0, 0, 0, 0));
-        clipMask.Mutate(ctx => ctx.Paint(c =>
-            c.Fill(Brushes.Solid(Color.White), clipPath)));
+        using var clipMask = new RasterSurface(w, h);
+        clipMask.Paint(c =>
+            c.Fill(Brushes.Solid(Color.White), clipPath));
 
         // Multiply the layer's alpha by the clip mask's alpha channel.
         MultiplyAlphaByMask(layer, clipMask);
@@ -1405,14 +1154,14 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
     }
 
-    private static IPath HorizontalLine(float x0, float x1, float y)
+    private static VectorPath HorizontalLine(float x0, float x1, float y)
     {
         var pb = new PathBuilder();
         pb.AddLine(new PointF(x0, y), new PointF(x1, y));
         return pb.Build();
     }
 
-    private static IPath BuildWavyPath(float x0, float x1, float y, float thickness)
+    private static VectorPath BuildWavyPath(float x0, float x1, float y, float thickness)
     {
         // Approximate the wavy underline as a sequence of cubic Bézier humps.
         // Wavelength scales with thickness so heavier underlines wave wider.
@@ -1436,8 +1185,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return pb.Build();
     }
 
-    private void DrawTextShadow(DrawingCanvas canvas, DrawTextShadow s, Matrix2D current, float scale, LayoutRect target,
-        DisposableBag pendingImageSources)
+    private void DrawTextShadow(DrawingCanvas canvas, DrawTextShadow s, Matrix2D current, float scale, LayoutRect target)
     {
         if (string.IsNullOrEmpty(s.Text))
         {
@@ -1447,7 +1195,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var size = (float)s.FontSize;
         var font = ResolveFont(s.Font, size);
         var color = ToColor(s.Color);
-        var brush = Brushes.Solid(color);
 
         var originX = (float)(s.X + s.OffsetX);
         var originY = (float)(s.BaselineY + s.OffsetY);
@@ -1469,7 +1216,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var em = font.FontMetrics.UnitsPerEm > 0 ? size / (float)font.FontMetrics.UnitsPerEm : size / 1000f;
         var ascent = Math.Abs(font.FontMetrics.HorizontalMetrics.Ascender) * em;
         var descent = Math.Abs(font.FontMetrics.HorizontalMetrics.Descender) * em;
-        var advance = TextMeasurer.MeasureAdvance(s.Text, ImageSharpFontLookup.BaselineTextOptions(font, s.Font.DisableKerning));
+        var advance = TextMeasurer.MeasureAdvance(s.Text, FontLookup.BaselineTextOptions(font, s.Font.DisableKerning));
         var pad = MathF.Ceiling((float)s.Blur * 3) + 2;
         var layerWidth = Math.Ceiling(advance.Width) + 2d * pad;
         var layerHeight = Math.Ceiling(ascent + descent) + 2d * pad;
@@ -1487,31 +1234,26 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         var width = ((int)layerWidth + reduction - 1) / reduction;
         var height = ((int)layerHeight + reduction - 1) / reduction;
 
-        var glyphLayer = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 0));
-        // canvas.DrawImage records a command and rasterizes lazily when the
-        // outer Mutate/Paint scope unwinds, so the layer must outlive this call.
-        // Stage it in the bag that is disposed after readback (mirrors DrawImage).
-        pendingImageSources.Add(glyphLayer);
+        using var glyphLayer = new RasterSurface(width, height);
 
         // The layer's top is the ascent above the baseline, plus the padding.
-        glyphLayer.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c =>
+        glyphLayer.Paint(c =>
         {
             var toLayer = Matrix4x4.CreateScale(1f / reduction);
             c.Save(new DrawingOptions { Transform = toLayer });
             DrawTextRun(c, s.Text, s.Shaped, s.Font, size, pad, pad + ascent, toLayer, color,
                 GlyphFitX.ForTranslation(current, scale, cssOffset: s.X - pad));
             c.Restore();
-        }));
+        });
         LayerBlur.Blur(glyphLayer, (float)s.Blur / reduction, BlurEdge.Transparent);
 
         // Composite at the offset origin minus the padding we added. A reduced
         // layer holds no detail a bilinear upscale could lose.
         var destRect = new RectangleF(originX - pad, originY - ascent - pad, width * reduction, height * reduction);
-        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, reduction > 1 ? KnownResamplers.Triangle : _resampler);
+        canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect);
     }
 
-    private void DrawImage(DrawingCanvas canvas, DrawImage item, float scale, Matrix2D current, LayoutRect target,
-        DisposableBag pendingImageSources)
+    private void DrawImage(DrawingCanvas canvas, DrawImage item, Matrix2D current, LayoutRect target)
     {
         if (item.Bounds.Width <= 0 || item.Bounds.Height <= 0)
         {
@@ -1530,15 +1272,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        // DrawImage only reads its source. The canvas can replay it after this
-        // method returns, even if the page has released the decoded image.
-        var pixels = decoded.BorrowPixels();
-        pendingImageSources.Add(pixels);
-        var src = Image.WrapMemory<Rgba32>(MemoryMarshal.AsMemory(pixels.Pixels), decoded.Width, decoded.Height);
-        pendingImageSources.Add(src);
-        // DrawingCanvas.DrawImage signature is (image, sourceRect, destinationRect, resampler):
-        // sourceRect is the integer crop inside the source image and
-        // destinationRect is the float-precision target on the canvas.
+        using var pixels = decoded.BorrowPixels();
+        using var src = new RasterSurface(MemoryMarshal.AsMemory(pixels.Pixels), decoded.Width, decoded.Height);
         Rectangle sourceRect;
         if (item.SourceRect is { } sr)
         {
@@ -1562,16 +1297,14 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
         var destRect = ToRectF(item.Bounds);
 
-        DrawImageWithinTarget(canvas, src, sourceRect, destRect, ToCanvasMatrix(current, scale),
-            ToDeviceTarget(target, scale), pendingImageSources);
+        canvas.DrawImage(src, sourceRect, destRect);
     }
 
     /// <summary>
     /// Rasterizes the image at the device size its rectangle covers under the
     /// current transform, then draws the visible part from that raster.
     /// </summary>
-    private void DrawVectorImage(DrawingCanvas canvas, DrawVectorImage item, float scale, Matrix2D current, LayoutRect target,
-        DisposableBag pendingImageSources)
+    private void DrawVectorImage(DrawingCanvas canvas, DrawVectorImage item, float scale, Matrix2D current, LayoutRect target)
     {
         if (item.Bounds.Width <= 0 || item.Bounds.Height <= 0 || item.ImageRect.Width <= 0 || item.ImageRect.Height <= 0
             || !Intersects(TransformedAabb(item.Bounds, current), target))
@@ -1580,8 +1313,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var deviceScale = scale * DeviceScaleOf(current);
-        // The draw copies the pixels it shows into the images it composites,
-        // so the borrow ends with this method.
         using var borrowed = item.Image.Borrow(
             Math.Max(1, (int)Math.Ceiling(item.ImageRect.Width * deviceScale)),
             Math.Max(1, (int)Math.Ceiling(item.ImageRect.Height * deviceScale)),
@@ -1599,55 +1330,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var dest = ToRectF(item.Bounds);
-        if (VisibleSource(item, current, target, unitX, unitY, new Rectangle(x, y, w, h)) is { } visible
-            && (visible.Width < w || visible.Height < h))
-        {
-            // The part outside the target only feeds resampling taps the
-            // target never shows, so a region repaint copies only the part
-            // it shows, mapped through the same pixel grid.
-            var (perX, perY) = (dest.Width / w, dest.Height / h);
-            dest = new RectangleF(dest.X + ((visible.X - x) * perX), dest.Y + ((visible.Y - y) * perY), visible.Width * perX, visible.Height * perY);
-            var pixels = MemoryMarshal.Cast<byte, Rgba32>(raster.Pixels.Span);
-            var cropped = new Rgba32[visible.Width * visible.Height];
-            for (var row = 0; row < visible.Height; row++)
-            {
-                pixels.Slice(((visible.Y + row) * raster.Width) + visible.X, visible.Width)
-                    .CopyTo(cropped.AsSpan(row * visible.Width, visible.Width));
-            }
-
-            var crop = Image.LoadPixelData<Rgba32>(cropped, visible.Width, visible.Height);
-            pendingImageSources.Add(crop);
-            DrawImageWithinTarget(canvas, crop, new Rectangle(0, 0, visible.Width, visible.Height), dest, ToCanvasMatrix(current, scale),
-                ToDeviceTarget(target, scale), pendingImageSources);
-            return;
-        }
-
-        var src = Image.LoadPixelData<Rgba32>(raster.Pixels.Span, raster.Width, raster.Height);
-        pendingImageSources.Add(src);
-        DrawImageWithinTarget(canvas, src, new Rectangle(x, y, w, h), dest, ToCanvasMatrix(current, scale),
-            ToDeviceTarget(target, scale), pendingImageSources);
-    }
-
-    // The source pixels of a vector raster drawn under an axis-aligned
-    // transform that land in the target, with a margin for resampling taps;
-    // null under rotation or skew.
-    private static Rectangle? VisibleSource(DrawVectorImage item, Matrix2D current, LayoutRect target, double unitX, double unitY,
-        Rectangle drawn)
-    {
-        const int tapMargin = 4;
-        if (current.B != 0 || current.C != 0 || !(current.A > 0) || !(current.D > 0))
-        {
-            return null;
-        }
-
-        var left = (((target.X - current.E) / current.A) - item.ImageRect.X) * unitX;
-        var top = (((target.Y - current.F) / current.D) - item.ImageRect.Y) * unitY;
-        var right = (((target.Right - current.E) / current.A) - item.ImageRect.X) * unitX;
-        var bottom = (((target.Bottom - current.F) / current.D) - item.ImageRect.Y) * unitY;
-        var visible = Rectangle.Intersect(drawn, Rectangle.FromLTRB(
-            (int)Math.Floor(left) - tapMargin, (int)Math.Floor(top) - tapMargin,
-            (int)Math.Ceiling(right) + tapMargin, (int)Math.Ceiling(bottom) + tapMargin));
-        return visible.Width > 0 && visible.Height > 0 ? visible : null;
+        using var src = new RasterSurface(MemoryMarshal.AsMemory(raster.Pixels), raster.Width, raster.Height);
+        canvas.DrawImage(src, new Rectangle(x, y, w, h), dest);
     }
 
     /// <summary>The larger axis scale of a transform, so a raster drawn
@@ -1701,10 +1385,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return true;
         }
 
-        // The blit resamples the layer, and ImageSharp fades the outermost
-        // pixels of the resampled layer towards transparent. Extending the
-        // window past the target by the resampling reach keeps that faded
-        // edge out of view.
+        // Include neighbouring pixels needed by the image sampler.
         marginPx += Math.Ceiling(4 * scale) + 2;
         var sx = px / bounds.Width;
         var sy = py / bounds.Height;
@@ -1726,94 +1407,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// <paramref name="bounds"/> at <paramref name="px"/> x <paramref name="py"/>
     /// device pixels, mapping each layer pixel where the whole layer would put it.
     /// </summary>
-    private void BlitLayerWindow(DrawingCanvas canvas, Image<Rgba32> layer, LayoutRect bounds, int px, int py,
-        Rectangle window, Matrix2D current, LayoutRect target, float scale, DisposableBag pendingImageSources)
+    private void BlitLayerWindow(DrawingCanvas canvas, RasterSurface layer, LayoutRect bounds, int px, int py,
+        Rectangle window)
     {
         var ux = bounds.Width / px;
         var uy = bounds.Height / py;
         var dest = new RectangleF(
             (float)(bounds.X + window.X * ux), (float)(bounds.Y + window.Y * uy),
             (float)(window.Width * ux), (float)(window.Height * uy));
-        DrawImageWithinTarget(canvas, layer, layer.Bounds, dest, ToCanvasMatrix(current, scale),
-            ToDeviceTarget(target, scale), pendingImageSources);
-    }
-
-    /// <summary>
-    /// Draws <paramref name="src"/> without letting a layout-sized destination
-    /// size an allocation. canvas.DrawImage resizes the source to the whole
-    /// destination in local units, then again to device size, before it clips.
-    /// When either buffer would outsize <paramref name="deviceTarget"/>, or the
-    /// local-unit buffer would hold fewer pixels than the source and the device,
-    /// this resamples only the visible device pixels in one affine pass and blits
-    /// them 1:1 under an identity transform. The active clip still applies.
-    /// </summary>
-    private void DrawImageWithinTarget(DrawingCanvas canvas, Image<Rgba32> src, Rectangle sourceRect, RectangleF destRect,
-        Matrix4x4 canvasMatrix, Rectangle deviceTarget, DisposableBag pendingImageSources)
-    {
-        var sourceToDevice = Matrix4x4.CreateScale(destRect.Width / sourceRect.Width, destRect.Height / sourceRect.Height, 1f)
-            * Matrix4x4.CreateTranslation(destRect.X, destRect.Y, 0f)
-            * canvasMatrix;
-        var bounds = RectangleF.Transform(new RectangleF(0, 0, sourceRect.Width, sourceRect.Height), sourceToDevice);
-        var left = (int)Math.Max(Math.Floor(bounds.Left), deviceTarget.Left);
-        var top = (int)Math.Max(Math.Floor(bounds.Top), deviceTarget.Top);
-        var right = (int)Math.Min(Math.Ceiling(bounds.Right), deviceTarget.Right);
-        var bottom = (int)Math.Min(Math.Ceiling(bounds.Bottom), deviceTarget.Bottom);
-        if (right <= left || bottom <= top)
-        {
-            return;
-        }
-
-        // The first resize to local units would drop source pixels that the
-        // device scale has room for, as with a 2x frame raster on a 2x canvas.
-        // The half-pixel margin keeps float noise at 1x on the direct path.
-        const float magnifyMargin = 0.5f;
-        var localResizeLosesDetail =
-            (sourceRect.Width > destRect.Width + magnifyMargin && bounds.Width > destRect.Width + magnifyMargin)
-            || (sourceRect.Height > destRect.Height + magnifyMargin && bounds.Height > destRect.Height + magnifyMargin);
-        var targetPixels = (double)deviceTarget.Width * deviceTarget.Height;
-        if (!localResizeLosesDetail
-            && (double)destRect.Width * destRect.Height <= targetPixels
-            && (double)bounds.Width * bounds.Height <= targetPixels)
-        {
-            canvas.DrawImage(src, sourceRect, destRect, KnownResamplers.Triangle);
-            return;
-        }
-
-        // The transform weights kernel taps outside the source as transparent,
-        // which a large magnification stretches into a wide faded border.
-        // Replicating the edge pixels outward clamps the edges instead, as
-        // canvas.DrawImage's resize does.
-        const int edgePad = 2;
-        using var padded = new Image<Rgba32>(sourceRect.Width + (2 * edgePad), sourceRect.Height + (2 * edgePad));
-        src.ProcessPixelRows(padded, (source, target) =>
-        {
-            for (var y = 0; y < target.Height; y++)
-            {
-                var sourceY = sourceRect.Y + Math.Clamp(y - edgePad, 0, sourceRect.Height - 1);
-                var sourceRow = source.GetRowSpan(sourceY).Slice(sourceRect.X, sourceRect.Width);
-                var targetRow = target.GetRowSpan(y);
-                targetRow[..edgePad].Fill(sourceRow[0]);
-                sourceRow.CopyTo(targetRow[edgePad..]);
-                targetRow[(edgePad + sourceRect.Width)..].Fill(sourceRow[^1]);
-            }
-        });
-
-        var visible = new Rectangle(left, top, right - left, bottom - top);
-        var paddedToVisible = Matrix4x4.CreateTranslation(-edgePad, -edgePad, 0f)
-            * sourceToDevice
-            * Matrix4x4.CreateTranslation(-left, -top, 0f);
-        var part = padded.Clone(ctx => ctx.Transform(padded.Bounds, paddedToVisible, visible.Size, KnownResamplers.Triangle));
-        pendingImageSources.Add(part);
-
-        canvas.Save(new DrawingOptions());
-        try
-        {
-            canvas.DrawImage(part, part.Bounds, visible);
-        }
-        finally
-        {
-            canvas.Restore();
-        }
+        canvas.DrawImage(layer, layer.Bounds, dest);
     }
 
     private Font ResolveFont(FontSpec spec, float size) => _fontSelector.Resolve(spec, size);
@@ -1874,7 +1476,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// </summary>
     /// <param name="bounds">The clip region in CSS px (page coordinates).</param>
     /// <param name="radii">The corner radii; pass <see cref="CornerRadii.None"/> for a plain rect.</param>
-    internal static IPath BuildClipPath(LayoutRect bounds, CornerRadii radii)
+    internal static VectorPath BuildClipPath(LayoutRect bounds, CornerRadii radii)
         => radii.IsZero ? ToRectPath(bounds) : BuildRoundedRectPath(bounds, radii);
 
     /// <summary>
@@ -1883,7 +1485,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// to half the box extent so they never cross. A zero-radius corner degrades
     /// to a sharp right angle. Traced clockwise from the top edge.
     /// </summary>
-    private static IPath BuildRoundedRectPath(LayoutRect bounds, CornerRadii r)
+    private static VectorPath BuildRoundedRectPath(LayoutRect bounds, CornerRadii r)
     {
         var x = (float)bounds.X;
         var y = (float)bounds.Y;
@@ -1961,22 +1563,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// uses (so the device <paramref name="scale"/> composes correctly). Inset
     /// layers branch to <see cref="DrawInsetBoxShadow"/>.
     /// </summary>
-    private void DrawBoxShadow(DrawingCanvas canvas, DrawBoxShadow shadow, float scale, Matrix2D current, DisposableBag pendingImageSources)
+    private void DrawBoxShadow(DrawingCanvas canvas, DrawBoxShadow shadow, float scale, Matrix2D current)
     {
         if (shadow.Inset)
         {
-            DrawInsetBoxShadow(canvas, shadow, scale, current, pendingImageSources);
+            DrawInsetBoxShadow(canvas, shadow, scale, current);
             return;
         }
 
-        // Device-scale fast path: when the composed CSS transform is a pure
-        // translation, the shadow is rasterized AT DEVICE RESOLUTION (the blur
-        // sigma scales with the device scale, mirroring ApplyFilterChain), cached
-        // under a scale-aware key, and blitted 1:1 through an identity canvas
-        // transform. Without this every draw of a cached CSS-resolution shadow
-        // ran a CloningImageProcessor resample to device scale — 4.7 s of a 16 s
-        // hover-toggle trace on the animations demo. A non-translation transform
-        // falls back to the CSS-resolution raster the composed matrix resamples.
+        // Translations let cached device-resolution shadows draw without resampling.
         var fast = IsTranslationOnly(current);
         var rasterScale = fast && scale > 0 ? scale : 1f;
         var scaled = rasterScale == 1f ? shadow : ScaleShadow(shadow, rasterScale);
@@ -1994,9 +1589,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             Caches.BoxShadows.Put(key, raster);
         }
 
-        // The canvas may draw after this returns, so the wrapper lives to the frame's end.
-        var shadowImage = raster.Wrap();
-        pendingImageSources.Add(shadowImage);
+        using var shadowImage = raster.Wrap();
 
         var sourceRect = new Rectangle(0, 0, geometry.ImageWidth, geometry.ImageHeight);
         if (fast)
@@ -2009,7 +1602,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
-        canvas.DrawImage(shadowImage, sourceRect, ToRectF(geometry.Destination), _resampler);
+        canvas.DrawImage(shadowImage, sourceRect, ToRectF(geometry.Destination));
     }
 
     /// <summary>True when <paramref name="m"/> moves content without scaling,
@@ -2036,7 +1629,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// <summary>Blits a device-resolution shadow raster at a device-pixel
     /// destination under an identity transform. Source and destination are the
     /// same size, so the draw is a plain blit — no resampling pass runs.</summary>
-    private static void DrawDeviceScaledShadow(DrawingCanvas canvas, Image<Rgba32> shadowImage, Rectangle sourceRect, RectangleF deviceDest)
+    private static void DrawDeviceScaledShadow(DrawingCanvas canvas, RasterSurface shadowImage, Rectangle sourceRect, RectangleF deviceDest)
     {
         canvas.Save(new DrawingOptions());
         try
@@ -2067,7 +1660,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     private const int MaxShadowReduction = 16;
 
-    private Image<Rgba32> RasterizeBoxShadow(DrawBoxShadow shadow, BoxShadowRasterGeometry geometry)
+    private RasterSurface RasterizeBoxShadow(DrawBoxShadow shadow, BoxShadowRasterGeometry geometry)
     {
         // Grow each corner radius by the spread so the silhouette stays a
         // rounded rect that hugs the box. A negative spread shrinks it.
@@ -2087,21 +1680,21 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 geometry.Margin / (double)down, geometry.Margin / (double)down,
                 geometry.SilhouetteWidth / (double)down, geometry.SilhouetteHeight / (double)down);
             var shapeSmall = BuildRoundedRectPath(silhouetteSmall, ScaleRadii(grown, 1f / down));
-            var small = new Image<Rgba32>(w, h, new Rgba32(0, 0, 0, 0));
-            small.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall)));
-            small.Mutate(ctx => ctx.GaussianBlur(sigma / down));
-            small.Mutate(ctx => ctx.Resize(geometry.ImageWidth, geometry.ImageHeight));
+            var small = new RasterSurface(w, h);
+            small.Paint(c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shapeSmall));
+            small.GaussianBlur(sigma / down);
+            small.Resize(geometry.ImageWidth, geometry.ImageHeight);
             return small;
         }
 
         var silhouette = new LayoutRect(geometry.Margin, geometry.Margin, geometry.SilhouetteWidth, geometry.SilhouetteHeight);
         var shape = BuildRoundedRectPath(silhouette, grown);
 
-        var shadowImage = new Image<Rgba32>(geometry.ImageWidth, geometry.ImageHeight, new Rgba32(0, 0, 0, 0));
-        shadowImage.Mutate(ctx => ctx.Paint(ctx.GetDrawingOptions(), _textCache, c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape)));
+        var shadowImage = new RasterSurface(geometry.ImageWidth, geometry.ImageHeight);
+        shadowImage.Paint(c => c.Fill(Brushes.Solid(ToColor(shadow.Color)), shape));
         if (shadow.Blur > 0)
         {
-            shadowImage.Mutate(ctx => ctx.GaussianBlur(sigma));
+            shadowImage.GaussianBlur(sigma);
         }
 
         return shadowImage;
@@ -2120,7 +1713,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// the LEFT band, matching the spec's offset direction for inner shadows
     /// (verified against Chromium).
     /// </summary>
-    private void DrawInsetBoxShadow(DrawingCanvas canvas, DrawBoxShadow shadow, float scale, Matrix2D current, DisposableBag pendingImageSources)
+    private void DrawInsetBoxShadow(DrawingCanvas canvas, DrawBoxShadow shadow, float scale, Matrix2D current)
     {
         if (shadow.Color.A == 0)
         {
@@ -2159,8 +1752,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             Caches.BoxShadows.Put(key, raster);
         }
 
-        var shadowImage = raster.Wrap();
-        pendingImageSources.Add(shadowImage);
+        using var shadowImage = raster.Wrap();
 
         var sourceRect = new Rectangle(0, 0, imgW, imgH);
         if (fast)
@@ -2174,15 +1766,15 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var dest = new LayoutRect(shadow.Bounds.X - margin, shadow.Bounds.Y - margin, imgW, imgH);
-        canvas.DrawImage(shadowImage, sourceRect, ToRectF(dest), _resampler);
+        canvas.DrawImage(shadowImage, sourceRect, ToRectF(dest));
     }
 
-    private static Image<Rgba32> RasterizeInsetBoxShadow(DrawBoxShadow shadow, int imgW, int imgH, int margin)
+    private static RasterSurface RasterizeInsetBoxShadow(DrawBoxShadow shadow, int imgW, int imgH, int margin)
     {
         // "As if everything outside the padding edge were opaque": start from
         // a fully filled plane (margins included, so the blur at the padding
         // edge samples opaque neighbours), then knock the silhouette out.
-        var shadowImage = new Image<Rgba32>(imgW, imgH, new Rgba32(shadow.Color.R, shadow.Color.G, shadow.Color.B, shadow.Color.A));
+        var shadowImage = new RasterSurface(imgW, imgH, new Rgba32(shadow.Color.R, shadow.Color.G, shadow.Color.B, shadow.Color.A));
 
         // Inner silhouette: the padding box translated by the offset, shrunk
         // by the spread (positive spread thickens the shadow ring; negative
@@ -2217,28 +1809,25 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// — used by the inset box-shadow rasterizer to cut the inner silhouette
     /// out of the opaque shadow plane before blurring.
     /// </summary>
-    private static void KnockOutAlphaByPath(Image<Rgba32> layer, IPath holePath)
+    private static void KnockOutAlphaByPath(RasterSurface layer, VectorPath holePath)
     {
-        using var holeMask = new Image<Rgba32>(layer.Width, layer.Height, new Rgba32(0, 0, 0, 0));
-        holeMask.Mutate(ctx => ctx.Paint(c => c.Fill(Brushes.Solid(Color.White), holePath)));
+        using var holeMask = new RasterSurface(layer.Width, layer.Height);
+        holeMask.Paint(c => c.Fill(Brushes.Solid(Color.White), holePath));
 
         var height = Math.Min(layer.Height, holeMask.Height);
-        layer.ProcessPixelRows(holeMask, (targetAccessor, maskAccessor) =>
+        for (var y = 0; y < height; y++)
         {
-            for (var y = 0; y < height; y++)
+            var targetRow = layer.Row(y);
+            var maskRow = holeMask.Row(y);
+            var width = Math.Min(targetRow.Length, maskRow.Length);
+            for (var x = 0; x < width; x++)
             {
-                var targetRow = targetAccessor.GetRowSpan(y);
-                var maskRow = maskAccessor.GetRowSpan(y);
-                var width = Math.Min(targetRow.Length, maskRow.Length);
-                for (var x = 0; x < width; x++)
-                {
-                    // Multiply by the inverse mask coverage: full coverage
-                    // erases, edge coverage feathers, none keeps the fill.
-                    var a = (targetRow[x].A * (255 - maskRow[x].A) + 127) / 255;
-                    targetRow[x].A = (byte)a;
-                }
+                // Multiply by the inverse mask coverage: full coverage
+                // erases, edge coverage feathers, none keeps the fill.
+                var a = (targetRow[x].A * (255 - maskRow[x].A) + 127) / 255;
+                targetRow[x].A = (byte)a;
             }
-        });
+        }
     }
 
     private static bool BoxShadowIntersectsTarget(DrawBoxShadow shadow, Matrix2D current, LayoutRect target)
@@ -2604,7 +2193,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// cropped.
     /// </summary>
     private void ApplyFilterGroup(DrawingCanvas canvas, IReadOnlyList<DisplayItem> items, int start, int end,
-        PushFilter pushFilter, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
+        PushFilter pushFilter, float scale, FrameResources frame, Stack<Matrix2D> transforms, LayoutRect target)
     {
         var filters = pushFilter.Filters;
         var degenerate = filters.Count == 0;
@@ -2640,12 +2229,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         {
             // Nothing filterable (or an absurdly large surface) — replay the
             // bracketed items inline so the content still paints.
-            using (EnterSurface(pendingImageSources, pushFilter, null, Matrix3x2.Identity))
+            using (EnterSurface(frame, pushFilter, null, Matrix3x2.Identity))
             {
                 var j = start;
                 while (j < end)
                 {
-                    j = ApplyAt(canvas, items, j, scale, pendingImageSources, transforms, target);
+                    j = ApplyAt(canvas, items, j, scale, frame, transforms, target);
                 }
             }
 
@@ -2662,35 +2251,24 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         // (Rendering the group upright also matches the spec's order: filter
         // in local space, then the ancestor transform maps the result.)
         var layerViewportTransform = Matrix2D.Translate(-bounds.X - window.X / (double)scale, -bounds.Y - window.Y / (double)scale);
-        var contentLayer = new Image<Rgba32>(window.Width, window.Height, new Rgba32(0, 0, 0, 0));
-        pendingImageSources.Add(contentLayer);
+        using var contentLayer = new RasterSurface(window.Width, window.Height);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
-        using (EnterSurface(pendingImageSources, pushFilter, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
+        using (EnterSurface(frame, pushFilter, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
         {
-            PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, pendingImageSources);
+            PaintSurface(contentLayer, items, start, end, layerViewportTransform, layerTarget, scale, frame);
         }
 
-        var filtered = ApplyFilterChain(contentLayer, filters, scale, BlurEdge.Transparent);
-        if (!ReferenceEquals(filtered, contentLayer))
-        {
-            pendingImageSources.Add(filtered); // canvas.DrawImage rasterizes lazily
-        }
-
-        BlitLayerWindow(canvas, filtered, bounds, px, py, window, current, target, scale, pendingImageSources);
+        using var filtered = ApplyFilterChain(contentLayer, filters, scale, BlurEdge.Transparent);
+        BlitLayerWindow(canvas, filtered, bounds, px, py, window);
     }
 
     /// <summary>
     /// Runs a resolved filter chain over <paramref name="layer"/> IN ORDER
     /// (Filter Effects 1 §10.1 — order is observable: brightness→invert differs
-    /// from invert→brightness). The color functions map onto ImageSharp's
-    /// color-matrix processors, which use the same Rec.709 luminance weights as
-    /// the spec's matrices; blur runs the Gaussian at σ = radius/2 · scale (the
-    /// repo's box-shadow σ convention, at device resolution). Drop-shadow
-    /// rebuilds the layer (silhouette → blur → offset → source-over), so the
-    /// returned image may differ from the input; intermediates are disposed
-    /// here, the caller owns the input and the returned image.
+    /// from invert→brightness). A drop shadow can replace the input surface.
+    /// The caller owns both the input and the returned surface.
     /// </summary>
-    private static Image<Rgba32> ApplyFilterChain(Image<Rgba32> layer, IReadOnlyList<FilterFunction> filters, float scale, BlurEdge edge)
+    private static RasterSurface ApplyFilterChain(RasterSurface layer, IReadOnlyList<FilterFunction> filters, float scale, BlurEdge edge)
     {
         var original = layer;
         for (var i = 0; i < filters.Count; i++)
@@ -2707,19 +2285,19 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 case FilterFunctionKind.Brightness:
                     {
                         var amount = (float)Math.Max(0, f.Amount);
-                        layer.Mutate(ctx => ctx.Brightness(amount));
+                        layer.Brightness(amount);
                         break;
                     }
                 case FilterFunctionKind.Contrast:
                     {
                         var amount = (float)Math.Max(0, f.Amount);
-                        layer.Mutate(ctx => ctx.Contrast(amount));
+                        layer.Contrast(amount);
                         break;
                     }
                 case FilterFunctionKind.Saturate:
                     {
                         var amount = (float)Math.Max(0, f.Amount);
-                        layer.Mutate(ctx => ctx.Saturate(amount));
+                        layer.Saturate(amount);
                         break;
                     }
                 case FilterFunctionKind.Grayscale:
@@ -2727,7 +2305,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                         var amount = (float)Math.Clamp(f.Amount, 0, 1);
                         if (amount > 0)
                         {
-                            layer.Mutate(ctx => ctx.Grayscale(amount));
+                            layer.Grayscale(amount);
                         }
 
                         break;
@@ -2737,7 +2315,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                         var amount = (float)Math.Clamp(f.Amount, 0, 1);
                         if (amount > 0)
                         {
-                            layer.Mutate(ctx => ctx.Sepia(amount));
+                            layer.Sepia(amount);
                         }
 
                         break;
@@ -2747,7 +2325,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                         var degrees = (float)f.Amount;
                         if (degrees != 0)
                         {
-                            layer.Mutate(ctx => ctx.Hue(degrees));
+                            layer.Hue(degrees);
                         }
 
                         break;
@@ -2759,17 +2337,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                         var a = (float)Math.Clamp(f.Amount, 0, 1);
                         if (a > 0)
                         {
-                            var m = new ColorMatrix
-                            {
-                                M11 = 1 - 2 * a,
-                                M22 = 1 - 2 * a,
-                                M33 = 1 - 2 * a,
-                                M44 = 1,
-                                M51 = a,
-                                M52 = a,
-                                M53 = a,
-                            };
-                            layer.Mutate(ctx => ctx.Filter(m));
+                            layer.Invert(a);
                         }
                         break;
                     }
@@ -2778,7 +2346,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                         var a = (float)Math.Clamp(f.Amount, 0, 1);
                         if (a < 1)
                         {
-                            layer.Mutate(ctx => ctx.Opacity(a));
+                            layer.Opacity(a);
                         }
 
                         break;
@@ -2805,39 +2373,33 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// layer (like the text-shadow / box-shadow rasterizers: silhouette → blur
     /// → offset → source over).
     /// </summary>
-    private static Image<Rgba32> ApplyDropShadowFilter(Image<Rgba32> source, FilterFunction f, float scale)
+    private static RasterSurface ApplyDropShadowFilter(RasterSurface source, FilterFunction f, float scale)
     {
         var color = f.Color ?? CssColor.Black;
 
         // Tint the source's alpha with the shadow color.
-        var shadow = new Image<Rgba32>(source.Width, source.Height, new Rgba32(0, 0, 0, 0));
-        shadow.ProcessPixelRows(source, (shadowAccessor, sourceAccessor) =>
+        var shadow = new RasterSurface(source.Width, source.Height);
+        var height = Math.Min(shadow.Height, source.Height);
+        for (var y = 0; y < height; y++)
         {
-            var height = Math.Min(shadowAccessor.Height, sourceAccessor.Height);
-            for (var y = 0; y < height; y++)
+            var shadowRow = shadow.Row(y);
+            var sourceRow = source.Row(y);
+            var width = Math.Min(shadowRow.Length, sourceRow.Length);
+            for (var x = 0; x < width; x++)
             {
-                var shadowRow = shadowAccessor.GetRowSpan(y);
-                var sourceRow = sourceAccessor.GetRowSpan(y);
-                var width = Math.Min(shadowRow.Length, sourceRow.Length);
-                for (var x = 0; x < width; x++)
-                {
-                    var a = (sourceRow[x].A * color.A + 127) / 255;
-                    shadowRow[x] = new Rgba32(color.R, color.G, color.B, (byte)a);
-                }
+                var a = (sourceRow[x].A * color.A + 127) / 255;
+                shadowRow[x] = new Rgba32(color.R, color.G, color.B, (byte)a);
             }
-        });
+        }
 
         LayerBlur.Blur(shadow, (float)(FilterFunction.ShadowSigma(f.Amount) * scale), BlurEdge.Transparent);
 
         var dx = (int)Math.Round(f.OffsetX * scale);
         var dy = (int)Math.Round(f.OffsetY * scale);
-        var result = new Image<Rgba32>(source.Width, source.Height, new Rgba32(0, 0, 0, 0));
-        result.Mutate(ctx =>
-        {
-            ctx.DrawImage(shadow, new Point(dx, dy), 1f);
-            ctx.DrawImage(source, new Point(0, 0), 1f);
-        });
-        shadow.Dispose(); // image.Mutate rasterizes immediately, unlike the canvas
+        var result = new RasterSurface(source.Width, source.Height);
+        result.DrawImage(shadow, new Point(dx, dy), 1f);
+        result.DrawImage(source, new Point(0, 0), 1f);
+        shadow.Dispose();
         return result;
     }
 
@@ -2855,8 +2417,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     public void Dispose()
     {
-        _ = _fonts;
-        _ = _webFonts;
     }
 
 }
