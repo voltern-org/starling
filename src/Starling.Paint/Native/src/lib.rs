@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+mod geometry;
+
 use vello_cpu::kurbo::{Affine, BezPath};
 use vello_cpu::peniko::Fill;
 use vello_cpu::{Pixmap, RenderContext, Resources};
