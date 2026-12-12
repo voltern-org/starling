@@ -33,6 +33,8 @@ Load the script in the shell's startup file. Tab then completes commands, option
 
 `browse` shows a picture of the page in terminals with the Kitty graphics protocol. `v` switches between the picture and a text outline of the page.
 
+Both views have a toolbar. Click `←` or `→` to move through history. Click `↻` to reload. While a page loads, click `×` or press Escape to stop. Click the address box or press Ctrl+L to type or paste a URL. Press Enter to open it or Escape to cancel. In terminals that support it, hold Shift to select outline text with the mouse.
+
 | Input | Picture | Outline |
 |---|---|---|
 | Click | Clicks the page. A click in a text field or editable area starts typing. | — |

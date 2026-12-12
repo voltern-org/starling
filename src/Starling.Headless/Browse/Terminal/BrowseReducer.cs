@@ -11,6 +11,7 @@ internal static class BrowseReducer
     public static BrowseTransition Reduce(BrowseState state, BrowseKey key, int viewportHeight) =>
         state.Mode switch
         {
+            _ when key is BrowseKey.Chord('l', EventModifiers.Control) => Next(state.WithMode(new BrowseMode.EnteringUrl(""))),
             BrowseMode.Browsing => Browse(state, key, Math.Max(1, viewportHeight)),
             BrowseMode.EditingField edit => EditText(
                 state,
@@ -29,12 +30,23 @@ internal static class BrowseReducer
         };
 
     /// <summary>
-    /// Mouse reports act only on a picture shown while browsing or typing. A
-    /// release or drag outside the picture acts at its nearest edge, so a
+    /// A release or drag outside the picture acts at its nearest edge, so a
     /// selection can be dragged past it.
     /// </summary>
     public static BrowseTransition ReducePointer(BrowseState state, PointerInput pointer, PlacedPicture? picture)
     {
+        if (pointer is PointerInput.Press { Cell: { Row: 0, Column: var column } })
+        {
+            var browsing = state.WithMode(BrowseMode.Browsing.Instance);
+            return column switch
+            {
+                < Toolbar.ButtonWidth => new(browsing, new BrowseEffect.Back()),
+                < Toolbar.ReloadColumn => new(browsing, new BrowseEffect.Forward()),
+                < Toolbar.ButtonsWidth => new(browsing, new BrowseEffect.Reload()),
+                _ => Next(state.Mode is BrowseMode.EnteringUrl ? state : state.WithMode(new BrowseMode.EnteringUrl(""))),
+            };
+        }
+
         if (state.Mode is not (BrowseMode.Browsing or BrowseMode.Typing) || state.View != BrowseView.Picture || picture is null)
         {
             return Next(state);

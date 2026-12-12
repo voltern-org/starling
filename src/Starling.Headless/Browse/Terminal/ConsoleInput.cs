@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Threading.Channels;
 
 namespace Starling.Headless.Browse.Terminal;
 
@@ -8,7 +7,6 @@ internal sealed class ConsoleInput : IDisposable
 {
     private static readonly TimeSpan ResizePollInterval = TimeSpan.FromMilliseconds(200);
 
-    private readonly Channel<TerminalInput> _inputs = Channel.CreateUnbounded<TerminalInput>();
     private readonly CancellationTokenSource _stop = new();
     private readonly TerminalInputDecoder _decoder = new();
     private TerminalSize _lastSize;
@@ -19,7 +17,7 @@ internal sealed class ConsoleInput : IDisposable
         _lastSize = size;
     }
 
-    public ChannelReader<TerminalInput> Reader => _inputs.Reader;
+    public BrowseLoop Loop { get; } = new();
 
     /// <summary>The console size when reading started.</summary>
     public TerminalSize InitialSize { get; }
@@ -53,13 +51,13 @@ internal sealed class ConsoleInput : IDisposable
             }
             catch (InvalidOperationException)
             {
-                _inputs.Writer.TryComplete();
+                Loop.Complete();
                 return;
             }
 
             foreach (var input in _decoder.Feed(info, Console.KeyAvailable))
             {
-                _inputs.Writer.TryWrite(input);
+                Loop.Post(input);
             }
         }
     }
@@ -75,7 +73,7 @@ internal sealed class ConsoleInput : IDisposable
                 if (size != _lastSize)
                 {
                     _lastSize = size;
-                    _inputs.Writer.TryWrite(new TerminalInput.Resized(size));
+                    Loop.Post(new TerminalInput.Resized(size));
                 }
             }
         }

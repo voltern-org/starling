@@ -70,6 +70,8 @@ internal sealed class PageDriver : IDisposable
         _options = new RenderOptions(new ViewportSize(1280, 800), 16f) { LocalFiles = localFiles };
     }
 
+    public bool HasPage => _open is not null;
+
     public Task<DriveResult> OpenAsync(string url, CancellationToken ct)
         => GatedAsync(() => NavigateAsync(url, ct), ct);
 

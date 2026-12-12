@@ -10,9 +10,41 @@ internal enum LineStyle
 {
     Plain = 0,
     Reverse,
+    Toolbar,
+    Address,
 }
 
 internal readonly record struct FrameLine(string Text, LineStyle Style);
+
+internal static class Toolbar
+{
+    public const int ButtonWidth = 3;
+    public const int ReloadColumn = 2 * ButtonWidth;
+    public const int ButtonsWidth = 3 * ButtonWidth;
+
+    public static FrameLine Render(BrowseState state, int width, string? loadingUrl)
+    {
+        var buttons = loadingUrl is null ? " ←  →  ↻ " : " ←  →  × ";
+        var space = width - ButtonsWidth;
+        if (space <= 0)
+        {
+            return new(buttons[..width], LineStyle.Toolbar);
+        }
+
+        if (state.Mode is BrowseMode.EnteringUrl edit)
+        {
+            var address = TextFit.KeepTail("", TextFit.Sanitize(edit.Buffer) + "▏", space - 1);
+            return new(buttons + (space == 1 ? "▏" : (" " + address).PadRight(space)), LineStyle.Address);
+        }
+
+        var url = TextFit.Sanitize(loadingUrl ?? state.Outline.Url);
+        var title = loadingUrl is null ? TextFit.Sanitize(state.Outline.Title) : "";
+        var field = title.Length > 0 && url.Length + title.Length + 5 <= space
+            ? " " + url.PadRight(space - title.Length - 2) + title + " "
+            : TextFit.Truncate(" " + url, space).PadRight(space);
+        return new(buttons + field, LineStyle.Toolbar);
+    }
+}
 
 internal static class OutlineRenderer
 {
@@ -28,11 +60,11 @@ internal static class OutlineRenderer
     /// the outline), and the status or prompt line. Every line fits
     /// <see cref="TerminalSize.Columns"/> text elements.
     /// </summary>
-    public static IReadOnlyList<FrameLine> Render(BrowseState state, TerminalSize size)
+    public static IReadOnlyList<FrameLine> Render(BrowseState state, TerminalSize size, string? loadingUrl = null)
     {
         var width = Math.Max(0, size.Columns);
         var height = ViewportHeight(size);
-        var lines = new List<FrameLine>(height + 2) { Plain(TitleBar(state.Outline), width) };
+        var lines = new List<FrameLine>(height + 2) { Toolbar.Render(state, width, loadingUrl) };
 
         var rows = state.Outline.Rows;
         for (var i = state.Scroll; i < state.Scroll + height; i++)
@@ -105,13 +137,6 @@ internal static class OutlineRenderer
             },
         };
 
-    private static string TitleBar(PageOutline outline)
-    {
-        var title = TextFit.Sanitize(outline.Title);
-        var url = TextFit.Sanitize(outline.Url);
-        return title.Length == 0 ? url : title + " — " + url;
-    }
-
     private static FrameLine BottomLine(BrowseState state, int width) =>
         state.Mode switch
         {
@@ -120,7 +145,7 @@ internal static class OutlineRenderer
                 && state.SelectedRow is { } selected => Plain(FormatRow(selected).TrimStart(), width),
             BrowseMode.Browsing => Plain(TextFit.Sanitize(state.Status), width),
             BrowseMode.EditingField edit => Prompt(FieldLabel(state.Outline, edit.Row), edit.Buffer, width),
-            BrowseMode.EnteringUrl url => Prompt("URL: ", url.Buffer, width),
+            BrowseMode.EnteringUrl => Plain("", width),
             BrowseMode.Typing => Plain(state.Status.Length == 0 ? TypingStatus : TextFit.Sanitize(state.Status), width),
             _ => throw new InvalidOperationException($"Unknown mode {state.Mode}."),
         };

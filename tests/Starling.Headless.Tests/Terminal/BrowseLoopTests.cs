@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Net;
+using System.Net.Sockets;
 using AwesomeAssertions;
 using Starling.Dom.Events;
 using Starling.Headless.Browse.Terminal;
@@ -23,7 +25,7 @@ public sealed class BrowseLoopTests
 
     private const string AboutPage = "<!doctype html><title>About</title><h1>About Starling</h1>";
 
-    private static readonly TerminalSize Wide = new(60, 12, new CellSize.Unknown());
+    private static readonly TerminalSize Wide = new(160, 12, new CellSize.Unknown());
 
     [TestMethod]
     public async Task Opens_the_start_page_in_the_outline_and_quits_with_zero()
@@ -38,7 +40,7 @@ public sealed class BrowseLoopTests
         run.Output.IndexOf(BrowseLoop.LoadingStatus, StringComparison.Ordinal)
             .Should().BeLessThan(run.Output.IndexOf("Welcome", StringComparison.Ordinal));
         var screen = run.Screen;
-        screen.Lines[0].Should().Be(Truncate($"Home — {home}"));
+        screen.Lines[0].Should().StartWith($" ←  →  ↻  {home} ").And.EndWith(" Home ");
         screen.Lines.Skip(1).Take(6).Should().Equal(
             "  [link] About us",
             "> [field] Email: a@b.test",
@@ -71,10 +73,10 @@ public sealed class BrowseLoopTests
         var back = await HistoryAsync(Named(NamedKey.Enter), Char('b'));
         var forward = await HistoryAsync(Named(NamedKey.Enter), Char('b'), Char('f'));
 
-        followed.Lines[0].Should().StartWith("About — ");
+        followed.Lines[0].Should().Contain("/about.html ");
         followed.Lines[1].Should().Be("> # About Starling");
-        back.Lines[0].Should().StartWith("Home — ");
-        forward.Lines[0].Should().StartWith("About — ");
+        back.Lines[0].Should().Contain("/home.html ");
+        forward.Lines[0].Should().Contain("/about.html ");
     }
 
     private static async Task<ScreenReplay> HistoryAsync(params BrowseKey[] keys)
@@ -107,7 +109,7 @@ public sealed class BrowseLoopTests
 
         await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
 
-        run.Screen.Lines[0].Should().StartWith("About — ");
+        run.Screen.Lines[0].Should().Contain(about);
     }
 
     [TestMethod]
@@ -120,7 +122,7 @@ public sealed class BrowseLoopTests
 
         var screen = await RunUntilQuitAsync(run, home);
 
-        screen.Lines[0].Should().StartWith("Other — ");
+        screen.Lines[0].Should().Contain(other);
         screen.Lines[1].Should().Be("> [link] About us");
     }
 
@@ -134,7 +136,7 @@ public sealed class BrowseLoopTests
         await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
 
         var screen = run.Screen;
-        screen.Lines[0].Should().StartWith("Home — ");
+        screen.Lines[0].Should().Contain(home);
         screen.Lines[^1].Should().StartWith("File not found: ");
     }
 
@@ -148,7 +150,7 @@ public sealed class BrowseLoopTests
         var exit = await run.RunAsync(missing, BrowseView.Outline, CancellationToken.None);
 
         exit.Should().Be(BrowseApp.ExitQuit);
-        run.Screen.Lines[0].Should().Be(Truncate(missing));
+        run.Screen.Lines[0].Should().Contain(missing);
         run.Screen.Lines[^1].Should().StartWith("File not found: ");
     }
 
@@ -173,7 +175,7 @@ public sealed class BrowseLoopTests
 
         await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
 
-        run.Screen.Lines.Take(4).Should().Equal("Home — file://", "  Fine print", "> ### Footer", "");
+        run.Screen.Lines.Take(4).Should().Equal(" ←  →  ↻  file", "  Fine print", "> ### Footer", "");
     }
 
     [TestMethod]
@@ -217,7 +219,7 @@ public sealed class BrowseLoopTests
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Tab), Named(NamedKey.ShiftTab), Named(NamedKey.Enter));
 
-        screen.Lines[0].Should().StartWith("About — ");
+        screen.Lines[0].Should().Contain("/about.html ");
         screen.Picture.Should().Be(new ShownPicture(1, 160, 58));
     }
 
@@ -230,7 +232,7 @@ public sealed class BrowseLoopTests
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Enter));
 
-        screen.Lines[0].Should().StartWith("About — ");
+        screen.Lines[0].Should().Contain("/about.html ");
         var beforeLeave = run.Output[..run.Output.LastIndexOf(AnsiFrame.ClearPicturesSequence + AnsiFrame.LeaveSequence, StringComparison.Ordinal)];
         beforeLeave.Should().NotContain(AnsiFrame.ClearPicturesSequence);
     }
@@ -245,7 +247,7 @@ public sealed class BrowseLoopTests
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
 
-        screen.Lines[0].Should().StartWith("About — ");
+        screen.Lines[0].Should().Contain("/about.html ");
         screen.Picture.Should().Be(new ShownPicture(1, 160, 58));
     }
 
@@ -260,7 +262,7 @@ public sealed class BrowseLoopTests
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
 
-        screen.Lines[0].Should().StartWith("About — ");
+        screen.Lines[0].Should().Contain("/about.html ");
         screen.Picture.Should().Be(new ShownPicture(1, 160, 58));
     }
 
@@ -398,7 +400,74 @@ public sealed class BrowseLoopTests
         run.Screen.InAlternateScreen.Should().BeFalse();
     }
 
-    private static string Truncate(string text) => text.Length <= Wide.Columns ? text : text[..Wide.Columns];
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task Toolbar_opens_a_pasted_url_and_walks_history(bool picture, bool forward)
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        var about = run.Page("about.html", AboutPage);
+        run.Pointers(Press(12), Release(12)).Paste(about).Keys(Named(NamedKey.Enter))
+            .Pointers(Press(1), Release(1));
+        if (forward)
+        {
+            run.Pointers(Press(4), Release(4));
+        }
+
+        run.Pointers(Press(7), Release(7));
+
+        var screen = await RunUntilQuitAsync(run, home, picture ? BrowseView.Picture : BrowseView.Outline);
+
+        screen.Lines[0].Should().Contain(forward ? about : home);
+        var selected = forward ? "# About Starling" : "[link] About us";
+        screen.Lines[^1].Should().Be(picture ? selected : "");
+    }
+
+    [TestMethod]
+    public async Task Refresh_retries_the_start_address_after_stop()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var run = new BrowseRun(Wide);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var running = run.RunAsync($"http://{listener.LocalEndpoint}/", BrowseView.Picture, timeout.Token);
+        using var first = await listener.AcceptTcpClientAsync(timeout.Token);
+        run.Keys(Named(NamedKey.Escape), Char('r'));
+        using var retry = await listener.AcceptTcpClientAsync(timeout.Token);
+        run.Pointers(Press(7), Release(7)).Keys(Char('q'));
+
+        (await running).Should().Be(BrowseApp.ExitQuit);
+        run.Screen.Lines[0].Should().StartWith($" ←  →  ↻  http://{listener.LocalEndpoint}/");
+        run.Screen.Lines[^1].Should().Be("Stopped");
+    }
+
+    [TestMethod]
+    public async Task Stop_interrupts_a_pending_request_and_keeps_the_previous_page()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        var target = $"http://{listener.LocalEndpoint}/slow";
+        run.Keys(Char('o')).Paste(target).Keys(Named(NamedKey.Enter));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var running = run.RunAsync(home, BrowseView.Outline, timeout.Token);
+        using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
+        run.Pointers(Press(7), Release(7)).Keys(Char('q'));
+
+        (await running).Should().Be(BrowseApp.ExitQuit);
+        run.Output.Should().Contain(" ←  →  × ").And.Contain(target);
+        run.Screen.Lines[0].Should().Contain(home);
+        run.Screen.Lines[1].Should().Be("> [link] About us");
+        run.Screen.Lines[^1].Should().Be("Stopped");
+    }
+
+    private static PointerInput.Press Press(int column) => new(new ScreenCell(column, 0), EventModifiers.None);
+
+    private static PointerInput.Release Release(int column) => new(new ScreenCell(column, 0));
 
     private static async Task<ScreenReplay> RunUntilQuitAsync(BrowseRun run, string url, params BrowseKey[] keys) =>
         await RunUntilQuitAsync(run, url, BrowseView.Outline, keys);

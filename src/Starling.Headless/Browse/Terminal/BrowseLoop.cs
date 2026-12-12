@@ -133,9 +133,9 @@ internal sealed class TerminalScreen(Stream output)
     public void Draw(IReadOnlyList<FrameLine> frame, PlacedPicture? picture)
     {
         // The terminal keeps a picture until told otherwise.
-        // Mouse reports are on only while a picture shows, so text selection works in the outline.
+        // The toolbar needs clicks even when there is no picture.
         var clear = _shown is not null && picture is null
-            ? AnsiFrame.ClearPicturesSequence + AnsiFrame.PointerOffSequence
+            ? AnsiFrame.ClearPicturesSequence + AnsiFrame.PointerOffSequence + AnsiFrame.ClickSequence
             : "";
         var draw = picture is null || (!_shownLost && Shows(picture)) ? "" : ComposePicture(picture);
         var pointerOn = _shown is null && picture is not null ? AnsiFrame.PointerOnSequence : "";
@@ -225,12 +225,13 @@ internal static class AnsiFrame
     public const int QueryImageId = 2;
 
     // Bracketed paste (2004) marks pasted text, so a paste is not read as keys.
-    public const string EnterSequence = "\u001B[?1049h\u001B[?7l\u001B[?25l\u001B[?2004h\u001B[2J";
+    public const string EnterSequence = "\u001B[?1049h\u001B[?7l\u001B[?25l\u001B[?2004h\u001B[2J" + ClickSequence;
     public const string LeaveSequence = PointerOffSequence + "\u001B[?2004l\u001B[0m\u001B[?25h\u001B[?7h\u001B[?1049l";
 
     // Press (1000), drag (1002) and any-motion (1003) tracking with SGR
     // coordinates (1006). A terminal without 1003 still reports clicks.
-    public const string PointerOnSequence = "\u001B[?1000h\u001B[?1002h\u001B[?1003h\u001B[?1006h";
+    public const string ClickSequence = "\u001B[?1000h\u001B[?1006h";
+    public const string PointerOnSequence = ClickSequence + "\u001B[?1002h\u001B[?1003h";
     public const string PointerOffSequence = "\u001B[?1003l\u001B[?1002l\u001B[?1000l\u001B[?1006l";
 
     /// <summary>
@@ -258,7 +259,14 @@ internal static class AnsiFrame
             }
 
             builder.Append(CultureInfo.InvariantCulture, $"\u001B[{i + 1};1H\u001B[K");
-            if (line.Style == LineStyle.Reverse)
+            if (line.Style is LineStyle.Toolbar or LineStyle.Address)
+            {
+                var split = Math.Min(Toolbar.ButtonsWidth, line.Text.Length);
+                builder.Append(line.Text.AsSpan(0, split))
+                    .Append(line.Style == LineStyle.Address ? "\u001B[1;7m" : "\u001B[7m")
+                    .Append(line.Text.AsSpan(split)).Append("\u001B[0m");
+            }
+            else if (line.Style == LineStyle.Reverse)
             {
                 builder.Append("\u001B[7m").Append(line.Text).Append("\u001B[0m");
             }
@@ -337,10 +345,52 @@ internal static class AnsiFrame
     }
 }
 
-internal static class BrowseLoop
+internal sealed class BrowseLoop
 {
     public const string LoadingStatus = "Loading…";
     public const string CopiedStatus = "Copied";
+
+    private readonly Channel<TerminalInput> _inputs = Channel.CreateUnbounded<TerminalInput>();
+    private readonly Lock _loadLock = new();
+    private CancellationTokenSource? _load;
+    private bool _toolbarPress;
+
+    // Stop must reach the driver while the loop is awaiting it. Keep the rest of
+    // the gesture out of the page, even if the pointer leaves the toolbar.
+    public void Post(TerminalInput input)
+    {
+        if (input is TerminalInput.Pointer pointer)
+        {
+            switch (pointer.Value)
+            {
+                case PointerInput.Press press:
+                    _toolbarPress = press.Cell.Row == 0;
+                    break;
+                case PointerInput.Release when _toolbarPress:
+                    _toolbarPress = false;
+                    return;
+                case PointerInput.Drag when _toolbarPress:
+                    return;
+            }
+        }
+
+        if (input is TerminalInput.Key { Value: BrowseKey.Named { Key: NamedKey.Escape } }
+            or TerminalInput.Pointer { Value: PointerInput.Press { Cell.Row: 0, Cell.Column: >= Toolbar.ReloadColumn and < Toolbar.ButtonsWidth } })
+        {
+            lock (_loadLock)
+            {
+                if (_load is not null)
+                {
+                    _load.Cancel();
+                    return;
+                }
+            }
+        }
+
+        _inputs.Writer.TryWrite(input);
+    }
+
+    public void Complete() => _inputs.Writer.TryComplete();
 
     /// <summary>
     /// Runs the browser until the user quits, then returns <see cref="BrowseApp.ExitQuit"/>.
@@ -349,10 +399,9 @@ internal static class BrowseLoop
     /// <see cref="OperationCanceledException"/>. The screen is left on every
     /// exit path. The driver is not disposed.
     /// </summary>
-    public static async Task<int> RunAsync(
+    public async Task<int> RunAsync(
         PageDriver driver,
         TerminalScreen screen,
-        ChannelReader<TerminalInput> input,
         TerminalSize size,
         string startUrl,
         BrowseView startView,
@@ -360,6 +409,7 @@ internal static class BrowseLoop
     {
         try
         {
+            var input = _inputs.Reader;
             screen.Enter();
 
             // On the alternate screen, so a terminal that prints the question loses it on leave.
@@ -437,7 +487,7 @@ internal static class BrowseLoop
         }
     }
 
-    private static async Task<(BrowseState State, PagePicture? Picture, bool Quit)> HandleAsync(
+    private async Task<(BrowseState State, PagePicture? Picture, bool Quit)> HandleAsync(
         PageDriver driver,
         TerminalScreen screen,
         BrowseState next,
@@ -472,9 +522,6 @@ internal static class BrowseLoop
             case BrowseEffect.Press press:
                 var pressed = FollowFocus(next, await driver.PressAsync(press.Point, press.Modifiers, ct).WaitAsync(ct), size);
                 return (pressed, await CurrentPictureAsync(driver, pressed, ct), false);
-            case BrowseEffect.Release release:
-                var released = await ReleaseAsync(driver, screen, next, release.Point, placed, size, ct);
-                return (released, await CurrentPictureAsync(driver, released, ct), false);
             case BrowseEffect.Paste or BrowseEffect.Copy or BrowseEffect.Focus:
                 var edited = Apply(next, await Edit(driver, effect, ct).WaitAsync(ct), toTop: false, size);
                 return (edited, await CurrentPictureAsync(driver, edited, ct), false);
@@ -511,23 +558,6 @@ internal static class BrowseLoop
         }
 
         return (input, null);
-    }
-
-    private static async Task<BrowseState> ReleaseAsync(
-        PageDriver driver,
-        TerminalScreen screen,
-        BrowseState state,
-        ViewportPoint point,
-        PlacedPicture? placed,
-        TerminalSize size,
-        CancellationToken ct)
-    {
-        // A release can follow a link. Keeping the picture up holds mouse reporting on.
-        screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size), placed);
-        screen.Report(ProgramStatus.Working("Loading page"));
-        var result = await driver.ReleaseAsync(point, ct).WaitAsync(ct);
-        screen.Report(ProgramStatus.Idle);
-        return FollowFocus(state, result, size);
     }
 
     /// <summary>
@@ -594,7 +624,7 @@ internal static class BrowseLoop
         return placed;
     }
 
-    private static async Task<BrowseState> RunEffectAsync(
+    private async Task<BrowseState> RunEffectAsync(
         PageDriver driver,
         TerminalScreen screen,
         BrowseState state,
@@ -603,15 +633,44 @@ internal static class BrowseLoop
         TerminalSize size,
         CancellationToken ct)
     {
-        // The picture on screen stays until the next one replaces it.
-        screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size), placed);
+        // A stopped or failed first load has an address but no history entry to reload.
+        if (effect is BrowseEffect.Reload && !driver.HasPage)
+        {
+            effect = new BrowseEffect.OpenUrl(state.Outline.Url);
+        }
 
-        screen.Report(ProgramStatus.Working(effect is BrowseEffect.OpenUrl open ? $"Loading {open.Url}" : "Loading page"));
+        using var load = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lock (_loadLock)
+        {
+            _load = load;
+        }
 
-        // WaitAsync keeps Ctrl+C responsive even if the driver ignores the token.
-        var result = await Drive(driver, effect, ct).WaitAsync(ct);
-        screen.Report(ProgramStatus.Idle);
-        return Apply(state, result, toTop: effect is BrowseEffect.OpenUrl, size);
+        try
+        {
+            var url = (effect as BrowseEffect.OpenUrl)?.Url;
+            screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size, url ?? state.Outline.Url), placed);
+            screen.Report(ProgramStatus.Working(url is null ? "Loading page" : $"Loading {url}"));
+
+            // Stop waits for history rollback. Only process cancellation abandons the driver.
+            var result = await Drive(driver, effect, load.Token).WaitAsync(ct);
+            var shown = effect is BrowseEffect.Release
+                ? FollowFocus(state, result, size)
+                : Apply(state, result, toTop: effect is BrowseEffect.OpenUrl, size);
+            return load.IsCancellationRequested ? shown.WithStatus("Stopped") : shown;
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            return state.WithStatus("Stopped");
+        }
+        finally
+        {
+            lock (_loadLock)
+            {
+                _load = null;
+            }
+
+            screen.Report(ProgramStatus.Idle);
+        }
     }
 
     /// <summary>Shows a driver result. A new URL starts at the top of the outline, in browsing.</summary>
@@ -645,6 +704,7 @@ internal static class BrowseLoop
         effect switch
         {
             BrowseEffect.OpenUrl open => driver.OpenAsync(open.Url, ct),
+            BrowseEffect.Release release => driver.ReleaseAsync(release.Point, ct),
             BrowseEffect.Activate activate => driver.ActivateAsync(activate.Row, ct),
             BrowseEffect.SetText set => driver.SetTextAsync(set.Row, set.Text, ct),
             BrowseEffect.Back => driver.BackAsync(ct),

@@ -39,10 +39,9 @@ internal static class BrowseApp
 
         try
         {
-            return await BrowseLoop.RunAsync(
+            return await input.Loop.RunAsync(
                 driver,
                 new TerminalScreen(stdout),
-                input.Reader,
                 input.InitialSize,
                 startUrl,
                 BrowseView.Picture,

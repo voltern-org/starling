@@ -144,13 +144,12 @@ internal sealed class BrowseState
     public BrowseState WithView(BrowseView view) => new(Outline, Cursor, Scroll, Mode, Status, view);
 
     /// <summary>
-    /// Replaces the outline. Typing goes on, and other modes return to
-    /// browsing, since an edit's row index belongs to the old outline. The
+    /// Replaces the outline. Field edits end because their row index belongs to the old outline. The
     /// cursor keeps its index, clamped, unless <paramref name="toTop"/> is set.
     /// </summary>
     public BrowseState WithOutline(PageOutline outline, bool toTop, int viewportHeight)
     {
-        var mode = Mode is BrowseMode.Typing ? Mode : BrowseMode.Browsing.Instance;
+        var mode = Mode is BrowseMode.EditingField ? BrowseMode.Browsing.Instance : Mode;
         var replaced = new BrowseState(outline, 0, 0, mode, Status, View);
         return toTop
             ? replaced.WithCursorAndScroll(0, 0, viewportHeight)

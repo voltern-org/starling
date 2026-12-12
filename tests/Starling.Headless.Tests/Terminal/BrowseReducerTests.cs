@@ -332,7 +332,7 @@ public sealed class BrowseReducerTests
     public void Pointer_does_nothing_off_the_picture_in_the_outline_or_while_typing()
     {
         var picture = Start().WithView(BrowseView.Picture);
-        var click = new PointerInput.Press(new ScreenCell(0, 0), EventModifiers.None);
+        var click = new PointerInput.Press(new ScreenCell(0, Shown.Box.Rows + 1), EventModifiers.None);
         var inside = new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None);
 
         BrowseReducer.ReducePointer(picture, click, Shown).Effect.Should().BeNull();

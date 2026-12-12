@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using System.Text;
-using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Engine.Accessibility;
 using Starling.Headless.Browse;
@@ -210,7 +209,7 @@ internal sealed class ScreenReplay
 internal sealed class BrowseRun : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"starling-browse-{Guid.NewGuid():N}");
-    private readonly Channel<TerminalInput> _input = Channel.CreateUnbounded<TerminalInput>();
+    private readonly BrowseLoop _loop = new();
     private readonly MemoryStream _output = new();
 
     public BrowseRun(TerminalSize size)
@@ -250,7 +249,7 @@ internal sealed class BrowseRun : IDisposable
     {
         foreach (var key in keys)
         {
-            _input.Writer.TryWrite(new TerminalInput.Key(key));
+            _loop.Post(new TerminalInput.Key(key));
         }
 
         return this;
@@ -262,7 +261,7 @@ internal sealed class BrowseRun : IDisposable
     {
         foreach (var pointer in pointers)
         {
-            _input.Writer.TryWrite(new TerminalInput.Pointer(pointer));
+            _loop.Post(new TerminalInput.Pointer(pointer));
         }
 
         return this;
@@ -270,13 +269,13 @@ internal sealed class BrowseRun : IDisposable
 
     public BrowseRun Paste(string text)
     {
-        _input.Writer.TryWrite(new TerminalInput.Paste(text));
+        _loop.Post(new TerminalInput.Paste(text));
         return this;
     }
 
     public BrowseRun Resize(TerminalSize size)
     {
-        _input.Writer.TryWrite(new TerminalInput.Resized(size));
+        _loop.Post(new TerminalInput.Resized(size));
         return this;
     }
 
@@ -284,7 +283,7 @@ internal sealed class BrowseRun : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        return await BrowseLoop.RunAsync(Driver, new TerminalScreen(_output), _input.Reader, Size, startUrl, startView, timeout.Token);
+        return await _loop.RunAsync(Driver, new TerminalScreen(_output), Size, startUrl, startView, timeout.Token);
     }
 
     public void Dispose()
