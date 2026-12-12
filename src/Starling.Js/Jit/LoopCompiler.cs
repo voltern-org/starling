@@ -133,7 +133,7 @@ internal sealed partial class LoopCompiler
 
             foreach (var insn in compiler._insns.Values)
             {
-                hasCalls |= !insn.IsExit && insn.Op is Opcode.Call or Opcode.CallMethod;
+                hasCalls |= !insn.IsExit && insn.Op is Opcode.Call or Opcode.CallMethod or Opcode.PrepareSpreadArgs;
             }
 
             compiler.FindGeneratorSteps(vm, frame);
@@ -444,7 +444,7 @@ internal sealed partial class LoopCompiler
                 }
             }
             else if (insn.Op is Opcode.Add or Opcode.LoadProperty or Opcode.StoreProperty or Opcode.LoadComputed
-                or Opcode.StoreComputed or Opcode.Call or Opcode.CallMethod or Opcode.In or Opcode.Instanceof
+                or Opcode.StoreComputed or Opcode.Call or Opcode.CallMethod or Opcode.PrepareSpreadArgs or Opcode.In or Opcode.Instanceof
                 or Opcode.DeclareGlobalVar or Opcode.ForInKeyExists or Opcode.DeleteProperty or Opcode.ToStringValue
                 or Opcode.Eq or Opcode.NEq)
             {
@@ -833,6 +833,7 @@ internal sealed partial class LoopCompiler
             case Opcode.CallSuperCtor:
             case Opcode.RunFieldInits:
             case Opcode.LoadCallerArgs:
+            case Opcode.LoadArgumentCount:
                 insn.Next = ip + 1;
                 insn.IsExit = !_function;
                 break;
@@ -929,6 +930,13 @@ internal sealed partial class LoopCompiler
                 insn.Target = insn.Next + I32(ip + 3);
                 break;
 
+            case Opcode.PrepareSpreadArgs when !_function && !_generator && ip + 1 < _end
+                && (Opcode)_code[ip + 1] is Opcode.CallApply or Opcode.CallApplyMethod:
+                // Fuse the pair so an exit resumes before iteration, with the original operand.
+                insn.Next = ip + 2;
+                insn.A = (Opcode)_code[ip + 1] == Opcode.CallApplyMethod ? 3 : 2;
+                break;
+
             case Opcode.Call:
             case Opcode.CallMethod:
                 insn.A = _code[ip + 1];
@@ -952,7 +960,7 @@ internal sealed partial class LoopCompiler
             or Opcode.EnterTry or Opcode.LeaveTry or Opcode.EndFinally or Opcode.RunFieldInits
             or Opcode.PromoteParamCell => (0, 0),
         Opcode.LoadConst or Opcode.LoadTrue or Opcode.LoadFalse or Opcode.LoadNull or Opcode.LoadUndefined
-            or Opcode.LoadZero or Opcode.LoadThis or Opcode.NewObject or Opcode.NewArray
+            or Opcode.LoadZero or Opcode.LoadArgumentCount or Opcode.LoadThis or Opcode.NewObject or Opcode.NewArray
             or Opcode.LoadThisChecked or Opcode.LoadNewTarget or Opcode.LoadSuperConstructor or Opcode.LoadCallerArgs
             or Opcode.MakeClosure or Opcode.LoadFunction
             or Opcode.LoadLocal or Opcode.LoadLocalChecked or Opcode.LoadCellLocal or Opcode.LoadCellLocalChecked
@@ -975,6 +983,7 @@ internal sealed partial class LoopCompiler
             or Opcode.ForInKeyExists or Opcode.DeleteProperty
             or Opcode.CallSuperCtor or Opcode.ArrayAppend or Opcode.DefineDataProperty => (2, 1),
         Opcode.StoreComputed => (3, 1),
+        Opcode.PrepareSpreadArgs => (insn.A, 1),
         Opcode.Call => (insn.A + 1, 1),
         Opcode.CallMethod => (insn.A + 2, 1),
         Opcode.New => (insn.A + 1, 1),

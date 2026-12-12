@@ -450,7 +450,7 @@ public sealed class JsArray : JsObject
     internal bool TryAppendSpread(JsValue iterable)
     {
         if (!iterable.IsObject || iterable.AsObject is not JsArray src || ReferenceEquals(src, this)
-            || !src.IsPlainDense || !src.UsesIntrinsicIteration())
+            || !src.CanCopySpread())
         {
             return false;
         }
@@ -471,7 +471,7 @@ public sealed class JsArray : JsObject
         return true;
     }
 
-    private bool UsesIntrinsicIteration() => IntrinsicIterationRealm() is not null;
+    internal bool CanCopySpread() => IsPlainDense && IntrinsicIterationRealm() is not null;
 
     /// <summary>The realm of %Array.prototype.values% when this array iterates
     /// with it and %ArrayIteratorPrototype%.next unmodified, else null.</summary>

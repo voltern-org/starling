@@ -203,7 +203,7 @@ internal sealed partial class LoopCompiler
             usesTdz |= insn.Op is Opcode.DeclareLocalTdz or Opcode.InitCellLocalTdz or Opcode.LoadLocalChecked
                 or Opcode.LoadCellLocalChecked or Opcode.StoreCellLocalChecked or Opcode.LoadUpvalueChecked
                 or Opcode.StoreUpvalueChecked;
-            _usesCalls |= insn.Op is Opcode.Call or Opcode.CallMethod;
+            _usesCalls |= insn.Op is Opcode.Call or Opcode.CallMethod or Opcode.PrepareSpreadArgs;
             if (insn.Op == Opcode.LoadLocal)
             {
                 _rawLoadedSlots.Add(insn.A);
@@ -359,6 +359,9 @@ internal sealed partial class LoopCompiler
                 break;
             case Opcode.LoadZero:
                 _stack.Add(new Known(JsValue.Zero));
+                break;
+            case Opcode.LoadArgumentCount:
+                _stack.Add(new Known(JsValue.Number(_argc)));
                 break;
             case Opcode.LoadThis:
             case Opcode.LoadThisChecked:
@@ -752,6 +755,26 @@ internal sealed partial class LoopCompiler
             case Opcode.Call:
             case Opcode.CallMethod:
                 return EmitCall(insn);
+            case Opcode.PrepareSpreadArgs:
+                {
+                    var first = _stack.Count - insn.A;
+                    var declined = ColdExit([.. _stack], insn.Ip);
+                    StoreIp(insn.Next);
+                    _il.Emit(OpCodes.Ldarg, ArgVm);
+                    _il.Emit(OpCodes.Ldarg, ArgFrames);
+                    EmitLoadValue(_stack.Count - 2);
+                    EmitReceiver(insn.A == 3, first);
+                    EmitLoadValue(_stack.Count - 1);
+                    _il.Emit(OpCodes.Ldloca, ValueTemp());
+                    _il.Emit(OpCodes.Call, JitMembers.LoopSpreadCall);
+                    _il.Emit(OpCodes.Brfalse, declined);
+                    _il.Emit(OpCodes.Ldloc, ValueTemp());
+                    _il.Emit(OpCodes.Stloc, ValueLocal(first));
+                    _stack.RemoveRange(first, insn.A);
+                    _stack.Add(ValueEntry);
+                    EmitInvalidateGlobals(_stack, insn.Next);
+                    break;
+                }
 
             default:
                 throw new InvalidOperationException($"no emitter for {insn.Op}");

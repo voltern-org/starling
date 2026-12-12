@@ -779,5 +779,8 @@ public enum Opcode : byte
     /// <see cref="ChunkBuilder.LiteralPoolLimit"/>.</summary>
     LoadConstWide,
 
+    LoadArgumentCount, // actual number of arguments passed to this activation
+    PrepareSpreadArgs, // sole spread operand → dense array for the immediately following apply
+
     Halt,           // end-of-program sentinel
 }

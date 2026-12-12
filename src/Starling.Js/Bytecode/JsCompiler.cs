@@ -5909,6 +5909,12 @@ public sealed partial class JsCompiler
 
     private void EmitMemberLoadCore(MemberExpression m)
     {
+        if (m is { Computed: false, Optional: false, Object: Identifier { Name: "arguments" }, Property: Identifier { Name: "length" } }
+            && _withDepth == 0 && TryResolveLocal("arguments", out var slot) && _b.TryEmitArgumentsLength(slot))
+        {
+            return;
+        }
+
         // Private name: obj.#name (and the optional form obj?.#name).
         if (!m.Computed && m.Property is PrivateNameExpression pne)
         {
@@ -6406,6 +6412,13 @@ public sealed partial class JsCompiler
 
     private void EmitArgsAsArrayCore(IReadOnlyList<Expression> args)
     {
+        if (args is [SpreadElement only])
+        {
+            EmitExpression(only.Argument);
+            _b.Emit(Opcode.PrepareSpreadArgs);
+            return;
+        }
+
         // §13.3.8.1 ArgumentListEvaluation builds a List, so each argument is
         // created in the array, never assigned to it.
         _b.Emit(Opcode.NewArray);
@@ -6818,7 +6831,7 @@ public sealed partial class JsCompiler
             return;
         }
 
-        _b.EmitSlot(Opcode.MakeArguments, slot);
+        _b.EmitUnmappedArguments(slot, _paramsAreSimple);
     }
 
     /// <summary>§10.2.1.1 — when a nested arrow reads <c>this</c>, materialize

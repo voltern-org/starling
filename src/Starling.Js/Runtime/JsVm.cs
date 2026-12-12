@@ -1323,6 +1323,9 @@ public sealed partial class JsVm
                     case Opcode.LoadNull: Push(frame, ref stack, ref sp, ref maxSp, JsValue.Null); break;
                     case Opcode.LoadUndefined: Push(frame, ref stack, ref sp, ref maxSp, JsValue.Undefined); break;
                     case Opcode.LoadZero: Push(frame, ref stack, ref sp, ref maxSp, JsValue.Zero); break;
+                    case Opcode.LoadArgumentCount:
+                        Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(frame.Args.Length));
+                        break;
 
                     // ----- Locals -----
                     // Local-slot operands are u16 (see ChunkBuilder.EmitSlot):
@@ -3994,20 +3997,37 @@ public sealed partial class JsVm
                     Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(snapshot));
                     break;
                 }
+            case Opcode.PrepareSpreadArgs:
             case Opcode.SpreadIterable:
                 {
-                    // Stack: [target, iterable] -> [target] with target's
-                    // dense backing extended by iterable's values.
                     var iterable = Pop(stack, ref sp);
-                    var targetV = stack[sp - 1];
-                    if (!targetV.IsObject || targetV.AsObject is not JsArray targetArr)
+                    JsArray targetArr;
+                    if (op == Opcode.PrepareSpreadArgs)
                     {
-                        throw new InvalidOperationException("SpreadIterable target must be a JsArray");
-                    }
+                        // Apply copies the elements before any other script can run.
+                        if (iterable.IsObject && iterable.AsObject is JsArray source && source.CanCopySpread())
+                        {
+                            Push(frame, ref stack, ref sp, ref maxSp, iterable);
+                            break;
+                        }
 
-                    if (targetArr.TryAppendSpread(iterable))
+                        targetArr = new JsArray(_runtime.Realm);
+                        Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(targetArr));
+                    }
+                    else
                     {
-                        break;
+                        var targetV = stack[sp - 1];
+                        if (!targetV.IsObject || targetV.AsObject is not JsArray target)
+                        {
+                            throw new InvalidOperationException("SpreadIterable target must be a JsArray");
+                        }
+
+                        if (target.TryAppendSpread(iterable))
+                        {
+                            break;
+                        }
+
+                        targetArr = target;
                     }
 
                     var record = AbstractOperations.GetIterator(_runtime.Realm, this, iterable);
@@ -6348,6 +6368,12 @@ public sealed partial class JsVm
 
         var n = arr.Length;
         var dst = RentArgs(n);
+        if (arr.TryGetDenseSpan(out var items))
+        {
+            items.CopyTo(dst);
+            return dst;
+        }
+
         for (var i = 0; i < n; i++)
         {
             dst[i] = arr[i];

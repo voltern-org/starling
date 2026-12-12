@@ -243,6 +243,17 @@ public sealed partial class JsVm
         return CallOtherFromCompiled(frames, callee, thisV, args);
     }
 
+    internal bool JitLoopSpreadCall(JitFrameStack frames, JsValue callee, JsValue thisV, JsValue iterable, out JsValue result)
+    {
+        if (iterable.IsObject && iterable.AsObject is JsArray array && array.CanCopySpread())
+        {
+            return JitLoopCall(frames, callee, thisV, ExtractApplyArgs(iterable), out result);
+        }
+
+        result = default;
+        return false;
+    }
+
     /// <summary>The slow call of a compiled loop's call site. Returns false,
     /// so the region exits to the interpreter before the call, for a callee
     /// that is not callable or is a class constructor, which the interpreter

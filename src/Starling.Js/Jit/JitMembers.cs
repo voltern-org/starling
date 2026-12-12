@@ -134,6 +134,8 @@ internal static class JitMembers
         typeof(int), typeof(bool), typeof(JsValue), typeof(JsValue), typeof(JsValue[]));
     public static readonly MethodInfo LoopCall = VmMethod(nameof(JsVm.JitLoopCall), typeof(JitFrameStack), typeof(JsValue),
         typeof(JsValue), typeof(JsValue[]), typeof(JsValue).MakeByRefType());
+    public static readonly MethodInfo LoopSpreadCall = VmMethod(nameof(JsVm.JitLoopSpreadCall), typeof(JitFrameStack), typeof(JsValue),
+        typeof(JsValue), typeof(JsValue), typeof(JsValue).MakeByRefType());
     public static readonly MethodInfo DeoptBegin = VmMethod(nameof(JsVm.JitDeoptBegin), typeof(JitFunctionClosure), typeof(JitFrameStack),
         typeof(int), typeof(JsFunction), typeof(JsValue), typeof(JsObject), typeof(JsValue[]), typeof(int));
     public static readonly MethodInfo DeoptTry = VmMethod(nameof(JsVm.JitDeoptTry), typeof(CallFrame), typeof(int), typeof(int),

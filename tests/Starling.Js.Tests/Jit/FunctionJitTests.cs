@@ -95,6 +95,37 @@ public class FunctionJitTests
     // ---- Argument counts and the this value ----------------------------------
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
+    public void Argument_count_survives_variable_arity_and_observable_length_changes()
+    {
+        AssertSameUnderJit("""
+            'use strict';
+            function count(a, b) { return arguments.length; }
+            function change() { var before = arguments.length; arguments.length = 9; return before + ':' + arguments.length; }
+            function indirect() { eval('arguments.length = 7'); return arguments.length; }
+            function captured() { (() => { arguments.length = 8; })(); return arguments.length; }
+            var result = [count(), count(1), count(1,2,3,4,5), change(1,2), indirect(), captured()].join(',');
+            """).Should().Be("0,1,5,2:9,7,8");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-argument-lists-runtime-semantics-argumentlistevaluation", "13.3.8.1 ArgumentListEvaluation")]
+    public void Spread_method_calls_preserve_receiver_and_observe_replaced_iteration_once()
+    {
+        AssertSameUnderJit("""
+            'use strict';
+            var obj = { k: 3, f(a, b) { return this.k + a * 10 + b + arguments.length; } };
+            var args = [1, 2], calls = 0, total = 0;
+            function* other() { calls++; yield 4; yield 6; }
+            for (var i = 0; i < 2000; i++) {
+              if (i === 1998) args[Symbol.iterator] = other;
+              total += obj.f(...args);
+            }
+            var result = total + ':' + calls;
+            """).Should().Be("34068:2");
+    }
+
+    [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarycallbindthis", "10.2.1.2 OrdinaryCallBindThis")]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-functiondeclarationinstantiation", "10.2.11 FunctionDeclarationInstantiation")]
     public void Calls_with_zero_to_five_arguments_missing_and_extra_arguments_match()

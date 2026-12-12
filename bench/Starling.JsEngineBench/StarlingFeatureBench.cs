@@ -189,8 +189,20 @@ public class StarlingFeatureBench
             "a.sort(function (x, y) { return x - y; });\n" +
             "a[5];",
 
-        // Call spread of a plain array: copies the elements without iterator
-        // and iterator-result objects.
+        // Isolate argument counting and spread from the combined workload.
+        ["arguments-length"] =
+            "function f() { return arguments.length; }\n" +
+            "var s = 0;\n" +
+            "for (var i = 0; i < 200000; i++) { s += f(1, 2, 3, 4); }\n" +
+            "s;",
+
+        ["spread-only"] =
+            "function f() { return 4; }\n" +
+            "var a = [1, 2, 3, 4];\n" +
+            "var s = 0;\n" +
+            "for (var i = 0; i < 200000; i++) { s += f(...a); }\n" +
+            "s;",
+
         ["spread-args"] =
             "function f() { return arguments.length; }\n" +
             "var a = [1, 2, 3, 4];\n" +

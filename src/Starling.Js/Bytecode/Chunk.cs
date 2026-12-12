@@ -325,6 +325,9 @@ public sealed class ChunkBuilder
     private readonly List<object?> _wideLiterals = [];
     private Dictionary<object, int>? _wideLiteralPool;
     private HashSet<int>? _capturedSlots;
+    private int _argumentsSlot = -1;
+    private int _makeArgumentsOffset;
+    private List<int>? _lengthReads;
     private List<(int Offset, int Line, int Col)>? _positions;
     public int LocalCount { get; private set; }
 
@@ -575,7 +578,38 @@ public sealed class ChunkBuilder
             throw TooLarge("more than 65536 local variables");
         }
 
+        if (slot == _argumentsSlot)
+        {
+            // Any use other than a direct length read can expose or mutate the object.
+            _argumentsSlot = -1;
+        }
+
         EmitU16(op, slot);
+    }
+
+    internal void EmitUnmappedArguments(int slot, bool simpleParameters)
+    {
+        if (IsStrict && simpleParameters && !IsCaptured(slot))
+        {
+            _argumentsSlot = slot;
+            _makeArgumentsOffset = Position;
+            Emit(Opcode.Nop); // Reserve space for LoadArgumentCount before StoreLocal.
+        }
+
+        EmitU16(Opcode.MakeArguments, slot);
+    }
+
+    internal bool TryEmitArgumentsLength(int slot)
+    {
+        if (slot != _argumentsSlot)
+        {
+            return false;
+        }
+
+        EmitU16(Opcode.LoadLocal, slot);
+        (_lengthReads ??= []).Add(Position);
+        EmitProperty(Opcode.LoadProperty, AddConstant("length"));
+        return true;
     }
 
     /// <summary>Emit an upvalue opcode (<see cref="Opcode.LoadUpvalue"/>,
@@ -720,7 +754,20 @@ public sealed class ChunkBuilder
             throw new InvalidOperationException($"A local-slot operand names slot {_maxFastSlotOperand} of {LocalCount}.");
         }
 
-        return new(_code.ToArray(), _constants.ToArray(), LocalCount, name, _capturedSlots,
+        var code = _code.ToArray();
+        if (_argumentsSlot >= 0 && !HasDirectEval && !IsCaptured(_argumentsSlot) && _lengthReads is not null)
+        {
+            // Deoptimization restores locals but not the original call arguments.
+            // Save the count at entry and preserve jump targets across each property read.
+            code[_makeArgumentsOffset] = (byte)Opcode.LoadArgumentCount;
+            code[_makeArgumentsOffset + 1] = (byte)Opcode.StoreLocal;
+            for (var i = 0; i < _lengthReads.Count; i++)
+            {
+                code.AsSpan(_lengthReads[i], 5).Fill((byte)Opcode.Nop);
+            }
+        }
+
+        return new(code, _constants.ToArray(), LocalCount, name, _capturedSlots,
             _positions is null ? null : _positions.ToArray(), _cacheCount, _regexCacheCount)
         {
             HasBuilderLayout = true,
