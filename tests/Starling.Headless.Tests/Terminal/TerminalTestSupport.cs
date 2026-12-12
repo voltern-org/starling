@@ -214,7 +214,11 @@ internal sealed class ScreenReplay
 /// <summary>Runs <see cref="BrowseLoop"/> with a real <see cref="PageDriver"/> on fixture pages and queued input.</summary>
 internal sealed class BrowseRun : IDisposable
 {
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"starling-browse-{Guid.NewGuid():N}");
+    // The toolbar cuts the address to the terminal width, and tests assert the
+    // whole page URL there. macOS's per-user temp folder is too long to fit.
+    private readonly string _dir = Path.Combine(
+        OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp",
+        $"starling-browse-{Guid.NewGuid():N}");
     private readonly BrowseLoop _loop;
     private readonly TerminalOutput _output = new();
 

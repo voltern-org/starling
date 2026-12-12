@@ -76,7 +76,8 @@ public sealed partial class StarlingEngine
                 {
                     open(new TabNavigation(name, load, background));
                 }
-            } : null,
+            }
+            : null,
             StopLoading = stop is null ? null : stop.StopFromPage,
             Keepalive = options.Keepalive?.NewGroup(),
             Creator = fetched.Creator,
