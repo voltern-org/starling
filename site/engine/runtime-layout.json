@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "target": "wasm32",
-  "applicationStaticDataEnd": 3131204,
+  "applicationStaticDataEnd": 3010860,
   "managedExecutableEntryPoint": null,
   "runtimeFeatures": [
     "ephemeron-handles",
@@ -141,14 +141,65 @@
       "returnType": null
     },
     {
-      "libraryName": "libc",
-      "entryPoint": "fmaf",
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_path_free",
       "parameters": [
-        "f32",
-        "f32",
-        "f32"
+        "i32",
+        "i32"
       ],
-      "returnType": "f32"
+      "returnType": null
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_fill",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_path_bounds",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": null
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_path_flatten",
+      "parameters": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "returnType": "i32"
+    },
+    {
+      "libraryName": "starling_vello",
+      "entryPoint": "starling_path_stroke",
+      "parameters": [
+        "i32",
+        "i32",
+        "f64",
+        "i32",
+        "i32",
+        "f64",
+        "i32",
+        "i32",
+        "f64",
+        "i32"
+      ],
+      "returnType": "i32"
     },
     {
       "libraryName": "libSystem.IO.Compression.Native",

@@ -125,7 +125,7 @@ internal sealed partial class VelloBackend : IPaintBackend
                 && fill.Bounds.X == 0 && fill.Bounds.Y == 0
                 && (double)((float)fill.Bounds.Width * scale) == width && (double)((float)fill.Bounds.Height * scale) == height)
             {
-                MemoryMarshal.Cast<byte, Rgba32>(pixels).Fill(new Rgba32(fill.Color.R, fill.Color.G, fill.Color.B, 255));
+                MemoryMarshal.Cast<byte, Rgba32>(pixels.AsSpan()).Fill(new Rgba32(fill.Color.R, fill.Color.G, fill.Color.B, 255));
                 start = 1;
             }
             else

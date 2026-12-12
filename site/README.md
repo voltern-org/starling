@@ -19,7 +19,13 @@ python3 -m http.server --directory site 8090
 
 ## Rebuild the engine module
 
-The home page draws itself and its other demos with Starling, compiled to WebAssembly by NetWasm. [samples/SiteDemo](../samples/SiteDemo) holds the module's source. It compiles the engine's source from `src/`, so rebuild the module when a paint, layout, CSS, or HTML change should show on the site:
+The home page draws itself and its other demos with Starling, compiled to WebAssembly by NetWasm. [samples/SiteDemo](../samples/SiteDemo) holds the module's source. It compiles the engine's source from `src/`, so rebuild the module when a paint, layout, CSS, or HTML change should show on the site.
+
+The publish also builds the Vello CPU crate in `src/Starling.Paint/Native` as a static WebAssembly archive and links it into the module. It needs Rust and the Emscripten target, but not the Emscripten SDK:
+
+```bash
+rustup target add wasm32-unknown-emscripten
+```
 
 ```bash
 dotnet publish samples/SiteDemo/StarlingDemo -c Release -p:NetWasmPublishTarget=browser
@@ -33,7 +39,7 @@ Run both from the repository root. The second command also removes files that th
 
 The copy leaves out `StarlingDemo.wasm.type-symbols`, an 8 MB file of type names. Without it the page still draws. The browser console shows a 404 for the file, and an engine error names a type as `type#<id>`.
 
-The module cannot fetch. The page's scripts hand it the page's HTML with the style sheets inline, the font files, and each image. The browser decodes PNG files and Starling draws the pixels. Starling parses SVG itself.
+The module cannot fetch. The page's scripts hand it the page's HTML with the style sheets inline, the font files, and each image. The browser decodes PNG files and Starling draws the pixels. Starling parses SVG itself. The module cannot encode WebP, because libwebp is C and the build has no C compiler for the module.
 
 ## Regenerate the link preview image
 
@@ -41,14 +47,13 @@ The module cannot fetch. The page's scripts hand it the page's HTML with the sty
 
 ```bash
 for i in 1 2 3 4; do
-  STARLING_PAINT_BACKEND=imagesharp dotnet run --project src/Starling.Headless -- \
+  dotnet run --project src/Starling.Headless -- \
     render http://localhost:8090/ -o site/img/render.png --viewport 1280x900
 done
 ```
 
 Keep the preview server running in another terminal. Use the SDK pinned in
-[global.json](../global.json). This uses CPU paint and a Debug build, so it
-does not need a Release license key or a prebuilt binary.
+[global.json](../global.json). A Debug build does not need a Release license key.
 
 Keep font stacks written out in `css/styles.css`. Starling does not resolve `var()` inside `font-family` yet.
 

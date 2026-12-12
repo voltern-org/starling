@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "semanticBuildId": "1c083f73fbb44543b5f7d83121aa26c82632e887679d55009f7d7a0f0810fda8",
+  "semanticBuildId": "8d8bd2cd6d075d2d2dc82eba67351024d1d83a6d3fd2438b81ed4ef2f51942b7",
   "deploymentKind": "raw",
   "profile": "netwasm0.1",
   "target": "wasm32",
@@ -14,7 +14,7 @@
     "hosting": "0.16.1",
     "toolchain": "0.16.1"
   },
-  "buildFingerprint": "645234e8093b4b79c67fcdb28ca979ba525ad871f28e7eac40183f629082704a",
+  "buildFingerprint": "63533d046e83d55562f822d4bbf8fb50eb88f2e15c7e61257b48cc9f6d909765",
   "runtimeFeatures": [
     "local-time"
   ],
@@ -23,21 +23,21 @@
       "relativePath": "StarlingDemo.raw-adapter.mjs",
       "role": "raw-adapter",
       "mediaType": "text/javascript",
-      "sha256": "36d12a6127b03e737271e1884e6ccbdfada6e492e2b3ec9a72dc9824a16a449e",
+      "sha256": "f71c60c910c50a5a85f0607f54d3e176fb35bd3e39cd974f4f8bcd1d283957db",
       "schemaVersion": null
     },
     {
       "relativePath": "StarlingDemo.wasm",
       "role": "application",
       "mediaType": "application/wasm",
-      "sha256": "df59e9921cf560cb6399530432e39c22ce59a942a8afaa565784cb1fd83ef5aa",
+      "sha256": "95ce4fe1e7c1db9568aeaf17440609f4c5663c064c0f3d84029881f7f9ea262a",
       "schemaVersion": null
     },
     {
       "relativePath": "StarlingDemo.wasm.type-symbols",
       "role": "type-symbols",
       "mediaType": "application/vnd.netwasm.type-symbols;version=1",
-      "sha256": "20cdfe5ea51c8ccb0cbe5b53433197fd3d7f4cb060c074931e7bc1632ae95115",
+      "sha256": "d164da74ee309a6599845559e1f8e3468833f1f4093292da5f7647aa3a665796",
       "schemaVersion": 1
     },
     {
@@ -58,7 +58,7 @@
       "relativePath": "runtime-layout.json",
       "role": "runtime-layout",
       "mediaType": "application/json",
-      "sha256": "503d3e244d9028c6b2617aebe2c792bf20e0b10e077dc6ea9b61287856203673",
+      "sha256": "07255f5a253a55519d8afa1e5a83a32e8c5a97c57145e95402bedb0839da2ba7",
       "schemaVersion": 1
     }
   ],
@@ -105,14 +105,6 @@
       "results": [
         "wasi:clocks/monotonic-clock@0.3.2#mark"
       ]
-    },
-    {
-      "interface": "wasi:clocks/monotonic-clock@0.3.2",
-      "name": "wait-for",
-      "parameters": [
-        "wasi:clocks/monotonic-clock@0.3.2#duration"
-      ],
-      "results": []
     },
     {
       "interface": "wasi:clocks/system-clock@0.3.2",

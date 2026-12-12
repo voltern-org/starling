@@ -10,9 +10,9 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <EngineSource>$(MSBuildThisFileDirectory)../../../src/</EngineSource>
     <SixLaborsLicenseFile>$(MSBuildThisFileDirectory)../../../sixlabors.lic</SixLaborsLicenseFile>
-    <BackendSource>$(EngineSource)Starling.Paint/Backend/ImageSharpBackend.cs</BackendSource>
-    <BackendForWasm>$(MSBuildThisFileDirectory)obj/ImageSharpBackend.wasm.cs</BackendForWasm>
-    <EngineExclude>$(BackendSource);$(EngineSource)**/obj/**;$(EngineSource)**/bin/**</EngineExclude>
+    <EngineExclude>$(EngineSource)**/obj/**;$(EngineSource)**/bin/**</EngineExclude>
+    <VelloCrate>$(EngineSource)Starling.Paint/Native/</VelloCrate>
+    <VelloTargetDir>$(MSBuildThisFileDirectory)obj/cargo/</VelloTargetDir>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(EngineSource)Starling.Common/**/*.cs" Exclude="$(EngineExclude)" LinkBase="Starling.Common" />
@@ -29,29 +29,19 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.9" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="4.1.4" />
+    <PackageReference Include="Clipper2" Version="2.0.0" />
     <PackageReference Include="SixLabors.Fonts" Version="3.2.2-alpha.0.7" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing" Version="3.1.3" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" Version="1.1.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <NativeLibrary Include="$(VelloTargetDir)wasm32-unknown-emscripten/release/libstarling_vello.a"
+                   NetWasmLibraryName="starling_vello" WasmTarget="wasm32" />
   </ItemGroup>
 
-  <!-- The module has no WebGPU, so the build compiles an edited copy of the paint backend
-       that always paints on the CPU. -->
-  <Target Name="EditBackendForWasm" BeforeTargets="CoreCompile" Inputs="$(BackendSource);$(MSBuildThisFileFullPath)" Outputs="$(BackendForWasm)">
-    <PropertyGroup>
-      <_Backend>$([System.IO.File]::ReadAllText('$(BackendSource)'))</_Backend>
-      <_Backend>$([System.Text.RegularExpressions.Regex]::Replace($(_Backend), `private static readonly Lazy.WebGPUEnvironmentError. _webGpuAvailability = [^\n]*\n`, ``))</_Backend>
-      <_Backend>$(_Backend.Replace(`_webGpuAvailability.Value`, `WebGPUEnvironment.ProbeAvailability()`))</_Backend>
-      <_Backend>$(_Backend.Replace(`return _useWebGpu`, `return false`))</_Backend>
-      <_Backend>$(_Backend.Replace(`(pixels).Fill`, `(pixels.AsSpan()).Fill`))</_Backend>
-    </PropertyGroup>
-    <Error Condition="$(_Backend.Contains(`_webGpuAvailability`)) or !$(_Backend.Contains(`return false`)) or !$(_Backend.Contains(`(pixels.AsSpan()).Fill`))"
-           Text="$(BackendSource) no longer has the lines that EditBackendForWasm replaces." />
-    <WriteLinesToFile File="$(BackendForWasm)" Lines="$([MSBuild]::Escape($(_Backend)))" Overwrite="true" />
-  </Target>
-  <Target Name="CompileBackendForWasm" BeforeTargets="CoreCompile" DependsOnTargets="EditBackendForWasm">
-    <ItemGroup>
-      <Compile Include="$(BackendForWasm)" />
-    </ItemGroup>
+  <!-- NetWasm links static archives only. Use the Emscripten target: its Rust standard library
+       allocates from the module's libc heap, and the wasm32-unknown-unknown allocator does not
+       share that heap. Cargo decides whether the archive is out of date. -->
+  <Target Name="BuildVelloArchive" BeforeTargets="NetWasmGetNativeLibraries">
+    <Exec Command="cargo rustc --release --locked --lib --crate-type staticlib --target wasm32-unknown-emscripten --target-dir &quot;$(VelloTargetDir.TrimEnd('/'))&quot;"
+          WorkingDirectory="$(VelloCrate)" />
   </Target>
 </Project>

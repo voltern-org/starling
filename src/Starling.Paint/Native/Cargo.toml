@@ -12,6 +12,9 @@ crate-type = ["cdylib"]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 moxcms = "0.8"
 vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "u8_pipeline"] }
+
+# libwebp is C, and the browser build has no C compiler for its target.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
 webp = { version = "0.3", default-features = false }
 
 [profile.release]

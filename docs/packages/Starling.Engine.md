@@ -29,4 +29,8 @@ On Linux, AVIF requires libavif. Oversized JPEG images require libturbojpeg. See
 
 See [page sessions](https://github.com/voltern-org/starling/blob/main/docs/page-session.md) for the full API, ownership rules and current limits.
 
+## Migrate direct paint callers
+
+`PageSession` still returns straight-alpha RGBA pixels. If you use `Starling.Paint` directly, replace `ImageSharpTextMeasurer` with `VelloTextMeasurer` and `ImageSharpCanvasRasterizer` with `VelloCanvasRasterizer`. `SvgElementGeometry.Path` now returns `Starling.Paint.Vello.VectorPath?`. Use `Bounds` for its extents and `Flatten()` for the contours.
+
 Starling is licensed under Apache-2.0. Third-party notices are in `THIRD_PARTY_NOTICES.md` in this package.

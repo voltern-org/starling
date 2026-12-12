@@ -114,7 +114,7 @@ internal sealed partial class RasterSurface : IDisposable
 
         var pixels = new byte[ByteCount(width, height)];
         var sampler = new ImageSampler(this, Bounds, new RectangleF(0, 0, width, height), Matrix4x4.Identity);
-        var output = MemoryMarshal.Cast<byte, Rgba32>(pixels);
+        var output = MemoryMarshal.Cast<byte, Rgba32>(pixels.AsSpan());
         for (var y = 0; y < height; y++)
         {
             for (var x = 0; x < width; x++)

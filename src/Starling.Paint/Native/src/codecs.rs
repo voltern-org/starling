@@ -264,6 +264,7 @@ fn encode(rgba: &[u8], width: u32, height: u32, format: u32, quality: u8) -> Res
                 .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
                 .map_err(|_| STATUS_ENCODE_FAILED)?;
         }
+        #[cfg(not(target_os = "emscripten"))]
         FORMAT_WEBP => {
             let webp = webp::Encoder::from_rgba(rgba, width, height)
                 .encode_simple(false, f32::from(quality.min(100)))
