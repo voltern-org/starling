@@ -69,6 +69,22 @@ Load the script in the shell's startup file. Tab then completes commands, option
 
 Both views have a toolbar. Click `←` or `→` to move through history. Click `↻` to reload. While a page loads, click `■` or press Escape to stop. Click `×` at the right to quit the browser. Click the address box or press Ctrl+L to type or paste a URL. Press Enter to open it or Escape to cancel. In terminals that support it, hold Shift to select outline text with the mouse.
 
+Each tab keeps its page, view, scroll position and history. Tabs share cookies. Links and forms with `target="_blank"` and user-activated `window.open()` calls open foreground tabs. A named target reuses its tab until you close it. The toolbar shows the active tab number and total, such as `2/3`.
+
+In picture view, Ctrl+click or middle-click a link to open a new background tab. The terminal must forward the mouse event to Starling.
+
+| Action | Toolbar | Keyboard |
+|---|---|---|
+| Open a tab and type an address | `+` | Ctrl+T |
+| Switch to the previous tab | `‹` | Alt+P, Ctrl+Page Up or Ctrl+Shift+Tab |
+| Switch to the next tab | `›` | Alt+N, Ctrl+Page Down or Ctrl+Tab |
+| Close the active tab | | Ctrl+W. Closing the last tab quits. |
+| Quit the browser | `×` on the right | `q` while browsing |
+
+With more than one tab open, `×` and `q` ask “Do you want to close all tabs?” Press Y to quit. N, Enter or Escape keeps all tabs open.
+
+Some terminals send Ctrl+Tab as Tab. Use Alt+N or Alt+P in those terminals.
+
 | Input | Picture | Outline |
 |---|---|---|
 | Click | Clicks the page. A click in a text field or editable area starts typing. | — |
@@ -84,9 +100,9 @@ Both views have a toolbar. Click `←` or `→` to move through history. Click `
 | `y` | Copies the selection | — |
 | `o` | Opens a URL | Same |
 | `b` `f` `r` | Back, forward, reload | Same |
-| `q` | Quits | Same |
+| `q` | Quits and closes all tabs | Same |
 
-While typing, the bottom line shows `-- TYPING --` and every key goes to the page. Escape stops typing. The page runs its own editing keys, such as Shift with an arrow to select, Control or Alt with an arrow to move by word, Control+A to select all and Control+X to cut. Control+C quits `browse`, so use `y` to copy.
+While typing, the bottom line shows `-- TYPING --`. Tab commands and Ctrl+L still work. Escape stops typing. The page runs its own editing keys, such as Shift with an arrow to select, Control or Alt with an arrow to move by word, Control+A to select all and Control+X to cut. Control+C quits `browse`, so use `y` to copy.
 
 What the page copies or cuts goes to the system clipboard through the OSC 52 escape sequence, when the terminal allows it. Text pasted into the terminal goes to the page as a paste.
 

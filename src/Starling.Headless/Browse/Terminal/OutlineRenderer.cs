@@ -25,10 +25,10 @@ internal static class Toolbar
 
     public static bool HasClose(int width) => width >= ButtonsWidth + ButtonWidth;
 
-    public static FrameLine Render(BrowseState state, int width, string? loadingUrl)
+    public static FrameLine Render(BrowseState state, int width, string? loadingUrl, string tabControls)
     {
         var buttons = loadingUrl is null ? " ←  →  ↻ " : " ←  →  ■ ";
-        var close = HasClose(width) ? Close : "";
+        var close = HasClose(width) ? tabControls + Close : "";
         var space = width - ButtonsWidth - close.Length;
         if (space <= 0)
         {
@@ -64,11 +64,11 @@ internal static class OutlineRenderer
     /// the outline), and the status or prompt line. Every line fits
     /// <see cref="TerminalSize.Columns"/> text elements.
     /// </summary>
-    public static IReadOnlyList<FrameLine> Render(BrowseState state, TerminalSize size, string? loadingUrl = null)
+    public static IReadOnlyList<FrameLine> Render(BrowseState state, TerminalSize size, FrameLine? toolbar = null, bool confirmClose = false)
     {
         var width = Math.Max(0, size.Columns);
         var height = ViewportHeight(size);
-        var lines = new List<FrameLine>(height + 2) { Toolbar.Render(state, width, loadingUrl) };
+        var lines = new List<FrameLine>(height + 2) { toolbar ?? Toolbar.Render(state, width, null, "") };
 
         var rows = state.Outline.Rows;
         for (var i = state.Scroll; i < state.Scroll + height; i++)
@@ -91,6 +91,12 @@ internal static class OutlineRenderer
         if (lines.Count > size.Rows)
         {
             lines.RemoveRange(Math.Max(1, size.Rows), lines.Count - Math.Max(1, size.Rows));
+        }
+
+        if (confirmClose)
+        {
+            const string question = "Do you want to close all tabs? [y/N]";
+            lines[^1] = new FrameLine(TextFit.Truncate(width >= question.Length ? question : "Close all? [y/N]", width), LineStyle.Reverse);
         }
 
         return lines;

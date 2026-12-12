@@ -836,6 +836,8 @@ public sealed class Document : Node
     /// The host sets it before it gives the document its URL.</summary>
     public Func<Element, Url.Url, bool>? BaseUrlCheck { get; set; }
 
+    internal Action<Element, string>? OpenBackgroundLink { get; set; }
+
     /// <summary>Gives a new document its URL before its script runs.
     /// <paramref name="aboutBaseUrl"/> is HTML's "about base URL": the creator's
     /// document base URL for an about:blank or about:srcdoc document, or null.

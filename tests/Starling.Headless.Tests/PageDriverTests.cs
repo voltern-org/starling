@@ -96,6 +96,23 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
+    public async Task Activating_an_outline_button_can_open_a_scripted_tab()
+    {
+        var target = Page("guide.html", "<title>Guide</title>");
+        var url = Page("start.html", "<button onclick=\"window.open('guide.html')\">Read</button>");
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var source = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Read"), CancellationToken.None));
+
+        source.Url.Should().Be(url);
+        var request = driver.TakeTabRequest();
+        request.Should().NotBeNull();
+        using var destination = driver.NewTab();
+        Loaded(await destination.OpenTabAsync(request!, CancellationToken.None)).Url.Should().Be(target);
+    }
+
+    [TestMethod]
     public async Task Following_a_link_loads_the_target_page()
     {
         var target = Page("b.html", "<!doctype html><title>Second</title><p>Arrived</p>");
@@ -530,8 +547,9 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var pressed = await driver.PressAsync(new ViewportPoint(20, 210), EventModifiers.None, CancellationToken.None);
-        await driver.ReleaseAsync(new ViewportPoint(20, 210), CancellationToken.None);
+        var pointer = new Engine.PointerInput(20, 210, MouseButton.Primary, EventModifiers.None);
+        var pressed = await driver.PressAsync(pointer, CancellationToken.None);
+        await driver.ReleaseAsync(pointer, CancellationToken.None);
         var typed = await driver.PressKeysAsync(
             [new PageKey("End", EventModifiers.None), new PageKey("!", EventModifiers.None), new PageKey("?", EventModifiers.None),
              new PageKey("Backspace", EventModifiers.None)],
@@ -601,10 +619,10 @@ public sealed class PageDriverTests
         await driver.OpenAsync(url, CancellationToken.None);
         var before = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
 
-        await driver.PressAsync(new ViewportPoint(1, 20), EventModifiers.None, CancellationToken.None);
+        await driver.PressAsync(new(1, 20, MouseButton.Primary, EventModifiers.None), CancellationToken.None);
         await driver.HoverAsync(new ViewportPoint(60, 20), CancellationToken.None);
         await driver.HoverAsync(new ViewportPoint(600, 20), CancellationToken.None);
-        await driver.ReleaseAsync(new ViewportPoint(600, 20), CancellationToken.None);
+        await driver.ReleaseAsync(new(600, 20, MouseButton.Primary, EventModifiers.None), CancellationToken.None);
         var selected = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
         driver.TakeCopiedText().Should().BeNull("nothing has been copied yet");
         await driver.CopyAsync(CancellationToken.None);
@@ -695,9 +713,9 @@ public sealed class PageDriverTests
             """);
         var ct = CancellationToken.None;
         await driver.OpenAsync(url, ct);
-        await driver.PressAsync(new ViewportPoint(100, 130), EventModifiers.None, ct);
+        await driver.PressAsync(new(100, 130, MouseButton.Primary, EventModifiers.None), ct);
         await driver.HoverAsync(new ViewportPoint(60, 75), ct);
-        var result = Loaded(await driver.ReleaseAsync(new ViewportPoint(25, 40), ct));
+        var result = Loaded(await driver.ReleaseAsync(new(25, 40, MouseButton.Primary, EventModifiers.None), ct));
         result.Rows.Should().Contain(r => r.Name == offsets);
     }
 
@@ -726,9 +744,9 @@ public sealed class PageDriverTests
         var start = new ViewportPoint(20, 30);
         var end = new ViewportPoint(20, 110);
         (await driver.HoverAsync(start, ct)).Should().BeNull();
-        await driver.PressAsync(start, EventModifiers.None, ct);
+        await driver.PressAsync(Primary(start), ct);
         await driver.HoverAsync(end, ct);
-        var drag = Loaded(await driver.ReleaseAsync(end, ct));
+        var drag = Loaded(await driver.ReleaseAsync(Primary(end), ct));
         drag.Rows.Should().Contain(static r => r.Name == "pad:pointerdown:touch pad:touchstart:1/30 pad:pointermove:touch pad:touchmove:1/110 pad:pointerup:touch pad:touchend:0/110");
 
         var tap = Loaded(await ClickAsync(driver, start, ct));
@@ -752,7 +770,7 @@ public sealed class PageDriverTests
         var ct = CancellationToken.None;
         await driver.OpenAsync(url, ct);
         var point = new ViewportPoint(30, 30);
-        await driver.PressAsync(point, EventModifiers.None, ct);
+        await driver.PressAsync(Primary(point), ct);
         var left = await driver.HoverAsync(null, ct);
         Loaded(left!).Rows.Should().Contain(static r => r.Name == "Cancelled");
         Loaded(await ClickAsync(driver, point, ct)).Url.Should().Be(url);
@@ -773,10 +791,10 @@ public sealed class PageDriverTests
         (await driver.HoverAsync(point, ct)).Should().NotBeNull();
         ShowsRed((await driver.PictureAsync(new PictureScroll.Stay(), ct))!, 20).Should().BeTrue();
         (await driver.HoverAsync(new ViewportPoint(30, 20), ct)).Should().BeNull();
-        await driver.PressAsync(point, EventModifiers.None, ct);
+        await driver.PressAsync(Primary(point), ct);
         var pressed = (await driver.PictureAsync(new PictureScroll.Stay(), ct))!;
         pressed.Rgba.AsSpan((20 * pressed.Width + 100) * 4, 3).ToArray().Should().Equal([0, 0, 255]);
-        await driver.ReleaseAsync(point, ct);
+        await driver.ReleaseAsync(Primary(point), ct);
         ShowsRed((await driver.PictureAsync(new PictureScroll.Stay(), ct))!, 20).Should().BeTrue();
         (await driver.HoverAsync(new ViewportPoint(20, 100), ct)).Should().NotBeNull();
         ShowsRed((await driver.PictureAsync(new PictureScroll.Stay(), ct))!, 20).Should().BeFalse();
@@ -1044,10 +1062,13 @@ public sealed class PageDriverTests
         return picture.Rgba[offset] == 255 && picture.Rgba[offset + 1] == 0 && picture.Rgba[offset + 2] == 0;
     }
 
+    private static Engine.PointerInput Primary(ViewportPoint point) => new(point.X, point.Y, MouseButton.Primary, EventModifiers.None);
+
     private static async Task<DriveResult> ClickAsync(PageDriver driver, ViewportPoint point, CancellationToken ct)
     {
-        await driver.PressAsync(point, EventModifiers.None, ct);
-        return await driver.ReleaseAsync(point, ct);
+        var pointer = Primary(point);
+        await driver.PressAsync(pointer, ct);
+        return await driver.ReleaseAsync(pointer, ct);
     }
 
     private static PageDriver NewDriver() => new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict, touch: false);

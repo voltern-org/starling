@@ -171,11 +171,10 @@ public sealed partial class PageSession : IAsyncDisposable
         _options = options ?? new RenderOptions(new ViewportSize(800, 600), 16);
         ValidateFrame(_options.Viewport, _options.DeviceScaleFactor, nameof(options));
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
-        var cookies = new CookieJar();
         var blobUrls = new BlobUrlStore();
         var httpOptions = new StarlingHttpClientOptions
         {
-            CookieJar = cookies,
+            CookieJar = _options.Cookies ?? new CookieJar(),
             BlobUrls = blobUrls,
             LoggerFactory = _diagnostics,
             Languages = _options.Languages,
@@ -200,6 +199,18 @@ public sealed partial class PageSession : IAsyncDisposable
 
     public Task<Result<PageState, RenderError>> NavigateAsync(string url, CancellationToken ct = default)
         => NavigatingAsync(() => NavigateToAsync(url, ct), ct);
+
+    /// <summary>Loads a link or form from another tab into this session's history.</summary>
+    public Task<Result<PageState, RenderError>> OpenTabAsync(TabNavigation request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return NavigatingAsync(() =>
+        {
+            var pending = _history.Fork();
+            pending.Navigate(request.Url, request.Request);
+            return LoadAsync(pending, DocumentContent.Fetched.Instance, userActivation: true, ct);
+        }, ct);
+    }
 
     public Task<Result<PageState, RenderError>> BackAsync(CancellationToken ct = default)
         => NavigatingAsync(() => TraverseAsync(-1, ct), ct);
@@ -664,6 +675,7 @@ public sealed partial class PageSession : IAsyncDisposable
                     return pending;
                 },
                 NavigationRequested = NavigationRequestsOf(document),
+                OpenTab = RefusePageNavigations ? null : _options.OpenTab,
                 Stop = loading.Document,
                 Tail = steps,
                 WorkQueued = _sessionClock.Signal,

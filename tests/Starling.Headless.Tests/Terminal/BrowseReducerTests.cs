@@ -4,6 +4,7 @@ using Starling.Dom.Events;
 using Starling.Headless.Browse;
 using Starling.Headless.Browse.Terminal;
 using static Starling.Headless.Tests.Terminal.TestKeys;
+using MouseButton = Starling.Engine.MouseButton;
 
 namespace Starling.Headless.Tests.Terminal;
 
@@ -300,14 +301,36 @@ public sealed class BrowseReducerTests
     {
         var picture = Start().WithView(BrowseView.Picture);
 
-        BrowseReducer.ReducePointer(picture, new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.Shift), Shown).Effect
-            .Should().Be(new BrowseEffect.Press(new ViewportPoint(4, 8), EventModifiers.Shift));
-        BrowseReducer.ReducePointer(picture, new PointerInput.Release(new ScreenCell(0, 1)), Shown).Effect
-            .Should().Be(new BrowseEffect.Release(new ViewportPoint(4, 8)));
+        BrowseReducer.ReducePointer(picture, new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Primary, EventModifiers.Shift), Shown).Effect
+            .Should().Be(new BrowseEffect.Press(new(4, 8, MouseButton.Primary, EventModifiers.Shift)));
+        BrowseReducer.ReducePointer(picture, new PointerInput.Release(new ScreenCell(0, 1), MouseButton.Primary, EventModifiers.None), Shown).Effect
+            .Should().Be(new BrowseEffect.Release(new(4, 8, MouseButton.Primary, EventModifiers.None)));
         BrowseReducer.ReducePointer(picture, new PointerInput.Move(new ScreenCell(0, 1)), Shown).Effect
             .Should().Be(new BrowseEffect.Hover(new ViewportPoint(4, 8)));
         BrowseReducer.ReducePointer(picture, new PointerInput.Wheel(3), Shown).Effect
             .Should().Be(new BrowseEffect.ScrollPicture(new PictureScroll.Lines(3)));
+    }
+
+    [TestMethod]
+    public void Picture_releases_retain_control()
+    {
+        var picture = Start().WithView(BrowseView.Picture);
+        var release = new PointerInput.Release(new ScreenCell(0, 1), MouseButton.Auxiliary, EventModifiers.Control);
+
+        BrowseReducer.ReducePointer(picture, release, Shown).Effect
+            .Should().Be(new BrowseEffect.Release(new(4, 8, MouseButton.Auxiliary, EventModifiers.Control)));
+    }
+
+    [TestMethod]
+    public void Middle_press_reaches_the_picture_but_ignores_the_toolbar()
+    {
+        var picture = Start().WithView(BrowseView.Picture);
+        var press = new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Auxiliary, EventModifiers.Alt);
+
+        BrowseReducer.ReducePointer(picture, press, Shown).Effect
+            .Should().Be(new BrowseEffect.Press(new(4, 8, MouseButton.Auxiliary, EventModifiers.Alt)));
+        BrowseReducer.ReducePointer(picture, press with { Cell = new ScreenCell(0, 0) }, Shown)
+            .Should().Be(new BrowseTransition(picture, null));
     }
 
     [TestMethod]
@@ -317,23 +340,24 @@ public sealed class BrowseReducerTests
 
         // 16x32 pixel cells at scale 2: cell (3, 1 below the title) centres on device (56, 48), CSS (28, 24).
         var retina = new PlacedPicture(new PagePicture([1], 2560, 1856, 2), new PictureBox(160, 58));
-        BrowseReducer.ReducePointer(picture, new PointerInput.Press(new ScreenCell(3, 2), EventModifiers.None), retina).Effect
-            .Should().Be(new BrowseEffect.Press(new ViewportPoint(28, 24), EventModifiers.None));
+        var press = new PointerInput.Press(new ScreenCell(3, 2), MouseButton.Primary, EventModifiers.None);
+        BrowseReducer.ReducePointer(picture, press, retina).Effect
+            .Should().Be(new BrowseEffect.Press(new(28, 24, MouseButton.Primary, EventModifiers.None)));
 
         // 9x20 pixel cells at scale 1.125: cell (3, 1 below the title) centres on device (31.5, 30), CSS (28, 26.666...).
         var odd = new PlacedPicture(new PagePicture([1], 720, 440, 1.125), new PictureBox(80, 22));
-        var click = BrowseReducer.ReducePointer(picture, new PointerInput.Press(new ScreenCell(3, 2), EventModifiers.None), odd).Effect
+        var click = BrowseReducer.ReducePointer(picture, press, odd).Effect
             .Should().BeOfType<BrowseEffect.Press>().Subject;
-        click.Point.X.Should().BeApproximately(28, 1e-9);
-        click.Point.Y.Should().BeApproximately(30 / 1.125, 1e-9);
+        click.Pointer.X.Should().BeApproximately(28, 1e-9);
+        click.Pointer.Y.Should().BeApproximately(30 / 1.125, 1e-9);
     }
 
     [TestMethod]
     public void Pointer_does_nothing_off_the_picture_in_the_outline_or_while_typing()
     {
         var picture = Start().WithView(BrowseView.Picture);
-        var click = new PointerInput.Press(new ScreenCell(0, Shown.Box.Rows + 1), EventModifiers.None);
-        var inside = new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None);
+        var click = new PointerInput.Press(new ScreenCell(0, Shown.Box.Rows + 1), MouseButton.Primary, EventModifiers.None);
+        var inside = new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Primary, EventModifiers.None);
 
         BrowseReducer.ReducePointer(picture, click, Shown).Effect.Should().BeNull();
         BrowseReducer.ReducePointer(picture, inside, null).Effect.Should().BeNull();
@@ -349,8 +373,8 @@ public sealed class BrowseReducerTests
         var picture = Start().WithView(BrowseView.Picture);
 
         // The 160 by 50 cell box shows 1280 by 800 pixels: 8 by 16 per cell, starting on screen row 1.
-        BrowseReducer.ReducePointer(picture, new PointerInput.Release(new ScreenCell(200, 0)), Shown).Effect
-            .Should().Be(new BrowseEffect.Release(new ViewportPoint(1276, 8)));
+        BrowseReducer.ReducePointer(picture, new PointerInput.Release(new ScreenCell(200, 0), MouseButton.Primary, EventModifiers.None), Shown).Effect
+            .Should().Be(new BrowseEffect.Release(new(1276, 8, MouseButton.Primary, EventModifiers.None)));
         BrowseReducer.ReducePointer(picture, new PointerInput.Drag(new ScreenCell(-1, 70)), Shown).Effect
             .Should().Be(new BrowseEffect.Drag(new ViewportPoint(4, 792)));
     }
@@ -360,8 +384,8 @@ public sealed class BrowseReducerTests
     {
         var typing = Start().WithView(BrowseView.Picture).WithMode(BrowseMode.Typing.Instance);
 
-        BrowseReducer.ReducePointer(typing, new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None), Shown).Effect
-            .Should().Be(new BrowseEffect.Press(new ViewportPoint(4, 8), EventModifiers.None));
+        BrowseReducer.ReducePointer(typing, new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Primary, EventModifiers.None), Shown).Effect
+            .Should().Be(new BrowseEffect.Press(new(4, 8, MouseButton.Primary, EventModifiers.None)));
     }
 
     [TestMethod]

@@ -6,6 +6,7 @@ using Starling.Dom.Events;
 using Starling.Engine;
 using Starling.Mcp;
 using Starling.Mcp.Browser;
+using Starling.Net.Http.Cookies;
 
 namespace Starling.Samples.AvaloniaBrowser;
 
@@ -13,6 +14,10 @@ namespace Starling.Samples.AvaloniaBrowser;
 internal abstract record PageInput
 {
     public sealed record Navigate(string Url) : PageInput;
+
+    public sealed record OpenTab(TabNavigation Request) : PageInput;
+
+    public sealed record Visibility(PageVisibility State) : PageInput;
 
     public sealed record Back : PageInput;
 
@@ -51,7 +56,7 @@ internal abstract record PageInput
     /// <summary>The paste shortcut, after the session clipboard takes <paramref name="Value"/>. Null empties it.</summary>
     public sealed record Paste(string? Value) : PageInput;
 
-    public bool IsLoad => this is Navigate or Back or Forward or Reload;
+    public bool IsLoad => this is Navigate or OpenTab or Back or Forward or Reload;
 }
 
 /// <summary>Navigation status shown by the chrome.</summary>
@@ -88,7 +93,7 @@ internal abstract record McpTokenSource
     /// <summary>The <c>STARLING_MCP_TOKEN</c> environment variable.</summary>
     public sealed record EnvironmentVariable : McpTokenSource;
 
-    /// <summary>A random token made when the app started.</summary>
+    /// <summary>A random token made when the tab opened.</summary>
     public sealed record Generated : McpTokenSource;
 
     /// <summary>A random token that replaced the previous one at <paramref name="Time"/>.</summary>
@@ -96,7 +101,7 @@ internal abstract record McpTokenSource
 }
 
 /// <summary>
-/// Drives one <see cref="PageSession"/> for the window. Create it, call it and handle its events on the UI thread.
+/// Drives one <see cref="PageSession"/> per tab. Create it, call it and handle its events on the UI thread.
 /// </summary>
 /// <remarks>
 /// One step runs at a time on a pool thread, every 33 ms: the inputs that arrived since the last step, then one
@@ -152,9 +157,19 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     public event Action<McpStatus>? McpChanged;
 
-    public BrowserHost()
+    public BrowserHost(CookieJar cookies, Action<TabNavigation> openTab)
     {
-        _session = new PageSession(new RenderOptions(new ViewportSize(1024, 768), 16));
+        _session = new PageSession(new RenderOptions(new ViewportSize(1024, 768), 16)
+        {
+            Cookies = cookies,
+            OpenTab = request => Dispatcher.UIThread.Post(() =>
+            {
+                if (!_life.IsCancellationRequested)
+                {
+                    openTab(request);
+                }
+            }),
+        });
         // The engine paints the first frame of a load with scripts on its own thread, before the load returns.
         _session.LoadFrame = frame =>
         {
@@ -162,7 +177,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             Dispatcher.UIThread.Post(() =>
             {
                 // A frame that arrives after its step returned would cover the step's own frame.
-                if (_stepping)
+                if (_stepping && !_life.IsCancellationRequested)
                 {
                     Rendered?.Invoke(frame, scale);
                 }
@@ -261,6 +276,7 @@ internal sealed class BrowserHost : IAsyncDisposable
                 _busy.Start();
                 _stepping = true;
                 var result = await Task.Run(() => StepAsync(inputs, ct), ct);
+                ct.ThrowIfCancellationRequested();
                 _stepping = false;
                 _busy.Stop();
                 BusyChanged?.Invoke(false);
@@ -400,6 +416,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             var result = await (input switch
             {
                 PageInput.Navigate navigate => _session.NavigateAsync(navigate.Url, token),
+                PageInput.OpenTab open => _session.OpenTabAsync(open.Request, token),
                 PageInput.Back => _session.BackAsync(token),
                 PageInput.Forward => _session.ForwardAsync(token),
                 PageInput.Reload => _session.ReloadAsync(token),
@@ -428,6 +445,10 @@ internal sealed class BrowserHost : IAsyncDisposable
         var command = s_commandIsMeta ? EventModifiers.Meta : EventModifiers.Control;
         switch (input)
         {
+            case PageInput.Visibility visibility:
+                await _session.SetVisibilityAsync(visibility.State, ct);
+                await _session.SetFocusAsync(visibility.State == PageVisibility.Visible ? PageFocus.Focused : PageFocus.Unfocused, ct);
+                break;
             case PageInput.Resize resize:
                 await _session.ResizeAsync(resize.Size, ct);
                 break;
@@ -595,6 +616,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         _busy.Stop();
         await _life.CancelAsync();
         await _pump;
+        await _mcpChange.WaitAsync(CancellationToken.None);
         if (_mcp is { } mcp)
         {
             await mcp.DisposeAsync();

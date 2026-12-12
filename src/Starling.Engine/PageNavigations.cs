@@ -4,6 +4,25 @@ using Starling.Js.Hosting;
 
 namespace Starling.Engine;
 
+/// <summary>A user-activated link or form for another tab. Pass it to the destination session to retain the
+/// request body and referrer policy. A null name always opens a fresh tab.</summary>
+public sealed class TabNavigation
+{
+    internal TabNavigation(string? name, DocumentNavigationRequest.Load load, bool background)
+    {
+        Name = name;
+        Url = load.Url;
+        Background = background;
+        Request = PageNavigations.RequestOf(load);
+    }
+
+    public string? Name { get; }
+    public string Url { get; }
+    /// <summary>True for a modified click that leaves the source tab selected.</summary>
+    public bool Background { get; }
+    internal DocumentRequest.Page Request { get; }
+}
+
 /// <summary>A navigation that a page asked for, ready to load: the history it commits, the document content to show
 /// and whether the user started it.</summary>
 internal sealed record PlannedPageLoad(SessionHistory Pending, DocumentContent Content, bool UserActivation);
@@ -29,15 +48,9 @@ internal static class PageNavigations
         {
             case DocumentNavigationRequest.Load load:
                 var pending = history.Fork();
-                var initiator = load.Initiator;
-                var documentRequest = new DocumentRequest.Page(initiator.Origin, initiator.Referrer, initiator.ReferrerPolicy)
-                {
-                    Post = load.Post is { } body ? new PostResource(body.Body, body.ContentType) : null,
-                    Creator = initiator.Creator,
-                    Blob = load.Blob,
-                };
+                var documentRequest = RequestOf(load);
                 _ = load.Replace ? pending.Replace(load.Url, documentRequest) : pending.Navigate(load.Url, documentRequest);
-                return Ok(pending, DocumentContent.Fetched.Instance, initiator.UserActivation);
+                return Ok(pending, DocumentContent.Fetched.Instance, load.Initiator.UserActivation);
             case DocumentNavigationRequest.Reload reload:
                 return Ok(history.Fork(), DocumentContent.Fetched.Instance, reload.UserActivation);
             case DocumentNavigationRequest.Traverse traverse:
@@ -54,6 +67,14 @@ internal static class PageNavigations
         }
     }
 
+    internal static DocumentRequest.Page RequestOf(DocumentNavigationRequest.Load load) =>
+        new(load.Initiator.Origin, load.Initiator.Referrer, load.Initiator.ReferrerPolicy)
+        {
+            Post = load.Post is { } body ? new PostResource(body.Body, body.ContentType) : null,
+            Creator = load.Initiator.Creator,
+            Blob = load.Blob,
+        };
+
     private static Result<PlannedPageLoad, string> Ok(SessionHistory pending, DocumentContent content, bool userActivation) =>
         Result<PlannedPageLoad, string>.Ok(new PlannedPageLoad(pending, content, userActivation));
 
@@ -66,7 +87,7 @@ internal static class PageNavigations
 
         return request switch
         {
-            DocumentNavigationRequest.Load load => RefusedUrl(load.Url, history),
+            DocumentNavigationRequest.Load load => RefusedUrl(load.Url, history.Current),
             DocumentNavigationRequest.Traverse traverse when history.EntryAt(traverse.Delta) is null
                 => "No history entry in that direction.",
             _ => null,
@@ -75,14 +96,14 @@ internal static class PageNavigations
 
     // A page may load only the document schemes the engine fetches, and only a file: page may load a file: URL.
     // Like browsers, a page may not put a data: URL in the top-level document, where it could pose as another site.
-    private static string? RefusedUrl(string url, SessionHistory history)
+    internal static string? RefusedUrl(string url, string? source)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var target))
         {
             return $"The page navigated to '{url}', which is not an absolute URL.";
         }
 
-        var fromFile = Uri.TryCreate(history.Current, UriKind.Absolute, out var current) && current.IsFile;
+        var fromFile = Uri.TryCreate(source, UriKind.Absolute, out var current) && current.IsFile;
         return target.Scheme switch
         {
             "http" or "https" or "about" or "blob" => null,

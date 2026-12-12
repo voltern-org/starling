@@ -173,6 +173,15 @@ public sealed class BrowserSession : IDisposable
             onFirstPaint,
             (navigationOptions, onCommit) => _engine.LayoutFollowedPageAsync(url, initiator, navigationOptions, _http, onCommit, ct));
 
+    /// <summary>Loads a user activation from another tab with its original document request.</summary>
+    public Task<Result<LaidOutPage, RenderError>> OpenTabAsync(TabNavigation request, RenderOptions options,
+        Action<LaidOutPage>? onFirstPaint, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return NavigateWithHistoryAsync("open tab", request.Url, request.Request, options, onFirstPaint,
+            (navigationOptions, onCommit) => _engine.LayoutHistoryEntryAsync(request.Url, request.Request, navigationOptions, _http, onCommit, ct));
+    }
+
     private async Task<Result<LaidOutPage, RenderError>> NavigateWithHistoryAsync(
         string operation,
         string url,

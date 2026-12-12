@@ -89,6 +89,8 @@ public static class WindowBinding
         HtmlMetaElements.AttachRefreshSteps(document, meta => NavigationBindings.For(document)?.StartInsertedRefresh(meta));
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
+        document.OpenBackgroundLink = state.TopLevel.RequestTab is null ? null :
+            (anchor, href) => NavigationBindings.For(document)?.OpenBackgroundLink(anchor, href);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
         HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
@@ -169,6 +171,13 @@ public static class WindowBinding
             });
         global.DefineOwnProperty("opener",
             PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
+        EventTargetBinding.DefineMethod(realm, global, "open", (_, args) =>
+        {
+            var url = args.Length == 0 || args[0].IsUndefined ? "" : IdlMarshal.ToUsvString(realm, args[0]);
+            var target = args.Length < 2 || args[1].IsUndefined ? "_blank" : IdlMarshal.ToDomString(realm, args[1]);
+            var features = args.Length < 3 || args[2].IsNullish ? "" : IdlMarshal.ToDomString(realm, args[2]);
+            return NavigationBindings.For(AssociatedDocument(realm))?.OpenWindow(url, target, features) ?? JsValue.Null;
+        }, length: 0);
         DefineUnforgeable(realm, global, "document", held.Document, () =>
         {
             var wrapper = DomWrappers.Wrap(realm, AssociatedDocument(realm));
@@ -770,6 +779,16 @@ public static class WindowBinding
     /// <summary>HTML transient activation of the realm's window. A realm without a window has none.</summary>
     internal static bool HasTransientActivation(JsRealm realm) =>
         RealmParts.TryGetValue(realm, out var parts) && parts.Host.Navigator.UserActivation.IsActive;
+
+    internal static void ConsumeActivation(JsRealm realm)
+    {
+        var top = WindowProxies.TopOf(realm);
+        NavigatorFor(top)?.UserActivation.Consume();
+        foreach (var frame in IFrameBinding.DescendantWindows(top))
+        {
+            NavigatorFor(frame)?.UserActivation.Consume();
+        }
+    }
 
     /// <summary>The navigator of the realm's window, or null for a realm without one.</summary>
     internal static Hosting.WindowNavigator? NavigatorFor(JsRealm realm) =>

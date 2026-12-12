@@ -1,283 +1,203 @@
 // SPDX-License-Identifier: Apache-2.0
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Starling.Engine;
+using Starling.Net.Http.Cookies;
 
 namespace Starling.Samples.AvaloniaBrowser;
 
-/// <summary>The browser window: a toolbar, an error row that shows only after a failure, the page and the MCP
-/// panel.</summary>
 internal sealed class BrowserWindow : Window
 {
-    // Busy spells that end and restart within this window keep one bar running instead of flickering.
-    private static readonly TimeSpan LoadingBarHideDelay = TimeSpan.FromMilliseconds(180);
+    private static readonly KeyModifiers s_command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+    private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+    private readonly BrowserTabs<Tab> _tabs;
+    private readonly CookieJar _cookies = new();
+    private readonly Border _content = new();
+    private readonly List<Task> _closingTabs = [];
 
-    private readonly BrowserHost _host = new();
-    private readonly Button _back = ChromeButton(Icons.Back, "Back");
-    private readonly Button _forward = ChromeButton(Icons.Forward, "Forward");
-    private readonly Button _reload = ChromeButton(Icons.Reload, "Reload");
-    private readonly Button _mcp = ChromeButton(Icons.Mcp, "MCP server");
-    private readonly AddressBar _address = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly PageView _page = new();
-    private readonly ProgressBar _loadingBar = new()
-    {
-        Classes = { "loading" },
-        IsIndeterminate = true,
-        IsVisible = false,
-        VerticalAlignment = VerticalAlignment.Top,
-    };
-    private readonly DispatcherTimer _hideLoadingBar = new() { Interval = LoadingBarHideDelay };
-    private readonly TextBlock _error = new()
-    {
-        FontFamily = Palette.Mono,
-        FontSize = 12,
-        Foreground = Palette.Err,
-        TextTrimming = TextTrimming.CharacterEllipsis,
-        Margin = new Thickness(16, 8),
-    };
-    private readonly AnonymousConfirmation _confirmation = new();
-    private readonly McpPanel _panel;
-    private string? _startUrl;
-    private ShownState _state = ShownState.NoPage;
-    private bool _loading;
-    private bool _busy;
-    private string? _loadError;
-    private string? _mcpError;
-
-    /// <summary>Opens <paramref name="startUrl"/> at start. Null opens nothing and focuses the address bar.</summary>
     public BrowserWindow(string? startUrl)
     {
-        Title = "Starling";
         Width = 1024;
-        Height = 768 + 58;
+        Height = 768 + 102;
         MinWidth = 360;
         MinHeight = 240;
         Background = Palette.Bg;
         FontFamily = Palette.Sans;
-        _startUrl = string.IsNullOrWhiteSpace(startUrl) ? null : startUrl.Trim();
-        _panel = new McpPanel(_host, _confirmation.AskAsync);
-        _back.IsEnabled = false;
-        _forward.IsEnabled = false;
-        _reload.IsEnabled = false;
-        AutomationProperties.SetName(_loadingBar, "Loading");
 
-        var nav = new StackPanel
+        var add = BrowserTab.ChromeButton(new Icon("M3 8h10M8 3v10", 16, 1.5), "New tab");
+        add.Click += (_, _) => NewTab();
+        var scroll = new ScrollViewer
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { _back, _forward, _reload },
+            Content = _strip,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        var toolbar = new Grid
+        var row = new Grid
         {
-            Height = 58,
-            Margin = new Thickness(16, 0),
-            ColumnSpacing = 14,
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto"),
+            Margin = new Thickness(16, 8, 16, 2),
+            ColumnSpacing = 4,
+            Children = { scroll, add },
         };
-        Place(toolbar, nav, 0, 0);
-        Place(toolbar, _address, 0, 1);
-        Place(toolbar, _mcp, 0, 2);
+        Grid.SetColumn(add, 1);
+        row.SizeChanged += (_, e) => scroll.MaxWidth = Math.Max(0, e.NewSize.Width - 38);
+        DockPanel.SetDock(row, Dock.Top);
+        Content = new DockPanel { Children = { row, _content } };
 
-        var errorRow = new Border { Child = _error, IsVisible = false };
-        var pageArea = new Panel { Children = { _page, _loadingBar } };
-        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Place(content, pageArea, 0, 0);
-        Place(content, _panel, 0, 1);
-
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
-        Place(root, toolbar, 0, 0);
-        Place(root, errorRow, 1, 0);
-        Place(root, content, 2, 0);
-        Place(root, _confirmation, 1, 0);
-        Grid.SetRowSpan(_confirmation, 2);
-        Content = root;
-
-        _back.Click += (_, _) => _host.Send(new PageInput.Back());
-        _forward.Click += (_, _) => _host.Send(new PageInput.Forward());
-        _reload.Click += (_, _) =>
+        _tabs = new BrowserTabs<Tab>(CreateTab);
+        ShowActive();
+        if (!string.IsNullOrWhiteSpace(startUrl))
         {
-            if (PageLoading)
-            {
-                _host.Stop();
-            }
-            else
-            {
-                _host.Send(new PageInput.Reload());
-            }
-        };
-        _address.Submitted += text => Open(ToUrl(text));
-        _address.Cancelled += () => _page.Focus();
-        _mcp.Click += (_, _) => SetPanelOpen(!_panel.IsVisible);
-        _panel.CloseRequested += () => SetPanelOpen(false);
-        _panel.ErrorChanged += message =>
-        {
-            _mcpError = message;
-            ShowError(errorRow);
-        };
-        _hideLoadingBar.Tick += (_, _) =>
-        {
-            _hideLoadingBar.Stop();
-            _loadingBar.IsVisible = false;
-        };
-
-        _page.Input += _host.Send;
-        // The engine drops a navigation made before the view has its size, so the start URL waits for one.
-        _page.SizeChanged += (_, e) =>
-        {
-            if (_startUrl is { } url && e.NewSize.Width >= 1 && e.NewSize.Height >= 1)
-            {
-                _startUrl = null;
-                Open(ToUrl(url));
-            }
-        };
-        _host.StatusChanged += status =>
-        {
-            Show(status);
-            ShowError(errorRow);
-        };
-        _host.StateChanged += Show;
-        _host.Rendered += _page.Present;
-        _host.CursorChanged += _page.SetCursor;
-        _host.BusyChanged += busy =>
-        {
-            _busy = busy;
-            ShowLoadControls();
-        };
-        _host.Copied += text => _ = _page.CopyToClipboardAsync(text);
-        _host.McpChanged += status => _mcp.Content = Icons.Make(Icons.Mcp, status is McpStatus.On ? Palette.Accent : Palette.Text2);
-
-        _mcpError = _host.McpTokenError is { } tokenError ? $"MCP server: {tokenError}" : null;
-        ShowError(errorRow);
-        var editAddress = _startUrl is null;
+            _tabs.Active.Page.Navigate(startUrl.Trim());
+        }
+        AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
         {
-            if (editAddress)
-            {
-                _address.BeginEdit();
-            }
-            else
-            {
-                _page.Focus();
-            }
+            _tabs.Active.Page.FocusContent();
             if (BrowserHost.StartsMcp)
             {
-                _ = _panel.SetServerAsync(true);
+                _tabs.Active.Page.StartMcp();
             }
         };
-        Closed += (_, _) =>
+        Closing += OnClosing;
+    }
+
+    private Tab CreateTab()
+    {
+        var tab = new Tab(new BrowserTab(new BrowserHost(_cookies, OpenTarget)));
+        tab.SelectButton.Click += (_, _) =>
         {
-            _panel.Detach();
-            _hideLoadingBar.Stop();
-            _ = _host.DisposeAsync().AsTask();
+            _tabs.Select(tab);
+            ShowActive();
         };
-    }
-
-    /// <summary>True while a load call runs or the shown page has not fired load.</summary>
-    private bool PageLoading => _loading || _state.Loading;
-
-    private void Open(string url)
-    {
-        _page.Focus();
-        _address.SetUrl(url);
-        _host.Send(new PageInput.Navigate(url));
-    }
-
-    private void SetPanelOpen(bool open)
-    {
-        _mcp.Classes.Set("selected", open);
-        if (open)
+        tab.CloseButton.Click += (_, _) => CloseTab(tab);
+        tab.Page.TitleChanged += title =>
         {
-            _panel.Open();
-        }
-        else
-        {
-            _panel.Close();
-        }
+            tab.Label.Text = title.Length == 0 ? "New tab" : title;
+            ToolTip.SetTip(tab.SelectButton, tab.Label.Text);
+            if (tab == _tabs.Active)
+            {
+                Title = tab.Label.Text;
+            }
+        };
+        _strip.Children.Add(tab);
+        return tab;
     }
 
-    private void Show(LoadStatus status)
+    private void OpenTarget(TabNavigation request)
     {
-        _loading = status is LoadStatus.Loading;
-        _loadError = status is LoadStatus.Failed failed ? failed.Message : null;
-        // A stopped first load has no page to go back to, so the typed address stays.
-        if (status is LoadStatus.Idle && _state.Url.Length > 0)
+        if (request.Background)
         {
-            _address.SetUrl(_state.Url);
+            _tabs.OpenBackground().Page.Navigate(request);
+            return;
         }
-        ShowLoadControls();
+
+        _tabs.Open(request.Name);
+        ShowActive();
+        _tabs.Active.Page.Navigate(request);
     }
 
-    private void Show(ShownState state)
+    private void NewTab()
     {
-        _state = state;
-        _back.IsEnabled = state.CanGoBack;
-        _forward.IsEnabled = state.CanGoForward;
-        ShowLoadControls();
-        // During a load the bar keeps the address the user asked for.
-        if (!_loading)
-        {
-            _address.SetUrl(state.Url);
-        }
-        var title = state.Title.Trim();
-        Title = title.Length > 0 ? title : state.Url.Length > 0 ? state.Url : "Starling";
+        _tabs.Open(null);
+        ShowActive();
     }
 
-    private void ShowLoadControls()
+    private void ShowActive()
     {
-        if (PageLoading || _busy)
+        var active = _tabs.Active;
+        foreach (Tab tab in _strip.Children)
         {
-            _hideLoadingBar.Stop();
-            _loadingBar.IsVisible = true;
+            tab.Background = tab == active ? Palette.AccentBg : Palette.Surface;
+            tab.Label.Foreground = tab == active ? Palette.AccentChipText : Palette.Text2;
         }
-        else if (_loadingBar.IsVisible && !_hideLoadingBar.IsEnabled)
-        {
-            _hideLoadingBar.Start();
-        }
-        var loading = PageLoading;
-        _reload.Content = Icons.Make(loading ? Icons.Stop : Icons.Reload, Palette.Text2);
-        AutomationProperties.SetName(_reload, loading ? "Stop" : "Reload");
-        ToolTip.SetTip(_reload, loading ? "Stop" : "Reload");
-        _reload.IsEnabled = loading || _state.Url.Length > 0;
+        Title = active.Label.Text;
+        _content.Child = active.Page;
+        active.Page.FocusContent();
+        Dispatcher.UIThread.Post(() => active.BringIntoView(), DispatcherPriority.Loaded);
     }
 
-    private void ShowError(Border row)
+    private async void CloseTab(Tab tab)
     {
-        _error.Text = _mcpError ?? _loadError ?? "";
-        row.IsVisible = _error.Text.Length > 0;
-    }
-
-    // Text without a scheme is taken as an https address. Absolute file paths become file URLs.
-    private static string ToUrl(string text)
-    {
-        if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        if (_tabs.HasSingleTab)
         {
-            return text;
+            Close();
+            return;
         }
-        if (Path.IsPathFullyQualified(text))
+        _strip.Children.Remove(tab);
+        var closing = _tabs.CloseAsync(tab).AsTask();
+        _closingTabs.Add(closing);
+        ShowActive();
+        await closing;
+        _closingTabs.Remove(closing);
+    }
+
+    private async void OnClosing(object? sender, WindowClosingEventArgs e)
+    {
+        // Keep the UI dispatcher alive until all session pumps have returned.
+        e.Cancel = true;
+        if (!IsEnabled)
         {
-            return new Uri(text).AbsoluteUri;
+            return;
         }
-        return "https://" + text;
+        IsEnabled = false;
+        _closingTabs.Add(_tabs.DisposeAsync().AsTask());
+        await Task.WhenAll(_closingTabs);
+        Closing -= OnClosing;
+        Dispatcher.UIThread.Post(Close);
     }
 
-    private static void Place(Grid grid, Control child, int row, int column)
+    private void OnShortcut(object? sender, KeyEventArgs e)
     {
-        Grid.SetRow(child, row);
-        Grid.SetColumn(child, column);
-        grid.Children.Add(child);
+        switch (e.Key, e.KeyModifiers)
+        {
+            case (Key.T, var modifiers) when modifiers == s_command:
+                NewTab();
+                break;
+            case (Key.W, var modifiers) when modifiers == s_command:
+                CloseTab(_tabs.Active);
+                break;
+            case (Key.Tab, KeyModifiers.Control):
+            case (Key.Tab, KeyModifiers.Control | KeyModifiers.Shift):
+                _tabs.Cycle(e.KeyModifiers == KeyModifiers.Control ? 1 : -1);
+                ShowActive();
+                break;
+            default:
+                return;
+        }
+        e.Handled = true;
     }
 
-    private static Button ChromeButton(Icon icon, string name)
+    private sealed class Tab : Border, IAsyncDisposable
     {
-        var button = new Button { Classes = { "chrome" }, Content = Icons.Make(icon, Palette.Text2), VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(button, name);
-        ToolTip.SetTip(button, name);
-        return button;
+        public BrowserTab Page { get; }
+        public TextBlock Label { get; } = new() { Text = "New tab", FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
+        public Button CloseButton { get; } = BrowserTab.ChromeButton(Icons.Close, "Close tab");
+        public Button SelectButton { get; }
+
+        public Tab(BrowserTab page)
+        {
+            Page = page;
+            Background = Palette.Surface;
+            Label.Foreground = Palette.Text2;
+            CornerRadius = new CornerRadius(8);
+            SelectButton = new Button
+            {
+                Classes = { "chrome" },
+                Width = 154,
+                Padding = new Thickness(12, 0, 4, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = Label,
+            };
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { SelectButton, CloseButton } };
+        }
+
+        public ValueTask DisposeAsync() => Page.DisposeAsync();
     }
 }

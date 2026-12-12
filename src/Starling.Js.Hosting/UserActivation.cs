@@ -17,6 +17,15 @@ public sealed class UserActivation(Func<double> nowMs)
     /// <summary>Sticky activation: the window has been activated at least once.</summary>
     public bool HasBeenActive => _lastActivation != double.PositiveInfinity;
 
+    /// <summary>HTML "consume user activation": retain sticky activation, including the never-active state.</summary>
+    public void Consume()
+    {
+        if (HasBeenActive)
+        {
+            _lastActivation = double.NegativeInfinity;
+        }
+    }
+
     /// <summary>Transient activation: the last activation is less than
     /// <see cref="TransientActivationDurationMs"/> old.</summary>
     public bool IsActive
@@ -36,6 +45,8 @@ public sealed class UserActivation(Func<double> nowMs)
         bool triggering = inputEvent switch
         {
             KeyboardEvent { Type: "keydown" } key => key.Key != "Escape",
+            // A host can activate an outline row directly, without a preceding key or pointer event.
+            PointerEvent { Type: "click", IsTrusted: true, PointerId: PointerEvent.NonPointerId } => true,
             PointerEvent { Type: "pointerdown", PointerType: "mouse" } => true,
             PointerEvent { Type: "pointerup" } pointer => pointer.PointerType != "mouse",
             { Type: "mousedown" or "touchend" } => true,

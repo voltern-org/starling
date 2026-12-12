@@ -1,8 +1,19 @@
 # Avalonia browser sample
 
-An [Avalonia](https://docs.avaloniaui.net/) 12 browser shell over `PageSession`. It matches the [Swift host](../SwiftHost/README.md) except for the plugin sidebar. It has been run on Linux under X11 only.
+An [Avalonia](https://docs.avaloniaui.net/) 12 browser shell with one live `PageSession` per tab. It has been run on Linux under X11 only.
 
 The window has back, forward, reload or stop, an address bar, an error row and a loading bar. The page receives primary, middle and right button presses, wheel scrolling, keys and text. The mouse pointer takes the shape the page asks for. Copy, cut and paste shortcuts exchange plain text between the page and the system clipboard. They use Command on macOS and Control elsewhere. The MCP button opens a sidebar that lets an agent drive the page.
+
+## Use tabs
+
+| Action | Mouse | Keyboard |
+|---|---|---|
+| Open a blank tab | Click + | Ctrl+T (Command+T on macOS) |
+| Open a link in a background tab | Middle-click or Ctrl+click (Command+click on macOS) | |
+| Switch tabs | Click a tab title | Ctrl+Tab or Ctrl+Shift+Tab |
+| Close a tab | Click its × | Ctrl+W (Command+W on macOS) closes the active tab |
+
+Tabs share cookies. Each tab keeps its page, history and address. Links, forms and user-activated `window.open()` calls that request a new tab open in the foreground. A named target reuses the open tab with that name. Closing the last tab closes the window.
 
 ## Run
 
@@ -51,11 +62,13 @@ Native AOT on Linux needs `clang`. The script passes `StarlingAot=true`, and the
 
 The sidebar works as in the [MAUI sample](../MauiBrowser/README.md#let-an-agent-drive-the-page). Its switch starts and stops the [MCP server](../../docs/mcp.md#in-the-samples) on the page session at `http://127.0.0.1:3078/mcp`. Token mode copies or rolls the token. Anonymous mode serves any process on the machine, after a confirmation.
 
-Set `STARLING_MCP_TOKEN` to use that token instead of a new one each run. Set `STARLING_MCP_URL` to another loopback URL to change that address and to start with the server on.
+The server stays with the tab that started it, even in the background. Stop it before starting it in another tab. Closing its tab stops the server.
+
+Set `STARLING_MCP_TOKEN` to use that token instead of a new one per tab. Set `STARLING_MCP_URL` to another loopback URL to change that address and start the server on the first tab.
 
 ## How it drives the page
 
-The host calls the engine once per frame, every 33 ms, on a pool thread. Each call applies the input that arrived since the last one, runs one frame of page work and paints when the page changed. Input that arrives during a slow call waits for the next one. Bursts of moves, resizes and scrolls merge into one engine call.
+Each tab calls the engine once per frame, every 33 ms, on a pool thread. Each call applies the input that arrived since the last one, runs one frame of page work and paints when the page changed. Input that arrives during a slow call waits for the next one. Bursts of moves, resizes and scrolls merge into one engine call.
 
 A page with scripts shows its first frame while the rest of its load runs. The loading bar also shows when a call takes longer than 150 ms, such as a load that a link click starts.
 

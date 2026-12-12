@@ -35,7 +35,7 @@ internal static class BrowseReducer
     /// </summary>
     public static BrowseTransition ReducePointer(BrowseState state, PointerInput pointer, PlacedPicture? picture)
     {
-        if (pointer is PointerInput.Press { Cell: { Row: 0, Column: var column } })
+        if (pointer is PointerInput.Press { Button: Engine.MouseButton.Primary, Cell: { Row: 0, Column: var column } })
         {
             var browsing = state.WithMode(BrowseMode.Browsing.Instance);
             return column switch
@@ -56,12 +56,16 @@ internal static class BrowseReducer
         ViewportPoint? At(ScreenCell cell) =>
             picture.Box.PointAt(cell, width, height) is { } point ? picture.Picture.ToViewport(point) : null;
         ViewportPoint Nearest(ScreenCell cell) => picture.Picture.ToViewport(picture.Box.NearestPointAt(cell, width, height));
+        static Engine.PointerInput Input(ViewportPoint point, Engine.MouseButton button, EventModifiers modifiers) =>
+            new(point.X, point.Y, button, modifiers);
+
         return pointer switch
         {
             PointerInput.Wheel wheel => Scroll(state, new PictureScroll.Lines(wheel.Lines)),
             PointerInput.Press press when At(press.Cell) is { } point =>
-                new BrowseTransition(state, new BrowseEffect.Press(point, press.Modifiers)),
-            PointerInput.Release release => new BrowseTransition(state, new BrowseEffect.Release(Nearest(release.Cell))),
+                new BrowseTransition(state, new BrowseEffect.Press(Input(point, press.Button, press.Modifiers))),
+            PointerInput.Release release =>
+                new BrowseTransition(state, new BrowseEffect.Release(Input(Nearest(release.Cell), release.Button, release.Modifiers))),
             PointerInput.Drag drag => new BrowseTransition(state, new BrowseEffect.Drag(Nearest(drag.Cell))),
             PointerInput.Move move => new BrowseTransition(state, new BrowseEffect.Hover(At(move.Cell))),
             _ => Next(state),

@@ -768,6 +768,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         var involvement = userInvolved ? UserInvolvement.Activation : UserInvolvement.None;
         switch (ChooseNavigable(NavigationTargets.Of(anchor, "target")))
         {
+            case NavigableChoice.Tab tab:
+                RequestTab(tab, anchor, url, involvement, null);
+                return true;
             case NavigableChoice.None:
                 return true;
             case NavigableChoice.Other other:
@@ -798,6 +801,12 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         if (Url.UrlParser.Parse(target.Url) is { IsOk: true } action && !DocumentDirectives.AllowsFormAction(Document, action.Value))
         {
+            return true;
+        }
+
+        if (chosen is NavigableChoice.Tab tab)
+        {
+            RequestTab(tab, form, target.Url, involvement, target.Post);
             return true;
         }
 
@@ -1564,13 +1573,125 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         });
     }
 
-    // HTML "get an element's target" and "the rules for choosing a navigable". An empty target, _self, _top and
-    // _parent all name this navigable in a top-level window. A frame window's _top and _parent name other
-    // navigables, and _blank or any other name would choose or create another navigable.
-    // HTML "get an element's target": the element's attribute, else the first base element's target.
-    // HTML "the rules for choosing a navigable" for target. _blank, and a name no navigable has, would
-    // open a new top-level traversable, which Starling does not have, so they choose none. So does a
-    // navigable this document's sandbox does not allow it to navigate.
+    public void OpenBackgroundLink(Element anchor, string href)
+    {
+        if (Resolve(href) is { } url)
+        {
+            OpenTab(null, url, Initiator(anchor, UserInvolvement.Activation), null, background: true);
+        }
+    }
+
+    private void RequestTab(NavigableChoice.Tab tab, Element source, string url, UserInvolvement involvement, FormPostBody? post)
+    {
+        var name = tab.Name;
+        var rel = source.GetAttribute("rel").AsSpan();
+        foreach (var range in rel.SplitAny(" \t\n\f\r"))
+        {
+            if (rel[range].Equals("noopener", StringComparison.OrdinalIgnoreCase)
+                || rel[range].Equals("noreferrer", StringComparison.OrdinalIgnoreCase))
+            {
+                name = null;
+                break;
+            }
+        }
+
+        OpenTab(name, url, Initiator(source, involvement), post, background: false);
+    }
+
+    private void OpenTab(string? name, string url, NavigationInitiator initiator, FormPostBody? post, bool background)
+    {
+        if (!initiator.UserActivation || state.TopLevel.RequestTab is not { } open
+            || Document.ActiveSandboxingFlags.Has(SandboxingFlag.AuxiliaryNavigation)
+            || Document.ActiveSandboxingFlags.Has(SandboxingFlag.PropagatesToAuxiliaryBrowsingContexts))
+        {
+            return;
+        }
+
+        var blob = UrlParser.Parse(url) is { IsOk: true, Value.IsBlob: true } parsed ? FileApiBinding.Resolve(Realm, parsed.Value) : null;
+        open(name, new DocumentNavigationRequest.Load(url, Replace: false) { Initiator = initiator, Post = post, Blob = blob }, background);
+    }
+
+    // HTML "window open steps". Host tabs are isolated sessions, so they always have no opener.
+    public JsValue OpenWindow(string url, string target, string features)
+    {
+        var destination = url.Length == 0 ? null : Resolve(url)
+            ?? throw DomExceptionBinding.Throw(Realm, "SyntaxError", $"'{url}' is not a valid URL.");
+        var (noOpener, noReferrer) = ParseWindowFeatures(features);
+        var active = WindowBinding.HasTransientActivation(Realm);
+        var initiator = Initiator(null, active ? UserInvolvement.Activation : UserInvolvement.None);
+        if (noReferrer)
+        {
+            initiator = initiator with { ReferrerPolicy = Net.Fetch.ReferrerPolicy.NoReferrer };
+        }
+
+        var choice = ChooseNavigable(target.Length == 0 || (noOpener && !NavigationTargets.ChoosesTopLevelSelf(target)) ? "_blank" : target);
+        if (choice is NavigableChoice.Tab tab)
+        {
+            if (active && state.TopLevel.RequestTab is not null)
+            {
+                WindowBinding.ConsumeActivation(Realm);
+                OpenTab(noOpener ? null : tab.Name, destination ?? "about:blank", initiator, null, background: false);
+            }
+
+            return JsValue.Null;
+        }
+
+        if (choice is NavigableChoice.None)
+        {
+            return JsValue.Null;
+        }
+
+        var context = choice is NavigableChoice.Other other ? other.Target : this;
+        if (destination is not null)
+        {
+            context.NavigateLocation(destination, replace: false, initiator);
+        }
+
+        return JsValue.Object(WindowProxies.For(Realm, context.Realm));
+    }
+
+    private static (bool NoOpener, bool NoReferrer) ParseWindowFeatures(ReadOnlySpan<char> features)
+    {
+        const string whitespace = " \t\n\f\r";
+        const string separators = whitespace + ",=";
+        var noOpener = false;
+        var noReferrer = false;
+        while (!(features = features.TrimStart(separators)).IsEmpty)
+        {
+            var name = Token(ref features);
+            features = features.TrimStart(whitespace);
+            var value = ReadOnlySpan<char>.Empty;
+            if (!features.IsEmpty && features[0] == '=')
+            {
+                features = features.TrimStart(whitespace + "=");
+                value = Token(ref features);
+            }
+
+            if (name.Equals("noopener", StringComparison.OrdinalIgnoreCase))
+            {
+                noOpener = Enabled(value);
+            }
+            else if (name.Equals("noreferrer", StringComparison.OrdinalIgnoreCase))
+            {
+                noReferrer = Enabled(value);
+            }
+        }
+
+        return (noOpener || noReferrer, noReferrer);
+
+        static ReadOnlySpan<char> Token(scoped ref ReadOnlySpan<char> text)
+        {
+            var end = text.IndexOfAny(separators);
+            var token = end < 0 ? text : text[..end];
+            text = text[token.Length..];
+            return token;
+        }
+
+        static bool Enabled(ReadOnlySpan<char> value) => value.IsEmpty || value.Equals("yes", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("true", StringComparison.OrdinalIgnoreCase) || ReflectedAttributes.ParseInteger(value.ToString()) is < 0 or > 0;
+    }
+
+    // HTML "the rules for choosing a navigable": existing frames take precedence over host tabs.
     private NavigableChoice ChooseNavigable(string target)
     {
         JsRealm? chosen;
@@ -1588,7 +1709,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
         else if (target.Equals("_blank", StringComparison.OrdinalIgnoreCase))
         {
-            return new NavigableChoice.None();
+            return new NavigableChoice.Tab(null);
         }
         else
         {
@@ -1597,7 +1718,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         if (chosen is null)
         {
-            return new NavigableChoice.None();
+            return new NavigableChoice.Tab(target);
         }
 
         if (ReferenceEquals(chosen, Realm))
@@ -1612,6 +1733,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     private abstract record NavigableChoice
     {
+        public sealed record Tab(string? Name) : NavigableChoice;
+
         public sealed record Current : NavigableChoice;
 
         public sealed record Other(NavigationContext Target) : NavigableChoice;

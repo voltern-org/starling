@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Text;
 using Starling.Dom.Events;
+using Starling.Engine;
 
 namespace Starling.Headless.Browse.Terminal;
 
@@ -15,11 +16,9 @@ internal abstract record PointerInput
     {
     }
 
-    /// <summary>The primary button went down. <paramref name="Modifiers"/> holds Shift, Alt and Control.</summary>
-    internal sealed record Press(ScreenCell Cell, EventModifiers Modifiers) : PointerInput;
+    internal sealed record Press(ScreenCell Cell, MouseButton Button, EventModifiers Modifiers) : PointerInput;
 
-    /// <summary>The primary button went up.</summary>
-    internal sealed record Release(ScreenCell Cell) : PointerInput;
+    internal sealed record Release(ScreenCell Cell, MouseButton Button, EventModifiers Modifiers) : PointerInput;
 
     /// <summary>The pointer moved with no button held, or with a button other than the primary one.</summary>
     internal sealed record Move(ScreenCell Cell) : PointerInput;
@@ -201,20 +200,21 @@ internal sealed class TerminalInputDecoder
             };
         }
 
-        var primary = (button & 3) == 0;
+        var number = button & 3;
         if ((button & MotionFlag) != 0)
         {
-            return primary ? new PointerInput.Drag(cell) : new PointerInput.Move(cell);
+            return number == 0 ? new PointerInput.Drag(cell) : new PointerInput.Move(cell);
         }
 
-        if (!primary)
+        if (number > 1 || button >= 128)
         {
             return null;
         }
 
+        var mouseButton = number == 0 ? MouseButton.Primary : MouseButton.Auxiliary;
         var modifiers = ((button & 4) != 0 ? EventModifiers.Shift : EventModifiers.None)
             | ((button & 8) != 0 ? EventModifiers.Alt : EventModifiers.None)
             | ((button & 16) != 0 ? EventModifiers.Control : EventModifiers.None);
-        return final == 'M' ? new PointerInput.Press(cell, modifiers) : new PointerInput.Release(cell);
+        return final == 'M' ? new PointerInput.Press(cell, mouseButton, modifiers) : new PointerInput.Release(cell, mouseButton, modifiers);
     }
 }

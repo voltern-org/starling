@@ -183,7 +183,7 @@ public static class HtmlActivation
 
                 break;
             case "a" or "area":
-                FollowHyperlink(element, @event.IsTrusted);
+                FollowHyperlink(element, (MouseEvent)@event);
                 break;
             case "label":
                 ActivateLabel(element, @event);
@@ -338,7 +338,7 @@ public static class HtmlActivation
         }
     }
 
-    private static void FollowHyperlink(Element anchor, bool userInvolved)
+    internal static void FollowHyperlink(Element anchor, MouseEvent click)
     {
         if (!anchor.IsConnected || anchor.OwnerDocument is not { } document
             || anchor.GetAttribute("href") is not { } href)
@@ -346,7 +346,15 @@ public static class HtmlActivation
             return;
         }
 
-        GetHyperlinkHandler(document)?.Invoke(anchor, href, userInvolved);
+        if (click.IsTrusted && (click.Button == 1 || click.CtrlKey || click.MetaKey)
+            && document.OpenBackgroundLink is { } open)
+        {
+            open(anchor, href);
+        }
+        else if (click.Type == "click")
+        {
+            GetHyperlinkHandler(document)?.Invoke(anchor, href, click.IsTrusted);
+        }
     }
 
     // [HTML] A label does nothing for clicks on its interactive content or on its labeled control; otherwise it

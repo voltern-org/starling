@@ -70,6 +70,13 @@ public sealed partial class StarlingEngine
             _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetched.Timing })
         {
             RequestNavigation = options.NavigationRequested,
+            RequestTab = options.OpenTab is { } open ? (name, load, background) =>
+            {
+                if (PageNavigations.RefusedUrl(load.Url, load.Initiator.Creator.Url.ToString()) is null)
+                {
+                    open(new TabNavigation(name, load, background));
+                }
+            } : null,
             StopLoading = stop is null ? null : stop.StopFromPage,
             Keepalive = options.Keepalive?.NewGroup(),
             Creator = fetched.Creator,
@@ -1206,8 +1213,8 @@ public sealed partial class StarlingEngine
                                 environment => StartLateRealm(environment, doc, u, http, client, stylesheets, layoutHost, windowState, images, webFonts, liveImages, loopClock, options.WorkQueued),
                                 loopClock,
                                 new LateRealmEnvironment(options.Viewport.Width, options.Viewport.Height, options.DeviceScaleFactor, FrameMs: 0),
-                                liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc, layoutHost, options.WorkQueued), doc, scrollState, layoutHost, windowState.History, InitialRefresh(doc, refreshInitiator, windowState.History),
-                                (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs), windowState.RequestNavigation);
+                                liveImages, new LiveFontLoads(new FontFaceFetcher(_loggerFactory, http, client), webFonts, doc, layoutHost, options.WorkQueued), doc, scrollState, layoutHost, windowState, InitialRefresh(doc, refreshInitiator, windowState.History),
+                                (refresh, nowMs) => PendingRefresh(doc, refreshInitiator, windowState.History, refresh, nowMs));
                             livePage.AttachScripting(scripting);
                             httpHandedToPage = ownsHttp;
                             resourcesHandedToPage = true;
@@ -2751,6 +2758,10 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
 
+    /// <summary>Receives user requests for another tab on the engine thread. Queue the request without
+    /// calling back into the session. Null leaves new tabs disabled.</summary>
+    public Action<TabNavigation>? OpenTab { get; init; }
+
     /// <summary>The stop of the top-level document a live load opens, which the host can request. Null makes
     /// the load create its own.</summary>
     internal DocumentStop? Stop { get; init; }
@@ -2812,6 +2823,10 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// it once, when it is created. A <see cref="StarlingEngine"/> takes its clients from its HTTP factory.
     /// </summary>
     public HttpMessageHandler? HttpTransport { get; init; }
+
+    /// <summary>Cookie store for a new <see cref="PageSession"/>. Pass the same store to tabs in one
+    /// browser window. Null creates a private store.</summary>
+    public Starling.Net.Http.Cookies.CookieJar? Cookies { get; init; }
 
     /// <summary>
     /// Device pixels per CSS pixel. Layout stays in CSS pixels; scripts read it as

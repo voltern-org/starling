@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Dom.Events;
-
 namespace Starling.Headless.Browse.Terminal;
 
 internal abstract record BrowseMode
@@ -43,6 +41,8 @@ internal abstract record BrowseEffect
 
     internal sealed record OpenUrl(string Url) : BrowseEffect;
 
+    internal sealed record OpenTab(Engine.TabNavigation Request) : BrowseEffect;
+
     internal sealed record Activate(int Row) : BrowseEffect;
 
     internal sealed record SetText(int Row, string Text) : BrowseEffect;
@@ -56,10 +56,9 @@ internal abstract record BrowseEffect
     /// <summary>Scrolls the page under the picture view.</summary>
     internal sealed record ScrollPicture(PictureScroll Scroll) : BrowseEffect;
 
-    /// <summary>Presses the primary button. <paramref name="Modifiers"/> holds the keys held with it.</summary>
-    internal sealed record Press(ViewportPoint Point, EventModifiers Modifiers) : BrowseEffect;
+    internal sealed record Press(Engine.PointerInput Pointer) : BrowseEffect;
 
-    internal sealed record Release(ViewportPoint Point) : BrowseEffect;
+    internal sealed record Release(Engine.PointerInput Pointer) : BrowseEffect;
 
     internal sealed record Hover(ViewportPoint? Point) : BrowseEffect;
 

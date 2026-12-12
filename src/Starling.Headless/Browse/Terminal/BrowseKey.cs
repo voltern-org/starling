@@ -72,7 +72,7 @@ internal static class KeyDecoder
         };
         if (named is { } key)
         {
-            return new BrowseKey.Named(key) { Modifiers = key == NamedKey.ShiftTab ? EventModifiers.None : modifiers };
+            return new BrowseKey.Named(key) { Modifiers = key == NamedKey.ShiftTab ? modifiers & ~EventModifiers.Shift : modifiers };
         }
 
         switch (info.KeyChar)

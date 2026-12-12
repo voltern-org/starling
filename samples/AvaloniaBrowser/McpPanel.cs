@@ -493,7 +493,7 @@ internal sealed class McpPanel : Border
         {
             McpTokenSource.EnvironmentVariable => "STARLING_MCP_TOKEN",
             McpTokenSource.Rolled rolled => "Rolled " + Clock(rolled.Time),
-            _ => "Generated at launch",
+            _ => "Generated for this tab",
         };
         _source.FontFamily = _host.McpTokenSource is McpTokenSource.EnvironmentVariable ? Palette.Mono : Palette.Sans;
         _refused.Text = (status?.Refused ?? 0).ToString(CultureInfo.InvariantCulture);

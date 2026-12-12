@@ -20,10 +20,10 @@ public sealed partial class PageSession
         var document = page.Document;
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             ReferenceEquals(_page?.Document, document)
-            && (scripting.FollowJavaScriptHyperlink(anchor, href, userInvolved) || FollowHyperlinkWithoutScript(anchor, href, userInvolved)));
+            && (scripting.FollowInRealm(anchor, href, userInvolved) || FollowHyperlinkWithoutScript(anchor, href, userInvolved)));
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             ReferenceEquals(_page?.Document, document)
-            && (scripting.SubmitToJavaScriptUrl(form, submitter, userInvolved) || SubmitFormWithoutScript(form, submitter, userInvolved)));
+            && (scripting.SubmitInRealm(form, submitter, userInvolved) || SubmitFormWithoutScript(form, submitter, userInvolved)));
     }
 
     // HTML "follow the hyperlink". Frames give a document a script session, so the only navigable a target can

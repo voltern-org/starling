@@ -460,7 +460,9 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
     private readonly Lock _loadLock = new();
     private CancellationTokenSource? _load;
     private volatile int _columns = initialSize.Columns;
-    private bool _toolbarPress;
+    private readonly HashSet<Engine.MouseButton> _toolbarPresses = [];
+    private string _tabControls = "";
+    private bool _confirmClose;
 
     // Stop must reach the driver while the loop is awaiting it. Keep the rest of
     // the gesture out of the page, even if the pointer leaves the toolbar.
@@ -474,19 +476,25 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
         {
             switch (pointer.Value)
             {
-                case PointerInput.Press press:
-                    _toolbarPress = press.Cell.Row == 0;
+                case PointerInput.Press { Cell.Row: 0 } press:
+                    _toolbarPresses.Add(press.Button);
+                    if (press.Button != Engine.MouseButton.Primary)
+                    {
+                        return;
+                    }
+
                     var width = _columns;
-                    if (_toolbarPress && Toolbar.HasClose(width) && press.Cell.Column >= width - Toolbar.ButtonWidth && press.Cell.Column < width)
+                    if (Toolbar.HasClose(width) && press.Cell.Column >= width - Toolbar.ButtonWidth && press.Cell.Column < width)
                     {
                         input = new TerminalInput.Close();
                     }
 
                     break;
-                case PointerInput.Release when _toolbarPress:
-                    _toolbarPress = false;
-                    return;
-                case PointerInput.Drag when _toolbarPress:
+                case PointerInput.Press press:
+                    _toolbarPresses.Remove(press.Button);
+                    break;
+                case PointerInput.Release release when _toolbarPresses.Remove(release.Button):
+                case PointerInput.Drag when _toolbarPresses.Contains(Engine.MouseButton.Primary):
                     return;
             }
         }
@@ -516,7 +524,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
     /// Runs the browser until the user quits, then returns <see cref="BrowseApp.ExitQuit"/>.
     /// Size changes arrive as <see cref="TerminalInput.Resized"/>. Cancellation surfaces as
     /// <see cref="OperationCanceledException"/>. The screen is left on every
-    /// exit path. The driver is not disposed.
+    /// exit path. Closing the original tab disposes its driver.
     /// </summary>
     public async Task<int> RunAsync(
         PageDriver driver,
@@ -534,6 +542,8 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
             // On the alternate screen, so a terminal that prints the question loses it on leave.
             screen.AskForSharedMemory();
             var state = BrowseState.Create(new PageOutline("", startUrl, [], HttpStatus: null)).WithView(startView);
+            using var tabs = new BrowseTabs(driver, state);
+            _tabControls = tabs.Controls(size.Columns);
             await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct);
             state = await RunEffectAsync(driver, screen, state, new BrowseEffect.OpenUrl(startUrl), placed: null, size, ct);
             var picture = await CurrentPictureAsync(driver, state, ct);
@@ -573,12 +583,34 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
 
                 var next = pending;
                 (next, pending) = Coalesce(input, next);
+                if (_confirmClose && next is not (TerminalInput.Resized or TerminalInput.GraphicsReply))
+                {
+                    if (next is TerminalInput.Key { Value: BrowseKey.Text('y' or 'Y') })
+                    {
+                        return BrowseApp.ExitQuit;
+                    }
+
+                    if (next is TerminalInput.Key { Value: BrowseKey.Text('n' or 'N') or BrowseKey.Named(NamedKey.Escape or NamedKey.Enter) })
+                    {
+                        _confirmClose = false;
+                        placed = Draw(screen, state, picture, size);
+                    }
+
+                    continue;
+                }
+
+                var command = tabs.Command(next, size.Columns);
+                var quit = false;
                 switch (next)
                 {
                     case TerminalInput.Close:
-                        return BrowseApp.ExitQuit;
+                        quit = true;
+                        break;
+                    case var _ when command != TabCommand.None:
+                        break;
                     case TerminalInput.Resized resized:
                         size = resized.Size;
+                        _tabControls = tabs.Controls(size.Columns);
                         screen.Resized();
                         state = state.WithCursor(state.Cursor, OutlineRenderer.ViewportHeight(size));
                         if (await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct) is { } relaid)
@@ -608,12 +640,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
                             break;
                         }
 
-                        (state, picture, var quit) = await HandleAsync(driver, screen, reduced, effect, picture, placed, size, ct);
-                        if (quit)
-                        {
-                            return BrowseApp.ExitQuit;
-                        }
-
+                        (state, picture, quit) = await HandleAsync(driver, screen, reduced, effect, picture, placed, size, ct);
                         break;
                     case TerminalInput.Pointer pointer:
                         (reduced, effect) = BrowseReducer.ReducePointer(state, pointer.Value, placed);
@@ -630,11 +657,55 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
                         throw new InvalidOperationException($"Unknown input {next}.");
                 }
 
+                if (quit)
+                {
+                    if (!tabs.HasMultiple)
+                    {
+                        return BrowseApp.ExitQuit;
+                    }
+
+                    _confirmClose = true;
+                    placed = Draw(screen, state, picture, size);
+                    continue;
+                }
+
                 // The page may have written the clipboard from a key, a menu command or script.
                 if (driver.TakeCopiedText() is { } copied)
                 {
                     screen.Copy(copied);
                     state = state.WithStatus(CopiedStatus);
+                }
+
+                var request = driver.TakeTabRequest();
+                if (request is { Background: true })
+                {
+                    var background = tabs.AddBackground(request.Url, state.View);
+                    _tabControls = tabs.Controls(size.Columns);
+                    background.State = await RunEffectAsync(background.Driver, screen, background.State,
+                        new BrowseEffect.OpenTab(request), null, size, ct);
+                }
+                else if (request is not null || command != TabCommand.None)
+                {
+                    if (!tabs.Change(request is null ? command : TabCommand.New, state, request))
+                    {
+                        return BrowseApp.ExitQuit;
+                    }
+
+                    driver = tabs.Driver;
+                    state = tabs.State.WithCursor(tabs.State.Cursor, OutlineRenderer.ViewportHeight(size));
+                    _tabControls = tabs.Controls(size.Columns);
+                    if (await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct) is { } resizedTab)
+                    {
+                        state = Apply(state, resizedTab, toTop: false, size);
+                    }
+
+                    if (request is not null)
+                    {
+                        state = await RunEffectAsync(driver, screen, state.WithMode(BrowseMode.Browsing.Instance),
+                            new BrowseEffect.OpenTab(request), null, size, ct);
+                    }
+
+                    picture = await CurrentPictureAsync(driver, state, ct);
                 }
 
                 placed = Draw(screen, state, picture, size);
@@ -681,7 +752,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
                     : next;
                 return (dragged, await CurrentPictureAsync(driver, dragged, ct), false);
             case BrowseEffect.Press press:
-                var pressed = FollowFocus(next, await driver.PressAsync(press.Point, press.Modifiers, ct).WaitAsync(ct), size);
+                var pressed = FollowFocus(next, await driver.PressAsync(press.Pointer, ct).WaitAsync(ct), size);
                 return (pressed, await CurrentPictureAsync(driver, pressed, ct), false);
             case BrowseEffect.Paste or BrowseEffect.Copy or BrowseEffect.Focus:
                 var edited = Apply(next, await Edit(driver, effect, ct).WaitAsync(ct), toTop: false, size);
@@ -749,6 +820,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
         while (reader.TryRead(out var next))
         {
             if (next is not TerminalInput.Key key
+                || BrowseTabs.Shortcut(key.Value) != TabCommand.None
                 || BrowseReducer.Reduce(state, key.Value, height) is not { State.Mode: BrowseMode.Typing } typed
                 || typed.Effect is not (BrowseEffect.PressKey or null))
             {
@@ -774,15 +846,21 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
             : null;
 
     /// <summary>Returns where the picture went, or null when none is shown.</summary>
-    private static PlacedPicture? Draw(TerminalScreen screen, BrowseState state, PagePicture? picture, TerminalSize size)
+    private PlacedPicture? Draw(TerminalScreen screen, BrowseState state, PagePicture? picture, TerminalSize size)
     {
         var placed = state.View == BrowseView.Picture
             && picture is not null
             && PictureBox.Fit(size, picture.Width, picture.Height) is { } box
                 ? new PlacedPicture(picture, box)
                 : null;
-        screen.Draw(OutlineRenderer.Render(state, size), placed);
+        screen.Draw(Render(state, size, null), placed);
         return placed;
+    }
+
+    private IReadOnlyList<FrameLine> Render(BrowseState state, TerminalSize size, string? loadingUrl)
+    {
+        var toolbar = Toolbar.Render(state, Math.Max(0, size.Columns), loadingUrl, _tabControls);
+        return OutlineRenderer.Render(state, size, toolbar, _confirmClose);
     }
 
     private async Task<BrowseState> RunEffectAsync(
@@ -808,15 +886,19 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
 
         try
         {
-            var url = (effect as BrowseEffect.OpenUrl)?.Url;
-            screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size, url ?? state.Outline.Url), placed);
+            var url = (effect as BrowseEffect.OpenUrl)?.Url ?? (effect as BrowseEffect.OpenTab)?.Request.Url;
+            if (effect is not BrowseEffect.OpenTab { Request.Background: true })
+            {
+                screen.Draw(Render(state.WithStatus(LoadingStatus), size, url ?? state.Outline.Url), placed);
+            }
+
             screen.Report(ProgramStatus.Working(url is null ? "Loading page" : $"Loading {url}"));
 
             // Stop waits for history rollback. Only process cancellation abandons the driver.
             var result = await Drive(driver, effect, load.Token).WaitAsync(ct);
             var shown = effect is BrowseEffect.Release
                 ? FollowFocus(state, result, size)
-                : Apply(state, result, toTop: effect is BrowseEffect.OpenUrl, size);
+                : Apply(state, result, toTop: url is not null, size);
             return load.IsCancellationRequested ? shown.WithStatus("Stopped") : shown;
         }
         catch (OperationCanceledException) when (load.IsCancellationRequested && !ct.IsCancellationRequested)
@@ -865,7 +947,8 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
         effect switch
         {
             BrowseEffect.OpenUrl open => driver.OpenAsync(open.Url, ct),
-            BrowseEffect.Release release => driver.ReleaseAsync(release.Point, ct),
+            BrowseEffect.OpenTab tab => driver.OpenTabAsync(tab.Request, ct),
+            BrowseEffect.Release release => driver.ReleaseAsync(release.Pointer, ct),
             BrowseEffect.Activate activate => driver.ActivateAsync(activate.Row, ct),
             BrowseEffect.SetText set => driver.SetTextAsync(set.Row, set.Text, ct),
             BrowseEffect.Back => driver.BackAsync(ct),

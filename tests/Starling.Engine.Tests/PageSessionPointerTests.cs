@@ -8,6 +8,41 @@ namespace Starling.Engine.Tests;
 [TestClass]
 public sealed class PageSessionPointerTests
 {
+    [TestMethod]
+    [DataRow(MouseButton.Primary, true, "click:0:true")]
+    [DataRow(MouseButton.Auxiliary, false, "auxclick:1:false")]
+    [Spec("uievents", "https://www.w3.org/TR/uievents/#event-type-auxclick", "auxclick")]
+    public async Task Modified_link_clicks_open_a_fresh_background_tab_unless_canceled(MouseButton button, bool ctrl, string expected)
+    {
+        using var server = RoutedHttpServer.Start();
+        var url = server.Page("/source", """
+            <style>body{margin:0}span{display:block;height:40px}</style>
+            <a target=existing href=/destination><span>Read</span></a>
+            <script>
+            for (const type of ['click','auxclick']) document.addEventListener(type, e => {
+              document.title = `${e.type}:${e.button}:${e.ctrlKey}`;
+              if (e.clientX > 40) e.preventDefault();
+            });
+            </script>
+            """);
+        List<TabNavigation> tabs = [];
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 120)) { OpenTab = tabs.Add });
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        await session.MouseDownAsync(60, 10, button, ctrl: ctrl);
+        (await session.MouseUpAsync(60, 10, button, ctrl: ctrl)).Value.Url.Should().Be(url);
+        tabs.Should().BeEmpty();
+
+        await session.MouseDownAsync(10, 10, button, ctrl: ctrl);
+        var page = (await session.MouseUpAsync(10, 10, button, ctrl: ctrl)).Value;
+
+        page.Title.Should().Be(expected);
+        page.History.Should().Equal(url);
+        var tab = tabs.Should().ContainSingle().Which;
+        tab.Name.Should().BeNull();
+        tab.Url.Should().Be(server.Url("/destination"));
+        tab.Background.Should().BeTrue();
+    }
+
     [SpecFact]
     [Spec("pointerevents3", "https://www.w3.org/TR/pointerevents3/#suppressing-a-pointer-event-stream", "4.1.3.3")]
     public async Task Cancelling_a_captured_press_releases_it_without_clicking()

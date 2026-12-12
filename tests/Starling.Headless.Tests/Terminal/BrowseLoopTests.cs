@@ -6,6 +6,7 @@ using Starling.Dom.Events;
 using Starling.Headless.Browse.Terminal;
 using Starling.Spec;
 using static Starling.Headless.Tests.Terminal.TestKeys;
+using MouseButton = Starling.Engine.MouseButton;
 
 namespace Starling.Headless.Tests.Terminal;
 
@@ -29,6 +30,90 @@ public sealed class BrowseLoopTests
     private static readonly TerminalSize Wide = new(160, 12, new CellSize.Unknown());
 
     [TestMethod]
+    [DataRow("")]
+    [DataRow("<script>document.title = 'Home'</script>")]
+    public async Task Blank_target_opens_a_second_tab_with_its_own_history(string script)
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", $"<title>Home</title><base target=_blank><a href='about.html'>About</a>{script}");
+        var about = run.Page("about.html", AboutPage);
+        run.Keys(Named(NamedKey.Enter), Char('b'), Char('q'), Char('y'));
+
+        await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        run.Screen.Lines[0].Should().Contain(about).And.Contain("2/2");
+        run.Screen.Lines[1].Should().Be("> # About Starling");
+    }
+
+    [TestMethod]
+    public async Task New_tab_accepts_an_address_and_switching_preserves_the_original_page()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        var about = run.Page("about.html", AboutPage);
+        run.Keys(Char('j'), new BrowseKey.Chord('t', EventModifiers.Control)).Type(about)
+            .Keys(Named(NamedKey.Enter), new BrowseKey.Chord('p', EventModifiers.Alt), Char('q'), Char('y'));
+
+        await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        run.Output.Should().Contain("About Starling");
+        run.Screen.Lines[0].Should().Contain(home).And.Contain("1/2");
+        run.Screen.Lines[2].Should().Be("> [field] Email: a@b.test");
+    }
+
+    [TestMethod]
+    public async Task A_named_tab_is_reused_and_back_walks_only_its_history()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", "<a target=report href='a.html'>A</a><a target=report href='b.html'>B</a>");
+        var first = run.Page("a.html", "<h1>First report</h1>");
+        run.Page("b.html", "<h1>Second report</h1>");
+        run.Keys(Named(NamedKey.Enter), new BrowseKey.Chord('n', EventModifiers.Alt), Char('j'), Named(NamedKey.Enter), Char('b'));
+
+        var screen = await RunUntilQuitAsync(run, home);
+
+        run.Output.Should().Contain("Second report");
+        screen.Lines[0].Should().Contain(first).And.Contain("2/2");
+        screen.Lines[1].Should().Be("> # First report");
+    }
+
+    [TestMethod]
+    public async Task Toolbar_tabs_restore_the_picture_at_the_new_size_and_closing_the_last_tab_quits()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        var about = run.Page("about.html", AboutPage);
+        run.Pointers(Press(155), Release(155)).Paste(about).Keys(Named(NamedKey.Enter))
+            .Resize(new TerminalSize(100, 15, new CellSize.Unknown()))
+            .Pointers(Press(87), Release(87), Press(92), Release(92))
+            .Keys(new BrowseKey.Chord('w', EventModifiers.Control)).Pointers(Press(98));
+
+        var exit = await run.RunAsync(home, BrowseView.Picture, CancellationToken.None);
+
+        exit.Should().Be(BrowseApp.ExitQuit);
+        run.Output.Should().Contain("1/2").And.Contain("2/2");
+        run.ScreenBeforeLeave.Lines[0].Should().Contain(home).And.NotContain("1/2");
+        run.ScreenBeforeLeave.Picture.Should().Be(new ShownPicture(1, 100, 13));
+        run.Output.Should().NotContain("close all tabs");
+    }
+
+    [TestMethod]
+    public async Task Close_all_requires_confirmation_and_cancel_preserves_the_address_and_tabs()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Pointers(Press(155), Release(155)).Type("draft").Pointers(Press(158), Release(158))
+            .Keys(Named(NamedKey.Enter)).Type("-kept").Pointers(Press(158), Release(158))
+            .Keys(Char('n'), new BrowseKey.Chord('p', EventModifiers.Alt), Char('q'), Char('y'));
+
+        (await run.RunAsync(home, BrowseView.Outline, CancellationToken.None)).Should().Be(BrowseApp.ExitQuit);
+
+        run.Output.Should().Contain("draft-kept").And.Contain("Do you want to close all tabs? [y/N]");
+        run.ScreenBeforeLeave.Lines[0].Should().Contain(home).And.Contain("1/2");
+        run.ScreenBeforeLeave.Lines[^1].Should().Be("Do you want to close all tabs? [y/N]");
+    }
+
+    [TestMethod]
     public async Task Opens_the_start_page_in_the_outline_and_quits_with_zero()
     {
         using var run = new BrowseRun(Wide);
@@ -41,7 +126,7 @@ public sealed class BrowseLoopTests
         run.Output.IndexOf(BrowseLoop.LoadingStatus, StringComparison.Ordinal)
             .Should().BeLessThan(run.Output.IndexOf("Welcome", StringComparison.Ordinal));
         var screen = run.Screen;
-        screen.Lines[0].Should().StartWith($" ←  →  ↻  {home} ").And.EndWith(" Home  × ");
+        screen.Lines[0].Should().StartWith($" ←  →  ↻  {home} ").And.EndWith(" Home  +  × ");
         screen.Lines.Skip(1).Take(6).Should().Equal(
             "  [link] About us",
             "> [field] Email: a@b.test",
@@ -244,12 +329,63 @@ public sealed class BrowseLoopTests
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
         run.Page("about.html", AboutPage);
-        run.Pointers(new PointerInput.Press(new ScreenCell(2, 2), EventModifiers.None), new PointerInput.Release(new ScreenCell(2, 2)));
+        run.Pointers(new PointerInput.Press(new ScreenCell(2, 2), MouseButton.Primary, EventModifiers.None),
+            new PointerInput.Release(new ScreenCell(2, 2), MouseButton.Primary, EventModifiers.None));
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
 
         screen.Lines[0].Should().Contain("/about.html ");
         screen.Picture.Should().Be(new ShownPicture(1, 160, 58));
+    }
+
+    [TestMethod]
+    public async Task Middle_click_leaves_the_original_picture_active_and_ignores_tab_controls()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Page("about.html", AboutPage);
+        run.Pointers(new PointerInput.Press(new ScreenCell(158, 0), MouseButton.Auxiliary, EventModifiers.None),
+            new PointerInput.Release(new ScreenCell(158, 0), MouseButton.Auxiliary, EventModifiers.None),
+            new PointerInput.Press(new ScreenCell(2, 2), MouseButton.Auxiliary, EventModifiers.None),
+            new PointerInput.Release(new ScreenCell(2, 2), MouseButton.Auxiliary, EventModifiers.None));
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
+
+        screen.Lines[0].Should().Contain(home).And.Contain("1/2");
+        screen.Picture.Should().Be(new ShownPicture(1, 160, 10));
+    }
+
+    [TestMethod]
+    [DataRow(16, 0)]
+    [DataRow(0, 16)]
+    [DataRow(1, 1)]
+    public async Task Modified_picture_click_loads_the_next_tab_without_switching(int down, int up)
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        var about = run.Page("about.html", AboutPage);
+        run.Pointers(TerminalInputDecoder.ParseSgrMouse($"<{down};3;3", 'M')!,
+            TerminalInputDecoder.ParseSgrMouse($"<{up};3;3", 'm')!);
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, new BrowseKey.Chord('n', EventModifiers.Alt), Char('v'));
+
+        run.Output.Should().Contain("1/2");
+        screen.Lines[0].Should().Contain(about).And.Contain("2/2");
+        screen.Lines[1].Should().Be("> # About Starling");
+    }
+
+    [TestMethod]
+    public async Task Background_failure_appears_when_switching_to_the_tab()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Pointers(TerminalInputDecoder.ParseSgrMouse("<16;3;3", 'M')!, TerminalInputDecoder.ParseSgrMouse("<16;3;3", 'm')!);
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, new BrowseKey.Chord('w', EventModifiers.Control));
+
+        run.Output.Should().Contain("1/2");
+        screen.Lines[0].Should().Contain("about.html");
+        screen.Lines[^1].Should().StartWith("File not found: ");
     }
 
     [TestMethod]
@@ -259,7 +395,8 @@ public sealed class BrowseLoopTests
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Pixels(16, 32)));
         var home = run.Page("home.html", HomePage);
         run.Page("about.html", AboutPage);
-        run.Pointers(new PointerInput.Press(new ScreenCell(2, 3), EventModifiers.None), new PointerInput.Release(new ScreenCell(2, 3)));
+        run.Pointers(new PointerInput.Press(new ScreenCell(2, 3), MouseButton.Primary, EventModifiers.None),
+            new PointerInput.Release(new ScreenCell(2, 3), MouseButton.Primary, EventModifiers.None));
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
 
@@ -272,7 +409,8 @@ public sealed class BrowseLoopTests
     {
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
-        run.Pointers(new PointerInput.Press(new ScreenCell(2, 6), EventModifiers.None), new PointerInput.Release(new ScreenCell(2, 6)))
+        run.Pointers(new PointerInput.Press(new ScreenCell(2, 6), MouseButton.Primary, EventModifiers.None),
+            new PointerInput.Release(new ScreenCell(2, 6), MouseButton.Primary, EventModifiers.None))
             .Keys(Named(NamedKey.End)).Type("xq");
 
         var typing = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Escape), Char('v'));
@@ -298,7 +436,8 @@ public sealed class BrowseLoopTests
     {
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
-        run.Pointers(new PointerInput.Press(new ScreenCell(2, 6), EventModifiers.None), new PointerInput.Release(new ScreenCell(2, 6)))
+        run.Pointers(new PointerInput.Press(new ScreenCell(2, 6), MouseButton.Primary, EventModifiers.None),
+            new PointerInput.Release(new ScreenCell(2, 6), MouseButton.Primary, EventModifiers.None))
             .Keys(new BrowseKey.Chord('a', EventModifiers.Control)).Paste("me@example.test");
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Escape), Char('v'));
@@ -316,9 +455,9 @@ public sealed class BrowseLoopTests
             <p>Copy this line</p>
             """);
         run.Pointers(
-            new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None),
+            new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Primary, EventModifiers.None),
             new PointerInput.Drag(new ScreenCell(80, 1)),
-            new PointerInput.Release(new ScreenCell(80, 1)));
+            new PointerInput.Release(new ScreenCell(80, 1), MouseButton.Primary, EventModifiers.None));
 
         var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Char('y'));
 
@@ -513,9 +652,9 @@ public sealed class BrowseLoopTests
         run.Screen.Lines[^1].Should().Be("Stopped");
     }
 
-    private static PointerInput.Press Press(int column) => new(new ScreenCell(column, 0), EventModifiers.None);
+    private static PointerInput.Press Press(int column) => new(new ScreenCell(column, 0), MouseButton.Primary, EventModifiers.None);
 
-    private static PointerInput.Release Release(int column) => new(new ScreenCell(column, 0));
+    private static PointerInput.Release Release(int column) => new(new ScreenCell(column, 0), MouseButton.Primary, EventModifiers.None);
 
     private static async Task<ScreenReplay> RunUntilQuitAsync(BrowseRun run, string url, params BrowseKey[] keys) =>
         await RunUntilQuitAsync(run, url, BrowseView.Outline, keys);
@@ -523,7 +662,7 @@ public sealed class BrowseLoopTests
     /// <summary>Returns the screen as it was just before the browser quit.</summary>
     private static async Task<ScreenReplay> RunUntilQuitAsync(BrowseRun run, string url, BrowseView view, params BrowseKey[] keys)
     {
-        run.Keys(keys).Keys(Char('q'));
+        run.Keys(keys).Keys(Char('q'), Char('y'));
         await run.RunAsync(url, view, CancellationToken.None);
         return run.ScreenBeforeLeave;
     }

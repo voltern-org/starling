@@ -83,19 +83,26 @@ public sealed class PageScripting : IDisposable
     }
 
     /// <summary>The live context of a page that loaded without script. <paramref name="start"/> starts its realm
-    /// in the environment the page has at that moment. <paramref name="history"/> is the history the realm will
-    /// read. <paramref name="refreshFor"/> makes the pending refresh of a refresh value, due after the given host
-    /// frame time. <paramref name="requestNavigation"/> receives the page's refresh while it has no realm.</summary>
+    /// in the environment the page has at that moment. <paramref name="refreshFor"/> makes the pending refresh
+    /// of a refresh value, due after the given host frame time.</summary>
     internal static PageScripting WithoutRealm(
         Func<LateRealmEnvironment, ScriptRealm> start, LoopClock clock, LateRealmEnvironment environment, ImageFetcher.LiveImages images,
         LiveFontLoads fonts, Document document, Starling.Layout.Scroll.ScrollStateStore scrollState, BoxLayoutHost layoutHost,
-        SessionHistory history, PendingRefresh? refresh, Func<DeclarativeRefresh, long, PendingRefresh?> refreshFor,
-        Action<DocumentNavigationRequest>? requestNavigation)
+        WindowState window, PendingRefresh? refresh, Func<DeclarativeRefresh, long, PendingRefresh?> refreshFor)
     {
         var scripting = new PageScripting(
-            new Realm.Unstarted(start, environment, history, refresh, refreshFor, requestNavigation), clock, images, fonts, document,
+            new Realm.Unstarted(start, environment, window, refresh, refreshFor), clock, images, fonts, document,
             scrollState, layoutHost);
         scripting.WatchForScript();
+        if (window.RequestTab is not null)
+        {
+            document.OpenBackgroundLink = (anchor, href) =>
+            {
+                scripting.Start();
+                document.OpenBackgroundLink?.Invoke(anchor, href);
+            };
+        }
+
         scripting.RunDueRefresh();
         return scripting;
     }
@@ -158,11 +165,12 @@ public sealed class PageScripting : IDisposable
     /// <summary>HTML "navigate to a javascript: URL" from browser UI. A page without a realm starts one first.</summary>
     internal bool TryNavigateToJavaScriptUrl(string url) => !_disposed && Start().Session.TryNavigateToJavaScriptUrl(url);
 
-    /// <summary>Follows <paramref name="href"/> when it is a <c>javascript:</c> URL, starting the realm the URL runs
-    /// in. False for any other URL.</summary>
-    internal bool FollowJavaScriptHyperlink(Element anchor, string href, bool userInvolved)
+    // Let the same navigation context handle target selection and sandbox checks as on a scripted page.
+    internal bool FollowInRealm(Element anchor, string href, bool userInvolved)
     {
-        if (_disposed || !NavigationTargets.IsJavaScriptUrl(_document, href))
+        var tab = _realm is Realm.Unstarted { Window.RequestTab: not null }
+            && !NavigationTargets.ChoosesTopLevelSelf(NavigationTargets.Of(anchor, "target"));
+        if (_disposed || (!tab && !NavigationTargets.IsJavaScriptUrl(_document, href)))
         {
             return false;
         }
@@ -171,11 +179,11 @@ public sealed class PageScripting : IDisposable
         return HtmlActivation.GetHyperlinkHandler(_document)?.Invoke(anchor, href, userInvolved) ?? false;
     }
 
-    /// <summary>Submits <paramref name="form"/> when its action is a <c>javascript:</c> URL, starting the realm the
-    /// URL runs in. False for any other action.</summary>
-    internal bool SubmitToJavaScriptUrl(Element form, Element submitter, bool userInvolved)
+    internal bool SubmitInRealm(Element form, Element submitter, bool userInvolved)
     {
-        if (_disposed || !NavigationTargets.SubmitsToJavaScriptUrl(form, submitter))
+        var tab = _realm is Realm.Unstarted { Window.RequestTab: not null }
+            && !NavigationTargets.ChoosesTopLevelSelf(NavigationTargets.OfSubmission(form, submitter));
+        if (_disposed || (!tab && !NavigationTargets.SubmitsToJavaScriptUrl(form, submitter)))
         {
             return false;
         }
@@ -592,8 +600,8 @@ public sealed class PageScripting : IDisposable
             Start();
             _document.NoteEventHandlerAttribute(element, name);
         });
-        HtmlActivation.SetHyperlinkHandler(_document, FollowJavaScriptHyperlink);
-        HtmlActivation.SetFormSubmissionHandler(_document, SubmitToJavaScriptUrl);
+        HtmlActivation.SetHyperlinkHandler(_document, FollowInRealm);
+        HtmlActivation.SetFormSubmissionHandler(_document, SubmitInRealm);
         HtmlMetaElements.AttachRefreshSteps(_document, StartInsertedRefresh);
     }
 
@@ -650,7 +658,7 @@ public sealed class PageScripting : IDisposable
         if (_realm is Realm.Unstarted { Refresh: { } refresh } unstarted && unstarted.Environment.FrameMs >= refresh.DueMs)
         {
             unstarted.Refresh = null;
-            unstarted.RequestNavigation?.Invoke(refresh.Request);
+            unstarted.Window.RequestNavigation?.Invoke(refresh.Request);
         }
     }
 
@@ -662,20 +670,20 @@ public sealed class PageScripting : IDisposable
         }
 
         public sealed class Unstarted(
-            Func<LateRealmEnvironment, ScriptRealm> start, LateRealmEnvironment environment, SessionHistory history, PendingRefresh? refresh,
-            Func<DeclarativeRefresh, long, PendingRefresh?> refreshFor, Action<DocumentNavigationRequest>? requestNavigation) : Realm
+            Func<LateRealmEnvironment, ScriptRealm> start, LateRealmEnvironment environment, WindowState window, PendingRefresh? refresh,
+            Func<DeclarativeRefresh, long, PendingRefresh?> refreshFor) : Realm
         {
             public Func<DeclarativeRefresh, long, PendingRefresh?> RefreshFor { get; } = refreshFor;
 
             public Func<LateRealmEnvironment, ScriptRealm> Start { get; } = start;
 
-            public SessionHistory History { get; } = history;
+            public WindowState Window { get; } = window;
+
+            public SessionHistory History => Window.History;
 
             public LateRealmEnvironment Environment { get; set; } = environment;
 
             public PendingRefresh? Refresh { get; set; } = refresh;
-
-            public Action<DocumentNavigationRequest>? RequestNavigation { get; } = requestNavigation;
         }
 
         public sealed class Started(ScriptRealm parts) : Realm

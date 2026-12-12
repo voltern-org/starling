@@ -10,6 +10,74 @@ public sealed class PageSessionScriptNavigationTests
 {
     private const string Html = "https://html.spec.whatwg.org/multipage/";
 
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#window-open-steps", "7.2.2.1")]
+    public async Task Window_open_resolves_relative_urls_and_consumes_one_activation()
+    {
+        using var server = RoutedHttpServer.Start();
+        var url = server.Page("/source", """
+            <base href="/docs/"><button id=open>Read</button>
+            <script>
+            window.open('uninvited');
+            document.querySelector('button').onclick = () => {
+              window.open('guide', 'notes');
+              window.open('extra');
+              document.title = `${navigator.userActivation.isActive}:${navigator.userActivation.hasBeenActive}`;
+            };
+            </script>
+            """);
+        List<TabNavigation> tabs = [];
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(640, 480)) { OpenTab = tabs.Add });
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        tabs.Should().BeEmpty();
+
+        var source = (await session.ClickAsync("#open")).Value;
+
+        source.History.Should().Equal(url);
+        source.Title.Should().Be("false:true");
+        var tab = tabs.Should().ContainSingle().Which;
+        tab.Url.Should().Be(server.Url("/docs/guide"));
+        tab.Name.Should().Be("notes");
+        tab.Background.Should().BeFalse();
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#window-open-steps", "7.2.2.1")]
+    public async Task Window_open_can_target_self_without_opening_a_tab_and_rejects_invalid_urls()
+    {
+        using var server = RoutedHttpServer.Start();
+        var url = server.Page("/source", """
+            <script>
+            try { window.open('http://[', '_self'); } catch (e) { document.title = e.name; }
+            document.title += ':' + (window.open('#read', '_self') === window);
+            </script>
+            """);
+        await using var session = new PageSession();
+        var source = (await session.NavigateLoadedAsync(url)).Value;
+
+        source.Title.Should().Be("SyntaxError:true");
+        source.Url.Should().Be(url + "#read");
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#window-open-steps", "7.2.2.1")]
+    public async Task Window_open_noreferrer_discards_the_target_name_and_referrer()
+    {
+        using var server = RoutedHttpServer.Start();
+        var url = server.Page("/source", """
+            <button onclick="window.open('/report', 'notes', 'width=480, NOREFERRER = yes, noopener=0')">Report</button>
+            """);
+        server.Page("/report", "<script>document.title = 'from:' + document.referrer</script>");
+        List<TabNavigation> tabs = [];
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(640, 480)) { OpenTab = tabs.Add });
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        (await session.ClickAsync("button")).Value.History.Should().Equal(url);
+        var request = tabs.Should().ContainSingle().Which;
+        request.Name.Should().BeNull();
+        await using var destination = new PageSession();
+        (await destination.OpenTabAsync(request, CancellationToken.None)).Value.Title.Should().Be("from:");
+    }
+
     // rec() appends to a log in sessionStorage, which same-origin documents of one session share, and shows the log
     // as the title.
     private const string Log = """
@@ -268,6 +336,74 @@ public sealed class PageSessionScriptNavigationTests
         named.Url.Should().Be(page);
         top.Url.Should().Be(next);
         server.Hits("/next").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "form-control-infrastructure.html#form-submission-algorithm", "4.10.21.3")]
+    public async Task A_named_form_target_sends_the_POST_only_in_the_destination_tab()
+    {
+        using var server = RoutedHttpServer.Start();
+        var form = server.Page("/form", """
+            <form action="/echo" method=post><input name=q value="a b">
+            <button id=send formtarget=results>Send</button></form>
+            """);
+        List<TabNavigation> requests = [];
+        await using var source = new PageSession(new RenderOptions(new ViewportSize(640, 480)) { OpenTab = requests.Add });
+        (await source.NavigateLoadedAsync(form)).IsOk.Should().BeTrue();
+
+        (await source.ClickAsync("#send")).Value.History.Should().Equal(form);
+        var request = requests.Should().ContainSingle().Which;
+        request.Name.Should().Be("results");
+        await using var destination = new PageSession();
+        var result = await destination.OpenTabAsync(request, CancellationToken.None);
+
+        result.Value.History.Should().Equal(server.Url("/echo"));
+        (await destination.QueryAsync("#line")).Single().Text.Should().Be("POST /echo");
+        (await destination.QueryAsync("#body")).Single().Text.Should().Be("q=a+b");
+        server.Hits("/echo").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "document-sequences.html#the-rules-for-choosing-a-navigable", "7.3.1.7")]
+    public async Task Only_an_allowed_uncanceled_activation_requests_a_tab()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <a id=blocked target=_blank href="file:///private.html">Local</a>
+            <a id=cancel target=_blank href="/other" onclick="event.preventDefault()">Cancel</a>
+            <a id=open target=report rel="external NOOPENER" href="/report">Report</a>
+            <script>document.getElementById('open').click()</script>
+            """);
+        List<TabNavigation> requests = [];
+        await using var source = new PageSession(new RenderOptions(new ViewportSize(640, 480)) { OpenTab = requests.Add });
+        (await source.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
+        (await source.ClickAsync("#blocked")).Value.Url.Should().Be(page);
+        (await source.ClickAsync("#cancel")).Value.Url.Should().Be(page);
+        requests.Should().BeEmpty();
+
+        (await source.ClickAsync("#open")).Value.Url.Should().Be(page);
+
+        var request = requests.Should().ContainSingle().Which;
+        request.Name.Should().BeNull();
+        request.Url.Should().Be(server.Url("/report"));
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "dom.html#dom-document-cookie", "3.1.5")]
+    public async Task Tabs_share_cookies_only_within_the_same_store()
+    {
+        using var server = RoutedHttpServer.Start();
+        var set = server.Page("/set", "<script>document.cookie='theme=dark; Path=/'</script>");
+        var read = server.Page("/read", "<script>document.title=document.cookie || 'empty'</script>");
+        var options = new RenderOptions(new ViewportSize(640, 480)) { Cookies = new Net.Http.Cookies.CookieJar() };
+        await using var source = new PageSession(options);
+        await using var sibling = new PageSession(options);
+        await using var separate = new PageSession();
+
+        (await source.NavigateLoadedAsync(set)).IsOk.Should().BeTrue();
+
+        (await sibling.NavigateLoadedAsync(read)).Value.Title.Should().Be("theme=dark");
+        (await separate.NavigateLoadedAsync(read)).Value.Title.Should().Be("empty");
     }
 
     [SpecFact]

@@ -338,6 +338,9 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// host cannot load another document for the window.</summary>
     public Action<DocumentNavigationRequest>? RequestNavigation { get; init; }
 
+    /// <summary>A user activation targets another top-level page. A null name requests a fresh tab.</summary>
+    public Action<string?, DocumentNavigationRequest.Load, bool>? RequestTab { get; init; }
+
     /// <summary>HTML "stop loading a navigable" for the window's navigable, which <c>window.stop()</c> runs on
     /// the script thread. Null when nothing stops the window's loads.</summary>
     public Action? StopLoading { get; init; }

@@ -31,7 +31,10 @@ internal sealed class PageDriver : IDisposable
     // A page scroll keeps this much of the previous viewport in view.
     private const double PageOverlap = 0.1;
 
+    private readonly ILoggerFactory _loggerFactory;
     private readonly BrowserSession _session;
+    private TabNavigation? _requestedTab;
+    private bool _disposed;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private readonly Stopwatch _scriptClock = new();
@@ -48,6 +51,7 @@ internal sealed class PageDriver : IDisposable
     // The input of the open page's document. It outlives relayouts, so held buttons and press targets carry over.
     private PageInput? _input;
     private Document? _inputDocument;
+    private EventModifiers _primaryPressControl;
     private readonly bool _touch;
 
     public PageCursor Cursor => _open is { } open && open.Page.Document == _inputDocument && _input?.MousePosition is { } point
@@ -66,12 +70,36 @@ internal sealed class PageDriver : IDisposable
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(localFiles);
+        _loggerFactory = loggerFactory;
         _session = new BrowserSession(loggerFactory);
         _touch = touch;
-        _options = new RenderOptions(new ViewportSize(1280, 800), 16f) { LocalFiles = localFiles };
+        _options = new RenderOptions(new ViewportSize(1280, 800), 16f) { LocalFiles = localFiles, OpenTab = RequestTab };
+    }
+
+    private PageDriver(PageDriver opener)
+    {
+        _loggerFactory = opener._loggerFactory;
+        _touch = opener._touch;
+        _session = new BrowserSession(_loggerFactory, opener._session.Cookies);
+        _frame = opener._frame;
+        _options = opener._options with { OpenTab = RequestTab };
+    }
+
+    public PageDriver NewTab() => new(this);
+
+    private void RequestTab(TabNavigation request) => _requestedTab = request;
+
+    public TabNavigation? TakeTabRequest()
+    {
+        var request = _requestedTab;
+        _requestedTab = null;
+        return request;
     }
 
     public bool HasPage => _open is not null;
+
+    public Task<DriveResult> OpenTabAsync(TabNavigation request, CancellationToken ct)
+        => GatedAsync(() => LoadNewEntryAsync(onFirstPaint => _session.OpenTabAsync(request, _options, onFirstPaint, ct), ct), ct);
 
     public Task<DriveResult> OpenAsync(string url, CancellationToken ct)
         => GatedAsync(() => NavigateAsync(url, ct), ct);
@@ -122,13 +150,11 @@ internal sealed class PageDriver : IDisposable
         return GatedAsync(() => ResizeCoreAsync(frame, ct), ct);
     }
 
-    /// <summary>Presses the primary button, which moves focus and starts a selection.</summary>
-    public Task<DriveResult> PressAsync(ViewportPoint point, EventModifiers modifiers, CancellationToken ct)
-        => GatedAsync(() => PressCoreAsync(point, modifiers, ct), ct);
+    public Task<DriveResult> PressAsync(PointerInput pointer, CancellationToken ct)
+        => GatedAsync(() => PressCoreAsync(pointer, ct), ct);
 
-    /// <summary>Releases the primary button, then follows the link or sends the form its click activates.</summary>
-    public Task<DriveResult> ReleaseAsync(ViewportPoint point, CancellationToken ct)
-        => GatedAsync(() => ReleaseCoreAsync(point, ct), ct);
+    public Task<DriveResult> ReleaseAsync(PointerInput pointer, CancellationToken ct)
+        => GatedAsync(() => ReleaseCoreAsync(pointer, ct), ct);
 
     /// <summary>A null point leaves the picture. Returns null when neither styles nor the DOM changed.</summary>
     public Task<DriveResult?> HoverAsync(ViewportPoint? point, CancellationToken ct)
@@ -248,6 +274,12 @@ internal sealed class PageDriver : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
         _open?.Page.Dispose();
         _open = null;
         _session.Dispose();
@@ -418,7 +450,7 @@ internal sealed class PageDriver : IDisposable
         return Loaded(settled);
     }
 
-    private async Task<DriveResult> PressCoreAsync(ViewportPoint point, EventModifiers modifiers, CancellationToken ct)
+    private async Task<DriveResult> PressCoreAsync(PointerInput pointer, CancellationToken ct)
     {
         if (_open is not { } open)
         {
@@ -428,8 +460,12 @@ internal sealed class PageDriver : IDisposable
         var document = open.Page.Document;
         var before = document.MutationVersion;
         var input = Input(open);
-        var pointer = Pointer(point) with { Modifiers = modifiers };
-        if (_touch)
+        if (pointer.Button == MouseButton.Primary)
+        {
+            _primaryPressControl = pointer.Modifiers & EventModifiers.Control;
+        }
+
+        if (_touch && pointer.Button == MouseButton.Primary)
         {
             input.StartTouch(pointer);
         }
@@ -444,7 +480,7 @@ internal sealed class PageDriver : IDisposable
         return Loaded(await SettleAsync(_open ?? open, restyle || document.MutationVersion != before, settleFrames: 0, ct).ConfigureAwait(false));
     }
 
-    private async Task<DriveResult> ReleaseCoreAsync(ViewportPoint point, CancellationToken ct)
+    private async Task<DriveResult> ReleaseCoreAsync(PointerInput pointer, CancellationToken ct)
     {
         if (_open is not { } open)
         {
@@ -454,7 +490,14 @@ internal sealed class PageDriver : IDisposable
         var document = WatchClick(open.Page.Document);
         var before = document.MutationVersion;
         var input = Input(open);
-        var click = _touch ? input.EndTouch(Pointer(point)) : input.Release(Pointer(point));
+        if (pointer.Button == MouseButton.Primary)
+        {
+            // Some terminals report Ctrl only on the press of a Ctrl+click.
+            pointer = pointer with { Modifiers = pointer.Modifiers | _primaryPressControl };
+            _primaryPressControl = EventModifiers.None;
+        }
+
+        var click = _touch && pointer.Button == MouseButton.Primary ? input.EndTouch(pointer) : input.Release(pointer);
         var domChanged = UpdateInteraction(open.Page, input) || document.MutationVersion != before;
         open = _open ?? open;
         return click?.Target is Element target
@@ -619,6 +662,7 @@ internal sealed class PageDriver : IDisposable
         if (_input is null || !ReferenceEquals(_inputDocument, open.Page.Document))
         {
             _inputDocument = open.Page.Document;
+            _primaryPressControl = EventModifiers.None;
             _input = new PageInput(CurrentPage, (x, y) => HitElement(Hit(CurrentPage(), new ViewportPoint(x, y))),
                 static box => box.Style, CurrentPage,
                 () => _scriptClock.ElapsedMilliseconds, static _ => { }, _editing.ControlScrollX, _clipboard);

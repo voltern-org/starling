@@ -2,6 +2,7 @@
 using AwesomeAssertions;
 using Starling.Dom.Events;
 using Starling.Headless.Browse.Terminal;
+using MouseButton = Starling.Engine.MouseButton;
 
 namespace Starling.Headless.Tests.Terminal;
 
@@ -32,8 +33,8 @@ public sealed class TerminalInputDecoderTests
         var inputs = Feed(new TerminalInputDecoder(), "\u001B[<0;10;5M\u001B[<0;12;5m");
 
         inputs.Should().Equal(
-            Pointer(new PointerInput.Press(new ScreenCell(9, 4), EventModifiers.None)),
-            Pointer(new PointerInput.Release(new ScreenCell(11, 4))));
+            Pointer(new PointerInput.Press(new ScreenCell(9, 4), MouseButton.Primary, EventModifiers.None)),
+            Pointer(new PointerInput.Release(new ScreenCell(11, 4), MouseButton.Primary, EventModifiers.None)));
     }
 
     [TestMethod]
@@ -42,8 +43,18 @@ public sealed class TerminalInputDecoderTests
         var inputs = Feed(new TerminalInputDecoder(), "\u001B[<4;1;2M\u001B[<24;1;2M");
 
         inputs.Should().Equal(
-            Pointer(new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.Shift)),
-            Pointer(new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.Alt | EventModifiers.Control)));
+            Pointer(new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Primary, EventModifiers.Shift)),
+            Pointer(new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Primary, EventModifiers.Alt | EventModifiers.Control)));
+    }
+
+    [TestMethod]
+    public void Middle_button_reports_include_press_and_release_modifiers()
+    {
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B[<17;1;2M\u001B[<9;1;2m");
+
+        inputs.Should().Equal(
+            Pointer(new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Auxiliary, EventModifiers.Control)),
+            Pointer(new PointerInput.Release(new ScreenCell(0, 1), MouseButton.Auxiliary, EventModifiers.Alt)));
     }
 
     [TestMethod]
@@ -71,7 +82,7 @@ public sealed class TerminalInputDecoderTests
     [TestMethod]
     public void Wheel_up_and_down_scroll_and_other_buttons_are_ignored()
     {
-        var inputs = Feed(new TerminalInputDecoder(), "\u001B[<64;1;1M\u001B[<65;1;1M\u001B[<66;1;1M\u001B[<2;1;1M\u001B[<1;1;1M");
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B[<64;1;1M\u001B[<65;1;1M\u001B[<66;1;1M\u001B[<2;1;1M\u001B[<129;1;1M");
 
         inputs.Should().Equal(Pointer(new PointerInput.Wheel(-1)), Pointer(new PointerInput.Wheel(1)));
     }
@@ -83,7 +94,7 @@ public sealed class TerminalInputDecoderTests
 
         inputs.Should().Equal(
             Key(new BrowseKey.Text('j')),
-            Pointer(new PointerInput.Press(new ScreenCell(0, 1), EventModifiers.None)),
+            Pointer(new PointerInput.Press(new ScreenCell(0, 1), MouseButton.Primary, EventModifiers.None)),
             Key(new BrowseKey.Text('k')));
     }
 
@@ -149,6 +160,6 @@ public sealed class TerminalInputDecoderTests
 
         inputs.Should().Equal(
             new TerminalInput.GraphicsReply(1, Ok: false),
-            Pointer(new PointerInput.Press(new ScreenCell(9, 4), EventModifiers.None)));
+            Pointer(new PointerInput.Press(new ScreenCell(9, 4), MouseButton.Primary, EventModifiers.None)));
     }
 }

@@ -547,7 +547,18 @@ public sealed partial class PageInput
 
         var type = pointer.Button == MouseButton.Primary ? "click" : "auxclick";
         var click = PointerOf(pointer, type, (short)pointer.Button, _heldButtons, BoundaryInit, null, count, NoMovement);
+        // auxclick has no DOM activation target. Remember the link before listeners can move the hit node.
+        var link = pointer.Button == MouseButton.Auxiliary ? clickTarget : null;
+        while (link is not null && !(link.LocalName is "a" or "area" && link.HasAttribute("href")))
+        {
+            link = FlatParent(link) as Element;
+        }
+
         Dispatch(clickTarget, click);
+        if (link is not null && !click.DefaultPrevented)
+        {
+            HtmlActivation.FollowHyperlink(link, click);
+        }
 
         // [UI Events] dblclick follows the second click of a primary-button run.
         if (pointer.Button == MouseButton.Primary && count == 2 && clickTarget.IsConnectedToDocument)
