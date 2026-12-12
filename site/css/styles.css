@@ -231,32 +231,48 @@ h2 {
   border-radius: 6px;
   box-shadow: 0 24px 48px -28px rgba(21, 22, 26, 0.5);
 }
-.gallery figcaption {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  margin-top: 16px;
-}
+/* The link fills the figure so the whole capture is clickable; the badge inside it tilts. */
 .gallery figcaption a {
-  font-size: 1.12rem;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 0 16px;
+  border-radius: 6px;
+  background: rgba(244, 242, 237, 0.2);
+  text-decoration: none;
+  transition: background 0.2s var(--ease-out);
+}
+.gallery .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: -8px;
+  padding: 6px 11px;
+  background: var(--badge-bg, var(--ink));
+  color: var(--badge-fg, var(--bone));
+  box-shadow: 0 10px 22px -12px rgba(21, 22, 26, 0.7);
+  transform: rotate(-3deg);
+  transform-origin: 0 100%;
+  transition: transform 0.25s var(--ease-out), background 0.2s var(--ease-out);
+}
+.gallery .name {
+  font-size: 0.96rem;
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.015em;
-  text-decoration: none;
 }
-.gallery figcaption a::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
-.gallery figure:hover figcaption a { color: var(--blue); }
-.gallery figure:hover img { border-color: var(--blue); }
 .gallery .lang {
-  justify-self: end;
-  padding: 1px 8px;
-  border: 1px solid var(--ink);
-  font-size: 0.74rem;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+  font-size: 0.64rem;
   line-height: 1.5;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
+.gallery figure:hover figcaption a { background: transparent; }
+.gallery figure:hover .badge { transform: rotate(-1.5deg); }
+.gallery figure:hover img { border-color: var(--badge-bg, var(--blue)); }
 
 .gallery-more a {
   display: flex;

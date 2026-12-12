@@ -75,4 +75,4 @@ Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` W
 - `engine/` holds the WebAssembly module and the NetWasm runtime that loads it.
 - `fonts/` holds Schibsted Grotesk and JetBrains Mono, self-hosted under the SIL Open Font License. Geist, Geist Mono, and Open Sans are there for the pages that the live areas draw.
 - `img/` holds the logo, the link preview image, and `favicon.svg`. The favicon is the logo with light ink for a dark tab strip. The logo keeps dark ink because the pages are always light.
-- `img/samples/` holds captures from running sample browsers against the local website preview. ImGui was captured on Linux; the other samples were captured on macOS.
+- `img/samples/` holds sample windows on each framework's homepage or GitHub repository. `avalonia.png`, `gpui.png` and `terminal.png` are captures of the running samples and of `starling browse` in Ghostty. In the others, the page area is a `starling render` image placed in the sample's window; ImGui's window was captured on Linux, the rest on macOS.
