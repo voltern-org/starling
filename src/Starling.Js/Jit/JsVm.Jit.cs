@@ -269,6 +269,20 @@ public sealed partial class JsVm
 
     // ----- Globals: one helper per opcode -----
 
+    internal bool JitReadGlobalNumber(string name, out double number)
+    {
+        var realm = _runtime.Realm;
+        if (!realm.GlobalLexicals.ContainsKey(name) && realm.GlobalObject is JsGlobalObject global
+            && !global.IsDeferred(name) && global.GetOwnPropertyDescriptor(name) is { IsAccessor: false, Value.IsNumber: true } data)
+        {
+            number = data.Value.AsNumber;
+            return true;
+        }
+
+        number = default;
+        return false;
+    }
+
     internal JsValue JitLoadGlobal(CallFrame frame, int nameIdx) => LoadGlobalUnchecked(frame, nameIdx);
 
     internal JsValue JitLoadGlobalChecked(CallFrame frame, int nameIdx) => LoadGlobalChecked(frame, nameIdx);
@@ -395,7 +409,10 @@ public sealed partial class JsVm
     /// <summary>Records the global read that compiled code last made from a
     /// local, for the interpreter's "not a function" hints.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void JitNoteGlobalLoad(CallFrame frame, int nameIdx) => _lastLoadName = (string)frame.Constants[nameIdx]!;
+    internal void JitNoteGlobalLoad(CallFrame frame, int nameIdx, JitLoopClosure closure)
+        => _lastLoadName = nameIdx == JitLoopClosure.InlineNameIndex ? closure.InlineLastName : (string)frame.Constants[nameIdx]!;
+
+    internal void JitNotePropertyLoad(string name) => _lastLoadName = name;
 
     internal bool JitAbortRequested() => _runtime.AbortToken.IsCancellationRequested;
 

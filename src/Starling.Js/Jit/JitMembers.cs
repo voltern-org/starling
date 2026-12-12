@@ -45,7 +45,10 @@ internal static class JitMembers
     public static readonly MethodInfo ModByPositiveInt = Required(typeof(JitOps).GetMethod(nameof(JitOps.ModByPositiveInt), Static, [typeof(double), typeof(int)]));
     public static readonly MethodInfo Truncate = Required(typeof(JitOps).GetMethod(nameof(JitOps.Truncate), Static, [typeof(double)]));
     public static readonly MethodInfo IsExactInt32 = Required(typeof(JitOps).GetMethod(nameof(JitOps.IsExactInt32), Static, [typeof(double), typeof(int)]));
-    public static readonly MethodInfo KeepInFrame = Required(typeof(JitOps).GetMethod(nameof(JitOps.KeepInFrame), Static, [typeof(JsValue[]).MakeByRefType(), typeof(JsVm).MakeByRefType(), typeof(CallFrame).MakeByRefType()]));
+    public static readonly MethodInfo KeepInFrame = Required(typeof(JitOps).GetMethod(nameof(JitOps.KeepInFrame), Static, [typeof(JitLoopClosure).MakeByRefType(), typeof(JsVm).MakeByRefType(), typeof(CallFrame).MakeByRefType()]));
+    public static readonly FieldInfo LoopStrings = Required(typeof(JitLoopClosure).GetField(nameof(JitLoopClosure.Strings)));
+    public static readonly MethodInfo Matches = Required(typeof(JitLoopClosure).GetMethod(nameof(JitLoopClosure.Matches), Instance));
+    public static readonly MethodInfo ReadGlobalNumber = VmMethod(nameof(JsVm.JitReadGlobalNumber), typeof(string), typeof(double).MakeByRefType());
     public static readonly MethodInfo Truthy = Required(typeof(JitOps).GetMethod(nameof(JitOps.Truthy), Static, [typeof(double)]));
     public static readonly MethodInfo Pow = Required(typeof(MathObj).GetMethod(nameof(MathObj.Pow), Static, [typeof(double), typeof(double)]));
 
@@ -53,7 +56,8 @@ internal static class JitMembers
     public static readonly MethodInfo CheckAbort = VmMethod(nameof(JsVm.JitCheckAbort));
     public static readonly MethodInfo AbortRequested = VmMethod(nameof(JsVm.JitAbortRequested));
     public static readonly MethodInfo ReadGlobalBinding = VmMethod(nameof(JsVm.JitReadGlobalBinding), typeof(CallFrame), typeof(int), typeof(JsValue).MakeByRefType());
-    public static readonly MethodInfo NoteGlobalLoad = VmMethod(nameof(JsVm.JitNoteGlobalLoad), typeof(CallFrame), typeof(int));
+    public static readonly MethodInfo NoteGlobalLoad = VmMethod(nameof(JsVm.JitNoteGlobalLoad), typeof(CallFrame), typeof(int), typeof(JitLoopClosure));
+    public static readonly MethodInfo NotePropertyLoad = VmMethod(nameof(JsVm.JitNotePropertyLoad), typeof(string));
     public static readonly MethodInfo TdzSentinel = VmMethod(nameof(JsVm.JitTdzSentinel));
     public static readonly MethodInfo TdzError = VmMethod(nameof(JsVm.JitTdzError));
     public static readonly MethodInfo ReadUpvalue = VmMethod(nameof(JsVm.JitReadUpvalue), typeof(IReadOnlyList<JsValue>), typeof(int));

@@ -140,6 +140,9 @@ internal sealed class JitFunctionState
     /// <summary>Compiled [[Construct]] bodies, by argument count.</summary>
     public JitConstructBody?[] Constructs { get; } = new JitConstructBody?[MaxConstructArity + 1];
 
+    /// <summary>Store sites for a constructor that only copies arguments to fields in order.</summary>
+    public int[]? FieldStores { get; set; }
+
     /// <summary>The frame helpers receive for this chunk. Set at the first compilation.</summary>
     public CallFrame? Context { get; set; }
 

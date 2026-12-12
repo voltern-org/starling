@@ -407,6 +407,12 @@ internal sealed partial class LoopCompiler
             {
                 _cachedGlobals.Add(index, KindOf(value, _allowInt32));
                 _globalBindings.Add(index, binding);
+                if (!_generator && _inline is null && binding == CachedGlobalKind.Writable && stored.Count == 0
+                    && value.IsObject && value.AsObject is JsFunction { JitEntry: not null } fn && fn.Realm == vm.JitRealm())
+                {
+                    _inline = ChooseInlineCall(vm, index, fn);
+                }
+
                 if (stored.Contains(index))
                 {
                     _storedGlobals.Add(index);
@@ -427,7 +433,7 @@ internal sealed partial class LoopCompiler
         var cachedAccesses = 0;
         foreach (var insn in _insns.Values)
         {
-            if (insn.IsExit)
+            if (insn.IsExit || insn == _inline?.Call)
             {
                 continue;
             }
@@ -457,6 +463,7 @@ internal sealed partial class LoopCompiler
             return;
         }
 
+        _inline = null;
         foreach (var (index, binding) in _globalBindings)
         {
             if (binding is CachedGlobalKind.Writable or CachedGlobalKind.HeldAccessor)
@@ -586,6 +593,10 @@ internal sealed partial class LoopCompiler
                 case Opcode.StoreGlobal:
                     changed |= Widen(_cachedGlobals, insn.A, stack[top]);
                     stack.RemoveAt(top);
+                    continue;
+                case Opcode.Call when insn == _inline?.Call:
+                    stack.RemoveRange(top - insn.A, insn.A + 1);
+                    stack.Add(_inline.Result);
                     continue;
                 case Opcode.Dup:
                     stack.Add(stack[top]);

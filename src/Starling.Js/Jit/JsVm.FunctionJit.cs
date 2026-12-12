@@ -623,7 +623,15 @@ public sealed partial class JsVm
             && PrepareConstruct(fn, state, args) is { } body
             && (frames.Depth < frames.Limit || frames.TryGrow()) && frames.HasStackRoom())
         {
-            return InvokeConstruct(body, state, frames, fn, ComputeConstructThis(fn, newTarget), args, newTarget);
+            var receiver = ComputeConstructThis(fn, newTarget);
+            if (state.FieldStores is { } stores && stores.Length == args.Length
+                && fn.ConstructorKind != ClassConstructorKind.Derived && fn.InstanceFieldInitializers is null
+                && fn.InstancePrivateBrands is null && TryInitializeFields(fn, receiver.AsObject, args, stores))
+            {
+                return receiver;
+            }
+
+            return InvokeConstruct(body, state, frames, fn, receiver, args, newTarget);
         }
 
         var (savedDepth, savedCounted) = FoldJitRecords(frames);
@@ -638,6 +646,28 @@ public sealed partial class JsVm
             t_frameDepth = savedDepth;
             frames.Counted = savedCounted;
         }
+    }
+
+    private static bool TryInitializeFields(JsFunction fn, JsObject receiver, JsValue[] args, int[] stores)
+    {
+        // Validate the entire transition chain before writing anything. A changed prototype
+        // may now have a setter that must observe earlier fields and the original receiver.
+        var caches = fn.Body.Caches;
+        var shape = Shape.Root;
+        for (var i = 0; i < stores.Length; i++)
+        {
+            ref readonly var site = ref caches[stores[i]];
+            if (site.Kind != InlineCacheKind.StoreAdd || site.Shape != shape || site.Slot != i
+                || site.Proto != receiver.Prototype || site.Epoch != JsObject.ProtoEpoch || site.NextShape!.SlotCount != i + 1)
+            {
+                return false;
+            }
+
+            shape = site.NextShape;
+        }
+
+        receiver.AdoptShape(shape, [.. args]);
+        return true;
     }
 
     /// <summary>Runs a [[Construct]] whose compiled body cannot run it here;

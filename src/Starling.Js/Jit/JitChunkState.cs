@@ -17,6 +17,18 @@ namespace Starling.Js.Jit;
 /// call sites use, or null when the region makes no calls.</remarks>
 internal delegate long CompiledLoopBody(JsVm vm, CallFrame frame, JitFrameStack? frames);
 
+internal sealed class JitLoopClosure(JsValue[] strings, JitFunctionEntry? target, string? lastName)
+{
+    public const int InlineNameIndex = int.MaxValue;
+    public readonly JsValue[] Strings = strings;
+    public string? InlineLastName { get; } = lastName;
+
+    // The entry identifies admitted instances of one chunk without retaining a realm.
+    public bool Matches(JsValue callee, JsRealm realm, JitFrameStack frames)
+        => frames.Depth < frames.Limit && callee.IsObject && callee.AsObject is JsFunction fn
+            && fn.JitEntry == target && fn.Realm == realm;
+}
+
 /// <summary>How narrowly a region's compiled code represents values. A failed
 /// assumption recompiles the region one level lower.</summary>
 internal enum LocalTyping

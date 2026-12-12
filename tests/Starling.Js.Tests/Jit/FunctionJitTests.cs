@@ -612,6 +612,24 @@ public class FunctionJitTests
     // ---- Constructs, closures and try statements ---------------------------
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinaryset", "10.1.9 [[Set]]")]
+    public void Constructor_field_stores_observe_new_inherited_setters_and_keep_argument_identity()
+    {
+        AssertSameUnderJit("""
+            class Pair { constructor(a, b) { this.a = a; this.b = b; } }
+            function make(a, b) { return new Pair(a, b); }
+            var marker = {}, first = make(marker, 2), second = make(3, marker);
+            var seen = [];
+            Object.defineProperty(Pair.prototype, 'b', {
+              set(v) { seen.push(this.a, v); this.c = v; }
+            });
+            var third = make(5, 7);
+            var result = [first.a === marker, second.b === marker, first.b, third.c,
+                          Object.hasOwn(third, 'b'), seen.join(':')].join(',');
+            """).Should().Be("true,true,2,7,false,5:7");
+    }
+
+    [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-ecmascript-function-objects-construct-argumentslist", "10.2.2 [[Construct]] ( argumentsList, newTarget )")]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation", "13.3.7.1 Runtime Semantics: Evaluation")]
     public void Constructs_of_functions_base_and_derived_classes_match()

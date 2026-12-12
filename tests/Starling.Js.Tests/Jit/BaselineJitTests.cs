@@ -281,6 +281,77 @@ public class BaselineJitTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaluatecall", "13.3.6.2 EvaluateCall")]
+    public void Numeric_calls_recheck_the_callee_and_globals_after_script_runs()
+    {
+        var result = Run("""
+            var factor = 2, reads = 0;
+            function f(n) { return n + factor; }
+            var control = { get tick() {
+              reads++;
+              if (reads === 1101) factor = 3;
+              if (reads === 1201) f = function(n) { return n - 1; };
+            }};
+            var result = (function(c) {
+              var sum = 0;
+              for (var i = 0; i < 1300; i++) {
+                c.tick;
+                sum = f(sum);
+              }
+              return sum;
+            })(control) + ':' + reads;
+            """, JitMode.Tiered);
+        result.Result.Should().Be("2400:1300");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaluatecall", "13.3.6.2 EvaluateCall")]
+    public void Numeric_call_fallback_preserves_the_arguments_and_coerces_only_once()
+    {
+        var result = Run("""
+            var reads = 0, offset = 7;
+            function plus(a, b) { return a + b + offset; }
+            var result = (function(value) {
+              var arg = 0, answer;
+              for (var i = 0; i <= 1200; i++) {
+                if (i === 1200) arg = value;
+                answer = plus(i, arg);
+              }
+              return answer;
+            })({ valueOf() { reads++; offset = 9; return 'x'; } }) + ':' + reads;
+            """, JitMode.Tiered);
+        result.Result.Should().Be("1200x9:1");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-global-environment-records", "9.1.1.4 Global Environment Records")]
+    public void Numeric_calls_read_each_realms_globals_and_do_not_hoist_getters()
+    {
+        var chunk = JsCompiler.Compile(new JsParser("""
+            function step(n, i) { return (n + i * scale) ^ mask; }
+            var result = (function() {
+              var n = 0;
+              for (var i = 0; i < 2000; i++) n = step(n, i);
+              return n;
+            })();
+            """).ParseProgram());
+
+        void Check(string setup, int expected, int reads)
+        {
+            var vm = new JsVm(new JsRuntime()) { JitMode = JitMode.Tiered };
+            vm.Run(JsCompiler.Compile(new JsParser("var reads = 0, mask = 17;" + setup).ParseProgram()));
+            vm.Run(chunk);
+            vm.Realm.GlobalObject.Get("result").AsNumber.Should().Be(expected);
+            vm.Realm.GlobalObject.Get("reads").AsNumber.Should().Be(reads);
+        }
+
+        Check("var scale = 3;", 5997032, 0);
+        Check("var scale = 0.5;", 994064, 0);
+        Check("let scale = -2;", -3998000, 0);
+        Check("Object.defineProperty(globalThis, 'scale', {get() { reads++; return reads; }});", -1628301328, 2000);
+    }
+
+    [TestMethod]
     public void Global_variables_stay_in_step_with_script_that_helpers_run()
     {
         var result = AssertSameUnderJit("""
@@ -513,6 +584,95 @@ public class BaselineJitTests
             var result = out.join(',') + '|' + setterCalls + '|' + made.length + '|' + JSON.stringify(assigned);
             """);
         result.Should().Contain(",xyz3060z30truetrue4falsez30,").And.EndWith(",yxz-595959truetrue4false59|0|60|{}");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-object-initializer", "13.2.5 Object Initializer")]
+    public void Temporary_literals_preserve_initializer_order_duplicate_keys_and_nested_identity()
+    {
+        AssertSameUnderJit("""
+            var calls = '';
+            function mark(n) { calls += n; return n; }
+            function read(i) {
+              const p = { x: mark(i), x: mark(i + 1), child: { y: i } };
+              const q = { a: p.child, b: p.child };
+              q.a.y += p.x;
+              return ({ ignored: mark(0), n: q.b.y }).n;
+            }
+            var result = '';
+            for (var i = 1; i <= 4; i++) result += read(i) + ':' + calls + ';';
+            """).Should().EndWith("9:120230340450;");
+    }
+
+    [TestMethod]
+    public void Temporary_property_reads_preserve_the_call_error_hint()
+    {
+        AssertSameUnderJit("""
+            function run(i) {
+              var pair = { left: i, right: i + 1 };
+              var f = pair.right;
+              f();
+            }
+            var result;
+            try { run(4); } catch (e) { result = e.message; }
+            """).Should().Contain("callee hint: 'right'");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-object-initializer", "13.2.5 Object Initializer")]
+    public void Integer_overflow_during_initialization_preserves_completed_fields_and_live_locals()
+    {
+        AssertSameUnderJit("""
+            var calls = 0;
+            function mark(i) { calls++; return i; }
+            function run() {
+              var sum = 0;
+              for (var i = 1; i <= 4; i++) {
+                const a = { n: i + 1 };
+                const b = { x: mark(i), y: i * 1000000000 };
+                sum += a.n + b.x + b.y;
+              }
+              return sum;
+            }
+            var result = run() + ':' + calls;
+            """).Should().Be("10000000024:4");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-object-initializer", "13.2.5 Object Initializer")]
+    public void Loop_exit_restores_the_last_literal_with_own_properties_in_order()
+    {
+        AssertSameUnderJit("""
+            function run(n) {
+              var total = 0;
+              for (var i = 0; i < n; i++) {
+                var p = { y: -i, x: i, y: i + 1 };
+                total += p.x + p.y;
+              }
+              return total + ':' + JSON.stringify({ ...p });
+            }
+            var result = run(100);
+            """).Should().Be("10000:{\"y\":100,\"x\":99}");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-object-initializer", "13.2.5 Object Initializer")]
+    public void Escaping_objects_and_inherited_properties_keep_receiver_identity()
+    {
+        AssertSameUnderJit("""
+            Object.defineProperty(Object.prototype, 'self', { get: function () { return this; } });
+            function change(o) { o.x++; }
+            function read(i) {
+              var p = { x: i }, q = { x: i }, r = { x: i };
+              change(p);
+              q.self.x += 2;
+              var get = function () { return r; };
+              get().x += 3;
+              return p.x + q.x + r.x;
+            }
+            var result = 0;
+            for (var i = 0; i < 10; i++) result += read(i);
+            """).Should().Be("195");
     }
 
     [TestMethod]

@@ -85,6 +85,11 @@ internal sealed partial class LoopCompiler
 
             compiler.ChooseFunctionLocals(args);
             compiler.WidenKinds();
+            if (construct && !derived && args.Length > 0 && state.FieldStores is null)
+            {
+                state.FieldStores = compiler.FindFieldStores();
+            }
+
             return compiler.EmitFunction(state);
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or ArgumentException)
@@ -92,6 +97,27 @@ internal sealed partial class LoopCompiler
             failure = ex.Message;
             return null;
         }
+    }
+
+    private int[]? FindFieldStores()
+    {
+        var stores = new int[_argc];
+        var ip = 0;
+        for (var i = 0; i < stores.Length; i++)
+        {
+            if (!_insns.TryGetValue(ip, out var receiver) || receiver.Op is not (Opcode.LoadThis or Opcode.LoadThisChecked)
+                || _insns[receiver.Next] is not { Op: Opcode.LoadLocal } arg || arg.A != i
+                || _insns[arg.Next] is not { Op: Opcode.StoreProperty } store || store.B == ushort.MaxValue
+                || _insns[store.Next] is not { Op: Opcode.Pop } pop)
+            {
+                return null;
+            }
+
+            stores[i] = store.B;
+            ip = pop.Next;
+        }
+
+        return _insns[ip].Op == Opcode.ReturnUndefined ? stores : null;
     }
 
     /// <summary>Returns why a reachable instruction keeps the function

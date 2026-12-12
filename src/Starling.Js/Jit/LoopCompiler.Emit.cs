@@ -114,7 +114,7 @@ internal sealed partial class LoopCompiler
         var method = new DynamicMethod(
             (_generator ? "js-gen:" + (_chunk.Name ?? "") : "js-loop@" + _header.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             typeof(long),
-            [typeof(JsValue[]), typeof(JsVm), typeof(CallFrame), typeof(JitFrameStack)],
+            [typeof(JitLoopClosure), typeof(JsVm), typeof(CallFrame), typeof(JitFrameStack)],
             typeof(LoopCompiler).Module,
             skipVisibility: true);
         _il = method.GetILGenerator();
@@ -157,6 +157,7 @@ internal sealed partial class LoopCompiler
         EmitInstructions(ordered);
 
         _il.MarkLabel(_exitTail);
+        EmitScalarSlots();
         EmitWriteBackPromotedLocals();
         EmitSyncGlobals();
         _il.MarkLabel(_return);
@@ -169,7 +170,8 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Or);
         _il.Emit(OpCodes.Ret);
 
-        return (CompiledLoopBody)method.CreateDelegate(typeof(CompiledLoopBody), _closure.ToArray());
+        var closure = new JitLoopClosure([.. _closure], _inline?.Target, _inline?.LastName);
+        return (CompiledLoopBody)method.CreateDelegate(typeof(CompiledLoopBody), closure);
     }
 
     /// <summary>Declares the shared locals and labels and returns the
@@ -196,6 +198,11 @@ internal sealed partial class LoopCompiler
             if (insn.IsExit)
             {
                 continue;
+            }
+
+            if (insn.Op == Opcode.NewObject)
+            {
+                ChooseScalarLiteral(insn);
             }
 
             usesUpvalues |= insn.Op is Opcode.LoadUpvalue or Opcode.LoadUpvalueChecked or Opcode.LoadUpvalueCell
@@ -313,7 +320,7 @@ internal sealed partial class LoopCompiler
             return fallsThrough;
         }
 
-        if (_fusedReads.Contains(insn.Ip))
+        if (_fusedReads.Contains(insn.Ip) || (_literals.Count != 0 && EmitScalarInstruction(insn)))
         {
             return FallThrough(insn);
         }
@@ -752,6 +759,9 @@ internal sealed partial class LoopCompiler
             case Opcode.JumpIfNotNullish:
                 return EmitConditionalJump(insn);
 
+            case Opcode.Call when insn == _inline?.Call:
+                EmitInlineCall(_inline);
+                break;
             case Opcode.Call:
             case Opcode.CallMethod:
                 return EmitCall(insn);
@@ -947,6 +957,9 @@ internal sealed partial class LoopCompiler
             case Known known:
                 EmitConstant(known.Value);
                 break;
+            case Literal literal:
+                EmitLiteral(literal);
+                break;
         }
     }
 
@@ -977,10 +990,7 @@ internal sealed partial class LoopCompiler
                 }
 
                 _il.Emit(OpCodes.Ldarg, ArgClosure);
-                if (_function)
-                {
-                    _il.Emit(OpCodes.Ldfld, JitMembers.ClosureStrings);
-                }
+                _il.Emit(OpCodes.Ldfld, _function ? JitMembers.ClosureStrings : JitMembers.LoopStrings);
 
                 _il.Emit(OpCodes.Ldc_I4, slot);
                 _il.Emit(OpCodes.Ldelem, typeof(JsValue));
@@ -1146,6 +1156,7 @@ internal sealed partial class LoopCompiler
     {
         if (_function)
         {
+            EmitScalarSlots();
             EmitDeopt(entries, resumeIp);
             return;
         }
@@ -1264,14 +1275,15 @@ internal sealed partial class LoopCompiler
     /// the representation it was compiled for.</summary>
     private void EmitEntryGuards()
     {
-        if (_promoted.Count == 0 && _cachedGlobals.Count == 0)
+        var needsLocalGuard = _promoted.Count != 0 || _scalarSlots.Count != 0;
+        if (!needsLocalGuard && _cachedGlobals.Count == 0)
         {
             return;
         }
 
         var bail = _il.DefineLabel();
         var start = _il.DefineLabel();
-        if (_promoted.Count > 0)
+        if (needsLocalGuard)
         {
             _il.Emit(OpCodes.Ldarg, ArgFrame);
             _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocalsEscaped);
@@ -1302,6 +1314,7 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldc_I4, (int)binding);
                 _il.Emit(OpCodes.Bne_Un, bail);
                 EmitUnpack(kind, local, bail);
+                EmitInlineGuards(index, bail);
                 if (binding is CachedGlobalKind.Writable or CachedGlobalKind.HeldAccessor)
                 {
                     _writableGlobals.Add(index);
@@ -1486,6 +1499,7 @@ internal sealed partial class LoopCompiler
         if (readValue)
         {
             EmitUnpack(_cachedGlobals[index], _globalLocals[index], changed);
+            EmitInlineGuards(index, changed);
         }
     }
 
@@ -1582,6 +1596,7 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldarg, ArgVm);
         EmitHelperFrame();
         _il.Emit(OpCodes.Ldloc, _lastGlobalLoad);
+        _il.Emit(OpCodes.Ldarg, ArgClosure);
         _il.Emit(OpCodes.Call, JitMembers.NoteGlobalLoad);
         _il.Emit(OpCodes.Ldc_I4_M1);
         _il.Emit(OpCodes.Stloc, _lastGlobalLoad);
@@ -1747,9 +1762,7 @@ internal sealed partial class LoopCompiler
 
         if (IsNumber(a) && IsNumber(b))
         {
-            EmitLoadDouble(a, d);
-            EmitLoadDouble(b, d + 1);
-            _il.Emit(OpCodes.Add);
+            EmitNumberBinary(Opcode.Add, a, b, d);
             ReplaceTop(2, LocalKind.Number);
             return;
         }
@@ -1926,12 +1939,13 @@ internal sealed partial class LoopCompiler
     {
         switch (op)
         {
+            case Opcode.Add:
             case Opcode.Sub:
             case Opcode.Mul:
             case Opcode.Div:
                 EmitLoadDouble(a, d);
                 EmitLoadDouble(b, d + 1);
-                _il.Emit(op switch { Opcode.Sub => OpCodes.Sub, Opcode.Mul => OpCodes.Mul, _ => OpCodes.Div });
+                _il.Emit(op switch { Opcode.Add => OpCodes.Add, Opcode.Sub => OpCodes.Sub, Opcode.Mul => OpCodes.Mul, _ => OpCodes.Div });
                 break;
             case Opcode.Mod:
                 EmitLoadDouble(a, d);

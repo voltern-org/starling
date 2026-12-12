@@ -90,7 +90,7 @@ internal static class JitOps
     /// helper calls off the hot path read them, and the callee-saved
     /// registers they would hold are then free for loop values.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void KeepInFrame(ref JsValue[] closure, ref JsVm vm, ref CallFrame frame)
+    public static void KeepInFrame(ref JitLoopClosure closure, ref JsVm vm, ref CallFrame frame)
     {
     }
 
