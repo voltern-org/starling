@@ -8,7 +8,7 @@ name: pack
 # that names them. Native compilation needs a runner of the target operating
 # system, so each platform packs in its own job. Each of those jobs also uploads
 # the same native build as a standalone archive, and the last job attaches the
-# archives to a GitHub Release for the tag.
+# archives and their SHA-256 checksums to a GitHub Release for the tag.
 #
 # Publishing uses nuget.org Trusted Publishing, so no API key is stored. The
 # "starling-pack" policy on nuget.org names this repository and this file.
@@ -216,6 +216,9 @@ jobs:
           path: artifacts/standalone
           # Without this the action unpacks the zip and the release has no archive to attach.
           skip-decompress: true
+      - name: Write the checksums
+        working-directory: artifacts/standalone
+        run: sha256sum "starling-$VERSION-"*.tar.gz "starling-$VERSION-"*.zip > "starling-$VERSION-SHA256SUMS.txt"
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -229,4 +232,5 @@ jobs:
             "artifacts/standalone/starling-$VERSION-linux-x64.tar.gz" \
             "artifacts/standalone/starling-$VERSION-linux-arm64.tar.gz" \
             "artifacts/standalone/starling-$VERSION-osx-arm64.tar.gz" \
-            "artifacts/standalone/starling-$VERSION-win-x64.zip"
+            "artifacts/standalone/starling-$VERSION-win-x64.zip" \
+            "artifacts/standalone/starling-$VERSION-SHA256SUMS.txt"

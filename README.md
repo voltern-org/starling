@@ -7,7 +7,7 @@ Use it from a .NET app or the command line:
 - **Embed it** with [page sessions](docs/page-session.md) for navigation, input, queries, and CPU frames. Install the `Starling.Engine` NuGet package.
 - **Render pages from a script** with the `starling` command-line tool. Install the `Starling` .NET tool.
 
-Both packages are version 0.1 previews. The engine package needs .NET 11. Installing the tool needs the .NET SDK, version 10 or later.
+Both packages are version 0.1 previews. The engine package needs .NET 11. Installing the tool needs the .NET SDK, version 10 or later. Each [GitHub release](https://github.com/voltern-org/starling/releases) also has a [standalone `starling` build](docs/packages/Starling.md#install-without-net) that needs no .NET.
 
 ```bash
 dotnet add package Starling.Engine

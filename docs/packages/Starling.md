@@ -1,6 +1,8 @@
 # Starling
 
-The `starling` command renders web pages to PNG with Starling, an experimental web engine written in .NET. Version 0.1 is a preview. Installing it needs the .NET SDK, version 10 or later. On Linux x64 and arm64, macOS arm64 and Windows x64 the tool is a native executable. On other platforms it needs the .NET 11 runtime.
+The `starling` command renders web pages to PNG with Starling, an experimental web engine written in .NET. Version 0.1 is a preview. Install it as a .NET tool, or [download a standalone build](#install-without-net) that needs no .NET.
+
+The .NET tool needs the .NET SDK, version 10 or later. On Linux x64 and arm64, macOS arm64 and Windows x64 the tool is a native executable. On other platforms it needs the .NET 11 runtime.
 
 ```bash
 dotnet tool install --global Starling
@@ -17,6 +19,38 @@ starling render https://example.com -o example.png --viewport 1280x800
 Options can come before or after the URL. `starling <command> --help` lists a command's options, and `starling --version` prints the version. `starling` exits with 0 on success, 1 when the command fails, 2 on a usage error and 130 when canceled with Ctrl+C or SIGTERM.
 
 `--allow-local-files` lets a local page read the files in its own folder and below, from script and through `crossorigin` elements. A saved page that turns hostile could then read those files and send them out. Without the flag, the page's script reads no local file.
+
+## Install without .NET
+
+Each [GitHub release](https://github.com/voltern-org/starling/releases) has a native build for Linux x64 and arm64, macOS arm64 and Windows x64.
+
+1. Download the archive for your platform and the checksum file:
+
+   | Platform | Archive |
+   |---|---|
+   | Linux x64 | `starling-<version>-linux-x64.tar.gz` |
+   | Linux arm64 | `starling-<version>-linux-arm64.tar.gz` |
+   | macOS arm64 | `starling-<version>-osx-arm64.tar.gz` |
+   | Windows x64 | `starling-<version>-win-x64.zip` |
+   | Checksums | `starling-<version>-SHA256SUMS.txt` |
+
+2. Check the archive in the download folder. On Linux, run `sha256sum -c --ignore-missing starling-<version>-SHA256SUMS.txt`. On macOS, run `shasum -a 256 -c --ignore-missing starling-<version>-SHA256SUMS.txt`. On Windows, compare `(Get-FileHash starling-<version>-win-x64.zip).Hash` with the archive's line in the file.
+3. Extract the archive. It holds a `starling-<version>-<platform>` folder with the `starling` executable, its native libraries and the license notices. Keep these files together.
+4. Add that folder to `PATH` in the shell's startup file, then run `starling --version`.
+
+On macOS, with the archive for version 0.8.0:
+
+```bash
+mkdir -p ~/.local/opt
+tar -xzf starling-0.8.0-osx-arm64.tar.gz -C ~/.local/opt
+export PATH="$HOME/.local/opt/starling-0.8.0-osx-arm64:$PATH"
+```
+
+If macOS refuses to open `starling` because it cannot check the developer, remove the download mark from the folder:
+
+```bash
+xattr -dr com.apple.quarantine ~/.local/opt/starling-0.8.0-osx-arm64
+```
 
 ## Complete commands with Tab
 

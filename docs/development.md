@@ -85,7 +85,7 @@ dotnet tool install Starling --version 0.0.0-local.1 --tool-path /tmp/starling-t
 
 Pushing a `v*` tag, such as `v0.1.0`, runs the [pack workflow](../.github/workflows/pack.yml). It packs every package with the tag's version, one job per platform, and publishes them to nuget.org. It pushes the pointer package last, because an install fails when the pointer names a package that is not published yet.
 
-After the push to nuget.org, the workflow creates a GitHub Release for the tag and attaches each platform's native build as `starling-<version>-<platform>.tar.gz`, or `.zip` for Windows. The archive holds the executable, its native libraries and the license notices. A tag with a prerelease suffix makes a prerelease.
+After the push to nuget.org, the workflow creates a GitHub Release for the tag and attaches each platform's native build as `starling-<version>-<platform>.tar.gz`, or `.zip` for Windows. The archive holds the executable, its native libraries and the license notices. The release also carries `starling-<version>-SHA256SUMS.txt` with the SHA-256 checksum of each archive. A tag with a prerelease suffix makes a prerelease.
 
 `dotnet nuget push` uploads a `.snupkg` that sits next to its `.nupkg`. On the nuget.org upload page, upload the symbol package separately.
 
