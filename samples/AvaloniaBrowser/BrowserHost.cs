@@ -134,6 +134,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     private McpServerStatus? _stoppedMcpStatus;
     private ShownState _state = ShownState.NoPage;
     private PageCursor _cursor = PageCursor.Default;
+    private RenderedBitmap? _frame;
     private double _scale = 1;
     private int _loadsInFlight;
     private bool _stepping;
@@ -143,7 +144,7 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     public event Action<ShownState>? StateChanged;
 
-    /// <summary>A frame to show and its device pixels per CSS pixel. A null frame clears the view.</summary>
+    /// <summary>Copy the frame before returning. The next step can reuse it. A null frame clears the view.</summary>
     public event Action<RenderedBitmap?, double>? Rendered;
 
     public event Action<PageCursor>? CursorChanged;
@@ -394,7 +395,21 @@ internal sealed class BrowserHost : IAsyncDisposable
         try
         {
             var state = await _session.GetStateAsync(ct);
-            var frame = await _session.NeedsRenderAsync(ct) ? await _session.RenderAsync(ct) : null;
+            RenderedBitmap? frame = null;
+            if (await _session.NeedsRenderAsync(ct))
+            {
+                if (_frame is null || await _session.GetFrameSizeAsync(ct) != new FramePixelSize(_frame.Width, _frame.Height))
+                {
+                    _frame = await _session.RenderAsync(ct);
+                }
+                else
+                {
+                    await _session.RenderIntoAsync(_frame, ct);
+                }
+
+                frame = _frame;
+            }
+
             var shown = new ShownState(state.Url ?? "", state.Title ?? "", state.CanGoBack, state.CanGoForward, state.Loading);
             return new StepResult(frame, _scale, shown, state.Cursor, load, copied, errors);
         }

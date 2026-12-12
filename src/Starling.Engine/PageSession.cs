@@ -473,7 +473,16 @@ public sealed partial class PageSession : IAsyncDisposable
     }
 
     public Task<RenderedBitmap> RenderAsync(CancellationToken ct = default)
-        => ReadAsync(PaintFrame, ct);
+        => ReadAsync(() => PaintFrame(null), ct);
+
+    /// <summary>Overwrites a caller-owned bitmap of the current device pixel size. Give the session
+    /// exclusive access until the task completes. The session does not retain the bitmap.</summary>
+    /// <exception cref="ArgumentException">The dimensions differ from <see cref="GetFrameSizeAsync"/>.</exception>
+    public Task RenderIntoAsync(RenderedBitmap destination, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return ReadAsync(() => PaintFrame(destination), ct);
+    }
 
     /// <summary>The pixels <see cref="RenderAsync"/> would return, for a caller that does not show them.
     /// <see cref="NeedsRenderAsync"/> keeps its answer, so the host still draws a frame it has not shown.</summary>
@@ -481,7 +490,7 @@ public sealed partial class PageSession : IAsyncDisposable
         => ReadAsync(() =>
         {
             var shown = _renderedInputs;
-            var frame = PaintFrame();
+            var frame = PaintFrame(null);
             _renderedInputs = shown;
             return frame;
         }, ct);

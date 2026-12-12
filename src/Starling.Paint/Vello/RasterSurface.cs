@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 
@@ -6,6 +7,8 @@ namespace Starling.Paint.Vello;
 
 internal sealed partial class RasterSurface : IDisposable
 {
+    internal const int MaxPooledBytes = 16 * 1024 * 1024;
+    private byte[]? _rental;
     private Memory<byte> _pixels;
 
     public RasterSurface(int width, int height)
@@ -24,6 +27,19 @@ internal sealed partial class RasterSurface : IDisposable
         _pixels = pixels[..ByteCount(width, height)];
         Width = width;
         Height = height;
+    }
+
+    internal static RasterSurface Rent(int width, int height)
+    {
+        var length = ByteCount(width, height);
+        if (length > MaxPooledBytes)
+        {
+            return new RasterSurface(width, height);
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(length);
+        buffer.AsSpan(0, length).Clear();
+        return new RasterSurface(buffer, width, height) { _rental = buffer };
     }
 
     public int Width { get; private set; }
@@ -49,6 +65,15 @@ internal sealed partial class RasterSurface : IDisposable
     {
         ObjectDisposedException.ThrowIf(_pixels.IsEmpty, this);
         _pixels.Span.CopyTo(destination);
+    }
+
+    internal Memory<byte> DetachPixels()
+    {
+        ObjectDisposedException.ThrowIf(_pixels.IsEmpty, this);
+        // A cached raster must never refer to a returned rental.
+        var pixels = _rental is null ? _pixels : _pixels.ToArray();
+        Dispose();
+        return pixels;
     }
 
     public void Paint(Action<DrawingCanvas> draw) => draw(new DrawingCanvas(this));
@@ -97,7 +122,8 @@ internal sealed partial class RasterSurface : IDisposable
             throw new ArgumentOutOfRangeException(nameof(area));
         }
 
-        var result = new RasterSurface(area.Width, area.Height);
+        ObjectDisposedException.ThrowIf(_pixels.IsEmpty, this);
+        var result = Rent(area.Width, area.Height);
         for (var y = 0; y < area.Height; y++)
         {
             Row(area.Y + y).Slice(area.X, area.Width).CopyTo(result.Row(y));
@@ -124,12 +150,25 @@ internal sealed partial class RasterSurface : IDisposable
             }
         }
 
+        ReturnRental();
         _pixels = pixels;
         Width = width;
         Height = height;
     }
 
-    public void Dispose() => _pixels = default;
+    public void Dispose()
+    {
+        _pixels = default;
+        ReturnRental();
+    }
+
+    private void ReturnRental()
+    {
+        if (Interlocked.Exchange(ref _rental, null) is { } buffer)
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
 
     private static int ByteCount(int width, int height)
     {

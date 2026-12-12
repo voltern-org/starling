@@ -90,27 +90,20 @@ internal readonly record struct BoxShadowCacheKey(
 /// </summary>
 internal sealed class BoxShadowRaster
 {
-    private readonly byte[] _pixels;
+    private readonly Memory<byte> _pixels;
 
-    private BoxShadowRaster(byte[] pixels, int width, int height)
+    public BoxShadowRaster(RasterSurface image)
     {
-        _pixels = pixels;
-        Width = width;
-        Height = height;
+        _pixels = image.DetachPixels();
+        Width = image.Width;
+        Height = image.Height;
     }
 
     public int Width { get; }
 
     public int Height { get; }
 
-    public long Bytes => _pixels.LongLength;
-
-    public static BoxShadowRaster CopyOf(RasterSurface image)
-    {
-        var pixels = new byte[checked(image.Width * image.Height * 4)];
-        image.CopyPixelDataTo(pixels);
-        return new BoxShadowRaster(pixels, image.Width, image.Height);
-    }
+    public long Bytes => _pixels.Length;
 
     /// <summary>An image over the raster's pixels; disposing it leaves the raster intact.</summary>
     public RasterSurface Wrap() => new(_pixels, Width, Height);

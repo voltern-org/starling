@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Common.Image;
 using Starling.Spec;
 
 namespace Starling.Engine.Tests;
@@ -9,6 +10,50 @@ public sealed class PageSessionFrameTests
 {
     private static readonly (byte, byte, byte, byte) Red = (255, 0, 0, 255);
     private static readonly (byte, byte, byte, byte) Blue = (0, 0, 255, 255);
+
+    [TestMethod]
+    public async Task Reusing_a_frame_keeps_snapshots_and_the_retained_pixels_independent()
+    {
+        using var files = new Pages();
+        var url = files.Write("reuse.html", """
+            <style>html{background:blue}body{margin:0}div{width:20px;height:20px}div:hover{background:red}</style>
+            <div></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(81, 61), 16) { DeviceScaleFactor = 1.25 });
+        (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
+        using var frame = new RenderedBitmap(102, 77, new byte[102 * 77 * 4]);
+        await session.RenderIntoAsync(frame);
+        frame.GetPixel(100, 75).Should().Be(Blue);
+        frame.Rgba.AsSpan().Clear();
+        using var snapshot = await session.RenderAsync();
+        snapshot.GetPixel(5, 5).Should().Be(Blue);
+
+        await session.MoveAsync(5, 5);
+        using var swapped = new RenderedBitmap(77, 102, new byte[102 * 77 * 4]);
+        Func<Task> wrongSize = () => session.RenderIntoAsync(swapped);
+        await wrongSize.Should().ThrowAsync<ArgumentException>();
+        Func<Task> cancelled = () => session.RenderIntoAsync(frame, new CancellationToken(canceled: true));
+        await cancelled.Should().ThrowAsync<OperationCanceledException>();
+        frame.Rgba.Should().OnlyContain(value => value == 0);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+
+        await session.RenderIntoAsync(frame);
+        (await session.NeedsRenderAsync()).Should().BeFalse();
+        frame.GetPixel(5, 5).Should().Be(Red);
+        frame.GetPixel(100, 75).Should().Be(Blue);
+        frame.GetPixel(101, 76).Should().Be(snapshot.GetPixel(101, 76));
+        snapshot.GetPixel(5, 5).Should().Be(Blue);
+
+        frame.Rgba.AsSpan().Clear();
+        await session.RenderIntoAsync(frame);
+        frame.GetPixel(5, 5).Should().Be(Red);
+        using var captured = await session.CaptureAsync();
+        await session.MoveAsync(40, 40);
+        await session.RenderIntoAsync(frame);
+        frame.GetPixel(5, 5).Should().Be(Blue);
+        frame.Rgba.Should().Equal(snapshot.Rgba);
+        captured.GetPixel(5, 5).Should().Be(Red);
+    }
 
     [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-window-devicepixelratio", "4")]
@@ -356,15 +401,17 @@ public sealed class PageSessionFrameTests
         var under = await session.AdvanceAsync(clock, 25);
         under.Title.Should().Be("pointerover:;mouseover:;mouseenter:;mouseenter:;"
             + "pointerout:;mouseout:;pointerover:box;mouseover:box;mouseenter:box;");
-        using (var hovered = await session.RenderAsync())
-        {
-            hovered.GetPixel(30, 10).Should().Be(Blue);
-        }
+        using var hovered = await session.RenderAsync();
+        hovered.GetPixel(30, 10).Should().Be(Blue);
 
         var past = await session.AdvanceAsync(clock, 75);
         past.Title.Should().EndWith("pointerout:box;mouseout:box;mouseleave:box;pointerover:;mouseover:;");
+        await session.RenderIntoAsync(hovered);
+        hovered.GetPixel(55, 10).Should().Be(Red);
+        hovered.GetPixel(30, 10).Should().Be((byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue));
         using var left = await session.RenderAsync();
         left.GetPixel(55, 10).Should().Be(Red);
+        hovered.Rgba.Should().Equal(left.Rgba);
     }
 
     [SpecFact]

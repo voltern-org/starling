@@ -8,10 +8,17 @@ internal static class VelloRaster
     internal static byte[] Fill(VectorPath path, Matrix4x4 transform, IntersectionRule rule, Rectangle area)
     {
         var mask = new byte[checked(area.Width * area.Height)];
+        Fill(path, transform, rule, area, mask);
+        return mask;
+    }
+
+    internal static void Fill(VectorPath path, Matrix4x4 transform, IntersectionRule rule, Rectangle area, Span<byte> mask)
+    {
         var commands = path.Commands.Span;
-        if (mask.Length == 0 || commands.IsEmpty)
+        if (mask.IsEmpty || commands.IsEmpty)
         {
-            return mask;
+            mask.Clear();
+            return;
         }
 
         ReadOnlySpan<double> matrix = [transform.M11, transform.M12, transform.M21, transform.M22,
@@ -21,7 +28,5 @@ internal static class VelloRaster
         {
             throw new InvalidOperationException("Vello CPU could not rasterize the path.");
         }
-
-        return mask;
     }
 }

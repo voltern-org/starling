@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "target": "wasm32",
-  "applicationStaticDataEnd": 2074588,
+  "applicationStaticDataEnd": 2074648,
   "managedExecutableEntryPoint": null,
   "runtimeFeatures": [
     "ephemeron-handles",

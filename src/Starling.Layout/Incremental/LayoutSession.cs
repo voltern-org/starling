@@ -1995,8 +1995,9 @@ public sealed class LayoutSession
             return true; // no box (display:none) — nothing to do
         }
 
-        var styles = new CascadeCache();
-        return (nowMs is { } t && RestyleInPlace(el, box, t, styles)) || RebuildAndSplice(el, nowMs, styles);
+        CascadeCache? styles = null;
+        return (nowMs is { } t && RestyleInPlace(el, box, t, out styles))
+            || RebuildAndSplice(el, nowMs, styles ?? new CascadeCache());
     }
 
     /// <summary>
@@ -2006,8 +2007,9 @@ public sealed class LayoutSession
     /// change needs layout or paint, and no other box takes a value from the
     /// differing ones. False, changing nothing, when the boxes must be built again.
     /// </summary>
-    private bool RestyleInPlace(Element element, Box.Box box, double nowMs, CascadeCache styles)
+    private bool RestyleInPlace(Element element, Box.Box box, double nowMs, out CascadeCache? styles)
     {
+        styles = null;
         if (box is not BlockBox || box.Element != element || box.IsInlineSplitPiece || box.Style is not { } old
             || box.Parent is not { } slot || !IsAttached(slot) || box.Kind == BoxKind.AnonymousBlock
             || TableBoxes.IsTable(TableBoxes.Display(box)) || TableBoxes.IsTableInternal(TableBoxes.Display(box))
@@ -2023,7 +2025,7 @@ public sealed class LayoutSession
         // A box this restyled last frame, whose style no change replaced since, keeps the static
         // style it had then, so a frame skips the cascade.
         var kept = _restyledInPlace.TryGetValue(box, out var entry) && ReferenceEquals(entry.Frame, old) ? entry : null;
-        var staticStyle = kept?.Static ?? _style.Compute(element, context: null, styles);
+        var staticStyle = kept?.Static ?? _style.Compute(element, context: null, styles = new CascadeCache());
 
         // The parent's and the root's boxes hold their styles for this frame:
         // an element whose animation changes what it passes on builds its subtree again.

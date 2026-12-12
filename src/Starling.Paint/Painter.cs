@@ -184,6 +184,16 @@ public sealed class Painter
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
         Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder,
         IReadOnlyList<DisplayItem>? overlay, ScrollbarMode scrollbars)
+        => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride, editing, paintOrder,
+            overlay, scrollbars, destination: null);
+
+    /// <summary>Overwrites and returns <paramref name="destination"/> when supplied. Its dimensions must
+    /// match <see cref="CpuViewportPixelSize"/>. Null requests a new bitmap.</summary>
+    public RenderedBitmap PaintCpuViewport(
+        Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
+        FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
+        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride, EditingPaint? editing, RetainedDisplayList? paintOrder,
+        IReadOnlyList<DisplayItem>? overlay, ScrollbarMode scrollbars, RenderedBitmap? destination)
     {
         ArgumentNullException.ThrowIfNull(root);
         var bars = OverlayScrollbarState(scrollbars, scrollState);
@@ -206,7 +216,7 @@ public sealed class Painter
 
         AddOverlay(list, overlay);
         using var backend = new VelloBackend(_fonts, webFonts) { Caches = CachesFor(webFonts) };
-        return backend.Render(list, viewport, scale);
+        return backend.Render(list, viewport, scale, destination);
     }
 
     private PaintCaches CachesFor(FontFaceRegistry? webFonts)
@@ -259,6 +269,16 @@ public sealed class Painter
         Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
         FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
         Func<Starling.Layout.Box.Box, ComputedStyle?> styleOf, ScrollbarMode scrollbars)
+        => PaintCpuViewport(displayList, builtFrom, changing, root, viewport, scale, images, webFonts, scrollState,
+            styleOf, scrollbars, destination: null);
+
+    /// <summary>Overwrites and returns <paramref name="destination"/> when supplied. Its dimensions must
+    /// match <see cref="CpuViewportPixelSize"/>. Null requests a new bitmap.</summary>
+    public RenderedBitmap PaintCpuViewport(
+        RetainedDisplayList displayList, object builtFrom, IReadOnlySet<Element>? changing,
+        Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
+        FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
+        Func<Starling.Layout.Box.Box, ComputedStyle?> styleOf, ScrollbarMode scrollbars, RenderedBitmap? destination)
     {
         ArgumentNullException.ThrowIfNull(displayList);
         var list = displayList.Frame(builtFrom, changing, root, viewport, styleOf, images,
@@ -267,7 +287,7 @@ public sealed class Painter
             stickyShifts: scrollState is null ? null : scrollState.GetStickyShift,
             overlayScrollbars: OverlayScrollbarState(scrollbars, scrollState));
         using var backend = new VelloBackend(_fonts, webFonts) { Caches = CachesFor(webFonts) };
-        return backend.Render(list, viewport, scale);
+        return backend.Render(list, viewport, scale, destination);
     }
 
     /// <summary>

@@ -54,6 +54,9 @@ internal sealed partial class VelloBackend : IPaintBackend
         => Render(list, new LayoutRect(0, 0, viewport.Width, viewport.Height), scale);
 
     public RenderedBitmap Render(PaintList list, LayoutRect viewport, float scale = 1.0f)
+        => Render(list, viewport, scale, destination: null);
+
+    internal RenderedBitmap Render(PaintList list, LayoutRect viewport, float scale, RenderedBitmap? destination)
     {
         ArgumentNullException.ThrowIfNull(list);
         if (viewport.Width <= 0 || viewport.Height <= 0)
@@ -68,6 +71,10 @@ internal sealed partial class VelloBackend : IPaintBackend
 
         var width = DeviceExtent(viewport.Width, scale);
         var height = DeviceExtent(viewport.Height, scale);
+        if (destination is not null && (destination.Width != width || destination.Height != height))
+        {
+            throw new ArgumentException("The bitmap must match the viewport's device pixel dimensions.", nameof(destination));
+        }
 
         // viewport.X/Y is the page-coordinate scroll offset of the visible
         // region: a page-coord item at (viewport.X, viewport.Y) must land at
@@ -81,7 +88,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         Activity.Current?.SetTag("raster.scale", scale);
         Activity.Current?.SetTag("raster.items", list.Items.Count);
 
-        return RenderCpu(list, width, height, scale, viewportTransform);
+        return RenderCpu(list, width, height, scale, viewportTransform, destination);
     }
 
     /// <summary>Device pixels covering <paramref name="length"/> CSS pixels at <paramref name="scale"/>, rounded up.</summary>
@@ -118,7 +125,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         }
     }
 
-    private RenderedBitmap RenderCpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform)
+    private RenderedBitmap RenderCpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform, RenderedBitmap? destination)
     {
         byte[] pixels;
         RasterSurface image;
@@ -126,7 +133,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
         {
             // The CPU canvas writes the buffer handed to the caller.
-            pixels = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
+            pixels = destination?.Rgba ?? GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
             // An opaque first rectangle with exact device edges can supply the canvas color.
             if (viewportTransform.IsIdentity && list.Items.Count > 0
                 && list.Items[0] is FillRect { PixelAlignment: FillRectPixelAlignment.Preserve, Color.A: 255 } fill
@@ -138,7 +145,7 @@ internal sealed partial class VelloBackend : IPaintBackend
             }
             else
             {
-                pixels.AsSpan().Fill(255);
+                ClearCanvas(pixels);
             }
 
             image = new RasterSurface(pixels.AsMemory(), width, height);
@@ -157,9 +164,27 @@ internal sealed partial class VelloBackend : IPaintBackend
 
             using (StarlingTelemetry.Span("paint", "raster.readback"))
             {
-                return new RenderedBitmap(width, height, pixels);
+                return destination ?? new RenderedBitmap(width, height, pixels);
             }
         }
+    }
+
+    private static void ClearCanvas(byte[] pixels)
+    {
+        // Split the first write to large, newly allocated pages across workers.
+        var bands = Math.Min(Environment.ProcessorCount, pixels.Length / (256 * 1024));
+        if (bands <= 1)
+        {
+            pixels.AsSpan().Fill(255);
+            return;
+        }
+
+        Parallel.For(0, bands, band =>
+        {
+            var start = (int)((long)band * pixels.Length / bands);
+            var end = (int)((long)(band + 1) * pixels.Length / bands);
+            pixels.AsSpan(start, end - start).Fill(255);
+        });
     }
 
     /// <summary>
@@ -633,7 +658,7 @@ internal sealed partial class VelloBackend : IPaintBackend
             var deviceBounds = new LayoutRect(-window.X, -window.Y, px, py);
             var scaledRadii = ScaleRadii(pushMask.Radii, scale);
             var clipPath = BuildClipPath(deviceBounds, scaledRadii);
-            ApplyClipMask(contentLayer, clipPath);
+            DrawingCanvas.MaskAlpha(contentLayer, clipPath, invert: false);
         }
 
         BlitLayerWindow(canvas, contentLayer, bounds, px, py, window);
@@ -1032,26 +1057,6 @@ internal sealed partial class VelloBackend : IPaintBackend
     }
 
     /// <summary>
-    /// Clip the alpha channel of <paramref name="layer"/> to the shape described
-    /// by <paramref name="clipPath"/> by rasterising the path into a temporary
-    /// mask image and multiplying alphas. Used to apply border-radius clipping to
-    /// a device-resolution offscreen layer before blitting it to the canvas.
-    /// </summary>
-    private static void ApplyClipMask(RasterSurface layer, VectorPath clipPath)
-    {
-        // Rasterize the clip path into a temporary mask at the same resolution:
-        // fill the clip shape with solid white so alpha=255 inside, alpha=0 outside.
-        var w = layer.Width;
-        var h = layer.Height;
-        using var clipMask = new RasterSurface(w, h);
-        clipMask.Paint(c =>
-            c.Fill(Brushes.Solid(Color.White), clipPath));
-
-        // Multiply the layer's alpha by the clip mask's alpha channel.
-        MultiplyAlphaByMask(layer, clipMask);
-    }
-
-    /// <summary>
     /// Scale a <see cref="CornerRadii"/> by the device pixel ratio
     /// <paramref name="scale"/> so the radii match the offscreen layer
     /// which is sized in device pixels, not CSS px.
@@ -1243,7 +1248,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         var width = ((int)layerWidth + reduction - 1) / reduction;
         var height = ((int)layerHeight + reduction - 1) / reduction;
 
-        using var glyphLayer = new RasterSurface(width, height);
+        using var glyphLayer = RasterSurface.Rent(width, height);
 
         // The layer's top is the ascent above the baseline, plus the padding.
         glyphLayer.Paint(c =>
@@ -1592,8 +1597,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         var key = BoxShadowCacheKey.From(scaled, geometry, rasterScale) with { Partition = Caches.Partition };
         if (!Caches.BoxShadows.TryGet(key, out var raster))
         {
-            using var drawn = RasterizeBoxShadow(scaled, geometry);
-            raster = BoxShadowRaster.CopyOf(drawn);
+            raster = new BoxShadowRaster(RasterizeBoxShadow(scaled, geometry));
             Interlocked.Increment(ref _boxShadowRasterizations);
             Caches.BoxShadows.Put(key, raster);
         }
@@ -1755,8 +1759,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         var key = BoxShadowCacheKey.FromInset(scaled, imgW, imgH, margin, rasterScale) with { Partition = Caches.Partition };
         if (!Caches.BoxShadows.TryGet(key, out var raster))
         {
-            using var drawn = RasterizeInsetBoxShadow(scaled, imgW, imgH, margin);
-            raster = BoxShadowRaster.CopyOf(drawn);
+            raster = new BoxShadowRaster(RasterizeInsetBoxShadow(scaled, imgW, imgH, margin));
             Interlocked.Increment(ref _boxShadowRasterizations);
             Caches.BoxShadows.Put(key, raster);
         }
@@ -1797,7 +1800,7 @@ internal sealed partial class VelloBackend : IPaintBackend
                 margin + shadow.OffsetY + shadow.Spread,
                 holeW,
                 holeH);
-            KnockOutAlphaByPath(shadowImage, BuildClipPath(hole, GrowRadii(shadow.Radii, -shadow.Spread)));
+            DrawingCanvas.MaskAlpha(shadowImage, BuildClipPath(hole, GrowRadii(shadow.Radii, -shadow.Spread)), invert: true);
         }
 
         if (shadow.Blur > 0)
@@ -1807,36 +1810,9 @@ internal sealed partial class VelloBackend : IPaintBackend
 
         // Clip to the (rounded) padding box — this also clears the bleed
         // margins, so the blit never paints outside the padding edge.
-        ApplyClipMask(shadowImage, BuildClipPath(new LayoutRect(margin, margin, shadow.Bounds.Width, shadow.Bounds.Height), shadow.Radii));
+        var padding = new LayoutRect(margin, margin, shadow.Bounds.Width, shadow.Bounds.Height);
+        DrawingCanvas.MaskAlpha(shadowImage, BuildClipPath(padding, shadow.Radii), invert: false);
         return shadowImage;
-    }
-
-    /// <summary>
-    /// Zero the alpha of <paramref name="layer"/> inside
-    /// <paramref name="holePath"/> (anti-aliased: partially covered edge
-    /// pixels keep partial alpha). The inverse of <see cref="ApplyClipMask"/>
-    /// — used by the inset box-shadow rasterizer to cut the inner silhouette
-    /// out of the opaque shadow plane before blurring.
-    /// </summary>
-    private static void KnockOutAlphaByPath(RasterSurface layer, VectorPath holePath)
-    {
-        using var holeMask = new RasterSurface(layer.Width, layer.Height);
-        holeMask.Paint(c => c.Fill(Brushes.Solid(Color.White), holePath));
-
-        var height = Math.Min(layer.Height, holeMask.Height);
-        for (var y = 0; y < height; y++)
-        {
-            var targetRow = layer.Row(y);
-            var maskRow = holeMask.Row(y);
-            var width = Math.Min(targetRow.Length, maskRow.Length);
-            for (var x = 0; x < width; x++)
-            {
-                // Multiply by the inverse mask coverage: full coverage
-                // erases, edge coverage feathers, none keeps the fill.
-                var a = (targetRow[x].A * (255 - maskRow[x].A) + 127) / 255;
-                targetRow[x].A = (byte)a;
-            }
-        }
     }
 
     private static bool BoxShadowIntersectsTarget(DrawBoxShadow shadow, Matrix2D current, LayoutRect target)
@@ -2260,7 +2236,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         // (Rendering the group upright also matches the spec's order: filter
         // in local space, then the ancestor transform maps the result.)
         var layerViewportTransform = Matrix2D.Translate(-bounds.X - window.X / (double)scale, -bounds.Y - window.Y / (double)scale);
-        using var contentLayer = new RasterSurface(window.Width, window.Height);
+        using var contentLayer = RasterSurface.Rent(window.Width, window.Height);
         var layerTarget = new LayoutRect(0, 0, window.Width / (double)scale, window.Height / (double)scale);
         using (EnterSurface(frame, pushFilter, contentLayer, LayerToParent(bounds, px, py, window, current, scale)))
         {
@@ -2278,6 +2254,25 @@ internal sealed partial class VelloBackend : IPaintBackend
     /// The caller owns both the input and the returned surface.
     /// </summary>
     private static RasterSurface ApplyFilterChain(RasterSurface layer, IReadOnlyList<FilterFunction> filters, float scale, BlurEdge edge)
+    {
+        var original = layer;
+        try
+        {
+            ApplyFilters(ref layer, filters, scale, edge);
+            return layer;
+        }
+        catch
+        {
+            if (!ReferenceEquals(layer, original))
+            {
+                layer.Dispose();
+            }
+
+            throw;
+        }
+    }
+
+    private static void ApplyFilters(ref RasterSurface layer, IReadOnlyList<FilterFunction> filters, float scale, BlurEdge edge)
     {
         var original = layer;
         for (var i = 0; i < filters.Count; i++)
@@ -2373,7 +2368,6 @@ internal sealed partial class VelloBackend : IPaintBackend
                     }
             }
         }
-        return layer;
     }
 
     /// <summary>
@@ -2387,7 +2381,7 @@ internal sealed partial class VelloBackend : IPaintBackend
         var color = f.Color ?? CssColor.Black;
 
         // Tint the source's alpha with the shadow color.
-        var shadow = new RasterSurface(source.Width, source.Height);
+        using var shadow = RasterSurface.Rent(source.Width, source.Height);
         var height = Math.Min(shadow.Height, source.Height);
         for (var y = 0; y < height; y++)
         {
@@ -2405,11 +2399,18 @@ internal sealed partial class VelloBackend : IPaintBackend
 
         var dx = (int)Math.Round(f.OffsetX * scale);
         var dy = (int)Math.Round(f.OffsetY * scale);
-        var result = new RasterSurface(source.Width, source.Height);
-        result.DrawImage(shadow, new Point(dx, dy), 1f);
-        result.DrawImage(source, new Point(0, 0), 1f);
-        shadow.Dispose();
-        return result;
+        var result = RasterSurface.Rent(source.Width, source.Height);
+        try
+        {
+            result.DrawImage(shadow, new Point(dx, dy), 1f);
+            result.DrawImage(source, new Point(0, 0), 1f);
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Maps device pixels of a layer that renders <paramref name="bounds"/>

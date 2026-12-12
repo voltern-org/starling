@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Starling.Paint.Vello;
 
@@ -19,10 +20,23 @@ internal static class Brushes
 
         internal override void Apply(Span<Rgba32> destination, ReadOnlySpan<byte> coverage, int x, int y, float opacity)
         {
-            if (color.A == 255 && opacity == 1 && !coverage.ContainsAnyExcept((byte)255))
+            if (!coverage.IsEmpty && !coverage.ContainsAnyExcept(coverage[0]))
             {
-                destination.Fill(color);
-                return;
+                if (coverage[0] == 255 && color.A == 255 && opacity == 1)
+                {
+                    destination.Fill(color);
+                    return;
+                }
+
+                // A straight antialiased edge over a flat background needs one blend per row.
+                var pixels = MemoryMarshal.Cast<Rgba32, uint>(destination);
+                if (!pixels.ContainsAnyExcept(pixels[0]))
+                {
+                    var pixel = destination[0];
+                    PixelBlend.Over(ref pixel, color, coverage[0] * (opacity / 255f));
+                    destination.Fill(pixel);
+                    return;
+                }
             }
 
             for (var i = 0; i < destination.Length; i++)

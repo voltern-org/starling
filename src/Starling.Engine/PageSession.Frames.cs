@@ -74,9 +74,15 @@ public sealed partial class PageSession
     public Task<bool> NeedsRenderAsync(CancellationToken ct = default)
         => ReadAsync(() => CurrentFrameInputs() != _renderedInputs, ct);
 
-    private RenderedBitmap PaintFrame()
+    private RenderedBitmap PaintFrame(RenderedBitmap? destination)
     {
         var page = RequirePage();
+        // Reject a stale host buffer before consuming any pending paint damage.
+        if (destination is not null && FrameSize() != new FramePixelSize(destination.Width, destination.Height))
+        {
+            throw new ArgumentException("The bitmap must match the frame's device pixel dimensions.", nameof(destination));
+        }
+
         var scroll = page.ScrollState.Root;
         var viewport = new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height);
         var scale = (float)_options.DeviceScaleFactor;
@@ -89,7 +95,7 @@ public sealed partial class PageSession
             && same.DisplayListVersion == page.DisplayListVersion && damage is { Count: 0 } && _repaintControls.Count == 0)
         {
             _renderedInputs = inputs;
-            return new RenderedBitmap(same.Width, same.Height, same.Pixels.ToArray());
+            return same.CopyTo(destination);
         }
 
         var editing = ResolveEditingPaint(page);
@@ -103,7 +109,7 @@ public sealed partial class PageSession
         if (_retainedFrame is { } retained && RepaintChangedRegions(retained))
         {
             pixels = retained.Pixels;
-            frame = new RenderedBitmap(retained.Width, retained.Height, pixels.ToArray());
+            frame = retained.CopyTo(destination);
         }
         else if (_animationTree && editing is null && overlay is null)
         {
@@ -113,12 +119,12 @@ public sealed partial class PageSession
             var changing = page.Style.Compositor.ElementsChangingOnly(Paint.DisplayList.DisplayListBuilder.IsPatchable);
             var builtFrom = (page.DisplayListVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
             frame = _painter.PaintCpuViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
-                page.WebFonts, page.ScrollState, page.FrameStyleLookup, ScrollbarMode.Overlay);
+                page.WebFonts, page.ScrollState, page.FrameStyleLookup, ScrollbarMode.Overlay, destination);
         }
         else
         {
             frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay, ScrollbarMode.Overlay);
+                paintStyle, editing, _displayList, overlay, ScrollbarMode.Overlay, destination);
         }
 
         if (pixels is null)
@@ -543,6 +549,17 @@ public sealed partial class PageSession
 
         /// <summary>The page rect the frame painted a select picker over, or null.</summary>
         public required Starling.Layout.Rect? PickerBounds { get; init; }
+
+        public RenderedBitmap CopyTo(RenderedBitmap? destination)
+        {
+            if (destination is null)
+            {
+                return new RenderedBitmap(Width, Height, Pixels.ToArray());
+            }
+
+            Pixels.CopyTo(destination.Rgba, 0);
+            return destination;
+        }
     }
 
     private Paint.DisplayList.EditingPaint? ResolveEditingPaint(LaidOutPage page)

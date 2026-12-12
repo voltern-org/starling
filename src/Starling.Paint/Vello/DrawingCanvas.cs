@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using System.Numerics;
 
 namespace Starling.Paint.Vello;
@@ -11,7 +12,27 @@ internal sealed record DrawingOptions
 
 internal sealed partial class DrawingCanvas(RasterSurface target)
 {
-    private sealed record Mask(Rectangle Area, byte[] Coverage);
+    private enum MaskUse
+    {
+        Unknown = 0,
+        Clip,
+        Fill,
+        Filter,
+    }
+
+    private sealed record Mask(Rectangle Area, byte[] Coverage) : IDisposable
+    {
+        public bool Rented { get; init; }
+
+        public void Dispose()
+        {
+            if (Rented)
+            {
+                ArrayPool<byte>.Shared.Return(Coverage);
+            }
+        }
+    }
+
     private readonly record struct State(DrawingOptions Options, Mask? Clip, RasterSurface Surface, float Opacity);
 
     private readonly Stack<State> _stack = new();
@@ -41,7 +62,61 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
         }
     }
 
-    public void Clip(VectorPath path) => _state = _state with { Clip = Rasterize(path) };
+    public void Clip(VectorPath path) => _state = _state with { Clip = Rasterize(path, MaskUse.Clip) };
+
+    // Apply coverage directly to alpha, without expanding it to an RGBA surface.
+    internal static void MaskAlpha(RasterSurface layer, VectorPath path, bool invert)
+    {
+        using var mask = path is RectanglePolygon rect && rect.TryGetPixelBounds(Matrix4x4.Identity, layer.Bounds, out var bounds)
+            ? new Mask(bounds, [])
+            : new DrawingCanvas(layer).Rasterize(path, MaskUse.Fill);
+        var (area, coverage) = mask;
+        for (var y = 0; y < layer.Height; y++)
+        {
+            var row = layer.Row(y);
+            if (y < area.Top || y >= area.Bottom)
+            {
+                if (!invert)
+                {
+                    ClearAlpha(row);
+                }
+
+                continue;
+            }
+
+            if (!invert)
+            {
+                ClearAlpha(row[..area.Left]);
+                ClearAlpha(row[area.Right..]);
+            }
+
+            var inside = row.Slice(area.Left, area.Width);
+            if (coverage.Length == 0)
+            {
+                if (invert)
+                {
+                    ClearAlpha(inside);
+                }
+
+                continue;
+            }
+
+            var values = coverage.AsSpan((y - area.Top) * area.Width, area.Width);
+            for (var x = 0; x < inside.Length; x++)
+            {
+                var alpha = invert ? 255 - values[x] : values[x];
+                inside[x].A = (byte)((inside[x].A * alpha + 127) / 255);
+            }
+        }
+
+        static void ClearAlpha(Span<Rgba32> row)
+        {
+            foreach (ref var pixel in row)
+            {
+                pixel.A = 0;
+            }
+        }
+    }
 
     public void Draw(Pen pen, VectorPath path) => Fill(pen.Brush, pen.GeneratePath(path));
 
@@ -62,7 +137,8 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
             return;
         }
 
-        var (area, coverage) = Rasterize(path);
+        using var mask = Rasterize(path, MaskUse.Fill);
+        var (area, coverage) = mask;
         if (coverage.Length == 0)
         {
             return;
@@ -161,7 +237,8 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
         }
 
         // Filters need the entire patch as input, even where the clip suppresses output.
-        var (area, coverage) = Rasterize(path, cropToClip: false);
+        using var mask = Rasterize(path, MaskUse.Filter);
+        var (area, coverage) = mask;
         if (coverage.Length == 0)
         {
             return;
@@ -193,13 +270,13 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
         }
     }
 
-    private Mask Rasterize(VectorPath path, bool cropToClip = true)
+    private Mask Rasterize(VectorPath path, MaskUse use)
     {
         var options = _state.Options;
         var bounds = path is RectanglePolygon rectangle
             ? rectangle.TransformedBounds(options.Transform)
             : path.Transform(options.Transform).Bounds;
-        var limit = cropToClip && _state.Clip is { } mask ? mask.Area : target.Bounds;
+        var limit = use != MaskUse.Filter && _state.Clip is { } mask ? mask.Area : target.Bounds;
         var left = Math.Clamp(Math.Floor(bounds.Left), limit.Left, limit.Right);
         var top = Math.Clamp(Math.Floor(bounds.Top), limit.Top, limit.Bottom);
         var right = Math.Clamp(Math.Ceiling(bounds.Right), limit.Left, limit.Right);
@@ -231,7 +308,21 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
             return new Mask(area, coverage);
         }
 
-        var pixels = VelloRaster.Fill(path, options.Transform, options.IntersectionRule, area);
+        // Clips survive the draw in saved canvas states. Only temporary masks can be rented.
+        var length = checked(area.Width * area.Height);
+        var rent = use != MaskUse.Clip && length is >= 64 * 1024 and <= RasterSurface.MaxPooledBytes;
+        var pixels = rent ? ArrayPool<byte>.Shared.Rent(length) : new byte[length];
+        var result = new Mask(area, pixels) { Rented = rent };
+        try
+        {
+            VelloRaster.Fill(path, options.Transform, options.IntersectionRule, area, pixels.AsSpan(0, length));
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+
         if (_state.Clip is { } clip)
         {
             for (var y = 0; y < area.Height; y++)
@@ -248,6 +339,6 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
             }
         }
 
-        return new Mask(area, pixels);
+        return result;
     }
 }

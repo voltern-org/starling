@@ -25,6 +25,8 @@ using var frame = await page.RenderAsync();
 
 The host displays or encodes those pixels. `RenderAsync` always uses CPU paint, regardless of the process paint-backend setting. The returned buffer belongs to the caller and remains valid after navigation or disposal.
 
+To reuse that bitmap, call `await page.RenderIntoAsync(frame)` after the display or encoder finishes reading it. Give Starling exclusive access until the call completes. The session overwrites the entire bitmap and keeps its own copy. If `GetFrameSizeAsync` reports different dimensions after a resize or scale change, use `RenderAsync` to get a new bitmap. A size mismatch throws `ArgumentException` and leaves the frame pending.
+
 `RenderOptions`, `ResizeAsync` and `PageState.Viewport` use `Starling.Engine.ViewportSize`, with integer width and height in CSS pixels. The page-session API does not expose rasterizer types.
 
 ### Fonts
@@ -66,6 +68,7 @@ For GUI input, see [the host feature matrix](gui-host-input.md).
 | Show or hide the page | `SetVisibilityAsync` |
 | Give or take system focus | `SetFocusAsync` |
 | Get viewport pixels | `RenderAsync` |
+| Overwrite a caller-owned bitmap | `RenderIntoAsync` |
 | Get viewport pixels without showing them | `CaptureAsync` |
 | Set device pixels per CSS pixel | `SetDeviceScaleAsync` |
 | Read the next frame's pixel size, or whether it would change | `GetFrameSizeAsync`, `NeedsRenderAsync` |
