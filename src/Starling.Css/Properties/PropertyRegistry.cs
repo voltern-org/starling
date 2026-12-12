@@ -246,7 +246,7 @@ public static partial class PropertyRegistry
         // round-trips and DevTools-style inspection sees the original text.
         var values = name == "font-family"
             ? FontFamilyValueParser.Parse(declaration.Value)
-            : CssValueParser.ParseList(declaration.Value).ToList();
+            : CssValueParser.ParseComponents(declaration.Value);
         foreach (var parsed in Expand(name, values, declaration.Important))
         {
             yield return name == "font" && parsed.Id == PropertyId.FontFamily

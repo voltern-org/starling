@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # tools/run-browse.sh — open a page in the terminal with `starling browse`.
-# Builds the starling tool first when it is missing or older than its sources.
+# Publishes the tool when it is missing or older than its sources.
 #
 # Usage: tools/run-browse.sh <url-or-file> [--allow-local-files]
 #   url-or-file          URL or file path to open
 #   --allow-local-files  let a file: page load files from its own folder
-#   Release build on CoreCLR, into artifacts/browse
+#   Self-contained composite ReadyToRun on CoreCLR, into artifacts/browse
 set -euo pipefail
 
 if (( $# == 0 )); then
@@ -17,7 +17,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 project="$root/src/Starling.Headless/Starling.Headless.csproj"
 out="$root/artifacts/browse"
 exe="$out/starling"
-stamp="$out/.built"
+stamp="$out/.composite"
 # Outside $out, which a build deletes.
 lock="$root/artifacts/browse.lock"
 
@@ -52,13 +52,14 @@ release_lock() {
 
 # Any build input newer than the last successful build makes it stale.
 stale() {
-    [[ -x "$exe" && -f "$stamp" ]] || return 0
+    [[ -x "$exe" && -f "$out/starling.r2r.dll" && -f "$stamp" ]] || return 0
     local changed
     changed="$(find "$root/src" \
         \( -name bin -o -name obj \) -prune -o \
         -type f -newer "$stamp" -print -quit)"
     [[ -n "$changed" ]] && return 0
     changed="$(find \
+        "$root/tools/run-browse.sh" \
         "$root/Directory.Build.props" "$root/Directory.Packages.props" \
         "$root/global.json" "$root/nuget.config" "$root/sixlabors.lic" \
         "$root/LICENSE" "$root/NOTICE" "$root/THIRD_PARTY_NOTICES.md" \
@@ -72,8 +73,11 @@ if stale; then
     started="$(mktemp)"
     # Build into a fresh folder so no files from an earlier build remain.
     rm -rf "$out"
-    echo "Building the starling tool..."
-    dotnet build "$project" -c Release -o "$out"
+    echo "Publishing starling with composite ReadyToRun..."
+    dotnet publish "$project" -c Release --use-current-runtime --self-contained true \
+        -p:PublishAot=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=true \
+        -p:PublishReadyToRunCrossgen2CompositeExtraArgs=--instruction-set:native \
+        -p:ServerGarbageCollection=true -o "$out"
     mv "$started" "$stamp"
 fi
 release_lock

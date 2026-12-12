@@ -8,15 +8,35 @@ public static class CssValueParser
     public static CssValue Parse(IReadOnlyList<CssComponentValue> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        var parsed = values
-            .Where(value => value is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
-            .Select(ParseComponentValue)
-            .ToList();
+        if (values is [var single] && single is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+        {
+            return ParseComponentValue(single);
+        }
+
+        var parsed = ParseComponents(values);
         return parsed.Count == 1 ? parsed[0] : new CssValueList(parsed);
     }
 
     public static IReadOnlyList<CssValue> ParseList(IReadOnlyList<CssComponentValue> values)
-        => Parse(values) is CssValueList list ? list.Values : [Parse(values)];
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        return ParseComponents(values);
+    }
+
+    internal static List<CssValue> ParseComponents(IReadOnlyList<CssComponentValue> values)
+    {
+        var parsed = new List<CssValue>(values.Count);
+        for (var i = 0; i < values.Count; i++)
+        {
+            var value = values[i];
+            if (value is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                parsed.Add(ParseComponentValue(value));
+            }
+        }
+
+        return parsed;
+    }
 
     private static CssValue ParseComponentValue(CssComponentValue value)
         => value switch

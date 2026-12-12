@@ -98,6 +98,8 @@ internal sealed class PageDriver : IDisposable
 
     public bool HasPage => _open is not null;
 
+    public Action<string, PagePicture>? LoadFrame { get; set; }
+
     public Task<DriveResult> OpenTabAsync(TabNavigation request, CancellationToken ct)
         => GatedAsync(() => LoadNewEntryAsync(onFirstPaint => _session.OpenTabAsync(request, _options, onFirstPaint, ct), ct), ct);
 
@@ -339,7 +341,11 @@ internal sealed class PageDriver : IDisposable
         Result<LaidOutPage, RenderError> result;
         try
         {
-            result = await load(page => firstPaint = page).ConfigureAwait(false);
+            result = await load(page =>
+            {
+                firstPaint = page;
+                LoadFrame?.Invoke(page.Url, Paint(page));
+            }).ConfigureAwait(false);
         }
         catch
         {

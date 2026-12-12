@@ -111,7 +111,11 @@ Use this serving path for demo checks. Reading the demo files directly skips res
 tools/run-browse.sh https://example.com
 ```
 
-The script builds the `starling` tool into `artifacts/browse` when a source file is newer than the last build, then runs `starling browse` with its arguments. It takes a URL or a file path. Add `--allow-local-files` to let a `file:` page load files from its own folder.
+The script runs `starling browse` with a URL or file path. Add `--allow-local-files` to let a `file:` page load files from its own folder.
+
+The first run publishes a self-contained Release build to `artifacts/browse`. Later runs reuse it until the sources or build inputs change. Composite ReadyToRun precompiles Starling and its dependencies together for the local CPU. This takes longer to publish and uses more disk space, but reduces startup time and keeps the CoreCLR JIT. Delete `artifacts/browse` before reusing the checkout on a different CPU.
+
+In picture view, Starling shows the first layout when the engine supplies one during loading. Scripts and images can change the picture before the page accepts input. Stop and Escape still cancel the load. Other input waits until loading ends.
 
 Picture view runs animation frames while you browse or type. CSS transitions and `requestAnimationFrame` callbacks continue when the pointer stops. Starling skips missed frames when painting or terminal output takes longer than the frame interval. Hover needs terminal motion tracking (mode 1003). Terminals that support [Kitty pointer shapes](https://sw.kovidgoyal.net/kitty/pointer-shapes/) (OSC 22) also change the mouse cursor.
 

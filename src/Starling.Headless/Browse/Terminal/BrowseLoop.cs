@@ -547,7 +547,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
             await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct);
             state = await RunEffectAsync(driver, screen, state, new BrowseEffect.OpenUrl(startUrl), placed: null, size, ct);
             var picture = await CurrentPictureAsync(driver, state, ct);
-            var placed = Draw(screen, state, picture, size);
+            var placed = Draw(screen, state, picture, size, loadingUrl: null);
             TerminalInput? pending = null;
             using var frames = new PeriodicTimer(PageDriver.FrameInterval);
             Task<bool>? tick = null;
@@ -573,7 +573,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
                         {
                             state = Apply(state, frame.Result, toTop: false, size);
                             picture = frame.Picture;
-                            placed = Draw(screen, state, picture, size);
+                            placed = Draw(screen, state, picture, size, loadingUrl: null);
                             screen.SetCursor(driver.Cursor);
                         }
                     }
@@ -593,7 +593,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
                     if (next is TerminalInput.Key { Value: BrowseKey.Text('n' or 'N') or BrowseKey.Named(NamedKey.Escape or NamedKey.Enter) })
                     {
                         _confirmClose = false;
-                        placed = Draw(screen, state, picture, size);
+                        placed = Draw(screen, state, picture, size, loadingUrl: null);
                     }
 
                     continue;
@@ -665,7 +665,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
                     }
 
                     _confirmClose = true;
-                    placed = Draw(screen, state, picture, size);
+                    placed = Draw(screen, state, picture, size, loadingUrl: null);
                     continue;
                 }
 
@@ -708,7 +708,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
                     picture = await CurrentPictureAsync(driver, state, ct);
                 }
 
-                placed = Draw(screen, state, picture, size);
+                placed = Draw(screen, state, picture, size, loadingUrl: null);
                 screen.SetCursor(placed is not null && state.Mode is BrowseMode.Browsing or BrowseMode.Typing
                     ? driver.Cursor : PageCursor.Default);
             }
@@ -846,14 +846,14 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
             : null;
 
     /// <summary>Returns where the picture went, or null when none is shown.</summary>
-    private PlacedPicture? Draw(TerminalScreen screen, BrowseState state, PagePicture? picture, TerminalSize size)
+    private PlacedPicture? Draw(TerminalScreen screen, BrowseState state, PagePicture? picture, TerminalSize size, string? loadingUrl)
     {
         var placed = state.View == BrowseView.Picture
             && picture is not null
             && PictureBox.Fit(size, picture.Width, picture.Height) is { } box
                 ? new PlacedPicture(picture, box)
                 : null;
-        screen.Draw(Render(state, size, null), placed);
+        screen.Draw(Render(state, size, loadingUrl), placed);
         return placed;
     }
 
@@ -889,7 +889,22 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
             var url = (effect as BrowseEffect.OpenUrl)?.Url ?? (effect as BrowseEffect.OpenTab)?.Request.Url;
             if (effect is not BrowseEffect.OpenTab { Request.Background: true })
             {
-                screen.Draw(Render(state.WithStatus(LoadingStatus), size, url ?? state.Outline.Url), placed);
+                var loading = state.WithStatus(LoadingStatus);
+                screen.Draw(Render(loading, size, url ?? state.Outline.Url), placed);
+                if (state.View == BrowseView.Picture)
+                {
+                    driver.LoadFrame = (address, picture) =>
+                    {
+                        // Process cancellation can leave the screen before the driver returns.
+                        lock (_loadLock)
+                        {
+                            if (_load == load && !load.IsCancellationRequested)
+                            {
+                                Draw(screen, loading, picture, size, address);
+                            }
+                        }
+                    };
+                }
             }
 
             screen.Report(ProgramStatus.Working(url is null ? "Loading page" : $"Loading {url}"));
@@ -907,6 +922,7 @@ internal sealed class BrowseLoop(TerminalSize initialSize)
         }
         finally
         {
+            driver.LoadFrame = null;
             lock (_loadLock)
             {
                 _load = null;

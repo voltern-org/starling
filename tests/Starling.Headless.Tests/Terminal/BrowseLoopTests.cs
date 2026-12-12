@@ -283,6 +283,32 @@ public sealed class BrowseLoopTests
     }
 
     [TestMethod]
+    public async Task Picture_view_shows_the_first_layout_while_loading_then_the_changed_page()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", """
+            <!doctype html><title>First</title><body style="background: red">
+            <script>
+              window.addEventListener('load', () => {
+                document.body.style.background = 'blue';
+                document.title = 'Loaded';
+              });
+            </script>
+            """);
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
+
+        var output = run.Output;
+        var idle = output.IndexOf(ProgramStatus.Idle, StringComparison.Ordinal);
+        var loading = new ScreenReplay(output[..idle]);
+        loading.Picture.Should().Be(new ShownPicture(1, Wide.Columns, Wide.Rows - 2));
+        loading.Lines[0].Should().Contain($"■  {home}");
+        loading.Lines[^1].Should().Be(BrowseLoop.LoadingStatus);
+        new ScreenReplay(output[idle..]).LastPicture.Should().Be(loading.Picture);
+        screen.Lines[0].Should().Contain("Loaded");
+    }
+
+    [TestMethod]
     public async Task The_picture_view_shows_no_picture_when_the_first_open_fails()
     {
         using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
