@@ -17,6 +17,8 @@
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeEngineModulesInPackage</TargetsForTfmSpecificBuildOutput>
     <TargetsForTfmSpecificDebugSymbolsInPackage>$(TargetsForTfmSpecificDebugSymbolsInPackage);IncludeEngineModuleSymbolsInPackage</TargetsForTfmSpecificDebugSymbolsInPackage>
+    <!-- Ships starling_vello under runtimes/<rid>/native/, so consumers need no Rust. -->
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);StarlingVelloAddNativeAssetsToPackage</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
   <ItemGroup>
     <!-- Private project references are bundled and stay out of the package

@@ -38,32 +38,6 @@
   </ItemGroup>
 
   <!--
-    Mac Catalyst falls back to iOS package assets. Native AOT links their static libraries,
-    and the Mac Catalyst linker rejects iOS objects. These come from the opt-in WebGPU
-    backend (wgpu-native and SDL), which the sample does not use.
-  -->
-  <Target Name="ExcludeIosStaticLibraries" AfterTargets="ResolvePackageAssets">
-    <ItemGroup>
-      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.Extension)' == '.a' And $([System.String]::new('%(NativeCopyLocalItems.Identity)').Contains('/runtimes/ios'))" />
-    </ItemGroup>
-  </Target>
-
-  <!-- Silk.NET binds SDL statically on Mac TFMs. Turn that path off so Native AOT compiles no SDL calls. -->
-  <ItemGroup>
-    <RuntimeHostConfigurationOption Include="SILK_NET_SDL_SDL_ENABLE_PINVOKE_OVERRIDE_0" Value="false" Trim="true" />
-  </ItemGroup>
-
-  <!--
-    The SDK still makes the linker require every __Internal P/Invoke it finds before compilation,
-    including the SDL calls the switch removed. No SDL library ships with the app.
-  -->
-  <Target Name="ExcludeSdlNativeSymbols" AfterTargets="_LoadLinkerOutput">
-    <ItemGroup>
-      <_ProcessedReferenceNativeSymbol Remove="@(_ProcessedReferenceNativeSymbol)" Condition="$([System.String]::new('%(Identity)').StartsWith('_SDL_'))" />
-    </ItemGroup>
-  </Target>
-
-  <!--
     The SDK keeps a stamp in the intermediate folder for each bundle file it has stripped or signed,
     and skips a file that is older than its stamp. A new bundle gets its libraries from the
     intermediate folder with their old times. Stamps from a deleted bundle would leave them

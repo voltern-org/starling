@@ -10,6 +10,12 @@ name: pack
 # the same native build as a standalone archive, and the last job attaches the
 # archives and their SHA-256 checksums to a GitHub Release for the tag.
 #
+# The vello jobs build the starling_vello native library once per platform:
+# osx-x64 cross-compiles on macOS arm64, and each other platform builds on its
+# own runner. Every pack job reads those builds through
+# StarlingVelloNativeRoot instead of running cargo, so each package carries the
+# same binaries and its consumers need no Rust.
+#
 # Publishing uses nuget.org Trusted Publishing, so no API key is stored. The
 # "starling-pack" policy on nuget.org names this repository and this file.
 # Renaming this file breaks publishing until the policy is updated.
@@ -36,36 +42,8 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  portable:
-    name: pack (portable)
-    needs: version
-    runs-on: ubuntu-24.04
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-      - name: Pack Starling.Engine
-        run: dotnet pack src/Starling.Package -c Release -o artifacts/packages -p:Version=$VERSION
-      - name: Pack Starling.Mcp.Browser
-        run: dotnet pack src/Starling.Mcp.Browser.Package -c Release -o artifacts/packages -p:Version=$VERSION
-      - name: Check the Starling.Mcp.Browser package installs and runs
-        run: tools/check-mcp-browser-package.sh artifacts/packages $VERSION
-      - name: Pack Starling.any
-        run: dotnet pack src/Starling.Headless -c Release -r any -p:PublishAot=false -o artifacts/packages -p:Version=$VERSION
-      - uses: actions/upload-artifact@v7
-        with:
-          name: package-portable
-          path: artifacts/packages/
-          if-no-files-found: error
-
-  native:
-    name: pack (${{ matrix.rid }})
-    needs: version
+  vello:
+    name: vello (${{ matrix.rid }})
     strategy:
       fail-fast: false
       matrix:
@@ -76,15 +54,37 @@ jobs:
             os: ubuntu-24.04-arm
           - rid: osx-arm64
             os: macos-15
+          - rid: osx-x64
+            os: macos-15
+            target: x86_64-apple-darwin
           - rid: win-x64
             os: windows-2025
+          - rid: win-arm64
+            os: windows-11-arm
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # A release builds from a clean cargo cache.
+      - uses: ./.github/actions/build-vello
+        with:
+          rid: ${{ matrix.rid }}
+          target: ${{ matrix.target }}
+          cache: 'false'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vello-${{ matrix.rid }}
+          path: artifacts/vello/
+          if-no-files-found: error
+
+  portable:
+    name: pack (portable)
+    needs: [version, vello]
+    runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      STANDALONE: starling-${{ needs.version.outputs.version }}-${{ matrix.rid }}
+      StarlingVelloNativeRoot: ${{ github.workspace }}/artifacts/vello
+      # Starling.Engine and Starling.any serve every platform, so each library must be present.
+      StarlingVelloRequireAllRuntimeIdentifiers: 'true'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -92,6 +92,66 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: vello-*
+          path: artifacts/vello
+          merge-multiple: true
+      - name: Pack Starling.Engine
+        run: dotnet pack src/Starling.Package -c Release -o artifacts/packages -p:Version=$VERSION
+      - name: Pack Starling.Mcp.Browser
+        run: dotnet pack src/Starling.Mcp.Browser.Package -c Release -o artifacts/packages -p:Version=$VERSION
+      - name: Check the Starling.Mcp.Browser package installs and runs
+        run: tools/check-mcp-browser-package.sh artifacts/packages $VERSION
+      - name: Pack Starling.any
+        run: dotnet pack src/Starling.Headless -c Release -r any -p:PublishAot=false -o artifacts/packages -p:Version=$VERSION
+      - name: Check the packages carry starling_vello for every platform
+        run: tools/check-vello-native-assets.sh artifacts/packages $VERSION
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-portable
+          path: artifacts/packages/
+          if-no-files-found: error
+
+  native:
+    name: pack (${{ matrix.rid }})
+    needs: [version, vello]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-24.04
+            vello: libstarling_vello.so
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+            vello: libstarling_vello.so
+          - rid: osx-arm64
+            os: macos-15
+            vello: libstarling_vello.dylib
+          - rid: win-x64
+            os: windows-2025
+            vello: starling_vello.dll
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      STANDALONE: starling-${{ needs.version.outputs.version }}-${{ matrix.rid }}
+      StarlingVelloNativeRoot: ${{ github.workspace }}/artifacts/vello
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: vello-*
+          path: artifacts/vello
+          merge-multiple: true
       - name: Install the native toolchain (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang
@@ -110,12 +170,14 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then tool="$tool.cmd"; fi
           "$tool" render "$RUNNER_TEMP/page.html" -o "$RUNNER_TEMP/tool.png"
           test -s "$RUNNER_TEMP/tool.png"
+          test -n "$(find "$RUNNER_TEMP/starling-tool/.store" -name '${{ matrix.vello }}')"
       - name: Publish the standalone build
         run: dotnet publish src/Starling.Headless -c Release -r ${{ matrix.rid }} -o "artifacts/standalone/$STANDALONE" -p:Version=$VERSION
       - name: Check the standalone build runs
         run: |
           "artifacts/standalone/$STANDALONE/starling" render "$RUNNER_TEMP/page.html" -o "$RUNNER_TEMP/standalone.png"
           test -s "$RUNNER_TEMP/standalone.png"
+          test -f "artifacts/standalone/$STANDALONE/${{ matrix.vello }}"
       # tar keeps the executable bit, which a zip made here would drop.
       - name: Archive the standalone build (tar.gz)
         if: runner.os != 'Windows'

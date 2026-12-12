@@ -50,7 +50,7 @@ STARLING_MCP_URL=http://127.0.0.1:4078/mcp tools/run-maui-browser.sh
 
 ## Native AOT
 
-The Native AOT publish excludes the iOS static libraries of the opt-in WebGPU backend and turns off Silk.NET's static SDL binding. Mac Catalyst would otherwise link those iOS libraries and fail. To drop the SDL symbols, the project edits `_ProcessedReferenceNativeSymbol`, a private item of the Mac Catalyst SDK. An SDK update can break this.
+Install stable Rust with Cargo and the Xcode command line tools. The project bundles the macOS arm64 `libstarling_vello.dylib` for CPU paint and image codecs. The Mac Catalyst SDK signs it with the app.
 
 ## Limits
 

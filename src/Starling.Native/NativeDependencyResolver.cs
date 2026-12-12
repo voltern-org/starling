@@ -3,12 +3,9 @@ using System.Runtime.InteropServices;
 
 namespace Starling.Native;
 
-/// <summary>Loads libwasmtime from the folder that holds this shared library.</summary>
-/// <remarks>
-/// A NativeAOT shared library probes the host executable's folder, so without this
-/// the host would have to ship libwasmtime beside itself rather than beside us.
-/// </remarks>
-internal static unsafe partial class WasmtimeResolver
+/// <summary>Native AOT probes the host executable's folder. The host can load
+/// Starling and its dependencies from a different folder.</summary>
+internal static unsafe partial class NativeDependencyResolver
 {
     private static int s_registered;
 
@@ -25,13 +22,14 @@ internal static unsafe partial class WasmtimeResolver
             return;
         }
 
-        var candidate = Path.Combine(folder, "libwasmtime.dylib");
         DllImportResolver resolver = (name, _, _) =>
-            name == "wasmtime" && NativeLibrary.TryLoad(candidate, out var handle) ? handle : IntPtr.Zero;
+            name is "wasmtime" or "starling_vello" && NativeLibrary.TryLoad(Path.Combine(folder, $"lib{name}.dylib"), out var handle)
+                ? handle : IntPtr.Zero;
 
         // Starling.Bindings calls libwasmtime directly as well as through Wasmtime.Dotnet.
         NativeLibrary.SetDllImportResolver(typeof(Wasmtime.Engine).Assembly, resolver);
         NativeLibrary.SetDllImportResolver(typeof(Starling.Bindings.WebAssemblyBinding).Assembly, resolver);
+        NativeLibrary.SetDllImportResolver(typeof(Starling.Paint.Painter).Assembly, resolver);
     }
 
     private static string? OwnFolder()

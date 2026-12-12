@@ -1,0 +1,118 @@
+<Project>
+  <!--
+    Places the starling_vello libraries from VelloNative.targets in the publish
+    and pack output of a project that references Starling.Paint. The root
+    Directory.Build.targets imports this file into every project. It finds the
+    libraries by their runtimes/<rid>/native/ target path, because only that
+    metadata survives the transfer from a referenced project.
+
+    - A publish for one runtime identifier (RID) gets that platform's library
+      beside the app, where Native AOT and the .NET host look for it. Mac
+      Catalyst gets the macOS library.
+    - A portable or "any" publish keeps each library under
+      runtimes/<rid>/native/ and lists it in the deps.json file. The SDK lists
+      native files there only for packages, not for project references.
+    - A package project adds the libraries to the package under
+      runtimes/<rid>/native/ through StarlingVelloAddNativeAssetsToPackage.
+
+    Set StarlingVelloRequireAllRuntimeIdentifiers to true to fail when a
+    platform in StarlingVelloRuntimeIdentifiers has no library.
+  -->
+  <PropertyGroup>
+    <StarlingVelloRuntimeIdentifiers>linux-x64;linux-arm64;osx-arm64;osx-x64;win-x64;win-arm64</StarlingVelloRuntimeIdentifiers>
+    <_StarlingVelloPortable Condition="'$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == 'any'">true</_StarlingVelloPortable>
+    <!-- Mac Catalyst loads the macOS library of the same architecture. -->
+    <_StarlingVelloAssetRid>$(RuntimeIdentifier)</_StarlingVelloAssetRid>
+    <_StarlingVelloAssetRid Condition="$(RuntimeIdentifier.StartsWith('maccatalyst-'))">osx-$(RuntimeIdentifier.Substring(12))</_StarlingVelloAssetRid>
+    <_StarlingVelloAssetPattern>^runtimes[\\/][^\\/]+[\\/]native[\\/](libstarling_vello\.so|libstarling_vello\.dylib|starling_vello\.dll)$</_StarlingVelloAssetPattern>
+  </PropertyGroup>
+
+  <Target Name="StarlingVelloCollectNativeAssets" DependsOnTargets="GetCopyToPublishDirectoryItems">
+    <ItemGroup>
+      <_StarlingVelloCandidate Include="@(_SourceItemsToCopyToPublishDirectory)"
+                                 Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(_SourceItemsToCopyToPublishDirectory.TargetPath)', '$(_StarlingVelloAssetPattern)'))" />
+      <!-- The same file can arrive through several project references. Catalyst
+           rewrites each dylib in parallel, so it must see each path only once. -->
+      <_StarlingVelloNativeAsset Include="@(_StarlingVelloCandidate->Distinct())" />
+      <_StarlingVelloNativeAsset StarlingVelloRid="$([System.String]::Copy('%(TargetPath)').Replace('\', '/').Split('/')[1])" />
+      <_StarlingVelloRequiredRid Include="$(StarlingVelloRuntimeIdentifiers)" Condition="'$(StarlingVelloRequireAllRuntimeIdentifiers)' == 'true'" />
+      <_StarlingVelloRequiredRid Remove="@(_StarlingVelloNativeAsset->'%(StarlingVelloRid)')" />
+    </ItemGroup>
+    <Error Condition="'@(_StarlingVelloRequiredRid)' != ''"
+           Text="The starling_vello native library is missing for @(_StarlingVelloRequiredRid, ', '). Set StarlingVelloNativeRoot to a folder that holds runtimes/&lt;rid&gt;/native/ for each of $(StarlingVelloRuntimeIdentifiers)." />
+  </Target>
+
+  <Target Name="StarlingVelloPlaceRidPublishAssets" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="StarlingVelloCollectNativeAssets"
+          Condition="'$(_StarlingVelloPortable)' != 'true'">
+    <ItemGroup>
+      <_StarlingVelloRidAsset Include="@(_StarlingVelloNativeAsset)" Condition="'%(_StarlingVelloNativeAsset.StarlingVelloRid)' == '$(_StarlingVelloAssetRid)'" />
+      <ResolvedFileToPublish Remove="@(_StarlingVelloNativeAsset)" />
+      <ResolvedFileToPublish Include="@(_StarlingVelloRidAsset)"
+                             TargetPath="%(_StarlingVelloRidAsset.Filename)%(_StarlingVelloRidAsset.Extension)"
+                             RelativePath="%(_StarlingVelloRidAsset.Filename)%(_StarlingVelloRidAsset.Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+    <Error Condition="'@(_StarlingVelloNativeAsset)' != '' and '@(_StarlingVelloRidAsset)' == ''"
+           Text="The starling_vello native library is missing for $(_StarlingVelloAssetRid). Found: @(_StarlingVelloNativeAsset->'%(StarlingVelloRid)', ', '). Build on a $(_StarlingVelloAssetRid) machine or set StarlingVelloNativeRoot to a folder that holds runtimes/$(_StarlingVelloAssetRid)/native/." />
+  </Target>
+
+  <!-- The build deps.json lists no runtimes/ files, so a portable publish writes its own. -->
+  <Target Name="StarlingVelloUsePublishDepsFile" AfterTargets="_ComputeUseBuildDependencyFile" DependsOnTargets="StarlingVelloCollectNativeAssets"
+          Condition="'$(_StarlingVelloPortable)' == 'true'">
+    <PropertyGroup Condition="'@(_StarlingVelloNativeAsset)' != ''">
+      <_UseBuildDependencyFile>false</_UseBuildDependencyFile>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="StarlingVelloAddDepsRuntimeTargets" AfterTargets="GeneratePublishDependencyFile"
+          Condition="'$(_StarlingVelloPortable)' == 'true' and '@(_StarlingVelloNativeAsset)' != '' and '$(GenerateDependencyFile)' == 'true' and '$(_UseBuildDependencyFile)' != 'true'">
+    <StarlingVelloAddRuntimeTargets DepsFile="$(IntermediateDepsFilePath)" Assets="@(_StarlingVelloNativeAsset)" />
+  </Target>
+
+  <Target Name="StarlingVelloAddNativeAssetsToPackage" DependsOnTargets="StarlingVelloCollectNativeAssets">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(_StarlingVelloNativeAsset)" PackagePath="runtimes/%(_StarlingVelloNativeAsset.StarlingVelloRid)/native/%(_StarlingVelloNativeAsset.Filename)%(_StarlingVelloNativeAsset.Extension)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    Adds runtimeTargets for the libraries to the Starling.Paint entry of a
+    deps.json file. The .NET host then loads runtimes/<rid>/native/ for its own
+    platform. String edits keep the task free of assembly references, so it
+    compiles in every MSBuild host.
+  -->
+  <UsingTask TaskName="StarlingVelloAddRuntimeTargets" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <DepsFile ParameterType="System.String" Required="true" />
+      <Assets ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        string text = File.ReadAllText(DepsFile);
+        int library = text.IndexOf("\"Starling.Paint/", StringComparison.Ordinal);
+        int open = library < 0 ? -1 : text.IndexOf('{', library);
+        if (open < 0 || text.Substring(open + 1).TrimStart().StartsWith("}", StringComparison.Ordinal))
+        {
+            Log.LogError("{0} has no Starling.Paint entry to list the starling_vello libraries in.", DepsFile);
+            return false;
+        }
+        var entries = new StringBuilder();
+        foreach (ITaskItem asset in Assets)
+        {
+            string path = asset.GetMetadata("TargetPath").Replace('\\', '/');
+            if (text.IndexOf("\"" + path + "\"", StringComparison.Ordinal) >= 0)
+            {
+                continue;
+            }
+            entries.Append(entries.Length == 0 ? "" : ",");
+            entries.AppendFormat("\"{0}\":{{\"rid\":\"{1}\",\"assetType\":\"native\"}}", path, asset.GetMetadata("StarlingVelloRid"));
+        }
+        if (entries.Length > 0)
+        {
+            File.WriteAllText(DepsFile, text.Insert(open + 1, "\"runtimeTargets\":{" + entries + "},"));
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

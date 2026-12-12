@@ -1,0 +1,4 @@
+<Project>
+  <!-- Places Starling.Paint's native library in the publish and pack output of the projects that reference it. -->
+  <Import Project="src/Starling.Paint/VelloNativeAssets.targets" />
+</Project>

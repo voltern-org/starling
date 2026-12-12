@@ -6,9 +6,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Starling.Paint.Tests" />
     <InternalsVisibleTo Include="Starling.Paint.NeutralStub" />
-    <!-- The frame-replay benchmark constructs the CPU ImageSharpBackend
-         directly so it can time raster as its own phase and reuse one backend
-         across frames (deterministic, host-independent). Same seam Gui uses. -->
+    <!-- Frame replay reuses one VelloBackend to measure raster time separately. -->
     <InternalsVisibleTo Include="Starling.Bench" />
   </ItemGroup>
   <ItemGroup>
@@ -19,6 +17,7 @@
     <ProjectReference Include="..\Starling.Css\Starling.Css.csproj" />
   </ItemGroup>
   <Import Project="PaintDependencies.props" />
+  <Import Project="VelloNative.targets" />
   <ItemGroup>
     <!-- Bundled fonts. EmbeddedResource (not None+CopyToOutputDirectory) so the
          font ships inside Starling.Paint.dll and survives single-file publish

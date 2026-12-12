@@ -175,7 +175,8 @@ internal sealed class TextPathRenderer(DrawingCanvas? canvas, PointF origin, Bru
     public TextDecorations EnabledDecorations() => TextDecorations.None;
 
     public void SetDecoration(TextDecorations textDecorations, Vector2 start, Vector2 end, float thickness,
-        ReadOnlyMemory<float> intersections) { }
+        ReadOnlyMemory<float> intersections)
+    { }
 
     private PointF At(Vector2 point) => new(point.X + origin.X, point.Y + origin.Y);
 

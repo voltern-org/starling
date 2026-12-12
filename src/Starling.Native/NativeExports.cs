@@ -28,7 +28,7 @@ public static unsafe partial class NativeExports
     {
         try
         {
-            WasmtimeResolver.Register();
+            NativeDependencyResolver.Register();
             var page = new PageSession(new RenderOptions(new ViewportSize(width, height), 16));
             var handle = (IntPtr)Interlocked.Increment(ref s_lastHandle);
             s_sessions[handle] = new NativeSession(page);

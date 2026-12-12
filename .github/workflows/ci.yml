@@ -31,6 +31,8 @@ jobs:
           # global.json pins the SDK.
           # Install from it so CI always matches the repo's pinned SDK.
           global-json-file: global.json
+      # Runs before the budgeted Build step, which then finds starling_vello up to date.
+      - uses: ./.github/actions/build-vello
       - name: Restore (locked)
         run: dotnet restore --locked-mode
       - name: Build
@@ -82,6 +84,7 @@ jobs:
           global-json-file: global.json
       - name: Install native codec libs
         run: sudo apt-get update && sudo apt-get install -y libturbojpeg libavif16
+      - uses: ./.github/actions/build-vello
       - name: Test (Codecs)
         run: dotnet test tests/Starling.Codecs.Tests -c Debug
 
@@ -102,12 +105,14 @@ jobs:
         run: dotnet format --verify-no-changes
       - name: interop seam policy — confine native interop
         # Native LibraryImport is confined to Starling.Codecs (image decode),
-        # which the list omits, and to WasmtimeNative.cs in Starling.Bindings
-        # (the libwasmtime C API), which the grep excludes. Every other engine
-        # project stays P/Invoke-free. CPU paint uses managed ImageSharp.Drawing.
+        # which the list omits, to WasmtimeNative.cs in Starling.Bindings
+        # (the libwasmtime C API), which the grep excludes, and to the two
+        # VelloNative files in Starling.Paint (the starling_vello library),
+        # which the second grep allows by path. Every other engine project
+        # stays P/Invoke-free.
         run: |
           set -e
-          ! grep -rn --include='*.cs' --exclude='WasmtimeNative.cs' 'DllImport\|LibraryImport' \
+          violations=$(grep -rn --include='*.cs' --exclude='WasmtimeNative.cs' 'DllImport\|LibraryImport' \
               src/Starling.Common/   \
               src/Starling.Url/      \
               src/Starling.Net/      \
@@ -120,8 +125,12 @@ jobs:
               src/Starling.Js/       \
               src/Starling.Js.Hosting/    \
               src/Starling.Bindings/ \
-              src/Starling.Loop/     \
-              src/Starling.Engine/
+              src/Starling.Engine/   \
+            | grep -v -e '^src/Starling\.Paint/Vello/VelloNative\.cs:' -e '^src/Starling\.Paint/Vello/VelloNative\.Codecs\.cs:' || true)
+          if [ -n "$violations" ]; then
+            echo "$violations"
+            exit 1
+          fi
 
   # Live-network rendering checks. Opt-in via
   # STARLING_ALLOW_NETWORK=1 so the main matrix is not at the mercy of
@@ -144,6 +153,7 @@ jobs:
         with:
           # Match the SDK pinned in global.json.
           global-json-file: global.json
+      - uses: ./.github/actions/build-vello
       - name: Restore (locked)
         run: dotnet restore --locked-mode
       - name: Build

@@ -1,0 +1,76 @@
+name: Build starling_vello
+description: >-
+  Builds the starling_vello native library from src/Starling.Paint/Native with
+  stable Rust. libwebp in the crate needs the runner's C compiler, which must
+  also target the Rust target. With a runtime identifier, the step copies the
+  library to artifacts/vello/runtimes/<rid>/native/, the layout
+  StarlingVelloNativeRoot reads.
+inputs:
+  rid:
+    description: Runtime identifier of the library, such as linux-x64. Empty builds without copying.
+    default: ''
+  target:
+    description: Rust target triple for a cross build, such as x86_64-apple-darwin. Empty builds for the runner.
+    default: ''
+  cache:
+    description: Restore and save the cargo registry and target folder.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Install stable Rust
+      id: rust
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        # Some runner images, such as windows-11-arm, have no Rust.
+        if ! command -v rustup >/dev/null; then
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            arch=$([ "$RUNNER_ARCH" = "ARM64" ] && echo aarch64 || echo x86_64)
+            curl -sSfLo "$RUNNER_TEMP/rustup-init.exe" "https://win.rustup.rs/$arch"
+            "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal --default-toolchain none
+            cygpath -w "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          else
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
+        rustup toolchain install stable --profile minimal --no-self-update
+        rustup default stable
+        if [ -n "$TARGET" ]; then
+          rustup target add "$TARGET"
+        fi
+        echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+    - name: Cache cargo output
+      if: inputs.cache == 'true'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          src/Starling.Paint/Native/target/
+        key: vello-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('src/Starling.Paint/Native/Cargo.lock') }}
+    # Without a target, this is the command VelloNative.targets runs, so the
+    # Starling.Paint build then finds the output up to date.
+    - name: Build starling_vello
+      shell: bash
+      working-directory: src/Starling.Paint/Native
+      env:
+        TARGET: ${{ inputs.target }}
+      run: cargo build --locked --release --target-dir target ${TARGET:+--target "$TARGET"}
+    - name: Stage starling_vello for ${{ inputs.rid }}
+      if: inputs.rid != ''
+      shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        TARGET: ${{ inputs.target }}
+      run: |
+        case "$RID" in
+          win-*) file=starling_vello.dll ;;
+          osx-*) file=libstarling_vello.dylib ;;
+          *) file=libstarling_vello.so ;;
+        esac
+        mkdir -p "artifacts/vello/runtimes/$RID/native"
+        cp "src/Starling.Paint/Native/target/${TARGET:+$TARGET/}release/$file" "artifacts/vello/runtimes/$RID/native/"

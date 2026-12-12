@@ -1,0 +1,54 @@
+<Project>
+  <!--
+    Supplies the starling_vello native library to Starling.Paint and the
+    projects that reference it.
+
+    By default, cargo builds Native/ for the host platform, which needs stable
+    Rust and a C compiler. Set StarlingVelloNativeRoot to a folder that holds
+    prebuilt runtimes/<rid>/native/ libraries to use them and skip cargo. The
+    release workflow does this, so every package carries the same binaries.
+
+    Build output gets the host library beside the assemblies. Publish and pack
+    output get every library under runtimes/<rid>/native/, and
+    VelloNativeAssets.targets then places them for the consuming project.
+  -->
+  <PropertyGroup>
+    <StarlingVelloCrateDir>$(MSBuildThisFileDirectory)Native/</StarlingVelloCrateDir>
+    <_StarlingVelloHostRid>$(NETCoreSdkPortableRuntimeIdentifier)</_StarlingVelloHostRid>
+    <_StarlingVelloHostFile Condition="$(_StarlingVelloHostRid.StartsWith('win'))">starling_vello.dll</_StarlingVelloHostFile>
+    <_StarlingVelloHostFile Condition="$(_StarlingVelloHostRid.StartsWith('osx'))">libstarling_vello.dylib</_StarlingVelloHostFile>
+    <_StarlingVelloHostFile Condition="'$(_StarlingVelloHostFile)' == ''">libstarling_vello.so</_StarlingVelloHostFile>
+    <!-- The cargo output holds thousands of files; keep them out of the default item globs. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Native/target/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- Runs before AssignTargetPaths so the items below take part in every
+       copy, including the GetCopyTo*DirectoryItems calls of referencing projects. -->
+  <Target Name="StarlingVelloResolveNative" BeforeTargets="AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup Condition="'$(StarlingVelloNativeRoot)' != ''">
+      <_StarlingVelloLibrary Include="$(StarlingVelloNativeRoot)/runtimes/*/native/libstarling_vello.so;$(StarlingVelloNativeRoot)/runtimes/*/native/libstarling_vello.dylib;$(StarlingVelloNativeRoot)/runtimes/*/native/starling_vello.dll" />
+      <_StarlingVelloLibrary StarlingVelloRid="$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))))" />
+    </ItemGroup>
+    <Error Condition="'$(StarlingVelloNativeRoot)' != '' and '@(_StarlingVelloLibrary)' == ''"
+           Text="StarlingVelloNativeRoot is '$(StarlingVelloNativeRoot)', but it has no runtimes/&lt;rid&gt;/native/ starling_vello library." />
+
+    <!-- cargo resolves .cargo/config.toml from its working directory, so it runs in the crate. -->
+    <Exec Condition="'$(StarlingVelloNativeRoot)' == ''" Command="cargo --version" WorkingDirectory="$(StarlingVelloCrateDir)"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_StarlingVelloCargoExitCode" />
+    </Exec>
+    <Error Condition="'$(StarlingVelloNativeRoot)' == '' and '$(_StarlingVelloCargoExitCode)' != '0'"
+           Text="Starling.Paint builds the starling_vello native library with cargo, which was not found. Install stable Rust from https://rustup.rs and a C compiler, or set StarlingVelloNativeRoot to a folder of prebuilt runtimes/&lt;rid&gt;/native/ libraries." />
+    <Exec Condition="'$(StarlingVelloNativeRoot)' == ''" Command="cargo build --locked --release --target-dir &quot;$(StarlingVelloCrateDir)target&quot;" WorkingDirectory="$(StarlingVelloCrateDir)" />
+    <ItemGroup Condition="'$(StarlingVelloNativeRoot)' == ''">
+      <_StarlingVelloLibrary Include="$(StarlingVelloCrateDir)target/release/$(_StarlingVelloHostFile)" StarlingVelloRid="$(_StarlingVelloHostRid)" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <None Include="@(_StarlingVelloLibrary)" TargetPath="runtimes/%(_StarlingVelloLibrary.StarlingVelloRid)/native/%(_StarlingVelloLibrary.Filename)%(_StarlingVelloLibrary.Extension)"
+            CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+      <None Include="@(_StarlingVelloLibrary)" Condition="'%(_StarlingVelloLibrary.StarlingVelloRid)' == '$(_StarlingVelloHostRid)'" TargetPath="%(_StarlingVelloLibrary.Filename)%(_StarlingVelloLibrary.Extension)"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" Visible="false" />
+    </ItemGroup>
+  </Target>
+</Project>

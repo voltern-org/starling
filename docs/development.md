@@ -73,14 +73,14 @@ ReadyToRun retains intermediate language (IL) and JIT fallback. Add `-p:PublishR
 
 The engine package depends on the Six Labors preview of `SixLabors.Fonts` for variable-weight composite glyphs. To restore an engine package built from this checkout in another project, add the `sixlabors` source and its package mapping from [nuget.config](../nuget.config) to that project’s NuGet configuration.
 
-Two projects produce the published packages. They share the version in [Directory.Build.props](../Directory.Build.props).
+By default a local pack includes `starling_vello` for the build machine only. To pack prebuilt libraries, pass `-p:StarlingVelloNativeRoot=/absolute/path` with one file per `runtimes/<rid>/native/` directory under that path. Set `-p:StarlingVelloRequireAllRuntimeIdentifiers=true` to check the release set. The [release workflow](../.github/workflows/pack.yml) collects these files before packing. Package consumers need no Rust compiler.
 
 | Package | Project | Contents |
 |---|---|---|
 | `Starling.Engine` | [Starling.Package](../src/Starling.Package/Starling.Package.csproj) | Engine assemblies for embedding, with XML docs. The engine modules, including RegExp, are bundled in one package. |
 | `Starling` | [Starling.Headless](../src/Starling.Headless/Starling.Headless.csproj) | The `starling` .NET tool. It is a pointer package that names one package per platform. |
 | `Starling.linux-x64`, `Starling.linux-arm64`, `Starling.osx-arm64`, `Starling.win-x64` | Starling.Headless | The native `starling` executable for one platform. |
-| `Starling.any` | Starling.Headless | The framework-dependent tool for every other platform. It needs the .NET 11 runtime. |
+| `Starling.any` | Starling.Headless | The framework-dependent tool. It needs .NET 11 and a bundled native library for the host platform. |
 
 ```bash
 dotnet pack src/Starling.Package -c Release -o artifacts/packages
