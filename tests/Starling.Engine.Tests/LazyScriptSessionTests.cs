@@ -191,14 +191,16 @@ public sealed class LazyScriptSessionTests
     {
         using var server = RoutedHttpServer.Start();
         var page = server.Page("/page", "<title></title>" + script);
-        await using var session = new PageSession();
+        // Appending the script enters the runtime directly, outside the session's queue.
+        var clock = new ManualPageClock();
+        await using var session = new PageSession(clock);
         (await session.NavigateLoadedAsync(page)).IsOk.Should().BeTrue();
         var document = (await session.PageAsync()).Document;
 
         var inserted = document.CreateElement("script");
         inserted.TextContent = "window.runs = (window.runs || 0) + 1; document.title = runs + ' ' + document.readyState;";
         document.Body!.AppendChild(inserted);
-        var state = await session.AdvanceAsync();
+        var state = await session.AdvanceAsync(clock, 16);
 
         state.Title.Should().Be("1 complete");
     }

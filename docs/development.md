@@ -35,6 +35,18 @@ On first use, `ImageDecodeSupport` checks for a registered AVIF decoder on macOS
 
 Tests use MSTest on Microsoft Testing Platform. See [tests](../tests/README.md) for targeted runs and optional corpora, and [benchmarks](../bench/README.md) for performance checks. Missing upstream corpora can produce inconclusive tests, so a passing run does not establish full coverage.
 
+## Check CI time budgets
+
+The [macOS CI job](../.github/workflows/ci.yml) builds Release once. It times restore, compilation, non-E2E tests, E2E tests and the golden-image rerun separately. The non-E2E step reuses the Release binaries with the [suite settings](../tests/NonE2E.runsettings).
+
+The first 10 successful `main` pushes with all five timings calibrate the check. Pull requests use the same history but do not contribute samples. During calibration, timing overruns only warn. After calibration:
+
+- A stage fails the job if it exceeds its [committed budget](../tools/ci_timing.py).
+- A stage warns at 90% of its budget or 15% above its median for the previous 10 successful runs.
+- Adding tests does not raise a budget. Lower budgets after sustained improvements. Increases require explicit review.
+
+Open the Actions summary for project durations, test counts and the 20 slowest tests. The golden-image rerun does not count tests twice. Overlapping Engine hosts count once for wall time.
+
 ## Publish a native CLI
 
 A publish with a runtime identifier compiles `starling` ahead of time (AOT) into a native executable. The target needs no .NET runtime. For macOS on Apple silicon:

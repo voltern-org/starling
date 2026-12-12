@@ -14,6 +14,9 @@ concurrency:
 jobs:
   build:
     name: build-and-test (${{ matrix.os }})
+    permissions:
+      contents: read
+      actions: read
     strategy:
       matrix:
         os: [macos-15]
@@ -31,9 +34,13 @@ jobs:
       - name: Restore (locked)
         run: dotnet restore --locked-mode
       - name: Build
+        id: compile
         run: dotnet build --no-restore -c Release
-      - name: Test (unit)
-        run: dotnet test --no-build -c Release --logger "trx;LogFileName=test.trx"
+      - name: Test (non-E2E)
+        run: dotnet test tests/NonE2E.proj --no-build -c Release --settings tests/NonE2E.runsettings --logger "trx;LogFileName=test.trx"
+      - name: Test (E2E)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: dotnet test tests/Starling.E2E --no-build -c Release --logger "trx;LogFileName=test.trx"
       - name: Test (golden-image)
         run: dotnet test --no-build -c Release --filter Category=GoldenImage
       - name: Upload test results
@@ -42,6 +49,13 @@ jobs:
         with:
           name: test-results-${{ matrix.os }}
           path: '**/*.trx'
+      - name: Check time budgets
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_JOB: build-and-test (${{ matrix.os }})
+          BUILD_STATUS: ${{ job.status }}
+        run: python3 tools/ci_timing.py
 
   idlgen:
     name: idlgen (linux)
@@ -78,6 +92,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+      - name: Test CI time budgets
+        run: python3 -m unittest discover -s tools -p test_ci_timing.py
       - uses: actions/setup-dotnet@v6
         with:
           # Match the SDK pinned in global.json.
