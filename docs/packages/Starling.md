@@ -83,18 +83,18 @@ Each [GitHub release](https://github.com/voltern-org/starling/releases) has a na
 3. Extract the archive. It holds a `starling-<version>-<platform>` folder with the `starling` executable, its native libraries and the license notices. Keep these files together.
 4. Add that folder to `PATH` in the shell's startup file, then run `starling --version`.
 
-On macOS, with the archive for version 0.8.0:
+On macOS, with the archive for version 0.9.0:
 
 ```bash
 mkdir -p ~/.local/opt
-tar -xzf starling-0.8.0-osx-arm64.tar.gz -C ~/.local/opt
-export PATH="$HOME/.local/opt/starling-0.8.0-osx-arm64:$PATH"
+tar -xzf starling-0.9.0-osx-arm64.tar.gz -C ~/.local/opt
+export PATH="$HOME/.local/opt/starling-0.9.0-osx-arm64:$PATH"
 ```
 
 If macOS refuses to open `starling` because it cannot check the developer, remove the download mark from the folder:
 
 ```bash
-xattr -dr com.apple.quarantine ~/.local/opt/starling-0.8.0-osx-arm64
+xattr -dr com.apple.quarantine ~/.local/opt/starling-0.9.0-osx-arm64
 ```
 
 ## Complete commands with Tab
