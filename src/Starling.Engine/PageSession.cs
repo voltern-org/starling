@@ -876,8 +876,6 @@ public sealed partial class PageSession : IAsyncDisposable
         _displayList.Clear();
         _hitIndex.Clear();
         _retainedFrame = null;
-        _animatedInk.Clear();
-        _nextAnimatedInk.Clear();
         _renderedInputs = null;
         _styledInputs = null;
         _repaintControls.Clear();
