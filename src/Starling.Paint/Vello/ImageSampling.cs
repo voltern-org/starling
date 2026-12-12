@@ -186,15 +186,24 @@ internal sealed class ImageSampler : Brush
             var blocks = MemoryMarshal.Cast<Rgba32, Vector<uint>>(source);
             var output = MemoryMarshal.Cast<Rgba32, Vector<uint>>(destination);
             var mask = new Vector<uint>(BitConverter.IsLittleEndian ? 0xff000000u : 0xffu);
-            for (var block = 0; block < blocks.Length; block++)
+            for (var block = 0; block < blocks.Length; block++, i += Vector<uint>.Count)
             {
                 var pixels = blocks[block];
                 var alpha = pixels & mask;
+                if (alpha == Vector<uint>.Zero)
+                {
+                    continue;
+                }
+
                 if (alpha == mask)
                 {
                     output[block] = pixels;
                 }
-                else if (alpha != Vector<uint>.Zero)
+                else if ((output[block] & mask) == mask)
+                {
+                    output[block] = BlendOpaque(pixels, output[block]) | mask;
+                }
+                else
                 {
                     var end = i + Vector<uint>.Count;
                     for (var j = i; j < end; j++)
@@ -205,8 +214,6 @@ internal sealed class ImageSampler : Brush
                         }
                     }
                 }
-
-                i += Vector<uint>.Count;
             }
         }
 
@@ -217,6 +224,27 @@ internal sealed class ImageSampler : Brush
                 PixelBlend.Over(ref destination[i], source[i], coverage[i] * scale);
             }
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector<uint> BlendOpaque(Vector<uint> source, Vector<uint> destination)
+    {
+        // Each 16-bit lane holds one channel. Pair R with B and G with A.
+        var alpha = BitConverter.IsLittleEndian ? source >> 24 : source & new Vector<uint>(255);
+        var weights = Vector.AsVectorUInt16(alpha | (alpha << 16));
+        var foreground = Vector.AsVectorUInt16(source);
+        var background = Vector.AsVectorUInt16(destination);
+        var low = new Vector<ushort>(255);
+        var even = BlendPair(foreground & low, background & low, weights);
+        var odd = BlendPair(foreground >> 8, background >> 8, weights);
+        return Vector.AsVectorUInt32(even | (odd << 8));
+    }
+
+    private static Vector<ushort> BlendPair(Vector<ushort> source, Vector<ushort> destination, Vector<ushort> alpha)
+    {
+        // With an opaque destination the divisor is 255. Round to nearest without division.
+        var sum = (source * alpha) + (destination * (new Vector<ushort>(255) - alpha)) + new Vector<ushort>(128);
+        return (sum + (sum >> 8)) >> 8;
     }
 
     internal Rgba32 Sample(int x, int y)
