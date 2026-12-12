@@ -1,0 +1,49 @@
+name: Regex benchmarks
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 8 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+      - name: Build CoreCLR and NativeAOT hosts
+        run: |
+          dotnet build bench/Starling.RegexCompare -c Release -p:UseAppHost=false
+          dotnet publish bench/Starling.RegexCompare -c Release -r linux-x64 -p:PublishAot=true
+      - name: Compare Pike, GregsEx and V8
+        run: |
+          mkdir -p bench/results
+          node bench/Starling.RegexCompare/run.mjs --aot > bench/results/regex-compare.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regex-compare-linux-x64
+          path: bench/results/regex-compare.json
+          if-no-files-found: error
+      - name: Show median times
+        run: |
+          node <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          const {provenance, medianNsPerOp, v8Reconstruct} = require('./bench/results/regex-compare.json');
+          const engines = Object.keys(medianNsPerOp['id/first']);
+          const row = cells => console.log('| ' + cells.join(' | ') + ' |');
+          console.log(`${provenance.cpu} · .NET SDK ${provenance.dotnet} · Node ${provenance.node} · V8 ${provenance.v8}\n`);
+          row(['Median ns/op', ...engines]);
+          row(['---', ...engines.map(() => '---:')]);
+          for (const [name, times] of Object.entries(medianNsPerOp)) {
+            row([name, ...engines.map(engine => times[engine]?.toFixed(1) ?? 'Limit')]);
+          }
+          console.log(`\nV8 repeated ID construction and match: ${v8Reconstruct.medianNsPerOp.toFixed(1)} ns/op.`);
+          JS

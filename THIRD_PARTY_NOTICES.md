@@ -6,6 +6,10 @@ states a different license.
 This file tracks third-party code, data, and assets that ship in this repo or
 are required by the current build.
 
+## Regex comparison benchmarks
+
+`bench/Starling.RegexCompare` uses [GregsEx](https://github.com/sebastienros/gregsex) (MIT) for benchmarks only.
+
 ## Starling.RegExp
 
 Path: `lib/starling-regexp/`

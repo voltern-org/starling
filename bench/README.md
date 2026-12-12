@@ -3,6 +3,12 @@
 Run from the repo root with the SDK in [global.json](../global.json). Use
 Release builds.
 
+Run the [regex matcher comparison](Starling.RegexCompare/README.md) from
+**Actions → Regex benchmarks → Run workflow**. The [workflow](../.github/workflows/regex-benchmarks.yml)
+also runs on `main` each Monday at 08:17 UTC. The run summary shows median times
+for Pike, the pinned GregsEx package and V8. Download `regex-compare-linux-x64`
+for the raw JSON. Compare runs on similar CPUs; hosted runner hardware varies.
+
 The [regex baseline](Starling.RegexBaseline/README.md) compares JavaScript operations on Starling and V8, with separate CoreCLR and NativeAOT results.
 
 ## Microbenchmarks
