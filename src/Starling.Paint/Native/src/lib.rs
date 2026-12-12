@@ -4,7 +4,7 @@ mod geometry;
 
 use vello_cpu::kurbo::{Affine, BezPath};
 use vello_cpu::peniko::Fill;
-use vello_cpu::{Pixmap, RenderContext, Resources};
+use vello_cpu::{Pixmap, RenderContext, ResetOptions, Resources};
 
 pub(crate) fn decode(mut commands: &[f64]) -> Option<BezPath> {
     let mut path = BezPath::new();
@@ -42,6 +42,10 @@ pub(crate) fn decode(mut commands: &[f64]) -> Option<BezPath> {
 // Limit transient RGBA storage and avoid truncating large surfaces to Vello's u16 axes.
 const TILE: usize = 1024;
 
+thread_local! {
+    static SMALL_CONTEXT: std::cell::Cell<Option<RenderContext>> = const { std::cell::Cell::new(None) };
+}
+
 fn coverage(
     path: &BezPath,
     transform: Affine,
@@ -55,13 +59,28 @@ fn coverage(
         let h = (height - y).min(TILE) as u16;
         for x in (0..width).step_by(TILE) {
             let w = (width - x).min(TILE) as u16;
-            let mut ctx = RenderContext::new(w, h);
+            // Reuse scratch space for common glyphs and boxes without retaining
+            // the buffers of large surfaces or complex paths on worker threads.
+            let small = w <= 256 && h <= 256 && path.elements().len() <= 64;
+            let mut ctx = match small.then(|| SMALL_CONTEXT.take()).flatten() {
+                Some(mut ctx) => {
+                    ctx.reset_with(ResetOptions {
+                        size: Some((w, h)),
+                        shrink: false,
+                    });
+                    ctx
+                }
+                None => RenderContext::new(w, h),
+            };
             ctx.set_transform(Affine::translate((-(x as f64), -(y as f64))) * transform);
             ctx.set_fill_rule(rule);
             ctx.fill_path(path);
             ctx.flush();
             let mut tile = Pixmap::new(w, h);
             ctx.render(&mut tile, &mut resources);
+            if small {
+                SMALL_CONTEXT.set(Some(ctx));
+            }
             for (row, pixels) in tile.data().chunks_exact(w as usize).enumerate() {
                 let start = (y + row) * width + x;
                 for (alpha, pixel) in out[start..].iter_mut().zip(pixels) {

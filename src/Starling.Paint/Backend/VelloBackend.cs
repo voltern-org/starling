@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -95,18 +96,26 @@ internal sealed partial class VelloBackend : IPaintBackend
     {
         var width = DeviceExtent(viewport.Width, scale);
         var height = DeviceExtent(viewport.Height, scale);
-        using var image = new RasterSurface(width, height, new Rgba32(255, 255, 255, 255));
-        using (var frame = new FrameResources { Backdrops = PlanBackdrops(list.Items) })
+        var length = checked(width * height * 4);
+        var buffer = ArrayPool<byte>.Shared.Rent(length);
+        try
         {
+            buffer.AsSpan(0, length).Fill(255);
+            using var image = new RasterSurface(buffer, width, height);
+            using var frame = new FrameResources { Backdrops = PlanBackdrops(list.Items) };
             frame.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Matrix3x2.Identity));
             PaintSurface(image, list.Items, 0, list.Items.Count, Matrix2D.Translate(-viewport.X, -viewport.Y),
                 new LayoutRect(0, 0, width / scale, height / scale), scale, frame);
-        }
 
-        for (var y = top; y < bottom; y++)
+            for (var y = top; y < bottom; y++)
+            {
+                var row = MemoryMarshal.AsBytes(image.Row(y)[left..right]);
+                row.CopyTo(target.AsSpan(((y * width) + left) * 4, row.Length));
+            }
+        }
+        finally
         {
-            var row = MemoryMarshal.AsBytes(image.Row(y)[left..right]);
-            row.CopyTo(target.AsSpan(((y * width) + left) * 4, row.Length));
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

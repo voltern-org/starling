@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Starling.Paint.Vello;
 
@@ -10,6 +11,16 @@ internal sealed class ImageSampler : Brush
     private readonly Rectangle _bounds;
     private readonly double _ux, _uy, _u0, _vx, _vy, _v0;
     private readonly double _radiusU, _radiusV;
+    private RowCache? _cache;
+
+    // Adjacent rows occupy opposite slots, including when the image is flipped.
+    private sealed class RowCache(int x, int width)
+    {
+        public int X { get; } = x;
+        public double[] Widths { get; } = new double[width];
+        public Vector4[][] Samples { get; } = [new Vector4[width], new Vector4[width]];
+        public int[] Rows { get; } = [-1, -1];
+    }
 
     public ImageSampler(RasterSurface source, Rectangle sourceRect, RectangleF destination, Matrix4x4 transform)
     {
@@ -72,25 +83,46 @@ internal sealed class ImageSampler : Brush
     {
         var firstY = (int)top;
         var row = _source.Row(firstY);
-        var start = _u0 + x - 0.5;
-        if (bottom <= firstY + 1 && _ux == 1 && _u0 == Math.Floor(_u0) + 0.5 &&
-            start >= _bounds.Left && start + coverage.Length <= _bounds.Right)
+        var next = bottom > firstY + 1 ? _source.Row(firstY + 1) : default;
+        var firstWeight = (float)(Math.Min(firstY + 1, bottom) - Math.Max(firstY, top));
+        var secondWeight = (float)(bottom - (firstY + 1));
+
+        // At least four output rows per texel amortize the two scanlines (40 bytes per column).
+        if (!next.IsEmpty && Math.Abs(_vy) <= 0.25 && _radiusU == 0.5 && coverage.Length is >= 16 and <= 8192 &&
+            (_cache is null || (_cache.X == x && _cache.Widths.Length == coverage.Length)) &&
+            !destination.Overlaps(row) && !destination.Overlaps(next))
         {
-            var source = row.Slice((int)start, coverage.Length);
+            var cache = _cache ??= new RowCache(x, coverage.Length);
+            var first = CachedRow(cache, row, firstY);
+            var second = CachedRow(cache, next, firstY + 1);
             for (var i = 0; i < coverage.Length; i++)
             {
-                if (coverage[i] != 0 && source[i].A != 0)
+                if (coverage[i] == 0 || (first[i].W == 0 && second[i].W == 0))
                 {
-                    PixelBlend.Over(ref destination[i], source[i], coverage[i] * scale);
+                    continue;
                 }
+
+                var sum = (first[i] * firstWeight) + (second[i] * secondWeight);
+                var pixel = Normalize(sum, cache.Widths[i] * (bottom - top));
+                PixelBlend.Over(ref destination[i], pixel, coverage[i] * scale);
             }
 
             return;
         }
 
-        var next = bottom > firstY + 1 ? _source.Row(firstY + 1) : default;
-        var firstWeight = (float)(Math.Min(firstY + 1, bottom) - Math.Max(firstY, top));
-        var secondWeight = (float)(bottom - (firstY + 1));
+        if (_cache is not null)
+        {
+            _cache.Rows.AsSpan().Fill(-1);
+        }
+
+        var start = _u0 + x - 0.5;
+        if (next.IsEmpty && _ux == 1 && _u0 == Math.Floor(_u0) + 0.5 &&
+            start >= _bounds.Left && start + coverage.Length <= _bounds.Right)
+        {
+            BlendAligned(destination, row.Slice((int)start, coverage.Length), coverage, scale);
+            return;
+        }
+
         for (var i = 0; i < coverage.Length; i++)
         {
             if (coverage[i] == 0)
@@ -98,10 +130,7 @@ internal sealed class ImageSampler : Brush
                 continue;
             }
 
-            // Incrementing u would accumulate drift at texel boundaries.
-            var u = Math.Clamp(_u0 + ((x + i) * _ux), _bounds.Left, _bounds.Right);
-            var left = Math.Max(_bounds.Left, u - _radiusU);
-            var right = Math.Min(_bounds.Right, u + _radiusU);
+            var (left, right) = HorizontalBounds(x + i);
             Rgba32 pixel;
             if (next.IsEmpty && right <= (int)left + 1)
             {
@@ -119,6 +148,74 @@ internal sealed class ImageSampler : Brush
             }
 
             PixelBlend.Over(ref destination[i], pixel, coverage[i] * scale);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private (double Left, double Right) HorizontalBounds(int x)
+    {
+        // Incrementing u would accumulate drift at texel boundaries.
+        var u = Math.Clamp(_u0 + (x * _ux), _bounds.Left, _bounds.Right);
+        return (Math.Max(_bounds.Left, u - _radiusU), Math.Min(_bounds.Right, u + _radiusU));
+    }
+
+    private ReadOnlySpan<Vector4> CachedRow(RowCache cache, ReadOnlySpan<Rgba32> row, int y)
+    {
+        var slot = y & 1;
+        var samples = cache.Samples[slot];
+        if (cache.Rows[slot] != y)
+        {
+            for (var i = 0; i < samples.Length; i++)
+            {
+                var (left, right) = HorizontalBounds(cache.X + i);
+                samples[i] = Horizontal(row, left, right);
+                cache.Widths[i] = right - left;
+            }
+
+            cache.Rows[slot] = y;
+        }
+
+        return samples;
+    }
+
+    private static void BlendAligned(Span<Rgba32> destination, ReadOnlySpan<Rgba32> source, ReadOnlySpan<byte> coverage, float scale)
+    {
+        var i = 0;
+        if (scale == 1 / 255f && Vector.IsHardwareAccelerated && !coverage.ContainsAnyExcept((byte)255) && !destination.Overlaps(source))
+        {
+            var blocks = MemoryMarshal.Cast<Rgba32, Vector<uint>>(source);
+            var output = MemoryMarshal.Cast<Rgba32, Vector<uint>>(destination);
+            var mask = new Vector<uint>(BitConverter.IsLittleEndian ? 0xff000000u : 0xffu);
+            for (var block = 0; block < blocks.Length; block++)
+            {
+                var pixels = blocks[block];
+                var alpha = pixels & mask;
+                if (alpha == mask)
+                {
+                    output[block] = pixels;
+                }
+                else if (alpha != Vector<uint>.Zero)
+                {
+                    var end = i + Vector<uint>.Count;
+                    for (var j = i; j < end; j++)
+                    {
+                        if (source[j].A != 0)
+                        {
+                            PixelBlend.Over(ref destination[j], source[j], 1);
+                        }
+                    }
+                }
+
+                i += Vector<uint>.Count;
+            }
+        }
+
+        for (; i < coverage.Length; i++)
+        {
+            if (coverage[i] != 0 && source[i].A != 0)
+            {
+                PixelBlend.Over(ref destination[i], source[i], coverage[i] * scale);
+            }
         }
     }
 
