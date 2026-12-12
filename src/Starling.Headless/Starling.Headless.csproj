@@ -7,8 +7,8 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>starling</ToolCommandName>
     <PackageId>Starling</PackageId>
-    <Description>The starling command-line tool. Renders web pages to PNG with the Starling web engine and inspects engine output.</Description>
-    <PackageTags>browser;web-engine;headless;screenshot;rendering;cli</PackageTags>
+    <Description>The starling command-line tool. Opens web pages in the terminal and renders them to PNG with the Starling web engine.</Description>
+    <PackageTags>browser;terminal;web-engine;headless;screenshot;rendering;cli</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <PropertyGroup>

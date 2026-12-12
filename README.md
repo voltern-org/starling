@@ -5,14 +5,14 @@ Starling is a web browser engine written in .NET. It has its own HTML parser, DO
 Use it from a .NET app or the command line:
 
 - **Embed it** with [page sessions](docs/page-session.md) for navigation, input, queries, and CPU frames. Install the `Starling.Engine` NuGet package.
-- **Render pages from a script** with the `starling` command-line tool. Install the `Starling` .NET tool.
+- **Browse pages in the terminal**, or render them to PNG, with the `starling` command-line tool. Install the `Starling` .NET tool.
 
-Both packages are version 0.1 previews. The engine package needs .NET 11. Installing the tool needs the .NET SDK, version 10 or later. Each [GitHub release](https://github.com/voltern-org/starling/releases) also has a [standalone `starling` build](docs/packages/Starling.md#install-without-net) that needs no .NET.
+Both packages are previews. The engine package needs .NET 11. Installing the tool needs the .NET SDK, version 10 or later. Each [GitHub release](https://github.com/voltern-org/starling/releases) also has a [standalone `starling` build](docs/packages/Starling.md#install-without-net) that needs no .NET.
 
 ```bash
 dotnet add package Starling.Engine
 dotnet tool install --global Starling
-starling render https://example.com -o example.png
+starling browse https://example.com
 ```
 
 The [Model Context Protocol (MCP) server](docs/mcp.md) lets an agent drive a page that any host embeds, and exposes telemetry. A .NET app gets it from the `Starling.Mcp.Browser` NuGet package. A Chrome DevTools Protocol (CDP) server is planned.
