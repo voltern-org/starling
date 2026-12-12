@@ -20,6 +20,9 @@ public sealed class RetainedCascadeAgreementTests
 {
     private const int Rounds = 120;
 
+    private static readonly (PropertyId Id, string Name)[] Properties =
+        [.. PropertyRegistry.All.Select(static id => (id, PropertyRegistry.Name(id)))];
+
     private static readonly string[] Tags = ["div", "span", "p", "section", "li", "input", "details"];
 
     private static readonly (string Name, string[] Values)[] FormAttributes =
@@ -802,12 +805,14 @@ public sealed class RetainedCascadeAgreementTests
 
             scratch.MediaContext = Engine.MediaContext;
             scratch.InteractionContext = Engine.InteractionContext;
-            // No cache on this side, so no style is shared: a wrong share on
-            // the retained side cannot be matched by the same share here.
+            // Reuse ancestors only within this round. Clear matched styles between
+            // elements so a wrong share on the retained side cannot mask a failure.
+            var fresh = new CascadeCache();
             foreach (var element in Elements())
             {
                 var retained = Engine.Compute(element, context: null, Cache);
-                var expected = scratch.Compute(element, context: null);
+                fresh.ClearShared();
+                var expected = scratch.Compute(element, context: null, fresh);
                 Difference(retained, expected).Should().BeNull($"{Name(element)} after {change}");
             }
         }
@@ -828,10 +833,14 @@ public sealed class RetainedCascadeAgreementTests
                 }
 
                 var now = Engine.Compute(element, context: null, Cache);
-                var expected = PropertyChange.Unknown;
-                foreach (var property in PropertyRegistry.All)
+                if (ReferenceEquals(old, now))
                 {
-                    var name = PropertyRegistry.Name(property);
+                    continue;
+                }
+
+                var expected = PropertyChange.Unknown;
+                foreach (var (property, name) in Properties)
+                {
                     if (old.GetPropertyValue(name) != now.GetPropertyValue(name) && PropertyRegistry.ChangeOf(property) > expected)
                     {
                         expected = PropertyRegistry.ChangeOf(property);
@@ -1012,9 +1021,8 @@ public sealed class RetainedCascadeAgreementTests
         // The first property or custom property whose value differs, or null.
         private static string? Difference(ComputedStyle actual, ComputedStyle expected)
         {
-            foreach (var property in PropertyRegistry.All)
+            foreach (var (_, name) in Properties)
             {
-                var name = PropertyRegistry.Name(property);
                 if (actual.GetPropertyValue(name) != expected.GetPropertyValue(name))
                 {
                     return $"{name}: {actual.GetPropertyValue(name)} instead of {expected.GetPropertyValue(name)}";

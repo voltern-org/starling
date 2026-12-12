@@ -9,6 +9,8 @@ namespace Starling.Engine.Tests;
 /// <summary>HTML "update the image data" in a live page session: images that
 /// script creates or changes at any time load, fire events and paint.</summary>
 [TestClass]
+[TestCategory("MemoryIntensive")]
+[DoNotParallelize] // Budget tests fill the decoded image heap and count process-wide collections.
 public sealed class DynamicImageLoadTests
 {
     private const string UpdateImageData = "https://html.spec.whatwg.org/multipage/images.html#update-the-image-data";

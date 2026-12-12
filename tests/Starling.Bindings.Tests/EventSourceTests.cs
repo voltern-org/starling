@@ -338,23 +338,34 @@ public sealed class EventSourceTests
     [TestMethod]
     public async Task Open_stream_does_not_keep_the_session_busy()
     {
+        var send = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var close = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var server = await LocalServer.Start(async ctx =>
         {
+            await send.Task;
             await WriteStreamAsync(ctx, "data: x\n\n");
-            await Task.Delay(5000);
+            await close.Task;
         });
         using var page = new LoopbackPage(server.BaseUrl + "/");
-        page.Run("""
-            var es = new EventSource('/events');
-            es.onmessage = function () { log('message'); };
-            """);
-        var busyWhileConnecting = page.Session.HasPendingHostAsyncWork;
+        try
+        {
+            page.Run("""
+                var es = new EventSource('/events');
+                es.onmessage = function () { log('message'); };
+                """);
+            page.Session.HasPendingHostAsyncWork.Should().BeTrue();
 
-        await page.PumpUntilLogged(1);
+            send.SetResult();
+            await page.PumpUntilLogged(1);
 
-        busyWhileConnecting.Should().BeTrue();
-        page.Session.HasPendingHostAsyncWork.Should().BeFalse();
-        page.Session.PumpOnce().Should().BeFalse();
+            page.Session.HasPendingHostAsyncWork.Should().BeFalse();
+            page.Session.PumpOnce().Should().BeFalse();
+        }
+        finally
+        {
+            send.TrySetResult();
+            close.SetResult();
+        }
     }
 
     private static async Task WriteStreamAsync(HttpListenerContext ctx, string body, string? contentType = "text/event-stream")

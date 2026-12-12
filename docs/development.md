@@ -4,13 +4,20 @@ Use the SDK selected by [global.json](../global.json). All projects target .NET 
 
 ## Build and test
 
-Run from the repository root:
+Run the non-E2E tests from the repository root:
 
 ```bash
-dotnet restore
-dotnet build -c Debug
-dotnet test -c Debug
+dotnet test tests/NonE2E.proj -c Debug
 ```
+
+To build the full solution first, reuse its test binaries:
+
+```bash
+dotnet build -c Debug
+dotnet test tests/NonE2E.proj -c Debug --no-build
+```
+
+`dotnet test -c Debug` on the solution also runs the end-to-end tests in `Starling.E2E`.
 
 Release builds validate the Six Labors license in [sixlabors.lic](../sixlabors.lic). Debug builds skip the check.
 

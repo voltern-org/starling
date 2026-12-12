@@ -9,6 +9,8 @@ namespace Starling.Engine.Tests;
 /// <summary>A page cannot make frames without bound, frames it removes release
 /// what they held, and frame loads finish as tasks on the page's event loop.</summary>
 [TestClass]
+[TestCategory("MemoryIntensive")]
+[DoNotParallelize] // The memory limits use the process-wide managed heap size.
 public sealed class PageSessionFrameLimitTests
 {
     [SpecFact]

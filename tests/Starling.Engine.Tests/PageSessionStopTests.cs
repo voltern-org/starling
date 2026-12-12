@@ -188,6 +188,7 @@ public sealed class PageSessionStopTests
 
         var load = session.NavigateAsync(server.Origin + "/new");
         await firstFrame.Task.WaitAsync(Wait);
+        await server.Requested("/late.js").WaitAsync(Wait);
         session.Stop().Should().BeTrue();
         var result = await load.WaitAsync(Wait);
         await server.Aborted("/late.js").WaitAsync(Wait);

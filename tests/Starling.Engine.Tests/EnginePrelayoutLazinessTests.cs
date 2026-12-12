@@ -14,6 +14,7 @@ namespace Starling.Engine.Tests;
 /// still get correct numbers from a lazily-computed layout.
 /// </summary>
 [TestClass]
+[DoNotParallelize] // The probe counts prelayout spans across the process.
 public sealed class EnginePrelayoutLazinessTests
 {
     [TestMethod]

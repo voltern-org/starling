@@ -3,6 +3,8 @@ using AwesomeAssertions;
 namespace Starling.Engine.Tests;
 
 [TestClass]
+[TestCategory("MemoryIntensive")]
+[DoNotParallelize]
 public class EngineRozTests
 {
     [TestMethod]

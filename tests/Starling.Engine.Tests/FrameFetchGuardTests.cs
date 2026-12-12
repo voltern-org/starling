@@ -8,6 +8,8 @@ namespace Starling.Engine.Tests;
 /// <summary>A frame's document fetch follows redirects with the scheme rule on
 /// every hop, is capped and bounded, and ends with the frame and the page.</summary>
 [TestClass]
+[TestCategory("MemoryIntensive")]
+[DoNotParallelize]
 public sealed class FrameFetchGuardTests
 {
     private const string RedirectFetch = "https://fetch.spec.whatwg.org/#http-redirect-fetch";

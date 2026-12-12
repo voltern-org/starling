@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using AwesomeAssertions;
+using Starling.Js.Bytecode;
+using Starling.Js.Parse;
+using Starling.Js.Runtime;
 using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
@@ -238,23 +241,19 @@ public sealed class WebAssemblyAsyncCompileTests
     [Spec("wasm-js-api", JsApi + "#asynchronously-compile-a-webassembly-module")]
     public async Task A_result_already_queued_when_its_realm_shuts_down_is_dropped()
     {
-        // A realm with no session runs posted tasks as microtasks, so the queued result
-        // runs at the next drain, after the shutdown.
+        // A sessionless realm posts results as microtasks. RunEval leaves them
+        // queued even if the compile finishes before the script returns.
         var env = FetchTests.NewEnv("https://example.test/");
-        FetchTests.Eval(env.Runtime, AddModule + """
+        using var client = env.Client;
+        var script = new JsParser(AddModule + """
             globalThis.outcome = 'pending';
             WebAssembly.compile(addBytes()).then(function () { globalThis.outcome = 'compiled'; });
-            """);
-
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (FetchBinding.HasPendingFetches(env.Runtime))
-        {
-            clock.ElapsedMilliseconds.Should().BeLessThan(10_000, "the compile never finished");
-            await Task.Delay(5);
-        }
+            """).ParseProgram();
+        new JsVm(env.Runtime).RunEval(JsCompiler.Compile(script));
+        await FetchBinding.WhenFetchesQueued(env.Runtime).WaitAsync(TimeSpan.FromSeconds(10));
 
         WebSocketBinding.Shutdown(env.Runtime);
-        await FetchTests.PumpUntil(env.Runtime, static () => false, timeoutMs: 100);
+        FetchTests.Eval(env.Runtime, "");
 
         env.Runtime.GetGlobal("outcome").AsString.Should().Be("pending");
     }

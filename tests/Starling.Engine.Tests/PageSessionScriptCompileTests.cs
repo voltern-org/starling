@@ -32,7 +32,11 @@ public sealed class PageSessionScriptCompileTests
         server.Script("/a.js", Large("var a = 1; note('a');"));
         server.Script("/b.js", Large("note('b' + (a + 1));"));
         server.Script("/c.js", Large("note('c' + typeof a);"));
-        server.Script("/m.js", Large("import { k } from '/k.js'; note('m' + k);"));
+        // A dynamically inserted script can otherwise finish before the module graph.
+        server.Script("/m.js", Large("""
+            import { k } from '/k.js'; note('m' + k);
+            var s = document.createElement('script'); s.src = '/d.js'; document.head.appendChild(s);
+            """));
         server.Script("/k.js", Large("export const k = 'K';"));
         server.Script("/d.js", Large("note('dynamic');"));
         var page = server.Page("/page", Log + """
@@ -40,7 +44,6 @@ public sealed class PageSessionScriptCompileTests
             <script type="module" src="/m.js"></script>
             <script src="/a.js"></script>
             <script src="/b.js"></script>
-            <script>var s = document.createElement('script'); s.src = '/d.js'; document.head.appendChild(s);</script>
             """);
         await using var session = new PageSession();
 

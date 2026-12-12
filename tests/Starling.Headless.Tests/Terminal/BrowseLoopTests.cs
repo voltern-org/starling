@@ -647,8 +647,13 @@ public sealed class BrowseLoopTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var running = run.RunAsync($"http://{listener.LocalEndpoint}/", BrowseView.Picture, timeout.Token);
         using var first = await listener.AcceptTcpClientAsync(timeout.Token);
+        // Stop an in-flight request. An unused connection can serve the retry.
+        using var request = new StreamReader(first.GetStream());
+        (await request.ReadLineAsync(timeout.Token)).Should().StartWith("GET / ");
         run.Keys(Named(NamedKey.Escape), Char('r'));
         using var retry = await listener.AcceptTcpClientAsync(timeout.Token);
+        using var retried = new StreamReader(retry.GetStream());
+        (await retried.ReadLineAsync(timeout.Token)).Should().StartWith("GET / ");
         run.Pointers(Press(7), Release(7)).Keys(Char('q'));
 
         (await running).Should().Be(BrowseApp.ExitQuit);

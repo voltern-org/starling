@@ -1,14 +1,24 @@
 # Tests
 
-Test projects follow the engine modules under `src/`. Run a project from the
-repo root, for example:
+Run all `Starling.*.Tests` projects without `Starling.E2E` from the repository root:
+
+```bash
+dotnet test tests/NonE2E.proj -c Debug
+```
+
+`MemoryIntensive` Engine tests run one at a time in a separate process.
+Other Engine tests can run while those tests measure heap growth.
+With `--filter`, the runner uses one process per project and passes the filter
+through unchanged.
+
+To run one project or a spec category:
 
 ```bash
 dotnet test tests/Starling.Layout.Tests
 dotnet test tests/Starling.Css.Spec.Tests --filter "TestCategory~Spec:css-color-5"
 ```
 
-See [development](../docs/development.md) for build setup and the full test run.
+See [development](../docs/development.md) for build setup and solution-wide checks.
 
 - Layout tests check box sizes and positions. Paint tests check display lists
   and rendered images. CPU paint uses ImageSharp. The ImageSharp WebGPU

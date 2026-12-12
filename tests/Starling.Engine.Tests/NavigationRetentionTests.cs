@@ -389,11 +389,8 @@ public sealed class NavigationRetentionTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Collect()
     {
-        for (var i = 0; i < 3; i++)
-        {
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-        }
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
     }
 
     private sealed record Held(string Name, WeakReference<object> Ref);
