@@ -54,6 +54,13 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
 
     public void Fill(Brush brush, VectorPath path)
     {
+        var transform = _state.Options.Transform;
+        if (path is RectanglePolygon rect && rect.TryGetPixelBounds(transform, _state.Clip?.Area ?? target.Bounds, out var pixels))
+        {
+            FillPixels(brush.Transform(transform), pixels);
+            return;
+        }
+
         var (area, coverage) = Rasterize(path);
         if (coverage.Length == 0)
         {
@@ -68,8 +75,42 @@ internal sealed partial class DrawingCanvas(RasterSurface target)
         }
     }
 
+    // Every pixel in an aligned rectangle has full coverage. Only the clip can vary by row.
+    private void FillPixels(Brush paint, Rectangle area)
+    {
+        if (area.Width <= 0 || area.Height <= 0)
+        {
+            return;
+        }
+
+        var clip = _state.Clip;
+        Span<byte> full = clip is not null ? [] : area.Width <= 512 ? stackalloc byte[area.Width] : new byte[area.Width];
+        full.Fill(255);
+        for (var y = area.Top; y < area.Bottom; y++)
+        {
+            var row = _state.Surface.Row(y).Slice(area.X, area.Width);
+            var coverage = clip is null ? full : clip.Coverage.AsSpan((y - clip.Area.Y) * clip.Area.Width + area.X - clip.Area.X, area.Width);
+            paint.Apply(row, coverage, area.X, y, 1);
+        }
+    }
+
     public void Apply(VectorPath path, Action<RasterSurface> mutate)
     {
+        if (_state.Clip is null && path is RectanglePolygon rect && rect.TryGetPixelBounds(_state.Options.Transform, target.Bounds, out var pixels))
+        {
+            if (pixels.Width > 0 && pixels.Height > 0)
+            {
+                using var input = _state.Surface.Crop(pixels);
+                mutate(input);
+                for (var y = 0; y < pixels.Height; y++)
+                {
+                    input.Row(y).CopyTo(_state.Surface.Row(pixels.Y + y)[pixels.X..]);
+                }
+            }
+
+            return;
+        }
+
         // Filters need the entire patch as input, even where the clip suppresses output.
         var (area, coverage) = Rasterize(path, cropToClip: false);
         if (coverage.Length == 0)

@@ -17,6 +17,12 @@ internal static class Brushes
     {
         internal override void Apply(Span<Rgba32> destination, ReadOnlySpan<byte> coverage, int x, int y, float opacity)
         {
+            if (color.A == 255 && opacity == 1 && !coverage.ContainsAnyExcept((byte)255))
+            {
+                destination.Fill(color);
+                return;
+            }
+
             for (var i = 0; i < destination.Length; i++)
             {
                 PixelBlend.Over(ref destination[i], color, coverage[i] * (opacity / 255f));

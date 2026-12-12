@@ -15,6 +15,30 @@ internal sealed partial class DrawingCanvas
     public void DrawText(TextBlock block, PointF origin, float wrappingLength, Brush? brush, Pen? pen)
         => block.RenderTo(new TextPathRenderer(this, origin, brush, pen), wrappingLength);
 
+    // Glyph masks already use device pixels. Their only remaining coverage factor is the clip.
+    internal void DrawGlyphMask(Rectangle area, ReadOnlySpan<byte> coverage, Color color)
+    {
+        var clip = _state.Clip;
+        var limit = clip?.Area ?? target.Bounds;
+        var left = Math.Max(area.Left, limit.Left);
+        var top = Math.Max(area.Top, limit.Top);
+        var right = Math.Min(area.Right, limit.Right);
+        var bottom = Math.Min(area.Bottom, limit.Bottom);
+        if (left >= right || top >= bottom)
+        {
+            return;
+        }
+
+        var width = right - left;
+        for (var y = top; y < bottom; y++)
+        {
+            var row = _state.Surface.Row(y).Slice(left, width);
+            var source = coverage.Slice(((y - area.Top) * area.Width) + (left - area.Left), width);
+            var clipRow = clip is null ? default : clip.Coverage.AsSpan(((y - limit.Top) * limit.Width) + (left - limit.Left), width);
+            GlyphRunBrush.Apply(row, source, clipRow, color.Pixel);
+        }
+    }
+
     internal void FillTextPath(VectorPath path, Brush foreground, PointF origin, GlyphPaint? paint, FillRule fillRule)
     {
         var rule = fillRule == FillRule.EvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero;

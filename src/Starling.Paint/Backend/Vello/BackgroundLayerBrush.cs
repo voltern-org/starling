@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using Starling.Paint.DisplayList;
 using Starling.Paint.Gradients;
 using Starling.Paint.Vello;
@@ -214,6 +215,18 @@ internal sealed class BackgroundLayerBrush : Brush
                 u -= Math.Floor(u / tileX.Step) * tileX.Step;
             }
 
+            // Only replace repeated additions with integer steps when every
+            // half-pixel and wrap is exact in both coordinate spaces.
+            var start = u * columns;
+            if (opacity == 1 && double.IsPow2(_a) && tileX.Size == row.Length * _a
+                && (!tileX.Repeats || tileX.Step == tileX.Size)
+                && start >= 0 && start < row.Length && double.IsInteger(start * 2)
+                && !coverage.ContainsAnyExcept(byte.MaxValue))
+            {
+                BlitFullCoverage(destination[..coverage.Length], row, (int)start, tileX.Repeats);
+                return;
+            }
+
             for (var i = 0; i < coverage.Length; i++)
             {
                 if (coverage[i] != 0 && u >= 0 && u < tileX.Size)
@@ -227,6 +240,39 @@ internal sealed class BackgroundLayerBrush : Brush
                 {
                     u -= Math.Floor(u / tileX.Step) * tileX.Step;
                 }
+            }
+        }
+
+        private static void BlitFullCoverage(Span<Rgba32> destination, ReadOnlySpan<Rgba32> row, int start, bool repeat)
+        {
+            var visible = destination.Length <= row.Length - start ? row.Slice(start, destination.Length) : row;
+            var opaque = BitConverter.IsLittleEndian
+                && !MemoryMarshal.Cast<Rgba32, uint>(visible).ContainsAnyExceptInRange(0xff000000u, uint.MaxValue);
+            while (!destination.IsEmpty)
+            {
+                var run = row.Slice(start, Math.Min(row.Length - start, destination.Length));
+                if (opaque)
+                {
+                    run.CopyTo(destination);
+                }
+                else
+                {
+                    for (var i = 0; i < run.Length; i++)
+                    {
+                        if (run[i].A != 0)
+                        {
+                            PixelBlend.Over(ref destination[i], run[i], 1);
+                        }
+                    }
+                }
+
+                if (!repeat)
+                {
+                    return;
+                }
+
+                destination = destination[run.Length..];
+                start = 0;
             }
         }
 
@@ -375,10 +421,11 @@ internal sealed class BackgroundTileCache
     private static TileSource Resample(Common.Image.DecodedImage image, int width, int height, Rectangle crop)
     {
         var pixels = new Rgba32[checked(width * height)];
-        var source = MemoryMarshal.Cast<byte, Rgba32>(image.Pixels.Span);
+        var input = image.Pixels;
         var offset = (crop.Y * image.Width) + crop.X;
         if (width == crop.Width && height == crop.Height)
         {
+            var source = MemoryMarshal.Cast<byte, Rgba32>(input.Span);
             for (var y = 0; y < height; y++)
             {
                 source.Slice(offset + (y * image.Width), width).CopyTo(pixels.AsSpan(y * width, width));
@@ -396,47 +443,100 @@ internal sealed class BackgroundTileCache
         var outputRows = transpose ? width : height;
         var rowStride = transpose ? 1 : image.Width;
         var columnStride = transpose ? image.Width : 1;
-        var line = new Vector4[columns];
-        for (var y = 0; y < outputRows; y++)
+
+        // Reuse the four interior taps on enlargement. Keep very wide,
+        // shallow tiles from spending more memory on weights than pixels.
+        var taps = columns <= outputColumns && outputRows >= 8 && outputColumns <= 65536
+            ? new ColumnTaps[outputColumns] : [];
+        for (var x = 0; x < taps.Length; x++)
         {
-            Array.Clear(line);
-            var vertical = new CubicKernel(y, rows, outputRows);
-            var rowWeight = 0f;
-            for (var j = vertical.Start; j < vertical.End; j++)
+            var kernel = new CubicKernel(x, columns, outputColumns);
+            var start = kernel.Start;
+            if (kernel.End - start == 4)
             {
-                var weight = vertical.Weight(j);
-                rowWeight += weight;
-                var index = offset + (j * rowStride);
-                for (var i = 0; i < columns; i++, index += columnStride)
-                {
-                    var color = source[index];
-                    line[i] += new Vector4(color.R, color.G, color.B, 1) * (color.A * weight);
-                }
-            }
-
-            for (var x = 0; x < outputColumns; x++)
-            {
-                var horizontal = new CubicKernel(x, columns, outputColumns);
-                var sum = Vector4.Zero;
-                var columnWeight = 0f;
-                for (var i = horizontal.Start; i < horizontal.End; i++)
-                {
-                    var weight = horizontal.Weight(i);
-                    columnWeight += weight;
-                    sum += line[i] * weight;
-                }
-
-                if (sum.W > 0)
-                {
-                    var straight = sum / sum.W;
-                    straight.W = sum.W / (rowWeight * columnWeight);
-                    pixels[transpose ? (x * width) + y : (y * width) + x] = Rgba32.FromScaledVector4(straight / 255f);
-                }
+                var weights = new Vector4(kernel.Weight(start), kernel.Weight(start + 1), kernel.Weight(start + 2), kernel.Weight(start + 3));
+                taps[x] = new ColumnTaps(start, weights, weights.X + weights.Y + weights.Z + weights.W);
             }
         }
 
+        // Bound both scheduling overhead and the extra Vector4 scanlines.
+        const int minPixelsPerBand = 1 << 16;
+        const int maxScratchVectors = 1 << 18;
+        var bands = Math.Max(1, Math.Min(Math.Min(Environment.ProcessorCount, outputRows),
+            Math.Min(pixels.Length / minPixelsPerBand, maxScratchVectors / Math.Max(1, columns))));
+        if (bands == 1)
+        {
+            FilterBand(0);
+        }
+        else
+        {
+            Parallel.For(0, bands, FilterBand);
+        }
+
         return TileSource.FromPixels(pixels, width, height);
+
+        void FilterBand(int band)
+        {
+            var source = MemoryMarshal.Cast<byte, uint>(input.Span);
+            var line = new Vector4[columns];
+            var first = (int)((long)band * outputRows / bands);
+            var end = (int)((long)(band + 1) * outputRows / bands);
+            for (var y = first; y < end; y++)
+            {
+                Array.Clear(line);
+                var vertical = new CubicKernel(y, rows, outputRows);
+                var rowWeight = 0f;
+                for (var j = vertical.Start; j < vertical.End; j++)
+                {
+                    var weight = vertical.Weight(j);
+                    rowWeight += weight;
+                    var index = offset + (j * rowStride);
+                    for (var i = 0; i < columns; i++, index += columnStride)
+                    {
+                        var packed = Vector128.CreateScalar(source[index]).AsByte();
+                        var channels = Vector128.WidenLower(Vector128.WidenLower(packed));
+                        var color = Vector128.ConvertToSingle(channels.AsInt32()).AsVector4();
+                        var alpha = color.W;
+                        color.W = 1;
+                        line[i] += color * (alpha * weight);
+                    }
+                }
+
+                for (var x = 0; x < outputColumns; x++)
+                {
+                    Vector4 sum;
+                    float columnWeight;
+                    if (x < taps.Length && taps[x].Total > 0)
+                    {
+                        var (start, weights, total) = taps[x];
+                        columnWeight = total;
+                        sum = (line[start] * weights.X) + (line[start + 1] * weights.Y)
+                            + (line[start + 2] * weights.Z) + (line[start + 3] * weights.W);
+                    }
+                    else
+                    {
+                        var horizontal = new CubicKernel(x, columns, outputColumns);
+                        sum = Vector4.Zero;
+                        columnWeight = 0f;
+                        for (var i = horizontal.Start; i < horizontal.End; i++)
+                        {
+                            var weight = horizontal.Weight(i);
+                            columnWeight += weight;
+                            sum += line[i] * weight;
+                        }
+                    }
+
+                    if (sum.W > 0)
+                    {
+                        var straight = sum / new Vector4(sum.W, sum.W, sum.W, rowWeight * columnWeight);
+                        pixels[transpose ? (x * width) + y : (y * width) + x] = Rgba32.FromScaledVector4(straight / 255f);
+                    }
+                }
+            }
+        }
     }
+
+    private readonly record struct ColumnTaps(int Start, Vector4 Weights, float Total);
 
     // Widen the bicubic footprint on reduction. Clip it to the crop so
     // neighbouring border-image slices never bleed into this tile.

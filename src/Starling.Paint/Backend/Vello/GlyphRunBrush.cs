@@ -1,39 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Paint.Vello;
+namespace Starling.Paint.Vello;
 
-namespace Starling.Paint.Backend;
-
-/// <summary>A glyph mask placed with its top-left at a device pixel.</summary>
-internal readonly record struct PlacedGlyph(int X, int Y, GlyphMask Mask);
-
-/// <summary>Blends overlapping glyphs separately in drawing order.</summary>
-internal sealed class GlyphRunBrush(Color color, PlacedGlyph[] glyphs) : Brush
+internal static class GlyphRunBrush
 {
     private static readonly float[] Contrast = CreateContrastTable();
-    private readonly Rgba32 _color = color.Pixel;
 
-    internal override void Apply(Span<Rgba32> destination, ReadOnlySpan<byte> coverage, int x, int y, float opacity)
+    internal static void Apply(Span<Rgba32> destination, ReadOnlySpan<byte> source, ReadOnlySpan<byte> clip, Rgba32 color)
     {
-        var end = x + destination.Length;
-        foreach (var glyph in glyphs)
+        if (clip.IsEmpty)
         {
-            var mask = glyph.Mask;
-            var row = y - glyph.Y;
-            if ((uint)row >= (uint)mask.Height || glyph.X >= end || glyph.X + mask.Width <= x)
-            {
-                continue;
-            }
-
-            var from = Math.Max(x, glyph.X);
-            var to = Math.Min(end, glyph.X + mask.Width);
-            var source = mask.Coverage.AsSpan((row * mask.Width) + (from - glyph.X), to - from);
             for (var i = 0; i < source.Length; i++)
             {
-                var column = from - x + i;
-                if (source[i] != 0 && coverage[column] != 0)
+                if (source[i] != 0)
                 {
-                    PixelBlend.Over(ref destination[column], _color, Contrast[source[i]] * (coverage[column] / 255f) * opacity);
+                    PixelBlend.Over(ref destination[i], color, Contrast[source[i]]);
                 }
+            }
+
+            return;
+        }
+
+        for (var i = 0; i < source.Length; i++)
+        {
+            if (source[i] != 0 && clip[i] != 0)
+            {
+                PixelBlend.Over(ref destination[i], color, Contrast[source[i]] * (clip[i] / 255f));
             }
         }
     }

@@ -11,6 +11,42 @@ internal sealed partial class VelloBackend
 {
     private GlyphRasterCache Glyphs => Caches.Glyphs;
 
+    // Heuristic layout provides advances but no glyphs. Keep its repeated words
+    // local to this backend's font selector, not the painter's shared rasters.
+    private readonly record struct FallbackKey(string Text, FontSpec Spec, float Size, double LetterSpacing);
+
+    private readonly Dictionary<FallbackKey, VelloShapedRun> _fallbackRuns = [];
+    private int _fallbackWeight;
+
+    private VelloShapedRun ShapeFallback(FallbackKey key)
+    {
+        const int budget = 16 * 1024;
+        const int entryWeight = 12;
+        lock (_fallbackRuns)
+        {
+            if (_fallbackRuns.TryGetValue(key, out var run))
+            {
+                return run;
+            }
+
+            run = VelloTextMeasurer.ShapeRun(key.Text, ResolveFont(key.Spec, key.Size), key.Spec.DisableKerning, key.LetterSpacing);
+            var weight = key.Text.Length + entryWeight;
+            if (weight <= budget)
+            {
+                if (_fallbackWeight + weight > budget)
+                {
+                    _fallbackRuns.Clear();
+                    _fallbackWeight = 0;
+                }
+
+                _fallbackRuns.Add(key, run);
+                _fallbackWeight += weight;
+            }
+
+            return run;
+        }
+    }
+
     /// <summary>
     /// Draws <paramref name="text"/> with its baseline origin at (<paramref name="x"/>, <paramref name="baselineY"/>)
     /// in the coordinates <paramref name="toDevice"/> maps to the canvas's device pixels.
@@ -20,7 +56,7 @@ internal sealed partial class VelloBackend
     {
         var run = shaped is VelloShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
-            : VelloTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0);
+            : ShapeFallback(new FallbackKey(text, spec, size, shaped?.LetterSpacing ?? 0));
         if (TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
         {
             return;
@@ -76,42 +112,13 @@ internal sealed partial class VelloBackend
 
             Glyphs.GetMasks(keys.AsSpan(0, glyphs.Length), masks.AsSpan(0, glyphs.Length));
 
-            var count = 0;
-            int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
-            for (var i = 0; i < glyphs.Length; i++)
-            {
-                if (masks[i].Width > 0)
-                {
-                    count++;
-                }
-            }
-
-            if (count == 0)
-            {
-                return true;
-            }
-
-            var placed = new PlacedGlyph[count];
-            var next = 0;
             for (var i = 0; i < glyphs.Length; i++)
             {
                 var mask = masks[i];
-                if (mask.Width == 0)
-                {
-                    continue;
-                }
-
-                var glyph = new PlacedGlyph(origins[i].X + mask.Left, origins[i].Y + mask.Top, mask);
-                placed[next++] = glyph;
-                left = Math.Min(left, glyph.X);
-                top = Math.Min(top, glyph.Y);
-                right = Math.Max(right, glyph.X + mask.Width);
-                bottom = Math.Max(bottom, glyph.Y + mask.Height);
+                var area = new Rectangle(origins[i].X + mask.Left, origins[i].Y + mask.Top, mask.Width, mask.Height);
+                canvas.DrawGlyphMask(area, mask.Coverage, color);
             }
 
-            canvas.Save(new DrawingOptions());
-            canvas.Fill(new GlyphRunBrush(color, placed), new RectanglePolygon(left, top, right - left, bottom - top));
-            canvas.Restore();
             return true;
         }
         finally

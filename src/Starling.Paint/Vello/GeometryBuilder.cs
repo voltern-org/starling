@@ -114,6 +114,31 @@ internal sealed class RectanglePolygon(float x, float y, float width, float heig
     public RectanglePolygon(RectangleF rect) : this(rect.X, rect.Y, rect.Width, rect.Height)
     {
     }
+
+    public bool TryGetPixelBounds(System.Numerics.Matrix4x4 matrix, Rectangle limit, out Rectangle bounds)
+    {
+        bounds = default;
+        if (matrix.M12 != 0 || matrix.M21 != 0)
+        {
+            return false;
+        }
+
+        var points = Commands.Span;
+        var x0 = points[1] * matrix.M11 + matrix.M41;
+        var y0 = points[2] * matrix.M22 + matrix.M42;
+        var x1 = points[7] * matrix.M11 + matrix.M41;
+        var y1 = points[8] * matrix.M22 + matrix.M42;
+        if (!double.IsInteger(x0) || !double.IsInteger(y0) || !double.IsInteger(x1) || !double.IsInteger(y1))
+        {
+            return false;
+        }
+
+        bounds = Rectangle.FromLTRB((int)Math.Clamp(Math.Min(x0, x1), limit.Left, limit.Right),
+            (int)Math.Clamp(Math.Min(y0, y1), limit.Top, limit.Bottom),
+            (int)Math.Clamp(Math.Max(x0, x1), limit.Left, limit.Right),
+            (int)Math.Clamp(Math.Max(y0, y1), limit.Top, limit.Bottom));
+        return true;
+    }
 }
 
 internal sealed class EllipsePolygon(float centerX, float centerY, float width, float height)
