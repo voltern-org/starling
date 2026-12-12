@@ -25,7 +25,7 @@ using var frame = await page.RenderAsync();
 
 The host displays or encodes those pixels. `RenderAsync` always uses CPU paint, regardless of the process paint-backend setting. The returned buffer belongs to the caller and remains valid after navigation or disposal.
 
-`RenderOptions`, `ResizeAsync` and `PageState.Viewport` use `Starling.Engine.ViewportSize`, with integer width and height in CSS pixels. Replace `SixLabors.ImageSharp.Size` with `ViewportSize` in existing callers. The page-session API does not expose ImageSharp types; the renderer still uses ImageSharp internally.
+`RenderOptions`, `ResizeAsync` and `PageState.Viewport` use `Starling.Engine.ViewportSize`, with integer width and height in CSS pixels. The page-session API does not expose rasterizer types.
 
 ### Fonts
 

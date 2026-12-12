@@ -19,7 +19,7 @@ The [Model Context Protocol (MCP) server](docs/mcp.md) lets an agent drive a pag
 
 ## Quick start
 
-Install the SDK selected by [global.json](global.json).
+Install the SDK selected by [global.json](global.json), stable Rust with Cargo, and a C compiler. Source builds compile Vello CPU and the image codecs.
 
 ```bash
 dotnet restore

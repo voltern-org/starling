@@ -190,11 +190,20 @@ fn decode(bytes: &[u8], format: u32, output: &mut [u8]) -> Result<(), i32> {
         .ok()
         .flatten()
         .and_then(|icc| ColorProfile::new_from_slice(&icc).ok());
+    // The caller already owns a full-size RGBA buffer. Decode into it when
+    // no color conversion is needed, even for images near the decode cap.
+    if profile.is_none() && decoder.color_type() == image::ColorType::Rgba8 {
+        return decoder.read_image(output).map_err(status_of);
+    }
+
     let image = DynamicImage::from_decoder(decoder).map_err(status_of)?;
+    let Some(profile) = profile else {
+        return copy_rgba(image, output);
+    };
     let srgb = ColorProfile::new_srgb();
     let options = TransformOptions::default();
-    match profile {
-        Some(profile) if profile.color_space == DataColorSpace::Gray => {
+    match profile.color_space {
+        DataColorSpace::Gray => {
             let gray = image.into_luma_alpha8();
             if let Ok(transform) =
                 profile.create_transform_8bit(Layout::GrayAlpha, &srgb, Layout::Rgba, options)
@@ -205,7 +214,7 @@ fn decode(bytes: &[u8], format: u32, output: &mut [u8]) -> Result<(), i32> {
 
             copy_rgba(DynamicImage::ImageLumaA8(gray), output)
         }
-        Some(profile) if profile.color_space == DataColorSpace::Rgb => {
+        DataColorSpace::Rgb => {
             let rgba = image.into_rgba8();
             if let Ok(transform) =
                 profile.create_transform_8bit(Layout::Rgba, &srgb, Layout::Rgba, options)
@@ -223,7 +232,14 @@ fn decode(bytes: &[u8], format: u32, output: &mut [u8]) -> Result<(), i32> {
 }
 
 fn copy_rgba(image: DynamicImage, output: &mut [u8]) -> Result<(), i32> {
-    output.copy_from_slice(image.into_rgba8().as_raw());
+    if let DynamicImage::ImageRgb8(rgb) = image {
+        let pixels = rgb.as_raw().as_chunks::<3>().0;
+        for (&[r, g, b], dest) in pixels.iter().zip(output.as_chunks_mut::<4>().0) {
+            *dest = [r, g, b, 255];
+        }
+    } else {
+        output.copy_from_slice(image.into_rgba8().as_raw());
+    }
     Ok(())
 }
 

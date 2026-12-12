@@ -6,7 +6,7 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 
 - Keep the engine independent of desktop frameworks. Hosts use `PageSession` and own their event loops.
 - Keep Six Labors API calls and package references in `Starling.Paint`. Other modules use Starling image types. The engine packager imports Paint’s dependency list.
-- Use CPU paint, the supported path. The ImageSharp WebGPU rasterizer remains an opt-in backend through `STARLING_PAINT_BACKEND=imagesharp-webgpu`. Do not build new features on it. There is no layered GPU compositor.
+- Use Vello CPU for path coverage. Starling composites straight-alpha RGBA pixels. There is no GPU compositor.
 - Keep parallel work on separate files. Do not change branches underneath another agent in a shared checkout.
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the Contributor License Agreement, generated-code disclosure and third-party notices.
 - Keep docs about current behavior and next steps. Git history holds past milestones and investigations.
@@ -23,9 +23,8 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 
 ## Native dependencies
 
-- Confine engine `[LibraryImport]` declarations to two places. `Starling.Codecs` owns platform image decoding. `WasmtimeNative.cs` in `Starling.Bindings` calls the libwasmtime C API for modules, instances, functions, tables, memories, tags and exceptions. Wasmtime.Dotnet's types for those abort the process on `exnref` and GC reference types, so Starling uses Wasmtime.Dotnet only for the engine, the store and one parameterless host function that takes a pending exception. Use `[LibraryImport]`, not `[DllImport]`.
+- Confine engine `[LibraryImport]` declarations to three places. `Starling.Codecs` owns platform image decoding. `Starling.Paint/Vello/VelloNative*.cs` calls `starling_vello` for geometry, coverage and image codecs. `WasmtimeNative.cs` in `Starling.Bindings` calls the libwasmtime C API for modules, instances, functions, tables, memories, tags and exceptions. Wasmtime.Dotnet's types for those abort the process on `exnref` and GC reference types, so Starling uses Wasmtime.Dotnet only for the engine, the store and one parameterless host function that takes a pending exception. Use `[LibraryImport]`, not `[DllImport]`.
 - Keep other engine modules free of direct P/Invoke. `Starling.Net` uses .NET HTTP and crypto APIs, with server certificates validated with platform trust.
-- `Starling.Paint` reaches native graphics code only through the ImageSharp WebGPU package, which loads wgpu-native for the opt-in backend. It is not a precedent for new interop.
 - Keep the engine independent of Aspire and telemetry-daemon host plumbing.
 
 ## C# rules

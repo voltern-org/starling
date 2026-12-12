@@ -26,8 +26,7 @@ dotnet test tests/Starling.Css.Spec.Tests --filter "TestCategory~Spec:css-color-
 See [development](../docs/development.md) for build setup and solution-wide checks.
 
 - Layout tests check box sizes and positions. Paint tests check display lists
-  and rendered images. CPU paint uses ImageSharp. The ImageSharp WebGPU
-  rasterizer is opt-in and is not a supported backend check.
+  and rendered images. Paint tests use Vello CPU.
 - HTML tests use the vendored html5lib tokenizer and tree-construction fixtures
   in `testdata/spec/html5lib-tests/`. Fixture READMEs describe their formats.
 - [WebAssembly tests](Starling.Wasm.Tests/README.md) run the core specification

@@ -22,4 +22,4 @@ mkdir -p samples/NativeHost/bin/frames && samples/NativeHost/bin/nativehost samp
 
 ## Deploy the library
 
-Put `libwasmtime.dylib` in the same folder as `libStarling.Native.dylib`. The engine loads it for every page that runs scripts. The other `.dylib` files in the publish folder serve the opt-in ImageSharp WebGPU rasterizer and are not needed for CPU paint.
+Put `libstarling_vello.dylib` and `libwasmtime.dylib` in the same folder as `libStarling.Native.dylib`. The engine needs the first library for paint and image codecs. It loads the second for pages that run scripts.

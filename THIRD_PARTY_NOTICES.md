@@ -215,82 +215,187 @@ unchanged.
 
 License: Unicode License v3 (`Unicode-3.0`).
 
-## Six Labors Stack
+## SixLabors.Fonts
 
-Packages:
+Package: `SixLabors.Fonts` 3.2.2-alpha.0.7, Copyright (c) Six Labors.
 
-- `SixLabors.ImageSharp`
-- `SixLabors.ImageSharp.Drawing`
-- `SixLabors.ImageSharp.Drawing.WebGPU`
-- `SixLabors.Fonts`
-- `SixLabors.PolygonClipper`
+Source: <https://github.com/SixLabors/Fonts>
 
 License: Six Labors Split License, Version 1.0, plus any commercial terms that
 apply to your use.
 
-The current paint path directly references these packages. Release builds
-require a valid Six Labors license key. The repo ships an assembly-scoped
+See `LICENSE`, `THIRD-PARTY-NOTICES` and `FTL.TXT` in the package. Release
+builds require a valid Six Labors license key. The repo ships an assembly-scoped
 community key in `sixlabors.lic`. It is valid only for the `Starling.Paint` and
 `Starling.Package` assemblies.
 
-## wgpu-native
+## Clipper2
 
-Files: `runtimes/<rid>/native/libwgpu_native.{dylib,so}` and `wgpu_native.dll`,
-shipped inside `SixLabors.ImageSharp.Drawing.WebGPU`. The opt-in
-`imagesharp-webgpu` paint backend loads them.
+Package: `Clipper2` 2.0.0, Copyright © 2010-2025 Angus Johnson.
 
-Source: TBD. The binary is built from the `gfx-rs` wgpu project.
+Source: <https://github.com/AngusJohnson/Clipper2>
 
-License: TBD. The package carries no license file for the native binary.
+License: Boost Software License 1.0 (`BSL-1.0`). See `License.txt` in the package.
 
-## DirectX Shader Compiler
+## Vello CPU and native image codecs
 
-Files: `runtimes/win-*/native/dxcompiler.dll` and `dxil.dll`, shipped inside
-`SixLabors.ImageSharp.Drawing.WebGPU` for Windows.
+Path: `src/Starling.Paint/Native/` (`starling_vello`)
 
-Source: TBD.
+Sources: [Vello](https://github.com/linebender/vello),
+[image](https://github.com/image-rs/image), [moxcms](https://github.com/awxkee/moxcms)
+and [webp](https://github.com/jaredforth/webp). The list includes build and
+target-specific dependencies from [Cargo.lock](src/Starling.Paint/Native/Cargo.lock).
+Each name and version identifies a source package on <https://crates.io/>.
 
-License: TBD. The package carries no license file for these binaries.
+### Apache License 2.0
 
-## Silk.NET
+The following crates offer Apache-2.0 as a license option. See [LICENSE](LICENSE).
 
-Packages:
+```text
+adler2 2.0.1
+arrayvec 0.7.9
+autocfg 1.5.1
+bitflags 2.13.2
+bytemuck 1.25.2
+bytemuck_derive 1.12.1
+cc 1.14.0
+cfg-if 1.0.5
+color 0.3.3
+crc32fast 1.5.6
+etagere 0.3.1
+euclid 0.22.14
+fdeflate 0.3.7
+fearless_simd 1.3.0
+fearless_simd_macros 0.1.0
+find-msvc-tools 0.1.18
+flate2 1.1.11
+font-types 0.12.7
+getrandom 0.4.4
+gif 0.14.2
+glifo 0.6.0
+glob 0.3.4
+guillotiere 0.7.0
+hashbrown 0.17.2
+image 0.25.10
+image-webp 0.2.5
+jobserver 0.1.35
+kurbo 0.13.1
+libc 0.2.191
+linebender_resource_handle 0.1.1
+log 0.4.35
+miniz_oxide 0.8.9
+miniz_oxide 0.9.1
+moxcms 0.8.2
+num-traits 0.2.19
+once_cell 1.21.4
+peniko 0.6.1
+png 0.18.1
+polycool 0.4.0
+proc-macro2 1.0.107
+pxfm 0.2.1
+quick-error 2.0.1
+quote 1.0.47
+r-efi 7.2.0
+read-fonts 0.47.0
+shlex 2.0.1
+skrifa 0.50.0
+smallvec 1.16.6
+stable_deref_trait 1.2.1
+syn 3.0.10
+thiserror 2.0.21
+thiserror-impl 2.0.21
+vello_common 0.5.0
+vello_cpu 0.5.0
+webp 0.3.1
+weezl 0.1.12
+zune-core 0.5.4
+zune-jpeg 0.5.15
+```
 
-- `Silk.NET.Core`
-- `Silk.NET.GLFW`
-- `Silk.NET.Maths`
-- `Silk.NET.SDL`
-- `Silk.NET.Windowing.Common`
-- `Silk.NET.Windowing.Glfw`
-- `Silk.NET.Windowing.Sdl`
+`webp`: Copyright 2020 Jared Forth.
 
-Source: <https://github.com/dotnet/Silk.NET>
+### Unicode License v3
 
-License: MIT.
+See the Unicode-3.0 terms under [Unicode CLDR](#unicode-cldr).
 
-`SixLabors.ImageSharp.Drawing.WebGPU` brings these in at runtime.
+- `unicode-ident 1.0.27`: Copyright © 1991-2023 Unicode, Inc.
+  License: `(MIT OR Apache-2.0) AND Unicode-3.0`.
+- `yoke 0.8.4`, `yoke-derive 0.8.4`, `zerofrom 0.1.8` and
+  `zerofrom-derive 0.1.8`: Copyright © 2020-2024 Unicode, Inc.
 
-## GLFW
+### MIT License
 
-Package: `Ultz.Native.GLFW`, which ships `libglfw.3.dylib` and the other
-platform builds.
+- `byteorder-lite 0.1.0`: Copyright (c) 2015 Andrew Gallant (Unlicense OR MIT).
+- `color_quant 1.1.0`: Copyright (c) 2016 PistonDevelopers.
+- `libwebp-sys 0.9.6`: XianYou and Kornel Lesiński (package authors).
+- `simd-adler32 0.3.10`: Copyright (c) [2021] [Marvin Countryman].
+- `synstructure 0.14.0`: Copyright 2016 Nika Layzell.
 
-Source: <https://github.com/glfw/glfw>
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-License: Zlib.
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
 
-`Silk.NET.Windowing.Glfw` brings it in.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
 
-## SDL2
+### Zlib License
 
-Package: `Ultz.Native.SDL`, which ships `libSDL2-2.0.dylib` and the other
-platform builds.
+- `foldhash 0.2.0`: Copyright (c) 2024 Orson Peters.
+- `zlib-rs 0.6.9`: (C) 2024 Trifecta Tech Foundation.
 
-Source: <https://github.com/libsdl-org/SDL>
+See `LICENSE` in each crate.
 
-License: Zlib.
+### libwebp
 
-`Silk.NET.Windowing.Sdl` brings it in.
+Source: [libwebp 1.3.1](https://chromium.googlesource.com/webm/libwebp/),
+included in `libwebp-sys 0.9.6` under `vendor/`.
+
+License: BSD-3-Clause, from `vendor/COPYING`. See also `vendor/PATENTS`.
+
+```text
+Copyright (c) 2010, Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## Wasmtime
 

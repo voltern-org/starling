@@ -4,6 +4,8 @@ Use the SDK selected by [global.json](../global.json). All projects target .NET 
 
 ## Build and test
 
+Install stable Rust with Cargo and a C compiler for libwebp. The `Starling.Paint` build compiles `starling_vello` from [the locked Rust crate](../src/Starling.Paint/Native/Cargo.toml). Deploy the native library with the app. SixLabors.Fonts still shapes text and supplies glyph outlines. Vello CPU rasterizes paths, including glyphs, to coverage masks. Starling composites the masks into straight-alpha RGBA frames.
+
 Run the non-E2E tests from the repository root. The default `FastTests` configuration keeps Debug checks and optimizes the code.
 
 ```bash
@@ -25,9 +27,9 @@ The key is an assembly-scoped community key, which Six Labors permits in a publi
 
 If a sandbox prevents apphost replacement, add `-p:UseAppHost=false`.
 
-Starling.Paint uses ImageSharp for GIF, PNG, JPEG, WebP and most BMP images. Starling handles OS/2 2.x headers, run-length encoding, bitfield masks and extended 32-bit uncompressed BMPs. For ICO and CUR, Starling selects the best entry. ImageSharp decodes a selected PNG. Starling decodes a selected bitmap. For uncompressed icon entries, it uses the stored alpha values when available and otherwise applies the transparency mask.
+Starling.Paint uses the Rust `image` crate for GIF, PNG, JPEG, WebP and most BMP images. Starling handles OS/2 2.x headers, run-length encoding, bitfield masks and extended 32-bit uncompressed BMPs. For ICO and CUR, Starling selects the best entry. The Rust decoder handles PNG entries. Starling decodes bitmap entries. For uncompressed icon entries, it uses the stored alpha values when available and otherwise applies the transparency mask.
 
-When an image needs a smaller output buffer, macOS uses ImageIO to scale PNG, JPEG and WebP. Windows uses Windows Imaging Component for PNG and JPEG. Windows WebP and Linux PNG, JPEG and WebP use ImageSharp up to 256 MiB of full-size RGBA pixels. Above that limit, Windows WebP requires an installed decoder. Linux can decode JPEG with `libturbojpeg.so.0` and rejects PNG and WebP.
+When an image needs a smaller output buffer, macOS uses ImageIO to scale PNG, JPEG and WebP. Windows uses Windows Imaging Component for PNG and JPEG. Windows WebP and Linux PNG, JPEG and WebP use the Rust decoder up to 256 MiB of full-size RGBA pixels. Above that limit, Windows WebP requires an installed decoder. Linux can decode JPEG with `libturbojpeg.so.0` and rejects PNG and WebP.
 
 AVIF uses the platform decoder. macOS 13 and later include AVIF support. Windows requires an installed AVIF decoder. On Linux, install `libavif.so.16` for AVIF. On Ubuntu 24.04 the packages for oversized JPEG and AVIF are `libturbojpeg` and `libavif16`.
 
@@ -147,11 +149,11 @@ Use `starling browse --touch <url-or-file>` to send one touch contact instead of
 CPU paint is the default. AppHost selection flags become environment variables for Headless. Direct CLI commands use environment variables instead:
 
 ```bash
-STARLING_PAINT_BACKEND=imagesharp \
+STARLING_PAINT_BACKEND=vello-cpu \
   dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
 
-The Starling JS engine is the only JavaScript backend. [The JavaScript engine page](javascript.md) lists its features and host responsibilities. CPU paint is the supported path. The ImageSharp WebGPU rasterizer is an opt-in backend (`STARLING_PAINT_BACKEND=imagesharp-webgpu`) and is not a supported validation path. Starling has no layered GPU compositor.
+The Starling JS engine is the only JavaScript backend. [The JavaScript engine page](javascript.md) lists its features and host responsibilities. Vello CPU is the default renderer. Remove old `imagesharp` and `imagesharp-webgpu` settings. Starling rejects those values.
 
 ## Inspect runtime telemetry
 
