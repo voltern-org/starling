@@ -33,6 +33,8 @@ public sealed class JsFunction : JsObject
 
     private Chunk? _body;
 
+    internal Chunk? CompiledBody => _body;
+
     /// <summary>The compiled body. The first read of a function that has not
     /// run compiles it; <see cref="IsStrict"/>, <see cref="IsArrow"/> and
     /// <see cref="CapturesWith"/> do not. Throws <see cref="JsThrow"/> when

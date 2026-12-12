@@ -170,7 +170,7 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Or);
         _il.Emit(OpCodes.Ret);
 
-        var closure = new JitLoopClosure([.. _closure], _inline?.Target, _inline?.LastName);
+        var closure = new JitLoopClosure([.. _closure], _inline?.Target, _inline?.LastName) { Pair = _pair?.Guard };
         return (CompiledLoopBody)method.CreateDelegate(typeof(CompiledLoopBody), closure);
     }
 
@@ -186,6 +186,11 @@ internal sealed partial class LoopCompiler
 
         var ordered = new List<Insn>(_insns.Values);
         ordered.Sort((x, y) => x.Ip.CompareTo(y.Ip));
+        if (!_function && !_generator)
+        {
+            ChooseMethodPair(ordered);
+        }
+
         usesUpvalues = false;
         usesTdz = false;
         foreach (var insn in ordered)
@@ -308,6 +313,11 @@ internal sealed partial class LoopCompiler
         if (_tryState is not null)
         {
             EmitTryState(insn);
+        }
+
+        if (_carried is not null && EmitCarriedOperation(insn, _carried))
+        {
+            return FallThrough(insn);
         }
 
         if (_function && EmitFunctionCellOp(insn))
@@ -759,6 +769,11 @@ internal sealed partial class LoopCompiler
             case Opcode.JumpIfNotNullish:
                 return EmitConditionalJump(insn);
 
+            case Opcode.CallMethod when insn == _pair?.First:
+                EmitMethodPair(_pair);
+                break;
+            case Opcode.CallMethod when insn == _pair?.Second:
+                break;
             case Opcode.Call when insn == _inline?.Call:
                 EmitInlineCall(_inline);
                 break;
@@ -1298,6 +1313,11 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Stloc, ValueTemp());
                 EmitUnpack(kind, local, bail);
             }
+
+            if (_carried is not null)
+            {
+                EmitCarriedGuards(_carried, bail);
+            }
         }
 
         if (_cachedGlobals.Count > 0)
@@ -1419,6 +1439,11 @@ internal sealed partial class LoopCompiler
     /// frame's slots. The others still hold the values loaded at entry.</summary>
     private void EmitWriteBackPromotedLocals()
     {
+        if (_carried is not null)
+        {
+            EmitCarriedResult(_carried);
+        }
+
         foreach (var (slot, kind) in _promoted)
         {
             if (!_storedPromotedSlots.Contains(slot))

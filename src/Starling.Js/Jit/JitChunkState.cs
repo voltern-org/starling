@@ -22,6 +22,7 @@ internal sealed class JitLoopClosure(JsValue[] strings, JitFunctionEntry? target
     public const int InlineNameIndex = int.MaxValue;
     public readonly JsValue[] Strings = strings;
     public string? InlineLastName { get; } = lastName;
+    public required MethodPair? Pair { get; init; }
 
     // The entry identifies admitted instances of one chunk without retaining a realm.
     public bool Matches(JsValue callee, JsRealm realm, JitFrameStack frames)

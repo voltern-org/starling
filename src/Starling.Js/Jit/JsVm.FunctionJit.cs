@@ -626,8 +626,9 @@ public sealed partial class JsVm
             var receiver = ComputeConstructThis(fn, newTarget);
             if (state.FieldStores is { } stores && stores.Length == args.Length
                 && fn.ConstructorKind != ClassConstructorKind.Derived && fn.InstanceFieldInitializers is null
-                && fn.InstancePrivateBrands is null && TryInitializeFields(fn, receiver.AsObject, args, stores))
+                && fn.InstancePrivateBrands is null && FieldShape(fn, receiver.AsObject.Prototype, stores) is { } shape)
             {
+                receiver.AsObject.AdoptShape(shape, [.. args]);
                 return receiver;
             }
 
@@ -648,7 +649,7 @@ public sealed partial class JsVm
         }
     }
 
-    private static bool TryInitializeFields(JsFunction fn, JsObject receiver, JsValue[] args, int[] stores)
+    internal static Shape? FieldShape(JsFunction fn, JsObject? prototype, int[] stores)
     {
         // Validate the entire transition chain before writing anything. A changed prototype
         // may now have a setter that must observe earlier fields and the original receiver.
@@ -658,16 +659,15 @@ public sealed partial class JsVm
         {
             ref readonly var site = ref caches[stores[i]];
             if (site.Kind != InlineCacheKind.StoreAdd || site.Shape != shape || site.Slot != i
-                || site.Proto != receiver.Prototype || site.Epoch != JsObject.ProtoEpoch || site.NextShape!.SlotCount != i + 1)
+                || site.Proto != prototype || site.Epoch != JsObject.ProtoEpoch || site.NextShape!.SlotCount != i + 1)
             {
-                return false;
+                return null;
             }
 
             shape = site.NextShape;
         }
 
-        receiver.AdoptShape(shape, [.. args]);
-        return true;
+        return shape;
     }
 
     /// <summary>Runs a [[Construct]] whose compiled body cannot run it here;

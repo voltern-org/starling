@@ -48,6 +48,11 @@ internal static class JitMembers
     public static readonly MethodInfo KeepInFrame = Required(typeof(JitOps).GetMethod(nameof(JitOps.KeepInFrame), Static, [typeof(JitLoopClosure).MakeByRefType(), typeof(JsVm).MakeByRefType(), typeof(CallFrame).MakeByRefType()]));
     public static readonly FieldInfo LoopStrings = Required(typeof(JitLoopClosure).GetField(nameof(JitLoopClosure.Strings)));
     public static readonly MethodInfo Matches = Required(typeof(JitLoopClosure).GetMethod(nameof(JitLoopClosure.Matches), Instance));
+    public static readonly MethodInfo LoopPair = Required(typeof(JitLoopClosure).GetProperty(nameof(JitLoopClosure.Pair), Instance)?.GetMethod);
+    public static readonly MethodInfo MatchPair = Required(typeof(MethodPair).GetMethod(nameof(MethodPair.Match), Instance));
+    public static readonly MethodInfo MatchLoop = Required(typeof(MethodPair).GetMethod(nameof(MethodPair.MatchLoop), Instance));
+    public static readonly MethodInfo ReadField = Required(typeof(MethodPair).GetMethod(nameof(MethodPair.Read), Static));
+    public static readonly MethodInfo CreateResult = Required(typeof(MethodPair).GetMethod(nameof(MethodPair.Create), Instance));
     public static readonly MethodInfo ReadGlobalNumber = VmMethod(nameof(JsVm.JitReadGlobalNumber), typeof(string), typeof(double).MakeByRefType());
     public static readonly MethodInfo Truthy = Required(typeof(JitOps).GetMethod(nameof(JitOps.Truthy), Static, [typeof(double)]));
     public static readonly MethodInfo Pow = Required(typeof(MathObj).GetMethod(nameof(MathObj.Pow), Static, [typeof(double), typeof(double)]));

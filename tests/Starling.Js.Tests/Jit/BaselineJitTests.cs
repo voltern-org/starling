@@ -306,6 +306,68 @@ public class BaselineJitTests
 
     [TestMethod]
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaluatecall", "13.3.6.2 EvaluateCall")]
+    [DataRow("", "12011:7208:0:true:true")]
+    [DataRow("v.x = { valueOf() { hits++; return 7; } };", "12011:7216:1:true:true")]
+    [DataRow("Object.defineProperty(v, 'y', { get() { hits++; return 9; } });", "12019:7208:1:true:true")]
+    [DataRow("Pair.prototype.merge = function(o) { return o; };", "6:10:0:true:true")]
+    [DataRow("Object.defineProperty(Pair.prototype, 'y', { set(n) { hits++; }, get() { return 8; } });", "12009:8:2:true:true")]
+    public void Nested_construction_preserves_field_order_identity_and_side_effects(string change, string expected)
+    {
+        var result = Run($$"""
+            var result = (function() {
+              class Pair {
+                constructor(x, y) { this.x = x; this.y = y; }
+                scale(k) { return new Pair(this.x * k, this.y * k); }
+                merge(o) { return new Pair(this.x + o.y, this.y + o.x); }
+              }
+              var p = new Pair(1, 2), v = new Pair(3, 5), hits = 0, previous;
+              function change() { {{change}} }
+              for (var i = 0; i <= 1200; i++) {
+                if (i === 1200) change();
+                previous = p;
+                p = p.merge(v.scale(2));
+              }
+              return [p.x, p.y, hits, p !== previous, p instanceof Pair].join(':');
+            })();
+            """, JitMode.Tiered);
+        result.Result.Should().Be(expected);
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaluatecall", "13.3.6.2 EvaluateCall")]
+    public void Loop_carried_instances_preserve_aliases_and_recheck_methods_on_reentry()
+    {
+        const string source = """
+            var result = (function() {
+              class Pair {
+                constructor(a, b) { this.a = a; this.b = b; }
+                scale(k) { return new Pair(this.a * k, this.b * k); }
+                step(o) { return new Pair(this.b + o.a, this.a - o.b); }
+                score(o) { return this.b * o.a - this.a * o.b; }
+              }
+              function run(p, v, n) {
+                var sum = 0, counter = 2147482646;
+                for (var i = 0; i < n; i++) {
+                  p = p.step(v.scale(i));
+                  counter++;
+                  sum += p.score(v);
+                }
+                return [p.a, p.b, sum, counter, p === v, p instanceof Pair].join(':');
+              }
+              var v = new Pair(2, 3), hits = 0;
+              var warm = run(v, v, 1501);
+              var short = run(v, v, 3);
+              Pair.prototype.score = function(o) { hits++; return this.a + o.b; };
+              var changed = run(v, v, 3);
+              return [warm, short, changed, v.a, v.b, hits].join('|');
+            })();
+            """;
+        Run(source, JitMode.Tiered).Result.Should().Be(
+            "-560997:-564748:274768370:2147484147:false:true|4:-2:-33:2147482649:false:true|4:-2:20:2147482649:false:true|2|3|3");
+    }
+
+    [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaluatecall", "13.3.6.2 EvaluateCall")]
     public void Numeric_call_fallback_preserves_the_arguments_and_coerces_only_once()
     {
         var result = Run("""
