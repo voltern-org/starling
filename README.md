@@ -27,7 +27,7 @@ dotnet build
 dotnet run --project src/Starling.Headless -- render https://example.com -o example.png
 ```
 
-The repo includes the Six Labors license key that Release builds need. See [build and test instructions](docs/development.md).
+The repo includes the Six Labors license key that Release builds need. See [build instructions](docs/development.md).
 
 ## Docs
 
@@ -39,8 +39,6 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 - [MCP server](docs/mcp.md)
 - [JavaScript engine](docs/javascript.md)
 - [Roadmap](docs/roadmap.md)
-- [Tests](tests/README.md)
-- [Benchmarks](bench/README.md)
 
 ## Contributing
 

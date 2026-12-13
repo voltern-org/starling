@@ -13,43 +13,6 @@
     <Project Path="src/Starling.Telemetry/Starling.Telemetry.csproj" />
     <Project Path="src/Starling.Telemetry.Daemon/Starling.Telemetry.Daemon.csproj" />
   </Folder>
-  <Folder Name="/tests/">
-    <Project Path="bench/Starling.Bench/Starling.Bench.csproj" />
-    <Project Path="bench/Starling.JsEngineBench/Starling.JsEngineBench.csproj" />
-    <Project Path="bench/Starling.NativeHeapProbe/Starling.NativeHeapProbe.csproj" />
-    <Project Path="bench/Starling.PageLoadBench/Starling.PageLoadBench.csproj" />
-    <Project Path="bench/Starling.PageReplay/Starling.PageReplay.csproj" />
-    <Project Path="bench/Starling.RegExp.Benchmarks/Starling.RegExp.Benchmarks.csproj" />
-    <Project Path="bench/Starling.RegexBaseline/Starling.RegexBaseline.csproj" />
-    <Project Path="bench/Starling.RegexCompare/Starling.RegexCompare.csproj" />
-    <Project Path="tests/Starling.RegExp.Tests/Starling.RegExp.Tests.csproj" />
-    <Project Path="tests/Starling.AvaloniaBrowser.Tests/Starling.AvaloniaBrowser.Tests.csproj" />
-    <Project Path="tests/Starling.BindingSurface.Tests/Starling.BindingSurface.Tests.csproj" />
-    <Project Path="tests/Starling.Bindings.Tests/Starling.Bindings.Tests.csproj" />
-    <Project Path="tests/Starling.Ipc.Tests/Starling.Ipc.Tests.csproj" />
-    <Project Path="tests/Starling.IdlGen.Tests/Starling.IdlGen.Tests.csproj" />
-    <Project Path="tests/Starling.Codecs.Tests/Starling.Codecs.Tests.csproj" />
-    <Project Path="tests/Starling.Common.Tests/Starling.Common.Tests.csproj" />
-    <Project Path="tests/Starling.Css.Spec.Tests/Starling.Css.Spec.Tests.csproj" />
-    <Project Path="tests/Starling.Css.Tests/Starling.Css.Tests.csproj" />
-    <Project Path="tests/Starling.Dom.Tests/Starling.Dom.Tests.csproj" />
-    <Project Path="tests/Starling.Engine.Tests/Starling.Engine.Tests.csproj" />
-    <Project Path="tests/Starling.Headless.Tests/Starling.Headless.Tests.csproj" />
-    <Project Path="tests/Starling.Html.Tests/Starling.Html.Tests.csproj" />
-    <Project Path="tests/Starling.Js.Test262.Tests/Starling.Js.Test262.Tests.csproj" />
-    <Project Path="tests/Starling.Js.Tests/Starling.Js.Tests.csproj" />
-    <Project Path="tests/Starling.Layout.Tests/Starling.Layout.Tests.csproj" />
-    <Project Path="tests/Starling.Mcp.Tests/Starling.Mcp.Tests.csproj" />
-    <Project Path="tests/Starling.Native.Tests/Starling.Native.Tests.csproj" />
-    <Project Path="tests/Starling.Net.Tests/Starling.Net.Tests.csproj" />
-    <Project Path="tests/Starling.Paint.Tests/Starling.Paint.Tests.csproj" />
-    <Project Path="tests/Starling.Ui.Tests/Starling.Ui.Tests.csproj" />
-    <Project Path="tests/Starling.Telemetry.Daemon.Tests/Starling.Telemetry.Daemon.Tests.csproj" />
-    <Project Path="tests/Starling.Spec.Common/Starling.Spec.Common.csproj" />
-    <Project Path="tests/Starling.Url.Tests/Starling.Url.Tests.csproj" />
-    <Project Path="tests/Starling.Wasm.Tests/Starling.Wasm.Tests.csproj" />
-    <Project Path="tests/Starling.Wpt.Tests/Starling.Wpt.Tests.csproj" />
-  </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/Starling.SpecGen/Starling.SpecGen.csproj" />
     <Project Path="tools/Starling.IdlGen/Starling.IdlGen.csproj" />
@@ -74,5 +37,4 @@
   <Project Path="src/Starling.Url/Starling.Url.csproj" />
   <Project Path="src/Starling.Wasm/Starling.Wasm.csproj" />
   <Project Path="src/Starling.AppHost/Starling.AppHost.csproj" />
-  <Project Path="tests/Starling.E2E/Starling.E2E.csproj" />
 </Solution>

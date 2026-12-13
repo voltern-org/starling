@@ -15,10 +15,7 @@ To save a local report, redirect the output to a path of your choice:
 dotnet run --project tools/Starling.SpecGen -- catalog > /tmp/starling-css-catalog.md
 ```
 
-This is a list of spec definitions, not an engine coverage report. Test
-coverage is recorded by [Spec attributes and assertions](../../tests/Starling.Spec.Common/README.md).
-The `report` command is not implemented. Web Platform Tests use a
-[separate runner](../../tests/Starling.Wpt.Tests/README.md).
+The catalog lists spec definitions. It does not measure engine coverage.
 
 The input is a pinned MIT-licensed subset of `w3c/webref`. See the
 [snapshot notes](../../testdata/webref/README.md) for its source and refresh steps.

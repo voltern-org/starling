@@ -51,20 +51,22 @@ project.lock.json
 .DS_Store
 Thumbs.db
 
-# Starling-specific
-testdata/wpt/results/
-testdata/wpt/results.baseline/
+# Keep private verification inputs and results out of the public tree.
+/.amp/in/
+/tests/
+/bench/
+/testdata/*
+!/testdata/*.html
+!/testdata/sites/
+/testdata/sites/github/
+/testdata/sites/google-*.html
+/testdata/sites/roz/
+/testdata/sites/xcom-nasa/
+!/testdata/webref/
+/testdata/webref/*baseline*
+/testdata/webref/*failures*
 testdata/sites/blazor-status/
-# web-platform-tests corpus (fetched via tools/fetch-wpt.sh; the rest of
-# testdata/wpt/ holds hand-committed encoding fixtures used by Engine tests).
-testdata/wpt/suite/
 *.png.actual
-bench/results/
 out.png
 TestResults/
-
-# Test262 conformance corpus (fetched via tools/fetch-test262.sh)
-testdata/test262/
-
-# Large live-site snapshots fetched on demand for local perf work.
-testdata/local-snapshots/
+*.trx

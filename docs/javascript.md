@@ -2,7 +2,7 @@
 
 `Starling.Js` is Starling's own JavaScript engine: a parser, a bytecode compiler and a virtual machine. `Starling.RegExp` is its regular expression engine. The engine targets the current ECMAScript and ECMA-402 (Intl) drafts, including the stage 3 proposals listed below. Decorators are a partial exception: a decorator runs, but it must return `undefined`.
 
-Conformance is measured with the official Test262 suite. [The Test262 runner](../tests/Starling.Js.Test262.Tests/README.md) owns the scope, the skipped feature tags and the floors. A pass rate over Test262 does not establish compatibility with a whole browser.
+Starling uses Test262 to measure JavaScript conformance. A pass rate over Test262 does not establish compatibility with a whole browser.
 
 ## Features after ES2024
 

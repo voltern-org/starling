@@ -3,18 +3,13 @@ using System.Globalization;
 namespace Starling.SpecGen;
 
 /// <summary>
-/// Starling.SpecGen — CLI for the CSS spec catalog &amp; coverage reporter.
+/// Starling.SpecGen — CLI for the CSS spec catalog and property grammars.
 ///
 /// Commands:
 ///   catalog   Read testdata/webref/css/*.json, emit a flat summary of every
 ///             spec found (id, title, # properties, # at-rules, # selectors).
-///             This is the upstream "what the spec defines" map; conformance
-///             tests themselves live under tests/*.Tests/ and
-///             tagged with [Spec]/[SpecFact]/[PendingFact].
 ///   grammars  Write src/Starling.Css/Properties/PropertyGrammars.g.cs: the
 ///             value grammar of every property the registry parses.
-///   report    Not implemented yet. See tests/Starling.Spec.Common/README.md
-///             for spec test instructions.
 ///
 /// Run from the repo root:
 ///   dotnet run --project tools/Starling.SpecGen -- catalog
@@ -28,7 +23,7 @@ public static class Program
 
         if (args.Length == 0 || args[0] is "help" or "--help" or "-h")
         {
-            Console.WriteLine("usage: starling-specgen <catalog|grammars|report>");
+            Console.WriteLine("usage: starling-specgen <catalog|grammars>");
             return 0;
         }
 
@@ -37,7 +32,6 @@ public static class Program
             "catalog" => RunCatalog(webrefCss),
             "grammars" => GrammarGenerator.Run(
                 webrefCss, Path.Combine(repoRoot, "src", "Starling.Css", "Properties", "PropertyGrammars.g.cs")),
-            "report" => RunReport(),
             _ => Fail($"unknown command: {args[0]}"),
         };
     }
@@ -78,13 +72,6 @@ public static class Program
         Console.WriteLine();
         Console.WriteLine($"**Totals:** {totalProps} properties, {totalAtRules} at-rules, " +
                           $"{totalSelectors} selectors, {totalValues} value types across {specs.Count} specs.");
-        return 0;
-    }
-
-    private static int RunReport()
-    {
-        Console.Error.WriteLine("report: not implemented yet.");
-        Console.Error.WriteLine("See tests/Starling.Spec.Common/README.md for spec test instructions.");
         return 0;
     }
 

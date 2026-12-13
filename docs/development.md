@@ -2,22 +2,15 @@
 
 Use the SDK selected by [global.json](../global.json). All projects target .NET 11 through [Directory.Build.props](../Directory.Build.props). RegExp is included in the source tree.
 
-## Build and test
-
-Run the non-E2E tests from the repository root. The default `FastTests` configuration keeps Debug checks and optimizes the code.
+## Build the public solution
 
 ```bash
-dotnet test tests/NonE2E.proj
-```
-
-Add `--no-build` to repeat the run without source changes. To reuse a full Debug build instead, specify `-c Debug`:
-
-```bash
+dotnet restore --locked-mode
 dotnet build -c Debug
-dotnet test tests/NonE2E.proj -c Debug --no-build
+dotnet format --verify-no-changes
 ```
 
-`dotnet test -c Debug` on the solution also runs the end-to-end tests in `Starling.E2E`.
+The public solution builds without private access. Maintainers run tests, benchmarks and conformance checks separately.
 
 Release builds validate the Six Labors license in [sixlabors.lic](../sixlabors.lic). Debug builds skip the check.
 
@@ -32,20 +25,6 @@ When an image needs a smaller output buffer, macOS uses ImageIO to scale PNG, JP
 AVIF uses the platform decoder. macOS 13 and later include AVIF support. Windows requires an installed AVIF decoder. On Linux, install `libavif.so.16` for AVIF. On Ubuntu 24.04 the packages for oversized JPEG and AVIF are `libturbojpeg` and `libavif16`.
 
 On first use, `ImageDecodeSupport` checks for a registered AVIF decoder on macOS. If it cannot confirm support there, or runs on another platform, it decodes an AVIF sample. Image requests use the supported formats in the `Accept` header. The same check controls AVIF source selection in `<picture>`.
-
-Tests use MSTest on Microsoft Testing Platform. See [tests](../tests/README.md) for targeted runs and optional corpora, and [benchmarks](../bench/README.md) for performance checks. Missing upstream corpora can produce inconclusive tests, so a passing run does not establish full coverage.
-
-## Check CI time budgets
-
-The [macOS CI job](../.github/workflows/ci.yml) builds Release once. It times restore, compilation, non-E2E tests, E2E tests and the golden-image rerun separately. The non-E2E step reuses the Release binaries with the [suite settings](../tests/NonE2E.runsettings).
-
-The first 10 successful `main` pushes with all five timings calibrate the check. Pull requests use the same history but do not contribute samples. During calibration, timing overruns only warn. After calibration:
-
-- A stage fails the job if it exceeds its [committed budget](../tools/ci_timing.py).
-- A stage warns at 90% of its budget or 15% above its median for the previous 10 successful runs.
-- Adding tests does not raise a budget. Lower budgets after sustained improvements. Increases require explicit review.
-
-Open the Actions summary for project durations, test counts and the 20 slowest tests. The golden-image rerun does not count tests twice. Overlapping Engine hosts count once for wall time.
 
 ## Publish a native CLI
 

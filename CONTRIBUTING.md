@@ -3,7 +3,7 @@
 This project accepts human and AI-assisted contributions. The contributor is
 responsible for the change either way.
 
-Use [development instructions](docs/development.md) to build and test. Submit changes through a pull request with the behavior changed and the checks run. [AGENTS.md](AGENTS.md) holds coding and verification rules.
+Follow the [development instructions](docs/development.md) to build Starling. Include reproduction steps, expected behavior and checks run in your pull request. Maintainers keep the test suite, conformance runners and benchmarks in a private repository. Do not attach private code, fixtures or results to public issues or pull requests.
 
 ## Contributor License Agreement
 

@@ -2,7 +2,6 @@
 
 `Starling.Rendering.Vello` supports Vulkan on Windows x64 and Linux, and Metal on macOS.
 It does not change the engine package or the default CPU renderer.
-Use it for [the shared encoder's supported plans](../TextureHost/README.md).
 Unsupported input fails before replay. There is no CPU raster fallback.
 
 ## Connect a host
@@ -63,50 +62,4 @@ for kind in Cpu Gpu; do
 done
 ```
 
-Pass `-p:VelloRuntimeAssets="$assets"` when packing Vello. Copy `PackageChecks` outside the
-repository and [configure the local feed](../VelloHost/README.md#run-outside-the-repository).
-Run `dotnet publish PackageChecks -c Release -r win-x64 --self-contained -p:StarlingVersion=$version -o app`.
-On Windows, run `app\PackageChecks.exe` to check both renderers, or add `--cpu` to skip Vulkan.
-Both checks expect RGBA `(23, 74, 159, 255)` after an explicit export.
-
-## Run the checks
-
-Install the repository .NET SDK, stable Rust with Cargo, and `glslangValidator`
-(`glslang-tools` on Debian or `glslang` on Homebrew). Linux requires Vulkan and Xlib.
-macOS requires the Xcode command line tools. Run from the repository root:
-
-```sh
-dotnet build samples/VelloGpu/Checks -p:UseAppHost=false
-checks=samples/VelloGpu/Checks/bin/Debug/net11.0/Checks.dll
-dotnet "$checks" --compare
-mkdir normal-trace export-trace
-STARLING_VELLO_TRACE="$PWD/normal-trace" dotnet "$checks"
-STARLING_VELLO_TRACE="$PWD/export-trace" dotnet "$checks" --export
-```
-
-On a headless Linux host, prefix each display command with `xvfb-run -a`.
-Use fresh trace directories. Traces can include page data. Compare `Present(`,
-`CopyTextureToBuffer`, `MAP_READ`, `WriteTexture` and `CopyBufferToTexture` in each
-`trace.ron` with [the measured counts](../../docs/rendering.md#vello-gpu-presented-starling-pages-without-implicit-readback).
-`--compare` runs separately because every comparison exports pixels.
-Use `--queued --export` to check queued presentation and retained frames after disposal.
-
-## Benchmark full-frame rendering
-
-Run the Release build without tracing or a paint backend override:
-
-```sh
-dotnet build samples/VelloGpu/Checks -c Release -p:UseAppHost=false
-dotnet samples/VelloGpu/Checks/bin/Release/net11.0/Checks.dll --benchmark > frames.csv 2> pixels.log
-```
-
-Each pair replays the same frozen Starling plan on ImageSharp CPU and Vello GPU.
-The timer covers submission through completion and lease disposal. It includes host encoding
-and GPU waits. It excludes navigation, layout, plan creation, presentation and pixel export.
-An untimed export checks the mean absolute difference across all RGBA channels.
-
-Exclude sweep 0 from steady-state results. Sweeps 1 and 2 run the sizes in opposite orders.
-Each scene starts with six unrecorded pairs. The next 40 pairs alternate which renderer runs first.
-Pool the two measured sweeps for 80 pairs per scene and size. Width and height are device pixels.
-The 2× case uses a 1440 × 900 CSS viewport. These synthetic scenes measure full repaints,
-not cached frames, scrolling or display refresh rate.
+Pass `-p:VelloRuntimeAssets="$assets"` when packing Vello.

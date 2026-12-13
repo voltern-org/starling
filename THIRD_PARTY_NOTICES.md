@@ -40,10 +40,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Regex comparison benchmarks
-
-`bench/Starling.RegexCompare` uses [GregsEx](https://github.com/sebastienros/gregsex) (MIT) for benchmarks only.
-
 ## Starling.RegExp
 
 Path: `lib/starling-regexp/`
@@ -239,16 +235,6 @@ License: Unicode License v3 (`Unicode-3.0`). The file holds the grapheme,
 word and sentence break properties, Indic_Conjunct_Break and
 Extended_Pictographic, which the text segmentation in `Starling.Common` uses.
 
-Paths: `testdata/spec/unicode/GraphemeBreakTest.txt`,
-`testdata/spec/unicode/WordBreakTest.txt` and
-`testdata/spec/unicode/SentenceBreakTest.txt`
-
-Source: Unicode 17.0.0 `auxiliary/GraphemeBreakTest.txt`,
-`auxiliary/WordBreakTest.txt` and `auxiliary/SentenceBreakTest.txt`, copied
-unchanged.
-
-License: Unicode License v3 (`Unicode-3.0`).
-
 ## Six Labors Stack
 
 Packages:
@@ -377,8 +363,6 @@ Paths:
   `GeistMono-Variable.ttf`, embedded in `Starling.Paint`
 - `samples/MauiBrowser/Resources/Fonts/`, also embedded in `samples/AvaloniaBrowser`
 - `samples/UnoBrowser/Assets/Fonts/`
-- `testdata/fonts/weights/`: static instances of Geist at weights 300 to
-  700, cut to Basic Latin and renamed Starling Weight Test
 
 Source: <https://github.com/vercel/geist-font>
 
@@ -555,62 +539,6 @@ Source: <https://github.com/w3c/webref>
 
 License: MIT. See `testdata/webref/README.md` for the pinned snapshot.
 
-## html5lib Tests
-
-Path: `testdata/spec/html5lib-tests/`
-
-Source: <https://github.com/html5lib/html5lib-tests>
-
-License: MIT.
-
-## WebAssembly Specification Tests
-
-Path: `testdata/spec/wasm/`
-
-Source: <https://github.com/WebAssembly/spec>
-
-License: Apache-2.0. Each archive holds the upstream `LICENSE`. See
-`testdata/spec/wasm/README.md` for the pinned commits.
-
-## NetWasm Runtime in Sample Plugin Modules
-
-Path: `testdata/wasm-plugins/`
-
-Source: <https://github.com/zion-sati/netwasm>, package `NetWasm.Runtime.Wasm32` 0.16.1
-
-The modules are the published output of Starling's plugin samples. The NetWasm
-SDK compiles its runtime into them.
-
-License: MIT, Copyright (c) 2026 Zion Sati.
-
-## resvg Test Suite
-
-Path: `testdata/spec/resvg/`
-
-Source: <https://github.com/linebender/resvg-test-suite>
-
-License: MIT, Copyright (c) 2018 Reizner Evgeniy. See
-`testdata/spec/resvg/LICENSE`.
-
-A vendored snapshot of the resvg project's SVG conformance corpus (1,679 `.svg`
-files; the upstream reference PNGs are not vendored). Starling's SVG decode
-tests run each file through the managed SVG rasterizer. With deep thanks to the
-resvg authors for their excellent work building and openly sharing what is one
-of the best static-SVG test suites available. resvg itself lives at
-<https://github.com/linebender/resvg>.
-
-## Web Platform Tests Encoding Fixtures
-
-Path: `testdata/wpt/encoding/`
-
-Sources:
-
-- <https://github.com/web-platform-tests/wpt/tree/master/encoding>
-- <https://encoding.spec.whatwg.org/>
-
-License: BSD-3-Clause for upstream Web Platform Tests material. The WHATWG
-Encoding Standard has its own terms for standard text and indexes.
-
 ## Web Platform Tests HTML Reflection Data
 
 Path: `tools/Starling.IdlGen/Data/html-enumerated.json`
@@ -626,13 +554,3 @@ Source: <https://publicsuffix.org/>
 
 License: Mozilla Public License 2.0. The file carries its upstream license
 notice.
-
-## Site Snapshots
-
-Path: `testdata/snapshots/nginx.org/`
-
-Source: <https://nginx.org/>
-
-These fixtures are pinned snapshots used for rendering tests. The captured page
-links to the upstream 2-clause BSD license for nginx source. Logos and site
-branding may have separate trademark terms.

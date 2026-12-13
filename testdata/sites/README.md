@@ -1,9 +1,6 @@
 # testdata/sites/
 
-Local, build-free test sites served at stable `localhost` paths so the Starling
-engine (and a real browser) can load them over plain HTTP. This directory also
-holds captured full-page HTML fixtures (e.g. `google-home.html`); those are
-reachable at their file path too once the server is up.
+Aspire serves these demo sites over HTTP. They need no build step.
 
 ## Convention
 

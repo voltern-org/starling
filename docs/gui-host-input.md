@@ -41,8 +41,6 @@ Forward Control, Alt and Meta with button events in the same way as Shift. Keep 
 
 The [MAUI view](../samples/MauiBrowser/Platforms/MacCatalyst/PageViewHandler.cs) tracks the UIKit touch from the press. The [Uno view](../samples/UnoBrowser/PageView.cs) captures the pointer. The [Swift view](../samples/SwiftHost/Sources/SwiftHost/PageView.swift) forwards AppKit mouse events through the C API.
 
-To check a host, open the [selection test page](../testdata/host-input/selection.html) in a fresh navigation. Drag from the first paragraph into the middle of the second. Release, then Shift-click farther along the second paragraph. Select **Check selection**. All three checks should show `PASS`.
-
 ## Connect the system clipboard
 
 Keep the following command sequence in shared host code. Supply the system clipboard read and write operations from each GUI.

@@ -1,3 +1,0 @@
-performance.mark("js-parse-end:marketing-essentials-feeb214d4e0fe2d0.js");
-"use strict";(globalThis.rspackChunk_github_ui_github_ui=globalThis.rspackChunk_github_ui_github_ui||[]).push([[79962],{152268(e,i,l){l(315785),l(763222),l(951117),(0,l(651135).Se)({"active-global-banners":()=>Promise.all([l.e(13726),l.e(52864)]).then(l.bind(l,529923)),"global-banner":()=>Promise.all([l.e(13726),l.e(62664)]).then(l.bind(l,255739)),"locale-selector":()=>Promise.all([l.e(13726),l.e(68015)]).then(l.bind(l,515730))})}},function(e){e.O(0,[10851,22445,34646,78205,85924,96232],function(){return e(e.s=152268)}),e.O()}]);
-//# sourceMappingURL=marketing-essentials-feeb214d4e0fe2d0-3c3bc1992a0e378b.js.map

@@ -412,7 +412,7 @@ Every top-level load of an `http:`, `https:` or `blob:` URL is a Fetch navigatio
 
 ### Answer requests without the network
 
-Set `RenderOptions.HttpTransport` to an `HttpMessageHandler` to answer every HTTP request of a session in place of the network. The session reads it once, when it is created. It keeps its cookie, redirect and CORS rules, so the handler returns each response as a server would and follows no redirect. The host owns the handler and disposes it after the session. A WebSocket connection fails without a network request while a transport is set. `StarlingEngine` does not read the option: give it a client factory whose `StarlingHttpClientOptions.Transport` is set. [Page replay](../bench/README.md#replay-a-recorded-page) uses the option to load a recorded page.
+Set `RenderOptions.HttpTransport` to an `HttpMessageHandler` to answer every HTTP request of a session in place of the network. The session reads it once, when it is created. It keeps its cookie, redirect and CORS rules, so the handler returns each response as a server would and follows no redirect. The host owns the handler and disposes it after the session. A WebSocket connection fails without a network request while a transport is set. `StarlingEngine` does not read the option: give it a client factory whose `StarlingHttpClientOptions.Transport` is set.
 
 ## Ownership and failures
 
@@ -587,10 +587,6 @@ Starling does not send reports to `report-uri` or `report-to`. It ignores `sandb
 
 This is not a sandbox for hostile content. The embedding host must set its own content and network trust policy. An email client must not treat page rendering as HTML sanitization.
 
-## Check the API
+## Try a demo
 
-```bash
-dotnet test tests/Starling.Engine.Tests --filter FullyQualifiedName~PageSessionTests
-```
-
-These tests use disposable files and loopback HTTP fixtures. For demo-site checks, use the [Aspire HTTP harness](development.md#run-a-demo-through-http). The Todo page can exercise text edits and captures. The Animations page can exercise frame advances and pause/resume clicks.
+Use the [Aspire HTTP harness](development.md#run-a-demo-through-http). The Todo page can exercise text edits and captures. The Animations page can exercise frame advances and pause/resume clicks.

@@ -22,7 +22,6 @@ Conformance tests record coverage through Spec attributes and assertions.
 | `idl/*.idl`  | `ed/idl/*.idl`, the files in the list under "Refreshing" | Web IDL for the CSS specs and the core web platform specs, unmodified. `dom.idl` and `html.idl` hold the interfaces that the bindings generator targets. **77 files**. |
 | `elements/html.json` | `ed/elements/html.json` | The HTML elements with the interface of each, unmodified. The bindings generator reads it for the tag-to-interface table. |
 | `core-dom-surface.json` | Written by `tools/Starling.IdlGen` | The members of the 11 core DOM interfaces, with their descriptors. |
-| `window-surface-baseline.txt` | Written by `tests/Starling.BindingSurface.Tests` | The interfaces, namespaces and members in `idl/` that Starling exposes on `Window`. The test fails when the list changes. |
 
 ## Refreshing
 
@@ -60,7 +59,7 @@ dotnet run --project tools/Starling.SpecGen -- grammars
 
 The generator fails when a property the engine parses has no grammar. Its tables pick the specification to follow where several define a property, and list the types the engine does not implement.
 
-Then run `emit` and update the surface baseline, as described in the [generator notes](../../tools/Starling.IdlGen/README.md). Both diffs show what the new snapshot adds.
+Then run `emit` as described in the [generator notes](../../tools/Starling.IdlGen/README.md). Review the generated changes.
 
 Update the **Snapshot commit** line above when you refresh.
 

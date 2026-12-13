@@ -41,9 +41,6 @@ After any change to `Data/` or to the IDL, run:
 ```bash
 dotnet run --project tools/Starling.IdlGen -- emit
 dotnet build src/Starling.Bindings/Starling.Bindings.csproj
-dotnet test tests/Starling.IdlGen.Tests
-dotnet test tests/Starling.Bindings.Tests
-dotnet test tests/Starling.BindingSurface.Tests
 ```
 
 Commit the data change and the regenerated files together. A second `emit`
@@ -297,21 +294,7 @@ Use the runtime surface check, not the `NotImplemented` count, to measure
 missing APIs. Constructors, iterables, setlikes and maplikes cannot be listed
 here.
 
-## Surface baseline and manifest
-
-Two checks cover different scopes:
-
-| Check | Input | Scope | Test |
-| --- | --- | --- | --- |
-| Whole-surface baseline | `Surface/WindowSurface.cs`, `testdata/webref/window-surface-baseline.txt` | The presence of every interface, namespace and member exposed on `Window` | `tests/Starling.BindingSurface.Tests` |
-| Core DOM manifest | `testdata/webref/core-dom-surface.json` | Descriptors, argument counts and nullability for eleven core DOM interfaces | `tests/Starling.BindingSurface.Tests`, `tests/Starling.IdlGen.Tests` |
-
-The baseline test fails when a member is lost or added. After an intended
-change, write the baseline again and commit it:
-
-```bash
-STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-```
+## Core DOM manifest
 
 The manifest records each member's name, kind, type, nullability, argument
 counts and property descriptor. Operations are writable, enumerable and
