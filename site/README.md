@@ -37,18 +37,20 @@ The module cannot fetch. The page's scripts hand it the page's HTML with the sty
 
 ## Regenerate the link preview image
 
-`img/render.png` is the picture that link previews show. It is this page drawn by Starling. Each render nests the previous one, so run it a few times:
+`img/render.png` is the picture that link previews show. Every page names it in its `og:image` tag. It is the top of the home page: Chrome draws the page, and Starling draws the live demo frame.
 
-```bash
-for i in 1 2 3 4; do
-  STARLING_PAINT_BACKEND=imagesharp dotnet run --project src/Starling.Headless -- \
-    render http://localhost:8090/ -o site/img/render.png --viewport 1280x900
-done
-```
+`starling render` cannot make this picture. It does not run the WebAssembly module, so the demo frame stays blank.
 
-Keep the preview server running in another terminal. Use the SDK pinned in
-[global.json](../global.json). This uses CPU paint and a Debug build, so it
-does not need a Release license key or a prebuilt binary.
+Capture it in Chrome with Playwright, with the preview server running:
+
+1. Open `http://localhost:8090/` at a 1280x900 viewport and a device scale factor of 2.
+2. Block requests to `api.nuget.org`, so that the header shows no version.
+3. Wait until the frame's state is no longer `loading` and `paints` is above 0. Then wait 3 seconds more, so that the heading's inspect label fades out.
+4. Save the area from 0,0 to 1280x670 as `img/render.png`. The image is 2560x1340.
+
+Do not use Chrome's `--screenshot` flag. Its virtual time makes the demo's timings read 0.0 ms.
+
+If the image size changes, change `og:image:width` and `og:image:height` on every page.
 
 Keep font stacks written out in `css/styles.css`. Starling does not resolve `var()` inside `font-family` yet.
 
@@ -74,5 +76,5 @@ Cloudflare Workers Builds deploys this folder to the `starlingbrowser-website` W
 - `js/engines.js` runs "Compare with your browser". `js/samples.js` holds its sample pages.
 - `engine/` holds the WebAssembly module and the NetWasm runtime that loads it.
 - `fonts/` holds Schibsted Grotesk and JetBrains Mono, self-hosted under the SIL Open Font License. Geist, Geist Mono, and Open Sans are there for the pages that the live areas draw.
-- `img/` holds the logo, the link preview image, and `favicon.svg`. The favicon is the logo with light ink for a dark tab strip. The logo keeps dark ink because the pages are always light.
+- `img/` holds the logo, the link preview image `render.png`, and `favicon.svg`. The favicon is the logo with light ink for a dark tab strip. The logo keeps dark ink because the pages are always light.
 - `img/samples/` holds sample windows on each framework's homepage or GitHub repository. `avalonia.png`, `gpui.png` and `terminal.png` are captures of the running samples and of `starling browse` in Ghostty. In the others, the page area is a `starling render` image placed in the sample's window; ImGui's window was captured on Linux, the rest on macOS.
