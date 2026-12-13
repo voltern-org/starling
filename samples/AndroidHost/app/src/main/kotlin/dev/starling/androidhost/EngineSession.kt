@@ -108,7 +108,8 @@ class EngineSession(width: Int, height: Int) : AutoCloseable {
                     else -> LoadOutcome.Failed(failure.message.orEmpty())
                 }
             } else if (failure != null && !isRoutine(failure, input)) {
-                errors.add("$input: ${failure.message}")
+                // Name the kind of input only. Its text can be a password, and the log is not private.
+                errors.add("${input::class.simpleName}: ${failure.message}")
             }
         }
         if (StarlingNative.advance(handle) != 0) {
