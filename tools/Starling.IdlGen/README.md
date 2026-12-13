@@ -1,6 +1,7 @@
 # Web IDL binding generator
 
-`Starling.IdlGen` writes the Starling DOM script bindings from the pinned Web
+Use `Starling.IdlGen` to expose page objects and their properties to JavaScript.
+It generates the DOM bindings from the pinned Web
 Interface Definition Language (Web IDL) files in `testdata/webref/idl/`.
 Bind every new interface and member through its data files. Write code in
 `Starling.Bindings` only for an escape hatch that `emit` asks for.

@@ -1,6 +1,8 @@
 # Starling.Mcp.Browser
 
-This package starts a Model Context Protocol (MCP) server on a Starling `PageSession`. An agent can then load pages, send input, read the page and take screenshots.
+Let an agent use a page in your app. It can follow links, fill out forms, read the results and take screenshots.
+
+Start a Model Context Protocol (MCP) server for the `PageSession` you want the agent to control.
 
 The package is a preview. It targets .NET 11. NuGet installs the `Starling.Engine` package of the same version with it.
 

@@ -1,10 +1,11 @@
 # Uno Platform browser sample
 
-A small Uno Platform browser shell over `PageSession`. It has back, forward, reload or stop, and an address bar. It targets `net11.0-desktop`, Uno's Skia desktop target. The sample has run on macOS and Linux under X11.
+Open a web page in an Uno Platform window. Enter an address or follow a link. Use the toolbar to go back, go forward, reload the page or stop loading.
 
 ## Run
 
-The root [global.json](../../global.json) pins Uno.Sdk 7.0.22 under `msbuild-sdks`. No workload is needed. Run from this folder:
+The app uses `PageSession` and Uno’s Skia desktop target, `net11.0-desktop`. Tests covered macOS and Linux with X11.
+The root [global.json](../../global.json) selects Uno.Sdk 7.0.22 under `msbuild-sdks`. Run from this folder:
 
 ```bash
 dotnet run -c Release

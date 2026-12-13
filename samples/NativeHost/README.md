@@ -1,10 +1,27 @@
-# Native host
+# Load a page and check the result from C
 
-`main.c` calls the Starling engine through the NativeAOT shared library `libStarling.Native.dylib`. The C interface is in [starling.h](../../src/Starling.Native/starling.h).
+This program opens a local page, follows a link and types into a text field. It saves images so you can see how the page changes.
 
-The program loads `page.html` and writes the first frame as `native`. It then checks the history exports: URL and title text, a link click, back, forward, reload, and a stop that cancels a load from a second thread. After that it calls each input export once and checks the rendered pixels: click, pointer move, key press, typed text, timer advance, scroll and resize. It also types "å" and checks that the page saw a `keydown` with that key. It writes the frame after typing as `native-input`. Then it checks the frame pipeline: the dirty flag after an idle advance, a scroll, a short-buffer render and a full render, the frame size and pixels at device scale 2, written as `native-scale2`, and the size back at scale 1. Then it checks the modifier and button exports through the page title: Shift+Tab moves focus back, and a pointer down, held move and up over one element give one click. It also checks that an unknown modifier bit or button fails. It resizes a new session before its first load and checks that the first frame has that size. It checks the per-session error codes: no page, no focused text control, a missing file, a buffer too small and a stopped load, whose text it also reads from a second thread. It checks that `starling_cursor` reports the default cursor before the first load and the pointer cursor over a link. Each frame is saved as `.rgba` (raw bytes) and `.ppm`. The program exits with 1 if any check sees no change.
+## Check the saved images
 
-For cancellation checks, a loopback server receives the navigation request and holds its response. The harness checks that `starling_stop` and `starling_session_destroy` each cancel an active load without help from the other. It also checks that a stop on an idle session does not cancel the next load, and that a stop on a destroyed session does not affect its replacement.
+Each image has two files: `.rgba` for raw pixels and `.ppm` for viewing.
+
+| File name | What to check |
+|---|---|
+| `native` | The first view of `page.html` |
+| `native-input` | The page after typing |
+| `native-scale2` | The page at twice the pixel density |
+
+## What the program checks
+
+`main.c` calls `libStarling.Native.dylib` through the C interface in [starling.h](../../src/Starling.Native/starling.h). The program exits with code 1 if an expected change fails to appear.
+
+- Navigation: check the URL and title after following a link, going back or forward and reloading.
+- Input: check clicks, pointer movement, keys, typing, timers, scrolling and resizing against the rendered pixels. Typing “å” must send that key in `keydown`. Shift+Tab moves focus back. Pressing, moving and releasing over one element produces one click.
+- Display: check the cursor before loading and over a link. Check the dirty flag after an idle step, scrolling and rendering with short and full buffers. Check frame size and pixels at scale 2, then restore scale 1. Resize a new session before loading and check its first frame.
+- Errors: check invalid buttons and modifiers, missing pages or files, missing text focus, short buffers and cancelled loads. Read the cancellation message from a second thread.
+
+For cancellation checks, a local server holds a request open. The program stops a load from another thread. It checks that `starling_stop` and `starling_session_destroy` can each cancel a load independently. Stopping an idle or destroyed session must leave the next load or replacement session unaffected.
 
 ## Build and run on macOS arm64
 

@@ -1,10 +1,11 @@
 # Goo browser sample
 
-A small [Goo](https://github.com/obselate/goo) browser shell over `PageSession`. It has back, forward, reload or stop, and an address bar. Goo draws the window with Vulkan. The sample has run on macOS on Apple silicon and Linux with Wayland. Goo needs a Wayland session on Linux. It cannot start on X11 alone.
+Open a web page in a [Goo](https://github.com/obselate/goo) window. Enter an address, follow links and use Back or Forward to revisit pages. You can reload the page or stop it while it loads.
 
 ## Run
 
-No workload is needed. The Goo package brings MoltenVK, its Vulkan driver for macOS. Run from this folder:
+The sample uses `PageSession` for the page and Vulkan for the window. Tests covered Apple silicon Macs and Linux with Wayland.
+On Linux, start a Wayland session. On macOS, the Goo package supplies MoltenVK. Run from this folder:
 
 ```bash
 dotnet run -c Release

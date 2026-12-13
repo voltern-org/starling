@@ -1,9 +1,10 @@
 # Starling.Rendering.Vello
 
-This optional package adds Vello CPU bitmap rendering and Vello GPU texture rendering to Starling.Engine.
-Install matching package versions. Check that the package includes both native libraries for your runtime.
-Windows x64 and Linux use Vulkan. macOS uses Metal. The CPU path does not require a GPU driver.
-The package uses the engine's font metrics and script canvas services. Neither renderer silently switches to CPU page paint for unsupported plans.
+Use Vello to turn a page into an image or draw it directly into a GPU texture.
+Choose the CPU for a bitmap. To share a texture with your app, use Vulkan on Windows x64 or Linux and Metal on macOS.
+
+Install matching versions of `Starling.Engine` and `Starling.Rendering.Vello`. Check that the package includes both native libraries for your runtime.
+Vello uses Starling’s font metrics and canvas services. It rejects unsupported drawing operations before rendering.
 
 ## Choose CPU rendering before navigation
 
@@ -19,7 +20,7 @@ using var bitmap = await page.BitmapOutput.AcquireAsync();
 ReadOnlyMemory<byte> pixels = bitmap.View.Rgba;
 ```
 
-Omit `Rendering` to use ImageSharp CPU. Vello CPU does not load the GPU library.
+Omit `Rendering` to use the default ImageSharp CPU renderer.
 
 ## Queue frames on a Vello-owned device
 

@@ -1,6 +1,6 @@
 # Starling website
 
-The static site for starlingbrowser.com. Plain HTML, CSS, and scripts. The deploy has no build step: `engine/` holds a WebAssembly module that is built by hand and committed.
+Edit the HTML, CSS and scripts to change starlingbrowser.com. The site deploys these files directly. Rebuild the WebAssembly module in `engine/` when the live demos need engine changes.
 
 ## Website copy
 

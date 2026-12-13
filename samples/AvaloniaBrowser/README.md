@@ -1,8 +1,9 @@
 # Avalonia browser sample
 
-An [Avalonia](https://docs.avaloniaui.net/) 12 browser shell with one live `PageSession` per tab. It has been run on Linux under X11 only.
+Open several pages in one [Avalonia](https://docs.avaloniaui.net/) window. Each tab keeps its own page and browsing history.
 
-The window has back, forward, reload or stop, an address bar, an error row and a loading bar. The page receives primary, middle and right button presses, wheel scrolling, keys and text. The mouse pointer takes the shape the page asks for. Copy, cut and paste shortcuts exchange plain text between the page and the system clipboard. They use Command on macOS and Control elsewhere. The MCP button opens a sidebar that lets an agent drive the page.
+Enter an address, follow links or use Back and Forward. You can scroll, type, reload a page or stop loading.
+Use Command on macOS or Control elsewhere to copy, cut and paste plain text. Open the MCP sidebar to let an agent use the page.
 
 ## Use tabs
 
@@ -17,7 +18,7 @@ Tabs share cookies. Each tab keeps its page, history and address. Links, forms a
 
 ## Run
 
-No workload is needed. Run from this folder:
+The sample uses Avalonia 12 and one `PageSession` per tab. Tests covered Linux with X11. Run from this folder:
 
 ```bash
 dotnet run -c Release

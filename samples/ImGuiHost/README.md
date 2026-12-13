@@ -1,8 +1,10 @@
-# Dear ImGui host
+# Display a web page in Dear ImGui
 
-`main.cpp` shows a Starling page inside a Dear ImGui window. It calls the engine through the C interface in [starling.h](../../src/Starling.Native/starling.h).
+Enter a web address in the window to open a page. You can also supply the address when you start the app.
 
 ## Build on macOS arm64
+
+The C++ example in `main.cpp` calls Starling through the C interface in [starling.h](../../src/Starling.Native/starling.h).
 
 Run these from the repository root. CMake downloads Dear ImGui and GLFW.
 

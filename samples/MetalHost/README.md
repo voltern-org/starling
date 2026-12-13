@@ -1,13 +1,11 @@
-# Compose Starling pages with Metal
+# Combine two web pages into one image on a Mac
 
-This offscreen Apple silicon sample consumes `Starling.Rendering.Vello` through NuGet.
-The host creates a Metal device and queue. Starling renders one page to a retained frame
-and a transparent overlay directly into a host texture. A Metal compute shader samples both
-textures into a third texture. The default run changes both pages without reading pixels back.
+One page fills the background. The other adds a square in the top left corner.
+The app simulates clicks on both pages. The background changes from orange to blue, and the square changes from green to yellow.
 
 ## Build outside the repository
 
-Use an arm64 .NET 11 SDK and Xcode Command Line Tools on macOS.
+Use a Mac with Apple silicon, the arm64 .NET 11 SDK and Xcode Command Line Tools.
 Start at the repository root. Set `feed` to the absolute path of a local NuGet feed.
 Use the same fresh version for `Starling.Engine` and `Starling.Rendering.Vello`.
 The latter must include the Metal interop API and both `osx-arm64` native libraries.
@@ -32,9 +30,12 @@ dotnet "$app" --verify
 ```
 
 The build compiles `native/host.m` with `xcrun clang` and places `libmetalhost.dylib` beside the application.
-The host compiles its Metal shader at startup. No window or display surface is required.
+The app runs offscreen. Use `--verify` to check the colors and transparency.
 
 ## Verify GPU output and ownership
+
+The host creates a Metal device and queue. Starling retains the background frame and draws the square into a transparent host texture.
+At startup, the host compiles a Metal shader that combines both textures into a third texture.
 
 Both modes hold `MetalContext.QueueLock` during host submission and wait for command buffer completion
 before releasing readers. A target reader prevents an overlay update. The host retries after release.

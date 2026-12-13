@@ -1,6 +1,8 @@
 # Starling
 
-`starling browse` opens web pages in the terminal with Starling, an experimental web engine written in .NET. The same tool renders pages to PNG. It is a preview. Install it as a .NET tool, or [download a standalone build](#install-without-net) that needs no .NET.
+Use `starling browse` to follow links and fill out forms in your terminal. Use `starling render` to save a page as a PNG.
+
+Starling is a preview. Install it as a .NET tool or [download a standalone build](#install-without-net).
 
 The .NET tool needs the .NET SDK, version 10 or later. On Linux x64 and arm64, macOS arm64 and Windows x64 the tool is a native executable. On other platforms it needs the .NET 11 runtime.
 

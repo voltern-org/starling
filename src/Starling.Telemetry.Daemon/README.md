@@ -1,8 +1,8 @@
 # Telemetry daemon
 
-A standalone OpenTelemetry Protocol (OTLP) receiver and lag analyzer. It ranks
-spans by time and joins them to process CPU and memory samples. It does not
-need the Aspire AppHost.
+Find out which operations took the most time when a page slowed down.
+The daemon matches each operation with CPU and memory use in the same process.
+It runs independently and receives traces over the OpenTelemetry Protocol (OTLP).
 
 ## Run
 

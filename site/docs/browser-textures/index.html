@@ -46,57 +46,79 @@
   <main id="main" class="doc">
     <nav class="crumbs" aria-label="Breadcrumb"><a href="../../">Starling</a> <span aria-hidden="true">/</span> <a href="../">Docs</a></nav>
     <h1>Draw a page as a texture</h1>
-    <p>Use a live page as a sprite, a control or a material. <code>BrowserTexture&lt;TTexture&gt;</code> owns the page and keeps the same texture across frames and navigations.</p>
-    <p>Starling paints on the CPU and uploads the full bitmap when the frame changes. The adapters never read pixels back from the GPU. For direct GPU rendering into a host image, see the <a href="https://github.com/voltern-org/starling/blob/main/docs/rendering.md">Vello examples</a>.</p>
+    <p>Use a live page as a sprite, a control or a material. <code>BrowserTexture&lt;TTexture&gt;</code> keeps one texture across frames and navigations.</p>
+    <p>For general pages, <code>CreateBrowserTexture</code> uploads a CPU bitmap for each new frame version. For text, raster images and solid rectangles only, <a href="#gpu">draw directly into the GPU texture</a>.</p>
 
     <section aria-labelledby="install">
       <h2 id="install">Choose a hosting package</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th scope="col">Framework</th><th scope="col">Package</th><th scope="col">Texture</th></tr></thead>
+          <thead><tr><th scope="col">Framework</th><th scope="col">CPU texture</th><th scope="col">GPU texture</th></tr></thead>
           <tbody>
-            <tr><td><a href="#monogame">MonoGame DesktopGL</a></td><td><code>Starling.Hosting.MonoGame</code></td><td><code>Texture2D</code></td></tr>
-            <tr><td><a href="#godot">Godot .NET</a></td><td><code>Starling.Hosting.Godot</code></td><td><code>ImageTexture</code></td></tr>
-            <tr><td><a href="#stride">Stride</a></td><td><code>Starling.Hosting.Stride</code></td><td><code>Texture</code></td></tr>
+            <tr><td><a href="#monogame">MonoGame</a></td><td><code>Texture2D</code></td><td><code>RenderTarget2D</code></td></tr>
+            <tr><td><a href="#godot">Godot .NET</a></td><td><code>ImageTexture</code></td><td><code>Texture2Drd</code></td></tr>
+            <tr><td><a href="#stride">Stride</a></td><td><code>Texture</code></td><td><code>Texture</code></td></tr>
           </tbody>
         </table>
       </div>
-      <p>Build the engine and one adapter from the same Starling checkout. Replace <code>MonoGame</code> with <code>Godot</code> or <code>Stride</code> for the other frameworks.</p>
+      <p>Tests covered software OpenGL and Vulkan on Linux. Verify the adapter on your target hardware and graphics API.</p>
+      <p>Build the engine and one adapter from the same checkout. Use <code>Starling.Hosting.MonoGame</code> for DesktopGL, <code>Starling.Hosting.Godot</code> for Godot .NET or <code>Starling.Hosting.Stride</code> for Stride.</p>
       <pre class="code" aria-label="Build the local NuGet packages"><code><span class="prompt">$</span> dotnet pack src/Starling.Package -c Release -o feed
 <span class="prompt">$</span> dotnet pack src/Starling.Hosting.MonoGame -c Release -o feed</code></pre>
-      <p>In the game project, target <code>net11.0</code>. Add the <code>feed</code> folder as a local NuGet source and map <code>Starling.*</code> to it. Keep the Six Labors font source from <a href="https://github.com/voltern-org/starling/blob/main/nuget.config">nuget.config</a>. Reference the hosting package. It brings in <code>Starling.Engine</code>.</p>
+      <p>Target <code>net11.0</code> in your game. Add <code>feed</code> as a local NuGet source. Map <code>Starling.*</code> to it. Keep nuget.org and the Six Labors font source from <a href="https://github.com/voltern-org/starling/blob/main/nuget.config">nuget.config</a>. Reference the hosting package. NuGet installs <code>Starling.Engine</code> as a dependency.</p>
     </section>
 
     <section aria-labelledby="update">
       <h2 id="update">Update before drawing</h2>
-      <p>Create, update and dispose the browser on the graphics thread. Call <code>UpdateAsync</code> each frame to advance the page. It returns <code>true</code> after an upload. Keep drawing the last texture when it returns <code>false</code>.</p>
+      <p>Create, update and dispose the browser on the graphics thread. In Godot, use the main thread. Start navigation once. Call <code>UpdateAsync</code> each frame.</p>
+      <p>Wait for the first <code>true</code> before drawing. It means the adapter accepted a new frame version. Two versions can have identical pixels. When the method returns <code>false</code>, keep drawing the last texture.</p>
       <p>Use <code>Transparent = true</code> to leave uncovered pixels clear instead of white. CSS backgrounds still paint.</p>
     </section>
 
+    <section aria-labelledby="gpu">
+      <h2 id="gpu">Draw directly into the GPU texture</h2>
+      <p>The framework draws into the texture it samples. The CPU prepares individual glyph masks and decodes images. The adapter uploads new masks and images, then reuses them while visible. A score change can require just one new glyph upload.</p>
+      <p>Use integer pixel edges for rectangles, images and rectangular clips. The GPU path supports translations only. For gradients, rounded corners or layers, <code>UpdateAsync</code> throws <code>NotSupportedException</code> before drawing. You can keep displaying the previous frame. To switch to CPU rendering, create a new browser.</p>
+      <p>In the <a href="#godot">Godot draw loop</a>, replace the lines from <code>var graphics</code> through the first update:</p>
+      <pre class="code" aria-label="Create a transparent GPU status bar in Godot"><code>var graphics = RenderingServer.Singleton;
+var options = new BrowserTextureOptions { Transparent = true };
+await using var browser = await graphics.CreateGpuBrowserTextureAsync(800, 600, options);
+var html = "&lt;body style='margin:0'&gt;&lt;div style='width:240px;height:32px;background:#0080ff80'&gt;Score: 101&lt;/div&gt;";
+await browser.NavigateAsync("data:text/html," + System.Uri.EscapeDataString(html), token);
+await browser.UpdateAsync(token);</code></pre>
+      <p>Use Forward+ or Mobile. Assign a <code>CanvasItemMaterial</code> with <code>BlendModeEnum.PremultAlpha</code> before assigning the texture. Clear both properties in <code>finally</code>. For Compatibility, use the CPU path.</p>
+      <p>The adapters use each framework’s graphics commands. For native Vulkan or Metal texture sharing, see the <a href="https://github.com/voltern-org/starling/blob/main/docs/rendering.md">Vello examples</a>.</p>
+    </section>
+
     <section aria-labelledby="monogame">
-      <h2 id="monogame">MonoGame DesktopGL</h2>
-      <p>In a game loop without a synchronization context, start navigation once. Keep the browser and task between frames. Check the task before drawing so the game does not wait for the network.</p>
+      <h2 id="monogame">Draw a sprite in MonoGame DesktopGL</h2>
+      <p>Keep the browser, navigation task and <code>ready</code> flag between frames. This loop assumes the graphics thread has no synchronization context.</p>
       <pre class="code" aria-label="Create a MonoGame browser texture"><code>using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Starling.Engine;
 using Starling.Hosting.MonoGame;
 
-var browser = GraphicsDevice.CreateBrowserTexture(800, 600,
-    new BrowserTextureOptions { Transparent = true });
-var navigation = browser.NavigateAsync("https://example.com/");</code></pre>
-      <p>In <code>Draw</code>, update before starting the sprite batch. The adapter premultiplies alpha for the default blend mode.</p>
+var options = new BrowserTextureOptions { Transparent = true };
+var browser = GraphicsDevice.CreateBrowserTexture(800, 600, options);
+var navigation = browser.NavigateAsync("https://example.com/");
+bool ready = false;</code></pre>
+      <p>In <code>Draw</code>, update before starting the sprite batch. Both paths use premultiplied alpha and the default blend mode.</p>
       <pre class="code" aria-label="Draw with SpriteBatch"><code>if (navigation.IsCompleted)
 {
     navigation.GetAwaiter().GetResult();
-    browser.UpdateAsync().GetAwaiter().GetResult();
+    ready |= browser.UpdateAsync().GetAwaiter().GetResult();
+}
+if (ready)
+{
     spriteBatch.Begin();
     spriteBatch.Draw(browser.Texture, Vector2.Zero, Color.White);
     spriteBatch.End();
 }</code></pre>
+      <p>For a <a href="#gpu">supported page</a>, call <code>GraphicsDevice.CreateGpuBrowserTexture(800, 600, options)</code> instead. The adapter exposes the render target as a <code>Texture2D</code>. Bind the back buffer or a separate <code>PreserveContents</code> target before updating. Reapply your effect before the next custom draw.</p>
     </section>
 
     <section aria-labelledby="godot">
-      <h2 id="godot">Godot .NET</h2>
+      <h2 id="godot">Display a page in Godot .NET</h2>
       <p>Await updates on Godot’s main thread. Assign the texture to a <code>TextureRect</code> once. Cancel and await this task before removing the control from the scene tree.</p>
       <pre class="code" aria-label="Display a page in a Godot TextureRect"><code>using Godot;
 using Starling.Engine;
@@ -127,30 +149,36 @@ static async Task ShowAsync(TextureRect view, CancellationToken token)
     </section>
 
     <section aria-labelledby="stride">
-      <h2 id="stride">Stride</h2>
-      <p>Create the browser from the game’s <code>GraphicsContext</code>. Keep its command list recording through each update. Bind the render target and viewport before drawing.</p>
+      <h2 id="stride">Draw a texture in Stride</h2>
+      <p>Create the browser from the game’s <code>GraphicsContext</code>. Keep the browser, navigation task and <code>ready</code> flag between frames. Keep the command list recording throughout each update.</p>
       <pre class="code" aria-label="Create a Stride browser texture"><code>using Starling.Engine;
 using Starling.Hosting.Stride;
 using Stride.Graphics;
 
-var browser = graphics.CreateBrowserTexture(800, 600,
-    new BrowserTextureOptions { Transparent = true });
-var navigation = browser.NavigateAsync("https://example.com/");</code></pre>
-      <p>In a synchronous draw loop without a synchronization context, use straight alpha and submit the command list after drawing.</p>
+var options = new BrowserTextureOptions { Transparent = true };
+var browser = graphics.CreateBrowserTexture(800, 600, options);
+var navigation = browser.NavigateAsync("https://example.com/");
+bool ready = false;</code></pre>
+      <p>For CPU uploads, bind the render target and viewport and use straight alpha. This loop assumes the graphics thread has no synchronization context.</p>
       <pre class="code" aria-label="Draw with Stride"><code>if (navigation.IsCompleted)
 {
     navigation.GetAwaiter().GetResult();
-    browser.UpdateAsync().GetAwaiter().GetResult();
+    ready |= browser.UpdateAsync().GetAwaiter().GetResult();
+}
+if (ready)
+{
     graphics.DrawTexture(browser.Texture, BlendStates.NonPremultiplied);
 }</code></pre>
+      <p>For a <a href="#gpu">supported page</a> on Vulkan, call <code>graphics.CreateGpuBrowserTexture(800, 600, options)</code> instead. Rebind the render target, viewport and draw state after updating. Sample on the same command list with <code>BlendStates.AlphaBlend</code>.</p>
+      <p>Submit each update before recording the next one. If you discard the command list, recreate the browser. See the <a href="https://github.com/voltern-org/starling/blob/main/src/Starling.Hosting.Stride/README.md#submit-vulkan-commands-and-release-the-browser">Stride submission steps</a> for resource cleanup.</p>
     </section>
 
     <section aria-labelledby="input">
       <h2 id="input">Send input and release the texture</h2>
-      <p>Map pointer coordinates to texture pixels. Send input through <a href="../engine/#test"><code>browser.Page</code></a>, then update to display the result.</p>
+      <p>Map pointer coordinates to texture pixels. Send input through <a href="../engine/#test"><code>browser.Page</code></a> before the next update:</p>
       <pre class="code" aria-label="Click a point on the page"><code>await browser.Page.ClickAsync(40, 20, token);
 await browser.UpdateAsync(token);</code></pre>
-      <p>After the last draw finishes, detach the texture and call <code>await browser.DisposeAsync()</code> before destroying the device. In a synchronous loop without a synchronization context, use:</p>
+      <p>Wait for the last draw to finish. Detach the texture and call <code>await browser.DisposeAsync()</code> before destroying the device. Without a synchronization context, use:</p>
       <pre class="code" aria-label="Release the browser in a synchronous loop"><code>browser.DisposeAsync().AsTask().GetAwaiter().GetResult();</code></pre>
       <p>The browser releases both the page and texture. Create a new browser to change the texture size.</p>
     </section>

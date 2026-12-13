@@ -1,12 +1,12 @@
-# Sample a browser page on a rotating cube
+# Display a web page on a rotating cube
 
-This Linux Vulkan host consumes only the local NuGet packages. It samples a retained HTML page on six faces.
-A second page draws the transparent controls directly into a host-owned image. Both pages use the host device and queue.
-The normal loop waits for a fence before releasing both readers. It does not copy the finished images to the CPU.
+The app displays the same web page on all six sides of a rotating cube.
+A second web page adds controls over the scene. Click **Switch sky** to change both pages from day to dusk.
+Click **Dusk** to return to daylight.
 
 ## Build the local packages
 
-Use the repository .NET SDK, stable Rust, `glslangValidator`, a C++17 compiler and Vulkan and X11 development headers.
+On Linux, use the repository .NET SDK, stable Rust, `glslangValidator`, a C++17 compiler and Vulkan and X11 development headers.
 Run from the repository root. Choose a fresh version after changes because NuGet caches restored packages.
 
 ```sh
@@ -36,7 +36,7 @@ dotnet "$app" --window
 ```
 
 Use an X11 display and a Vulkan 1.3 graphics and compute queue that can present to it.
-Click **Switch sky** to change both pages. Click **Dusk** to return. Escape closes the fixed 640 × 480 window.
+Press Escape to close the 640 × 480 window.
 
 | Argument | Result |
 | --- | --- |
@@ -45,4 +45,7 @@ Click **Switch sky** to change both pages. Click **Dusk** to return. Escape clos
 | `--record cube.rgba` | Copy each composed frame to a raw RGBA8 file for playback at 30 frames per second. |
 | `--cpu` | Render the face with Vello CPU and check its color without opening Vulkan. |
 
-See [the device and image requirements](../../docs/packages/Starling.Rendering.Vello.md) before using other host resources.
+## Use your own Vulkan resources
+
+Both pages use the host’s device and queue. The host keeps the cube page and draws the controls into a separate image.
+Wait for the frame fence before releasing either reader. See [device and image requirements](../../docs/packages/Starling.Rendering.Vello.md).

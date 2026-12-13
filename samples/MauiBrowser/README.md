@@ -1,8 +1,10 @@
 # MAUI browser sample
 
-A small .NET MAUI browser shell over `PageSession`. It has back, forward, reload or stop, an address bar, and a sidebar for its Model Context Protocol (MCP) server. It runs on Mac Catalyst on Apple silicon.
+Browse a page on your Mac or let an agent use it. Enter an address, follow links and use Back or Forward to revisit pages. Open the sidebar to connect an agent through the Model Context Protocol (MCP).
 
 ## Run
+
+The sample uses .NET MAUI and Mac Catalyst on Apple silicon. Starling manages the page through `PageSession`.
 
 Install the Mac Catalyst workload into the SDK that [global.json](../../global.json) picks. Then run from this folder:
 

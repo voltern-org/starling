@@ -1,6 +1,8 @@
-# Connect a GUI to Starling text selection
+# Let people select and copy text
 
-For drag selection, connect the GUI's pointer events to `PageSession` and display the resulting frame. Starling already finds the text, updates the selection and paints the highlight. Copying that text into another application also needs access to the system clipboard.
+Send pointer events to `PageSession` as the user drags across text. Starling highlights the selection. Display the updated page after each change.
+
+Connect the system clipboard so people can paste the selected text into another app.
 
 ```mermaid
 flowchart LR

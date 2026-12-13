@@ -1,13 +1,12 @@
-# Use a rendering device
+# Choose how to display a page
 
-For MonoGame, Godot .NET or Stride, use a [browser texture](browser-textures.md) to upload changed CPU frames without managing leases.
+Your app can display a page in a window, draw it on a game object or save an image.
 
-ImageSharp CPU is the supported renderer. An unchanged bitmap lease reuses the same pixels.
-The [Vello GPU adapter](../samples/VelloGpu/README.md) demonstrates texture interoperability for a subset of plans. The [Linux Vulkan](../samples/VelloHost/README.md)
-and [macOS Metal](../samples/MetalHost/README.md) package examples sample a browser texture
-and write a transparent overlay directly into a host image. Metal interop ran on Apple’s paravirtual device.
-[Windows x64](../samples/VelloGpu/README.md#build-and-consume-windows-x64-assets) ran under Wine with software Vulkan.
-Native Windows and physical Vulkan hardware remain unverified.
+- For general pages, use the default ImageSharp CPU renderer. It reuses the pixels when the page stays the same.
+- For MonoGame, Godot .NET or Stride, use a [browser texture](browser-textures.md). Choose CPU uploads for general pages or direct GPU drawing for text, raster images and solid rectangles.
+- To draw into your own Vulkan or Metal textures, use the [Vello GPU adapter](../samples/VelloGpu/README.md). See how to [display a page on a rotating cube](../samples/VelloHost/README.md) or [combine two pages into one image](../samples/MetalHost/README.md).
+
+The Metal example ran on Apple’s virtual GPU. The [Windows x64 example](../samples/VelloGpu/README.md#build-and-consume-windows-x64-assets) ran under Wine with software Vulkan. Verify native Windows and physical Vulkan devices separately.
 
 ## Choose how the host receives frames
 

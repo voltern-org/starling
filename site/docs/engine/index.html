@@ -46,6 +46,7 @@
   <main id="main" class="doc">
     <nav class="crumbs" aria-label="Breadcrumb"><a href="../../">Starling</a> <span aria-hidden="true">/</span> <a href="../">Docs</a></nav>
     <h1>Embed the engine</h1>
+    <p>Open a page in your app, follow a link or fill out a form. Your app can display the result, read the text or save a screenshot.</p>
 
     <div class="tabs" role="tablist" aria-label="Language">
       <button type="button" role="tab" id="tab-dotnet" aria-controls="dotnet" aria-selected="true"><b>C# and .NET</b> <span>NuGet package</span></button>
@@ -61,7 +62,7 @@
 
       <section aria-labelledby="load">
         <h2 id="load">Load a page</h2>
-        <p>A <code>PageSession</code> holds one page. It has no window. Your app shows the frames it renders.</p>
+        <p>Each <code>PageSession</code> holds one live page. Create a separate session for each tab.</p>
         <pre class="code" aria-label="Load a page"><code>using Starling.Engine;
 
 await using var page = new PageSession(new RenderOptions(new ViewportSize(800, 600)));
@@ -77,12 +78,12 @@ Console.WriteLine(headings[0].Text);
 
 using var frame = await page.BitmapOutput.AcquireAsync();
 ReadOnlyMemory&lt;byte&gt; rgba = frame.View.Rgba;</code></pre>
-        <p>For MonoGame, Godot .NET or Stride, <a href="../browser-textures/">draw the page as a texture</a>. The hosting package uploads each changed frame.</p>
+        <p>For MonoGame, Godot .NET or Stride, use a <a href="../browser-textures/">browser texture</a>. Choose CPU uploads for general pages. Use direct GPU drawing for text, raster images and solid rectangles.</p>
       </section>
 
       <section aria-labelledby="test">
         <h2 id="test">Test your pages</h2>
-        <p>The engine runs inside the test process. There is no browser to install or start.</p>
+        <p>Run Starling inside your test to interact with the page and check what changes.</p>
         <pre class="code" aria-label="Create a test project"><code><span class="prompt">$</span> dotnet new mstest -n PageTests
 <span class="prompt">$</span> cd PageTests
 <span class="prompt">$</span> dotnet add package Starling.Engine</code></pre>

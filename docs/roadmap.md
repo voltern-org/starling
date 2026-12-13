@@ -1,13 +1,15 @@
 # Roadmap
 
-Starling is an embeddable web engine for .NET applications, agents and scripts. It is not a desktop browser.
+Starling’s goal is to let you use web content wherever you need it. A game could display a live score. A hardware device could show a control panel. An app, script or agent could read a page and fill out a form.
 
-## Current surface
+Starling handles the page. Each product decides how to send input and display the result.
 
-- [PageSession](page-session.md) provides navigation, basic input, page queries, diagnostics and CPU frames. The host drives frame advances and displays the pixels.
-- The CLI renders pages and inspects HTML tokens. `parse`, `style`, `layout` and `js` remain stubs.
-- The [MCP server](mcp.md) lets an agent drive a `PageSession` in any host, from .NET or through the C interface. It also exposes telemetry. The CLI does not start it for a page yet.
-- The [JavaScript engine](javascript.md) targets ECMAScript, ECMA-402 and stage 3 proposals such as Temporal and ShadowRealm. Decorators run but cannot yet replace the decorated value or add initializers.
+## What you can do today
+
+- [Load a page](page-session.md), follow links, send input and inspect the result. Your app controls when to draw each frame.
+- [Browse in the terminal or save a page as an image](packages/Starling.md). The command-line interface (CLI) also shows how Starling reads HTML. The `parse`, `style`, `layout` and `js` commands are placeholders.
+- [Connect an agent](mcp.md) through the Model Context Protocol (MCP). Start the server from your app using the .NET or C interface. The agent can interact with a page and inspect performance data.
+- [Run JavaScript](javascript.md) to respond to clicks and change the page. The language guide lists supported features and limits, including decorators.
 
 The engine is experimental. It is not a sandbox or an HTML sanitizer. Embedding applications must set their own content and network trust policy.
 
@@ -19,7 +21,7 @@ The engine is experimental. It is not a sandbox or an HTML sanitizer. Embedding 
 | 2. Embedding samples | Minimal .NET MAUI, Uno and Avalonia applications that display CPU frames and forward input. | Each sample builds and can display a page, follow a link and send input. No browser chrome. |
 | 3. CDP | A Chrome DevTools Protocol server over the same page-session API. | A Puppeteer or Playwright script can navigate, evaluate and capture a page. |
 
-The v1 goal is comparable functionality to Cloudflare Kitesurf for these uses. The exact feature checklist remains to be defined before MCP/CLI work is considered complete. This is a target, not a parity claim.
+The v1 goal is to match Cloudflare Kitesurf for these uses. The MCP and CLI work still needs a feature checklist.
 
 ## Boundaries
 

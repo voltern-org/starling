@@ -1,7 +1,7 @@
 # CSS spec catalog
 
-Reads `testdata/webref/css/*.json` and prints a Markdown table of upstream
-CSS specs, with counts of properties, at-rules, selectors, and value types.
+See how many properties, at-rules, selectors and value types each CSS specification defines.
+The tool reads `testdata/webref/css/*.json` and prints the counts in a Markdown table.
 
 Run from the repo root:
 

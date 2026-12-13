@@ -1,10 +1,12 @@
 # Page sessions
 
-`Starling.Engine.PageSession` owns one live page without a window. Use it from a .NET app or a host that will expose commands. It handles navigation, input, page queries, logs and CPU frames. One call lets an agent drive the session over the [Model Context Protocol](mcp.md). CLI integration is planned in the [roadmap](roadmap.md).
+Use a page session to open a web page, follow links, type into forms and read the results. Your app can display the page, save an image or [let an agent control it](mcp.md).
+
+Each `Starling.Engine.PageSession` owns one live page. Create a separate session for each tab.
 
 ## Load, inspect and draw a page
 
-Install the `Starling.Engine` NuGet package, or reference `src/Starling.Engine/Starling.Engine.csproj` from a source checkout. No desktop framework is required.
+Install the `Starling.Engine` NuGet package, or reference `src/Starling.Engine/Starling.Engine.csproj` from a source checkout.
 
 ```csharp
 using Starling.Engine;

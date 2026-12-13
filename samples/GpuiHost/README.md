@@ -1,8 +1,10 @@
-# gpui host
+# Display a web page in a Rust app
 
-A Rust [gpui](https://crates.io/crates/gpui) 0.2.2 window that shows one page through the Starling C interface in [starling.h](../../src/Starling.Native/starling.h).
+Use Starling to draw a web page inside a [gpui](https://crates.io/crates/gpui) window.
 
 ## Build on macOS arm64
+
+The sample uses gpui 0.2.2 and calls Starling through the C interface in [starling.h](../../src/Starling.Native/starling.h).
 
 Run these from the repository root. You need the .NET SDK, Rust and Xcode.
 

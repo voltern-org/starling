@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Starling — a web engine, for everyone</title>
-  <meta name="description" content="Starling has its own HTML, CSS, and JavaScript engines. Build your own browser with it, embed it in your app, run it from the command line, or hand it to an agent.">
+  <title>Starling · A web engine you can embed</title>
+  <meta name="description" content="Display web pages in your app or game, browse in the terminal, or let an agent use a page. Starling handles HTML, CSS and JavaScript.">
   <meta name="theme-color" content="#f4f2ed">
 
   <link rel="canonical" href="https://starlingbrowser.com/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Starling">
   <meta property="og:url" content="https://starlingbrowser.com/">
-  <meta property="og:title" content="Starling — a web engine, for everyone">
-  <meta property="og:description" content="Starling has its own HTML, CSS, and JavaScript engines. Build your own browser, embed it, script it, or hand it to an agent.">
+  <meta property="og:title" content="Starling · A web engine you can embed">
+  <meta property="og:description" content="Display web pages in your app or game, browse in the terminal, or let an agent use a page. Starling handles HTML, CSS and JavaScript.">
   <meta property="og:image" content="https://starlingbrowser.com/img/render.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="670">
@@ -50,8 +50,8 @@
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <h1 id="hero-title">A web engine, for&nbsp;everyone</h1>
-        <p class="lede">Starling has its own HTML, CSS, and JavaScript engines.</p>
+        <h1 id="hero-title">A web engine you can embed</h1>
+        <p class="lede">Starling draws web pages and runs JavaScript. You choose where the page appears and how people use it.</p>
         <div class="actions">
           <a class="btn btn-ink" href="https://github.com/voltern-org/starling">View on GitHub</a>
           <a class="btn btn-line" href="#cli">Try the CLI</a>
@@ -97,11 +97,11 @@
 
       <ol class="use-index">
         <li><a href="#cli"><b>Terminal</b><span class="ui-how">starling browse</span></a></li>
-        <li><a href="#test"><b>Test process</b><span class="ui-how">.NET tests</span></a></li>
+        <li><a href="#test"><b>Tests</b><span class="ui-how">Page checks</span></a></li>
         <li><a href="#embed"><b>Your app</b><span class="ui-how">Starling.Engine</span></a></li>
         <li class="ui-live"><a href="#tab"><b>This tab</b><span class="ui-how">WebAssembly</span><span class="ui-state" data-state="idle">idle</span></a></li>
         <li><a href="#agent"><b>An agent</b><span class="ui-how">MCP server</span></a></li>
-        <li><a href="#build"><b>Works anywhere</b><span class="ui-how">7 samples</span></a></li>
+        <li><a href="#build"><b>App examples</b><span class="ui-how">7 samples</span></a></li>
       </ol>
 
       <article class="use" id="cli">
@@ -121,17 +121,17 @@
           <h3>Test your pages</h3>
         </header>
         <div class="use-body">
-          <p>Load a page in a test, then click, type, query the DOM, read the console, and take screenshots. The engine runs in the test process, with no browser to download. Page time moves only when the test advances it.</p>
+          <p>Fill out a form in a test and check the message that appears. Capture a screenshot or read the page’s console. Your test controls when page time advances.</p>
           <p class="more"><a href="docs/engine/#test">Show me</a></p>
         </div>
       </article>
 
       <article class="use" id="embed">
         <header>
-          <h3>Embed it in your app</h3>
+          <h3>Display a page in an app or game</h3>
         </header>
         <div class="use-body">
-          <p>Starling can be embedded using most programming languages. The engine runs in your process, with no separate browser to ship.</p>
+          <p>Show a help page in your app or a <a href="docs/browser-textures/">live score in a game</a>. Your app sends clicks and keystrokes to the page. Starling draws the result.</p>
           <p class="more"><a href="docs/engine/">Get started</a></p>
         </div>
       </article>
@@ -141,7 +141,7 @@
           <h3>Run it in a browser tab</h3>
         </header>
         <div class="use-body">
-          <p>Compiled to WebAssembly, Starling parses, styles, lays out, and paints a page inside the tab, then puts the pixels on a canvas.</p>
+          <p>Starling runs inside this tab using WebAssembly. It reads the HTML and CSS, arranges the content and draws the page.</p>
           <div class="sw" data-state="idle">
             <div class="sw-bar">
               <span class="sw-brand"><img src="img/logo.svg" alt="" width="14" height="15"><span>Starling</span></span>
@@ -179,19 +179,19 @@
 
       <article class="use" id="agent">
         <header>
-          <h3>Hand it to an agent</h3>
+          <h3>Let an agent use a page</h3>
         </header>
         <div class="use-body">
-          <p>A Model Context Protocol (MCP) server lets an agent open pages, read the DOM, click, type, and take screenshots. Any agent, any harness. No plugins required.</p>
+          <p>Connect an agent through the Model Context Protocol (MCP). It can open pages, follow links, fill out forms and take screenshots.</p>
         </div>
       </article>
 
       <article class="use" id="build">
         <header>
-          <h3>Works anywhere</h3>
+          <h3>Explore the sample apps</h3>
         </header>
         <div class="use-body">
-          <p>Put Starling's web engine in any window, or in a terminal.</p>
+          <p>See how different apps display a page, handle input and update the screen.</p>
         </div>
         <ul class="gallery">
           <li><figure style="--badge-bg: #3551f3; --badge-fg: #fff">
@@ -305,42 +305,42 @@
         <li class="ran">
           <h3>HTML</h3>
           <a class="ran-tag" href="#engines">In this tab</a>
-          <p>A tokenizer and a tree builder, written from the HTML Standard.</p>
+          <p>Reads the page and organizes its headings, links, images and other elements.</p>
         </li>
         <li class="ran">
           <h3>CSS</h3>
           <a class="ran-tag" href="#engines">In this tab</a>
-          <p>Selectors, the cascade, media and container queries, animations, and transforms.</p>
+          <p>Applies styles and animations as the page and screen size change.</p>
         </li>
         <li class="ran">
           <h3>Layout</h3>
           <a class="ran-tag" href="#engines">In this tab</a>
-          <p>Block, inline, flex, grid, and positioned boxes, with scrolling.</p>
+          <p>Sizes and positions text, images and controls. Arranges them in rows, columns and grids.</p>
         </li>
         <li class="ran">
           <h3>Paint</h3>
           <a class="ran-tag" href="#engines">In this tab</a>
-          <p>Paints each frame on the CPU, with Six Labors ImageSharp as the rasterizer.</p>
+          <p>Draws the page as an image or a texture your app can display.</p>
         </li>
         <li>
           <h3>DOM</h3>
-          <p>Nodes, events, shadow roots, custom elements, forms, and selection.</p>
+          <p>Lets scripts read and change the page, respond to clicks and work with forms.</p>
         </li>
         <li>
           <h3>JavaScript</h3>
-          <p>A parser, a bytecode compiler, and a virtual machine, with a regular expression engine.</p>
+          <p>Runs the page’s scripts so it can respond to input and update its content.</p>
         </li>
         <li>
           <h3>WebAssembly</h3>
-          <p>Modules run on Wasmtime and link to page script.</p>
+          <p>Lets JavaScript call compiled code that the page loads.</p>
         </li>
         <li>
           <h3>Web APIs</h3>
-          <p>Workers, canvas, storage, IndexedDB, streams, and timers for page script.</p>
+          <p>Let pages save data, draw on a canvas, set timers and run background tasks.</p>
         </li>
         <li>
           <h3>Networking</h3>
-          <p>Fetch, cookies, cross-origin checks, Content Security Policy, and WebSockets, on .NET networking.</p>
+          <p>Loads pages and images, manages cookies and exchanges live updates with servers.</p>
         </li>
       </ul>
     </section>

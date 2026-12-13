@@ -1,8 +1,17 @@
-# Swift host
+# Browse a page in a Swift app
 
-A macOS AppKit app that shows one page drawn by the Starling engine. It calls the engine through the C interface in [starling.h](../../src/Starling.Native/starling.h).
+Open a page on your Mac and follow a link. A bar moves across the top while the next page loads. You can use the page as soon as it appears or press Stop to cancel the load.
 
-A bar sweeps along the top of the page while a load to another document is in progress, until the page fires `load`. That includes a link the page follows inside a click: while an engine call runs longer than 150 ms, the app reads `starling_navigating` from the main thread. A call that runs longer than 500 ms with no load in progress, such as slow input or script, spins a small indicator at the end of the address bar instead. For a page with scripts, the engine returns at the page's first frame and runs the rest of the load on its own threads, so input reaches the page while it loads. The app calls the engine once per frame, every 33 ms, to run animation frames and draws when the page changed. The stop button stops the rest of the load. The mouse pointer takes the shape the page asks for, such as a hand over a link. Cut, Copy and Paste in the Edit menu, and their Command shortcuts, exchange plain text between the page and the macOS clipboard.
+The pointer changes shape over links. Use the Edit menu or Command shortcuts to cut, copy and paste plain text.
+
+## How the app shows progress
+
+The AppKit window calls Starling through the C interface in [starling.h](../../src/Starling.Native/starling.h).
+For pages with scripts, Starling returns the first frame while loading continues in the background.
+The app advances animations every 33 ms and draws when the page changes.
+
+For calls longer than 150 ms, the main thread checks `starling_navigating`. The loading bar stays active until the page fires `load`.
+If another operation takes longer than 500 ms, a spinner appears in the address bar.
 
 ## Run with the script
 

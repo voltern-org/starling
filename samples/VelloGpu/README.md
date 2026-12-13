@@ -1,12 +1,20 @@
-# Present Starling frames with Vello GPU
+# Draw a web page in a window or texture
 
-`Starling.Rendering.Vello` supports Vulkan on Windows x64 and Linux, and Metal on macOS.
-It does not change the engine package or the default CPU renderer.
-Unsupported input fails before replay. There is no CPU raster fallback.
+Display a page in a window or use it as part of a scene. For example, [put a page on a rotating cube](../VelloHost/README.md) or [combine two pages into one image](../MetalHost/README.md).
+
+## Check what your page uses
+
+Vello draws text, images, borders, rounded corners and shadows. It also handles clipping, masks, filters and layers.
+For gradients, use non-repeating linear, radial or conic gradients in sRGB. Use at least two color stops and omit transition hints.
+Radial gradients support circles with a specified radius and circles or ellipses sized to the farthest corner.
+Use raster images for borders. Keep the blur standard deviation at or below 128 device pixels.
+
+Starling rejects unsupported drawing operations before rendering. Use the default ImageSharp CPU renderer for general pages.
 
 ## Connect a host
 
-Reference `Starling.Rendering.Vello`. Supply an Xlib display and window on screen 0,
+Reference `Starling.Rendering.Vello`. Use Vulkan on Windows x64 and Linux, or Metal on macOS.
+Supply an Xlib display and window on screen 0,
 or zero and a `CAMetalLayer` pointer. On Windows, pass `HINSTANCE` and `HWND` on the
 window owner thread. Keep the handles valid until detach or disposal.
 Use the page's **device pixel** extent. The adapter selects a device and owns its queue.

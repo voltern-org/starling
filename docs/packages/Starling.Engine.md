@@ -1,6 +1,6 @@
 # Starling.Engine
 
-Starling is an experimental web engine written in .NET. It has its own HTML parser, DOM, CSS, layout, CPU paint and JavaScript engine. This package lets a .NET app load, drive and render pages without a window.
+Embed a live web page in your app. Open a link, fill out a form, read the result or save a screenshot. Starling handles HTML, CSS and JavaScript. Your app decides where to display the page.
 
 The package is a preview. It targets .NET 11 and is not a sandbox for hostile content.
 
@@ -25,9 +25,9 @@ ReadOnlyMemory<byte> rgba = frame.View.Rgba;
 
 Dispose the frame after reading the pixels. Use `page.CaptureAsync()` for an independent bitmap without accepting a presentation.
 
-For MonoGame, Godot .NET or Stride, use a [browser texture](https://github.com/voltern-org/starling/blob/main/docs/browser-textures.md). The hosting packages upload changed CPU frames into one framework texture.
+For MonoGame, Godot .NET or Stride, use a [browser texture](https://github.com/voltern-org/starling/blob/main/docs/browser-textures.md). Choose CPU uploads for general pages. Use direct GPU drawing for text, raster images and solid rectangles.
 
-The package uses ImageSharp CPU and does not require WebGPU. To use Vello CPU or GPU, install the matching [Starling.Rendering.Vello](https://github.com/voltern-org/starling/blob/main/docs/packages/Starling.Rendering.Vello.md) package and set `RenderOptions.Rendering` before creating the session.
+Starling uses ImageSharp on the CPU by default. For Vello, install the matching [Starling.Rendering.Vello](https://github.com/voltern-org/starling/blob/main/docs/packages/Starling.Rendering.Vello.md) package. Choose the renderer before creating the session.
 
 On Linux, AVIF requires libavif. Oversized JPEG images require libturbojpeg. See the [image decoding requirements](https://github.com/voltern-org/starling/blob/main/docs/development.md).
 

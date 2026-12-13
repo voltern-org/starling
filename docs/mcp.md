@@ -1,8 +1,10 @@
-# Model Context Protocol
+# Let an agent use a web page
 
-Starling has a loopback Model Context Protocol (MCP) server. Any host that owns a [PageSession](page-session.md) can start it with one call. An agent can then load pages, send input, read the page and take screenshots. The headless host and the telemetry daemon use the same server for telemetry.
+An agent can open pages, read text, click links, fill out forms and take screenshots. Your app chooses which [page session](page-session.md) the agent controls.
 
-## Let an agent drive a page
+Start the Model Context Protocol (MCP) server in the app that owns the session. The server listens on the local machine. The headless host and telemetry daemon also use it to share performance data.
+
+## Start the server for a page
 
 ### From .NET
 

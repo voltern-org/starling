@@ -1,13 +1,19 @@
 # Starling
 
-Starling is a web browser engine written in .NET. It has its own HTML parser, DOM, CSS, layout, paint, and JavaScript engine. There is no Chromium, Gecko, or WebKit inside. It is experimental.
+Starling is an experimental web engine you can embed in your software. The goal is to put web content wherever you need it, from games to hardware displays.
 
-Use it from a .NET app or the command line:
+Starling reads HTML and CSS, runs JavaScript and draws the page. You decide how people interact with it and where it appears.
 
-- **Embed it** with [page sessions](docs/page-session.md) for navigation, input, queries, and CPU frames. Install the `Starling.Engine` NuGet package.
-- **Browse pages in the terminal**, or render them to PNG, with the `starling` command-line tool. Install the `Starling` .NET tool.
+## Choose how to use Starling
 
-Both packages are previews. The engine package needs .NET 11. Installing the tool needs the .NET SDK, version 10 or later. Each [GitHub release](https://github.com/voltern-org/starling/releases) also has a [standalone `starling` build](docs/packages/Starling.md#install-without-net) that needs no .NET.
+- [Display a live score or controls in a game](docs/browser-textures.md).
+- [Load a page in your app](docs/page-session.md) or [call Starling from C](samples/NativeHost/README.md).
+- [Let an agent read a page, click and type](docs/mcp.md).
+- [Browse in the terminal or save a page as a PNG](docs/packages/Starling.md).
+
+## Install the engine or command-line tool
+
+Both packages are previews. The engine package targets .NET 11. Install the tool with the .NET SDK, version 10 or later, or [download a standalone build](docs/packages/Starling.md#install-without-net).
 
 ```bash
 dotnet add package Starling.Engine
@@ -15,9 +21,7 @@ dotnet tool install --global Starling
 starling browse https://example.com
 ```
 
-The [Model Context Protocol (MCP) server](docs/mcp.md) lets an agent drive a page that any host embeds, and exposes telemetry. A .NET app gets it from the `Starling.Mcp.Browser` NuGet package. A Chrome DevTools Protocol (CDP) server is planned.
-
-## Quick start
+## Build from source
 
 Install the SDK selected by [global.json](global.json).
 
@@ -31,14 +35,11 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 
 ## Docs
 
-- [Page sessions for embedding](docs/page-session.md)
-- [Browser textures for MonoGame, Godot .NET and Stride](docs/browser-textures.md)
 - [MAUI browser sample](samples/MauiBrowser/README.md)
 - [Uno Platform browser sample](samples/UnoBrowser/README.md)
 - [Goo browser sample](samples/GooBrowser/README.md)
 - [Avalonia browser sample](samples/AvaloniaBrowser/README.md)
 - [Blazor component](docs/packages/Starling.Blazor.md) and [Server and WebAssembly samples](samples/BlazorBrowser/README.md)
-- [MCP server](docs/mcp.md)
 - [JavaScript engine](docs/javascript.md)
 - [Roadmap](docs/roadmap.md)
 
