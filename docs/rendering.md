@@ -1,5 +1,7 @@
 # Use a rendering device
 
+For MonoGame, Godot .NET or Stride, use a [browser texture](browser-textures.md) to upload changed CPU frames without managing leases.
+
 ImageSharp CPU is the supported renderer. An unchanged bitmap lease reuses the same pixels.
 The [Vello GPU adapter](../samples/VelloGpu/README.md) demonstrates texture interoperability for a subset of plans. The [Linux Vulkan](../samples/VelloHost/README.md)
 and [macOS Metal](../samples/MetalHost/README.md) package examples sample a browser texture

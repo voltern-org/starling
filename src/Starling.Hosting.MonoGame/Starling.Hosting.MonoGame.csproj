@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Render Starling pages into MonoGame DesktopGL textures.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MonoGame.Framework.DesktopGL" />
+    <ProjectReference Include="../Starling.Engine/Starling.Engine.csproj" PrivateAssets="all" />
+    <ProjectReference Include="../Starling.Package/Starling.Package.csproj" />
+    <None Update="README.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../NOTICE;../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

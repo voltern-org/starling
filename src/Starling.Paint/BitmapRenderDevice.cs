@@ -10,6 +10,8 @@ namespace Starling.Paint;
 internal sealed class BitmapRenderDevice(FontResolver fonts, Func<FontFaceRegistry?, PaintCaches> cachesFor, bool useWebGpu)
     : IRenderDevice<BitmapView>
 {
+    internal bool Transparent { get; init; }
+
     public ValueTask<IFrameLease<BitmapView>> SubmitAsync(RenderPlan plan, IFrameLease<BitmapView>? previous,
         CancellationToken cancellationToken)
     {
@@ -20,7 +22,11 @@ internal sealed class BitmapRenderDevice(FontResolver fonts, Func<FontFaceRegist
         ImageSharpBackend backend;
         using (StarlingTelemetry.Span("paint", "raster.backend_init"))
         {
-            backend = new ImageSharpBackend(fonts, plan.WebFonts, useWebGpu) { Caches = cachesFor(plan.WebFonts) };
+            backend = new ImageSharpBackend(fonts, plan.WebFonts, useWebGpu)
+            {
+                Caches = cachesFor(plan.WebFonts),
+                Transparent = Transparent,
+            };
         }
 
         using (backend)

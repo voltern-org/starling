@@ -77,6 +77,7 @@ Console.WriteLine(headings[0].Text);
 
 using var frame = await page.BitmapOutput.AcquireAsync();
 ReadOnlyMemory&lt;byte&gt; rgba = frame.View.Rgba;</code></pre>
+        <p>For MonoGame, Godot .NET or Stride, <a href="../browser-textures/">draw the page as a texture</a>. The hosting package uploads each changed frame.</p>
       </section>
 
       <section aria-labelledby="test">

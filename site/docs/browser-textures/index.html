@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Draw a page as a texture · Starling</title>
+  <meta name="description" content="Draw a live page in MonoGame, Godot .NET or Stride. Update the texture, send input and manage its lifetime.">
+  <meta name="theme-color" content="#f4f2ed">
+
+  <link rel="canonical" href="https://starlingbrowser.com/docs/browser-textures/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Starling">
+  <meta property="og:url" content="https://starlingbrowser.com/docs/browser-textures/">
+  <meta property="og:title" content="Draw a page as a texture · Starling">
+  <meta property="og:description" content="Draw a live page in MonoGame, Godot .NET or Stride. Update the texture, send input and manage its lifetime.">
+  <meta property="og:image" content="https://starlingbrowser.com/img/render.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="670">
+  <meta property="og:image:alt" content="The Starling home page, drawn by Starling. Its live demo frame shows Starling drawing the same page.">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <link rel="icon" type="image/svg+xml" href="../../img/favicon.svg">
+  <link rel="stylesheet" href="../../css/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="bar">
+    <a class="brand" href="../../" aria-label="Starling home">
+      <img src="../../img/logo.svg" alt="" width="28" height="30">
+      <span>Starling</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="../../#uses">Uses</a>
+      <a href="../../#engines">Compare</a>
+      <a href="../../#inside">Inside</a>
+      <a href="../" aria-current="true">Docs</a>
+      <a href="https://github.com/voltern-org/starling">GitHub</a>
+    </nav>
+    <button class="inspect-toggle" type="button" aria-pressed="false" title="Show layout boxes (press I)">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15"/><rect x="6" y="6" width="8" height="8"/></svg>
+      <span>Inspect</span>
+    </button>
+  </header>
+
+  <main id="main" class="doc">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="../../">Starling</a> <span aria-hidden="true">/</span> <a href="../">Docs</a></nav>
+    <h1>Draw a page as a texture</h1>
+    <p>Use a live page as a sprite, a control or a material. <code>BrowserTexture&lt;TTexture&gt;</code> owns the page and keeps the same texture across frames and navigations.</p>
+    <p>Starling paints on the CPU and uploads the full bitmap when the frame changes. The adapters never read pixels back from the GPU. For direct GPU rendering into a host image, see the <a href="https://github.com/voltern-org/starling/blob/main/docs/rendering.md">Vello examples</a>.</p>
+
+    <section aria-labelledby="install">
+      <h2 id="install">Choose a hosting package</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Framework</th><th scope="col">Package</th><th scope="col">Texture</th></tr></thead>
+          <tbody>
+            <tr><td><a href="#monogame">MonoGame DesktopGL</a></td><td><code>Starling.Hosting.MonoGame</code></td><td><code>Texture2D</code></td></tr>
+            <tr><td><a href="#godot">Godot .NET</a></td><td><code>Starling.Hosting.Godot</code></td><td><code>ImageTexture</code></td></tr>
+            <tr><td><a href="#stride">Stride</a></td><td><code>Starling.Hosting.Stride</code></td><td><code>Texture</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Build the engine and one adapter from the same Starling checkout. Replace <code>MonoGame</code> with <code>Godot</code> or <code>Stride</code> for the other frameworks.</p>
+      <pre class="code" aria-label="Build the local NuGet packages"><code><span class="prompt">$</span> dotnet pack src/Starling.Package -c Release -o feed
+<span class="prompt">$</span> dotnet pack src/Starling.Hosting.MonoGame -c Release -o feed</code></pre>
+      <p>In the game project, target <code>net11.0</code>. Add the <code>feed</code> folder as a local NuGet source and map <code>Starling.*</code> to it. Keep the Six Labors font source from <a href="https://github.com/voltern-org/starling/blob/main/nuget.config">nuget.config</a>. Reference the hosting package. It brings in <code>Starling.Engine</code>.</p>
+    </section>
+
+    <section aria-labelledby="update">
+      <h2 id="update">Update before drawing</h2>
+      <p>Create, update and dispose the browser on the graphics thread. Call <code>UpdateAsync</code> each frame to advance the page. It returns <code>true</code> after an upload. Keep drawing the last texture when it returns <code>false</code>.</p>
+      <p>Use <code>Transparent = true</code> to leave uncovered pixels clear instead of white. CSS backgrounds still paint.</p>
+    </section>
+
+    <section aria-labelledby="monogame">
+      <h2 id="monogame">MonoGame DesktopGL</h2>
+      <p>In a game loop without a synchronization context, start navigation once. Keep the browser and task between frames. Check the task before drawing so the game does not wait for the network.</p>
+      <pre class="code" aria-label="Create a MonoGame browser texture"><code>using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Starling.Engine;
+using Starling.Hosting.MonoGame;
+
+var browser = GraphicsDevice.CreateBrowserTexture(800, 600,
+    new BrowserTextureOptions { Transparent = true });
+var navigation = browser.NavigateAsync("https://example.com/");</code></pre>
+      <p>In <code>Draw</code>, update before starting the sprite batch. The adapter premultiplies alpha for the default blend mode.</p>
+      <pre class="code" aria-label="Draw with SpriteBatch"><code>if (navigation.IsCompleted)
+{
+    navigation.GetAwaiter().GetResult();
+    browser.UpdateAsync().GetAwaiter().GetResult();
+    spriteBatch.Begin();
+    spriteBatch.Draw(browser.Texture, Vector2.Zero, Color.White);
+    spriteBatch.End();
+}</code></pre>
+    </section>
+
+    <section aria-labelledby="godot">
+      <h2 id="godot">Godot .NET</h2>
+      <p>Await updates on Godot’s main thread. Assign the texture to a <code>TextureRect</code> once. Cancel and await this task before removing the control from the scene tree.</p>
+      <pre class="code" aria-label="Display a page in a Godot TextureRect"><code>using Godot;
+using Starling.Engine;
+using Starling.Hosting.Godot;
+using System.Threading;
+using System.Threading.Tasks;
+
+static async Task ShowAsync(TextureRect view, CancellationToken token)
+{
+    var graphics = RenderingServer.Singleton;
+    await using var browser = graphics.CreateBrowserTexture(800, 600);
+    await browser.NavigateAsync("https://example.com/", token);
+    await browser.UpdateAsync(token);
+    view.Texture = browser.Texture;
+    try
+    {
+        while (!token.IsCancellationRequested)
+        {
+            await view.ToSignal(view.GetTree(), SceneTree.SignalName.ProcessFrame);
+            await browser.UpdateAsync(token);
+        }
+    }
+    finally
+    {
+        view.Texture = null;
+    }
+}</code></pre>
+    </section>
+
+    <section aria-labelledby="stride">
+      <h2 id="stride">Stride</h2>
+      <p>Create the browser from the game’s <code>GraphicsContext</code>. Keep its command list recording through each update. Bind the render target and viewport before drawing.</p>
+      <pre class="code" aria-label="Create a Stride browser texture"><code>using Starling.Engine;
+using Starling.Hosting.Stride;
+using Stride.Graphics;
+
+var browser = graphics.CreateBrowserTexture(800, 600,
+    new BrowserTextureOptions { Transparent = true });
+var navigation = browser.NavigateAsync("https://example.com/");</code></pre>
+      <p>In a synchronous draw loop without a synchronization context, use straight alpha and submit the command list after drawing.</p>
+      <pre class="code" aria-label="Draw with Stride"><code>if (navigation.IsCompleted)
+{
+    navigation.GetAwaiter().GetResult();
+    browser.UpdateAsync().GetAwaiter().GetResult();
+    graphics.DrawTexture(browser.Texture, BlendStates.NonPremultiplied);
+}</code></pre>
+    </section>
+
+    <section aria-labelledby="input">
+      <h2 id="input">Send input and release the texture</h2>
+      <p>Map pointer coordinates to texture pixels. Send input through <a href="../engine/#test"><code>browser.Page</code></a>, then update to display the result.</p>
+      <pre class="code" aria-label="Click a point on the page"><code>await browser.Page.ClickAsync(40, 20, token);
+await browser.UpdateAsync(token);</code></pre>
+      <p>After the last draw finishes, detach the texture and call <code>await browser.DisposeAsync()</code> before destroying the device. In a synchronous loop without a synchronization context, use:</p>
+      <pre class="code" aria-label="Release the browser in a synchronous loop"><code>browser.DisposeAsync().AsTask().GetAwaiter().GetResult();</code></pre>
+      <p>The browser releases both the page and texture. Create a new browser to change the texture size.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p><strong>Starling</strong> · Apache 2.0 · <a href="https://voltern.net">Voltern</a></p>
+    <nav aria-label="Footer">
+      <a href="../">Docs</a>
+      <a href="https://github.com/voltern-org/starling">Source</a>
+      <a href="../../llms.txt">llms.txt</a>
+      <a href="https://github.com/voltern-org/starling/blob/main/CONTRIBUTING.md">Contributing</a>
+    </nav>
+  </footer>
+
+  <div class="inspector" aria-hidden="true">
+    <div class="ib ib-margin"></div>
+    <div class="ib ib-padding"></div>
+    <div class="ib ib-content"></div>
+    <div class="ib-label"><b></b> <span></span></div>
+  </div>
+
+  <script src="../../js/inspect.js" defer></script>
+</body>
+</html>

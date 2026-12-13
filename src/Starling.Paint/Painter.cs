@@ -134,6 +134,10 @@ public sealed class Painter
     /// <summary>Uses ImageSharp CPU unless the caller supplied other render services.</summary>
     public IRenderDevice<BitmapView> CreateBitmapDevice() => Services.CreateBitmapDevice();
 
+    /// <summary>ImageSharp CPU output with transparent black beneath the page's CSS canvas.</summary>
+    public IRenderDevice<BitmapView> CreateTransparentBitmapDevice()
+        => new BitmapRenderDevice(_fonts, CachesFor, useWebGpu: false) { Transparent = true };
+
     private RenderedBitmap Raster(PaintList list, LayoutSize size, LayoutRect? clip, FontFaceRegistry? webFonts, float scale)
     {
         var viewport = clip ?? new LayoutRect(0, 0, size.Width, size.Height);

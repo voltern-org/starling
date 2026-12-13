@@ -31,8 +31,7 @@ namespace Starling.Paint.Backend;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The starting canvas is filled opaque white so a fresh render lands on a
-/// predictable background regardless of viewport size.
+/// The CPU canvas starts opaque white unless the output requests transparency.
 /// </para>
 /// <para>
 /// Text renders through <see cref="TextBlock"/> so SixLabors owns glyph
@@ -66,6 +65,8 @@ internal sealed partial class ImageSharpBackend : IDisposable
     private readonly FontFaceRegistry? _webFonts;
     private readonly bool _useWebGpu;
     private readonly FontSelector _fontSelector;
+
+    internal bool Transparent { get; init; }
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
     {
@@ -147,7 +148,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var scale = plan.Scale;
         var width = plan.Extent.Width;
         var height = plan.Extent.Height;
-        using var image = new Image<Rgba32>(width, height, new Rgba32(255, 255, 255, 255));
+        using var image = new Image<Rgba32>(width, height, Transparent ? default : new Rgba32(255, 255, 255, 255));
         using (var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) })
         {
             pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, image, Inline: false, Matrix3x2.Identity));
@@ -191,7 +192,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
             }
             else
             {
-                pixels.AsSpan().Fill(255);
+                pixels.AsSpan().Fill(Transparent ? (byte)0 : (byte)255);
             }
 
             image = Image.WrapMemory<Rgba32>(pixels.AsMemory(), width, height);

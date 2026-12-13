@@ -25,6 +25,8 @@ ReadOnlyMemory<byte> rgba = frame.View.Rgba;
 
 Dispose the frame after reading the pixels. Use `page.CaptureAsync()` for an independent bitmap without accepting a presentation.
 
+For MonoGame, Godot .NET or Stride, use a [browser texture](https://github.com/voltern-org/starling/blob/main/docs/browser-textures.md). The hosting packages upload changed CPU frames into one framework texture.
+
 The package uses ImageSharp CPU and does not require WebGPU. To use Vello CPU or GPU, install the matching [Starling.Rendering.Vello](https://github.com/voltern-org/starling/blob/main/docs/packages/Starling.Rendering.Vello.md) package and set `RenderOptions.Rendering` before creating the session.
 
 On Linux, AVIF requires libavif. Oversized JPEG images require libturbojpeg. See the [image decoding requirements](https://github.com/voltern-org/starling/blob/main/docs/development.md).

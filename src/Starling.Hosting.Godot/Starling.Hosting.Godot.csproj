@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Render Starling browser pages into Godot .NET ImageTexture resources.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Starling.Engine/Starling.Engine.csproj" PrivateAssets="all" />
+    <ProjectReference Include="../Starling.Package/Starling.Package.csproj" />
+    <PackageReference Include="GodotSharp" />
+    <None Update="README.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../NOTICE;../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

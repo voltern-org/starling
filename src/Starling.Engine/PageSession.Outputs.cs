@@ -49,6 +49,10 @@ public sealed partial class PageSession
     public IFrameOutput<BitmapView> CreateBitmapOutput(Func<IFrameLease<BitmapView>, CancellationToken, ValueTask<bool>> present)
         => CreateOutput(_painter.CreateBitmapDevice(), present);
 
+    internal IFrameOutput<BitmapView> CreateBrowserOutput(bool transparent)
+        => CreateOutput(transparent ? _painter.CreateTransparentBitmapDevice() : _painter.CreateBitmapDevice(),
+            static (_, _) => ValueTask.FromResult(true));
+
     /// <summary>Presentation makes the completed texture available to AcquireAsync.</summary>
     public IFrameOutput<TView> CreateTextureOutput<TView>(ITextureRenderer<TView> renderer)
     {

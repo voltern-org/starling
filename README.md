@@ -32,6 +32,7 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 ## Docs
 
 - [Page sessions for embedding](docs/page-session.md)
+- [Browser textures for MonoGame, Godot .NET and Stride](docs/browser-textures.md)
 - [MAUI browser sample](samples/MauiBrowser/README.md)
 - [Uno Platform browser sample](samples/UnoBrowser/README.md)
 - [Goo browser sample](samples/GooBrowser/README.md)

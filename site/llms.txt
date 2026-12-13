@@ -6,6 +6,7 @@
 
 - [The starling command](https://starlingbrowser.com/docs/cli/): install the command, render a page to PNG, browse a page in the terminal, options, keys, shell completion and exit codes
 - [Embed the engine](https://starlingbrowser.com/docs/engine/): add the engine to a .NET app, test pages in a .NET test, build the C library and load a page from C
+- [Draw a page as a texture](https://starlingbrowser.com/docs/browser-textures/): use BrowserTexture in MonoGame, Godot .NET or Stride, upload changed CPU frames, send input and release the texture
 - [Page sessions](https://raw.githubusercontent.com/voltern-org/starling/main/docs/page-session.md): every `PageSession` call, who owns each result, and the limits
 - [Model Context Protocol server](https://raw.githubusercontent.com/voltern-org/starling/main/docs/mcp.md): start a Model Context Protocol (MCP) server on a page session from .NET or C, so an agent can drive the page
 - [C interface](https://raw.githubusercontent.com/voltern-org/starling/main/src/Starling.Native/starling.h): each C call's result, errors and thread rules
