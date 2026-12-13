@@ -2,7 +2,7 @@
 
 A UIKit app for iOS that shows one page drawn by the Starling engine. It calls the engine through the C interface in [starling.h](../../src/Starling.Native/starling.h), and shares `EngineSession.swift` and `FrameLayer.swift` with the [Swift host](../SwiftHost) for macOS.
 
-The toolbar has Back, Forward, an address field, Reload and a keyboard button. Reload becomes Stop while a page loads. The app calls the engine once per frame, every 33 ms, and draws when the page changed.
+The toolbar at the bottom of the screen has Back, Forward, an address field, Reload and a keyboard button. Reload becomes Stop while a page loads. The app calls the engine once per frame, every 33 ms, and draws when the page changed.
 
 | Touch | What the page receives |
 | --- | --- |
@@ -10,7 +10,7 @@ The toolbar has Back, Forward, an address field, Reload and a keyboard button. R
 | Drag | A scroll by the distance the finger moved, which coasts after the finger lifts |
 | Keyboard button | Shows or hides the software keyboard. Typed text goes to the focused element. |
 
-The engine does not report when a text field takes focus, so the keyboard does not open by itself. The page ends at the top of the keyboard.
+The engine does not report when a text field takes focus, so the keyboard does not open by itself. The toolbar moves up with the keyboard, and the page ends above the toolbar.
 
 The app does not have the plugin sidebar, the Model Context Protocol panel or the clipboard commands of the Swift host. A page cannot use `WebAssembly`, because Wasmtime ships no iOS library.
 

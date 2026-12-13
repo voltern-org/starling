@@ -65,18 +65,18 @@ final class BrowserViewController: UIViewController, UITextFieldDelegate {
         errorRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
         errorRow.isHidden = true
 
-        let column = UIStackView(arrangedSubviews: [toolbar, errorRow, page])
+        let column = UIStackView(arrangedSubviews: [page, errorRow, toolbar])
         column.axis = .vertical
         column.spacing = 6
         column.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(column)
 
         NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            column.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             column.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             column.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            // The page ends at the keyboard, so the viewport is the part of the page the user sees.
-            column.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            // The toolbar stays above the keyboard, so the viewport is the part of the page the user sees.
+            column.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -6),
         ])
 
         page.onLoadStatus = { [weak self] in self?.show($0) }
