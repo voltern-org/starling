@@ -125,6 +125,23 @@ internal static class PixelChecks
             Font = FontSpec.Default with { Families = ["Geist Mono"] },
         };
         var ink = await Compare("solid glyphs", 48, 0, [text], token);
+        var moved = text with { X = 6, BaselineY = 15 };
+        await Compare("repositioned glyphs", 48, 0, [moved], token);
+        await Compare("recolored clipped glyphs", 48, 0,
+            [new PushClip(box, default), moved with { Color = CssColor.Black }, PopClip.Instance], token);
+        // An unblurred shadow supplies the same ink without using the run cache.
+        using var edited = Plan([text with { Text = "HO" }]);
+        using var control = Plan([new DrawTextShadow
+        {
+            Text = "HO", X = text.X, BaselineY = text.BaselineY, FontSize = text.FontSize, Font = text.Font,
+            OffsetX = 0, OffsetY = 0, Blur = 0, Color = baseColor,
+        }]);
+        var changed = await capture(edited, "changed glyphs", 0, token);
+        var expectedInk = await capture(control, "shadow control", 0, token);
+        Require(!ink.AsSpan().SequenceEqual(changed) && changed.AsSpan().SequenceEqual(expectedInk),
+            "Edited glyphs must match the new run");
+        var replay = await Compare("original glyphs after edits", 48, 0, [text], token);
+        Require(ink.AsSpan().SequenceEqual(replay), "Text changed after rendering other runs");
         var glyphMask = new MaskSource.Glyphs([new(text.Text, text.X, text.BaselineY, text.FontSize, text.Font, text.Shaped)]);
         var masked = await Compare("glyph mask", 48, 0, [new PushMask(viewport, default, glyphMask, MaskModeKind.Alpha), ground, PopMask.Instance], token);
         // The mask stores coverage in RGBA8 before composition, unlike a direct fill.

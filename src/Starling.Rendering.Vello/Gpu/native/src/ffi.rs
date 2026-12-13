@@ -47,7 +47,9 @@ unsafe extern "C" fn borrow_vulkan(
     invoke(|| {
         let (i, a, d, q) =
             unsafe { super::vulkan::borrow(instance, physical, device, queue, family)? };
-        *out = Box::into_raw(Box::new(Host::from_device(width, height, i, a, d, q)?));
+        *out = Box::into_raw(Box::new(Host::from_device(
+            width, height, i, a, d, q, true,
+        )?));
         Ok(())
     })
 }

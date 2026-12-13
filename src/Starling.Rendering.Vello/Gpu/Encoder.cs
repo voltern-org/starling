@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Starling.Common.Image;
 using Starling.Css.Transforms;
@@ -18,14 +19,77 @@ internal static class GpuCommands
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct Dispatch(Op Operation, int Target, int Width, int Height, int Args);
 
-    internal sealed record Batch(Dispatch[] Commands, int[] Data, int Pixels, int Uploaded);
+    internal readonly record struct Batch(PlanBuffers Buffers, int Pixels, int Uploaded)
+    {
+        public ReadOnlySpan<Dispatch> Commands => CollectionsMarshal.AsSpan(Buffers.Commands);
+        public ReadOnlySpan<int> Data => CollectionsMarshal.AsSpan(Buffers.Data);
+    }
 
-    internal sealed class Encoder(CancellationToken cancellationToken)
+    internal sealed class PlanBuffers
+    {
+        public List<Dispatch> Commands { get; } = [];
+        public List<int> Data { get; } = [];
+
+        // A font snapshot identifies one generation. Do not keep its document alive through the cache.
+        private readonly ConditionalWeakTable<FontFaceRegistry, object> _generations = new();
+        private readonly Dictionary<(DrawText Run, object? Generation), int[]> _outlines = [];
+        private int _words;
+
+        public int Outline(DrawText text, FontFaceRegistry? fonts)
+        {
+            const int wordBudget = 4 * 1024 * 1024;
+            var run = text with { X = 0, BaselineY = 0, Color = CssColor.Black };
+            var key = (run, fonts is null ? null : _generations.GetOrCreateValue(fonts));
+            var offset = Data.Count;
+            if (_outlines.TryGetValue(key, out var words))
+            {
+                Data.AddRange(words.AsSpan());
+                return offset;
+            }
+
+            WritePolygon(Data, TextGeometrySource.GetOutline(run, fonts));
+            var length = Data.Count - offset;
+            if (length <= wordBudget)
+            {
+                if (_words + length > wordBudget || _outlines.Count >= 8192)
+                {
+                    _outlines.Clear();
+                    _words = 0;
+                }
+
+                _outlines.Add(key, CollectionsMarshal.AsSpan(Data)[offset..].ToArray());
+                _words += length;
+            }
+
+            return offset;
+        }
+    }
+
+    private static int F(double value) => float.IsFinite((float)value) ? BitConverter.SingleToInt32Bits((float)value)
+        : throw new NotSupportedException("Non-finite geometry");
+
+    private static void WritePolygon(List<int> data, ClipShape.Polygon polygon)
+    {
+        data.Add(4);
+        data.Add(polygon.EvenOdd ? 1 : 0);
+        data.Add(polygon.Contours.Count);
+        foreach (var contour in polygon.Contours)
+        {
+            data.Add(contour.Count);
+            foreach (var point in contour)
+            {
+                data.Add(F(point.X));
+                data.Add(F(point.Y));
+            }
+        }
+    }
+
+    internal sealed class Encoder(CancellationToken cancellationToken, PlanBuffers buffers)
     {
         private readonly record struct Surface(int Descriptor, Rect Bounds, float Scale, int Width, int Height);
 
-        private readonly List<Dispatch> _commands = [];
-        private readonly List<int> _data = [0]; // Null offset.
+        private List<Dispatch> Commands => buffers.Commands;
+        private List<int> Data => buffers.Data;
         private readonly Dictionary<ImageVersion, Surface> _versions = [];
         private readonly Dictionary<ImageVersion, int> _rasters = [];
         private readonly Dictionary<(SvgImage Image, int Width, int Height, float Scale), Surface> _vectors = [];
@@ -35,13 +99,16 @@ internal static class GpuCommands
 
         public Batch Encode(RenderPlan plan, bool transparent)
         {
+            Commands.Clear();
+            Data.Clear();
+            Data.Add(0); // Null offset.
             plan.Preflight(static pass => pass.Item is null or FillRect or StrokeRect or FillRoundedRect or StrokeRoundedRect
                 or StrokeSegments or DrawText or DrawImage or DrawVectorImage { Image: DocumentImage or SvgImage } or DrawBackgroundLayer or DrawBorderImage
                 or PushMask or PushFilter or DrawBackdropFilter or PushPlane or DrawBoxShadow or DrawTextShadow or DrawTextDecoration or DrawBorderSides
                 or PushBlendGroup { Mode: <= BlendMode.PlusLighter });
             var root = Document(plan, transparent);
             Emit(Op.Resolve, root, 0);
-            return new Batch([.. _commands], [.. _data], _pixels, _uploaded);
+            return new Batch(buffers, _pixels, _uploaded);
         }
 
         private Surface Document(RenderPlan plan, bool transparent)
@@ -84,7 +151,10 @@ internal static class GpuCommands
                 // invocation owns each destination pixel until the dispatch barrier.
                 var target = _versions[pass.Reads[0]];
                 _versions.Add(pass.Writes, target);
-                var inverse = Matrix(pass.Transform, true);
+                var transform = pass.Item is DrawText line
+                    ? pass.Transform.Multiply(Matrix2D.Translate(line.X, line.BaselineY))
+                    : pass.Transform;
+                var inverse = Matrix(transform, true);
                 var clip = Clips(pass.Clip);
                 switch (pass.Item)
                 {
@@ -111,7 +181,7 @@ internal static class GpuCommands
                         Paint(0, Plane(pass.Reads[1], map, plane.Clip));
                         break;
                     case DrawText text:
-                        Paint(Polygon(TextGeometrySource.GetOutline(text, plan.WebFonts)), Solid(text.Color));
+                        Paint(buffers.Outline(text, plan.WebFonts), Solid(text.Color));
                         break;
                     case DrawTextShadow s:
                         var shadowText = new DrawText
@@ -268,7 +338,7 @@ internal static class GpuCommands
                 }
 
                 chain = Add(levels.Count);
-                _data.AddRange(levels);
+                Data.AddRange(levels);
                 _planeLevels.Add(version, chain);
             }
 
@@ -403,17 +473,14 @@ internal static class GpuCommands
         }
 
         private void Emit(Op op, Surface surface, int args) =>
-            _commands.Add(new Dispatch(op, surface.Descriptor, surface.Width, surface.Height, args));
+            Commands.Add(new Dispatch(op, surface.Descriptor, surface.Width, surface.Height, args));
 
         private int Add(params ReadOnlySpan<int> words)
         {
-            var index = _data.Count;
-            _data.AddRange(words);
+            var index = Data.Count;
+            Data.AddRange(words);
             return index;
         }
-
-        private static int F(double value) => float.IsFinite((float)value) ? BitConverter.SingleToInt32Bits((float)value)
-            : throw new NotSupportedException("Non-finite geometry");
 
         private static int Color(CssColor color) => color.Space == ColorSpace.Srgb
             ? color.R | color.G << 8 | color.B << 16 | color.A << 24
@@ -489,16 +556,8 @@ internal static class GpuCommands
 
         private int Polygon(ClipShape.Polygon polygon)
         {
-            var p = Add(4, polygon.EvenOdd ? 1 : 0, polygon.Contours.Count);
-            foreach (var contour in polygon.Contours)
-            {
-                Add(contour.Count);
-                foreach (var point in contour)
-                {
-                    Add(F(point.X), F(point.Y));
-                }
-            }
-
+            var p = Data.Count;
+            WritePolygon(Data, polygon);
             return p;
         }
 
@@ -631,7 +690,7 @@ internal static class GpuCommands
             }
 
             // Match the CPU ramp's spacing, but evaluate the stops on the device.
-            _data[brush + 8] = F(Math.Clamp(Math.Ceiling((last - first) * rampLength * Math.Max(1, scale)), 1, 4095));
+            Data[brush + 8] = F(Math.Clamp(Math.Ceiling((last - first) * rampLength * Math.Max(1, scale)), 1, 4095));
             return brush;
         }
     }

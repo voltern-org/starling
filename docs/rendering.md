@@ -60,36 +60,42 @@ from the 10 × 10 canvas. The host never uploads a rendered page for presentatio
 | Readable staging buffers | 0 | 2 × 4,864 bytes |
 
 After device disposal, explicit exports preserved the checked pixels in both versions.
-Both adapters passed all 52 shared comparisons against ImageSharp CPU within their existing tolerances.
-The largest channel difference was 30 of 255 on a text shadow. These results do not establish
+Software Vulkan and physical M3 Max Metal each passed 55 comparisons against ImageSharp CPU. Edited text matched the same glyphs
+drawn as an unblurred shadow. Restoring the original text restored every byte.
+The largest software Vulkan channel difference was 30 of 255 on a text shadow. These results do not establish
 hardware transfer costs, arbitrary page support or display timing.
 
 ## On M3 Max, Vello won on filters and ImageSharp won on text
 
-Vello reduced median render time for a blurred, saturated gradient at all three sizes.
-At 2880 × 1800, all 80 CPU renders exceeded 16.67 ms. No GPU render did.
-ImageSharp had lower medians for the article and rounded cards in both measured sweeps.
+Vello rendered the repeated article 3.45–3.99× faster than the [uncached adapter](https://github.com/voltern-org/starling/commit/2e886b83850e721d20e63ad48ace50cfc2141bf3).
+ImageSharp CPU still rendered text faster at all sizes. Vello had lower median times for filters
+and for cards at 2880 × 1800. The 1080p cards had a slower GPU 95th percentile despite a lower median.
 
-Each cell shows median / 95th percentile in milliseconds for 80 full repaints.
+Each cell shows median / 95th percentile in milliseconds for 160 full repaints.
+Two rounds alternated the baseline and optimized builds. Each run discarded the first sweep
+and measured 40 pairs in each direction. The CPU column uses the optimized build's paired measurements.
 The [benchmark](../samples/VelloGpu/README.md#benchmark-full-frame-rendering) excludes layout,
-presentation and export. These are synthetic workloads. They do not measure display frame rate.
+presentation and export. Replaying a frozen plan favors warm caches. These timings do not predict
+scrolling, changing text or display frame rate.
 
-| Device pixels | Scene | ImageSharp CPU | Vello GPU |
-| --- | --- | ---: | ---: |
-| 1280 × 720 | Article | 0.48 / 0.90 | 7.84 / 13.07 |
-| 1280 × 720 | Cards | 0.85 / 1.85 | 1.63 / 2.05 |
-| 1280 × 720 | Effects | 2.38 / 3.41 | 1.80 / 3.57 |
-| 1920 × 1080 | Article | 0.59 / 1.40 | 9.73 / 14.79 |
-| 1920 × 1080 | Cards | 1.37 / 3.59 | 2.06 / 2.64 |
-| 1920 × 1080 | Effects | 4.62 / 6.17 | 2.54 / 3.81 |
-| 2880 × 1800 (2×) | Article | 1.34 / 3.27 | 10.48 / 15.46 |
-| 2880 × 1800 (2×) | Cards | 2.83 / 6.46 | 3.05 / 3.71 |
-| 2880 × 1800 (2×) | Effects | 37.93 / 40.32 | 6.97 / 8.67 |
+| Device pixels | Scene | ImageSharp CPU | Vello baseline | Vello optimized |
+| --- | --- | ---: | ---: | ---: |
+| 1280 × 720 | Article | 0.65 / 2.96 | 8.81 / 14.63 | 2.47 / 2.97 |
+| 1280 × 720 | Cards | 0.89 / 3.39 | 1.85 / 2.22 | 1.53 / 1.88 |
+| 1280 × 720 | Effects | 2.55 / 3.96 | 1.93 / 3.58 | 1.82 / 3.33 |
+| 1920 × 1080 | Article | 1.10 / 3.05 | 11.14 / 16.93 | 2.79 / 3.46 |
+| 1920 × 1080 | Cards | 1.59 / 3.75 | 2.27 / 2.82 | 1.91 / 4.10 |
+| 1920 × 1080 | Effects | 4.94 / 6.38 | 2.97 / 4.13 | 2.50 / 3.77 |
+| 2880 × 1800 (2×) | Article | 1.92 / 3.82 | 12.09 / 17.09 | 3.51 / 5.54 |
+| 2880 × 1800 (2×) | Cards | 4.08 / 7.04 | 3.13 / 4.06 | 2.69 / 3.56 |
+| 2880 × 1800 (2×) | Effects | 38.70 / 42.52 | 6.82 / 10.44 | 5.57 / 8.91 |
 
 The Release build ran on a 16-core CPU, 40-core GPU MacBook Pro with 128 GB of RAM,
-macOS 26.6.2 and arm64 .NET 11.0.0 on AC power. A diagnostic build logged the selected
-wgpu adapter at initialization: Apple M3 Max, Metal. The largest frame-wide mean absolute
-channel difference was 0.48742 of 255 on the 720p article. The outputs were not pixel-identical.
+macOS 26.6.2 and arm64 .NET 11.0.0 on AC power. A separate probe using the same wgpu adapter
+selection returned Apple M3 Max, Metal. Time Machine ran during both rounds, adding noise to absolute timings.
+The final build repeated the article in 2.49, 2.81 and 2.99 ms respectively (80 warm repaints per size).
+Its pixel error log matched the optimized runs. The largest frame-wide mean absolute
+channel difference for the optimized build was 0.48693 of 255 on the 720p article. The outputs were not pixel-identical.
 
 ## ImageSharp WebGPU presents without pixel export but reads status
 
@@ -156,9 +162,11 @@ used 2,356 layer bytes and sent 208 bytes of shader parameters. Sampling the ret
 No warm call exceeded 16.67 ms. Neither path uploaded pixels or read images back. These are synchronous calls, not display refresh.
 Five explicit reads on this host copied 11,780 bytes.
 
-The [Vulkan checks](../samples/TextureHost/README.md) compared 52 plans with ImageSharp CPU.
-The largest channel difference was 34 of 255, on a glyph mask. Direct drawable replay matched lease export exactly.
+The [Vulkan checks](../samples/TextureHost/README.md) compared 55 plans with ImageSharp CPU.
+The largest channel difference in those comparisons was 39 of 255, on clipped text. Direct drawable replay matched lease export exactly.
+An additional [HO glyph probe](https://linear.app/voltern/issue/VOL-190/texturehost-exceeds-the-glyph-comparison-tolerance-for-ho)
+differed by 58 before and after optimization, above the 48-level tolerance.
 The nested page uploaded one 400-byte canvas and presented without readback. Injected queue loss invalidated the old texture.
 A replacement device replayed the filtered canvas. The comparison and recovery host used at most 12,964 layer bytes.
-Its 106 explicit reads copied 249,736 bytes. The counters exclude driver transfers and allocation overhead.
+Its 116 explicit reads copied 273,296 bytes. The counters exclude driver transfers and allocation overhead.
 Physical device loss, hardware transfer traces, memory and display deadlines remain unverified.

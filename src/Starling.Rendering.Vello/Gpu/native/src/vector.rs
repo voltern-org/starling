@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::f64::consts::FRAC_PI_2;
+use std::{collections::HashMap, f64::consts::FRAC_PI_2, sync::Arc as Shared};
 use vello::Scene;
 use vello::kurbo::{Affine, Arc, BezPath, Cap, Ellipse, Join, Shape, Stroke};
 use vello::peniko::{Color, Fill, Style};
@@ -10,16 +10,39 @@ struct Geometry {
     style: Style,
 }
 
-pub(crate) fn append(scene: &mut Scene, data: &[i32], target: usize, args: usize) -> bool {
-    let Some((color, draw, clips)) = decode(data, target, args) else {
+const FRAGMENT_MIN_WORDS: usize = 64;
+const FRAGMENT_CAPACITY_WORDS: usize = 1 << 23;
+
+#[derive(Default)]
+pub(crate) struct Fragments {
+    by_color: HashMap<i32, HashMap<Box<[i32]>, Shared<Scene>>>,
+    words: usize,
+}
+
+enum Draw {
+    Direct(Color, Geometry),
+    Fragment(Affine, Shared<Scene>),
+}
+
+pub(crate) fn append(
+    scene: &mut Scene,
+    data: &[i32],
+    target: usize,
+    args: usize,
+    fragments: &mut Fragments,
+) -> bool {
+    let Some((draw, clips)) = decode(data, target, args, fragments) else {
         return false;
     };
     for clip in &clips {
         scene.push_clip_layer(&clip.style, clip.transform, &clip.path);
     }
-    match draw.style {
-        Style::Fill(rule) => scene.fill(rule, draw.transform, color, None, &draw.path),
-        Style::Stroke(stroke) => scene.stroke(&stroke, draw.transform, color, None, &draw.path),
+    match draw {
+        Draw::Fragment(transform, fragment) => scene.append(&fragment, Some(transform)),
+        Draw::Direct(color, draw) => match draw.style {
+            Style::Fill(rule) => scene.fill(rule, draw.transform, color, None, &draw.path),
+            Style::Stroke(stroke) => scene.stroke(&stroke, draw.transform, color, None, &draw.path),
+        },
     }
     for _ in clips {
         scene.pop_layer();
@@ -28,7 +51,12 @@ pub(crate) fn append(scene: &mut Scene, data: &[i32], target: usize, args: usize
 }
 
 // Resolve the entire paint before opening any layers: compute fallback reuses the scene.
-fn decode(data: &[i32], target: usize, args: usize) -> Option<(Color, Geometry, Vec<Geometry>)> {
+fn decode(
+    data: &[i32],
+    target: usize,
+    args: usize,
+    fragments: &mut Fragments,
+) -> Option<(Draw, Vec<Geometry>)> {
     let &[matrix, mut clip, shape, brush, 0, 0, 0] = data.get(args..)?.first_chunk()? else {
         return None;
     };
@@ -50,11 +78,56 @@ fn decode(data: &[i32], target: usize, args: usize) -> Option<(Color, Geometry, 
         if inside < 0 || inside >= clip {
             return None;
         }
-        clips.push(geometry(data, pixels, m, s)?);
+        clips.push(geometry(data, transform(data, pixels, m)?, s)?);
         clip = inside;
     }
-    let draw = geometry(data, pixels, matrix, shape)?;
-    Some((Color::from_rgba8(r, g, b, a), draw, clips))
+    let transform = transform(data, pixels, matrix)?;
+    let color = Color::from_rgba8(r, g, b, a);
+    // Polygon paths contain only lines, so their encoding does not depend on transform tolerance.
+    if let Some(words) = polygon_words(data.get(shape as usize..)?)
+        && (FRAGMENT_MIN_WORDS..=FRAGMENT_CAPACITY_WORDS).contains(&words.len())
+    {
+        if let Some(fragment) = fragments
+            .by_color
+            .get(&rgba)
+            .and_then(|entries| entries.get(words))
+        {
+            return Some((Draw::Fragment(transform, fragment.clone()), clips));
+        }
+        let draw = geometry(data, transform, shape)?;
+        let Style::Fill(rule) = draw.style else {
+            return None;
+        };
+        let mut fragment = Scene::new();
+        fragment.fill(rule, Affine::IDENTITY, color, None, &draw.path);
+        let fragment = Shared::new(fragment);
+        if fragments.words + words.len() > FRAGMENT_CAPACITY_WORDS {
+            fragments.by_color.clear();
+            fragments.words = 0;
+        }
+        fragments.words += words.len();
+        fragments
+            .by_color
+            .entry(rgba)
+            .or_default()
+            .insert(words.into(), fragment.clone());
+        return Some((Draw::Fragment(transform, fragment), clips));
+    }
+    Some((
+        Draw::Direct(color, geometry(data, transform, shape)?),
+        clips,
+    ))
+}
+
+fn polygon_words(shape: &[i32]) -> Option<&[i32]> {
+    let (&[4, _, count], mut rest) = shape.split_first_chunk()? else {
+        return None;
+    };
+    for _ in 0..count {
+        let (&n, points) = rest.split_first()?;
+        rest = points.get(usize::try_from(n).ok()?.checked_mul(2)?..)?;
+    }
+    Some(&shape[..shape.len() - rest.len()])
 }
 
 fn floats<const N: usize>(words: &[i32]) -> Option<[f64; N]> {
@@ -64,7 +137,7 @@ fn floats<const N: usize>(words: &[i32]) -> Option<[f64; N]> {
     values.iter().all(|v| v.is_finite()).then_some(values)
 }
 
-fn geometry(data: &[i32], pixels: Affine, matrix: i32, shape: i32) -> Option<Geometry> {
+fn transform(data: &[i32], pixels: Affine, matrix: i32) -> Option<Affine> {
     let inverse = Affine::new(floats(data.get(matrix as usize..)?)?);
     let transform = pixels * inverse.inverse();
     if !transform
@@ -74,6 +147,10 @@ fn geometry(data: &[i32], pixels: Affine, matrix: i32, shape: i32) -> Option<Geo
     {
         return None;
     }
+    Some(transform)
+}
+
+fn geometry(data: &[i32], transform: Affine, shape: i32) -> Option<Geometry> {
     let tolerance = 0.1 / transform.spectral_norm();
     let (&kind, words) = data.get(shape as usize..)?.split_first()?;
     let mut path = BezPath::new();

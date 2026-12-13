@@ -92,7 +92,7 @@ internal sealed partial class VulkanHost : IRenderDevice<Texture>, IDisposable
             throw new NotSupportedException("Plan and host extents differ.");
         }
 
-        return new Encoder(cancellationToken).Encode(plan, false);
+        return new Encoder(cancellationToken, new PlanBuffers()).Encode(plan, false);
     }
 
     public Drawable Acquire(CancellationToken cancellationToken)
@@ -124,7 +124,7 @@ internal sealed partial class VulkanHost : IRenderDevice<Texture>, IDisposable
                 throw new NotSupportedException("Sampling requires the same Vulkan device, queue and extent.");
             }
 
-            Write(reader.View.Image, new Batch([], [], 0, 0), cancellationToken);
+            Write(reader.View.Image, new Batch(new PlanBuffers(), 0, 0), cancellationToken);
         }
 
         private void Write(nint source, Batch batch, CancellationToken cancellationToken)
@@ -278,8 +278,8 @@ internal sealed partial class VulkanHost : IRenderDevice<Texture>, IDisposable
     private static partial nint FinishImage(nint host, int present);
 
     [LibraryImport("texturehost", EntryPoint = "draw")]
-    private static partial nint Draw(nint host, nint target, nint source, [In] Dispatch[] commands, int count,
-        [In] int[] data, int words, int pixels, int uploaded);
+    private static partial nint Draw(nint host, nint target, nint source, ReadOnlySpan<Dispatch> commands, int count,
+        ReadOnlySpan<int> data, int words, int pixels, int uploaded);
 
     [LibraryImport("texturehost", EntryPoint = "capture")]
     private static partial nint ReadPixels(nint host, nint image, [Out] byte[] pixels);

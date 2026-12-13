@@ -28,6 +28,7 @@ public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDispo
     private readonly Lock _gate = new();
     private readonly ImageExtent _extent;
     private readonly VelloTexture?[] _readers = new VelloTexture?[2];
+    private PlanBuffers? _buffers;
     private nint _host;
     private volatile bool _disposed;
     private volatile bool _lost;
@@ -72,7 +73,15 @@ public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDispo
             throw new NotSupportedException("Plan and device extents differ.");
         }
 
-        return new Encoder(cancellationToken).Encode(plan, Transparent);
+        // Encoding can overlap another output's submission on the shared queue.
+        var buffers = Interlocked.Exchange(ref _buffers, null) ?? new PlanBuffers();
+        return new Encoder(cancellationToken, buffers).Encode(plan, Transparent);
+    }
+
+    private void Replay(int slot, Batch batch)
+    {
+        Check(Draw(_host, slot, batch.Commands, batch.Commands.Length, batch.Data, batch.Data.Length, batch.Pixels));
+        Interlocked.Exchange(ref _buffers, batch.Buffers);
     }
 
     public ValueTask<IFrameLease<VelloTexture>> SubmitAsync(RenderPlan plan, IFrameLease<VelloTexture>? previous, CancellationToken cancellationToken)
@@ -89,7 +98,7 @@ public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDispo
                 throw new InvalidOperationException("Both textures still have readers.");
             }
 
-            Check(Draw(_host, slot, batch.Commands, batch.Commands.Length, batch.Data, batch.Data.Length, batch.Pixels));
+            Replay(slot, batch);
             var descriptor = new ImageDescriptor(ImageVersion.Create(), _extent, plan.Scale);
             ulong image = 0;
             if (_context is not null)
@@ -214,7 +223,7 @@ public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDispo
     private static partial int Lost(nint host);
 
     [LibraryImport(Library, EntryPoint = "draw")]
-    private static partial nint Draw(nint host, int slot, [In] Dispatch[] commands, int count, [In] int[] data, int words, int pixels);
+    private static partial nint Draw(nint host, int slot, ReadOnlySpan<Dispatch> commands, int count, ReadOnlySpan<int> data, int words, int pixels);
 
     [LibraryImport(Library, EntryPoint = "attach")]
     private static partial nint Attach(nint host, nint display, nint window);

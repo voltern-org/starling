@@ -11,7 +11,7 @@ use std::sync::{
 };
 use surface::Presenter;
 use vello::{AaConfig, RenderParams, Renderer, RendererOptions, Scene, peniko::Color};
-use wgpu::{util::DeviceExt, *};
+use wgpu::*;
 
 const PAINT: i32 = 2;
 const COMPOSITE_VECTORS: i32 = 11;
@@ -21,11 +21,39 @@ struct Host {
     adapter: Adapter,
     device: Device,
     queue: Queue,
+    borrowed: bool,
     lost: Arc<AtomicBool>,
     renderer: Renderer,
     pipeline: ComputePipeline,
     frames: Vec<Texture>,
     presenter: Option<Presenter>,
+    vectors: Option<Texture>,
+    // Each surface is initialized before its first read in a plan.
+    layers: Option<Buffer>,
+    inputs: Option<Buffer>,
+    params: Option<Buffer>,
+    fragments: vector::Fragments,
+}
+
+fn reserve<'a>(
+    device: &Device,
+    slot: &'a mut Option<Buffer>,
+    label: &str,
+    usage: BufferUsages,
+    size: u64,
+) -> &'a Buffer {
+    let size = size.max(4);
+    if slot.as_ref().is_some_and(|buffer| buffer.size() < size) {
+        *slot = None;
+    }
+    slot.get_or_insert_with(|| {
+        device.create_buffer(&BufferDescriptor {
+            label: Some(label),
+            size,
+            usage,
+            mapped_at_creation: false,
+        })
+    })
 }
 
 fn texture(device: &Device, width: u32, height: u32, label: &str) -> Texture {
@@ -61,7 +89,7 @@ impl Host {
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
-        Self::from_device(width, height, instance, adapter, device, queue)
+        Self::from_device(width, height, instance, adapter, device, queue, false)
     }
 
     fn from_device(
@@ -71,6 +99,7 @@ impl Host {
         adapter: Adapter,
         device: Device,
         queue: Queue,
+        borrowed: bool,
     ) -> Result<Self, String> {
         if width.max(height) > device.limits().max_texture_dimension_2d
             || u64::from(width) * u64::from(height) * 4
@@ -109,11 +138,17 @@ impl Host {
             adapter,
             device,
             queue,
+            borrowed,
             lost,
             renderer,
             pipeline,
             frames,
             presenter: None,
+            vectors: None,
+            layers: None,
+            inputs: None,
+            params: None,
+            fragments: Default::default(),
         })
     }
 
@@ -154,7 +189,13 @@ impl Host {
                 let start = i;
                 while i < commands.len()
                     && commands[i][..2] == cmd[..2]
-                    && vector::append(&mut run, data, cmd[1] as usize, commands[i][4] as usize)
+                    && vector::append(
+                        &mut run,
+                        data,
+                        cmd[1] as usize,
+                        commands[i][4] as usize,
+                        &mut self.fragments,
+                    )
                 {
                     i += 1;
                 }
@@ -170,32 +211,54 @@ impl Host {
             uniforms[offset..offset + 5].copy_from_slice(&cmd);
             passes.push((cmd, offset, scene));
         }
-        let upload = |label, usage, words: &[i32]| {
-            d.create_buffer_init(&util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(words),
-                usage,
-            })
-        };
-        let inputs = upload("plan", BufferUsages::STORAGE, data);
-        let params = upload("dispatch", BufferUsages::UNIFORM, &uniforms);
-        let layers = d.create_buffer(&BufferDescriptor {
-            label: Some("layers"),
-            size: u64::from(pixels) * 4,
-            usage: BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
+        uniforms.truncate(passes.len() * stride);
+        let inputs = reserve(
+            d,
+            &mut self.inputs,
+            "plan",
+            BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            std::mem::size_of_val(data) as u64,
+        );
+        let params = reserve(
+            d,
+            &mut self.params,
+            "dispatch",
+            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            std::mem::size_of_val(uniforms.as_slice()) as u64,
+        );
+        let layers = reserve(
+            d,
+            &mut self.layers,
+            "layers",
+            BufferUsages::STORAGE,
+            u64::from(pixels) * 4,
+        );
+        if !data.is_empty() {
+            self.queue
+                .write_buffer(inputs, 0, bytemuck::cast_slice(data));
+        }
+        if !uniforms.is_empty() {
+            self.queue
+                .write_buffer(params, 0, bytemuck::cast_slice(&uniforms));
+        }
         let output = self.frames[slot].create_view(&Default::default());
         let layout = self.pipeline.get_bind_group_layout(0);
         let mut encoder = d.create_command_encoder(&Default::default());
-        let mut vectors = texture(d, 1, 1, "vector run");
+        let vectors = self
+            .vectors
+            .get_or_insert_with(|| texture(d, 1, 1, "vector run"));
+        let mut composited = false;
         for (cmd, offset, scene) in passes {
             let (width, height) = (cmd[2] as u32, cmd[3] as u32);
             if let Some(scene) = scene {
-                self.queue.submit([encoder.finish()]);
-                encoder = d.create_command_encoder(&Default::default());
+                // Only a pending composite needs to read the previous vector run before reuse.
+                if composited {
+                    self.queue.submit([encoder.finish()]);
+                    encoder = d.create_command_encoder(&Default::default());
+                }
+                composited = true;
                 if (vectors.width(), vectors.height()) != (width, height) {
-                    vectors = texture(d, width, height, "vector run");
+                    *vectors = texture(d, width, height, "vector run");
                 }
                 self.renderer
                     .render_to_texture(
@@ -224,7 +287,7 @@ impl Host {
                     BindGroupEntry {
                         binding: 1,
                         resource: BindingResource::Buffer(BufferBinding {
-                            buffer: &params,
+                            buffer: params,
                             offset: (offset * 4) as u64,
                             size: BufferSize::new(32),
                         }),
@@ -278,15 +341,18 @@ impl Host {
             },
             t.size(),
         );
-        // A host can sample the same lease again after an explicit export.
-        encoder.transition_resources(
-            std::iter::empty(),
-            std::iter::once(TextureTransition {
-                texture: t,
-                selector: None,
-                state: TextureUses::STORAGE_WRITE_ONLY,
-            }),
-        );
+        // Only external Vulkan readers require GENERAL. wgpu tracks its own uses
+        // and cannot record explicit transitions in a device trace.
+        if self.borrowed {
+            encoder.transition_resources(
+                std::iter::empty(),
+                std::iter::once(TextureTransition {
+                    texture: t,
+                    selector: None,
+                    state: TextureUses::STORAGE_WRITE_ONLY,
+                }),
+            );
+        }
         self.queue.submit([encoder.finish()]);
         buffer.slice(..).map_async(MapMode::Read, |_| {});
         self.wait()?;

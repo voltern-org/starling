@@ -98,8 +98,7 @@ public sealed partial class VelloDevice
                 }
 
                 _version = null;
-                _owner.Check(Draw(_owner._host, ImportedSlot, batch.Commands, batch.Commands.Length,
-                    batch.Data, batch.Data.Length, batch.Pixels));
+                _owner.Replay(ImportedSlot, batch);
                 _version = new ImageDescriptor(ImageVersion.Create(), _owner._extent, plan.Scale);
                 return ValueTask.FromResult(true);
             }
