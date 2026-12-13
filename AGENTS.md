@@ -4,7 +4,9 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 
 ## Scope and ownership
 
-- Keep the engine independent of desktop frameworks. Hosts use `PageSession` and own their event loops.
+- Keep the engine independent of all host frameworks. Hosts use `PageSession` and own their event loops.
+- Implement all browser behavior, render planning, rasterization and effects in shared Starling engine or renderer modules.
+- Limit every framework adapter to bridging framework resources, synchronization, presentation, lifecycle and input. Never implement or extend framework-specific rasterizers or browser logic.
 - Keep Six Labors API calls and package references in `Starling.Paint`. Other modules use Starling image types. The engine packager imports Paint’s dependency list.
 - Use CPU paint, the supported path. The ImageSharp WebGPU rasterizer remains an opt-in backend through `STARLING_PAINT_BACKEND=imagesharp-webgpu`. Do not build new features on it. There is no layered GPU compositor.
 - Keep parallel work on separate files. Do not change branches underneath another agent in a shared checkout.
