@@ -198,10 +198,31 @@ public sealed class RenderPlanTests
             new DrawBackgroundLayer(Box, default, tile, new BackgroundTiling(axis, axis)),
             new DrawBorderImage(Box, tile, 1, 1, []),
             new DrawText { Text = "x", X = 0, BaselineY = 5, FontSize = 5, Color = Red, Font = FontSpec.Default },
-            new DrawTextShadow { Text = "x", X = 0, BaselineY = 5, FontSize = 5, Color = Red,
-                Font = FontSpec.Default, OffsetX = 1, OffsetY = 1, Blur = 1 },
-            new DrawTextDecoration { X = 0, Width = 5, BaselineY = 5, FontSize = 5, Color = Red, Font = FontSpec.Default,
-                Lines = TextDecorationLines.Underline, Style = TextDecorationStyleKind.Solid, Thickness = 1, UnderlineOffset = 1 },
+            new DrawTextShadow
+            {
+                Text = "x",
+                X = 0,
+                BaselineY = 5,
+                FontSize = 5,
+                Color = Red,
+                Font = FontSpec.Default,
+                OffsetX = 1,
+                OffsetY = 1,
+                Blur = 1
+            },
+            new DrawTextDecoration
+            {
+                X = 0,
+                Width = 5,
+                BaselineY = 5,
+                FontSize = 5,
+                Color = Red,
+                Font = FontSpec.Default,
+                Lines = TextDecorationLines.Underline,
+                Style = TextDecorationStyleKind.Solid,
+                Thickness = 1,
+                UnderlineOffset = 1
+            },
             PopFilter.Instance, PopPlane.Instance, PopTransform.Instance, PopClipPath.Instance, PopClip.Instance);
         foreach (var mode in Enum.GetValues<BlendMode>())
         {
