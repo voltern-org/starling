@@ -65,10 +65,10 @@ internal static class Srcset
     public const int MaxCandidates = 1000;
 
     /// <summary>
-    /// Parse a srcset attribute into candidate descriptors. Each candidate is
-    /// a URL plus either a width descriptor (<c>Nw</c>, in source-bitmap
-    /// pixels) or a density descriptor (<c>Nx</c>). Defaults to density 1.0
-    /// when neither is provided.
+    /// Parses a srcset attribute as the WHATWG HTML Standard's "parse a srcset attribute" does.
+    /// <see cref="Candidate.Width"/> is 0 without a width descriptor, and
+    /// <see cref="Candidate.Density"/> is 1 without a density descriptor.
+    /// A candidate with a descriptor the standard rejects is dropped.
     /// </summary>
     public static List<Candidate> Parse(string? srcset)
     {
@@ -78,124 +78,146 @@ internal static class Srcset
             return list;
         }
 
-        // Split on commas, but respect URLs that may contain commas — the
-        // HTML spec's tokenizer is whitespace-driven; we approximate by
-        // splitting on ", " (comma followed by whitespace) which works for
-        // virtually all real-world srcset values including the Cloudinary-
-        // style ones we care about.
-        foreach (var raw in SplitCandidates(srcset))
+        var input = srcset.AsSpan();
+        var position = 0;
+        Span<Range> descriptors = stackalloc Range[4];
+        // A hostile srcset cannot make selection hold or scan an unbounded list.
+        while (list.Count < MaxCandidates)
         {
-            // A hostile srcset cannot make selection hold or scan an unbounded list.
-            if (list.Count == MaxCandidates)
+            while (position < input.Length && (IsAsciiWhitespace(input[position]) || input[position] == ','))
+            {
+                position++;
+            }
+
+            if (position == input.Length)
             {
                 break;
             }
 
-            var trimmed = raw.Trim();
-            if (trimmed.Length == 0)
+            var urlStart = position;
+            while (position < input.Length && !IsAsciiWhitespace(input[position]))
             {
-                continue;
+                position++;
             }
 
-            // Last whitespace separates URL from descriptor (if any).
-            var lastWs = LastWhitespace(trimmed);
-            string url; string? descriptor;
-            if (lastWs < 0 || IsDescriptor(trimmed.AsSpan(lastWs + 1)) is false)
+            var url = input[urlStart..position];
+            var count = 0;
+            var valid = true;
+            if (url[^1] == ',')
             {
-                url = trimmed;
-                descriptor = null;
+                // A URL that ends in a comma has no descriptors.
+                url = url.TrimEnd(',');
             }
             else
             {
-                url = trimmed[..lastWs].TrimEnd();
-                descriptor = trimmed[(lastWs + 1)..];
+                valid = ReadDescriptors(input, ref position, descriptors, out count);
             }
 
-            if (url.Length == 0)
+            if (valid && url.Length > 0 && TryReadCandidate(input, descriptors[..count], out var width, out var density))
             {
-                continue;
+                list.Add(new Candidate(url.ToString(), width, density));
             }
-
-            double w = 0, d = 1.0;
-            if (descriptor is { Length: > 0 })
-            {
-                var unit = descriptor[^1];
-                var numText = descriptor[..^1];
-                if (!double.TryParse(numText, NumberStyles.Float, CultureInfo.InvariantCulture, out var n))
-                {
-                    continue;
-                }
-
-                if (unit is 'w' or 'W')
-                {
-                    w = n;
-                }
-                else if (unit is 'x' or 'X')
-                {
-                    d = n;
-                }
-                else
-                {
-                    continue;
-                }
-            }
-            list.Add(new Candidate(url, w, d));
         }
+
         return list;
     }
 
-    private static IEnumerable<string> SplitCandidates(string srcset)
+    /// <summary>
+    /// Reads the descriptors of one candidate, up to the comma that ends it. A comma inside
+    /// parentheses does not end it. False when there are more descriptors than a valid candidate has.
+    /// </summary>
+    private static bool ReadDescriptors(ReadOnlySpan<char> input, ref int position, Span<Range> descriptors, out int count)
     {
-        var start = 0;
-        for (var i = 0; i < srcset.Length; i++)
+        count = 0;
+        var valid = true;
+        var start = -1;
+        var inParens = false;
+        for (; ; position++)
         {
-            if (srcset[i] != ',')
+            var end = position == input.Length;
+            var c = end ? '\0' : input[position];
+            var closes = end || (!inParens && (IsAsciiWhitespace(c) || c == ','));
+            if (closes && start >= 0)
             {
-                continue;
-            }
-            // Treat as separator only when followed by whitespace or end.
-            if (i + 1 < srcset.Length && !char.IsWhiteSpace(srcset[i + 1]))
-            {
-                continue;
+                if (count < descriptors.Length)
+                {
+                    descriptors[count++] = start..position;
+                }
+                else
+                {
+                    valid = false;
+                }
+
+                start = -1;
             }
 
-            yield return srcset[start..i];
-            start = i + 1;
-        }
-        if (start < srcset.Length)
-        {
-            yield return srcset[start..];
+            if (end)
+            {
+                return valid;
+            }
+
+            if (!inParens && c == ',')
+            {
+                position++;
+                return valid;
+            }
+
+            if (!closes && start < 0)
+            {
+                start = position;
+            }
+
+            if (c == '(' && !inParens)
+            {
+                inParens = true;
+            }
+            else if (c == ')' && inParens)
+            {
+                inParens = false;
+            }
         }
     }
 
-    private static int LastWhitespace(string s)
+    private static bool TryReadCandidate(
+        ReadOnlySpan<char> input, ReadOnlySpan<Range> descriptors, out double width, out double density)
     {
-        for (var i = s.Length - 1; i >= 0; i--)
+        width = 0;
+        density = 1;
+        var hasWidth = false;
+        var hasDensity = false;
+        var hasHeight = false;
+        foreach (var range in descriptors)
         {
-            if (char.IsWhiteSpace(s[i]))
+            var descriptor = input[range];
+            var number = descriptor[..^1];
+            switch (descriptor[^1])
             {
-                return i;
+                case 'w' when !hasWidth && !hasDensity && TryParsePositiveInteger(number, out var w):
+                    width = w;
+                    hasWidth = true;
+                    break;
+                case 'x' when !hasWidth && !hasDensity && !hasHeight
+                    && double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
+                    && double.IsFinite(x) && x >= 0:
+                    density = x;
+                    hasDensity = true;
+                    break;
+                // The standard reads a height descriptor for future use and gives it no effect.
+                case 'h' when !hasHeight && !hasDensity && TryParsePositiveInteger(number, out _):
+                    hasHeight = true;
+                    break;
+                default:
+                    return false;
             }
         }
 
-        return -1;
+        return !hasHeight || hasWidth;
     }
 
-    private static bool IsDescriptor(ReadOnlySpan<char> token)
-    {
-        if (token.Length < 2)
-        {
-            return false;
-        }
+    private static bool TryParsePositiveInteger(ReadOnlySpan<char> text, out int value)
+        => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value > 0;
 
-        var tail = token[^1];
-        if (tail is not ('w' or 'W' or 'x' or 'X'))
-        {
-            return false;
-        }
-
-        return double.TryParse(token[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out _);
-    }
+    private static bool IsAsciiWhitespace(char c) => c is ' ' or '\t' or '\n' or '\f' or '\r';
 
     /// <summary>
     /// Evaluate <paramref name="sizes"/> against the viewport, returning the
