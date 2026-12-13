@@ -37,20 +37,18 @@ The module cannot fetch. The page's scripts hand it the page's HTML with the sty
 
 ## Regenerate the link preview image
 
-`img/render.png` is the picture that link previews show. Every page names it in its `og:image` tag. It is the top of the home page: Chrome draws the page, and Starling draws the live demo frame.
+`img/render.png` is the picture that link previews show. Every page names it in its `og:image` tag. It is the top of the home page drawn by Starling, with the live demo frame that Starling draws inside it.
 
-`starling render` cannot make this picture. It does not run the WebAssembly module, so the demo frame stays blank.
+Keep the preview server running in another terminal, and run from the repository root:
 
-Capture it in Chrome with Playwright, with the preview server running:
+```bash
+dotnet run -c Release --project src/Starling.Headless -- \
+  render http://localhost:8090/ -o site/img/render.png --viewport 1280x670
+```
 
-1. Open `http://localhost:8090/` at a 1280x900 viewport and a device scale factor of 2.
-2. Block requests to `api.nuget.org`, so that the header shows no version.
-3. Wait until the frame's state is no longer `loading` and `paints` is above 0. Then wait 3 seconds more, so that the heading's inspect label fades out.
-4. Save the area from 0,0 to 1280x670 as `img/render.png`. The image is 2560x1340.
+Use a Release build. A Debug build starts the WebAssembly module too slowly to finish before the render stops waiting, and the demo frame stays blank. The SDK pinned in [global.json](../global.json) builds it. A Release build checks the Six Labors license key that the repository includes.
 
-Do not use Chrome's `--screenshot` flag. Its virtual time makes the demo's timings read 0.0 ms.
-
-If the image size changes, change `og:image:width` and `og:image:height` on every page.
+If the viewport changes, change `og:image:width` and `og:image:height` on every page.
 
 Keep font stacks written out in `css/styles.css`. Starling does not resolve `var()` inside `font-family` yet.
 
