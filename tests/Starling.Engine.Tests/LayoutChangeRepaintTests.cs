@@ -71,9 +71,7 @@ public sealed class LayoutChangeRepaintTests
             File.Delete(path);
         }
 
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         (string Name, Func<PageSession, Task> Input)[] steps =
         [
@@ -97,9 +95,9 @@ public sealed class LayoutChangeRepaintTests
         {
             await input(session);
             await input(reference);
-            using var frame = await session.RenderAsync();
+            using var frame = await session.ExportFrameAsync(CancellationToken.None);
             await reference.SetDeviceScaleAsync(1);
-            using var full = await reference.RenderAsync();
+            using var full = await reference.ExportFrameAsync(CancellationToken.None);
             frame.Rgba.Should().Equal(full.Rgba, $"the frame after '{name}' in the {context} row matches a full paint{Diff(frame, full)}");
         }
     }

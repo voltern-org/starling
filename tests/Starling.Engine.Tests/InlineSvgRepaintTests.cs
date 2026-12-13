@@ -31,9 +31,9 @@ public sealed class InlineSvgRepaintTests
         using var files = new Pages();
         using var expected = await RenderAsync(files, "expected.html", changed);
         await using var session = await OpenAsync(files, "live.html", hover);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         await session.MoveAsync(50, 35);
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
 
         Differences(after, expected).Should().Be(0);
         Differences(before, expected).Should().BeGreaterThan(0);
@@ -49,9 +49,9 @@ public sealed class InlineSvgRepaintTests
         await using var session = await OpenAsync(files, "live.html",
             "#c{animation:k 1s linear infinite}@keyframes k{from{transform:translate(0px,0px)}to{transform:translate(-50px,-50px)}}", clock);
         await session.AdvanceAsync(clock, 0);
-        using var first = await session.RenderAsync();
+        using var first = await session.ExportFrameAsync(CancellationToken.None);
         await session.AdvanceAsync(clock, 500);
-        using var half = await session.RenderAsync();
+        using var half = await session.ExportFrameAsync(CancellationToken.None);
 
         Differences(half, expected).Should().Be(0);
         Differences(first, expected).Should().BeGreaterThan(0);
@@ -77,7 +77,7 @@ public sealed class InlineSvgRepaintTests
             foreach (var (x, y) in new[] { (10, 10), (95, 5), (10, 10), (95, 5), (10, 10) })
             {
                 await session.MoveAsync(x, y);
-                frames.Add(await session.RenderAsync());
+                frames.Add(await session.ExportFrameAsync(CancellationToken.None));
             }
 
             frames.Select((frame, i) => Differences(frame, i % 2 == 0 ? expected : plain))
@@ -107,14 +107,14 @@ public sealed class InlineSvgRepaintTests
               document.addEventListener('keydown', function () { steps.shift()(); });
             </script>
             """);
-        using var first = await session.RenderAsync();
+        using var first = await session.ExportFrameAsync(CancellationToken.None);
         for (var i = 0; i < 3; i++)
         {
             await session.PressKeyAsync("a");
-            using var frame = await session.RenderAsync();
+            using var frame = await session.ExportFrameAsync(CancellationToken.None);
         }
 
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
 
         Differences(after, expected).Should().Be(0);
     }
@@ -129,11 +129,11 @@ public sealed class InlineSvgRepaintTests
             <script>document.addEventListener('keydown', function () { document.getElementById('t').firstChild.data = 'BBBB'; });</script>
             """);
         await session.MoveAsync(10, 10);
-        using var hovered = await session.RenderAsync();
+        using var hovered = await session.ExportFrameAsync(CancellationToken.None);
         await session.MoveAsync(95, 95);
-        using var left = await session.RenderAsync();
+        using var left = await session.ExportFrameAsync(CancellationToken.None);
         await session.PressKeyAsync("a");
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
 
         Differences(after, expected).Should().Be(0);
     }
@@ -149,11 +149,11 @@ public sealed class InlineSvgRepaintTests
             <script>document.addEventListener('keydown', function () { document.getElementById('b').setAttribute('fill', '#0a0'); });</script>
             """);
         await session.MoveAsync(10, 10);
-        using var hovered = await session.RenderAsync();
+        using var hovered = await session.ExportFrameAsync(CancellationToken.None);
         await session.MoveAsync(95, 95);
-        using var left = await session.RenderAsync();
+        using var left = await session.ExportFrameAsync(CancellationToken.None);
         await session.PressKeyAsync("a");
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
 
         after.GetPixel(65, 65).Should().Be(((byte)0, (byte)170, (byte)0, (byte)255));
         Differences(after, expected).Should().Be(0);
@@ -171,7 +171,7 @@ public sealed class InlineSvgRepaintTests
     private static async Task<Starling.Common.Image.RenderedBitmap> StillAsync(Pages files, string name, string css, string shapes)
     {
         await using var session = await LiveAsync(files, name, css, shapes);
-        return await session.RenderAsync();
+        return await session.ExportFrameAsync(CancellationToken.None);
     }
 
     [SpecFact]
@@ -187,9 +187,9 @@ public sealed class InlineSvgRepaintTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         await session.ClickAsync(75, 50);
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
 
         before.GetPixel(25, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
         after.GetPixel(25, 50).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255));
@@ -302,7 +302,7 @@ public sealed class InlineSvgRepaintTests
         using var files = new Pages();
         await using var live = new PageSession(new RenderOptions(new ViewportSize(200, 130), 16));
         (await live.NavigateLoadedAsync(files.Write("live.html", RandomPage + script))).IsOk.Should().BeTrue();
-        using var first = await live.RenderAsync();
+        using var first = await live.ExportFrameAsync(CancellationToken.None);
         (double X, double Y) pointer = (199, 129);
         for (var step = 0; step < Steps; step++)
         {
@@ -315,12 +315,12 @@ public sealed class InlineSvgRepaintTests
             // A still pointer keeps its hover target when content moves under it, so each frame moves it.
             await live.MoveAsync(pointer.X, pointer.Y);
 
-            using var frame = await live.RenderAsync();
+            using var frame = await live.ExportFrameAsync(CancellationToken.None);
             var html = (await live.QueryAsync("html"))[0].Html;
             await using var still = new PageSession(new RenderOptions(new ViewportSize(200, 130), 16));
             (await still.NavigateLoadedAsync(files.WriteDocument($"still{step}.html", html))).IsOk.Should().BeTrue();
             await still.MoveAsync(pointer.X, pointer.Y);
-            using var expected = await still.RenderAsync();
+            using var expected = await still.ExportFrameAsync(CancellationToken.None);
 
             Differences(frame, expected, 200, 130).Should().Be(0,
                 $"step {step} of seed {seed}, {operations[step]}, differs in {DifferenceBounds(frame, expected, 200, 130)}: {html}");
@@ -340,7 +340,7 @@ public sealed class InlineSvgRepaintTests
     private static async Task<Starling.Common.Image.RenderedBitmap> RenderAsync(Pages files, string name, string css)
     {
         await using var session = await OpenAsync(files, name, css);
-        return await session.RenderAsync();
+        return await session.ExportFrameAsync(CancellationToken.None);
     }
 
     private static string DifferenceBounds(Starling.Common.Image.RenderedBitmap a, Starling.Common.Image.RenderedBitmap b, int width, int height)

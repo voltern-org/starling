@@ -60,6 +60,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     private readonly SemaphoreSlim _mcpChange = new(1, 1);
     private BrowserInputQueue? _input;
     private PageSession? _session;
+    private IFrameOutput<BitmapView>? _output;
     private StarlingMcpServer? _mcp;
     private McpServerStatus? _stoppedMcpStatus;
     private Surface _surface = new(default, 1);
@@ -71,7 +72,7 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     public event EventHandler<PageState>? StateChanged;
 
-    public event EventHandler<RenderedBitmap>? Rendered;
+    public event Func<RenderedBitmap, bool>? Rendered;
 
     public event EventHandler<LoadStatus>? StatusChanged;
 
@@ -244,12 +245,8 @@ internal sealed class BrowserHost : IAsyncDisposable
     private async Task PublishAsync(PageState state)
     {
         StateChanged?.Invoke(this, state);
-        if (!await Run(s => s.NeedsRenderAsync(_life.Token)))
-        {
-            return;
-        }
-        var frame = await Run(s => s.RenderAsync(_life.Token));
-        Rendered?.Invoke(this, frame);
+        var ct = _life.Token;
+        await Task.Run(() => _output!.PresentIfChangedAsync(ct), ct);
     }
 
     // Timers, animation frames and late layout only reach the screen through this loop. Each tick is a
@@ -373,6 +370,13 @@ internal sealed class BrowserHost : IAsyncDisposable
         {
             _applied = _surface;
             _session = new PageSession(new RenderOptions(_applied.Viewport, 16) { DeviceScaleFactor = _applied.Scale });
+            _output = _session.CreateBitmapOutput(async (frame, ct) =>
+            {
+                // Core Graphics can keep the array after presentation returns.
+                using var bitmap = await frame.ExportAsync(ct);
+                return await MainThread.InvokeOnMainThreadAsync(() =>
+                    !ct.IsCancellationRequested && Rendered?.Invoke(bitmap) == true);
+            });
         }
         return _session;
     }
@@ -411,6 +415,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         }
         if (_session is { } session)
         {
+            _output?.Dispose();
             await session.DisposeAsync();
         }
         _life.Dispose();

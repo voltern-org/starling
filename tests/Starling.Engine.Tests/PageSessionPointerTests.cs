@@ -725,7 +725,7 @@ public sealed class PageSessionPointerTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(55, 10).Should().NotBe(((byte)255, (byte)255, (byte)255, (byte)255), "the thumb paints at the point");
 
         var state = await session.ClickAsync(55, 10);

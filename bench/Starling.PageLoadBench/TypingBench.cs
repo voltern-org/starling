@@ -63,7 +63,7 @@ internal static class TypingBench
 
         await session.WhenLoadedAsync().ConfigureAwait(false);
         await session.FocusAsync(selector).ConfigureAwait(false);
-        (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+        (await session.BitmapOutput.AcquireAsync(CancellationToken.None).ConfigureAwait(false)).Dispose();
         await TimeAsync(session, name, "type", () => session.TypeTextAsync("x"), render: true).ConfigureAwait(false);
         await TimeAsync(session, name, "type", () => session.TypeTextAsync("x"), render: false).ConfigureAwait(false);
         await TimeAsync(session, name, "caret", () => session.PressKeyAsync("ArrowLeft"), render: true).ConfigureAwait(false);
@@ -78,7 +78,7 @@ internal static class TypingBench
             await key().ConfigureAwait(false);
             if (render)
             {
-                (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+                (await session.BitmapOutput.AcquireAsync(CancellationToken.None).ConfigureAwait(false)).Dispose();
             }
         }
 
@@ -90,7 +90,7 @@ internal static class TypingBench
             await key().ConfigureAwait(false);
             if (render)
             {
-                (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+                (await session.BitmapOutput.AcquireAsync(CancellationToken.None).ConfigureAwait(false)).Dispose();
             }
         }
 

@@ -396,7 +396,7 @@ public sealed class EngineFontLoadingTests
 
         server.Hits("/bold.ttf").Should().Be(1);
         await session.AdvanceAsync(ct: deadline.Token);
-        (await session.NeedsRenderAsync(deadline.Token)).Should().BeTrue("the arrived face changes the text's layout");
+        (await session.BitmapOutput.NeedsRenderAsync(deadline.Token)).Should().BeTrue("the arrived face changes the text's layout");
     }
 
     [TestMethod]

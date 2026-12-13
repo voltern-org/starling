@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Image;
 using Starling.Layout.Text;
 
 namespace Starling.Paint.Backend;
@@ -13,12 +14,7 @@ internal interface IPaintBackendFactory
 {
     PaintBackendKind Kind { get; }
 
-    /// <summary>
-    /// A backend for one paint. <paramref name="caches"/> are the caller's
-    /// raster caches, which outlive the backend; a backend that keeps no
-    /// such rasters ignores them.
-    /// </summary>
-    IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts, PaintCaches caches);
+    IRenderDevice<BitmapView> CreateBitmapDevice(FontResolver fonts, Func<FontFaceRegistry?, PaintCaches> cachesFor);
 
     ITextMeasurer CreateMeasurer(FontResolver fonts, FontFaceRegistry? webFonts);
 }

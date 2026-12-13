@@ -161,10 +161,12 @@ public sealed class CanvasRasterizerTests
     public void Written_pixels_read_back_unchanged()
     {
         var surface = Rasterizer.CreateSurface(3, 3, opaque: false);
+        var before = surface.Snapshot();
         byte[] source = [10, 20, 30, 40, 50, 60, 70, 128];
 
         surface.WritePixels(1, 1, 2, 1, source, 8);
 
+        before.Pixels.ToArray().Should().OnlyContain(b => b == 0);
         Pixel(surface, 1, 1).Should().Equal(10, 20, 30, 40);
         Pixel(surface, 2, 1).Should().Equal(50, 60, 70, 128);
         var outside = new byte[8];
@@ -192,11 +194,18 @@ public sealed class CanvasRasterizerTests
         var first = surface.Snapshot();
 
         surface.Snapshot().Should().BeSameAs(first);
+        using var reader = first.BorrowPixels();
         surface.Fill(Rect(0, 0, 1, 1), CanvasFillRule.Nonzero, Solid(1, 2, 3), State());
         var second = surface.Snapshot();
 
         second.Should().NotBeSameAs(first);
+        second.Version.Should().Be(first.Version.Next());
+        reader.Version.Should().Be(first.Version);
+        reader.Pixels.Span[..4].ToArray().Should().Equal(0, 0, 0, 0);
+        surface.ClearAll();
         second.Pixels.Span[..4].ToArray().Should().Equal(1, 2, 3, 255);
+        surface.Snapshot().Version.Should().Be(second.Version.Next());
+        Rasterizer.CreateSurface(2, 2, opaque: false).Snapshot().Version.SourceId.Should().NotBe(first.Version.SourceId);
     }
 
     [TestMethod]

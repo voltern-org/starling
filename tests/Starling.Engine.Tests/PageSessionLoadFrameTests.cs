@@ -88,7 +88,7 @@ public sealed class PageSessionLoadFrameTests
 
         loaded.IsOk.Should().BeTrue();
         (await session.WhenLoadedAsync().WaitAsync(TimeSpan.FromSeconds(10))).Title.Should().Be("late");
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(10, 10).Should().Be(Blue);
     }
 

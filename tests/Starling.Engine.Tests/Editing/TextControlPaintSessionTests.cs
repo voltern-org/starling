@@ -47,7 +47,7 @@ public sealed class TextControlPaintSessionTests
         await session.TypeTextAsync("abc");
         var caretX = await Out(session);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(frame, caretX - 1, caretX + 1, 0, 30, IsRed).Should().BeGreaterThanOrEqualTo(10);
         Count(frame, 0, caretX - 3, 0, 30, IsRed).Should().Be(0);
@@ -62,7 +62,7 @@ public sealed class TextControlPaintSessionTests
         await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#field");
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(frame, 0, 2, 0, 30, IsRed).Should().BeGreaterThanOrEqualTo(10);
     }
@@ -82,14 +82,14 @@ public sealed class TextControlPaintSessionTests
             """);
         var bounds = (await session.QueryAsync("#out")).Single().Text.Split(',').Select(v => int.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
-        using (var focused = await session.RenderAsync())
+        using (var focused = await session.ExportFrameAsync(CancellationToken.None))
         {
             focused.GetPixel((bounds[0] + bounds[1]) / 2, 4).Should().Be(((byte)0, (byte)160, (byte)0, (byte)255));
             focused.GetPixel(bounds[1] + 10, 4).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
         }
 
         await session.FocusAsync("#other");
-        using var blurred = await session.RenderAsync();
+        using var blurred = await session.ExportFrameAsync(CancellationToken.None);
         blurred.GetPixel((bounds[0] + bounds[1]) / 2, 4).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
     }
 
@@ -105,7 +105,7 @@ public sealed class TextControlPaintSessionTests
         await session.ClickAsync("#field");
         await session.TypeTextAsync("abcdefghijkl");
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(frame, 0, 59, 0, 30, IsRed).Should().BeGreaterThanOrEqualTo(10, "the caret stays inside the control");
         Count(frame, 60, 299, 0, 30, IsDark).Should().Be(0, "text past the content box is clipped");
@@ -148,7 +148,7 @@ public sealed class TextControlPaintSessionTests
         await session.TypeTextAsync("WWW");
         var caretX = await Out(session);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         (await session.QueryAsync("#field")).Single().Value.Should().Be("WWW");
         Count(frame, caretX - 1, caretX + 1, 0, 30, IsRed).Should().BeGreaterThanOrEqualTo(10, "the caret follows the masks");
@@ -173,7 +173,7 @@ public sealed class TextControlPaintSessionTests
         await session.TypeTextAsync("W\U0001F600W");
         var caretX = await Out(session);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         (await session.QueryAsync("#field")).Single().Value.Should().Be("W\U0001F600W");
         Count(frame, caretX - 1, caretX + 1, 0, 30, IsRed).Should().BeGreaterThanOrEqualTo(10, "the caret follows three masks");
@@ -189,7 +189,7 @@ public sealed class TextControlPaintSessionTests
             <input id=field style="width: 60px" value="abcdefghijklmnopqrstuvwxyz">
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(frame, 0, 12, 0, 30, IsDark).Should().BePositive("the value shows from its start");
         Count(frame, 62, 299, 0, 30, IsDark).Should().Be(0, "no text paints past the content box");

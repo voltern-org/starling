@@ -5,7 +5,6 @@ using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Text;
-using Starling.Paint;
 using Starling.Paint.DisplayList;
 using LayoutBox = Starling.Layout.Box.Box;
 
@@ -212,7 +211,8 @@ internal sealed class SelectPickerLayout
         }
 
         var widths = kept is not null && kept.Font == font ? kept.Widths : new Dictionary<(string, bool), double>();
-        using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
+        var measurer = page.Services.CreateMeasurer(page.WebFonts);
+        using var lifetime = measurer as IDisposable;
         var rows = HtmlSelectPicker.Rows(select);
         var labels = new string[rows.Count];
         var index = new Dictionary<Element, int>(rows.Count, ReferenceEqualityComparer.Instance);

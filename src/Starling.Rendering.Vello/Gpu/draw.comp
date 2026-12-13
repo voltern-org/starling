@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: Apache-2.0
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+#ifdef VELLO
+#extension GL_EXT_samplerless_texture_functions : require
+layout(binding = 0, rgba8) uniform writeonly image2D target;
+layout(binding = 4) uniform texture2D vectors;
+#else
+layout(binding = 0) uniform writeonly image2D target;
+#endif
+#ifdef SAMPLE
+layout(binding = 1) uniform sampler2D source;
+#else
+#ifdef VELLO
+layout(binding = 1, std140) uniform Dispatch {
+#else
+layout(push_constant) uniform Dispatch {
+#endif
+    int op, surface, width, height, args;
+};
+layout(binding = 2, std430) readonly buffer Inputs { int d[]; };
+layout(binding = 3, std430) buffer Layers { uint pixels[]; };
+
+float f(int i) { return intBitsToFloat(d[i]); }
+vec2 pairAt(int i) { return vec2(f(i), f(i+1)); }
+vec4 color(int i) { return unpackUnorm4x8(uint(d[i])); }
+vec4 premul(vec4 c) { return vec4(c.rgb*c.a, c.a); }
+vec4 straight(vec4 c) { return c.a > 0 ? vec4(c.rgb/c.a, c.a) : vec4(0); }
+vec2 transform(int m, vec2 p) {
+    return p.x*pairAt(m) + p.y*pairAt(m+2) + pairAt(m+4);
+}
+ivec2 extent(int s) { return ivec2(d[s+1], d[s+2]); }
+vec4 loadPixel(int s, ivec2 p) {
+    if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, extent(s)))) return vec4(0);
+    return unpackUnorm4x8(pixels[d[s] + p.y*d[s+1] + p.x]);
+}
+
+bool rounded(int s, vec2 p, float spread) {
+    vec2 lo = p - pairAt(s+2) + spread;
+    vec2 hi = pairAt(s+4) - p + spread;
+    if (any(lessThan(lo, vec2(0))) || any(lessThanEqual(hi, vec2(0)))) return false;
+    for (int i = 0; i < 4; ++i) {
+        vec2 r = pairAt(s+6+2*i);
+        vec2 q = vec2(i == 0 || i == 3 ? lo.x : hi.x, i < 2 ? lo.y : hi.y);
+        if (min(r.x, r.y) <= 0) {
+            // Square paths use bevel joins on the outer stroke.
+            if (q.x + q.y < spread) return false;
+            continue;
+        }
+        r += spread;
+        if (all(lessThan(q, r)) && length(1.0 - q/r) > 1) return false;
+    }
+    return true;
+}
+float segment(vec2 p, vec2 a, vec2 b) {
+    vec2 v = b-a;
+    return length(p-a-v*clamp(dot(p-a, v)/max(dot(v,v), 1e-12), 0, 1));
+}
+bool containsPoint(int s, vec2 p) {
+    if (s == 0) return true;
+    if (d[s] == 1) {
+        float r = f(s+1);
+        return rounded(s, p, r) && (r == 0 || !rounded(s, p, -r));
+    }
+    if (d[s] == 2) {
+        vec2 a = pairAt(s+2), b = pairAt(s+4), c = pairAt(s+6);
+        return min(segment(p,a,b), segment(p,b,c)) <= f(s+1);
+    }
+    if (d[s] == 3) return length((p-pairAt(s+1))/pairAt(s+3)) <= 1;
+    int winding = 0, k = s+3;
+    for (int i = 0; i < d[s+2]; ++i) {
+        int n = d[k++];
+        if (n == 0) continue;
+        vec2 a = pairAt(k+2*n-2);
+        for (int j = 0; j < n; ++j) {
+            vec2 b = pairAt(k);
+            k += 2;
+            if ((a.y > p.y) != (b.y > p.y) && p.x < a.x+(b.x-a.x)*(p.y-a.y)/(b.y-a.y)) {
+                winding += b.y > a.y ? 1 : -1;
+            }
+            a = b;
+        }
+    }
+    return d[s+1] != 0 ? (winding & 1) != 0 : winding != 0;
+}
+bool visible(vec2 p) {
+    int shape = d[args+2];
+    // A negative shape denotes the hole in an inset shadow.
+    if (containsPoint(abs(shape), transform(d[args], p)) == (shape < 0)) return false;
+    int c = d[args+1];
+    while (c > 0) {
+        c = containsPoint(d[c+1], transform(d[c], p)) ? d[c+2] : d[c+3];
+    }
+    return c == 0;
+}
+
+vec4 ramp(int b, float t) {
+    int stop = b+9;
+    if (t < f(stop)) return color(stop+1);
+    float steps = f(b+8), span = f(stop+2*(d[b+7]-1))-f(stop);
+    if (span > 0) t = f(stop)+span*floor((t-f(stop))/span*steps+0.5)/steps;
+    for (int i = 1; i < d[b+7]; ++i, stop += 2) {
+        if (t < f(stop+2)) {
+            float u = (t-f(stop))/(f(stop+2)-f(stop));
+            return straight(mix(premul(color(stop+1)), premul(color(stop+3)), u));
+        }
+    }
+    return color(stop+1);
+}
+vec4 gradient(int b, vec2 p) {
+    vec2 delta = p-pairAt(b+3), scale = pairAt(b+5);
+    if (d[b+2] == 0) return ramp(b,dot(delta, scale)+0.5);
+    if (d[b+2] == 1) return ramp(b,length(delta*scale));
+    float t = (delta == vec2(0) ? 0 : atan(delta.x,-delta.y)/6.2831853)-scale.x;
+    float arc = 1/max(1,6.2831853*length(delta)*f(surface+5));
+    vec4 sum = vec4(0);
+    for (int i = 0; i < 32; ++i) sum += premul(ramp(b,fract(t+arc*((i+0.5)/32-0.5))));
+    return straight(sum/32);
+}
+vec4 bilinear(int layer, vec2 pos) {
+    vec2 uv = pos-0.5;
+    ivec2 p = ivec2(floor(uv));
+    vec2 t = fract(uv);
+    return mix(mix(premul(loadPixel(layer,p)), premul(loadPixel(layer,p+ivec2(1,0))), t.x),
+               mix(premul(loadPixel(layer,p+ivec2(0,1))), premul(loadPixel(layer,p+1)), t.x), t.y);
+}
+
+vec4 plane(int b, vec2 world) {
+    int chain = d[b+1], base = d[chain+1];
+    vec3 dx = vec3(pairAt(b+2), f(b+4));
+    vec3 dy = vec3(pairAt(b+5), f(b+7));
+    vec3 h = world.x*dx + world.y*dy + vec3(pairAt(b+8), f(b+10));
+    if (h.z <= 0 || any(isnan(h)) || any(isinf(h))) return vec4(0);
+    vec2 local = h.xy/h.z;
+    vec2 pos = (local-pairAt(base+3))*f(base+5);
+    if (any(lessThanEqual(pos,vec2(-0.5))) || any(greaterThanEqual(pos,vec2(extent(base))+0.5))) return vec4(0);
+
+    // Differentiate the homogeneous divide to get the layer-space footprint
+    // of a destination pixel. Average up to eight taps along its longer axis.
+    float ratio = f(base+5)/(h.z*f(surface+5));
+    vec2 du = (dx.xy-local*dx.z)*ratio, dv = (dy.xy-local*dy.z)*ratio;
+    float x = length(du), y = length(dv);
+    if (isnan(x+y) || isinf(x+y)) return vec4(0);
+    float major = max(x,y), minor = max(min(x,y),1e-9);
+    int taps = major > 1 ? int(min(8,ceil(major/minor))) : 1;
+    float lod = clamp(log2(max(1,major/taps)), 0, float(d[chain]-1));
+    int level = int(lod);
+    vec4 sum = vec4(0);
+    for (int i = 0; i < taps; ++i) {
+        vec2 q = (pos+((i+0.5)/taps-0.5)*(x >= y ? du : dv))*exp2(-float(level));
+        vec4 fine = bilinear(d[chain+1+level],q);
+        if (lod > level) fine = mix(fine,bilinear(d[chain+2+level],q*0.5),fract(lod));
+        sum += fine;
+    }
+
+    vec4 src = straight(sum/taps);
+    bool opaque = src.a >= 1-0.5/255;
+    for (int i = 0; i < d[b+11]; ++i) {
+        int edge = b+12+4*i;
+        float dist = (dot(pairAt(edge+1),world)+f(edge+3))*f(surface+5);
+        if (d[edge] == 0) {
+            if (dist < 0) return vec4(0);
+        } else if (opaque) {
+            if (dist < -0.5) return vec4(0);
+            if (d[edge] == 2) src.a *= clamp(dist+0.5,0,1);
+        } else if (dist < 0 || (dist == 0 && d[edge] == 2)) {
+            // A translucent split belongs to exactly one piece, including ties.
+            return vec4(0);
+        }
+    }
+    return unpackUnorm4x8(packUnorm4x8(src));
+}
+
+vec4 brush(int b, vec2 p, vec2 world) {
+    int kind = d[b], tile = d[b+1];
+    if (kind == 1) return color(b+1);
+    if (kind == 6) return plane(b,world);
+    if (kind == 2) {
+        vec2 pos = d[b+2] == 1 ? world : p;
+        return loadPixel(tile, ivec2(floor((pos-pairAt(tile+3))*f(tile+5))));
+    }
+    vec2 q = p-pairAt(tile), size = pairAt(tile+2), period = pairAt(tile+4);
+    if (period.x > 0) q.x = mod(q.x, period.x);
+    if (period.y > 0) q.y = mod(q.y, period.y);
+    if (any(lessThan(q,vec2(0))) || any(greaterThanEqual(q,size))) return vec4(0);
+    if (kind == 5) return gradient(b,q);
+    int src = d[b+2];
+    if (kind == 3) return loadPixel(src, ivec2(q/size*vec2(extent(src))));
+    ivec2 xy = ivec2(floor(pairAt(b+5) + q/size*pairAt(b+7)));
+    if (xy.x < 0 || xy.y < 0 || xy.x >= d[b+3] || xy.y >= d[b+4]) return vec4(0);
+    return color(src + xy.y*d[b+3] + xy.x);
+}
+
+// Compositing and Blending Level 1, section 10.1. Mode numbers follow BlendMode.
+float blend(int mode, float b, float s) {
+    switch (mode) {
+        case 1: return s*b;
+        case 2: return s+b-s*b;
+        case 3: return b <= 0.5 ? 2*s*b : 1-2*(1-s)*(1-b);
+        case 4: return min(b,s);
+        case 5: return max(b,s);
+        case 6: return b == 0 ? 0 : s == 1 ? 1 : min(1,b/(1-s));
+        case 7: return b == 1 ? 1 : s == 0 ? 0 : 1-min(1,(1-b)/s);
+        case 8: return s <= 0.5 ? 2*s*b : 1-2*(1-s)*(1-b);
+        case 9: {
+            float curve = b <= 0.25 ? ((16*b-12)*b+4)*b : sqrt(b);
+            return s <= 0.5 ? b-(1-2*s)*b*(1-b) : b+(2*s-1)*(curve-b);
+        }
+        case 10: return abs(s-b);
+        case 11: return s+b-2*s*b;
+        default: return s;
+    }
+}
+// Section 10.2: preserve hue by scaling all three channels together.
+float low(vec3 c) { return min(c.r,min(c.g,c.b)); }
+float high(vec3 c) { return max(c.r,max(c.g,c.b)); }
+float lum(vec3 c) { return dot(c,vec3(0.30,0.59,0.11)); }
+vec3 nonseparable(int mode, vec3 b, vec3 s) {
+    vec3 c = mode == 13 || mode == 15 ? b : s;
+    if (mode == 12 || mode == 13) {
+        vec3 other = mode == 12 ? b : s;
+        c = (c-low(c))*(high(other)-low(other))/max(high(c)-low(c),1e-6);
+    }
+    float l = lum(mode == 15 ? s : b);
+    c += l-lum(c);
+    if (low(c) < 0) c = l+(c-l)*l/(l-low(c));
+    if (high(c) > 1) c = l+(c-l)*(1-l)/(high(c)-l);
+    return c;
+}
+vec4 paint(vec4 dst, vec2 world, float scale) {
+    float coverage = 0;
+    for (int i = 0; i < 16; ++i) {
+        // Stagger rows so diagonal edges do not hit four samples at once.
+        vec2 offset = (vec2(i%4, i/4)+vec2((i/4%2)*0.25-0.125,0)-1.5)*0.25/scale;
+        if (visible(world+offset)) coverage += 0.0625;
+    }
+    if (coverage == 0) return dst;
+    vec2 p = transform(d[args],world);
+    vec4 src = brush(d[args+3],p,world);
+    src.a *= coverage;
+    if (d[args+5] != 0) {
+        vec4 mask = brush(d[args+5],p,world);
+        src.a *= mask.a;
+        if (d[args+6] != 0) {
+            vec3 linear = mix(mask.rgb/12.92, pow((mask.rgb+0.055)/1.055, vec3(2.4)), greaterThan(mask.rgb,vec3(0.04045)));
+            src.a *= dot(linear,vec3(0.2126,0.7152,0.0722));
+        }
+    }
+    int mode = d[args+4];
+    if (mode == 16) return straight(min(vec4(1), premul(dst)+premul(src)));
+    if (mode >= 12) {
+        src.rgb = mix(src.rgb,nonseparable(mode,dst.rgb,src.rgb),dst.a);
+    } else {
+        for (int i = 0; i < 3; ++i) src[i] = mix(src[i],blend(mode,dst[i],src[i]),dst.a);
+    }
+    return straight(premul(src)+(1-src.a)*premul(dst));
+}
+
+vec4 filtered(vec4 c) {
+    float a = f(args+1), unit = clamp(a,0,1);
+    vec3 gray = vec3(dot(c.rgb,vec3(0.2126,0.7152,0.0722)));
+    switch (d[args]) {
+        case 1: c.rgb *= max(0,a); break;
+        case 2: c.rgb = (c.rgb-0.5)*max(0,a)+0.5; break;
+        case 3: c.rgb = mix(c.rgb,gray,unit); break;
+        case 4: c.rgb = mix(c.rgb,c.rgb*mat3(0.393,0.769,0.189, 0.349,0.686,0.168, 0.272,0.534,0.131),unit); break;
+        case 5: c.rgb = mix(gray,c.rgb,max(0,a)); break;
+        case 6: {
+            vec3 l = vec3(dot(c.rgb,vec3(0.213,0.715,0.072)));
+            c.rgb = l + (c.rgb-l)*cos(radians(a)) + sin(radians(a))*
+                (c.rgb*mat3(-0.213,-0.715,0.928, 0.143,0.140,-0.283, -0.787,0.715,0.072));
+            break;
+        }
+        case 7: c.rgb = mix(c.rgb,1-c.rgb,unit); break;
+        case 8: c.a *= unit; break;
+    }
+    return c;
+}
+vec4 blur(ivec2 p) {
+    float sigma = f(args+1), total = 0;
+    int radius = int(ceil(3*sigma));
+    vec4 sum = vec4(0);
+    for (int i = -radius; i <= radius; ++i) {
+        float w = exp(-0.5*i*i/(sigma*sigma));
+        ivec2 q = p + (op == 4 ? ivec2(i,0) : ivec2(0,i));
+        if (d[args+2] != 0) q = clamp(q,ivec2(0),extent(surface)-1);
+        sum += premul(loadPixel(d[args],q))*w;
+        total += w;
+    }
+    return straight(sum/total);
+}
+#endif
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+#ifdef SAMPLE
+    ivec2 size = textureSize(source, 0);
+    if (all(lessThan(p, size))) {
+        imageStore(target, p, textureLod(source, (vec2(p) + 0.5) / vec2(size), 0));
+    }
+#else
+    if (p.x >= width || p.y >= height) return;
+    int index = d[surface] + p.y*width + p.x;
+    if (op == 1) {
+        pixels[index] = uint(d[args]);
+    } else if (op == 2 || op == 10) {
+        float scale = f(surface+5);
+        vec2 world = pairAt(surface+3) + (vec2(p)+0.5)/scale;
+        pixels[index] = packUnorm4x8(paint(unpackUnorm4x8(pixels[index]),world,scale));
+    } else if (op == 3) {
+        pixels[index] = packUnorm4x8(filtered(unpackUnorm4x8(pixels[index])));
+    } else if (op == 6) {
+        imageStore(target,p,unpackUnorm4x8(pixels[index]));
+    } else if (op == 7) {
+        vec4 tint = color(args+1);
+        tint.a *= loadPixel(d[args],p).a;
+        pixels[index] = packUnorm4x8(tint);
+    } else if (op == 8) {
+        vec4 shadow = loadPixel(d[args],p-ivec2(d[args+1],d[args+2]));
+        vec4 src = unpackUnorm4x8(pixels[index]);
+        pixels[index] = packUnorm4x8(straight(premul(src)+(1-src.a)*premul(shadow)));
+    } else if (op == 9) {
+        pixels[index] = packUnorm4x8(straight(bilinear(args,vec2(p*2+1))));
+#ifdef VELLO
+    } else if (op == 11) {
+        vec4 src = texelFetch(vectors,p,0);
+        vec4 dst = unpackUnorm4x8(pixels[index]);
+        pixels[index] = packUnorm4x8(straight(premul(src)+(1-src.a)*premul(dst)));
+#endif
+    } else {
+        pixels[index] = packUnorm4x8(blur(p));
+    }
+#endif
+}

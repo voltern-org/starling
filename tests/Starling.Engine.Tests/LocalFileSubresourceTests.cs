@@ -212,7 +212,7 @@ public sealed class LocalFileSubresourceTests
             await using (session)
             {
                 var outcome = await SettleAsync(session, clock);
-                using var frame = await session.RenderAsync();
+                using var frame = await session.ExportFrameAsync(CancellationToken.None);
                 var i = (20 * frame.Width + 20) * 4;
 
                 outcome.Should().Be("load doc:null", "the frame shows an empty error document, so no script of the file runs");

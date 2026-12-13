@@ -43,7 +43,7 @@ public sealed class EditingPaintSessionTests
             """);
         var (left, right, top, bottom) = await Rect(session);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel((left + right) / 2, top + 1).Should().Be(((byte)0, (byte)160, (byte)0, (byte)255));
         frame.GetPixel(left - 10, top + 1).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
@@ -69,7 +69,7 @@ public sealed class EditingPaintSessionTests
         var (left, right, top, bottom) = await Rect(session);
         var lineHeight = bottom - top;
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         IsHighlight(frame.GetPixel((left + right) / 2, top + 1)).Should().BeTrue();
         IsHighlight(frame.GetPixel(left - 10, top + 1)).Should().BeFalse("text before the selection start is not selected");
@@ -95,28 +95,28 @@ public sealed class EditingPaintSessionTests
         await session.PressKeyAsync("ArrowRight");
         var (_, caretX, top, bottom) = await Rect(session);
 
-        using (var shown = await session.RenderAsync())
+        using (var shown = await session.ExportFrameAsync(CancellationToken.None))
         {
             Count(shown, caretX - 1, caretX + 1, top, bottom, IsRed).Should().BeGreaterThanOrEqualTo((bottom - top) / 2);
             Count(shown, 0, caretX - 3, top, bottom, IsRed).Should().Be(0);
         }
 
         await session.AdvanceAsync(clock, 1_000_500);
-        (await session.NeedsRenderAsync()).Should().BeTrue("the blink hides the caret");
-        using (var hidden = await session.RenderAsync())
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("the blink hides the caret");
+        using (var hidden = await session.ExportFrameAsync(CancellationToken.None))
         {
             Count(hidden, caretX - 1, caretX + 1, top, bottom, IsRed).Should().Be(0);
         }
 
         await session.AdvanceAsync(clock, 1_001_000);
-        using (var again = await session.RenderAsync())
+        using (var again = await session.ExportFrameAsync(CancellationToken.None))
         {
             Count(again, caretX - 1, caretX + 1, top, bottom, IsRed).Should().BePositive();
         }
 
         await session.AdvanceAsync(clock, 1_001_500);
         await session.TypeTextAsync("x");
-        using var typed = await session.RenderAsync();
+        using var typed = await session.ExportFrameAsync(CancellationToken.None);
         Count(typed, 0, 200, top, bottom, IsRed).Should().BePositive("input shows the caret at once");
     }
 
@@ -132,7 +132,7 @@ public sealed class EditingPaintSessionTests
         await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#host");
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(frame, 0, 3, 0, 30, IsRed).Should().BeGreaterThanOrEqualTo(10);
     }
@@ -148,7 +148,7 @@ public sealed class EditingPaintSessionTests
             """, clock);
         await session.AdvanceAsync(clock, 1_000_000);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(frame, 0, 200, 0, 30, IsRed).Should().Be(0);
     }
@@ -169,7 +169,7 @@ public sealed class EditingPaintSessionTests
         await session.UpdateCompositionAsync("xxx");
         var (left, right, top, bottom) = await Rect(session);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         var underlined = Enumerable.Range(top, bottom - top).Any(y => Count(frame, left + 1, right - 2, y, y + 1, IsBlue) >= right - left - 3);
         underlined.Should().BeTrue("a row under the composed text is drawn in the text color");
@@ -202,7 +202,7 @@ public sealed class EditingPaintSessionTests
             """, clock);
         await session.AdvanceAsync(clock, 1_000_000);
         await session.ClickAsync("#host");
-        using (var focused = await session.RenderAsync())
+        using (var focused = await session.ExportFrameAsync(CancellationToken.None))
         {
             Count(focused, 0, 300, 0, 120, IsRed).Should().BePositive("the focused host shows its caret");
         }
@@ -210,14 +210,14 @@ public sealed class EditingPaintSessionTests
         await session.SetFocusAsync(PageFocus.Unfocused);
         await session.AdvanceAsync(clock, 1_000_000);
         var (left, right, top, _) = await Rect(session);
-        using (var inactive = await session.RenderAsync())
+        using (var inactive = await session.ExportFrameAsync(CancellationToken.None))
         {
             inactive.GetPixel((left + right) / 2, top + 1).Should().Match<(byte R, byte G, byte B, byte A)>(
                 p => p.R == p.G && p.G == p.B && p.R < 250 && p.R > 150, "the inactive highlight is grey");
         }
 
         await session.SetFocusAsync(PageFocus.Focused);
-        using (var active = await session.RenderAsync())
+        using (var active = await session.ExportFrameAsync(CancellationToken.None))
         {
             IsHighlight(active.GetPixel((left + right) / 2, top + 1)).Should().BeTrue();
         }
@@ -277,7 +277,7 @@ public sealed class EditingPaintSessionTests
         await session.ClickAsync("#host");
         await session.SetFocusAsync(PageFocus.Unfocused);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(frame, 0, 300, 0, 120, IsRed).Should().Be(0);
     }

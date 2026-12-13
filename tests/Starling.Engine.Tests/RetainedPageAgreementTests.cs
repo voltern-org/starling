@@ -147,9 +147,7 @@ public sealed class RetainedPageAgreementTests
             File.Delete(path);
         }
 
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         var painter = new Painter();
 
@@ -175,9 +173,7 @@ public sealed class RetainedPageAgreementTests
                     break;
             }
 
-            using (await session.RenderAsync())
-            {
-            }
+            (await session.BitmapOutput.AcquireAsync()).Dispose();
 
             var page = await session.LaidOutPageAsync();
             var size = new Starling.Layout.Size(viewport.Width, viewport.Height);

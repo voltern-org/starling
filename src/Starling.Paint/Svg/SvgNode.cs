@@ -19,14 +19,28 @@ namespace Starling.Paint.Svg;
 /// </summary>
 internal abstract class SvgNode
 {
-    private readonly List<SvgNode> _children = [];
+    private List<SvgNode> _children = [];
+    private Dom.Element? _element;
 
     private SvgNode()
     {
     }
 
     /// <summary>The DOM element an inline node stands for; null in an SVG image.</summary>
-    public Dom.Element? Element { get; init; }
+    public Dom.Element? Element { get => _element; init => _element = value; }
+
+    // Sync replaces parsed values rather than mutating them. Only the tree
+    // links and hit-test indexes can lead back to live nodes or the DOM.
+    public SvgNode CopyForDraw()
+    {
+        var copy = (SvgNode)MemberwiseClone();
+        copy._element = null;
+        copy._children = new List<SvgNode>(_children.Count);
+        copy.Parent = null;
+        copy.HitIndex = null;
+        copy.HitExtent = null;
+        return copy;
+    }
 
     public SvgNode? Parent { get; private set; }
 

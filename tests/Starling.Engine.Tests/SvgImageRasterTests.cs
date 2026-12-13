@@ -34,7 +34,7 @@ public sealed class SvgImageRasterTests
 
     private static async Task ShouldHaveASharpEdgeAsync(PageSession session, int edge, int y, (byte, byte, byte, byte) left)
     {
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(edge - 1, y).Should().Be(left, "the pixel left of the edge is fully inside the shape");
         frame.GetPixel(edge, y).Should().Be(White, "the pixel right of the edge is fully outside the shape");
     }
@@ -68,7 +68,7 @@ public sealed class SvgImageRasterTests
         using var server = await ImageRouteServer.StartAsync();
         await using var session = await OpenAsync(server, "<div style='width: 200px'><img src=/viewbox.svg></div>", scale: 1);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(99, 190).Should().Be(Red, "the image is 200 by 200 and red on its left half");
         frame.GetPixel(100, 190).Should().Be(White);
         frame.GetPixel(99, 201).Should().Be(White, "the image ends 200px down");
@@ -134,7 +134,7 @@ public sealed class SvgImageRasterTests
             "<ul style='margin: 0; padding-left: 100px; font-size: 20px; color: transparent; list-style-image: url(/viewbox.svg)'><li>x</li></ul>",
             scale: 2);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         var widest = 0;
         var blended = 0;
         for (var y = 0; y < frame.Height; y++)

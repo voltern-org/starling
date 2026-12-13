@@ -41,15 +41,13 @@ public sealed class AnimationDependencyTests
         var liveClock = new ManualPageClock();
         await using var live = await Open(url, liveClock);
         await live.AdvanceAsync(liveClock, 50);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.AdvanceAsync(liveClock, 400);
-        using var frame = await live.RenderAsync();
+        using var frame = await live.ExportFrameAsync(CancellationToken.None);
 
         await using var fresh = await Open(still);
-        using var reference = await fresh.RenderAsync();
+        using var reference = await fresh.ExportFrameAsync(CancellationToken.None);
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame paints as the page that declares the held value");
     }
 
@@ -147,16 +145,14 @@ public sealed class AnimationDependencyTests
         var liveClock = new ManualPageClock();
         await using var live = await Open(url, liveClock);
         await live.AdvanceAsync(liveClock, 50);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.AdvanceAsync(liveClock, 400);
-        using var frame = await live.RenderAsync();
+        using var frame = await live.ExportFrameAsync(CancellationToken.None);
         await live.ClickAsync(1, 1);
 
         await using var fresh = await Open(still);
-        using var reference = await fresh.RenderAsync();
+        using var reference = await fresh.ExportFrameAsync(CancellationToken.None);
         (await live.GetStateAsync()).Title.Should().Be("40");
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame paints as the page that declares the held value");
     }

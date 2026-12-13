@@ -268,10 +268,16 @@ internal sealed class PageDriver : IDisposable
     private PagePicture Paint(LaidOutPage page)
     {
         var frame = _frame;
-        using var bitmap = _session.RenderViewport(page, (float)frame.Scale, _editing, ScrollbarMode.Overlay);
+        using var lease = _session.AcquireViewport(page, (float)frame.Scale, _editing, ScrollbarMode.Overlay);
+        var bitmap = lease.View;
         var width = Math.Min(frame.PictureWidth, bitmap.Width);
         var height = Math.Min(frame.PictureHeight, bitmap.Height);
-        return new PagePicture(Rows(bitmap.Rgba, bitmap.Width, width, height), width, height, frame.Scale);
+        if (width == bitmap.Width && height == bitmap.Height && Starling.Common.Image.BitmapFrames.TryTake(lease, out var owned))
+        {
+            return new PagePicture(owned.Rgba, width, height, frame.Scale);
+        }
+
+        return new PagePicture(Rows(bitmap.Rgba.Span, bitmap.Width, width, height), width, height, frame.Scale);
     }
 
     public void Dispose()
@@ -417,17 +423,12 @@ internal sealed class PageDriver : IDisposable
         return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
     }
 
-    private static byte[] Rows(byte[] rgba, int sourceWidth, int width, int height)
+    private static byte[] Rows(ReadOnlySpan<byte> rgba, int sourceWidth, int width, int height)
     {
-        if (sourceWidth == width && rgba.Length == width * height * 4)
-        {
-            return rgba;
-        }
-
         var rows = new byte[width * height * 4];
         for (var row = 0; row < height; row++)
         {
-            Buffer.BlockCopy(rgba, row * sourceWidth * 4, rows, row * width * 4, width * 4);
+            rgba.Slice(row * sourceWidth * 4, width * 4).CopyTo(rows.AsSpan(row * width * 4));
         }
 
         return rows;

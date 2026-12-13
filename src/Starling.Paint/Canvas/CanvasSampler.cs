@@ -27,7 +27,7 @@ internal abstract class CanvasSampler
             CanvasRadialGradientPaint radial => radial.X0 == radial.X1 && radial.Y0 == radial.Y1 && radial.R0 == radial.R1 ? null : new RadialSampler(radial, inverse),
             CanvasConicGradientPaint conic => new ConicSampler(conic, inverse),
             CanvasPatternPaint pattern => transform.Multiply(pattern.Transform).Invert() is { } toTile
-                ? new ImageSampler(pattern.Image, toTile, 0, 0, pattern.Image.Width, pattern.Image.Height, pattern.RepeatX, pattern.RepeatY, filter, transparentOutside: true)
+                ? new ImageSampler(pattern.Image.BorrowPixels(), toTile, 0, 0, pattern.Image.Width, pattern.Image.Height, pattern.RepeatX, pattern.RepeatY, filter, transparentOutside: true)
                 : null,
             _ => null,
         };
@@ -195,9 +195,9 @@ internal abstract class CanvasSampler
     /// transform. Outside the rectangle it repeats on the axes that repeat. On
     /// the others it is transparent when <paramref name="transparentOutside"/>
     /// is set and extends the edge texels otherwise.</summary>
-    internal sealed class ImageSampler(DecodedImage image, CanvasMatrix toImage, double sx, double sy, double sw, double sh, bool repeatX, bool repeatY,
+    internal sealed class ImageSampler(DecodedImage.BorrowedPixels image, CanvasMatrix toImage, double sx, double sy, double sw, double sh, bool repeatX, bool repeatY,
         CanvasImageFilter filter, bool transparentOutside)
-        : CanvasSampler
+        : CanvasSampler, IDisposable
     {
         private readonly ReadOnlyMemory<byte> _pixels = image.Pixels;
         private readonly int _width = image.Width;
@@ -205,6 +205,8 @@ internal abstract class CanvasSampler
         private readonly int _top = (int)Math.Floor(sy);
         private readonly int _right = Math.Min(image.Width, (int)Math.Ceiling(sx + sw)) - 1;
         private readonly int _bottom = Math.Min(image.Height, (int)Math.Ceiling(sy + sh)) - 1;
+
+        public void Dispose() => image.Dispose();
 
         public override void Sample(double x, double y, out float r, out float g, out float b, out float a)
         {

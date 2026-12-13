@@ -624,10 +624,10 @@ public sealed class PageSessionTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         (await session.GetStateAsync()).Viewport.Should().Be(new ViewportSize(80, 60));
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(20, 20).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
         await session.ScrollToAsync(0, 100);
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.Width.Should().Be(80);
         after.Height.Should().Be(60);
         after.GetPixel(20, 20).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
@@ -635,7 +635,7 @@ public sealed class PageSessionTests
         (await session.QueryAsync("#blue[data-hit=yes]")).Should().HaveCount(1);
         (await session.ResizeAsync(new ViewportSize(110, 70))).Viewport.Should().Be(new ViewportSize(110, 70));
         (await session.GetStateAsync()).Viewport.Should().Be(new ViewportSize(110, 70));
-        using var resized = await session.RenderAsync();
+        using var resized = await session.ExportFrameAsync(CancellationToken.None);
         resized.Width.Should().Be(110);
         resized.Height.Should().Be(70);
     }
@@ -711,15 +711,15 @@ public sealed class PageSessionTests
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.MoveAsync(10, 10);
         (await session.GetComputedStyleAsync("#hover", Starling.Css.Properties.PropertyId.Width)).Should().Be("60px");
-        using var hover = await session.RenderAsync();
+        using var hover = await session.ExportFrameAsync(CancellationToken.None);
         hover.GetPixel(50, 10).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
         await session.ClickAsync("#hover");
         (await session.QueryAsync("#timer")).Single().Text.Should().Be("waiting");
         await session.AdvanceAsync(clock, 100);
         (await session.QueryAsync("#timer")).Single().Text.Should().Be("fired");
-        using var early = await session.RenderAsync();
+        using var early = await session.ExportFrameAsync(CancellationToken.None);
         await session.AdvanceAsync(clock, 900);
-        using var late = await session.RenderAsync();
+        using var late = await session.ExportFrameAsync(CancellationToken.None);
         early.GetPixel(30, 40).R.Should().BeGreaterThan(early.GetPixel(30, 40).B);
         late.GetPixel(30, 40).B.Should().BeGreaterThan(late.GetPixel(30, 40).R);
     }
@@ -811,7 +811,7 @@ public sealed class PageSessionTests
         await session.AdvanceAsync(clock, 0);
         await session.AdvanceAsync(clock, 600);
         var introAfterAnimation = (await session.QueryAsync("#layer.intro")).Count;
-        using var afterAnimation = await session.RenderAsync();
+        using var afterAnimation = await session.ExportFrameAsync(CancellationToken.None);
         await session.AdvanceAsync(clock, 1000);
         var introAfterTimer = (await session.QueryAsync("#layer.intro")).Count;
 
@@ -1028,7 +1028,7 @@ public sealed class PageSessionTests
     {
         await using var session = new PageSession();
 
-        var render = async () => { using var _ = await session.RenderAsync(); };
+        var render = async () => (await session.BitmapOutput.AcquireAsync()).Dispose();
         var type = () => session.TypeTextAsync("x");
 
         await render.Should().ThrowExactlyAsync<NoPageLoadedException>();
@@ -1097,7 +1097,7 @@ public sealed class PageSessionTests
         (await session.GetFrameSizeAsync()).Should().Be(new FramePixelSize(320, 160));
         (await session.NavigateLoadedAsync(url)).Value.Viewport.Should().Be(new ViewportSize(320, 160));
         (await session.QueryAsync("#half[data-inner='320:160'][data-width='160']")).Should().HaveCount(1);
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         (frame.Width, frame.Height).Should().Be((320, 160));
     }
 
@@ -1132,7 +1132,7 @@ public sealed class PageSessionTests
         var red = ((byte)255, (byte)0, (byte)0, (byte)255);
         var green = ((byte)0, (byte)128, (byte)0, (byte)255);
         var blue = ((byte)0, (byte)0, (byte)255, (byte)255);
-        using (var loaded = await session.RenderAsync())
+        using (var loaded = await session.ExportFrameAsync(CancellationToken.None))
         {
             loaded.GetPixel(10, 10).Should().Be(blue, "the shadow tree replaces the light child, and the document's .fill rule stops at the boundary");
             loaded.GetPixel(10, 30).Should().Be(red, "the shadow sheet does not reach the document's .fill");
@@ -1142,13 +1142,13 @@ public sealed class PageSessionTests
 
         // The host stops rendering its child, so the next block moves up.
         await session.ClickAsync("#attach");
-        using (var empty = await session.RenderAsync())
+        using (var empty = await session.ExportFrameAsync(CancellationToken.None))
         {
             empty.GetPixel(10, 50).Should().Be(green);
         }
 
         await session.ClickAsync("#fill");
-        using var filled = await session.RenderAsync();
+        using var filled = await session.ExportFrameAsync(CancellationToken.None);
         filled.GetPixel(10, 50).Should().Be(blue);
         filled.GetPixel(10, 70).Should().Be(green);
     }

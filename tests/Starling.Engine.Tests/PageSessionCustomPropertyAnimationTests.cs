@@ -59,7 +59,7 @@ public sealed class PageSessionCustomPropertyAnimationTests
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.AdvanceAsync(clock, 10);
-        using (var start = await session.RenderAsync())
+        using (var start = await session.ExportFrameAsync(CancellationToken.None))
         {
             // Red fills the right half while the gradient starts near 0deg.
             Dominant(start.GetPixel(35, 20)).Should().Be('r');
@@ -67,7 +67,7 @@ public sealed class PageSessionCustomPropertyAnimationTests
         }
 
         await session.AdvanceAsync(clock, 500);
-        using var half = await session.RenderAsync();
+        using var half = await session.ExportFrameAsync(CancellationToken.None);
         // Half a turn later the halves swap.
         Dominant(half.GetPixel(35, 20)).Should().Be('b');
         Dominant(half.GetPixel(5, 20)).Should().Be('r');
@@ -181,13 +181,13 @@ public sealed class PageSessionCustomPropertyAnimationTests
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         await session.AdvanceAsync(clock, 100);
-        using (var narrow = await session.RenderAsync())
+        using (var narrow = await session.ExportFrameAsync(CancellationToken.None))
         {
             Dominant(narrow.GetPixel(40, 10)).Should().NotBe('r');
         }
 
         await session.AdvanceAsync(clock, 500);
-        using var wide = await session.RenderAsync();
+        using var wide = await session.ExportFrameAsync(CancellationToken.None);
         Dominant(wide.GetPixel(40, 10)).Should().Be('r');
     }
 

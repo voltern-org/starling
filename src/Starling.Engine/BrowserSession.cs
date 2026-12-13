@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
 using Starling.Common.Diagnostics;
+using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Net;
@@ -448,9 +449,11 @@ public sealed class BrowserSession : IDisposable
     public RenderOutcome CaptureToPng(LaidOutPage page, string outputPath, long nowMs = 0, bool fullPage = true)
         => _engine.CaptureToPng(page, outputPath, nowMs, fullPage);
 
-    /// <summary>Pass-through to <see cref="StarlingEngine.RenderViewport"/>.</summary>
-    public Starling.Common.Image.RenderedBitmap RenderViewport(LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
-        => _engine.RenderViewport(page, scale, editing, scrollbars);
+    public IFrameLease<BitmapView> AcquireViewport(LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
+        => _engine.AcquireViewport(page, scale, editing, scrollbars);
+
+    public Paint.RenderPlan PlanViewport(LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
+        => _engine.PlanViewport(page, scale, editing, scrollbars);
 
     public Task<Result<RenderOutcome, RenderError>> BackAsync(
         RenderOptions options,

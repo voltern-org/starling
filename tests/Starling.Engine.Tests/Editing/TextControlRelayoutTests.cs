@@ -48,7 +48,7 @@ public sealed class TextControlRelayoutTests
     public async Task Typing_changes_only_the_control_and_matches_a_page_loaded_with_the_value(string markup, string keys)
     {
         await using var typed = await Open(markup, "c.focus(); c.setSelectionRange(c.value.length, c.value.length);");
-        using var before = await typed.RenderAsync();
+        using var before = await typed.ExportFrameAsync(CancellationToken.None);
         var page = await typed.PageAsync();
         var boxes = Boxes(page.Root);
         var control = Control(page);
@@ -58,13 +58,13 @@ public sealed class TextControlRelayoutTests
             await (key is "Enter" or "Backspace" ? typed.PressKeyAsync(key) : typed.TypeTextAsync(key));
         }
 
-        using var after = await typed.RenderAsync();
+        using var after = await typed.ExportFrameAsync(CancellationToken.None);
         var typedPage = await typed.LaidOutPageAsync();
         var value = (await typed.QueryAsync("#c")).Single().Value!;
 
         await using var loaded = await Open(markup,
             $"c.value = {JsonSerializer.Serialize(value)}; c.focus(); c.setSelectionRange(c.value.length, c.value.length); c.scrollTop = 1e6;");
-        using var reference = await loaded.RenderAsync();
+        using var reference = await loaded.ExportFrameAsync(CancellationToken.None);
         var loadedPage = await loaded.LaidOutPageAsync();
 
         typedPage.Root.Should().BeSameAs(page.Root, "the first key after load lays out only the control");
@@ -91,14 +91,14 @@ public sealed class TextControlRelayoutTests
     public async Task Typing_that_changes_more_than_the_control_text_matches_a_page_loaded_with_the_value(string markup)
     {
         await using var typed = await Open(markup, "c.focus();");
-        (await typed.RenderAsync()).Dispose();
+        (await typed.BitmapOutput.AcquireAsync()).Dispose();
 
         await typed.TypeTextAsync("ab");
-        using var after = await typed.RenderAsync();
+        using var after = await typed.ExportFrameAsync(CancellationToken.None);
         var typedPage = await typed.LaidOutPageAsync();
 
         await using var loaded = await Open(markup, "c.value = 'ab'; c.focus(); c.setSelectionRange(2, 2);");
-        using var reference = await loaded.RenderAsync();
+        using var reference = await loaded.ExportFrameAsync(CancellationToken.None);
         LayoutVerifier.FindFirstDivergence((await loaded.LaidOutPageAsync()).Root, typedPage.Root).Should().BeNull();
         after.Rgba.Should().Equal(reference.Rgba);
     }
@@ -133,7 +133,7 @@ public sealed class TextControlRelayoutTests
             "c.focus(); c.setSelectionRange(c.value.length, c.value.length);");
         await session.SetDeviceScaleAsync(scale);
         await session.ScrollToAsync(0, 7);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
 
         switch (action)
         {
@@ -161,9 +161,9 @@ public sealed class TextControlRelayoutTests
                 break;
         }
 
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         await session.SetDeviceScaleAsync(scale);
-        using var full = await session.RenderAsync();
+        using var full = await session.ExportFrameAsync(CancellationToken.None);
 
         after.Rgba.Should().NotEqual(before.Rgba, "the change shows");
         after.Rgba.Should().Equal(full.Rgba, "the frame matches a full paint of the same state");

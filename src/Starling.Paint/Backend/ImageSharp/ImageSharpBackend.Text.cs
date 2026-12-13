@@ -27,7 +27,8 @@ internal sealed partial class ImageSharpBackend
         var run = shaped is ImageSharpShapedRun prepared && prepared.CanReuseAtSize(size)
             ? prepared
             : ImageSharpTextMeasurer.ShapeRun(text, ResolveFont(spec, size), spec.DisableKerning, shaped?.LetterSpacing ?? 0);
-        if (TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
+        // WebGPU accepts built-in brushes only. GlyphRunBrush needs a CPU pixel buffer.
+        if (!_useWebGpu && TryDrawGlyphMasks(canvas, run, x, baselineY, toDevice, color, fit, offsetX))
         {
             return;
         }

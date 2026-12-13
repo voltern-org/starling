@@ -188,23 +188,32 @@ public static unsafe partial class NativeExports
             *width = size.Width;
             *height = size.Height;
             var needed = (nuint)size.Width * (nuint)size.Height * 4;
+
+            int ShortBuffer() => Fail(session, new NativeFailure(
+                NativeErrorCode.BufferTooSmall, $"Buffer holds {capacity} bytes; the frame needs {needed}."));
+
             if (needed > capacity)
             {
                 // Fail before painting, so a short buffer neither costs a paint nor marks the frame as delivered.
-                return Fail(session, new NativeFailure(
-                    NativeErrorCode.BufferTooSmall, $"Buffer holds {capacity} bytes; the frame needs {needed}."));
+                return ShortBuffer();
             }
 
-            using var frame = page.RenderAsync().GetAwaiter().GetResult();
-            *width = frame.Width;
-            *height = frame.Height;
-            if ((nuint)frame.Rgba.Length > capacity)
+            var delivered = page.BitmapOutput.DeliverAsync(lease =>
             {
-                throw new BufferTooSmallException($"Buffer holds {capacity} bytes; the frame needs {frame.Rgba.Length}.");
-            }
+                var frame = lease.View;
+                *width = frame.Width;
+                *height = frame.Height;
+                needed = (nuint)frame.Rgba.Length;
+                if (needed > capacity)
+                {
+                    return false;
+                }
 
-            frame.Rgba.CopyTo(new Span<byte>(buffer, frame.Rgba.Length));
-            return Ok;
+                frame.Rgba.Span.CopyTo(new Span<byte>(buffer, frame.Rgba.Length));
+                return true;
+            }, CancellationToken.None).GetAwaiter().GetResult();
+
+            return delivered ? Ok : ShortBuffer();
         }
         catch (Exception ex)
         {

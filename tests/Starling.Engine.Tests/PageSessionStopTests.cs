@@ -193,7 +193,7 @@ public sealed class PageSessionStopTests
         var result = await load.WaitAsync(Wait);
         await server.Aborted("/late.js").WaitAsync(Wait);
         var after = await session.AdvanceAsync(clock, 1000);
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         result.IsOk.Should().BeTrue();
         after.Url.Should().Be(server.Origin + "/new");
@@ -253,7 +253,7 @@ public sealed class PageSessionStopTests
 
         await stopped.Should().ThrowAsync<OperationCanceledException>();
         (await session.GetStateAsync()).Url.Should().Be(server.Origin + "/old");
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(10, 10).Should().Be(Red);
     }
 }

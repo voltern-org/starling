@@ -124,6 +124,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     private const string McpTokenVariable = "STARLING_MCP_TOKEN";
 
     private readonly PageSession _session;
+    private readonly IFrameOutput<BitmapView> _output;
     private readonly CancellationTokenSource _life = new();
     private readonly SemaphoreSlim _mcpChange = new(1, 1);
     private readonly List<PageInput> _pending = [];
@@ -144,7 +145,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     public event Action<ShownState>? StateChanged;
 
     /// <summary>A frame to show and its device pixels per CSS pixel. A null frame clears the view.</summary>
-    public event Action<RenderedBitmap?, double>? Rendered;
+    public event Action<BitmapView?, double>? Rendered;
 
     public event Action<PageCursor>? CursorChanged;
 
@@ -170,16 +171,31 @@ internal sealed class BrowserHost : IAsyncDisposable
                 }
             }),
         });
+        _output = _session.CreateBitmapOutput(async (frame, ct) =>
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_life.IsCancellationRequested || Rendered is not { } present)
+                {
+                    return false;
+                }
+
+                present(frame.View, _scale);
+                return true;
+            }, DispatcherPriority.Normal, ct));
+
         // The engine paints the first frame of a load with scripts on its own thread, before the load returns.
         _session.LoadFrame = frame =>
         {
             var scale = Volatile.Read(ref _scale);
             Dispatcher.UIThread.Post(() =>
             {
-                // A frame that arrives after its step returned would cover the step's own frame.
-                if (_stepping && !_life.IsCancellationRequested)
+                using (frame)
                 {
-                    Rendered?.Invoke(frame, scale);
+                    // A frame that arrives after its step returned would cover the step's own frame.
+                    if (_stepping && !_life.IsCancellationRequested)
+                    {
+                        Rendered?.Invoke(new BitmapView(frame.Width, frame.Height, frame.Rgba), scale);
+                    }
                 }
             });
         };
@@ -319,11 +335,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         {
             Copied?.Invoke(text);
         }
-        if (result.Frame is { } frame)
-        {
-            Rendered?.Invoke(frame, result.Scale);
-        }
-        else if (result.Load is not (null or LoadOutcome.Loaded) && result.State?.Url.Length == 0)
+        if (!result.Presented && result.Load is not (null or LoadOutcome.Loaded) && result.State?.Url.Length == 0)
         {
             // No page loaded, so nothing repaints over the load frame.
             Rendered?.Invoke(null, result.Scale);
@@ -394,14 +406,14 @@ internal sealed class BrowserHost : IAsyncDisposable
         try
         {
             var state = await _session.GetStateAsync(ct);
-            var frame = await _session.NeedsRenderAsync(ct) ? await _session.RenderAsync(ct) : null;
+            var presented = await _output.PresentIfChangedAsync(ct);
             var shown = new ShownState(state.Url ?? "", state.Title ?? "", state.CanGoBack, state.CanGoForward, state.Loading);
-            return new StepResult(frame, _scale, shown, state.Cursor, load, copied, errors);
+            return new StepResult(presented, _scale, shown, state.Cursor, load, copied, errors);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             errors.Add(ex.Message);
-            return new StepResult(null, _scale, null, null, load, copied, errors);
+            return new StepResult(false, _scale, null, null, load, copied, errors);
         }
     }
 
@@ -621,6 +633,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         {
             await mcp.DisposeAsync();
         }
+        _output.Dispose();
         await _session.DisposeAsync();
         _life.Dispose();
         _mcpChange.Dispose();
@@ -645,10 +658,10 @@ internal sealed class BrowserHost : IAsyncDisposable
         public sealed record Failed(string Message) : LoadOutcome;
     }
 
-    /// <summary>What one step changed. <c>Frame</c> is null when the frame on screen is still current, and
-    /// <c>State</c> and <c>Cursor</c> when the engine could not report them. <c>Load</c> is the outcome of the last
+    /// <summary>What one step changed. <c>State</c> and <c>Cursor</c> are null when the engine could not
+    /// report them. <c>Load</c> is the outcome of the last
     /// load in the step, or null for none. <c>Copied</c> is the text the last copy or cut put on the session
     /// clipboard, or null.</summary>
-    private sealed record StepResult(RenderedBitmap? Frame, double Scale, ShownState? State, PageCursor? Cursor,
+    private sealed record StepResult(bool Presented, double Scale, ShownState? State, PageCursor? Cursor,
         LoadOutcome? Load, string? Copied, IReadOnlyList<string> Errors);
 }

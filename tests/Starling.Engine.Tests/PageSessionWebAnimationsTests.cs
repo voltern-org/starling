@@ -91,14 +91,14 @@ public sealed class PageSessionWebAnimationsTests
         var described = (await session.GetStateAsync()).Title;
 
         await session.AdvanceAsync(clock, 1_000);
-        using (var paused = await session.RenderAsync())
+        using (var paused = await session.ExportFrameAsync(CancellationToken.None))
         {
             paused.GetPixel(5, 5).Should().Be(Red, "the paused animation still applies after its 300 ms duration");
         }
 
         await session.ClickAsync(5, 5);
         await session.AdvanceAsync(clock, 1_050);
-        using var canceled = await session.RenderAsync();
+        using var canceled = await session.ExportFrameAsync(CancellationToken.None);
 
         described.Should().Be("true:hold");
         canceled.GetPixel(5, 5).Should().Be(Blue);
@@ -133,14 +133,14 @@ public sealed class PageSessionWebAnimationsTests
         await session.AdvanceAsync(clock, 100);
         await session.ClickAsync(5, 5);
         var described = (await session.GetStateAsync()).Title;
-        using (var running = await session.RenderAsync())
+        using (var running = await session.ExportFrameAsync(CancellationToken.None))
         {
             running.GetPixel(5, 5).Should().Be(Red, "the stepped transition holds its start value for 10 s");
         }
 
         await session.ClickAsync(5, 5);
         await session.AdvanceAsync(clock, 150);
-        using var finished = await session.RenderAsync();
+        using var finished = await session.ExportFrameAsync(CancellationToken.None);
 
         described.Should().Be("true:background-color");
         finished.GetPixel(5, 5).Should().Be(Blue);
@@ -331,7 +331,7 @@ public sealed class PageSessionWebAnimationsTests
         await session.AdvanceAsync(clock, 100);
         await session.AdvanceAsync(clock, 150);
         await session.ClickAsync(30, 5);
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         (await session.GetStateAsync()).Title.Should().Be("rgb(255, 0, 0)|rgb(0, 255, 0)|rgb(255, 0, 0)|rgb(0, 0, 0)");
         frame.GetPixel(5, 5).Should().Be(Red, "the ::before box paints the animated colour");

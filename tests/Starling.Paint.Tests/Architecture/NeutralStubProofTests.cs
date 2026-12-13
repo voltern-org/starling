@@ -20,17 +20,19 @@ namespace Starling.Paint.Tests.Architecture;
 public sealed class NeutralStubProofTests
 {
     [TestMethod]
-    public void Stub_backend_renders_a_display_list_via_the_neutral_seam()
+    public async Task Stub_backend_renders_a_display_list_via_the_neutral_seam()
     {
         var factory = new NeutralStubBackendFactory();
         PaintBackendSelector.RegisterFactory(factory);
         PaintBackendSelector.FactoryFor(PaintBackendKind.NeutralStub).Should().BeSameAs(factory);
 
-        using var backend = factory.CreateBackend(FontResolver.Default, webFonts: null, new PaintCaches());
+        var backend = factory.CreateBitmapDevice(FontResolver.Default, _ => new PaintCaches());
         var list = new PaintList();
         list.Add(new FillRect(new Rect(0, 0, 4, 4), CssColor.FromSrgb(1, 0, 0), FillRectPixelAlignment.Preserve));
 
-        var bmp = backend.Render(list, new Rect(0, 0, 4, 4), 1f);
+        using var plan = RenderPlan.Create(list, new Rect(0, 0, 4, 4), 1f, null, null, null);
+        using var frame = await backend.SubmitAsync(plan, null, CancellationToken.None);
+        using var bmp = await frame.ExportAsync(CancellationToken.None);
 
         bmp.Width.Should().Be(4);
         bmp.Height.Should().Be(4);

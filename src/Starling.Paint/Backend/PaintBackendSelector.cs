@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Starling.Common.Image;
 using Starling.Layout.Text;
 
 namespace Starling.Paint.Backend;
@@ -30,7 +31,11 @@ internal static class PaintBackendSelector
 
     internal static PaintBackendKind Selected => _selected.Value;
 
+#if STARLING_CPU_ONLY
+    private static PaintBackendKind ReadEnv() => PaintBackendKind.ImageSharp;
+#else
     private static PaintBackendKind ReadEnv() => Parse(Environment.GetEnvironmentVariable(EnvVar));
+#endif
 
     internal static PaintBackendKind Parse(string? raw)
     {
@@ -82,11 +87,11 @@ internal static class PaintBackendSelector
         };
     }
 
-    internal static IPaintBackend Create(FontResolver fonts, FontFaceRegistry? webFonts, PaintCaches caches)
-    {
-        ArgumentNullException.ThrowIfNull(fonts);
-        return Factory.CreateBackend(fonts, webFonts, caches);
-    }
+    internal static IRenderDevice<BitmapView> CreateStandaloneDevice(RenderServices services, FontResolver fonts,
+        Func<FontFaceRegistry?, PaintCaches> cachesFor)
+        => Selected == PaintBackendKind.ImageSharp
+            ? services.CreateBitmapDevice()
+            : Factory.CreateBitmapDevice(fonts, cachesFor);
 
     internal static ITextMeasurer CreateMeasurer(FontResolver fonts, FontFaceRegistry? webFonts)
     {

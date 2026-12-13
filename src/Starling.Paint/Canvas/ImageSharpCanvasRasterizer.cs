@@ -83,7 +83,8 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     public byte[] Encode(DecodedImage image, CanvasImageFormat format, double? quality)
     {
         ArgumentNullException.ThrowIfNull(image);
-        using var bitmap = SixLabors.ImageSharp.Image.LoadPixelData<Rgba32>(image.Pixels.Span, image.Width, image.Height);
+        using var reader = image.BorrowPixels();
+        using var bitmap = SixLabors.ImageSharp.Image.LoadPixelData<Rgba32>(reader.Pixels.Span, reader.Width, reader.Height);
         using var output = new MemoryStream();
         var level = quality is { } q && q >= 0 && q <= 1 ? (int?)Math.Round(q * 100) : null;
         switch (format)

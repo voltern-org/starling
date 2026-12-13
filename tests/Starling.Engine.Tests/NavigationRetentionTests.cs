@@ -68,14 +68,14 @@ public sealed class NavigationRetentionTests
         await using var session = new PageSession(Options);
         (await session.NavigateLoadedAsync(site.Url("/input.html"))).IsOk.Should().BeTrue();
         await SettleAsync(session);
-        await session.RenderAsync();
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
         await session.MoveAsync(20, 100);
         await session.FocusAsync("#field");
         await session.TypeTextAsync("typed text");
         await session.PressKeyAsync("ArrowLeft", shift: true);
         await session.UpdateCompositionAsync("ka");
         await session.MouseDownAsync(20, 100, MouseButton.Primary);
-        await session.RenderAsync();
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
         var held = await TrackAsync(session);
 
         (await session.NavigateLoadedAsync(site.Url("/b.html"))).IsOk.Should().BeTrue();
@@ -263,7 +263,7 @@ public sealed class NavigationRetentionTests
         }
 
         await SettleAsync(session);
-        await session.RenderAsync();
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
     }
 
     private static async Task StartAsync(LaidOutPage page)

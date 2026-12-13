@@ -2,9 +2,7 @@
 using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Layout;
-using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
-using PaintList = Starling.Paint.DisplayList.DisplayList;
 
 namespace Starling.Paint.NeutralStub;
 
@@ -14,26 +12,28 @@ namespace Starling.Paint.NeutralStub;
 /// and fills solid rectangles into a raw RGBA bitmap, proving the display-list
 /// contract is consumable without any drawing library.
 /// </summary>
-internal sealed class NeutralStubPaintBackend : IPaintBackend
+internal sealed class NeutralStubPaintBackend : IRenderDevice<BitmapView>
 {
-    public string Name => "neutral-stub";
-
-    public RenderedBitmap Render(PaintList list, Rect viewport, float scale = 1f)
+    public ValueTask<IFrameLease<BitmapView>> SubmitAsync(RenderPlan plan, IFrameLease<BitmapView>? previous, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(list);
-        int w = Math.Max(1, (int)Math.Ceiling(viewport.Width * scale));
-        int h = Math.Max(1, (int)Math.Ceiling(viewport.Height * scale));
-        var rgba = new byte[w * h * 4];
+        ArgumentNullException.ThrowIfNull(plan);
+        cancellationToken.ThrowIfCancellationRequested();
+        plan.Preflight(static pass => pass.Item is null or FillRect { Color.A: 255 }
+            && pass.Transform.IsIdentity && pass.Clip is null);
 
-        foreach (var item in list.Items)
+        int w = plan.Extent.Width;
+        int h = plan.Extent.Height;
+        var rgba = new byte[plan.Extent.RgbaLength];
+        rgba.AsSpan().Fill(255);
+        foreach (var pass in plan.Passes)
         {
-            if (item is FillRect fill)
+            if (pass.Item is FillRect fill)
             {
-                FillSolid(rgba, w, h, fill.Bounds, viewport, scale, fill.Color);
+                FillSolid(rgba, w, h, fill.Bounds, plan.Viewport, plan.Scale, fill.Color);
             }
         }
 
-        return new RenderedBitmap(w, h, rgba);
+        return ValueTask.FromResult(BitmapFrames.Own(new RenderedBitmap(w, h, rgba), plan.Scale));
     }
 
     private static void FillSolid(byte[] rgba, int w, int h, Rect bounds, Rect viewport, float scale, CssColor color)
@@ -48,10 +48,11 @@ internal sealed class NeutralStubPaintBackend : IPaintBackend
             for (int x = x0; x < x1; x++)
             {
                 int i = (y * w + x) * 4;
-                rgba[i] = s.R; rgba[i + 1] = s.G; rgba[i + 2] = s.B; rgba[i + 3] = s.A;
+                rgba[i] = s.R;
+                rgba[i + 1] = s.G;
+                rgba[i + 2] = s.B;
+                rgba[i + 3] = s.A;
             }
         }
     }
-
-    public void Dispose() { }
 }

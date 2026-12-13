@@ -50,7 +50,7 @@ internal static class FirstPaintBench
                 return;
             }
 
-            (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+            (await session.BitmapOutput.AcquireAsync(CancellationToken.None).ConfigureAwait(false)).Dispose();
             clock.Stop();
             times.Add(clock.Elapsed.TotalMilliseconds);
             bytes.Add(GC.GetTotalAllocatedBytes(precise: true) - allocated);

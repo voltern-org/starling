@@ -51,7 +51,7 @@ public sealed class EnvironmentChangeTests
 
     private static async Task<string> PixelAsync(PageSession session, int x, int y)
     {
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         var i = (y * frame.Width + x) * 4;
         return $"{frame.Rgba[i]},{frame.Rgba[i + 1]},{frame.Rgba[i + 2]}";
     }
@@ -172,9 +172,7 @@ public sealed class EnvironmentChangeTests
 
         await session.SetDeviceScaleAsync(2);
         // Paint selects the option, and a selection that is not loaded starts its fetch.
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         await session.AdvanceAsync();
         await session.WaitForResourceFetchesAsync();
@@ -227,9 +225,7 @@ public sealed class EnvironmentChangeTests
                 await session.ResizeAsync(new ViewportSize(300, 80));
                 for (var step = 0; step < 5; step++)
                 {
-                    using (await session.RenderAsync())
-                    {
-                    }
+                    (await session.BitmapOutput.AcquireAsync()).Dispose();
 
                     await session.WaitForResourceFetchesAsync();
                     await session.AdvanceAsync();

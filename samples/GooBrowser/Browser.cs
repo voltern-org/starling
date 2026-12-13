@@ -177,7 +177,7 @@ internal sealed class Browser(string? startUrl) : Cell
         _error.Value = status is LoadStatus.Failed failed ? failed.Message : "";
     }
 
-    private void Present(RenderedBitmap frame)
+    private void Present(BitmapView frame)
     {
         var previous = _frame.Value;
         _frame.Value = ImageSource.Transfer(frame.Width, frame.Height, Premultiplied(frame.Rgba), static () => { });
@@ -185,12 +185,10 @@ internal sealed class Browser(string? startUrl) : Cell
         previous?.Dispose();
     }
 
-    // Goo takes premultiplied pixels and owns the buffer it is given. The host still compares frame.Rgba
-    // with the next frame, so Goo gets a copy.
-    private static byte[] Premultiplied(byte[] rgba)
+    // Goo owns the premultiplied buffer. The borrowed frame must stay unchanged.
+    private static byte[] Premultiplied(ReadOnlyMemory<byte> rgba)
     {
-        var pixels = GC.AllocateUninitializedArray<byte>(rgba.Length);
-        rgba.CopyTo(pixels, 0);
+        var pixels = rgba.ToArray();
         for (var i = 3; i < pixels.Length; i += 4)
         {
             var alpha = pixels[i];

@@ -41,7 +41,7 @@ public sealed class PageSessionTopLayerTests
 
         loaded.IsOk.Should().BeTrue();
         loaded.Value.Title.Should().Be("70,30,60,40");
-        using (var frame = await session.RenderAsync())
+        using (var frame = await session.ExportFrameAsync(CancellationToken.None))
         {
             frame.GetPixel(100, 50).Should().Be(Green);
             frame.GetPixel(5, 5).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
@@ -74,13 +74,13 @@ public sealed class PageSessionTopLayerTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        using (var dialogOnTop = await session.RenderAsync())
+        using (var dialogOnTop = await session.ExportFrameAsync(CancellationToken.None))
         {
             dialogOnTop.GetPixel(50, 50).Should().Be(Green);
         }
 
         await session.PressKeyAsync("x");
-        using var popoverOnTop = await session.RenderAsync();
+        using var popoverOnTop = await session.ExportFrameAsync(CancellationToken.None);
         popoverOnTop.GetPixel(50, 50).Should().Be(Blue);
     }
 

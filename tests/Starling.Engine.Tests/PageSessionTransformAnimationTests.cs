@@ -37,7 +37,7 @@ public sealed class PageSessionTransformAnimationTests
 
         await session.AdvanceAsync(clock, 100);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(left - 2, 5).Should().Be(Blue, $"the box starts at {left}px");
         frame.GetPixel(left + 2, 5).Should().Be(Red, $"the box starts at {left}px");
         frame.GetPixel(left + 17, 5).Should().Be(Red, $"the box ends at {left + 20}px");
@@ -66,7 +66,7 @@ public sealed class PageSessionTransformAnimationTests
 
         await session.AdvanceAsync(clock, 100);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(57, 5).Should().Be(Red, "the box is 60px wide");
         frame.GetPixel(63, 5).Should().Be(Blue, "the box is 60px wide");
     }
@@ -96,7 +96,7 @@ public sealed class PageSessionTransformAnimationTests
 
         await session.AdvanceAsync(clock, 100);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(57, 5).Should().Be(Red, "the box is 60px wide");
         frame.GetPixel(63, 5).Should().Be(Blue, "the box is 60px wide");
     }
@@ -150,7 +150,7 @@ public sealed class PageSessionTransformAnimationTests
         await session.AdvanceAsync(clock, 500);
 
         // Halfway, the font is 20px, so the box is 60px wide.
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(55, 5).Should().Be(Red, "the box is about 60px wide");
         frame.GetPixel(65, 5).Should().Be(Blue, "the box is about 60px wide");
     }
@@ -175,7 +175,7 @@ public sealed class PageSessionTransformAnimationTests
         await session.AdvanceAsync(clock, 0);
         await session.AdvanceAsync(clock, 500);
 
-        using (var frame = await session.RenderAsync())
+        using (var frame = await session.ExportFrameAsync(CancellationToken.None))
         {
             frame.GetPixel(50, 5).Should().Be(Red, "the box is halfway, at 40..60");
             frame.GetPixel(5, 5).Should().Be(Blue, "the box has left its layout position");
@@ -210,7 +210,7 @@ public sealed class PageSessionTransformAnimationTests
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(clock, 0);
         await session.AdvanceAsync(clock, 500);
-        using (var frame = await session.RenderAsync())
+        using (var frame = await session.ExportFrameAsync(CancellationToken.None))
         {
             frame.GetPixel(50, 5).Should().Be(Red, "the box is halfway, at 40..60");
         }

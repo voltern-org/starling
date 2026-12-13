@@ -48,8 +48,8 @@ public class InlineSvgBench
     public async Task<int> FirstPaint()
     {
         await using var session = await Open();
-        using var frame = await session.RenderAsync();
-        return frame.Width;
+        using var frame = await session.BitmapOutput.AcquireAsync(CancellationToken.None);
+        return frame.View.Width;
     }
 
     [Benchmark]
@@ -57,8 +57,8 @@ public class InlineSvgBench
     {
         _hovered = !_hovered;
         await _hover.MoveAsync(_hovered ? 5 : 1015, _hovered ? 5 : 815);
-        using var frame = await _hover.RenderAsync();
-        return frame.Width;
+        using var frame = await _hover.BitmapOutput.AcquireAsync(CancellationToken.None);
+        return frame.View.Width;
     }
 
     [Benchmark]
@@ -67,8 +67,8 @@ public class InlineSvgBench
         _frameMs += 16;
         _animatedClock.ElapsedMs = _frameMs;
         await _animated.AdvanceAsync();
-        using var frame = await _animated.RenderAsync();
-        return frame.Width;
+        using var frame = await _animated.BitmapOutput.AcquireAsync(CancellationToken.None);
+        return frame.View.Width;
     }
 
     private async Task<PageSession> Open(ManualPageClock? clock = null)

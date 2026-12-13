@@ -66,7 +66,7 @@ internal static class InteractionFrameBench
         }
 
         await session.WhenLoadedAsync().ConfigureAwait(false);
-        (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+        (await session.BitmapOutput.AcquireAsync(CancellationToken.None).ConfigureAwait(false)).Dispose();
         var flip = false;
         (string Name, Func<Task> Input)[] actions =
         [
@@ -93,7 +93,7 @@ internal static class InteractionFrameBench
         for (var i = 0; i < Warmup; i++)
         {
             await input().ConfigureAwait(false);
-            (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+            (await session.BitmapOutput.AcquireAsync(CancellationToken.None).ConfigureAwait(false)).Dispose();
         }
 
         GC.Collect();
@@ -102,7 +102,7 @@ internal static class InteractionFrameBench
         for (var i = 0; i < s_inputs; i++)
         {
             await input().ConfigureAwait(false);
-            (await session.RenderAsync().ConfigureAwait(false)).Dispose();
+            (await session.BitmapOutput.AcquireAsync(CancellationToken.None).ConfigureAwait(false)).Dispose();
         }
 
         var ms = sw.Elapsed.TotalMilliseconds / s_inputs;

@@ -75,9 +75,7 @@ public sealed class RetainedFrameRepaintTests
             File.Delete(path);
         }
 
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         var root = (await session.LaidOutPageAsync()).Root;
 
@@ -89,9 +87,9 @@ public sealed class RetainedFrameRepaintTests
                 await session.AdvanceAsync(pageClock, advanceMs);
             }
 
-            using var frame = await session.RenderAsync();
+            using var frame = await session.ExportFrameAsync(CancellationToken.None);
             await session.SetDeviceScaleAsync(scale);
-            using var full = await session.RenderAsync();
+            using var full = await session.ExportFrameAsync(CancellationToken.None);
             frame.Rgba.Should().Equal(full.Rgba, $"the frame after hovering at y {y} matches a full paint");
         }
 
@@ -138,9 +136,7 @@ public sealed class RetainedFrameRepaintTests
             File.Delete(path);
         }
 
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         var step = 0;
         foreach (var y in new double[] { 30, 250, 50, 290, 70, 130, 30, 210 })
@@ -153,9 +149,9 @@ public sealed class RetainedFrameRepaintTests
 
             await session.MoveAsync(20, y);
             await reference.MoveAsync(20, y);
-            using var frame = await session.RenderAsync();
+            using var frame = await session.ExportFrameAsync(CancellationToken.None);
             await reference.SetDeviceScaleAsync(1);
-            using var full = await reference.RenderAsync();
+            using var full = await reference.ExportFrameAsync(CancellationToken.None);
             frame.Rgba.Should().Equal(full.Rgba, $"the frame after hovering at y {y}, move {step}, matches a full paint");
         }
 
@@ -183,17 +179,13 @@ public sealed class RetainedFrameRepaintTests
             File.Delete(path);
         }
 
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         await session.MoveAsync(150, 150);
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         await session.MoveAsync(5, 5);
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(150, 150).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the background propagates to the whole canvas");
     }
@@ -250,9 +242,7 @@ public sealed class RetainedFrameRepaintTests
             File.Delete(path);
         }
 
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         var below = top < 100;
         var row = below ? top + 40 : top - 40;
@@ -279,9 +269,9 @@ public sealed class RetainedFrameRepaintTests
                 await session.AdvanceAsync(pageClock, clock);
             }
 
-            using var frame = await session.RenderAsync();
+            using var frame = await session.ExportFrameAsync(CancellationToken.None);
             await session.SetDeviceScaleAsync(scale);
-            using var full = await session.RenderAsync();
+            using var full = await session.ExportFrameAsync(CancellationToken.None);
             frame.Rgba.Should().Equal(full.Rgba, $"the frame after '{name}' matches a full paint");
         }
     }

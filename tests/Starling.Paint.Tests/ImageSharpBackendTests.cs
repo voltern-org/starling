@@ -191,8 +191,15 @@ public sealed class ImageSharpBackendTests
     /// canvas, so a future text-path refactor cannot silently become a no-op.
     /// </summary>
     [TestMethod]
-    public void Identity_transform_text_paints_visible_pixels()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Identity_transform_text_paints_visible_pixels(bool useWebGpu)
     {
+        if (useWebGpu && PaintBackendSelector.Selected != PaintBackendKind.ImageSharpWebGpu)
+        {
+            Assert.Inconclusive("Set STARLING_PAINT_BACKEND=imagesharp-webgpu on a supported adapter.");
+        }
+
         var list = new PaintList();
         list.Add(new DrawText
         {
@@ -204,7 +211,7 @@ public sealed class ImageSharpBackendTests
             Font = FontSpec.Default,
         });
 
-        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: useWebGpu);
         using var bmp = backend.Render(list, new LayoutSize(200, 60));
 
         BitmapPixels.CountNonWhite(bmp).Should().BeGreaterThan(0,

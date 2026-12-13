@@ -169,9 +169,9 @@ public sealed class SelectListBoxPointerTests
         await session.PressKeyAsync("F2");
         (await session.GetStateAsync()).Title.Should().Be("60", "three 20px rows show");
 
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         await session.ClickAsync(10, 30);
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
 
         before.GetPixel(150, 30).Should().Be(before.GetPixel(150, 10), "no row is selected");
         after.GetPixel(150, 30).Should().NotBe(before.GetPixel(150, 30), "the selected row b paints its highlight");

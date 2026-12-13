@@ -36,7 +36,7 @@ public sealed record WebFontFace(string Family, DeclaredFontFaceTraits Traits, U
 /// face registered as <c>'TwitterChirp'</c> is found by <c>TwitterChirp</c>
 /// and vice versa.
 /// </remarks>
-public sealed class FontFaceRegistry : IDisposable
+public sealed partial class FontFaceRegistry : IDisposable
 {
     private readonly Dictionary<string, List<RegisteredFace>> _byFamily =
         new(StringComparer.OrdinalIgnoreCase);

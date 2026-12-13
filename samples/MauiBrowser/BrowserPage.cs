@@ -109,7 +109,7 @@ internal sealed class BrowserPage : ContentPage
         _sidebar.CloseRequested += (_, _) => SetSidebarOpen(false);
 
         _host.StateChanged += (_, state) => Show(state);
-        _host.Rendered += (_, frame) => _page.Present(frame);
+        _host.Rendered += _page.Present;
         _host.StatusChanged += (_, status) => Show(status);
         _host.McpChanged += (_, status) => Show(status);
 

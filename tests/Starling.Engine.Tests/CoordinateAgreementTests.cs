@@ -43,7 +43,7 @@ public sealed class CoordinateAgreementTests
         await using var session = await LoadAsync(url);
 
         (await ClickTitleAsync(session, 220, 35)).Should().Be("fx|fx|in");
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(220, 35).Should().Be(Red);
     }
 
@@ -66,7 +66,7 @@ public sealed class CoordinateAgreementTests
         await using var session = await LoadAsync(url);
 
         (await ClickTitleAsync(session, 220, 35)).Should().Be("fx|fx|in");
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(220, 35).Should().Be(Red);
     }
 
@@ -93,7 +93,7 @@ public sealed class CoordinateAgreementTests
         await using var session = await LoadAsync(url);
 
         (await ClickTitleAsync(session, 220, 35)).Should().Be("fx|fx|in");
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         var (r, g, b, _) = frame.GetPixel(220, 35);
         r.Should().Be(255);
         ((int)g).Should().BeInRange(green - 1, green + 1);
@@ -119,7 +119,7 @@ public sealed class CoordinateAgreementTests
         await using var session = await LoadAsync(url);
 
         (await ClickTitleAsync(session, 220, 35)).Should().Be("ab|ab|in");
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(220, 35).Should().Be(Red);
     }
 
@@ -142,7 +142,7 @@ public sealed class CoordinateAgreementTests
             """ + Probe);
         await using var session = await LoadAsync(url);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(20, 70).Should().Be(Red, "the z-index context isolates its blended child from the green behind it");
         frame.GetPixel(100, 70).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255));
     }
@@ -194,7 +194,7 @@ public sealed class CoordinateAgreementTests
             ("scaled", (0, 255, 255, 255)),
         };
         var samples = new List<(string Id, int X, int Y)>();
-        using (var frame = await session.RenderAsync())
+        using (var frame = await session.ExportFrameAsync(CancellationToken.None))
         {
             foreach (var (id, color) in colors)
             {
@@ -237,7 +237,7 @@ public sealed class CoordinateAgreementTests
             """ + Probe);
         await using var session = await LoadAsync(url);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         (frame.GetPixel(x, y) == Red).Should().Be(inside);
         (await ClickTitleAsync(session, x, y))!.Split('|')[1].Should().Be(inside ? "shape" : "");
     }
@@ -270,7 +270,7 @@ public sealed class CoordinateAgreementTests
             """ + Probe);
         await using var session = await LoadAsync(url);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         (frame.GetPixel(x, y) == Red).Should().Be(inside);
         (await ClickTitleAsync(session, x, y))!.Split('|')[1].Should().Be(inside ? "shape" : "");
     }

@@ -41,7 +41,7 @@ public sealed class PageSessionFrameLimitTests
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
         await session.WaitForResourceFetchesAsync();
         await session.AdvanceAsync(pageClock, 16);
-        await session.RenderAsync();
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
         clock.Stop();
         var after = GC.GetTotalMemory(forceFullCollection: true);
 
@@ -92,7 +92,7 @@ public sealed class PageSessionFrameLimitTests
             do
             {
                 await session.AdvanceAsync(pageClock, time += 16);
-                await session.RenderAsync();
+                (await session.BitmapOutput.AcquireAsync()).Dispose();
                 counts = await session.CountFramesAsync();
             }
             while (counts != (50, 50) && ++advances < 100);
@@ -106,7 +106,7 @@ public sealed class PageSessionFrameLimitTests
 
         await session.ClickAsync("#clear");
         await session.AdvanceAsync(pageClock, time += 16);
-        await session.RenderAsync();
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
         var final = await session.CountFramesAsync();
         var end = GC.GetTotalMemory(forceFullCollection: true);
 

@@ -36,9 +36,16 @@
     <None Include="..\..\THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" Visible="false" />
   </ItemGroup>
   <Target Name="ResolveBundledEngineModules" DependsOnTargets="ResolveReferences">
+    <!-- Only pack needs CPU-only Paint. Reuse the resolved project graph without
+         rebuilding its dependencies under a second set of global properties. -->
+    <MSBuild Projects="../Starling.Paint/Starling.Paint.csproj" Targets="Build"
+             Properties="Configuration=$(Configuration);StarlingCpuOnly=true;BuildProjectReferences=false">
+      <Output TaskParameter="TargetOutputs" ItemName="_CpuPaint" />
+    </MSBuild>
     <ItemGroup>
       <_BundledModule Include="@(ReferenceCopyLocalPaths)"
-                      Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll'" />
+                      Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.Filename)' != 'Starling.Paint'" />
+      <_BundledModule Include="@(_CpuPaint)" />
     </ItemGroup>
   </Target>
   <Target Name="IncludeEngineModulesInPackage" DependsOnTargets="ResolveBundledEngineModules">

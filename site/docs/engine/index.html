@@ -75,8 +75,8 @@ if (load.IsErr)
 var headings = await page.QueryAsync("h1");
 Console.WriteLine(headings[0].Text);
 
-using var frame = await page.RenderAsync();
-// frame.Rgba holds top-down RGBA bytes, frame.Width * 4 bytes per row.</code></pre>
+using var frame = await page.BitmapOutput.AcquireAsync();
+ReadOnlyMemory&lt;byte&gt; rgba = frame.View.Rgba;</code></pre>
       </section>
 
       <section aria-labelledby="test">

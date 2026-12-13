@@ -23,8 +23,8 @@ namespace Starling.Engine;
 /// page by itself between host calls, on its own threads: the rest of the load, the tasks that fetches, sockets,
 /// workers and other sources queue, the timers that come due and the navigations the page starts. Each of its turns
 /// aims at 8 ms and ends at the first step boundary after that, so host calls interleave with it. The host calls
-/// <see cref="AdvanceAsync"/> once per display frame for animation frame callbacks and rendering, and renders when
-/// <see cref="NeedsRenderAsync"/> is true. A host that shows nothing needs no frames. Each call sees the layout of
+/// <see cref="AdvanceAsync"/> once per display frame and then <see cref="IPageOutput.PresentIfChangedAsync"/>.
+/// A host that shows nothing needs no frames. Each call sees the layout of
 /// the page as the work before it left it. When that work fails inside the engine, the next call throws the failure
 /// and the page rests until then. On a
 /// <see cref="ManualPageClock"/> nothing runs between host calls: AdvanceAsync and <see cref="WhenLoadedAsync"/> run
@@ -183,7 +183,11 @@ public sealed partial class PageSession : IAsyncDisposable
         _http = new StarlingHttpClient(httpOptions);
         _keepalive = new Starling.Net.Fetch.KeepaliveFetches(_http);
         _options = _options with { Keepalive = _keepalive };
-        _painter = new Painter(loggerFactory: _diagnostics);
+        _painter = _options.Rendering is { } services
+            ? new Painter(loggerFactory: _diagnostics) { Services = services }
+            : new Painter(loggerFactory: _diagnostics);
+        BitmapOutput = CreateBitmapOutput(static (_, _) => ValueTask.FromResult(true));
+        _capture = new FrameOutput<BitmapView>(this, _painter.CreateBitmapDevice(), static (_, _) => ValueTask.FromResult(true));
         _engine = new StarlingEngine(_diagnostics, _painter, httpOptions);
         _input = new PageInput(RequirePage, HitTarget, PaintStyle, () =>
         {
@@ -472,19 +476,12 @@ public sealed partial class PageSession : IAsyncDisposable
         }, ct);
     }
 
-    public Task<RenderedBitmap> RenderAsync(CancellationToken ct = default)
-        => ReadAsync(PaintFrame, ct);
-
-    /// <summary>The pixels <see cref="RenderAsync"/> would return, for a caller that does not show them.
-    /// <see cref="NeedsRenderAsync"/> keeps its answer, so the host still draws a frame it has not shown.</summary>
-    public Task<RenderedBitmap> CaptureAsync(CancellationToken ct = default)
-        => ReadAsync(() =>
-        {
-            var shown = _renderedInputs;
-            var frame = PaintFrame();
-            _renderedInputs = shown;
-            return frame;
-        }, ct);
+    /// <summary>Exports the current viewport without advancing time or accepting a presentation.</summary>
+    public async Task<RenderedBitmap> CaptureAsync(CancellationToken ct = default)
+    {
+        using var lease = await _capture.AcquireAsync(ct).ConfigureAwait(false);
+        return await lease.ExportAsync(ct).ConfigureAwait(false);
+    }
 
     /// <summary>Every element that matches <paramref name="selector"/>, in tree order.</summary>
     /// <exception cref="ArgumentException"><paramref name="selector"/> is blank or not a valid selector list.</exception>
@@ -612,7 +609,7 @@ public sealed partial class PageSession : IAsyncDisposable
     /// images and the load event. The receiver runs on an engine thread while the session is locked, so it must not
     /// call the session. On the wall clock that includes the loads of navigations the page starts, which the session
     /// follows while no host call is in progress. It owns the bitmap. When the load then fails or its token is cancelled,
-    /// <see cref="NeedsRenderAsync"/> is true.
+    /// all outputs need to present again.
     /// Null paints no such frame. A load reads this property when it reaches its first frame.</summary>
     public Action<RenderedBitmap>? LoadFrame { get; set; }
 
@@ -757,7 +754,7 @@ public sealed partial class PageSession : IAsyncDisposable
             if (framePublished)
             {
                 // The host shows the load's frame, which is not the frame of a page that stayed after a failed load.
-                _renderedInputs = null;
+                ForgetScene();
             }
 
             if (outgoingDocument is not null && !outgoingUnloaded)
@@ -875,10 +872,9 @@ public sealed partial class PageSession : IAsyncDisposable
         _animationTree = false;
         _displayList.Clear();
         _hitIndex.Clear();
-        _retainedFrame = null;
+        ForgetScene();
         _animatedInk.Clear();
         _nextAnimatedInk.Clear();
-        _renderedInputs = null;
         _styledInputs = null;
         _repaintControls.Clear();
         _caretBlink = null;

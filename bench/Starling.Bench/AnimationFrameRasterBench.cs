@@ -80,7 +80,7 @@ public class AnimationFrameRasterBench
     {
         _clock.ElapsedMs += FrameMs;
         _session.AdvanceAsync().GetAwaiter().GetResult();
-        using var bitmap = _session.RenderAsync().GetAwaiter().GetResult();
-        return bitmap.Width;
+        using var bitmap = _session.BitmapOutput.AcquireAsync(CancellationToken.None).GetAwaiter().GetResult();
+        return bitmap.View.Width;
     }
 }

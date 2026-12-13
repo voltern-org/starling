@@ -55,7 +55,7 @@ public static unsafe partial class NativeExports
     {
         try
         {
-            return Get(session).Page.NeedsRenderAsync().GetAwaiter().GetResult() ? 1 : 0;
+            return Get(session).Page.BitmapOutput.NeedsRenderAsync().GetAwaiter().GetResult() ? 1 : 0;
         }
         catch (Exception ex)
         {

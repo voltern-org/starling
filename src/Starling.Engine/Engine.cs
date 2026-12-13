@@ -320,7 +320,7 @@ public sealed partial class StarlingEngine
         // the headless path. No shell ever writes offsets here.
         var scrollState = new Starling.Layout.Scroll.ScrollStateStore();
         // The realm ends before paint, which reads the bitmaps of the document's canvases.
-        var canvasHost = EngineCanvasHost.Create(images, webFonts, doc, client) with { PixelsEndWithRealm = false };
+        var canvasHost = EngineCanvasHost.Create(_painter.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
         using var canvasPixels = new EndsAtDispose(canvasHost.Pixels);
         {
             // The script downloads were kicked off above and have been running
@@ -1005,7 +1005,7 @@ public sealed partial class StarlingEngine
                             staticLayoutInputs = LayoutInputs.Current(doc, images, webFonts, style);
                         }
                         return new LaidOutPage(
-                            root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
+                            _painter.Services, root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
                             options.FontSize, staticLayoutInputs, fetched.Status,
                             localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
                             security, ownsHttp ? http : null, scrollState: scrollState, canvasPixels: canvasPixels);
@@ -1017,7 +1017,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
+                        var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(_painter.Services, images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         var loadStop = stop!;
@@ -1238,7 +1238,7 @@ public sealed partial class StarlingEngine
                     if (hasScripts)
                     {
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        var canvasHost = EngineCanvasHost.Create(images, webFonts, doc, client) with { PixelsEndWithRealm = false };
+                        var canvasHost = EngineCanvasHost.Create(_painter.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
                         canvasPixels = canvasHost.Pixels;
                         await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, canvasHost, AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
@@ -1394,7 +1394,8 @@ public sealed partial class StarlingEngine
             return false;
         }
 
-        using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
+        var measurer = page.Services.CreateMeasurer(page.WebFonts);
+        using var lifetime = measurer as IDisposable;
         var layout = new Starling.Layout.LayoutEngine(page.Style, measurer, page.Images, _loggerFactory) { ScrollState = page.ScrollState };
         var pending = new Stack<Starling.Layout.Box.Box>();
         pending.Push(root);
@@ -1491,6 +1492,20 @@ public sealed partial class StarlingEngine
     /// <exception cref="ArgumentOutOfRangeException">The scale is not finite and positive.</exception>
     public Starling.Common.Image.RenderedBitmap RenderViewport(LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
     {
+        using var lease = AcquireViewport(page, scale, editing, scrollbars);
+        return Starling.Common.Image.BitmapFrames.TryTake(lease, out var bitmap)
+            ? bitmap : lease.ExportAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
+    }
+
+    internal Starling.Common.Image.IFrameLease<Starling.Common.Image.BitmapView> AcquireViewport(
+        LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
+    {
+        using var plan = PlanViewport(page, scale, editing, scrollbars);
+        return _painter.CreateBitmapDevice().SubmitAsync(plan, null, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+    }
+
+    public RenderPlan PlanViewport(LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
+    {
         ArgumentNullException.ThrowIfNull(page);
         if (!float.IsFinite(scale) || scale <= 0)
         {
@@ -1498,7 +1513,7 @@ public sealed partial class StarlingEngine
         }
 
         var scroll = page.ScrollState.Root;
-        return _painter.PaintCpuViewport(
+        return _painter.PlanViewport(
             page.Root,
             new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
             scale,
@@ -1509,7 +1524,7 @@ public sealed partial class StarlingEngine
             editing: editing?.Resolve(page),
             paintOrder: null,
             overlay: SelectPickerLayout.Of(page)?.Paint(scroll.OffsetX, scroll.OffsetY),
-            scrollbars);
+            scrollbars, null, null);
     }
 
     /// <summary>
@@ -1777,7 +1792,7 @@ public sealed partial class StarlingEngine
         var fetcher = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), CancellationToken.None);
         var session = BeginScripts(document, baseUrl, fetcher, stylesheets, layoutHost,
             new LayoutSize(environment.ViewportWidth, environment.ViewportHeight), environment.DevicePixelRatio, windowState,
-            EngineCanvasHost.Create(images, webFonts, document, client), liveImages, environment.FrameMs, clock, workQueued, CancellationToken.None);
+            EngineCanvasHost.Create(_painter.Services, images, webFonts, document, client), liveImages, environment.FrameMs, clock, workQueued, CancellationToken.None);
         session.Links.AdoptLoadedDocument(document);
         return new ScriptRealm(session.Session, session.Http, fetcher, session.Links);
     }
@@ -2838,13 +2853,16 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// </summary>
     public HttpMessageHandler? HttpTransport { get; init; }
 
+    /// <summary>PageSession binds these factories before the first navigation. Null uses the default CPU services.</summary>
+    public RenderServices? Rendering { get; init; }
+
     /// <summary>Cookie store for a new <see cref="PageSession"/>. Pass the same store to tabs in one
     /// browser window. Null creates a private store.</summary>
     public Starling.Net.Http.Cookies.CookieJar? Cookies { get; init; }
 
     /// <summary>
     /// Device pixels per CSS pixel. Layout stays in CSS pixels; scripts read it as
-    /// <c>window.devicePixelRatio</c> and <see cref="PageSession.RenderAsync"/> paints at this scale.
+    /// <c>window.devicePixelRatio</c> and page outputs paint at this scale.
     /// </summary>
     public double DeviceScaleFactor { get; init; } = 1;
 

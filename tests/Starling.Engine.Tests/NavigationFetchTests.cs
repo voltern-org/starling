@@ -836,7 +836,7 @@ public sealed class NavigationFetchTests
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         (await session.QueryAsync(selector)).Single().Text.Should().Be(text);
-        using var bitmap = await session.RenderAsync();
+        using var bitmap = await session.ExportFrameAsync(CancellationToken.None);
         bitmap.Width.Should().Be(800);
         await session.GetAccessibilityTreeAsync();
     }
@@ -853,7 +853,7 @@ public sealed class NavigationFetchTests
 
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         result.Value.HttpStatus.Should().Be(200);
-        using var bitmap = await session.RenderAsync();
+        using var bitmap = await session.ExportFrameAsync(CancellationToken.None);
     }
 
     [SpecFact]

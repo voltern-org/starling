@@ -286,21 +286,18 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
 
         var firstLayoutMs = _wall.Elapsed.TotalMilliseconds;
         var sinceFirstFrame = Stopwatch.StartNew();
-        using (var first = await session.RenderAsync(ct).ConfigureAwait(false))
+        var output = session.BitmapOutput;
+        using (var first = await output.AcquireAsync(ct).ConfigureAwait(false))
         {
-            _renderedFrames++;
-            Observe(first);
-            Save(first, "first.png");
+            await ObserveAsync(first, "first.png", ct).ConfigureAwait(false);
         }
 
         if (options.Mode == RunMode.Session)
         {
             await session.WhenLoadedAsync(ct).ConfigureAwait(false);
             _loaded = Mark();
-            using var loaded = await session.RenderAsync(ct).ConfigureAwait(false);
-            _renderedFrames++;
-            Observe(loaded);
-            Save(loaded, "loaded.png");
+            using var loaded = await output.AcquireAsync(ct).ConfigureAwait(false);
+            await ObserveAsync(loaded, "loaded.png", ct).ConfigureAwait(false);
         }
 
         var pageBudgetMs = (long)(options.PageSeconds * 1000);
@@ -350,17 +347,13 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
 
             var shotDue = nextShot < options.ShotSeconds.Count && _pageMs >= options.ShotSeconds[nextShot] * 1000;
             var renderMs = 0d;
-            if (await session.NeedsRenderAsync(ct).ConfigureAwait(false))
+            if (await output.NeedsRenderAsync(ct).ConfigureAwait(false))
             {
                 var renderStart = Stopwatch.GetTimestamp();
-                using var frame = await session.RenderAsync(ct).ConfigureAwait(false);
+                using var frame = await output.AcquireAsync(ct).ConfigureAwait(false);
                 renderMs = Stopwatch.GetElapsedTime(renderStart).TotalMilliseconds;
-                _renderedFrames++;
-                Observe(frame);
-                if (shotDue)
-                {
-                    Save(frame, ShotName(options.ShotSeconds[nextShot++]));
-                }
+                var shot = shotDue ? ShotName(options.ShotSeconds[nextShot++]) : null;
+                await ObserveAsync(frame, shot, ct).ConfigureAwait(false);
             }
             else if (shotDue)
             {
@@ -414,7 +407,7 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
         _loaded = Mark();
         using var final = engine.RenderViewport(page, (float)options.Settings.DeviceScaleFactor, editing: null, ScrollbarMode.None);
         _renderedFrames++;
-        Observe(final);
+        SaveMilestones(final, Observe(new BitmapView(final.Width, final.Height, final.Rgba)));
         Save(final, "final.png");
         return firstLayoutMs ?? _loaded.WallMs;
     }
@@ -425,23 +418,55 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
 
     private Milestone Mark() => new(_frames, _pageMs, _wall.Elapsed.TotalMilliseconds, (Environment.CpuUsage.TotalTime - _cpuStart).TotalMilliseconds);
 
-    private void Observe(RenderedBitmap frame)
+    private async ValueTask ObserveAsync(IFrameLease<BitmapView> frame, string? shot, CancellationToken ct)
     {
-        if (options.Watch is not { } watch)
+        _renderedFrames++;
+        var milestones = Observe(frame.View);
+        if (shot is null && !milestones.Any && !milestones.Painted)
         {
             return;
         }
 
+        using var bitmap = await frame.ExportAsync(ct).ConfigureAwait(false);
+        SaveMilestones(bitmap, milestones);
+        if (shot is not null)
+        {
+            Save(bitmap, shot);
+        }
+    }
+
+    private (bool Any, bool Painted) Observe(BitmapView frame)
+    {
+        if (options.Watch is not { } watch)
+        {
+            return default;
+        }
+
         _watchFraction = NonWhiteFraction(frame, watch);
-        if (_watchAny is null && _watchFraction > 0)
+        var any = _watchAny is null && _watchFraction > 0;
+        var painted = _watchPainted is null && _watchFraction >= PaintedFraction;
+        if (any)
         {
             _watchAny = Mark();
+        }
+
+        if (painted)
+        {
+            _watchPainted = Mark();
+        }
+
+        return (any, painted);
+    }
+
+    private void SaveMilestones(RenderedBitmap frame, (bool Any, bool Painted) milestones)
+    {
+        if (milestones.Any)
+        {
             Save(frame, "watch-any.png");
         }
 
-        if (_watchPainted is null && _watchFraction >= PaintedFraction)
+        if (milestones.Painted)
         {
-            _watchPainted = Mark();
             Save(frame, "watch-painted.png");
         }
     }
@@ -450,7 +475,7 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
 
     private static string ShotName(double seconds) => string.Create(CultureInfo.InvariantCulture, $"shot-{seconds:000.#}s.png");
 
-    private static double NonWhiteFraction(RenderedBitmap frame, PixelRect rect)
+    private static double NonWhiteFraction(BitmapView frame, PixelRect rect)
     {
         const byte White = 250;
         var left = Math.Clamp(rect.Left, 0, frame.Width);
@@ -463,7 +488,7 @@ internal sealed class PageRun(RunOptions options, HttpMessageHandler transport, 
             return 0;
         }
 
-        var pixels = frame.Rgba.AsSpan();
+        var pixels = frame.Rgba.Span;
         long nonWhite = 0;
         for (var y = top; y < bottom; y++)
         {

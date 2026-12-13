@@ -76,5 +76,5 @@ A page with scripts shows its first frame while the rest of its load runs. The l
 
 - Text arrives as committed characters. The sample does not connect input method composition.
 - Wheel input scrolls 40 CSS pixels for each line Avalonia reports. This has not been tuned for trackpads.
-- Each new frame is copied into an Avalonia bitmap.
+- `PresentIfChangedAsync` sends changed frames to the UI thread. The view copies the borrowed pixels into an Avalonia bitmap before the callback returns.
 - The sample embeds the Geist fonts from the MAUI sample's folder.

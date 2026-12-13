@@ -19,9 +19,13 @@ if (load.IsErr)
 }
 
 var headings = await page.QueryAsync("h1");
-using var frame = await page.RenderAsync();
-// frame.Rgba contains top-down RGBA bytes, with frame.Width * 4 bytes per row.
+using var frame = await page.BitmapOutput.AcquireAsync();
+ReadOnlyMemory<byte> rgba = frame.View.Rgba;
 ```
+
+Dispose the frame after reading the pixels. Use `page.CaptureAsync()` for an independent bitmap without accepting a presentation.
+
+The package uses ImageSharp CPU and does not require WebGPU. To use Vello CPU or GPU, install the matching [Starling.Rendering.Vello](https://github.com/voltern-org/starling/blob/main/docs/packages/Starling.Rendering.Vello.md) package and set `RenderOptions.Rendering` before creating the session.
 
 On Linux, AVIF requires libavif. Oversized JPEG images require libturbojpeg. See the [image decoding requirements](https://github.com/voltern-org/starling/blob/main/docs/development.md).
 

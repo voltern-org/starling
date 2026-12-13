@@ -65,7 +65,7 @@ public sealed class AnimationFrameTests
         foreach (var time in Times)
         {
             await live.AdvanceAsync(liveClock, time);
-            using var frame = await live.RenderAsync();
+            using var frame = await live.ExportFrameAsync(CancellationToken.None);
 
             var freshClock = new ManualPageClock();
             await using var fresh = await Open(url, freshClock);
@@ -76,7 +76,7 @@ public sealed class AnimationFrameTests
             }
 
             await fresh.AdvanceAsync(freshClock, time);
-            using var reference = await fresh.RenderAsync();
+            using var reference = await fresh.ExportFrameAsync(CancellationToken.None);
             frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue($"the frame at {time} ms paints as a render from scratch");
         }
     }
@@ -115,12 +115,12 @@ public sealed class AnimationFrameTests
         for (var time = 16L; time <= 400; time += 48)
         {
             await live.AdvanceAsync(liveClock, time);
-            using var frame = await live.RenderAsync();
+            using var frame = await live.ExportFrameAsync(CancellationToken.None);
 
             var freshClock = new ManualPageClock();
             await using var fresh = await Open(url, freshClock);
             await fresh.AdvanceAsync(freshClock, time);
-            using var reference = await fresh.RenderAsync();
+            using var reference = await fresh.ExportFrameAsync(CancellationToken.None);
             frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue($"the frame at {time} ms paints as a render from scratch");
         }
     }
@@ -158,25 +158,21 @@ public sealed class AnimationFrameTests
         var liveClock = new ManualPageClock();
         await using var live = await Open(url, liveClock);
         await live.AdvanceAsync(liveClock, 100);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.ClickAsync(1, 1);
         await live.AdvanceAsync(liveClock, 120);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.AdvanceAsync(liveClock, 250);
-        using var frame = await live.RenderAsync();
+        using var frame = await live.ExportFrameAsync(CancellationToken.None);
 
         var freshClock = new ManualPageClock();
         await using var fresh = await Open(url, freshClock);
         await fresh.AdvanceAsync(freshClock, 100);
         await fresh.ClickAsync(1, 1);
         await fresh.AdvanceAsync(freshClock, 250);
-        using var reference = await fresh.RenderAsync();
+        using var reference = await fresh.ExportFrameAsync(CancellationToken.None);
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the change paints as a render from scratch");
     }
 
@@ -196,16 +192,14 @@ public sealed class AnimationFrameTests
         var liveClock = new ManualPageClock();
         await using var live = await Open(url, liveClock);
         await live.AdvanceAsync(liveClock, 100);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.AdvanceAsync(liveClock, 250);
         await live.AdvanceAsync(liveClock, 400);
-        using var frame = await live.RenderAsync();
+        using var frame = await live.ExportFrameAsync(CancellationToken.None);
 
         await using var fresh = await Open(still);
-        using var reference = await fresh.RenderAsync();
+        using var reference = await fresh.ExportFrameAsync(CancellationToken.None);
         (await live.GetStateAsync()).Title.Should().Be("animationend:w");
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the end paints the fill");
     }
@@ -250,16 +244,12 @@ public sealed class AnimationFrameTests
         await using var live = await Open(url, liveClock);
         await live.AdvanceAsync(liveClock, 100);
         await live.AdvanceAsync(liveClock, 250);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.ClickAsync(1, 1);
         await live.AdvanceAsync(liveClock, 300);
         await live.AdvanceAsync(liveClock, 350);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         (await live.GetStateAsync()).Title.Should().Be(expected);
     }
@@ -283,20 +273,18 @@ public sealed class AnimationFrameTests
         var liveClock = new ManualPageClock();
         await using var live = await Open(url, liveClock);
         await live.AdvanceAsync(liveClock, 100);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.ClickAsync(5, 5);
         await live.AdvanceAsync(liveClock, 250);
-        using var frame = await live.RenderAsync();
+        using var frame = await live.ExportFrameAsync(CancellationToken.None);
 
         var freshClock = new ManualPageClock();
         await using var fresh = await Open(url, freshClock);
         await fresh.AdvanceAsync(freshClock, 100);
         await fresh.ClickAsync(5, 5);
         await fresh.AdvanceAsync(freshClock, 250);
-        using var reference = await fresh.RenderAsync();
+        using var reference = await fresh.ExportFrameAsync(CancellationToken.None);
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the scroll paints as a render from scratch");
     }
 
@@ -317,21 +305,17 @@ public sealed class AnimationFrameTests
         var liveClock = new ManualPageClock();
         await using var live = await Open(url, liveClock);
         await live.AdvanceAsync(liveClock, 50);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.AdvanceAsync(liveClock, 400);
-        using (await live.RenderAsync())
-        {
-        }
+        (await live.BitmapOutput.AcquireAsync()).Dispose();
 
         await live.ScrollAsync(5, 5, 0, 250);
-        using var frame = await live.RenderAsync();
+        using var frame = await live.ExportFrameAsync(CancellationToken.None);
 
         await using var fresh = await Open(still);
         await fresh.ScrollAsync(5, 5, 0, 250);
-        using var reference = await fresh.RenderAsync();
+        using var reference = await fresh.ExportFrameAsync(CancellationToken.None);
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the scroll reaches the box the animation moved");
     }
 

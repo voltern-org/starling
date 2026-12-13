@@ -5,7 +5,6 @@ using Starling.Dom;
 using Starling.Net;
 using Starling.Paint.Svg;
 using Starling.Paint;
-using Starling.Paint.Canvas;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -16,10 +15,10 @@ namespace Starling.Engine;
 /// they share.</summary>
 internal static class EngineCanvasHost
 {
-    public static CanvasHost Create(ImageFetcher images, FontFaceRegistry webFonts, Document document, FetchClient client)
+    public static CanvasHost Create(RenderServices services, ImageFetcher images, FontFaceRegistry webFonts, Document document, FetchClient client)
     {
         var (documentUrl, documentOrigin, _, _, _) = client;
-        return new CanvasHost(new ImageSharpCanvasRasterizer(webFonts), element =>
+        return new CanvasHost(services.CreateCanvas(webFonts), element =>
             HtmlImageElements.HasRequests(element) ? RequestState(images, element)
             : images.TryResolve(element, out var resolved)
                 ? new CanvasImageState.Available(new CanvasImage(

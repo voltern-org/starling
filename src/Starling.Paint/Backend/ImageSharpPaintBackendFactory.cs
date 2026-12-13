@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Image;
 using Starling.Layout.Text;
 
 namespace Starling.Paint.Backend;
@@ -16,8 +17,8 @@ internal sealed class ImageSharpPaintBackendFactory : IPaintBackendFactory
     public PaintBackendKind Kind
         => _useWebGpu ? PaintBackendKind.ImageSharpWebGpu : PaintBackendKind.ImageSharp;
 
-    public IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts, PaintCaches caches)
-        => new ImageSharpBackend(fonts, webFonts, useWebGpu: _useWebGpu) { Caches = caches };
+    public IRenderDevice<BitmapView> CreateBitmapDevice(FontResolver fonts, Func<FontFaceRegistry?, PaintCaches> cachesFor)
+        => new BitmapRenderDevice(fonts, cachesFor, _useWebGpu);
 
     public ITextMeasurer CreateMeasurer(FontResolver fonts, FontFaceRegistry? webFonts)
         => new ImageSharpTextMeasurer(fonts, webFonts);

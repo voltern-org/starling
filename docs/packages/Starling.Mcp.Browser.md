@@ -22,7 +22,7 @@ await using var mcp = await PageMcpServer.StartAsync(
 
 The server listens only on a loopback address. It refuses a request without the token. `browser_navigate` loads only `http`, `https` and `data` URLs and `about:blank`.
 
-The host keeps its frame loop: `AdvanceAsync`, then a render when `NeedsRenderAsync` is true. Dispose the server before the page.
+The host calls `AdvanceAsync`, then `output.PresentIfChangedAsync`. Dispose the server before the page.
 
 See [the MCP server](https://github.com/voltern-org/starling/blob/main/docs/mcp.md) for the tools, access control and transport.
 

@@ -1,6 +1,6 @@
 # Uno Platform browser sample
 
-A small Uno Platform browser shell over `PageSession`. It has back, forward, reload or stop, and an address bar. It targets `net11.0-desktop`, Uno's Skia desktop target. It has been run on macOS only.
+A small Uno Platform browser shell over `PageSession`. It has back, forward, reload or stop, and an address bar. It targets `net11.0-desktop`, Uno's Skia desktop target. The sample has run on macOS and Linux under X11.
 
 ## Run
 
@@ -49,7 +49,8 @@ Uno's macOS and Windows runtime assemblies report trim and AOT warnings. The pro
 
 ## Limits
 
-- The host advances the page about 30 times a second. It paints only when `NeedsRenderAsync` reports a changed frame.
+- The host advances the page about 30 times a second. `PresentIfChangedAsync` delivers only changed frames.
+- The view retains the frame lease until Skia releases the image pixels.
 
 ## Agent tools
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common.Image;
 using Starling.Paint;
-using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
 
 namespace Starling.Native;
@@ -86,14 +85,14 @@ internal abstract class NativePlugin : IDisposable
     public void ClearOpenRequest() => Module.ClearOpenRequest();
 
     /// <summary>Paints the plugin's current content. The frame is straight RGBA8888.</summary>
-    public RenderedBitmap Render()
+    public IFrameLease<BitmapView> Render()
     {
         var list = Module.Enter(BuildDisplayList);
-        var frame = _painter.PaintDisplayList(list, new LayoutSize(Width, Height), _scale);
-        NeedsRender = false;
-
-        return frame;
+        using var plan = RenderPlan.Create(list, new Starling.Layout.Rect(0, 0, Width, Height), _scale, null, null, null);
+        return _painter.CreateBitmapDevice().SubmitAsync(plan, null, CancellationToken.None).AsTask().GetAwaiter().GetResult();
     }
+
+    public void AcceptFrame() => NeedsRender = false;
 
     public void Dispose() => Module.Dispose();
 

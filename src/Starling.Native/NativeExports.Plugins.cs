@@ -92,7 +92,8 @@ public static unsafe partial class NativeExports
                 return Fail($"Buffer holds {capacity} bytes; the frame needs {needed}.");
             }
 
-            using var frame = native.Render();
+            using var lease = native.Render();
+            var frame = lease.View;
             *width = frame.Width;
             *height = frame.Height;
             if ((nuint)frame.Rgba.Length > capacity)
@@ -100,7 +101,8 @@ public static unsafe partial class NativeExports
                 return Fail($"Buffer holds {capacity} bytes; the frame needs {frame.Rgba.Length}.");
             }
 
-            frame.Rgba.CopyTo(new Span<byte>(buffer, frame.Rgba.Length));
+            frame.Rgba.Span.CopyTo(new Span<byte>(buffer, frame.Rgba.Length));
+            native.AcceptFrame();
 
             return Ok;
         }

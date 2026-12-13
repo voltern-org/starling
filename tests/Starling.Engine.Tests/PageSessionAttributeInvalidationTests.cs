@@ -29,16 +29,16 @@ public sealed class PageSessionAttributeInvalidationTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
 
         foreach (var time in new long[] { 150, 250, 350 })
         {
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse($"no rule or engine code reads {attribute}");
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse($"no rule or engine code reads {attribute}");
         }
 
         (await session.QueryAsync("#box")).Single().Html.Should().Contain($"{attribute}=\"3\"");
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeTrue();
     }
 
@@ -70,12 +70,12 @@ public sealed class PageSessionAttributeInvalidationTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
 
         await session.AdvanceAsync(clock, 150);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the rule reads data-x");
     }
 
@@ -170,13 +170,13 @@ public sealed class PageSessionAttributeInvalidationTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(10, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the item starts in the first slot");
 
         await session.AdvanceAsync(clock, 150);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(10, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
     }
 
@@ -195,13 +195,13 @@ public sealed class PageSessionAttributeInvalidationTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(60, 10).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255), "the box starts 20px wide");
 
         await session.AdvanceAsync(clock, 150);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(60, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
     }
 
@@ -229,12 +229,12 @@ public sealed class PageSessionAttributeInvalidationTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(100, 100);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
 
         await session.AdvanceAsync(clock, 150);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the late rule reads data-x");
     }
 
@@ -407,13 +407,13 @@ public sealed class PageSessionAttributeInvalidationTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(120, 120), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(110, 110);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(30, 10).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255), "the rect starts 10px wide");
 
         await session.AdvanceAsync(clock, 150);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(30, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
         after.GetPixel(70, 10).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255));
     }

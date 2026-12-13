@@ -19,12 +19,17 @@ public sealed class SvgImage : VectorImage
     private NaturalSize _natural;
     private long _byteSize;
     private SvgStyle _rootStyle = new();
+    private readonly PixelBudget? _pageBudget;
+    private readonly Lock _drawLock = new();
+    private SvgImage? _snapshot;
+    private int _pins;
 
     private SvgImage(SvgNode.OuterSvg root, ISvgReferences refs, CssColor? currentColor, PixelBudget? budget)
         : base(budget)
     {
         Root = root;
         Refs = refs;
+        _pageBudget = budget;
         Measure(currentColor);
     }
 
@@ -34,9 +39,9 @@ public sealed class SvgImage : VectorImage
     /// <inheritdoc/>
     public override long ByteSize => _byteSize;
 
-    internal SvgNode.OuterSvg Root { get; }
+    internal SvgNode.OuterSvg Root { get; private set; }
 
-    internal ISvgReferences Refs { get; }
+    internal ISvgReferences Refs { get; private set; }
 
     internal CssColor? CurrentColor { get; private set; }
 
@@ -50,6 +55,109 @@ public sealed class SvgImage : VectorImage
 
     /// <summary>The <see cref="InlineSvgScene"/> version this image last drew from.</summary>
     internal int SceneVersion { get; private set; }
+
+    internal ImageVersion Version { get; private set; } = ImageVersion.Create();
+
+    internal SvgImage SnapshotForPaint()
+    {
+        if (Root.Element is null)
+        {
+            return this;
+        }
+
+        if (_snapshot is null)
+        {
+            var (root, references) = DrawReferences.Capture(Root, Refs);
+            // The scene holds one pin while this revision is current.
+            _snapshot = new SvgImage(root, references, CurrentColor, _pageBudget) { Version = Version, _pins = 1 };
+        }
+
+        return _snapshot;
+    }
+
+    internal IDisposable? Pin()
+    {
+        if (Refs is not DrawReferences)
+        {
+            return null;
+        }
+
+        Interlocked.Increment(ref _pins);
+        return new PinLease(this);
+    }
+
+    private void Release()
+    {
+        if (Interlocked.Decrement(ref _pins) == 0)
+        {
+            DropRasters();
+        }
+    }
+
+    private sealed class PinLease(SvgImage image) : IDisposable
+    {
+        public void Dispose() => image.Release();
+    }
+
+    private sealed class DrawReferences : ISvgReferences
+    {
+        private readonly Dictionary<string, SvgNode?> _targets = new(StringComparer.Ordinal);
+
+        public SvgNode? ElementById(string id) => _targets.GetValueOrDefault(id);
+
+        public SvgNode.PaintServer? PaintServerById(string id) => ElementById(id) as SvgNode.PaintServer;
+
+        // Resolve through the document once, while the scene can still sync
+        // unlaid roots and record dependencies. Preserve identity across cycles.
+        public static (SvgNode.OuterSvg Root, DrawReferences References) Capture(SvgNode.OuterSvg root, ISvgReferences live)
+        {
+            var references = new DrawReferences();
+            var copies = new Dictionary<SvgNode, SvgNode>();
+            var pending = new Queue<SvgNode>();
+            var result = (SvgNode.OuterSvg)Copy(root);
+            while (pending.TryDequeue(out var node))
+            {
+                var copy = copies[node];
+                foreach (var child in node.Children)
+                {
+                    copy.AddChild(Copy(child));
+                }
+
+                Resolve(node.ClipPathRef);
+                Resolve(node.MaskRef);
+                Resolve(node.FilterRef);
+                Resolve(node.Declared.MarkerStart.Id);
+                Resolve(node.Declared.MarkerMid.Id);
+                Resolve(node.Declared.MarkerEnd.Id);
+                Resolve((node.Declared.Fill as SvgPaintValue.Server)?.Id);
+                Resolve((node.Declared.Stroke as SvgPaintValue.Server)?.Id);
+                Resolve((node as SvgNode.Use)?.Href);
+                Resolve((node as SvgNode.PaintServer.Gradient)?.Href);
+            }
+
+            return (result, references);
+
+            SvgNode Copy(SvgNode node)
+            {
+                if (!copies.TryGetValue(node, out var copy))
+                {
+                    copy = node.CopyForDraw();
+                    copies.Add(node, copy);
+                    pending.Enqueue(node);
+                }
+
+                return copy;
+            }
+
+            void Resolve(string? id)
+            {
+                if (id is not null && references._targets.TryAdd(id, null) && live.ElementById(id) is { } target)
+                {
+                    references._targets[id] = Copy(target);
+                }
+            }
+        }
+    }
 
     /// <summary>An image over a retained tree that <see cref="InlineSvgScene"/> updates.</summary>
     internal static SvgImage FromTree(SvgNode.OuterSvg root, ISvgReferences refs, CssColor? currentColor, PixelBudget? budget, int sceneVersion)
@@ -67,6 +175,22 @@ public sealed class SvgImage : VectorImage
         var (viewBox, natural) = (ViewBox, _natural);
         Measure(currentColor);
         SceneVersion = sceneVersion;
+        Version = Version.Next();
+        if (_snapshot is { } snapshot)
+        {
+            // Only recycle a cache after all plans that can draw it have finished.
+            if (changed is not null && Volatile.Read(ref snapshot._pins) == 1)
+            {
+                (snapshot.Root, snapshot.Refs) = DrawReferences.Capture(Root, Refs);
+                snapshot.Refresh(currentColor, sceneVersion, changed);
+            }
+            else
+            {
+                _snapshot = null;
+                snapshot.Release();
+            }
+        }
+
         if (changed is { } region && sameFrame && ViewBox == viewBox && _natural == natural)
         {
             _changed = region;
@@ -160,6 +284,15 @@ public sealed class SvgImage : VectorImage
     /// straight-alpha RGBA buffer. The view box maps onto the whole buffer.
     /// </summary>
     protected override void Render(Span<byte> rgba, int width, int height, float scale)
+    {
+        // Concurrent size misses share the nodes' path and style caches.
+        lock (_drawLock)
+        {
+            DrawRaster(rgba, width, height, scale);
+        }
+    }
+
+    private void DrawRaster(Span<byte> rgba, int width, int height, float scale)
     {
         var (viewportTransform, viewport) = ViewportOf(width, height, scale);
         var ctx = new SvgRenderContext(Refs, viewport)

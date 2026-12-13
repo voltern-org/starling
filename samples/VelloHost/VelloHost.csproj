@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Starling.Rendering.Vello" VersionOverride="$(StarlingVersion)" Condition="'$(ManagePackageVersionsCentrally)' == 'true'" />
+    <PackageReference Include="Starling.Rendering.Vello" Version="$(StarlingVersion)" Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />
+  </ItemGroup>
+  <Target Name="BuildHost" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('Linux'))" Inputs="native/host.cpp;native/build.sh;native/cube.vert;native/sample.frag" Outputs="$(TargetDir)libcubehost.so">
+    <Exec Command="sh native/build.sh &quot;$(TargetDir)&quot;" />
+  </Target>
+</Project>

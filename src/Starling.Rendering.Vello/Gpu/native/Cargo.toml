@@ -1,0 +1,21 @@
+[package]
+name = "starling_vello"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vello = { version = "=0.12.1", default-features = false, features = ["wgpu"] }
+wgpu = { version = "=30.0.0", default-features = false, features = ["vulkan", "metal", "trace", "wgsl", "spirv", "std"] }
+raw-window-handle = "0.6"
+pollster = "0.4"
+bytemuck = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = "0.38"
+
+[profile.dev]
+debug = 0

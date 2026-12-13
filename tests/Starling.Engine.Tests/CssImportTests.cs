@@ -80,7 +80,7 @@ public sealed class CssImportTests
         Sheet(server, "/link.css", "@import 'paint.css';");
         await using var session = await OpenAsync(server, "<link rel=stylesheet href=/link.css><div id=box></div>");
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         var i = (10 * frame.Width + 10) * 4;
         $"{frame.Rgba[i]},{frame.Rgba[i + 1]},{frame.Rgba[i + 2]}".Should().Be("0,0,255");
@@ -214,7 +214,7 @@ public sealed class CssImportTests
 
         (await SettleAsync(session)).Should().Be("Imported");
         await session.AdvanceAsync(clock, 50);
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         var i = (5 * frame.Width + 5) * 4;
         $"{frame.Rgba[i]},{frame.Rgba[i + 1]},{frame.Rgba[i + 2]}".Should().Be("0,0,255");
     }
@@ -231,7 +231,7 @@ public sealed class CssImportTests
         server.Svg("/dir/bg.svg", 20, 20, "blue");
         await using var session = await OpenAsync(server, "<link rel=stylesheet href=/moved.css><i id=a></i><div id=box></div>");
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         $"{server.Hits("/moved.css")} {server.Hits("/dir/sheet.css")} {server.Hits("/dir/inner.css")} {server.Hits("/inner.css")}".Should().Be("1 1 1 0");
         (await ColorAsync(session, "#a")).Should().Be("rgb(0, 128, 0)");

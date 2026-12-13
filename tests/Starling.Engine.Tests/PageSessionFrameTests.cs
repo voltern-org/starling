@@ -31,7 +31,7 @@ public sealed class PageSessionFrameTests
 
         loaded.Value.Title.Should().Be("2");
         loaded.Value.Viewport.Should().Be(new ViewportSize(80, 60));
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.Width.Should().Be(160);
         frame.Height.Should().Be(120);
         frame.GetPixel(79, 59).Should().Be(Red);
@@ -58,12 +58,12 @@ public sealed class PageSessionFrameTests
         await using var direct = new PageSession(new RenderOptions(new ViewportSize(40, 20), 16));
         await direct.SetDeviceScaleAsync(2);
         (await direct.NavigateLoadedAsync(child)).IsOk.Should().BeTrue();
-        using var expected = await direct.RenderAsync();
+        using var expected = await direct.ExportFrameAsync(CancellationToken.None);
         await using var framed = new PageSession(new RenderOptions(new ViewportSize(40, 20), 16));
         await framed.SetDeviceScaleAsync(2);
 
         (await framed.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
-        using var frame = await framed.RenderAsync();
+        using var frame = await framed.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(20, 10).Should().Be(Blue);
         frame.GetPixel(21, 10).Should().Be(Red);
@@ -91,7 +91,7 @@ public sealed class PageSessionFrameTests
         await session.SetDeviceScaleAsync(2);
 
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(10, 10).Should().Be(Blue);
     }
@@ -116,7 +116,7 @@ public sealed class PageSessionFrameTests
         await server.Requested("/poster.svg").WaitAsync(TimeSpan.FromSeconds(10));
         server.Release("/child");
         (await load.WaitAsync(TimeSpan.FromSeconds(10))).IsOk.Should().BeTrue();
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(10, 10).Should().Be(Blue);
     }
@@ -207,7 +207,7 @@ public sealed class PageSessionFrameTests
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
         var size = await session.GetFrameSizeAsync();
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         size.Should().Be(new FramePixelSize(pixelWidth, pixelHeight));
         frame.Width.Should().Be(pixelWidth);
@@ -251,30 +251,30 @@ public sealed class PageSessionFrameTests
         var next = files.Write("next.html", "<p>next</p>");
         var clock = new ManualPageClock();
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
 
         await RenderAsync(session);
         foreach (var time in new long[] { 100, 200, 300, 1_000 })
         {
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse($"nothing changed by {time} ms");
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse($"nothing changed by {time} ms");
         }
 
         await session.ScrollAsync(10, 10, 0, 50);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
         await RenderAsync(session);
         await session.ResizeAsync(new ViewportSize(90, 60));
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
         await RenderAsync(session);
         await session.SetDeviceScaleAsync(2);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
         await RenderAsync(session);
         await session.AdvanceAsync(clock, 1_100);
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
         (await session.NavigateLoadedAsync(next)).IsOk.Should().BeTrue();
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
     }
 
     [TestMethod]
@@ -294,9 +294,9 @@ public sealed class PageSessionFrameTests
         await RenderAsync(session);
 
         await session.AdvanceAsync(clock, 50);
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
         await session.AdvanceAsync(clock, 150);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
     }
 
     [SpecFact]
@@ -317,17 +317,17 @@ public sealed class PageSessionFrameTests
         await RenderAsync(session);
 
         await session.MoveAsync(10, 10);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using (var hovered = await session.RenderAsync())
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using (var hovered = await session.ExportFrameAsync(CancellationToken.None))
         {
             hovered.GetPixel(10, 10).Should().Be(Blue);
         }
         await session.MoveAsync(20, 20);
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
 
         await session.ScrollToAsync(0, 24);
         var state = await session.AdvanceAsync(clock, 20);
-        using var scrolled = await session.RenderAsync();
+        using var scrolled = await session.ExportFrameAsync(CancellationToken.None);
         scrolled.GetPixel(20, 20).Should().Be(Blue, "the second box moved under the pointer");
         scrolled.GetPixel(20, 10).Should().Be(Red, "the first box is no longer hovered");
         state.Title.Should().Be("mouseover:first;mousemove:first;mousemove:first;mouseout:first;mouseover:second;");
@@ -356,14 +356,14 @@ public sealed class PageSessionFrameTests
         var under = await session.AdvanceAsync(clock, 25);
         under.Title.Should().Be("pointerover:;mouseover:;mouseenter:;mouseenter:;"
             + "pointerout:;mouseout:;pointerover:box;mouseover:box;mouseenter:box;");
-        using (var hovered = await session.RenderAsync())
+        using (var hovered = await session.ExportFrameAsync(CancellationToken.None))
         {
             hovered.GetPixel(30, 10).Should().Be(Blue);
         }
 
         var past = await session.AdvanceAsync(clock, 75);
         past.Title.Should().EndWith("pointerout:box;mouseout:box;mouseleave:box;pointerover:;mouseover:;");
-        using var left = await session.RenderAsync();
+        using var left = await session.ExportFrameAsync(CancellationToken.None);
         left.GetPixel(55, 10).Should().Be(Red);
     }
 
@@ -393,7 +393,7 @@ public sealed class PageSessionFrameTests
         var state = await session.AdvanceAsync(clock, 20);
 
         state.Title.Should().Be("mouseover:under:null;mouseenter:under:null;");
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(10, 10).Should().Be(Blue);
     }
 
@@ -442,18 +442,18 @@ public sealed class PageSessionFrameTests
         await RenderAsync(session);
 
         (await session.MoveAsync(5, 5)).Title.Should().Be("plain");
-        (await session.NeedsRenderAsync()).Should().BeFalse("this link is outside .menu");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse("this link is outside .menu");
         (await session.MoveAsync(5, 15)).Title.Should().Be("upper");
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var entered = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var entered = await session.ExportFrameAsync(CancellationToken.None);
         entered.GetPixel(5, 25).Should().Be(Blue);
 
         (await session.MoveAsync(5, 25)).Title.Should().Be("lower");
         await session.AdvanceAsync(clock, 16);
-        (await session.NeedsRenderAsync()).Should().BeFalse("both children hover the same link");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse("both children hover the same link");
         (await session.MoveAsync(5, 5)).Title.Should().Be("plain");
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var left = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var left = await session.ExportFrameAsync(CancellationToken.None);
         left.GetPixel(5, 25).Should().Be(Red);
     }
 
@@ -472,20 +472,20 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(clock, new RenderOptions(viewport, 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(clock, 0);
-        using var plain = await session.RenderAsync();
+        using var plain = await session.ExportFrameAsync(CancellationToken.None);
 
         await session.MoveAsync(5, 8);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var entered = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var entered = await session.ExportFrameAsync(CancellationToken.None);
         entered.Rgba.AsSpan().SequenceEqual(plain.Rgba).Should().BeFalse();
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
 
         await session.ResizeAsync(viewport);
-        using var laidOutHovered = await session.RenderAsync();
+        using var laidOutHovered = await session.ExportFrameAsync(CancellationToken.None);
         entered.Rgba.AsSpan().SequenceEqual(laidOutHovered.Rgba).Should().BeTrue();
         await session.MoveAsync(90, 50);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var left = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var left = await session.ExportFrameAsync(CancellationToken.None);
         left.Rgba.AsSpan().SequenceEqual(plain.Rgba).Should().BeTrue();
     }
 
@@ -508,15 +508,15 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(96, 80), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(clock, 0);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(50, 26).Should().Be(Blue);
 
         await session.MoveAsync(5, 8);
-        using var entered = await session.RenderAsync();
+        using var entered = await session.ExportFrameAsync(CancellationToken.None);
         entered.GetPixel(50, 26).Should().NotBe(Blue);
         entered.GetPixel(50, 50).Should().Be(Blue);
         await session.MoveAsync(90, 74);
-        using var left = await session.RenderAsync();
+        using var left = await session.ExportFrameAsync(CancellationToken.None);
         left.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeTrue();
     }
 
@@ -538,14 +538,14 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(clock, 0);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(5, 15).Should().Be(Red);
 
         await session.MoveAsync(5, 5);
-        using var entered = await session.RenderAsync();
+        using var entered = await session.ExportFrameAsync(CancellationToken.None);
         entered.GetPixel(5, 15).Should().Be(Blue);
         await session.MoveAsync(70, 5);
-        using var left = await session.RenderAsync();
+        using var left = await session.ExportFrameAsync(CancellationToken.None);
         left.GetPixel(5, 15).Should().Be(Red);
     }
 
@@ -563,14 +563,14 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(clock, 0);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(5, 5).Should().Be(Red);
         await session.MoveAsync(5, 5);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(5, 5).Should().Be(Blue);
         await session.MoveAsync(5, 45);
-        using var left = await session.RenderAsync();
+        using var left = await session.ExportFrameAsync(CancellationToken.None);
         left.GetPixel(5, 5).Should().Be(type == "mousemove" ? Red : Blue);
     }
 
@@ -591,20 +591,20 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(clock, 0);
-        using var initial = await session.RenderAsync();
+        using var initial = await session.ExportFrameAsync(CancellationToken.None);
         initial.GetPixel(4, 40).Should().Be(Red);
 
         (await session.ScrollAsync(4, 40, 0, 30)).ScrollY.Should().Be(0);
         await session.AdvanceAsync(clock, 16);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var nested = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var nested = await session.ExportFrameAsync(CancellationToken.None);
         nested.GetPixel(4, 24).Should().Be(Red);
         nested.GetPixel(4, 40).Should().Be(Blue);
 
         (await session.ScrollToAsync(0, 12)).ScrollY.Should().Be(12);
         await session.AdvanceAsync(clock, 32);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var root = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var root = await session.ExportFrameAsync(CancellationToken.None);
         root.GetPixel(4, 12).Should().Be(Red);
         root.GetPixel(4, 24).Should().Be(Blue);
         root.GetPixel(60, 8).Should().Be(Blue);
@@ -631,14 +631,14 @@ public sealed class PageSessionFrameTests
         await session.AdvanceAsync(clock, 0);
         await session.MoveAsync(35, 15);
         await session.ScrollToAsync(0, 80);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(5, 15).Should().Be(Red);
         before.GetPixel(35, 15).Should().NotBe(Red);
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
 
         await session.AdvanceAsync(clock, 16);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(35, 15).Should().Be(Blue, "the callback widened the target under the stationary pointer");
     }
 
@@ -663,16 +663,16 @@ public sealed class PageSessionFrameTests
         await RenderAsync(session);
 
         await session.AdvanceAsync(clock, 100);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
         await RenderAsync(session);
         await session.AdvanceAsync(clock, 400);
-        (await session.NeedsRenderAsync()).Should().BeTrue("the frame after the animation ends differs from the one mid-animation");
-        using (var done = await session.RenderAsync())
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("the frame after the animation ends differs from the one mid-animation");
+        using (var done = await session.ExportFrameAsync(CancellationToken.None))
         {
             done.GetPixel(10, 10).Should().Be(Blue);
         }
         await session.AdvanceAsync(clock, 500);
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
     }
 
     [TestMethod]
@@ -687,7 +687,7 @@ public sealed class PageSessionFrameTests
 
         await session.TypeTextAsync("Hi");
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
     }
 
     [TestMethod]
@@ -724,7 +724,7 @@ public sealed class PageSessionFrameTests
         foreach (var time in new long[] { 100, 150, 200, 250, 1_000 })
         {
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse($"the loop changed no pixels by {time} ms");
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse($"the loop changed no pixels by {time} ms");
         }
 
         var ticksAtEnd = int.Parse((await session.ClickAsync(10, 10)).Value.Title!);
@@ -755,9 +755,9 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(10, 10);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
         var expected = Blue;
-        using (var first = await session.RenderAsync())
+        using (var first = await session.ExportFrameAsync(CancellationToken.None))
         {
             first.GetPixel(10, 10).Should().Be(expected);
         }
@@ -778,8 +778,8 @@ public sealed class PageSessionFrameTests
             previous = current;
             changes++;
             expected = expected == Blue ? Red : Blue;
-            (await session.NeedsRenderAsync()).Should().BeTrue($"the colour changed at {time} ms");
-            using var frame = await session.RenderAsync();
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue($"the colour changed at {time} ms");
+            using var frame = await session.ExportFrameAsync(CancellationToken.None);
             frame.GetPixel(10, 10).Should().Be(expected);
         }
 
@@ -810,25 +810,25 @@ public sealed class PageSessionFrameTests
             await RenderAsync(session);
             time += 50;
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse();
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
         }
 
         await SettleAsync();
         await session.ScrollAsync(10, 10, 0, 50);
-        (await session.NeedsRenderAsync()).Should().BeTrue("the page scrolled");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("the page scrolled");
         await SettleAsync();
         await session.ScrollToAsync(0, 0);
         await session.FocusAsync("#field");
-        (await session.NeedsRenderAsync()).Should().BeTrue("focus moved");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("focus moved");
         await SettleAsync();
         await session.TypeTextAsync("Hi");
-        (await session.NeedsRenderAsync()).Should().BeTrue("text was typed");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("text was typed");
         await SettleAsync();
         await session.ResizeAsync(new ViewportSize(210, 60));
-        (await session.NeedsRenderAsync()).Should().BeTrue("the viewport changed");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("the viewport changed");
         await SettleAsync();
         (await session.NavigateLoadedAsync(next)).IsOk.Should().BeTrue();
-        (await session.NeedsRenderAsync()).Should().BeTrue("a new page loaded");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("a new page loaded");
     }
 
     [TestMethod]
@@ -852,7 +852,7 @@ public sealed class PageSessionFrameTests
         foreach (var time in new long[] { 50, 100, 600, 1_200 })
         {
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse($"no value changed by {time} ms");
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse($"no value changed by {time} ms");
         }
     }
 
@@ -885,14 +885,14 @@ public sealed class PageSessionFrameTests
         await session.AdvanceAsync(clock, 100);
         await session.AdvanceAsync(clock, 200);
         await session.ClickAsync(60, 10);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
 
         await session.AdvanceAsync(clock, 250);
-        (await session.NeedsRenderAsync()).Should().BeFalse("the timer has not run");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse("the timer has not run");
         await session.AdvanceAsync(clock, 350);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the change is visible");
     }
 
@@ -911,12 +911,12 @@ public sealed class PageSessionFrameTests
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(clock, 10);
         (await session.ClickAsync("#text")).IsOk.Should().BeTrue();
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
 
         await session.AdvanceAsync(clock, 200);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the title text is on screen");
     }
 
@@ -936,7 +936,7 @@ public sealed class PageSessionFrameTests
         foreach (var time in new long[] { 100, 600, 1_200 })
         {
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse($"no animation runs at {time} ms");
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse($"no animation runs at {time} ms");
         }
     }
 
@@ -961,15 +961,15 @@ public sealed class PageSessionFrameTests
         await RenderAsync(session);
 
         await session.AdvanceAsync(clock, 200);
-        (await session.NeedsRenderAsync()).Should().BeTrue("the box is halfway");
-        using (var halfway = await session.RenderAsync())
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("the box is halfway");
+        using (var halfway = await session.ExportFrameAsync(CancellationToken.None))
         {
             halfway.GetPixel(5, 10).Should().Be(Blue);
             halfway.GetPixel(30, 10).Should().Be(Red);
         }
         await session.AdvanceAsync(clock, 500);
-        (await session.NeedsRenderAsync()).Should().BeTrue("the last frame differs from the one mid-transition");
-        using (var done = await session.RenderAsync())
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("the last frame differs from the one mid-transition");
+        using (var done = await session.ExportFrameAsync(CancellationToken.None))
         {
             done.GetPixel(30, 10).Should().Be(Blue);
             done.GetPixel(50, 10).Should().Be(Red);
@@ -977,7 +977,7 @@ public sealed class PageSessionFrameTests
         foreach (var time in new long[] { 600, 700, 1_300 })
         {
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse($"the transition ended before {time} ms");
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse($"the transition ended before {time} ms");
         }
     }
 
@@ -1020,14 +1020,14 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(300, 300), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.ClickAsync(250, 280);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
 
         await session.AdvanceAsync(clock, 50);
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
         await session.AdvanceAsync(clock, 150);
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the change is visible");
     }
 
@@ -1042,7 +1042,7 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(75, 8).Should().NotBe(White, "the thumb sits at the top of the right edge");
         frame.GetPixel(40, 8).Should().Be(White, "the bar paints only at the edge");
@@ -1057,11 +1057,11 @@ public sealed class PageSessionFrameTests
         var url = files.Write("tall.html", "<style>body{margin:0;height:300px}</style>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        using var rest = await session.RenderAsync();
+        using var rest = await session.ExportFrameAsync(CancellationToken.None);
 
         (await session.ScrollAsync(40, 30, 0, 500)).ScrollY.Should().Be(240);
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var scrolled = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var scrolled = await session.ExportFrameAsync(CancellationToken.None);
 
         scrolled.GetPixel(75, 50).Should().NotBe(White, "the thumb reaches the bottom of the track");
         scrolled.GetPixel(75, 8).Should().Be(White, "the thumb left the top");
@@ -1076,7 +1076,7 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         var bars = 0;
         var inBar = false;
@@ -1106,9 +1106,9 @@ public sealed class PageSessionFrameTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        using var rest = await session.RenderAsync();
+        using var rest = await session.ExportFrameAsync(CancellationToken.None);
         var state = await session.ScrollAsync(30, 30, 0, 100);
-        using var scrolled = await session.RenderAsync();
+        using var scrolled = await session.ExportFrameAsync(CancellationToken.None);
 
         state.ScrollY.Should().Be(100, "the body's auto applies to the viewport, and the body does not scroll itself");
         rest.GetPixel(10, 10).Should().Be(Red);
@@ -1127,7 +1127,7 @@ public sealed class PageSessionFrameTests
         var url = files.Write("hidden.html", "<style>" + style + "</style><div style=\"height:300px\"></div>");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         for (var y = 0; y < 60; y++)
         {
@@ -1154,7 +1154,7 @@ public sealed class PageSessionFrameTests
 
         var state = await session.ScrollAsync(10, 10, 0, 100);
         await session.AdvanceAsync(clock, 100);
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         state.ScrollY.Should().Be(0);
         if (script.Length > 0)
@@ -1209,7 +1209,7 @@ public sealed class PageSessionFrameTests
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await session.AdvanceAsync(clock, 100);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(10, 50).Should().Be(Red, "the body's used overflow is visible");
     }
@@ -1226,7 +1226,7 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(39, 12).Should().NotBe(White, "the thumb sits 2px inside the right padding edge at x 44");
         frame.GetPixel(39, 12).Should().NotBe(Blue, "the thumb is inside the border");
@@ -1250,7 +1250,7 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(2, 30).Should().Be(Blue, "the border is at the box edge");
         frame.GetPixel(51, 12).Should().NotBe(White, "the thumb sits 2px inside the right padding edge at x 56");
@@ -1270,16 +1270,14 @@ public sealed class PageSessionFrameTests
         await using var warm = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await warm.NavigateLoadedAsync(hover)).IsOk.Should().BeTrue();
         await warm.ScrollAsync(30, 30, 0, 100);
-        using (await warm.RenderAsync())
-        {
-        }
+        (await warm.BitmapOutput.AcquireAsync()).Dispose();
 
         await warm.MoveAsync(20, 26);
-        using var repainted = await warm.RenderAsync();
+        using var repainted = await warm.ExportFrameAsync(CancellationToken.None);
         await using var cold = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await cold.NavigateLoadedAsync(blue)).IsOk.Should().BeTrue();
         await cold.ScrollAsync(30, 30, 0, 100);
-        using var expected = await cold.RenderAsync();
+        using var expected = await cold.ExportFrameAsync(CancellationToken.None);
 
         repainted.GetPixel(30, 26).Should().Be(Blue, "the strip took its hover colour");
         repainted.GetPixel(55, 26).Should().NotBe(Blue, "the thumb paints over the strip");
@@ -1297,9 +1295,7 @@ public sealed class PageSessionFrameTests
         {
             (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
             await session.FocusAsync("#f");
-            using (await session.RenderAsync())
-            {
-            }
+            (await session.BitmapOutput.AcquireAsync()).Dispose();
         }
 
         for (var i = 0; i < 6; i++)
@@ -1310,16 +1306,14 @@ public sealed class PageSessionFrameTests
                 await session.TypeTextAsync("x");
             }
 
-            using (await stepped.RenderAsync())
-            {
-            }
+            (await stepped.BitmapOutput.AcquireAsync()).Dispose();
         }
 
-        using var last = await stepped.RenderAsync();
+        using var last = await stepped.ExportFrameAsync(CancellationToken.None);
 
         // A scale change, even to the same scale, paints the next frame whole.
         await once.SetDeviceScaleAsync(1);
-        using var expected = await once.RenderAsync();
+        using var expected = await once.ExportFrameAsync(CancellationToken.None);
 
         last.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the thumb follows the range the typing grew");
     }
@@ -1340,18 +1334,16 @@ public sealed class PageSessionFrameTests
         foreach (var time in new long[] { 0, 250 })
         {
             await warm.AdvanceAsync(warmClock, time);
-            using (await warm.RenderAsync())
-            {
-            }
+            (await warm.BitmapOutput.AcquireAsync()).Dispose();
         }
 
         await warm.AdvanceAsync(warmClock, 500);
-        using var animated = await warm.RenderAsync();
+        using var animated = await warm.ExportFrameAsync(CancellationToken.None);
         var coldClock = new ManualPageClock();
         await using var cold = new PageSession(coldClock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await cold.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await cold.AdvanceAsync(coldClock, 500);
-        using var expected = await cold.RenderAsync();
+        using var expected = await cold.ExportFrameAsync(CancellationToken.None);
 
         animated.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the thumb follows the range the animation grew");
     }
@@ -1372,7 +1364,7 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(30, 8).Should().Be(Blue, "the frame shows its document");
         frame.GetPixel(55, 8).Should().NotBe(Blue, "the frame's viewport thumb sits at the top of its right edge");
@@ -1440,12 +1432,12 @@ public sealed class PageSessionFrameTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(55, 30).Should().Be(Blue, "the vertical track shows without overflow");
         frame.GetPixel(30, 55).Should().Be(Blue, "the horizontal track shows without overflow");
         PngComparison.CountExact(frame, Red).Should().Be(0, "no axis can scroll, so no thumb shows");
-        (await session.NeedsRenderAsync()).Should().BeFalse("the track does not change at rest");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse("the track does not change at rest");
     }
 
     [TestMethod]
@@ -1463,7 +1455,7 @@ public sealed class PageSessionFrameTests
         {
             (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
             await session.FocusAsync("#f");
-            using var frame = await session.RenderAsync();
+            using var frame = await session.ExportFrameAsync(CancellationToken.None);
             PngComparison.CountExact(frame, Red).Should().Be(0, "the textarea cannot scroll yet");
             first = PngComparison.CountExact(frame, Blue);
         }
@@ -1476,14 +1468,12 @@ public sealed class PageSessionFrameTests
                 await session.TypeTextAsync("x");
             }
 
-            using (await stepped.RenderAsync())
-            {
-            }
+            (await stepped.BitmapOutput.AcquireAsync()).Dispose();
         }
 
-        using var last = await stepped.RenderAsync();
+        using var last = await stepped.ExportFrameAsync(CancellationToken.None);
         await once.SetDeviceScaleAsync(1);
-        using var expected = await once.RenderAsync();
+        using var expected = await once.ExportFrameAsync(CancellationToken.None);
 
         first.Should().BePositive("the track shows before the textarea can scroll");
         PngComparison.CountExact(last, Red).Should().BePositive("the thumb shows once the textarea can scroll");
@@ -1500,17 +1490,17 @@ public sealed class PageSessionFrameTests
         var small = files.Write("small.html", style + "#sc{height:30px}</style>" + content);
         await using var warm = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
         (await warm.NavigateLoadedAsync(hover)).IsOk.Should().BeTrue();
-        using (var before = await warm.RenderAsync())
+        using (var before = await warm.ExportFrameAsync(CancellationToken.None))
         {
             before.GetPixel(55, 50).Should().Be(Blue, "the track runs down the tall box");
         }
 
         await warm.MoveAsync(20, 10);
-        using var repainted = await warm.RenderAsync();
+        using var repainted = await warm.ExportFrameAsync(CancellationToken.None);
         await using var cold = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
         (await cold.NavigateLoadedAsync(small)).IsOk.Should().BeTrue();
         await cold.MoveAsync(20, 10);
-        using var expected = await cold.RenderAsync();
+        using var expected = await cold.ExportFrameAsync(CancellationToken.None);
 
         repainted.GetPixel(55, 50).Should().Be(White, "the track left the area the box no longer covers");
         repainted.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the frame matches a cold render of the small box");
@@ -1530,24 +1520,22 @@ public sealed class PageSessionFrameTests
         await using var warm = new PageSession(warmClock, new RenderOptions(new ViewportSize(100, 80), 16));
         (await warm.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await warm.AdvanceAsync(warmClock, 0);
-        using (var still = await warm.RenderAsync())
+        using (var still = await warm.ExportFrameAsync(CancellationToken.None))
         {
             still.GetPixel(55, 30).Should().Be(Blue, "the track shows before the box can scroll");
             PngComparison.CountExact(still, Red).Should().Be(0, "no thumb shows before the box can scroll");
         }
 
         await warm.AdvanceAsync(warmClock, 250);
-        using (await warm.RenderAsync())
-        {
-        }
+        (await warm.BitmapOutput.AcquireAsync()).Dispose();
 
         await warm.AdvanceAsync(warmClock, 500);
-        using var animated = await warm.RenderAsync();
+        using var animated = await warm.ExportFrameAsync(CancellationToken.None);
         var coldClock = new ManualPageClock();
         await using var cold = new PageSession(coldClock, new RenderOptions(new ViewportSize(100, 80), 16));
         (await cold.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
         await cold.AdvanceAsync(coldClock, 500);
-        using var expected = await cold.RenderAsync();
+        using var expected = await cold.ExportFrameAsync(CancellationToken.None);
 
         PngComparison.CountExact(animated, Red).Should().BePositive("the thumb shows once the box can scroll");
         animated.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the frame matches a cold render at the same time");
@@ -1555,8 +1543,8 @@ public sealed class PageSessionFrameTests
 
     private static async Task RenderAsync(PageSession session)
     {
-        using var frame = await session.RenderAsync();
-        (await session.NeedsRenderAsync()).Should().BeFalse("a render was just returned");
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse("a render was just returned");
     }
 
     private sealed class Pages : IDisposable

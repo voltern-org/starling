@@ -37,7 +37,7 @@ public sealed class InlineSvgComputedStyleTests
             <svg width="100" height="100"><rect width="100" height="100" fill="#ff0000" fill-opacity="1"/></svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(50, 50).Should().Be(White);
     }
 
@@ -51,7 +51,7 @@ public sealed class InlineSvgComputedStyleTests
             <svg width="100" height="100"><rect width="100" height="100" fill="#ff0000" fill-opacity="0"/></svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(50, 50).Should().Be(Red);
     }
 
@@ -66,7 +66,7 @@ public sealed class InlineSvgComputedStyleTests
             <rect width="100" height="100" fill="#ff0000"/></svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(25, 50).Should().Be(Red);
         frame.GetPixel(75, 50).Should().Be(White);
     }
@@ -91,14 +91,14 @@ public sealed class InlineSvgComputedStyleTests
             {{target}}
             <script>document.addEventListener('click', function(){ {{change}}; });</script>
             """);
-        using (var before = await session.RenderAsync())
+        using (var before = await session.ExportFrameAsync(CancellationToken.None))
         {
             before.GetPixel(60, 50).Should().Be(White);
         }
 
         await session.ClickAsync(10, 50);
 
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(60, 50).Should().Be(Red);
     }
 
@@ -117,7 +117,7 @@ public sealed class InlineSvgComputedStyleTests
             </g></svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(20, 50).Should().Be(Red);
         frame.GetPixel(17, 50).Should().Be(White, "a scaled stroke would reach 4 px out");
     }
@@ -134,7 +134,7 @@ public sealed class InlineSvgComputedStyleTests
             </svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         var red = 0;
         for (var y = 0; y < 100; y++)
         {
@@ -159,7 +159,7 @@ public sealed class InlineSvgComputedStyleTests
             <svg {svgAttributes}width="60" height="100"><rect width="30" height="100" fill="#ff0000"/></svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(45, 50).Should().Be(Red);
         frame.GetPixel(75, 50).Should().Be(White);
     }
@@ -177,7 +177,7 @@ public sealed class InlineSvgComputedStyleTests
             <svg width="100" height="100">{shape}</svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(25, 50).Should().Be(Red);
         frame.GetPixel(75, 50).Should().Be(White);
     }
@@ -192,7 +192,7 @@ public sealed class InlineSvgComputedStyleTests
             <svg width="100" height="100"><line x1="0" y1="50" x2="100" y2="50"/></svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(10, 50).Should().Be(Red, "the first dash covers 0 to 20");
         frame.GetPixel(30, 50).Should().Be(White, "the first gap covers 20 to 40");
     }
@@ -207,7 +207,7 @@ public sealed class InlineSvgComputedStyleTests
             <svg width="100" height="100"><rect width="100" height="100" fill="#ff0000"/></svg>
             """);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(50, 50).Should().Be(Blue);
     }
 
@@ -225,14 +225,14 @@ public sealed class InlineSvgComputedStyleTests
             });</script>
             """, clock);
         await session.ClickAsync(50, 50);
-        using (var before = await session.RenderAsync())
+        using (var before = await session.ExportFrameAsync(CancellationToken.None))
         {
             before.GetPixel(50, 50).Should().Be(Red);
         }
 
         await session.AdvanceAsync(clock, 100);
 
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(50, 50).Should().Be(Blue);
     }
 
@@ -245,14 +245,14 @@ public sealed class InlineSvgComputedStyleTests
             <style>rect{fill:#ff0000}svg:hover rect{fill:#0000ff}</style>
             <svg width="100" height="100"><rect width="100" height="100"/></svg>
             """);
-        using (var before = await session.RenderAsync())
+        using (var before = await session.ExportFrameAsync(CancellationToken.None))
         {
             before.GetPixel(50, 50).Should().Be(Red);
         }
 
         await session.MoveAsync(50, 50);
 
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(50, 50).Should().Be(Blue);
     }
 
@@ -269,13 +269,13 @@ public sealed class InlineSvgComputedStyleTests
         await session.AdvanceAsync(clock, 0);
 
         await session.AdvanceAsync(clock, 250);
-        using (var quarter = await session.RenderAsync())
+        using (var quarter = await session.ExportFrameAsync(CancellationToken.None))
         {
             ((int)quarter.GetPixel(50, 50).Item1).Should().BeCloseTo(64, 8);
         }
 
         await session.AdvanceAsync(clock, 750);
-        using var threeQuarters = await session.RenderAsync();
+        using var threeQuarters = await session.ExportFrameAsync(CancellationToken.None);
         ((int)threeQuarters.GetPixel(50, 50).Item1).Should().BeCloseTo(191, 8);
     }
 
@@ -293,7 +293,7 @@ public sealed class InlineSvgComputedStyleTests
 
         await session.AdvanceAsync(clock, 500);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         var box = frame.GetPixel(10, 10).Item1;
         ((int)box).Should().BeCloseTo(128, 8);
         ((int)frame.GetPixel(50, 30).Item1).Should().BeCloseTo(box, 2, "the shape and the box started together");
@@ -310,15 +310,13 @@ public sealed class InlineSvgComputedStyleTests
             <svg width="100" height="100"><line id=l x1="0" y1="50" x2="100" y2="50"/></svg>
             <script>document.addEventListener('click', function(){ document.getElementById('l').classList.add('wide'); });</script>
             """, clock);
-        using (await session.RenderAsync())
-        {
-        }
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         await session.ClickAsync(50, 50);
 
         await session.AdvanceAsync(clock, 500);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(50, 50 - 9).Should().Be(Red, "halfway the stroke is about 22px wide");
         frame.GetPixel(50, 50 - 14).Should().Be(White);
     }

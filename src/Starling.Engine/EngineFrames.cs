@@ -247,7 +247,7 @@ public sealed partial class StarlingEngine
             return Frame(element) is { } frame && ReferenceEquals(frame.Document, document) ? frame.ScriptLayout(container) : null;
         }
 
-        private DecodedImage? Paint(Element element, int width, int height, ScrollbarMode scrollbars)
+        private DocumentImage? Paint(Element element, int width, int height, ScrollbarMode scrollbars)
         {
             if (Frame(element) is not { } frame)
             {
@@ -338,7 +338,7 @@ public sealed partial class StarlingEngine
             private Starling.Layout.Incremental.LayoutSession? _layoutSession;
             private Task? _load;
             private int _loadedCount;
-            private (int Version, int Width, int Height, ScrollbarMode Scrollbars, DecodedImage Image)? _painted;
+            private (int Version, int Width, int Height, ScrollbarMode Scrollbars, DocumentImage Image)? _painted;
 
             // The layout of the container document, once the frame has a window.
             private BoxLayoutHost? _container;
@@ -488,7 +488,7 @@ public sealed partial class StarlingEngine
             /// <summary>The document laid out with the frame's content box as its viewport, with the
             /// scrollbars of <paramref name="scrollbars"/>. A frame that has not changed since its last
             /// paint in the same mode reuses that paint.</summary>
-            public DecodedImage Paint(int width, int height, ScrollbarMode scrollbars)
+            public DocumentImage Paint(int width, int height, ScrollbarMode scrollbars)
             {
                 var version = ContentVersion;
                 if (_painted is { } painted && painted.Version == version && painted.Width == width && painted.Height == height
@@ -504,10 +504,12 @@ public sealed partial class StarlingEngine
                 {
                     _layout.EnsureLaidOut();
                     var scroll = _scrollState.Root;
-                    var bitmap = _owner._engine._painter.PaintCpuViewport(
+                    var painter = _owner._engine._painter;
+                    var plan = painter.PlanViewport(
                         _layout.Materialized.Root, new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, width, height), _owner._rasterScale,
-                        _images, _webFonts, _scrollState, styleOverride: null, editing: null, paintOrder: null, overlay: null, scrollbars);
-                    var image = DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
+                        _images, _webFonts, _scrollState, null, null, null, null, scrollbars, null, null);
+                    var image = new DocumentImage(plan, painter.CreateBitmapDevice());
+                    _painted?.Image.Dispose();
                     _painted = (ContentVersion, width, height, scrollbars, image);
                     return image;
                 }
@@ -521,6 +523,7 @@ public sealed partial class StarlingEngine
             {
                 // Script of the document can outlive the frame; it then reads no layout.
                 _layout.Detach();
+                _painted?.Image.Dispose();
                 _images.Dispose();
                 _stylesheets.Dispose();
                 _webFonts.Dispose();

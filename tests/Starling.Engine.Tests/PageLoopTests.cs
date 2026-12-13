@@ -248,18 +248,18 @@ public sealed class PageLoopTests
         await using var session = await OpenAsync(server, "/page");
         (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
         await server.Requested("/held").WaitAsync(HangGuard);
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
 
         // No session call until the page has made its change.
         server.Release("/held");
         await server.Requested("/seen").WaitAsync(HangGuard);
-        var needed = await session.NeedsRenderAsync();
-        using var after = await session.RenderAsync();
+        var needed = await session.BitmapOutput.NeedsRenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
 
         (before.Rgba[^4], before.Rgba[^3], before.Rgba[^2]).Should().Be(((byte)255, (byte)255, (byte)255));
         needed.Should().BeTrue();
         (after.Rgba[^4], after.Rgba[^3], after.Rgba[^2]).Should().Be(((byte)0, (byte)128, (byte)0));
-        (await session.NeedsRenderAsync()).Should().BeFalse();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse();
     }
 
     [SpecFact]

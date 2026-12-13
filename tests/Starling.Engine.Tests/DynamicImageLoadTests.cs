@@ -152,7 +152,7 @@ public sealed class DynamicImageLoadTests
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
-        using (var before = await session.RenderAsync())
+        using (var before = await session.ExportFrameAsync(CancellationToken.None))
         {
             Pixel(before, 10, 10).Should().Be("255,255,255", "the image has not arrived");
         }
@@ -160,8 +160,8 @@ public sealed class DynamicImageLoadTests
         server.Release("/late.svg");
         await AdvanceUntilAsync(session, "#out", text => text == "loaded");
 
-        (await session.NeedsRenderAsync()).Should().BeTrue();
-        using var after = await session.RenderAsync();
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         Pixel(after, 10, 10).Should().Be("0,0,255");
         Pixel(after, 40, 10).Should().Be("255,255,255", "the image is 30px wide");
     }
@@ -194,7 +194,7 @@ public sealed class DynamicImageLoadTests
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
         (await TextAsync(session, "#out")).Should().Be("pending|false|true");
-        using (var during = await session.RenderAsync())
+        using (var during = await session.ExportFrameAsync(CancellationToken.None))
         {
             Pixel(during, 10, 10).Should().Be("255,0,0", "the current request keeps its image while the pending one loads");
         }
@@ -202,7 +202,7 @@ public sealed class DynamicImageLoadTests
         server.Release("/green.svg");
         (await AdvanceUntilAsync(session, "#out", text => text.StartsWith("swapped", StringComparison.Ordinal)))
             .Should().Be("swapped|true|true");
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         Pixel(after, 10, 10).Should().Be("0,128,0");
     }
 
@@ -653,14 +653,12 @@ public sealed class DynamicImageLoadTests
         {
             await session.WaitForResourceFetchesAsync(deadline.Token);
             await session.AdvanceAsync(ct: deadline.Token);
-            using (await session.RenderAsync(deadline.Token))
-            {
-                text = await TextAsync(session, "#out");
-            }
+            (await session.BitmapOutput.AcquireAsync(deadline.Token)).Dispose();
+            text = await TextAsync(session, "#out");
         }
 
         text.Should().Be($"done:0:{Side}");
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(deadline.Token);
         Pixel(frame, 10, 10).Should().Be("0,0,255", "the displayed background stays");
         Pixel(frame, 10, 30).Should().Be("255,0,0", "the displayed image stays");
         server.Hits("/keep.svg").Should().Be(1, "a displayed image is never released and fetched again");

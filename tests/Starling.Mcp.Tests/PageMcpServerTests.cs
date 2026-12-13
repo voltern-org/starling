@@ -220,14 +220,12 @@ public class PageMcpServerTests
     {
         await using var browser = await Browser.StartAsync();
         await browser.NavigateAsync("""<button id="b" onclick="this.textContent = 'Clicked'">Go</button>""");
-        using (await browser.Page.RenderAsync())
-        {
-        }
+        (await browser.Page.BitmapOutput.AcquireAsync()).Dispose();
 
         await browser.CallAsync("browser_click_selector", new JsonObject { ["selector"] = "#b" });
         await browser.CallAsync("browser_screenshot", new JsonObject());
 
-        (await browser.Page.NeedsRenderAsync()).Should().BeTrue();
+        (await browser.Page.BitmapOutput.NeedsRenderAsync()).Should().BeTrue();
     }
 
     [TestMethod]

@@ -57,7 +57,9 @@ internal sealed partial class PageView : UserControl
     /// <summary>Raised with the device pixels per CSS pixel of the display that shows the view.</summary>
     public event EventHandler<double>? ScaleChanged;
 
-    public void Present(RenderedBitmap frame) => _surface.Present(frame);
+    public void Present(IFrameLease<BitmapView> frame) => _surface.Present(frame);
+
+    public void ClearFrame() => _surface.ClearFrame();
 
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => ReportScale();
 
@@ -203,7 +205,13 @@ internal sealed partial class PageView : UserControl
         /// <summary>Device pixels per CSS pixel that frames are rendered at.</summary>
         public double DisplayScale { get; set; } = 1;
 
-        public void Present(RenderedBitmap frame)
+        public void ClearFrame()
+        {
+            _image?.Dispose();
+            _image = null;
+        }
+
+        public void Present(IFrameLease<BitmapView> frame)
         {
             ArgumentNullException.ThrowIfNull(frame);
 
@@ -226,26 +234,39 @@ internal sealed partial class PageView : UserControl
             canvas.DrawImage(image, SKRect.Create(image.Width / scale, image.Height / scale), Linear);
         }
 
-        // The frame owns a fresh buffer that nothing else writes, so the image borrows it pinned instead of copying.
-        // Skia may keep the image alive in a recorded picture after this control drops it; the release callback unpins then.
-        private static SKImage Wrap(RenderedBitmap frame)
+        // A recorded picture can outlive the control. Skia's last reader releases both the pin and the lease.
+        private static SKImage Wrap(IFrameLease<BitmapView> frame)
         {
-            var info = new SKImageInfo(frame.Width, frame.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
-            var pin = GCHandle.Alloc(frame.Rgba, GCHandleType.Pinned);
+            var view = frame.View;
+            var info = new SKImageInfo(view.Width, view.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+            if (!MemoryMarshal.TryGetArray(view.Rgba, out var pixels))
+            {
+                pixels = view.Rgba.ToArray();
+            }
+
+            var retained = frame.Retain();
+            GCHandle pin = default;
             try
             {
-                using var pixmap = new SKPixmap(info, pin.AddrOfPinnedObject(), info.RowBytes);
-                return SKImage.FromPixels(pixmap, static (_, context) => ((GCHandle)context!).Free(), pin)
+                pin = GCHandle.Alloc(pixels.Array, GCHandleType.Pinned);
+                using var pixmap = new SKPixmap(info, pin.AddrOfPinnedObject() + pixels.Offset, info.RowBytes);
+                return SKImage.FromPixels(pixmap, (_, _) => Release())
                     ?? throw new InvalidOperationException("Skia rejected the frame.");
             }
             catch
+            {
+                Release();
+                throw;
+            }
+
+            void Release()
             {
                 if (pin.IsAllocated)
                 {
                     pin.Free();
                 }
 
-                throw;
+                retained.Dispose();
             }
         }
     }

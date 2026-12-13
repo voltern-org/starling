@@ -16,8 +16,9 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     private const double MaxShadowOffset = 3e7;
 
     private readonly ImageSharpCanvasRasterizer _rasterizer;
-    private readonly byte[] _pixels;
+    private byte[] _pixels;
     private readonly bool _opaque;
+    private ImageVersion _version = ImageVersion.Create();
     private DecodedImage? _snapshot;
 
     public ImageSharpCanvasSurface(ImageSharpCanvasRasterizer rasterizer, int width, int height, bool opaque)
@@ -39,7 +40,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
     public int Height { get; }
 
-    public int Version { get; private set; }
+    public int Version => unchecked((int)(_version.Revision - 1));
 
     private Rectangle Bounds => new(0, 0, Width, Height);
 
@@ -108,7 +109,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         var sx = source.Width / destination.Width;
         var sy = source.Height / destination.Height;
         var userToImage = new CanvasMatrix(sx, 0, 0, sy, source.X - destination.X * sx, source.Y - destination.Y * sy);
-        var sampler = new CanvasSampler.ImageSampler(image, userToImage.Multiply(toUser), source.X, source.Y, source.Width, source.Height,
+        var sampler = new CanvasSampler.ImageSampler(image.BorrowPixels(), userToImage.Multiply(toUser), source.X, source.Y, source.Width, source.Height,
             repeatX: false, repeatY: false, state.ImageFilter, transparentOutside: false);
         Draw(shape.Bounds, area => CanvasCoverage.Fill(area, shape, IntersectionRule.NonZero), sampler, state);
     }
@@ -128,6 +129,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
         var coverage = CanvasCoverage.Fill(area, shape, IntersectionRule.NonZero);
         var clipCoverage = clip is null ? default : clip.Coverage.Span;
+        BeginWrite();
         for (var y = area.Top; y < area.Bottom; y++)
         {
             for (var x = area.Left; x < area.Right; x++)
@@ -162,19 +164,25 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
                 _pixels[o + 3] = alpha;
             }
         }
-
-        Touch();
     }
 
     public void ClearAll()
     {
-        Array.Clear(_pixels);
+        if (_snapshot is null)
+        {
+            Array.Clear(_pixels);
+        }
+        else
+        {
+            _pixels = new byte[_pixels.Length];
+            _snapshot = null;
+        }
+
+        _version = _version.Next();
         if (_opaque)
         {
             MakeOpaque(Bounds);
         }
-
-        Touch();
     }
 
     public CanvasClip IntersectClip(CanvasClip? current, CanvasPath path, CanvasFillRule rule)
@@ -223,6 +231,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             throw new ArgumentOutOfRangeException(nameof(width), "The rectangle must lie inside the bitmap.");
         }
 
+        BeginWrite();
         for (var row = 0; row < height; row++)
         {
             source.Slice(row * sourceStride, width * 4).CopyTo(_pixels.AsSpan(((y + row) * Width + x) * 4));
@@ -232,16 +241,20 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         {
             MakeOpaque(new Rectangle(x, y, width, height));
         }
-
-        Touch();
     }
 
-    public DecodedImage Snapshot() => _snapshot ??= DecodedImage.FromBuffer(Width, Height, (byte[])_pixels.Clone());
+    public DecodedImage Snapshot() => _snapshot ??= DecodedImage.FromSnapshot(Width, Height, _pixels, _version);
 
-    private void Touch()
+    private void BeginWrite()
     {
-        Version++;
-        _snapshot = null;
+        // A snapshot can outlive this surface, including after an OffscreenCanvas transfer.
+        if (_snapshot is not null)
+        {
+            _pixels = (byte[])_pixels.Clone();
+            _snapshot = null;
+        }
+
+        _version = _version.Next();
     }
 
     // An operator that clears the destination where the source is transparent
@@ -256,6 +269,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
     private void Draw(RectangleF deviceBounds, Func<Rectangle, CanvasCoverage> rasterize, CanvasSampler? sampler, CanvasDrawState state)
     {
+        using var image = sampler as CanvasSampler.ImageSampler;
         if (sampler is null || !(state.GlobalAlpha > 0))
         {
             DrawNothing(state);
@@ -317,13 +331,12 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 
     private void Composite(CanvasLayer layer, CanvasDrawState state)
     {
+        BeginWrite();
         CanvasCompositor.Composite(_pixels, Width, Height, layer, state.Composite, state.GlobalAlpha, state.Clip);
         if (_opaque)
         {
             MakeOpaque(CanvasCompositor.IsUnbounded(state.Composite) ? Bounds : Rectangle.Intersect(layer.Area, Bounds));
         }
-
-        Touch();
     }
 
     // An opaque bitmap shows every pixel over opaque black.

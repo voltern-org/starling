@@ -988,7 +988,7 @@ public sealed class EngineClientRectTests
 
     private static async Task<double> RedLeftEdgeAsync(PageSession session)
     {
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         for (var x = 0; x < frame.Width; x++)
         {
             if (frame.GetPixel(x, 10) == ((byte)255, (byte)0, (byte)0, (byte)255))

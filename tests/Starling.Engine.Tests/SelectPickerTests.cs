@@ -85,7 +85,7 @@ public sealed class SelectPickerTests
 
         await session.ClickAsync(70, 20);
         (await State(session)).Should().Be("open a");
-        using var open = await session.RenderAsync();
+        using var open = await session.ExportFrameAsync(CancellationToken.None);
         await session.ClickAsync(60, 65);
 
         (await State(session)).Should().Be("closed b");
@@ -119,7 +119,7 @@ public sealed class SelectPickerTests
 
         await session.MouseDownAsync(70, 20, MouseButton.Primary);
         await session.MoveAsync(60, 125);
-        using var highlighted = await session.RenderAsync();
+        using var highlighted = await session.ExportFrameAsync(CancellationToken.None);
         await session.MouseUpAsync(60, 125, MouseButton.Primary);
 
         highlighted.GetPixel(125, 126).Should().Be(Highlight, "the row under the pointer is highlighted");
@@ -237,7 +237,7 @@ public sealed class SelectPickerTests
         await using var session = await Open(top: 250);
 
         await session.ClickAsync(70, 260);
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(125, 139).Should().Be(Highlight, "the picker's first row, the selected a, starts 122px above the select");
         frame.GetPixel(125, 128).Should().NotBe(((byte)255, (byte)255, (byte)255, (byte)255), "the picker's top border");

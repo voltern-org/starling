@@ -27,9 +27,11 @@ public sealed class DecodedImage : ImageSource, IDisposable
     private volatile bool _disposed;
     private readonly bool _pooled;
     private readonly int _length;
+    private DecodedImage? _owner;
 
-    private DecodedImage(int width, int height, int intrinsicWidth, int intrinsicHeight, byte[] buffer, int length, bool pooled)
+    private DecodedImage(int width, int height, int intrinsicWidth, int intrinsicHeight, byte[] buffer, int length, bool pooled, ImageVersion version)
     {
+        Version = version;
         Width = width;
         Height = height;
         IntrinsicWidth = intrinsicWidth;
@@ -38,6 +40,9 @@ public sealed class DecodedImage : ImageSource, IDisposable
         _length = length;
         _pooled = pooled;
     }
+
+    /// <summary>Identifies these immutable pixels, including across canvas snapshots.</summary>
+    public ImageVersion Version { get; }
 
     /// <summary>Pixel-buffer width in pixels (the decoded bitmap's width).</summary>
     public int Width { get; }
@@ -86,6 +91,25 @@ public sealed class DecodedImage : ImageSource, IDisposable
     private ReadOnlyMemory<byte> PixelMemory => new(
         _buffer ?? throw new ObjectDisposedException(nameof(DecodedImage)), 0, _length);
 
+    /// <summary>Returns an independently disposable handle to this version without copying its pixels.</summary>
+    public DecodedImage Retain()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var handle = new DecodedImage(Width, Height, IntrinsicWidth, IntrinsicHeight, _buffer!, _length, pooled: false, Version);
+            // Even a retained handle can have outstanding readers when it is disposed.
+            var owner = _owner ?? this;
+            lock (owner._gate)
+            {
+                owner._readers++;
+                handle._owner = owner;
+            }
+
+            return handle;
+        }
+    }
+
     /// <summary>Keeps the source pixels available until the reader releases them.</summary>
     public BorrowedPixels BorrowPixels()
     {
@@ -105,8 +129,16 @@ public sealed class DecodedImage : ImageSource, IDisposable
 
         internal BorrowedPixels(DecodedImage image) => _image = image;
 
-        public ReadOnlyMemory<byte> Pixels => (Volatile.Read(ref _image)
-            ?? throw new ObjectDisposedException(nameof(BorrowedPixels))).PixelMemory;
+        private DecodedImage Image => Volatile.Read(ref _image)
+            ?? throw new ObjectDisposedException(nameof(BorrowedPixels));
+
+        public ImageVersion Version => Image.Version;
+
+        public int Width => Image.Width;
+
+        public int Height => Image.Height;
+
+        public ReadOnlyMemory<byte> Pixels => Image.PixelMemory;
 
         public void Dispose()
         {
@@ -154,7 +186,7 @@ public sealed class DecodedImage : ImageSource, IDisposable
             ArrayPool<byte>.Shared.Return(buffer);
             throw;
         }
-        return new DecodedImage(width, height, intrinsicWidth, intrinsicHeight, buffer, length, pooled: true);
+        return new DecodedImage(width, height, intrinsicWidth, intrinsicHeight, buffer, length, pooled: true, ImageVersion.Create());
     }
 
     /// <summary>
@@ -164,6 +196,11 @@ public sealed class DecodedImage : ImageSource, IDisposable
     /// on <see cref="Dispose"/>.
     /// </summary>
     public static DecodedImage FromBuffer(int width, int height, byte[] buffer)
+        => FromSnapshot(width, height, buffer, ImageVersion.Create());
+
+    /// <summary>Transfers a packed RGBA8888 buffer without copying. The producer must
+    /// use a new buffer and advance the version before changing any pixel.</summary>
+    public static DecodedImage FromSnapshot(int width, int height, byte[] buffer, ImageVersion version)
     {
         ArgumentNullException.ThrowIfNull(buffer);
         var length = CheckedLength(width, height);
@@ -174,7 +211,7 @@ public sealed class DecodedImage : ImageSource, IDisposable
                 nameof(buffer));
         }
 
-        return new DecodedImage(width, height, width, height, buffer, length, pooled: false);
+        return new DecodedImage(width, height, width, height, buffer, length, pooled: false, version);
     }
 
     private static int CheckedLength(int width, int height)
@@ -221,6 +258,8 @@ public sealed class DecodedImage : ImageSource, IDisposable
 
         var buffer = _buffer;
         _buffer = null;
+        _owner?.ReleaseReader();
+        _owner = null;
         if (buffer is not null && _pooled)
         {
             ArrayPool<byte>.Shared.Return(buffer);

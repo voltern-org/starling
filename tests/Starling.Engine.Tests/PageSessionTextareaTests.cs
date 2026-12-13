@@ -178,11 +178,11 @@ public sealed class PageSessionTextareaTests
             b</textarea>
             """, 300, 150);
 
-        var plain = await session.RenderAsync();
+        using var plain = await session.ExportFrameAsync(CancellationToken.None);
         await session.FocusAsync("#t");
-        var caretBelow = await session.RenderAsync();
+        using var caretBelow = await session.ExportFrameAsync(CancellationToken.None);
         await session.PressKeyAsync("ArrowUp");
-        var caretAbove = await session.RenderAsync();
+        using var caretAbove = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(plain, 0, 50, Dark).Should().BeGreaterThan(20, "the first line draws 'a'");
         Count(plain, 50, 100, Dark).Should().BeGreaterThan(20, "the second line draws 'b'");
@@ -206,7 +206,7 @@ public sealed class PageSessionTextareaTests
             <script>t = document.getElementById('t'); t.focus(); t.setSelectionRange(1, 6);</script>
             """, 300, 200);
 
-        var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         Count(frame, 0, 50, Blue).Should().BeGreaterThan(100, "'bc' on the first line");
         Count(frame, 50, 100, Blue).Should().BeGreaterThan(100, "'de' on the second line");

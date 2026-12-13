@@ -8,7 +8,7 @@ namespace Starling.Engine;
 
 public sealed partial class PageSession
 {
-    private FrameInputs? _renderedInputs;
+    private long _sceneRevision;
 
     // Includes hover changes applied to paint alone. A load's own layout samples no
     // animation or focus styles, so the first advance must still lay it out.
@@ -45,7 +45,7 @@ public sealed partial class PageSession
         {
             ValidateFrame(_options.Viewport, scale, nameof(scale));
             _options = _options with { DeviceScaleFactor = scale };
-            _retainedFrame = null;
+            ForgetScene();
             if (_page is null)
             {
                 return State();
@@ -59,22 +59,20 @@ public sealed partial class PageSession
             return State();
         }, ct);
 
-    /// <summary>The size <see cref="RenderAsync"/> will return, without painting. Works before the first navigation.</summary>
+    /// <summary>The output size without painting. Works before the first navigation.</summary>
     public Task<FramePixelSize> GetFrameSizeAsync(CancellationToken ct = default)
         => ReadAsync(FrameSize, ct);
 
-    /// <summary>
-    /// False only when the next <see cref="RenderAsync"/> would return the same pixels as the last one.
-    /// True after a navigation, resize, scale change, scroll, focus or style-relevant hover change, DOM change outside
-    /// unrendered elements such as <c>title</c> and <c>script</c>, or while an animation or transition
-    /// runs. An attribute write counts as a DOM change only when
-    /// <see cref="Document.AttributeAffectsRendering"/> holds for it. A script that runs every frame
-    /// without such a change leaves it false. False before any page has loaded.
-    /// </summary>
-    public Task<bool> NeedsRenderAsync(CancellationToken ct = default)
-        => ReadAsync(() => CurrentFrameInputs() != _renderedInputs, ct);
+    private void ForgetScene()
+    {
+        _retainedFrame?.Release();
+        _retainedFrame = null;
+    }
 
-    private RenderedBitmap PaintFrame()
+    private bool IsCurrent(long revision) => _retainedFrame is { } scene && scene.Revision == revision
+        && scene.Inputs == CurrentFrameInputs();
+
+    private RetainedFrame FreezeScene(long slotRevision, ImageVersion? slotVersion)
     {
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
@@ -88,8 +86,7 @@ public sealed partial class PageSession
         if (_retainedFrame is { } same && same.Inputs == inputs && ReferenceEquals(same.Root, page.Root)
             && same.DisplayListVersion == page.DisplayListVersion && damage is { Count: 0 } && _repaintControls.Count == 0)
         {
-            _renderedInputs = inputs;
-            return new RenderedBitmap(same.Width, same.Height, same.Pixels.ToArray());
+            return same;
         }
 
         var editing = ResolveEditingPaint(page);
@@ -97,15 +94,9 @@ public sealed partial class PageSession
         var pickerBounds = picker is null ? (Starling.Layout.Rect?)null
             : new Starling.Layout.Rect(picker.Bounds.X + viewport.X, picker.Bounds.Y + viewport.Y, picker.Bounds.Width, picker.Bounds.Height);
         var overlay = picker?.Paint(viewport.X, viewport.Y);
-        RenderedBitmap frame;
-        byte[]? pixels = null;
-
-        if (_retainedFrame is { } retained && RepaintChangedRegions(retained))
-        {
-            pixels = retained.Pixels;
-            frame = new RenderedBitmap(retained.Width, retained.Height, pixels.ToArray());
-        }
-        else if (_animationTree && editing is null && overlay is null)
+        RenderPlan plan;
+        var damageBase = _retainedFrame?.Revision == slotRevision ? slotVersion : null;
+        if (_animationTree && editing is null && overlay is null)
         {
             _displayList.ForgetPaintOrder();
             // A frame whose animations change only transforms, opacities, filters, clip paths and
@@ -114,59 +105,41 @@ public sealed partial class PageSession
             var changing = page.Style.Compositor.ElementsChangingOnly(Paint.DisplayList.DisplayListBuilder.IsPatchable);
             var damaged = changing ?? page.Style.Compositor.ElementsChangingOnly(InkBounded);
             var builtFrom = (page.DisplayListVersion, inputs with { Layout = inputs.Layout with { AnimationTimeMs = null } }, viewport);
-            if (AnimationDamage(page, inputs, damaged) is { } region && _retainedFrame is { } last
-                && last.Inputs.ScrollGeometryVersion == inputs.ScrollGeometryVersion
-                && _painter.RepaintCpuViewportRegion(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
-                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, last.Pixels, region, ScrollbarMode.Overlay))
-            {
-                pixels = last.Pixels;
-                frame = new RenderedBitmap(last.Width, last.Height, pixels.ToArray());
-            }
-            else
-            {
-                frame = _painter.PaintCpuViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
-                    page.WebFonts, page.ScrollState, page.FrameStyleLookup, ScrollbarMode.Overlay);
-            }
+            var region = AnimationDamage(page, inputs, damaged);
+            plan = _painter.PlanViewport(_displayList, builtFrom, changing, page.Root, viewport, scale, page.Images,
+                page.WebFonts, page.ScrollState, page.FrameStyleLookup, ScrollbarMode.Overlay, region, damageBase);
         }
         else
         {
             _animatedInk.Clear();
-            frame = _painter.PaintCpuViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay, ScrollbarMode.Overlay);
+            var region = _retainedFrame is { } retained ? ChangedRegion(retained) : null;
+            plan = _painter.PlanViewport(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
+                paintStyle, editing, _displayList, overlay, ScrollbarMode.Overlay, region, damageBase);
         }
 
-        if (pixels is null)
-        {
-            pixels = _retainedFrame?.Pixels is { } kept && kept.Length == frame.Rgba.Length ? kept : new byte[frame.Rgba.Length];
-            Buffer.BlockCopy(frame.Rgba, 0, pixels, 0, pixels.Length);
-        }
-
+        ForgetScene();
         _retainedFrame = new RetainedFrame(inputs, page.Root, page.DisplayListVersion,
             inputs.Editing.Selection.Control is { } control ? ControlScrollX(control.Element) : 0)
         {
-            Width = frame.Width,
-            Height = frame.Height,
-            Pixels = pixels,
+            Revision = ++_sceneRevision,
+            Plan = plan,
             PickerBounds = pickerBounds,
         };
 
         _repaintControls.Clear();
-        _renderedInputs = inputs;
-        return frame;
+        return _retainedFrame;
 
-        // Repaints in the retained pixels only what changed, when the changes allow it. A region the painter
-        // cannot repaint alone leaves the pixels partly repainted, and the full paint that follows replaces them all.
-        bool RepaintChangedRegions(RetainedFrame retained)
+        Starling.Layout.Rect? ChangedRegion(RetainedFrame retained)
         {
             if (damage is null || ChangedRects(page, retained, inputs, damage, pickerBounds) is not { } regions)
             {
-                return false;
+                return null;
             }
 
             KeepPaintOrder(retained, inputs, damage);
             if (regions.Count == 0)
             {
-                return true;
+                return new Starling.Layout.Rect(0, 0, 0, 0);
             }
 
             double left = double.PositiveInfinity, top = double.PositiveInfinity;
@@ -179,9 +152,7 @@ public sealed partial class PageSession
                 bottom = Math.Max(bottom, region.Y + region.Height);
             }
 
-            var bounds = new Starling.Layout.Rect(left, top, right - left, bottom - top);
-            return _painter.RepaintCpuViewportRegion(page.Root, viewport, scale, page.Images, page.WebFonts, page.ScrollState,
-                paintStyle, editing, _displayList, overlay, retained.Pixels, bounds, ScrollbarMode.Overlay);
+            return new Starling.Layout.Rect(left, top, right - left, bottom - top);
         }
     }
 
@@ -546,16 +517,28 @@ public sealed partial class PageSession
         }
     }
 
-    // The pixels of the last frame, with what it painted from. The frame owns no shared buffer:
-    // callers may change the bitmap a render returns.
+    // The session and each outstanding submission hold one reference. A new scene can
+    // replace this one while an output is still waiting for a target.
     private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, int DisplayListVersion,
         double TextScrollX)
     {
-        public required int Width { get; init; }
+        private int _references = 1;
+        public required long Revision { get; init; }
+        public required RenderPlan Plan { get; init; }
 
-        public required int Height { get; init; }
+        public RetainedFrame Retain()
+        {
+            Interlocked.Increment(ref _references);
+            return this;
+        }
 
-        public required byte[] Pixels { get; init; }
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _references) == 0)
+            {
+                Plan.Dispose();
+            }
+        }
 
         /// <summary>The page rect the frame painted a select picker over, or null.</summary>
         public required Starling.Layout.Rect? PickerBounds { get; init; }

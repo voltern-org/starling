@@ -110,15 +110,15 @@ public sealed class PageSessionTransitionTests
         var clock = new ManualPageClock();
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateLoadedAsync(url)).IsOk.Should().BeTrue();
-        using var loaded = await session.RenderAsync();
+        using var loaded = await session.ExportFrameAsync(CancellationToken.None);
 
         foreach (var time in new long[] { 0, 100, 300 })
         {
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse($"nothing changed by {time} ms");
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse($"nothing changed by {time} ms");
         }
 
-        using var later = await session.RenderAsync();
+        using var later = await session.ExportFrameAsync(CancellationToken.None);
         later.Rgba.AsSpan().SequenceEqual(loaded.Rgba).Should().BeTrue();
     }
 
@@ -139,7 +139,7 @@ public sealed class PageSessionTransitionTests
 
         await session.AdvanceAsync(clock, 0);
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(5, 5).Should().Be(Red, "the input has focus");
         frame.GetPixel(45, 25).Should().Be(Red, "the animation holds the box 40px to the right");
     }
@@ -151,24 +151,24 @@ public sealed class PageSessionTransitionTests
         await ShouldBeAtAsync(session, 0);
 
         await session.AdvanceAsync(clock, startMs + 100);
-        (await session.NeedsRenderAsync()).Should().BeTrue("the box is halfway");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("the box is halfway");
         await ShouldBeAtAsync(session, 20);
 
         await session.AdvanceAsync(clock, startMs + 200);
-        (await session.NeedsRenderAsync()).Should().BeTrue("the last frame differs from the one mid-transition");
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeTrue("the last frame differs from the one mid-transition");
         await ShouldBeAtAsync(session, 40);
 
         foreach (var time in new long[] { startMs + 250, startMs + 1_000 })
         {
             await session.AdvanceAsync(clock, time);
-            (await session.NeedsRenderAsync()).Should().BeFalse($"the transition ended before {time} ms");
+            (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse($"the transition ended before {time} ms");
         }
     }
 
     private static async Task ShouldBeAtAsync(PageSession session, int left)
     {
-        using var frame = await session.RenderAsync();
-        (await session.NeedsRenderAsync()).Should().BeFalse("a render was just returned");
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
+        (await session.BitmapOutput.NeedsRenderAsync()).Should().BeFalse("a render was just returned");
         if (left > 0)
         {
             frame.GetPixel(left - 2, 5).Should().Be(Blue, $"the box starts at {left}px");

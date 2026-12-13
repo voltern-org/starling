@@ -603,6 +603,8 @@ public sealed class CanvasContextTests
               out.push(copy instanceof ImageBitmap, copy.width + 'x' + copy.height, flipped.width + 'x' + flipped.height, cropped.width + 'x' + cropped.height);
               var target = document.createElement('canvas'); target.width = 8; target.height = 8;
               var t = target.getContext('2d');
+              t.drawImage(copy, 0, 0);
+              out.push(px(t, 0, 0), px(t, 1, 1));
               t.drawImage(flipped, 0, 0);
               out.push(px(t, 0, 0), px(t, 3, 3));
               t.clearRect(0, 0, 8, 8);
@@ -619,7 +621,7 @@ public sealed class CanvasContextTests
         page.PumpUntilIdle();
 
         page.Errors.Should().BeEmpty();
-        page.Log.Should().Equal("true|2x2|4x4|6x6|0,255,255|255,0,255|0,0,0|255,0,255|255|3x2|0|InvalidStateError|InvalidStateError");
+        page.Log.Should().Equal("true|2x2|4x4|6x6|255,0,255|0,255,255|0,255,255|255,0,255|0,0,0|255,0,255|255|3x2|0|InvalidStateError|InvalidStateError");
     }
 
     [SpecFact]
@@ -680,9 +682,9 @@ public sealed class CanvasContextTests
             out.push(px(target, 3, 2));
             var bitmap = oc.transferToImageBitmap();
             out.push(bitmap.width + 'x' + bitmap.height, px(ctx, 1, 1));
+            ctx.fillStyle = 'blue'; ctx.fillRect(0, 0, 1, 1);
             target.clearRect(0, 0, 10, 10); target.drawImage(bitmap, 0, 0);
             out.push(px(target, 0, 0));
-            ctx.fillStyle = 'blue'; ctx.fillRect(0, 0, 1, 1);
             oc.width = 2;
             out.push(oc.width, ctx.fillStyle, px(ctx, 0, 0));
             out.push(name(function () { new OffscreenCanvas(1, 1).transferToImageBitmap(); }));

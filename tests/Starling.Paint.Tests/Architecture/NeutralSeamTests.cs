@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Reflection;
 using AwesomeAssertions;
+using Starling.Common.Image;
 using Starling.Paint.Backend;
 
 namespace Starling.Paint.Tests.Architecture;
@@ -17,9 +18,9 @@ namespace Starling.Paint.Tests.Architecture;
 public sealed class NeutralSeamTests
 {
     [TestMethod]
-    public void Seam_types_expose_no_SixLabors_types()
+    public void Shared_planning_and_submission_do_not_require_a_graphics_backend_or_pixel_buffer()
     {
-        var asm = typeof(IPaintBackend).Assembly;
+        var asm = typeof(IRenderDevice<>).Assembly;
         var leaks = new SortedSet<string>(StringComparer.Ordinal);
 
         foreach (var t in asm.GetTypes())
@@ -65,7 +66,7 @@ public sealed class NeutralSeamTests
             }
         }
 
-        leaks.Should().BeEmpty("the neutral seam must not expose SixLabors types");
+        leaks.Should().BeEmpty("devices must be able to consume plans without backend selection or pixel access");
     }
 
     /// <summary>
@@ -86,15 +87,21 @@ public sealed class NeutralSeamTests
             return false; // compiler-generated
         }
 
-        return t.Namespace == "Starling.Paint.DisplayList"
+        return IsSharedPlan(t) || t == typeof(RenderServices)
+            || t.Namespace == "Starling.Paint.DisplayList"
             || (t.Namespace == "Starling.Paint.Backend" && !t.IsNested && t.IsInterface);
     }
+
+    private static bool IsSharedPlan(Type type) => type == typeof(IRenderDevice<>) || type == typeof(RenderPlan)
+        || type == typeof(RenderPass) || type == typeof(RenderClip);
 
     private static void Record(SortedSet<string> leaks, Type owner, string member, Type t)
     {
         foreach (var r in Flatten(t))
         {
-            if ((r.Namespace ?? "").StartsWith("SixLabors", StringComparison.Ordinal))
+            if ((r.Namespace ?? "").StartsWith("SixLabors", StringComparison.Ordinal)
+                || IsSharedPlan(owner) && (r == typeof(RenderedBitmap) || r == typeof(BitmapView) || r == typeof(byte)
+                    || r == typeof(PaintBackendKind) || r == typeof(PaintBackendSelector) || r == typeof(ImageSharpBackend)))
             {
                 leaks.Add($"{owner.Name}.{member} => {r.Name}");
             }

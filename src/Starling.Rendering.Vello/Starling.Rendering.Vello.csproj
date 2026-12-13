@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>Optional Vello CPU and wgpu rendering devices for Starling.Engine.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/native/target/**</DefaultItemExcludes>
+    <NativeExtension Condition="$([MSBuild]::IsOSPlatform('OSX'))">dylib</NativeExtension>
+    <NativeExtension Condition="$([MSBuild]::IsOSPlatform('Linux'))">so</NativeExtension>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Starling.Engine/Starling.Engine.csproj" PrivateAssets="all" />
+    <ProjectReference Include="../Starling.Package/Starling.Package.csproj" />
+    <None Include="../../docs/packages/Starling.Rendering.Vello.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../NOTICE;../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" />
+    <None Condition="'$(VelloRuntimeAssets)' != ''" Include="$(VelloRuntimeAssets)/**/libstarling_vello*.*"
+          Pack="true" PackagePath="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)" />
+    <None Include="Cpu/native/target/release/libstarling_vello_cpu.$(NativeExtension);Gpu/native/target/release/libstarling_vello.$(NativeExtension)"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(NETCoreSdkRuntimeIdentifier)/native/" />
+  </ItemGroup>
+  <Target Name="BuildNativeRenderers" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(NativeExtension)' == ''" Text="Build the native Vello libraries on Linux or macOS." />
+    <Exec Command="cargo build --release --locked --manifest-path Cpu/native/Cargo.toml --target-dir Cpu/native/target" />
+    <Exec Command="cargo build --release --locked --manifest-path Gpu/native/Cargo.toml --target-dir Gpu/native/target" />
+  </Target>
+</Project>

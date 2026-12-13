@@ -64,7 +64,11 @@ public sealed partial class MainPage : Page
             Loaded += (_, _) => _page.Focus(FocusState.Programmatic);
         }
 
-        _window.Closed += (_, _) => _ = _host.DisposeAsync().AsTask();
+        _window.Closed += (_, _) =>
+        {
+            _ = _host.DisposeAsync().AsTask();
+            _page.ClearFrame();
+        };
     }
 
     private void Navigate(string text)

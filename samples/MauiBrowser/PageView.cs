@@ -11,7 +11,16 @@ internal sealed class PageView : View
     /// <summary>Raised with the device pixels per CSS pixel of the display that shows the view.</summary>
     public event EventHandler<double>? ScaleChanged;
 
-    public void Present(RenderedBitmap frame) => Handler?.Invoke(nameof(Present), frame);
+    public bool Present(RenderedBitmap frame)
+    {
+        if (Handler is not { } handler)
+        {
+            return false;
+        }
+
+        handler.Invoke(nameof(Present), frame);
+        return true;
+    }
 
     internal void Raise(BrowserInput input) => Input?.Invoke(this, input);
 

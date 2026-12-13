@@ -35,12 +35,12 @@ public sealed class PageSessionFrameRenderTests
         var clock = new ManualPageClock();
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         before.GetPixel(10, 10).Should().Be(Blue);
 
         await session.ClickAsync("#remove");
         (await session.AdvanceAsync(clock, 16)).Title.Should().Be("cross-origin");
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         after.GetPixel(10, 10).Should().Be(Red);
     }
 
@@ -56,7 +56,7 @@ public sealed class PageSessionFrameRenderTests
             """, "Content-Security-Policy: object-src 'none'; frame-src 'self'\r\n");
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(10, 10).Should().Be(Red);
         origins.Requests.Should().NotContain("/blocked.html");
@@ -79,7 +79,7 @@ public sealed class PageSessionFrameRenderTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(39, 15).Should().Be(Blue);
         frame.GetPixel(40, 15).Should().Be(White);
         frame.GetPixel(39, 45).Should().Be(Red);
@@ -97,7 +97,7 @@ public sealed class PageSessionFrameRenderTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(5, 5).Should().Be(Red);
         frame.GetPixel(50, 25).Should().Be(Blue);
@@ -114,7 +114,7 @@ public sealed class PageSessionFrameRenderTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(50, 25).Should().Be(Blue);
     }
@@ -134,9 +134,9 @@ public sealed class PageSessionFrameRenderTests
         var clock = new ManualPageClock();
         await using var session = new PageSession(clock, new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
-        using var before = await session.RenderAsync();
+        using var before = await session.ExportFrameAsync(CancellationToken.None);
         await session.ClickAsync(150, 25);
-        (await session.RenderAsync()).Dispose();
+        (await session.BitmapOutput.AcquireAsync()).Dispose();
 
         var advanced = await session.AdvanceAsync(clock, 0);
         for (var time = 500; time <= 5000 && advanced.Title != "fired"; time += 500)
@@ -145,8 +145,8 @@ public sealed class PageSessionFrameRenderTests
         }
 
         advanced.Title.Should().Be("fired");
-        var needsRender = await session.NeedsRenderAsync();
-        using var after = await session.RenderAsync();
+        var needsRender = await session.BitmapOutput.NeedsRenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
 
         before.GetPixel(50, 25).Should().Be(Blue);
         needsRender.Should().BeTrue("the frame's document changed");
@@ -166,7 +166,7 @@ public sealed class PageSessionFrameRenderTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(95, 25).Should().Be(Blue, "the CSS width of 100px is the frame's viewport, not its width attribute");
     }
@@ -183,7 +183,7 @@ public sealed class PageSessionFrameRenderTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16) { DeviceScaleFactor = 2 });
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(1, 1).Should().Be(Red);
         frame.GetPixel(2, 2).Should().Be(Blue);
@@ -202,7 +202,7 @@ public sealed class PageSessionFrameRenderTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
         (await session.NavigateLoadedAsync(parent)).IsOk.Should().BeTrue();
 
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
 
         frame.GetPixel(50, 25).Should().Be(White);
     }

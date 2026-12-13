@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Image;
 using Starling.Layout.Text;
 using Starling.Paint.Backend;
 
@@ -14,7 +15,7 @@ internal sealed class NeutralStubBackendFactory : IPaintBackendFactory
 {
     public PaintBackendKind Kind => PaintBackendKind.NeutralStub;
 
-    public IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts, PaintCaches caches)
+    public IRenderDevice<BitmapView> CreateBitmapDevice(FontResolver fonts, Func<FontFaceRegistry?, PaintCaches> cachesFor)
         => new NeutralStubPaintBackend();
 
     public ITextMeasurer CreateMeasurer(FontResolver fonts, FontFaceRegistry? webFonts)

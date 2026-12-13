@@ -56,9 +56,9 @@ internal sealed class PageView : Control
     }
 
     /// <summary>Shows a frame of <paramref name="scale"/> device pixels per CSS pixel. Null clears the view.</summary>
-    public void Present(RenderedBitmap? frame, double scale)
+    public void Present(BitmapView? view, double scale)
     {
-        if (frame is null)
+        if (view is not { } frame)
         {
             _frame?.Dispose();
             _frame = null;
@@ -77,9 +77,14 @@ internal sealed class PageView : Control
         using (var buffer = _frame.Lock())
         {
             var row = frame.Width * 4;
+            if (!MemoryMarshal.TryGetArray(frame.Rgba, out var pixels))
+            {
+                pixels = frame.Rgba.ToArray();
+            }
+
             for (var y = 0; y < frame.Height; y++)
             {
-                Marshal.Copy(frame.Rgba, y * row, buffer.Address + (y * buffer.RowBytes), row);
+                Marshal.Copy(pixels.Array!, pixels.Offset + (y * row), buffer.Address + (y * buffer.RowBytes), row);
             }
         }
         InvalidateVisual();

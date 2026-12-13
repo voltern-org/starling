@@ -166,7 +166,7 @@ public sealed class InlineSvgHitTests
             """);
 
         await session.MoveAsync(25, 50);
-        using var frame = await session.RenderAsync();
+        using var frame = await session.ExportFrameAsync(CancellationToken.None);
         frame.GetPixel(25, 50).Should().Be(Blue);
         frame.GetPixel(75, 50).Should().Be(Red);
     }

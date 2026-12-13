@@ -98,6 +98,7 @@ public sealed class ClipPathPaintTests
     /// the four extreme corners (which lie outside the 40px circle) must be white.
     /// </summary>
     [TestMethod]
+    [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#basic-shape-functions", section: "3.1")]
     public void Circle_clip_leaves_center_red_and_corners_transparent()
     {
         var refBox = new LayoutRect(0, 0, 100, 100);
@@ -119,6 +120,7 @@ public sealed class ClipPathPaintTests
         bmp.GetPixel(50, 50).Should().Be(
             ((byte)255, (byte)0, (byte)0, (byte)255),
             "the center of the circle clip must be painted red");
+        bmp.GetPixel(80, 50).Should().Be(bmp.GetPixel(50, 50), "the clip radius is 40px, not its diameter");
 
         // Extreme corner at (2, 2) — outside the 40px circle, must stay white.
         var (r, g, b, _) = bmp.GetPixel(2, 2);

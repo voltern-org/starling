@@ -5,7 +5,6 @@ using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
-using SixLabors.ImageSharp.Drawing.Processing.Backends;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Transforms;
@@ -26,7 +25,7 @@ namespace Starling.Paint.Backend;
 /// Cross-platform paint backend that replays a <see cref="DisplayList"/> through
 /// ImageSharp.Drawing's canvas API. Supports two destinations: the CPU
 /// rasterizer (<c>Image&lt;Rgba32&gt;</c>) and the WebGPU render target in
-/// <see cref="WebGPURenderTarget"/>, selected via
+/// the experimental adapter, selected via
 /// <c>STARLING_PAINT_BACKEND=imagesharp-webgpu</c>. Both destinations consume
 /// the same display-list replay because each exposes a <see cref="DrawingCanvas"/>.
 /// </summary>
@@ -47,7 +46,7 @@ namespace Starling.Paint.Backend;
 /// with the face layout measured.
 /// </para>
 /// </remarks>
-internal sealed partial class ImageSharpBackend : IPaintBackend
+internal sealed partial class ImageSharpBackend : IDisposable
 {
     private readonly IResampler _resampler = KnownResamplers.Bicubic;
 
@@ -67,7 +66,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly FontFaceRegistry? _webFonts;
     private readonly bool _useWebGpu;
     private readonly FontSelector _fontSelector;
-    private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
     {
@@ -126,63 +124,29 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         Activity.Current?.SetTag("raster.scale", scale);
         Activity.Current?.SetTag("raster.items", list.Items.Count);
 
-        if (_useWebGpu && (width > MaxWebGpuTextureDimension || height > MaxWebGpuTextureDimension))
+#if !STARLING_CPU_ONLY
+        if (_useWebGpu)
         {
-            ThrowWebGpuTargetOversized(width, height);
+            return RenderWebGpu(list, width, height, scale, viewportTransform);
         }
-
-        return _useWebGpu
-            ? RenderWebGpu(list, width, height, scale, viewportTransform)
-            : RenderCpu(list, width, height, scale, viewportTransform);
+#endif
+        return RenderCpu(list, width, height, scale, viewportTransform);
     }
 
     /// <summary>Device pixels covering <paramref name="length"/> CSS pixels at <paramref name="scale"/>, rounded up.</summary>
     internal static int DeviceExtent(double length, float scale) => (int)Math.Ceiling(length * scale);
 
-    // 8192 is WebGPU's guaranteed minimum maxTextureDimension2D. Larger
-    // surfaces can fail texture creation on constrained adapters, and wgpu's
-    // default uncaptured-error handler aborts the process before C# can catch
-    // anything, so detect the overflow before allocating a texture.
-    private const int MaxWebGpuTextureDimension = 8192;
-
-    private static void ThrowWebGpuTargetOversized(int width, int height)
-    {
-        // wgpu's default uncaptured-error handler aborts the process when
-        // texture creation exceeds maxTextureDimension2D. GPU sessions are
-        // strict: an oversize texture is a render failure, not a CPU fallback.
-        Activity.Current?.SetTag("raster.webgpu.failure_reason", "exceeds_max_texture_dimension");
-        throw new InvalidOperationException(
-            $"WebGPU paint target {width}x{height} exceeds the supported " +
-            $"{MaxWebGpuTextureDimension}x{MaxWebGpuTextureDimension} texture limit.");
-    }
-
-    private static void EnsureWebGpuAvailable()
-    {
-        // Probe the WebGPU environment before constructing a render target so a
-        // missing or blocked wgpu-native binary reports a clear error.
-        var probe = _webGpuAvailability.Value;
-        if (probe != WebGPUEnvironmentError.Success)
-        {
-            throw new InvalidOperationException(
-                $"WebGPU paint backend requested via STARLING_PAINT_BACKEND=imagesharp-webgpu, " +
-                $"but WebGPUEnvironment.ProbeAvailability returned {probe}. " +
-                Environment.NewLine + Environment.NewLine +
-                "Common causes: the wgpu-native library was not copied into the runtime layout " +
-                "(check runtimes/<rid>/native/libwgpu_native.{dylib,so} in the app bundle), " +
-                "no compatible GPU adapter is visible to the process, or a sandbox blocks " +
-                "Metal/Vulkan/D3D12 access. Fall back to STARLING_PAINT_BACKEND=imagesharp " +
-                "to use the pure-CPU rasterizer.");
-        }
-    }
-
-    /// <summary>Rasterizes <paramref name="list"/> on the CPU over the whole <paramref name="viewport"/> and
+    /// <summary>Rasterizes <paramref name="plan"/> on the CPU over the whole viewport and
     /// copies only the device pixel rows <paramref name="top"/> to <paramref name="bottom"/> and columns
     /// <paramref name="left"/> to <paramref name="right"/>, ends exclusive, into <paramref name="target"/>,
     /// an RGBA buffer the size of the viewport.</summary>
-    internal void RenderCpuInto(PaintList list, LayoutRect viewport, float scale, byte[] target, int left, int top, int right, int bottom)
+    internal void RenderCpuInto(RenderPlan plan, byte[] target, int left, int top, int right, int bottom)
     {
-        var width = DeviceExtent(viewport.Width, scale);
-        var height = DeviceExtent(viewport.Height, scale);
+        var list = plan.List;
+        var viewport = plan.Viewport;
+        var scale = plan.Scale;
+        var width = plan.Extent.Width;
+        var height = plan.Extent.Height;
         using var image = new Image<Rgba32>(width, height, new Rgba32(255, 255, 255, 255));
         using (var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) })
         {
@@ -222,7 +186,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 && fill.Bounds.X == 0 && fill.Bounds.Y == 0
                 && (double)((float)fill.Bounds.Width * scale) == width && (double)((float)fill.Bounds.Height * scale) == height)
             {
-                MemoryMarshal.Cast<byte, Rgba32>(pixels).Fill(new Rgba32(fill.Color.R, fill.Color.G, fill.Color.B, 255));
+                MemoryMarshal.Cast<byte, Rgba32>(pixels.AsSpan()).Fill(new Rgba32(fill.Color.R, fill.Color.G, fill.Color.B, 255));
                 start = 1;
             }
             else
@@ -259,95 +223,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
     }
 
-    // GPU path: WebGPURenderTarget allocates an offscreen surface and exposes
-    // the same DrawingCanvas API as the CPU path, so display-list replay stays
-    // shared. The target starts transparent, so clear it to opaque white to
-    // match the CPU image allocation.
-    private RenderedBitmap RenderWebGpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform)
-    {
-        EnsureWebGpuAvailable();
-
-        WebGPURenderTarget target;
-        using (StarlingTelemetry.Span("paint", "raster.context_init"))
-        {
-            target = new WebGPURenderTarget(width, height);
-        }
-
-        using (target)
-        {
-            // The WebGPU page surface cannot be read mid-replay, so a backdrop
-            // that reads it is skipped.
-            using var pendingImageSources = new DisposableBag { Backdrops = PlanBackdrops(list.Items) };
-            pendingImageSources.Backdrops?.Frames.Add(new SurfaceFrame(null, null, Inline: false, Matrix3x2.Identity));
-
-            DrawingCanvas canvas;
-            using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
-            {
-                canvas = target.CreateCanvas();
-            }
-
-            using (canvas)
-            using (StarlingTelemetry.Span("paint", "raster.command_record"))
-            {
-                // Flush seals queued commands into the canvas timeline so the GPU
-                // pipeline executes before ReadbackImage samples the texture.
-                // Without it, readback races the (un)submitted command buffer and
-                // returns the initial clear color.
-                ReplayList(canvas, list, width, height, scale, viewportTransform,
-                    clearWhite: true, pendingImageSources, flush: true);
-            }
-
-            byte[] pixels;
-            using (StarlingTelemetry.Span("paint", "raster.readback"))
-            {
-                using var image = target.ReadbackImage<Rgba32>();
-                pixels = new byte[checked(width * height * 4)];
-                image.CopyPixelDataTo(pixels);
-            }
-
-            return new RenderedBitmap(width, height, pixels);
-        }
-    }
-
-    /// <summary>
-    /// Shared display-list replay: optionally clears to opaque white, applies the
-    /// viewport (scroll) transform, walks every <see cref="DisplayItem"/> through
-    /// <see cref="Apply"/>, then optionally flushes the GPU timeline. The offscreen
-    /// GPU and CPU renders both funnel through here so the exact same geometry
-    /// reaches every destination. <paramref name="pendingImageSources"/> is owned by
-    /// the caller and must outlive rasterization (DrawImage records the source and
-    /// samples it when the canvas timeline executes).
-    /// </summary>
-    private void ReplayList(DrawingCanvas canvas, PaintList list, int width, int height, float scale, Matrix2D viewportTransform, bool clearWhite, DisposableBag pendingImageSources, bool flush)
-    {
-        if (clearWhite)
-        {
-            canvas.Clear(Brushes.Solid(Color.White), new Rectangle(0, 0, width, height));
-        }
-
-        var transforms = new Stack<Matrix2D>();
-        transforms.Push(viewportTransform);
-        canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(viewportTransform, scale) });
-
-        var target = new LayoutRect(0, 0, width / scale, height / scale);
-        var items = list.Items;
-        // Use index-based loop so PushMask can jump past its matching PopMask.
-        var idx = 0;
-        while (idx < items.Count)
-        {
-            idx = ApplyAt(canvas, items, idx, scale, pendingImageSources, transforms, target);
-        }
-
-        canvas.Restore();
-
-        if (flush)
-        {
-            using (StarlingTelemetry.Span("paint", "raster.flush"))
-            {
-                canvas.Flush();
-            }
-        }
-    }
 
     /// <summary>
     /// Applies item at <paramref name="idx"/> to <paramref name="canvas"/> and
@@ -955,7 +830,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 }
                 break;
             case DrawBorderSides borderSides:
-                DrawBorderSides(canvas, borderSides);
+                DrawBorderSides(new PathTarget(canvas), borderSides);
                 break;
             case DrawBoxShadow shadow:
                 if (!BoxShadowIntersectsTarget(shadow, transforms.Peek(), target))
@@ -972,7 +847,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 DrawTextShadow(canvas, shadow, transforms.Peek(), scale, target, pendingImageSources);
                 break;
             case DrawTextDecoration decoration:
-                DrawTextDecoration(canvas, decoration);
+                DrawTextDecoration(new PathTarget(canvas), decoration, _fontSelector);
                 break;
             case DrawImage img:
                 DrawImage(canvas, img, scale, transforms.Peek(), target, pendingImageSources);
@@ -1050,7 +925,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     {
         ClipShape.RoundedBox { Radii.IsZero: true } box => new RectanglePolygon((float)box.Bounds.X, (float)box.Bounds.Y, (float)box.Bounds.Width, (float)box.Bounds.Height),
         ClipShape.RoundedBox box => BuildRoundedRectPath(box.Bounds, box.Radii),
-        ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)e.RadiusX, (float)e.RadiusY),
+        ClipShape.Ellipse e => new EllipsePolygon((float)e.CenterX, (float)e.CenterY, (float)(2 * e.RadiusX), (float)(2 * e.RadiusY)),
         ClipShape.Polygon polygon => ToPath(polygon),
         ClipShape.Union union => Combine(union.Parts, BooleanOperation.Union),
         ClipShape.Intersection both => Combine([both.First, both.Second], BooleanOperation.Intersection),
@@ -1319,7 +1194,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     // ---- CSS Text Decoration 3 (wp:M5-css-15) ----
 
-    private void DrawTextDecoration(DrawingCanvas canvas, DrawTextDecoration d)
+    internal static void DrawTextDecoration(PathTarget canvas, DrawTextDecoration d, FontSelector fonts)
     {
         if (d.Width <= 0 || d.Lines == TextDecorationLines.None)
         {
@@ -1327,7 +1202,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var size = (float)d.FontSize;
-        var font = ResolveFont(d.Font, size);
+        var font = fonts.Resolve(d.Font, size);
         var fm = font.FontMetrics;
         var unitsScale = fm.UnitsPerEm > 0 ? size / (float)fm.UnitsPerEm : size / 1000f;
 
@@ -1379,7 +1254,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
     }
 
-    private static void DrawDecorationLine(DrawingCanvas canvas, float x0, float x1, float y, float thickness, Color color, TextDecorationStyleKind style)
+    private static void DrawDecorationLine(PathTarget canvas, float x0, float x1, float y, float thickness, Color color, TextDecorationStyleKind style)
     {
         var w = Math.Max(0.5f, thickness);
         switch (style)
@@ -2348,7 +2223,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// the curve). One path is built per side, so a dashed side costs a single
     /// fill regardless of dash count.
     /// </summary>
-    private static void DrawBorderSides(DrawingCanvas canvas, DrawBorderSides b)
+    internal static void DrawBorderSides(PathTarget canvas, DrawBorderSides b)
     {
         var x = (float)b.Bounds.X;
         var y = (float)b.Bounds.Y;
@@ -2444,7 +2319,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// two strokes each one third of the width with the middle third empty.
     /// All segments of a side land in one path, so the side costs one fill.
     /// </summary>
-    private static void DrawBorderSideRun(DrawingCanvas canvas, bool horizontal, float a0, float a1, float edge, float inward, float thickness, Color color, BorderSideStyle style)
+    private static void DrawBorderSideRun(PathTarget canvas, bool horizontal, float a0, float a1, float edge, float inward, float thickness, Color color, BorderSideStyle style)
     {
         var run = a1 - a0;
         if (run <= 0 || thickness <= 0)
@@ -2555,7 +2430,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// from the centre toward the box corner (−1,−1 = top-left). The pen is
     /// as wide as the wider adjacent painted side.
     /// </summary>
-    private static void DrawSolidCornerArc(DrawingCanvas canvas, float cx, float cy, float rx, float ry, float sx, float sy, bool hPainted, bool vPainted, float hW, float vW, CssColor hColor, CssColor vColor)
+    private static void DrawSolidCornerArc(PathTarget canvas, float cx, float cy, float rx, float ry, float sx, float sy, bool hPainted, bool vPainted, float hW, float vW, CssColor hColor, CssColor vColor)
     {
         if (!hPainted && !vPainted)
         {

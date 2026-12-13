@@ -18,6 +18,17 @@
     <ProjectReference Include="..\Starling.Css\Starling.Css.csproj" />
   </ItemGroup>
   <Import Project="PaintDependencies.props" />
+  <ItemGroup Condition="'$(StarlingCpuOnly)' != 'true'">
+    <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(StarlingCpuOnly)' == 'true'">
+    <DefineConstants>$(DefineConstants);STARLING_CPU_ONLY</DefineConstants>
+    <OutputPath>bin/$(Configuration)/cpu/</OutputPath>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Configuration)/cpu/</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StarlingCpuOnly)' == 'true'">
+    <Compile Remove="Backend/ImageSharp/ImageSharpBackend.WebGpu.cs" />
+  </ItemGroup>
   <ItemGroup>
     <!-- Bundled fonts. EmbeddedResource (not None+CopyToOutputDirectory) so the
          font ships inside Starling.Paint.dll and survives single-file publish

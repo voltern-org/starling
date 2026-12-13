@@ -1,6 +1,6 @@
 # Goo browser sample
 
-A small [Goo](https://github.com/obselate/goo) browser shell over `PageSession`. It has back, forward, reload or stop, and an address bar. Goo draws the window with Vulkan. It has been run on macOS on Apple silicon only.
+A small [Goo](https://github.com/obselate/goo) browser shell over `PageSession`. It has back, forward, reload or stop, and an address bar. Goo draws the window with Vulkan. The sample has run on macOS on Apple silicon and Linux with Wayland. Goo needs a Wayland session on Linux. It cannot start on X11 alone.
 
 ## Run
 
@@ -39,7 +39,7 @@ The times are with the engine projects already built. The script rebuilds when t
 
 ## Limits
 
-- The host advances the page about 30 times a second. It paints only when `NeedsRenderAsync` reports a changed frame.
-- Each new frame is copied and uploaded to the GPU as a new image.
+- The host advances the page about 30 times a second. `PresentIfChangedAsync` delivers only changed frames.
+- Goo uploads a premultiplied copy of each borrowed bitmap as a new GPU image.
 - Wheel input scrolls 100 CSS pixels for each wheel unit Goo reports. This has not been tuned for trackpads.
 - Goo ships a .NET 10 library. The sample runs it on .NET 11.

@@ -29,6 +29,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     private readonly CancellationTokenSource _life = new();
     private BrowserInputQueue? _input;
     private PageSession? _session;
+    private IFrameOutput<BitmapView>? _output;
     private Surface _surface = new(default, 1);
     private Surface _applied;
     private CancellationTokenSource? _navigation;
@@ -38,7 +39,7 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     public event EventHandler<PageState>? StateChanged;
 
-    public event EventHandler<RenderedBitmap>? Rendered;
+    public event EventHandler<BitmapView>? Rendered;
 
     public event EventHandler<LoadStatus>? StatusChanged;
 
@@ -132,7 +133,18 @@ internal sealed class BrowserHost : IAsyncDisposable
             if (_session is null)
             {
                 _applied = _surface;
+                var ui = TaskScheduler.FromCurrentSynchronizationContext();
                 _session = new PageSession(new RenderOptions(_applied.Viewport, 16) { DeviceScaleFactor = _applied.Scale });
+                _output = _session.CreateBitmapOutput(async (frame, ct) => await Task.Factory.StartNew(() =>
+                {
+                    if (_life.IsCancellationRequested || Rendered is not { } present)
+                    {
+                        return false;
+                    }
+
+                    present(this, frame.View);
+                    return true;
+                }, ct, TaskCreationOptions.None, ui));
             }
             var result = await Run(s => load(s, navigation.Token));
             navigation.Token.ThrowIfCancellationRequested();
@@ -173,12 +185,8 @@ internal sealed class BrowserHost : IAsyncDisposable
     private async Task PublishAsync(PageState state)
     {
         StateChanged?.Invoke(this, state);
-        if (!await Run(s => s.NeedsRenderAsync(_life.Token)))
-        {
-            return;
-        }
-        var frame = await Run(s => s.RenderAsync(_life.Token));
-        Rendered?.Invoke(this, frame);
+        var ct = _life.Token;
+        await Task.Run(() => _output!.PresentIfChangedAsync(ct), ct);
     }
 
     // Timers, animation frames and late layout only reach the screen through this loop. Each tick is a
@@ -225,6 +233,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         }
         if (_session is { } session)
         {
+            _output?.Dispose();
             await session.DisposeAsync();
         }
         _life.Dispose();

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../TextureHost/PixelChecks.cs" Link="PixelChecks.cs" />
+    <ProjectReference Include="../../../src/Starling.Rendering.Vello/Starling.Rendering.Vello.csproj" />
+    <ProjectReference Include="../../../src/Starling.Engine/Starling.Engine.csproj" />
+  </ItemGroup>
+  <Target Name="BuildWindow" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <Exec Command="clang -dynamiclib -fobjc-arc -framework AppKit -framework QuartzCore window.m -o &quot;$(TargetDir)libcheckwindow.dylib&quot;" />
+  </Target>
+</Project>

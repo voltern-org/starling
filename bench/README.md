@@ -280,7 +280,7 @@ before it loads the page. Run each replay in a new process.
 
 | Mode | What runs |
 |---|---|
-| `frames` | `NavigateAsync`, then `AdvanceAsync` and `RenderAsync` in a loop, as a host with a frame loop does. |
+| `frames` | `NavigateAsync`, then `AdvanceAsync` in a loop. Replay leases changed frames from `BitmapOutput`. |
 | `session` | `NavigateAsync`, then `WhenLoadedAsync`, then the same loop. |
 | `engine` | One `StarlingEngine.LayoutPageAsync` call. Its `engine.prelayout_for_js` spans name the script read that forced each layout. A session's layouts after the first frame are `paint.layout.frame` spans with no such name. |
 
@@ -299,7 +299,7 @@ shared file.
 | File | Contents |
 |---|---|
 | `summary.json` | The milestones, span totals, request counts and processor time of the run. |
-| `frames.csv` | The `AdvanceAsync` and `RenderAsync` time of each frame. |
+| `frames.csv` | The `AdvanceAsync` and `BitmapOutput.AcquireAsync` time of each frame. Acquisition excludes PNG export. |
 | `requests.csv` | Each request and how it was answered. |
 | `spans.jsonl` | Every engine span, one JSON object per line. |
 | `console.txt` | The page's console. |

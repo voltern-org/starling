@@ -6,6 +6,14 @@ states a different license.
 This file tracks third-party code, data, and assets that ship in this repo or
 are required by the current build.
 
+## Starling.Rendering.Vello
+
+The [CPU library](src/Starling.Rendering.Vello/Cpu/native/Cargo.lock) uses [vello_cpu](https://crates.io/crates/vello_cpu).
+The [GPU library](src/Starling.Rendering.Vello/Gpu/native/Cargo.lock) uses [ash](https://crates.io/crates/ash) on Linux. Its other direct Rust
+dependencies are [Vello](https://crates.io/crates/vello), [wgpu](https://crates.io/crates/wgpu),
+[raw-window-handle](https://crates.io/crates/raw-window-handle), [pollster](https://crates.io/crates/pollster)
+and [bytemuck](https://crates.io/crates/bytemuck). Each permits Apache-2.0.
+
 ## Regex comparison benchmarks
 
 `bench/Starling.RegexCompare` uses [GregsEx](https://github.com/sebastienros/gregsex) (MIT) for benchmarks only.

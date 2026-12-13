@@ -73,14 +73,14 @@ public sealed class DynamicResourceLoadTests
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
         (await TextAsync(session, "#out")).Should().Be("pending:true");
-        using (var before = await session.RenderAsync())
+        using (var before = await session.ExportFrameAsync(CancellationToken.None))
         {
             Pixel(before, 20, 20).Should().Be("255,255,255");
         }
 
         server.Release("/late.css");
         (await AdvanceUntilAsync(session, "#out", text => text != "pending:true")).Should().Be("loaded:true:1");
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         Pixel(after, 20, 20).Should().Be("0,0,255");
     }
 
@@ -110,14 +110,14 @@ public sealed class DynamicResourceLoadTests
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
-        using (var inserted = await session.RenderAsync())
+        using (var inserted = await session.ExportFrameAsync(CancellationToken.None))
         {
             Pixel(inserted, 20, 20).Should().Be("255,0,0");
         }
 
         await session.ClickAsync("#out");
         await session.AdvanceAsync();
-        using var edited = await session.RenderAsync();
+        using var edited = await session.ExportFrameAsync(CancellationToken.None);
         Pixel(edited, 20, 20).Should().Be("0,128,0");
     }
 
@@ -175,7 +175,7 @@ public sealed class DynamicResourceLoadTests
         for (var step = 0; step < 10 && pixel != "0,0,255|0,128,0"; step++)
         {
             await session.AdvanceAsync(ct: deadline.Token);
-            using var frame = await session.RenderAsync(deadline.Token);
+            using var frame = await session.ExportFrameAsync(deadline.Token);
             pixel = Pixel(frame, 20, 20) + "|" + Pixel(frame, 20, 76);
             await session.WaitForResourceFetchesAsync(deadline.Token);
         }
@@ -279,7 +279,7 @@ public sealed class DynamicResourceLoadTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         var seen = new List<string>();
-        using (var first = await session.RenderAsync())
+        using (var first = await session.ExportFrameAsync(CancellationToken.None))
         {
             seen.Add(Pixel(first, 20, 20));
         }
@@ -290,7 +290,7 @@ public sealed class DynamicResourceLoadTests
             await AdvanceUntilAsync(session, "#out", static _ => true);
             await session.WaitForResourceFetchesAsync();
             await session.AdvanceAsync();
-            using var frame = await session.RenderAsync();
+            using var frame = await session.ExportFrameAsync(CancellationToken.None);
             seen.Add(Pixel(frame, 20, 20));
         }
 
@@ -403,7 +403,7 @@ public sealed class DynamicResourceLoadTests
 
         (await session.NavigateLoadedAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
         await session.AdvanceAsync();
-        using (var before = await session.RenderAsync())
+        using (var before = await session.ExportFrameAsync(CancellationToken.None))
         {
             Pixel(before, 20, 20).Should().Be("255,255,255");
         }
@@ -411,7 +411,7 @@ public sealed class DynamicResourceLoadTests
         (await TextAsync(session, "#out")).Should().Be("waiting");
         server.Release(held);
         (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("loaded");
-        using var after = await session.RenderAsync();
+        using var after = await session.ExportFrameAsync(CancellationToken.None);
         Pixel(after, 20, 20).Should().Be("0,0,255");
     }
 
@@ -480,7 +480,7 @@ public sealed class DynamicResourceLoadTests
 
         server.Release("/held.css");
         (await AdvanceUntilAsync(session, "#out", text => text != "inserted")).Should().Be("inserted load");
-        using (var first = await session.RenderAsync())
+        using (var first = await session.ExportFrameAsync(CancellationToken.None))
         {
             Pixel(first, 20, 20).Should().Be("0,0,255");
         }
@@ -491,7 +491,7 @@ public sealed class DynamicResourceLoadTests
         await session.AdvanceAsync();
         await session.AdvanceAsync();
         (await TextAsync(session, "#out")).Should().Be("inserted load changed load");
-        using var second = await session.RenderAsync();
+        using var second = await session.ExportFrameAsync(CancellationToken.None);
         Pixel(second, 20, 20).Should().Be("0,128,0");
     }
 }

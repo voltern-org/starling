@@ -49,6 +49,7 @@ public sealed class LaidOutPage : IDisposable
     private bool _resourcesTransferred;
 
     internal LaidOutPage(
+        RenderServices services,
         BlockBox root,
         Document document,
         StyleEngine style,
@@ -69,6 +70,7 @@ public sealed class LaidOutPage : IDisposable
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null,
         Starling.Common.Image.PixelScope? canvasPixels = null)
     {
+        Services = services;
         ScrollState = scrollState ?? new Starling.Layout.Scroll.ScrollStateStore();
         ScrollOffsetLookup = ScrollState.GetOffset;
         StickyShiftLookup = ScrollState.GetStickyShift;
@@ -259,6 +261,7 @@ public sealed class LaidOutPage : IDisposable
             && inputs == LayoutInputs.Current(Document, _images, _webFonts, Style);
 
     internal StylesheetFetcher Stylesheets => _stylesheets;
+    internal RenderServices Services { get; }
     internal FontFaceRegistry WebFonts => _webFonts;
 
     /// <summary>
@@ -274,7 +277,7 @@ public sealed class LaidOutPage : IDisposable
     {
         _resourcesTransferred = true;
         var successor = new LaidOutPage(
-            root, Document, style, viewport, Url, Title,
+            Services, root, Document, style, viewport, Url, Title,
             _images, _stylesheets, _webFonts, DefaultFontSize, staticLayoutInputs: null,
             HttpStatus, localStorage: LocalStorage, sessionStorage: SessionStorage, Security, _http, _scripting, ScrollState, _canvasPixels);
         // The incremental session owns the retained tree across reflows, so it
