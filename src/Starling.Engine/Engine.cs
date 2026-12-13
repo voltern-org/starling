@@ -319,6 +319,8 @@ public sealed partial class StarlingEngine
         // scrollWidth/scrollHeight see real scrollable overflow even on
         // the headless path. No shell ever writes offsets here.
         var scrollState = new Starling.Layout.Scroll.ScrollStateStore();
+        // Ends after the PNG is saved: paint reads the canvas bitmaps that the realm holds.
+        using var stoppedScripts = new StoppedScripts();
         {
             // The script downloads were kicked off above and have been running
             // concurrently with the stylesheet/font fetch; await their
@@ -389,7 +391,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: false), stoppedScripts, ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -832,6 +834,8 @@ public sealed partial class StarlingEngine
             // idempotently once the deferred phase finishes (or on the way out).
             var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting.ForWindow(windowState), ct);
             var scriptsDisposed = false;
+            // A snapshot page owns its stopped session, whose realm holds the canvas bitmaps that the page paints.
+            var stoppedScripts = new StoppedScripts();
             // A stop ends the load but not the page: it must not cancel ct, which also interrupts running script.
             using var loadTail = stop is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct, stop.LoadStopped);
             var tail = loadTail?.Token ?? ct;
@@ -1003,7 +1007,8 @@ public sealed partial class StarlingEngine
                             root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
                             options.FontSize, staticLayoutInputs, fetched.Status,
                             localStorage: windowState.LocalStorageArea, sessionStorage: windowState.SessionStorageArea,
-                            security, ownsHttp ? http : null, scrollState: scrollState);
+                            security, ownsHttp ? http : null, scrollState: scrollState,
+                            stoppedScripts: isSnapshot ? stoppedScripts : null);
                     }
 
                     // ---- Progressive path: run only parser-blocking scripts, paint,
@@ -1233,7 +1238,7 @@ public sealed partial class StarlingEngine
                     if (hasScripts)
                     {
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: false), ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, options, honorLazy: false), stoppedScripts, ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync(fetchSheets: true).ConfigureAwait(false);
                     }
@@ -1259,6 +1264,7 @@ public sealed partial class StarlingEngine
                 // them over — don't free them out from under it.
                 if (!resourcesHandedToPage)
                 {
+                    stoppedScripts.Dispose();
                     images.Dispose();
                     stylesheets.Dispose();
                     webFonts.Dispose();
@@ -1702,7 +1708,7 @@ public sealed partial class StarlingEngine
     private async Task RunScriptsAsync(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, UsedFontFaceLoads fonts, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CanvasHost canvasHost, ImageFetcher.LiveImages images, CancellationToken ct)
+        CanvasHost canvasHost, ImageFetcher.LiveImages images, StoppedScripts stopped, CancellationToken ct)
     {
         // One span over the whole execution phase — compile + run, the
         // DOMContentLoaded/load events, and the microtask/timer/dynamic-script
@@ -1723,10 +1729,14 @@ public sealed partial class StarlingEngine
             await FinishParsingAsync(session, steps: null, ct).ConfigureAwait(false);
             await SettleAndFireLoadAsync(session, SettleMode.Snapshot, fonts, loadStop: null, ct).ConfigureAwait(false);
         }
-        finally
+        catch
         {
             EndScripts(session);
+            throw;
         }
+
+        StopScripts(session);
+        stopped.Hold(session);
     }
 
     private const int MaxFontLoadRounds = 4;
@@ -1831,7 +1841,8 @@ public sealed partial class StarlingEngine
     /// Stand up the JS realm, window/timer/rAF bindings, the tree-mutation and
     /// <c>src</c>-set hooks, and the dynamic-script runner — everything needed to
     /// run a page's scripts. The returned session must be torn down with
-    /// <see cref="EndScripts"/> (it owns an HTTP client and installed hooks).
+    /// <see cref="EndScripts"/>, or stopped with <see cref="StopScripts"/> and held by
+    /// a <see cref="StoppedScripts"/> (it owns an HTTP client and installed hooks).
     /// </summary>
     private ScriptSession BeginScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
@@ -2213,25 +2224,58 @@ public sealed partial class StarlingEngine
     }
 
     /// <summary>
-    /// Detach the tree-mutation / <c>src</c>-set hooks so the document is inert
-    /// again, dispose the JS-owned HTTP client, and surface any console-error
-    /// count. Safe to call exactly once per <see cref="BeginScripts"/>.
+    /// Stop the session and end it. Safe to call exactly once per <see cref="BeginScripts"/>.
     /// </summary>
-    private void EndScripts(ScriptSession s)
+    private static void EndScripts(ScriptSession s)
+    {
+        StopScripts(s);
+        EndRealm(s);
+    }
+
+    /// <summary>
+    /// Detach the tree-mutation hooks and the live image and link loads, and
+    /// surface any console-error count. The realm stays until <see cref="EndRealm"/>.
+    /// </summary>
+    private static void StopScripts(ScriptSession s)
     {
         s.Document.NodeConnected = null;
         s.Document.ResourceAttributeChanged = null;
         s.Images.Detach();
         s.Links.Stop();
-        // Disposing the session detaches the src-set hook so the document is
-        // inert again (and releases any backend-held realm state).
-        s.Session.Dispose();
-        s.Http.Dispose();
 
         if (s.ConsoleErrors > 0)
         {
             StarlingTelemetry.Counter("engine.script.console_errors", s.ConsoleErrors);
             Activity.Current?.SetTag("script.console_errors", s.ConsoleErrors);
+        }
+    }
+
+    // Disposing the session detaches the src-set hook so the document is inert
+    // again, and releases the realm with the canvas bitmaps it holds.
+    private static void EndRealm(ScriptSession s)
+    {
+        s.Session.Dispose();
+        s.Http.Dispose();
+    }
+
+    /// <summary>
+    /// The script session of a one-shot load once <c>load</c> has fired. No
+    /// script runs again, but the realm ends only on disposal, so the document's
+    /// canvases keep the bitmaps that paint shows. Empty when the page ran no scripts.
+    /// </summary>
+    private sealed class StoppedScripts : IDisposable
+    {
+        private ScriptSession? _session;
+
+        public void Hold(ScriptSession session) => _session = session;
+
+        public void Dispose()
+        {
+            if (_session is { } session)
+            {
+                _session = null;
+                EndRealm(session);
+            }
         }
     }
 
