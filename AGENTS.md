@@ -15,7 +15,8 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 
 ## Verification
 
-- Keep tests, benchmarks, conformance runners, fixtures and results in the private verification repository. Never copy them into this checkout or public reports.
+- Use the private repository `voltern-org/starling-verification` for verification of any kind: unit and integration tests, regression tests, benchmarks, conformance runners, fixtures and results. Never copy them into this checkout or public reports.
+- Add or change the tests there in the same piece of work as the engine change. A bug fix needs a regression test there that fails before the fix and passes after it. Follow that repository's `README.md` to run its checks against an engine commit.
 - Reproduce bugs before and after a fix. Without private access, use a local reproducer and state which checks remain unverified.
 - Run targeted checks for local changes and broader checks for shared changes. Record failures and skipped corpora, not just a pass count.
 - Count the whole scope in every coverage floor, pass-rate floor and baseline: all that the spec or corpus defines, including what Starling does not implement. A true low number is better than a high number over a partial scope. When a more complete input lowers a percentage, set the floor to the measured value in the same change and state the counts before and after. Do not trim the input, skip cases or narrow the scope to keep a number. A fall in the passing count is a regression: fix it, do not lower the floor.
