@@ -19,7 +19,10 @@ public sealed class VelloTexture
     internal int Slot { get; }
 
     /// <summary>Borrowed VkImage in GENERAL layout. Keep the lease through the host fence.</summary>
-    public ulong VulkanImage => _image != 0 ? _image : throw new NotSupportedException("Supply the host Vulkan device to sample a frame.");
+    public ulong VulkanImage => !OperatingSystem.IsMacOS() && _image != 0 ? _image : throw new NotSupportedException("Supply the host Vulkan device to sample a frame.");
+
+    /// <summary>Borrowed MTLTexture pointer. Keep the lease until the sampling command buffer completes.</summary>
+    public nint MetalTexture => OperatingSystem.IsMacOS() && _image != 0 ? (nint)_image : throw new NotSupportedException("Supply the host Metal device to sample a frame.");
 }
 
 public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDisposable
@@ -75,16 +78,52 @@ public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDispo
 
         // Encoding can overlap another output's submission on the shared queue.
         var buffers = Interlocked.Exchange(ref _buffers, null) ?? new PlanBuffers();
-        return new Encoder(cancellationToken, buffers).Encode(plan, Transparent);
+        return new Encoder(cancellationToken, buffers).EncodeGlyphs(plan, Transparent);
     }
 
-    private void Replay(int slot, Batch batch)
+    private void Replay(int slot, Batch batch, bool queued)
     {
-        Check(Draw(_host, slot, batch.Commands, batch.Commands.Length, batch.Data, batch.Data.Length, batch.Pixels));
+        Check(queued
+            ? DrawQueued(_host, slot, batch.Commands, batch.Commands.Length, batch.Data, batch.Data.Length, batch.Pixels)
+            : Draw(_host, slot, batch.Commands, batch.Commands.Length, batch.Data, batch.Data.Length, batch.Pixels));
         Interlocked.Exchange(ref _buffers, batch.Buffers);
     }
 
+    /// <summary>Frames are ready for this device's queue, not necessarily GPU-complete. The device owns the queue and must outlive the renderer.</summary>
+    public ITextureRenderer<VelloTexture> CreateQueuedRenderer()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_hostDevice != 0)
+        {
+            throw new NotSupportedException("Queued rendering requires an owned device.");
+        }
+
+        return new QueuedRenderer(this);
+    }
+
+    private sealed class QueuedRenderer(VelloDevice device) : ITextureRenderer<VelloTexture>
+    {
+        public RenderServices Services => device.Services;
+        public bool IsLost => device.IsLost;
+
+        public ValueTask<IFrameLease<VelloTexture>> SubmitAsync(RenderPlan plan, IFrameLease<VelloTexture>? previous, CancellationToken cancellationToken)
+            => device.Submit(plan, true, cancellationToken);
+    }
+
+    /// <summary>Block until previously submitted GPU work completes without copying pixels to the CPU.</summary>
+    public void WaitForCompletion()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            Check(Wait(_host));
+        }
+    }
+
     public ValueTask<IFrameLease<VelloTexture>> SubmitAsync(RenderPlan plan, IFrameLease<VelloTexture>? previous, CancellationToken cancellationToken)
+        => Submit(plan, false, cancellationToken);
+
+    private ValueTask<IFrameLease<VelloTexture>> Submit(RenderPlan plan, bool queued, CancellationToken cancellationToken)
     {
         var batch = Prepare(plan, cancellationToken);
         lock (_gate)
@@ -98,10 +137,10 @@ public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDispo
                 throw new InvalidOperationException("Both textures still have readers.");
             }
 
-            Replay(slot, batch);
+            Replay(slot, batch, queued);
             var descriptor = new ImageDescriptor(ImageVersion.Create(), _extent, plan.Scale);
             ulong image = 0;
-            if (_context is not null)
+            if (_hostDevice != 0)
             {
                 Check(GetImage(_host, slot, out image));
             }
@@ -113,12 +152,12 @@ public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDispo
         }
     }
 
-    /// <summary>Borrow an Xlib display and window, or zero and a CAMetalLayer. Keep them valid until detach or disposal. Pass two zeros to detach.</summary>
+    /// <summary>Pass an Xlib display and window, zero and a CAMetalLayer, or HINSTANCE and HWND on the window owner thread. Keep handles valid until detach or disposal. Pass two zeros to detach.</summary>
     public void AttachSurface(nint display, nint window)
     {
-        if (_context is not null)
+        if (_hostDevice != 0)
         {
-            throw new NotSupportedException("The Vulkan host owns presentation.");
+            throw new NotSupportedException("The host owns presentation.");
         }
 
         lock (_gate)
@@ -224,6 +263,12 @@ public sealed partial class VelloDevice : ITextureRenderer<VelloTexture>, IDispo
 
     [LibraryImport(Library, EntryPoint = "draw")]
     private static partial nint Draw(nint host, int slot, ReadOnlySpan<Dispatch> commands, int count, ReadOnlySpan<int> data, int words, int pixels);
+
+    [LibraryImport(Library, EntryPoint = "draw_queued")]
+    private static partial nint DrawQueued(nint host, int slot, ReadOnlySpan<Dispatch> commands, int count, ReadOnlySpan<int> data, int words, int pixels);
+
+    [LibraryImport(Library, EntryPoint = "wait_for_completion")]
+    private static partial nint Wait(nint host);
 
     [LibraryImport(Library, EntryPoint = "attach")]
     private static partial nint Attach(nint host, nint display, nint window);

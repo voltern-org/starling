@@ -88,6 +88,32 @@ internal static class GpuCommands
     {
         private readonly record struct Surface(int Descriptor, Rect Bounds, float Scale, int Width, int Height);
 
+        // Distinct font snapshots can still produce byte-identical polygons.
+        private sealed class GlyphPolygon : IEquatable<GlyphPolygon>
+        {
+            private readonly int _hash;
+            public int[] Words { get; }
+
+            public GlyphPolygon(ClipShape.Polygon outline)
+            {
+                var data = new List<int>();
+                WritePolygon(data, outline);
+                Words = data.ToArray();
+                var hash = new HashCode();
+                hash.AddBytes(MemoryMarshal.AsBytes(Words.AsSpan()));
+                _hash = hash.ToHashCode();
+            }
+
+            public bool Equals(GlyphPolygon? other) => ReferenceEquals(this, other)
+                || (other is not null && Words.AsSpan().SequenceEqual(other.Words));
+
+            public override bool Equals(object? obj) => Equals(obj as GlyphPolygon);
+            public override int GetHashCode() => _hash;
+        }
+
+        private static readonly ConditionalWeakTable<ClipShape.Polygon, GlyphPolygon> s_glyphs = new();
+        private readonly Dictionary<GlyphPolygon, int> _glyphOffsets = [];
+
         private List<Dispatch> Commands => buffers.Commands;
         private List<int> Data => buffers.Data;
         private readonly Dictionary<ImageVersion, Surface> _versions = [];
@@ -97,7 +123,11 @@ internal static class GpuCommands
         private int _pixels;
         private int _uploaded;
 
-        public Batch Encode(RenderPlan plan, bool transparent)
+        public Batch Encode(RenderPlan plan, bool transparent) => EncodeCore(plan, transparent, false);
+
+        public Batch EncodeGlyphs(RenderPlan plan, bool transparent) => EncodeCore(plan, transparent, true);
+
+        private Batch EncodeCore(RenderPlan plan, bool transparent, bool splitGlyphs)
         {
             Commands.Clear();
             Data.Clear();
@@ -106,12 +136,12 @@ internal static class GpuCommands
                 or StrokeSegments or DrawText or DrawImage or DrawVectorImage { Image: DocumentImage or SvgImage } or DrawBackgroundLayer or DrawBorderImage
                 or PushMask or PushFilter or DrawBackdropFilter or PushPlane or DrawBoxShadow or DrawTextShadow or DrawTextDecoration or DrawBorderSides
                 or PushBlendGroup { Mode: <= BlendMode.PlusLighter });
-            var root = Document(plan, transparent);
+            var root = Document(plan, transparent, splitGlyphs);
             Emit(Op.Resolve, root, 0);
             return new Batch(buffers, _pixels, _uploaded);
         }
 
-        private Surface Document(RenderPlan plan, bool transparent)
+        private Surface Document(RenderPlan plan, bool transparent, bool splitGlyphs)
         {
             var output = plan.Passes[^1].Writes;
             if (_versions.TryGetValue(output, out var complete))
@@ -123,7 +153,7 @@ internal static class GpuCommands
             {
                 if (input is DocumentImage document)
                 {
-                    Document(document.Plan, false);
+                    Document(document.Plan, false, splitGlyphs);
                 }
             }
 
@@ -181,6 +211,30 @@ internal static class GpuCommands
                         Paint(0, Plane(pass.Reads[1], map, plane.Clip));
                         break;
                     case DrawText text:
+                        if (splitGlyphs)
+                        {
+                            var glyphs = TextGeometrySource.GetGlyphs(text, plan.WebFonts);
+                            if (SeparatePixels(glyphs, transform, target))
+                            {
+                                var brush = Solid(text.Color);
+                                foreach (var glyph in glyphs)
+                                {
+                                    var polygon = s_glyphs.GetValue(glyph.Outline, static p => new GlyphPolygon(p));
+                                    if (!_glyphOffsets.TryGetValue(polygon, out var offset))
+                                    {
+                                        offset = Data.Count;
+                                        Data.AddRange(polygon.Words.AsSpan());
+                                        _glyphOffsets.Add(polygon, offset);
+                                    }
+
+                                    inverse = Matrix(transform.Multiply(Matrix2D.Translate(glyph.X, glyph.Y)), true);
+                                    Paint(offset, brush);
+                                }
+
+                                break;
+                            }
+                        }
+
                         Paint(buffers.Outline(text, plan.WebFonts), Solid(text.Color));
                         break;
                     case DrawTextShadow s:
@@ -313,6 +367,33 @@ internal static class GpuCommands
             }
 
             return _versions[output];
+        }
+
+        // Separate source-over paints must not composite the same pixel twice.
+        // Project ink boxes onto the dominant device axis of the baseline.
+        private static bool SeparatePixels(ReadOnlySpan<TextGeometrySource.PositionedGlyph> glyphs, Matrix2D m, Surface target)
+        {
+            var (a, c, e) = Math.Abs(m.A) >= Math.Abs(m.B)
+                ? (m.A, m.C, m.E - target.Bounds.X)
+                : (m.B, m.D, m.F - target.Bounds.Y);
+            var left = double.PositiveInfinity;
+            var right = double.NegativeInfinity;
+            foreach (var glyph in glyphs)
+            {
+                var b = glyph.Bounds;
+                var start = a * (glyph.X + b.X) + c * (glyph.Y + b.Y) + e;
+                var min = Math.Floor((start + Math.Min(0, a * b.Width) + Math.Min(0, c * b.Height)) * target.Scale);
+                var max = Math.Ceiling((start + Math.Max(0, a * b.Width) + Math.Max(0, c * b.Height)) * target.Scale);
+                if (min < right && max > left)
+                {
+                    return false;
+                }
+
+                left = Math.Min(left, min);
+                right = Math.Max(right, max);
+            }
+
+            return true;
         }
 
         private int Plane(ImageVersion version, TransformMatrix m, PlaneClip? clip)

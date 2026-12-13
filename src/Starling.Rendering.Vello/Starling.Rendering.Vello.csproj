@@ -6,21 +6,45 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
     <DefaultItemExcludes>$(DefaultItemExcludes);**/native/target/**</DefaultItemExcludes>
+    <NativePrefix Condition="!$([MSBuild]::IsOSPlatform('Windows'))">lib</NativePrefix>
+    <NativeExtension Condition="$([MSBuild]::IsOSPlatform('Windows'))">dll</NativeExtension>
     <NativeExtension Condition="$([MSBuild]::IsOSPlatform('OSX'))">dylib</NativeExtension>
     <NativeExtension Condition="$([MSBuild]::IsOSPlatform('Linux'))">so</NativeExtension>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackVelloRuntimeAssets</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Starling.Engine/Starling.Engine.csproj" PrivateAssets="all" />
     <ProjectReference Include="../Starling.Package/Starling.Package.csproj" />
     <None Include="../../docs/packages/Starling.Rendering.Vello.md" Pack="true" PackagePath="README.md" />
     <None Include="../../NOTICE;../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" />
-    <None Condition="'$(VelloRuntimeAssets)' != ''" Include="$(VelloRuntimeAssets)/**/libstarling_vello*.*"
-          Pack="true" PackagePath="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)" />
-    <None Include="Cpu/native/target/release/libstarling_vello_cpu.$(NativeExtension);Gpu/native/target/release/libstarling_vello.$(NativeExtension)"
-          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(NETCoreSdkRuntimeIdentifier)/native/" />
+    <None Include="Cpu/native/target/release/$(NativePrefix)starling_vello_cpu.$(NativeExtension);Gpu/native/target/release/$(NativePrefix)starling_vello.$(NativeExtension)"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" PackagePath="runtimes/$(NETCoreSdkRuntimeIdentifier)/native/">
+      <Pack Condition="'$(VelloRuntimeAssets)' == '' or !Exists('$(VelloRuntimeAssets)/$(NETCoreSdkRuntimeIdentifier)')">true</Pack>
+    </None>
   </ItemGroup>
+  <Target Name="PackVelloRuntimeAssets" Condition="'$(VelloRuntimeAssets)' != ''">
+    <Error Condition="!Exists('$(VelloRuntimeAssets)')" Text="Missing VelloRuntimeAssets directory: $(VelloRuntimeAssets)" />
+    <ItemGroup>
+      <_VelloRuntime Include="$([System.IO.Directory]::GetDirectories('$(VelloRuntimeAssets)'))" />
+      <_VelloRuntime>
+        <PackagePath>runtimes/%(Filename)/native/</PackagePath>
+        <Suffix Condition="'%(Filename)' == 'win-x64'">dll</Suffix>
+        <Suffix Condition="'%(Filename)' == 'linux-x64' or '%(Filename)' == 'linux-arm64'">so</Suffix>
+        <Suffix Condition="'%(Filename)' == 'osx-x64' or '%(Filename)' == 'osx-arm64'">dylib</Suffix>
+        <Prefix Condition="'%(Filename)' != 'win-x64'">lib</Prefix>
+      </_VelloRuntime>
+    </ItemGroup>
+    <Error Condition="'@(_VelloRuntime)' == ''" Text="Expected runtime directories under $(VelloRuntimeAssets)." />
+    <Error Condition="'%(_VelloRuntime.Suffix)' == ''" Text="Unsupported Vello runtime: %(_VelloRuntime.Identity)" />
+    <ItemGroup>
+      <_NativeAsset Include="@(_VelloRuntime->'%(Identity)/%(Prefix)starling_vello_cpu.%(Suffix)');@(_VelloRuntime->'%(Identity)/%(Prefix)starling_vello.%(Suffix)')" />
+      <TfmSpecificPackageFile Include="@(_NativeAsset)" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(_NativeAsset.Identity)')" Text="Missing Vello native asset: %(_NativeAsset.Identity)" />
+  </Target>
   <Target Name="BuildNativeRenderers" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(NativeExtension)' == ''" Text="Build the native Vello libraries on Linux or macOS." />
+    <Error Condition="'$(NativeExtension)' == '' or ('$(NativeExtension)' == 'dll' and '$(NETCoreSdkRuntimeIdentifier)' != 'win-x64')"
+           Text="Build the native Vello libraries on Linux, macOS or Windows x64." />
     <Exec Command="cargo build --release --locked --manifest-path Cpu/native/Cargo.toml --target-dir Cpu/native/target" />
     <Exec Command="cargo build --release --locked --manifest-path Gpu/native/Cargo.toml --target-dir Gpu/native/target" />
   </Target>

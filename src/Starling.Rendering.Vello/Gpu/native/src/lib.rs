@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 mod ffi;
+#[cfg(target_os = "macos")]
+mod metal;
 mod surface;
 mod vector;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod vulkan;
 
 use std::sync::{
@@ -13,8 +15,11 @@ use surface::Presenter;
 use vello::{AaConfig, RenderParams, Renderer, RendererOptions, Scene, peniko::Color};
 use wgpu::*;
 
+const CLEAR: i32 = 1;
 const PAINT: i32 = 2;
+const RESOLVE: i32 = 6;
 const COMPOSITE_VECTORS: i32 = 11;
+const COMPOSITE_MASKS: i32 = 12;
 
 struct Host {
     instance: Instance,
@@ -33,6 +38,8 @@ struct Host {
     inputs: Option<Buffer>,
     params: Option<Buffer>,
     fragments: vector::Fragments,
+    atlas: vector::masks::Atlas,
+    coverage: Option<Texture>,
 }
 
 fn reserve<'a>(
@@ -69,10 +76,35 @@ fn texture(device: &Device, width: u32, height: u32, label: &str) -> Texture {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::STORAGE_BINDING
+            | TextureUsages::COPY_DST
             | TextureUsages::TEXTURE_BINDING
             | TextureUsages::COPY_SRC,
         view_formats: &[],
     })
+}
+
+fn raster(
+    renderer: &mut Renderer,
+    device: &Device,
+    queue: &Queue,
+    scene: &Scene,
+    target: &Texture,
+    base_color: Color,
+) -> Result<(), String> {
+    renderer
+        .render_to_texture(
+            device,
+            queue,
+            scene,
+            &target.create_view(&Default::default()),
+            &RenderParams {
+                base_color,
+                width: target.width(),
+                height: target.height(),
+                antialiasing_method: AaConfig::Area,
+            },
+        )
+        .map_err(|e| e.to_string())
 }
 
 impl Host {
@@ -149,6 +181,8 @@ impl Host {
             inputs: None,
             params: None,
             fragments: Default::default(),
+            atlas: Default::default(),
+            coverage: None,
         })
     }
 
@@ -178,40 +212,91 @@ impl Host {
         {
             return Err("Plan exceeds wgpu limits".into());
         }
-        let mut uniforms = vec![0i32; commands.len() * stride];
-        let mut passes = Vec::new();
-        let mut i = 0;
-        while i < commands.len() {
-            let mut cmd = commands[i];
-            let mut scene = None;
-            if cmd[0] == PAINT {
-                let mut run = Scene::new();
-                let start = i;
-                while i < commands.len()
-                    && commands[i][..2] == cmd[..2]
-                    && vector::append(
-                        &mut run,
-                        data,
-                        cmd[1] as usize,
-                        commands[i][4] as usize,
-                        &mut self.fragments,
-                    )
-                {
-                    i += 1;
+        let tiles;
+        let mut encoder = d.create_command_encoder(&Default::default());
+        let (passes, data, pixels) =
+            if let Some((nodes, update)) = self.atlas.prepare(commands, data) {
+                if let Some((width, height)) = update.extent() {
+                    use vector::masks::SIDE;
+                    let staging = texture(d, width, height, "new coverage");
+                    if let Err(error) = raster(
+                        &mut self.renderer,
+                        d,
+                        &self.queue,
+                        &update.scene,
+                        &staging,
+                        Color::TRANSPARENT,
+                    ) {
+                        self.atlas = Default::default();
+                        return Err(error);
+                    }
+                    let atlas = self
+                        .coverage
+                        .get_or_insert_with(|| texture(d, SIDE, SIDE, "coverage"));
+                    update.copy(&mut encoder, &staging, atlas);
                 }
-                if i > start {
-                    cmd[0] = COMPOSITE_VECTORS;
-                    scene = Some(run);
+                tiles = nodes;
+                let cmd = [COMPOSITE_MASKS, 0, commands[0][2], commands[0][3], 0];
+                (vec![(cmd, None)], tiles.as_slice(), 0)
+            } else {
+                let mut passes = Vec::new();
+                let mut i = 0;
+                while i < commands.len() {
+                    let mut cmd = commands[i];
+                    let mut scene = None;
+                    if cmd[0] == PAINT {
+                        let mut run = Scene::new();
+                        let start = i;
+                        while i < commands.len()
+                            && commands[i][..2] == cmd[..2]
+                            && vector::append(
+                                &mut run,
+                                data,
+                                cmd[1] as usize,
+                                commands[i][4] as usize,
+                                &mut self.fragments,
+                            )
+                        {
+                            i += 1;
+                        }
+                        if i > start {
+                            cmd[0] = COMPOSITE_VECTORS;
+                            scene = Some(run);
+                        }
+                    }
+                    if scene.is_none() {
+                        i += 1;
+                    }
+                    passes.push((cmd, scene));
                 }
-            }
-            if scene.is_none() {
-                i += 1;
-            }
-            let offset = passes.len() * stride;
-            uniforms[offset..offset + 5].copy_from_slice(&cmd);
-            passes.push((cmd, offset, scene));
+                (passes, data, pixels)
+            };
+        // Vello writes straight RGBA8. A single vector run on the root needs
+        // neither an intermediate layer nor a second submission to resolve it.
+        if let [
+            ([CLEAR, root, _, _, clear], _),
+            (run, Some(scene)),
+            ([RESOLVE, target, ..], _),
+        ] = passes.as_slice()
+            && root == target
+            && run[1] == *root
+        {
+            let [r, g, b, a] = data[*clear as usize].to_le_bytes();
+            raster(
+                &mut self.renderer,
+                d,
+                &self.queue,
+                scene,
+                &self.frames[slot],
+                Color::from_rgba8(r, g, b, a),
+            )?;
+            return Ok(());
         }
-        uniforms.truncate(passes.len() * stride);
+        let output = self.frames[slot].create_view(&Default::default());
+        let mut uniforms = vec![0i32; passes.len() * stride];
+        for (block, (cmd, _)) in uniforms.chunks_exact_mut(stride).zip(&passes) {
+            block[..5].copy_from_slice(cmd);
+        }
         let inputs = reserve(
             d,
             &mut self.inputs,
@@ -241,14 +326,12 @@ impl Host {
             self.queue
                 .write_buffer(params, 0, bytemuck::cast_slice(&uniforms));
         }
-        let output = self.frames[slot].create_view(&Default::default());
         let layout = self.pipeline.get_bind_group_layout(0);
-        let mut encoder = d.create_command_encoder(&Default::default());
         let vectors = self
             .vectors
             .get_or_insert_with(|| texture(d, 1, 1, "vector run"));
         let mut composited = false;
-        for (cmd, offset, scene) in passes {
+        for (index, (cmd, scene)) in passes.into_iter().enumerate() {
             let (width, height) = (cmd[2] as u32, cmd[3] as u32);
             if let Some(scene) = scene {
                 // Only a pending composite needs to read the previous vector run before reuse.
@@ -260,22 +343,21 @@ impl Host {
                 if (vectors.width(), vectors.height()) != (width, height) {
                     *vectors = texture(d, width, height, "vector run");
                 }
-                self.renderer
-                    .render_to_texture(
-                        d,
-                        &self.queue,
-                        &scene,
-                        &vectors.create_view(&Default::default()),
-                        &RenderParams {
-                            base_color: Color::TRANSPARENT,
-                            width,
-                            height,
-                            antialiasing_method: AaConfig::Area,
-                        },
-                    )
-                    .map_err(|e| e.to_string())?;
+                raster(
+                    &mut self.renderer,
+                    d,
+                    &self.queue,
+                    &scene,
+                    vectors,
+                    Color::TRANSPARENT,
+                )?;
             }
-            let view = vectors.create_view(&Default::default());
+            let source = if cmd[0] == COMPOSITE_MASKS {
+                self.coverage.as_ref().unwrap()
+            } else {
+                &*vectors
+            };
+            let view = source.create_view(&Default::default());
             let group = d.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &layout,
@@ -288,7 +370,7 @@ impl Host {
                         binding: 1,
                         resource: BindingResource::Buffer(BufferBinding {
                             buffer: params,
-                            offset: (offset * 4) as u64,
+                            offset: (index * stride * 4) as u64,
                             size: BufferSize::new(32),
                         }),
                     },
@@ -312,7 +394,7 @@ impl Host {
             pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
         }
         self.queue.submit([encoder.finish()]);
-        self.wait()
+        Ok(())
     }
 
     fn export(&self, slot: usize, out: &mut [u8]) -> Result<(), String> {
@@ -343,7 +425,7 @@ impl Host {
         );
         // Only external Vulkan readers require GENERAL. wgpu tracks its own uses
         // and cannot record explicit transitions in a device trace.
-        if self.borrowed {
+        if self.borrowed && self.adapter.get_info().backend == Backend::Vulkan {
             encoder.transition_resources(
                 std::iter::empty(),
                 std::iter::once(TextureTransition {

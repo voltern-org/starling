@@ -11,8 +11,9 @@ pub(crate) struct Presenter {
 
 impl Presenter {
     /// # Safety
-    /// The host must keep the Xlib Display and Window or CAMetalLayer valid
-    /// until this presenter is dropped, and synchronize access to them.
+    /// Keep the Xlib Display and Window, Win32 HINSTANCE and HWND, or CAMetalLayer
+    /// valid until this presenter is dropped, and synchronize access to them.
+    /// On Windows, call from the thread that owns the window.
     pub(crate) unsafe fn new(
         instance: &wgpu::Instance,
         adapter: &wgpu::Adapter,
@@ -118,7 +119,22 @@ fn surface_target(display: usize, window: usize) -> Result<SurfaceTargetUnsafe, 
     Ok(SurfaceTargetUnsafe::CoreAnimationLayer(window as *mut _))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "windows")]
+fn surface_target(display: usize, window: usize) -> Result<SurfaceTargetUnsafe, String> {
+    use raw_window_handle::{Win32WindowHandle, WindowsDisplayHandle};
+    use std::num::NonZeroIsize;
+
+    let hwnd = NonZeroIsize::new(window as isize).ok_or("Missing Win32 HWND")?;
+    let hinstance = NonZeroIsize::new(display as isize).ok_or("Missing Win32 HINSTANCE")?;
+    let mut handle = Win32WindowHandle::new(hwnd);
+    handle.hinstance = Some(hinstance);
+    Ok(SurfaceTargetUnsafe::RawHandle {
+        raw_display_handle: Some(WindowsDisplayHandle::new().into()),
+        raw_window_handle: handle.into(),
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn surface_target(_: usize, _: usize) -> Result<SurfaceTargetUnsafe, String> {
-    Err("Presentation requires Linux X11 or macOS Metal".into())
+    Err("Presentation requires Linux X11, macOS Metal or Windows Win32".into())
 }

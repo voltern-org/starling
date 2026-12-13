@@ -899,6 +899,8 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "bytemuck",
+ "objc2",
+ "objc2-metal",
  "pollster",
  "raw-window-handle",
  "vello",

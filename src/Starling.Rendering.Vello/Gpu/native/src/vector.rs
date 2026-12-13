@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+pub(crate) mod masks;
+
 use std::{collections::HashMap, f64::consts::FRAC_PI_2, sync::Arc as Shared};
 use vello::Scene;
 use vello::kurbo::{Affine, Arc, BezPath, Cap, Ellipse, Join, Shape, Stroke};

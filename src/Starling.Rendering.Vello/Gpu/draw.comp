@@ -300,6 +300,23 @@ void main() {
     }
 #else
     if (p.x >= width || p.y >= height) return;
+#ifdef VELLO
+    if (op == 12) {
+        vec4 dst = premul(color(0));
+        int node = d[1 + (p.y / 16) * ((width + 15) / 16) + p.x / 16];
+        while (node != 0) {
+            if (p.x >= d[node+1] && p.y >= d[node+2] && p.x < d[node+3] && p.y < d[node+4]) {
+                vec4 src = color(node+7);
+                ivec2 q = p + ivec2(d[node+5],d[node+6]);
+                src.a *= texelFetch(vectors,q,0).a;
+                dst = premul(src) + (1-src.a)*dst;
+            }
+            node = d[node];
+        }
+        imageStore(target,p,straight(dst));
+        return;
+    }
+#endif
     int index = d[surface] + p.y*width + p.x;
     if (op == 1) {
         pixels[index] = uint(d[args]);

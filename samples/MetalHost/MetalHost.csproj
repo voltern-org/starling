@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Starling.Rendering.Vello" VersionOverride="$(StarlingVersion)" Condition="'$(ManagePackageVersionsCentrally)' == 'true'" />
+    <PackageReference Include="Starling.Rendering.Vello" Version="$(StarlingVersion)" Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />
+  </ItemGroup>
+  <Target Name="BuildHost" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('OSX'))" Inputs="native/host.m" Outputs="$(TargetDir)libmetalhost.dylib">
+    <Exec Command="xcrun clang -arch arm64 -fobjc-arc -O2 -dynamiclib native/host.m -framework Foundation -framework Metal -o &quot;$(TargetDir)libmetalhost.dylib&quot;" />
+  </Target>
+</Project>

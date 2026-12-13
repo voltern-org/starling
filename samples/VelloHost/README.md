@@ -10,7 +10,7 @@ Use the repository .NET SDK, stable Rust, `glslangValidator`, a C++17 compiler a
 Run from the repository root. Choose a fresh version after changes because NuGet caches restored packages.
 
 ```sh
-version=0.1.0-vol188.2
+version=0.1.0-vol188.3
 feed="$PWD/.amp/in/orb-backup/feed"
 dotnet pack src/Starling.Package -c Release -p:Version=$version -o "$feed"
 dotnet pack src/Starling.Rendering.Vello -c Release -p:Version=$version -o "$feed"
@@ -18,8 +18,9 @@ dotnet pack src/Starling.Rendering.Vello -c Release -p:Version=$version -o "$fee
 
 The Vello package includes native libraries for the build machine. To include other builds, pass
 `-p:VelloRuntimeAssets=/absolute/path/to/assets` to the second command. Place both native libraries for each
-additional runtime under its identifier, for example `assets/osx-arm64/`. macOS supports Vello CPU and
-[renderer-owned Metal devices](../VelloGpu/README.md), not this Vulkan host.
+additional runtime under its identifier, for example `assets/osx-arm64/` or `assets/win-x64/`.
+A supplied pair replaces the local pair for that runtime. See [MetalHost](../MetalHost/README.md)
+for macOS and [PackageChecks](../VelloGpu/README.md#build-and-consume-windows-x64-assets) for Windows.
 
 ## Run outside the repository
 
@@ -29,7 +30,7 @@ Copy `samples/VelloHost` and the repository `nuget.config` to an empty directory
 Keep the Six Labors feed for the Fonts preview. From the new directory, run:
 
 ```sh
-dotnet build VelloHost -c Release -p:StarlingVersion=0.1.0-vol188.2
+dotnet build VelloHost -c Release -p:StarlingVersion=0.1.0-vol188.3
 app=VelloHost/bin/Release/net11.0/VelloHost.dll
 dotnet "$app" --window
 ```

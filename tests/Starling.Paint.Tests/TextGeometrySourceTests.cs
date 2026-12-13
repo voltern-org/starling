@@ -57,17 +57,36 @@ public sealed class TextGeometrySourceTests
     }
 
     [TestMethod]
+    public void Reordered_glyphs_keep_local_contours_and_follow_the_new_run_positions_and_size()
+    {
+        var text = Run("OH");
+        var moved = text with { Text = "HO", X = 0.5, BaselineY = 30 };
+        var original = TextGeometrySource.GetGlyphs(text, null);
+        var reordered = TextGeometrySource.GetGlyphs(moved, null);
+        var small = TextGeometrySource.GetGlyphs(moved with { FontSize = 32 }, null);
+
+        original.Length.Should().Be(2);
+        reordered[1].Outline.Contours.Should().BeEquivalentTo(original[0].Outline.Contours);
+        reordered[0].Outline.Contours.Should().BeEquivalentTo(original[1].Outline.Contours);
+        reordered[1].X.Should().BeGreaterThan(original[0].X);
+        small[0].Bounds.Height.Should().BeApproximately(reordered[0].Bounds.Height / 2, 0.1);
+        small[1].X.Should().BeApproximately(reordered[1].X / 2, 0.1f);
+    }
+
+    [TestMethod]
     public void Prepared_web_font_outlines_match_registry_selection_without_a_second_lookup()
     {
         using var fonts = new FontFaceRegistry();
+        var text = Run("HH") with { Font = FontSpec.Default with { Families = ["Probe", "Geist Mono"] } };
+        var beforeLoad = TextGeometrySource.GetOutline(text, fonts);
         var path = Path.Combine(AppContext.BaseDirectory, "testdata", "fonts", "weights", "StarlingWeightTest-700.ttf");
         var face = new WebFontFace("Probe", DeclaredFontFaceTraits.Of(FontFaceTraits.Default), null, FontDisplay.Auto);
         fonts.TryAdd(face, File.ReadAllBytes(path)).Should().BeTrue();
         using var measurer = new ImageSharpTextMeasurer(webFonts: fonts);
-        var text = Run("HH") with { Font = FontSpec.Default with { Families = ["Probe", "Geist Mono"] } };
         var shaped = measurer.Shape(text.Text, text.FontSize, text.Font);
 
         var web = TextGeometrySource.GetOutline(text, fonts);
+        web.BoundingBox.Should().NotBe(beforeLoad.BoundingBox);
         web.BoundingBox.Should().NotBe(TextGeometrySource.GetOutline(text, null).BoundingBox);
         TextGeometrySource.GetOutline(text with { Shaped = shaped }, null).BoundingBox.Should().Be(web.BoundingBox);
     }

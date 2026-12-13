@@ -32,7 +32,25 @@ extern "C" fn create(width: u32, height: u32, out: &mut *mut Host) -> *const c_c
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn borrow_metal(
+    width: u32,
+    height: u32,
+    device: usize,
+    queue: usize,
+    out: &mut *mut Host,
+) -> *const c_char {
+    invoke(|| {
+        let (i, a, d, q) = unsafe { super::metal::borrow(device, queue)? };
+        *out = Box::into_raw(Box::new(Host::from_device(
+            width, height, i, a, d, q, true,
+        )?));
+        Ok(())
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn borrow_vulkan(
     width: u32,
@@ -54,31 +72,40 @@ unsafe extern "C" fn borrow_vulkan(
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+use super::metal as external;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use super::vulkan as external;
+
 #[unsafe(no_mangle)]
-extern "C" fn vulkan_image(host: &Host, slot: u32, out: &mut u64) -> *const c_char {
+extern "C" fn frame_handle(host: &Host, slot: u32, out: &mut u64) -> *const c_char {
     invoke(|| {
-        *out = super::vulkan::image(&host.frames[slot as usize])?;
+        #[cfg(target_os = "macos")]
+        let image = external::image(&host.frames[slot as usize])? as u64;
+        #[cfg(not(target_os = "macos"))]
+        let image = external::image(&host.frames[slot as usize])?;
+        *out = image;
         Ok(())
     })
 }
 
-#[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn import_vulkan(host: &mut Host, image: u64) -> *const c_char {
+unsafe extern "C" fn import_texture(host: &mut Host, image: u64) -> *const c_char {
     invoke(|| {
+        #[cfg(target_os = "macos")]
+        let image = image as usize;
         if image == 0 {
             host.frames.truncate(2);
             return host.wait();
         }
         for frame in &host.frames {
-            if super::vulkan::image(frame)? == image {
+            if external::image(frame)? == image {
                 return Err("Cannot import an owned frame".into());
             }
         }
         let first = &host.frames[0];
         let imported =
-            unsafe { super::vulkan::import(&host.device, image, first.width(), first.height())? };
+            unsafe { external::import(&host.device, image, first.width(), first.height())? };
         host.frames.push(imported);
         Ok(())
     })
@@ -111,9 +138,39 @@ unsafe extern "C" fn draw(
             unsafe { slice::from_raw_parts(commands, count as usize) },
             unsafe { slice::from_raw_parts(data, words as usize) },
             pixels,
+        )?;
+        host.wait()
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn draw_queued(
+    host: &mut Host,
+    slot: u32,
+    commands: *const [i32; 5],
+    count: u32,
+    data: *const i32,
+    words: u32,
+    pixels: u32,
+) -> *const c_char {
+    invoke(|| {
+        if host.borrowed {
+            return Err("Queued rendering requires an owned device".into());
+        }
+        host.draw(
+            slot as usize,
+            unsafe { slice::from_raw_parts(commands, count as usize) },
+            unsafe { slice::from_raw_parts(data, words as usize) },
+            pixels,
         )
     })
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn wait_for_completion(host: &Host) -> *const c_char {
+    invoke(|| host.wait())
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn capture(host: &Host, slot: u32, out: *mut u8, length: u32) -> *const c_char {
     invoke(|| {
@@ -125,7 +182,12 @@ unsafe extern "C" fn capture(host: &Host, slot: u32, out: *mut u8, length: u32) 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn attach(host: &mut Host, display: usize, window: usize) -> *const c_char {
     invoke(|| {
-        host.presenter = None;
+        // Disposal also detaches offscreen devices. Release the surface even if polling fails.
+        let previous = host.presenter.take();
+        if !host.borrowed && (previous.is_some() || window == 0) {
+            host.wait()?;
+        }
+        drop(previous);
         if window != 0 {
             let frame = &host.frames[0];
             host.presenter = Some(unsafe {

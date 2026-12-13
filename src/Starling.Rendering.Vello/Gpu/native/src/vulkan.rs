@@ -68,6 +68,7 @@ pub(crate) unsafe fn borrow(
             c"vkGetPhysicalDeviceFeatures2KHR",
         ),
         (ash::khr::surface::NAME, c"vkDestroySurfaceKHR"),
+        (ash::khr::win32_surface::NAME, c"vkCreateWin32SurfaceKHR"),
         (ash::khr::xlib_surface::NAME, c"vkCreateXlibSurfaceKHR"),
         (ash::khr::xcb_surface::NAME, c"vkCreateXcbSurfaceKHR"),
         (
@@ -114,6 +115,10 @@ pub(crate) unsafe fn borrow(
     for (extension, command) in [
         (ash::khr::swapchain::NAME, c"vkCreateSwapchainKHR"),
         (ash::khr::external_memory_fd::NAME, c"vkGetMemoryFdKHR"),
+        (
+            ash::khr::external_memory_win32::NAME,
+            c"vkGetMemoryWin32HandleKHR",
+        ),
         (ash::khr::timeline_semaphore::NAME, c"vkWaitSemaphoresKHR"),
         (
             ash::khr::maintenance4::NAME,
