@@ -377,6 +377,17 @@ Source: <https://github.com/unoplatform/uno>
 
 License: Apache-2.0.
 
+## Android host build tools
+
+[samples/AndroidHost](samples/AndroidHost/) holds the Gradle Wrapper: `gradlew`, `gradlew.bat` and
+`gradle/wrapper/gradle-wrapper.jar`. Its build uses the Android Gradle Plugin and the Kotlin Gradle
+Plugin. Only that sample uses them.
+
+Sources: <https://github.com/gradle/gradle>, <https://android.googlesource.com/platform/tools/base> and
+<https://github.com/JetBrains/kotlin>
+
+License: Apache-2.0.
+
 ## Avalonia
 
 Packages: `Avalonia`, `Avalonia.Desktop`, `Avalonia.Themes.Fluent` and the

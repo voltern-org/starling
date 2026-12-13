@@ -70,6 +70,12 @@ internal static class ImageSharpFontLookup
     {
         try
         {
+            if (OperatingSystem.IsAndroid())
+            {
+                // The font package has no Android font matcher. Search the fonts in /system/fonts instead.
+                return new SystemFontFallback(null, [.. SystemFonts.Families]);
+            }
+
             if (OperatingSystem.IsMacCatalyst())
             {
                 return new SystemFontFallback(null, MacCatalystFonts.LoadFallbackFamilies());

@@ -38,6 +38,7 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 - [MAUI browser sample](samples/MauiBrowser/README.md)
 - [Uno Platform browser sample](samples/UnoBrowser/README.md)
 - [Goo browser sample](samples/GooBrowser/README.md)
+- [Kotlin host for Android](samples/AndroidHost/README.md)
 - [Avalonia browser sample](samples/AvaloniaBrowser/README.md)
 - [Blazor component](docs/packages/Starling.Blazor.md) and [Server and WebAssembly samples](samples/BlazorBrowser/README.md)
 - [JavaScript engine](docs/javascript.md)

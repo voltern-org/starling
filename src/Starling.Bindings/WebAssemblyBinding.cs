@@ -41,6 +41,12 @@ public static unsafe partial class WebAssemblyBinding
     {
         ArgumentNullException.ThrowIfNull(runtime);
 
+        // Wasmtime ships no Android library. Let pages detect the missing API before use.
+        if (OperatingSystem.IsAndroid())
+        {
+            return;
+        }
+
         var realm = runtime.Realm;
         if (realm.GlobalObject.GetOwnPropertyDescriptor("WebAssembly") is not null)
         {

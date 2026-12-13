@@ -29,6 +29,10 @@ extern "C" {
  *
  * starling_advance runs the animation frame callbacks and lays the page out for rendering. A host that shows
  * nothing needs no loop.
+ *
+ * On Android, load this library by name with System.loadLibrary before the first call. The library exports
+ * JNI_OnLoad, which takes the Java VM that .NET needs for TLS. The app must also hold the classes of
+ * libSystem.Security.Cryptography.Native.Android.jar, which dotnet publish writes beside the library.
  */
 typedef struct starling_session starling_session;
 
