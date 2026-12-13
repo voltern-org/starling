@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
+  <PropertyGroup>
+    <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" />
+    <ProjectReference Include="../../src/Starling.Blazor/Starling.Blazor.csproj" AdditionalProperties="StarlingCpuOnly=true" />
+    <Content Include="../BlazorBrowser/PageView.razor" Link="PageView.razor" />
+    <EmbeddedResource Include="../BlazorBrowser/Landscape.html" Link="Landscape.html" />
+    <Content Include="../BlazorBrowser/wwwroot/app.css" Link="wwwroot/app.css" />
+    <Content Include="../../site/img/logo.svg" Link="wwwroot/logo.svg" />
+  </ItemGroup>
+</Project>

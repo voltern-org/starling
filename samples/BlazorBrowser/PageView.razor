@@ -1,0 +1,48 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Starling.Blazor
+
+<nav aria-label="Page controls">
+    <strong>Landscape.html</strong>
+    <button @onclick="Reload">Reload</button>
+    <button aria-pressed="@(source ? "true" : "false")" @onclick="() => source = !source">&lt;/&gt; Source</button>
+</nav>
+<section>
+    <div hidden="@source">
+        <StarlingView @key="revision" Html="@Document" Width="@Width" Height="@Height"
+                      Label="Next landscape" FrameChanged="next => frame = next" />
+    </div>
+    @if (source)
+    {
+        <pre tabindex="0">@Document</pre>
+    }
+</section>
+<footer>
+    <span aria-live="polite">@frame?.Title</span>
+    <span>@Width × @Height px</span>
+    @if (frame is not null)
+    {
+        <a download="Landscape.png" href="@frame.PngDataUrl">Save PNG ↓</a>
+    }
+</footer>
+
+@code {
+    private const int Width = 960;
+    private const int Height = 480;
+    private static readonly string Document = ReadDocument();
+    private StarlingFrame? frame;
+    private int revision;
+    private bool source;
+
+    private static string ReadDocument()
+    {
+        using var reader = new StreamReader(typeof(PageView).Assembly.GetManifestResourceStream(typeof(PageView), "Landscape.html")!);
+        return reader.ReadToEnd();
+    }
+
+    private void Reload()
+    {
+        source = false;
+        frame = null;
+        revision++;
+    }
+}

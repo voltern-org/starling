@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; color: #fff8dc; font-family: sans-serif; }
+  canvas { display: block; }
+  h1 { position: absolute; left: 42px; bottom: 25px; margin: 0; font: 76px serif; }
+  span { position: absolute; right: 44px; bottom: 48px; font-size: 24px; }
+</style>
+<canvas width="960" height="480"></canvas>
+<h1></h1>
+<span>Next scene ›</span>
+<script>
+  const scenes = [
+    ['Sunset', '#ff9171', '#ffda93', '#fffaad', '#d86a54', '#ac4350', '#672d48', '#321e37'],
+    ['Midnight', '#172049', '#8496ed', '#fffde6', '#505ca4', '#343e82', '#222656', '#12142f'],
+    ['Daybreak', '#73c6ce', '#fff0bc', '#ffffdf', '#85b5aa', '#488c89', '#24616b', '#103747']
+  ];
+  const ctx = document.querySelector('canvas').getContext('2d');
+  let index = 0;
+
+  function draw() {
+    const [name, top, horizon, sun, ...ridges] = scenes[index];
+    document.title = name;
+    document.querySelector('h1').textContent = name;
+    const sky = ctx.createLinearGradient(0, 0, 0, 300);
+    sky.addColorStop(0, top);
+    sky.addColorStop(1, horizon);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 960, 480);
+    ctx.fillStyle = sun;
+    ctx.beginPath();
+    ctx.arc(650 - index * 145, index === 1 ? 100 : 174, index === 1 ? 42 : 93, 0, Math.PI * 2);
+    ctx.fill();
+
+    ridges.forEach((color, i) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, 480);
+      for (let x = 0; x <= 960; x += 4) {
+        const t = x + i * 320 + index * 80;
+        const y = 186 + i * 62 + 47 * Math.sin(t / 148 - 1) + 16 * Math.sin(t / 46)
+          + 7 * Math.cos(t / 19) + 3 * Math.sin(t / 4);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(960, 480);
+      ctx.fill();
+    });
+  }
+
+  document.addEventListener('click', () => {
+    index = (index + 1) % scenes.length;
+    draw();
+  });
+  draw();
+</script>

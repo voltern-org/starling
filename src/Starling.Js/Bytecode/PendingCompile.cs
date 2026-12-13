@@ -61,7 +61,7 @@ public static class BackgroundCompile
     {
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(source);
-        if (source.Length < MinBackgroundLength)
+        if (!CanCompileInBackground(source))
         {
             return;
         }
@@ -84,10 +84,14 @@ public static class BackgroundCompile
         });
     }
 
+    // Single-threaded WebAssembly must leave compilation to Take().
+    private static bool CanCompileInBackground(string source) =>
+        !OperatingSystem.IsBrowser() && source.Length >= MinBackgroundLength;
+
     private static PendingCompile<T> Start<T>(PendingCompile<T> pending)
         where T : class
     {
-        if (pending.Source.Length >= MinBackgroundLength)
+        if (CanCompileInBackground(pending.Source))
         {
             CompileThreads.Queue(pending.RunQueued);
         }

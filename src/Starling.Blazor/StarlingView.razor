@@ -1,0 +1,178 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@using Starling.Engine
+@using Starling.Paint
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@if (error is not null)
+{
+    <span role="alert">@error</span>
+}
+else if (frame is not null)
+{
+    <button type="button" aria-label="@Label" aria-busy="@(busy ? "true" : "false")" @onclick="ClickAsync"
+            style="display:block;width:100%;padding:0;border:0;background:none;cursor:pointer">
+        <img @ref="image" src="@frame.PngDataUrl" alt="@frame.Title" draggable="false"
+             style="display:block;width:100%;height:auto" />
+    </button>
+}
+else
+{
+    <span role="status">Rendering…</span>
+}
+
+@code {
+    /// <summary>Trusted HTML. Scripts run in the host process. WebAssembly requires inline resources.</summary>
+    [Parameter, EditorRequired]
+    public string Html { get; set; } = null!;
+
+    /// <summary>Viewport width in CSS pixels.</summary>
+    [Parameter]
+    public int Width { get; set; } = 800;
+
+    /// <summary>Viewport height in CSS pixels.</summary>
+    [Parameter]
+    public int Height { get; set; } = 600;
+
+    /// <summary>Accessible name for the interactive surface.</summary>
+    [Parameter]
+    public string Label { get; set; } = "Embedded page";
+
+    /// <summary>Raised after the initial render and after each successful click.</summary>
+    [Parameter]
+    public EventCallback<StarlingFrame> FrameChanged { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private (string Html, int Width, int Height)? loaded;
+    private PageSession? page;
+    private ElementReference image;
+    private StarlingFrame? frame;
+    private string? error;
+    private bool busy;
+
+    protected override Task OnParametersSetAsync()
+    {
+        ArgumentNullException.ThrowIfNull(Html);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(Width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(Height);
+        return UpdateAsync(null);
+    }
+
+    private Task ClickAsync(MouseEventArgs args) => UpdateAsync(args);
+
+    private async Task UpdateAsync(MouseEventArgs? click)
+    {
+        if (busy || (click is null && loaded == (Html, Width, Height)))
+        {
+            return;
+        }
+
+        busy = true;
+        var ct = lifetime.Token;
+        try
+        {
+            if (click is not null && page is not null)
+            {
+                await SendClickAsync(page, click, ct);
+            }
+
+            // A parent can replace the document while a load or callback is awaiting completion.
+            while (loaded != (Html, Width, Height))
+            {
+                ct.ThrowIfCancellationRequested();
+                var input = (Html, Width, Height);
+                frame = null;
+                error = null;
+                if (page is not null)
+                {
+                    await page.DisposeAsync();
+                    ct.ThrowIfCancellationRequested();
+                }
+
+                page = new PageSession(new RenderOptions(new ViewportSize(input.Width, input.Height))
+                {
+                    HttpTransport = OperatingSystem.IsBrowser() ? OfflineTransport.Instance : null,
+                });
+                var load = await page.NavigateAsync("data:text/html;charset=utf-8," + Uri.EscapeDataString(input.Html), ct);
+                loaded = input;
+                if (load.IsErr)
+                {
+                    error = load.Error.Message;
+                    continue;
+                }
+
+                await page.WhenLoadedAsync(ct);
+                await CaptureAsync(page, ct);
+            }
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task SendClickAsync(PageSession session, MouseEventArgs click, CancellationToken ct)
+    {
+        double x = Width / 2d, y = Height / 2d;
+        if (click.Detail != 0)
+        {
+            double width;
+            try
+            {
+                width = await JS.InvokeAsync<double>("Reflect.get", ct, image, "clientWidth");
+            }
+            catch (JSDisconnectedException)
+            {
+                return;
+            }
+
+            if (width == 0 || loaded != (Html, Width, Height))
+            {
+                return;
+            }
+
+            x = click.OffsetX * Width / width;
+            y = click.OffsetY * Width / width;
+        }
+
+        var result = await session.ClickAsync(x, y, ct);
+        if (result.IsErr)
+        {
+            error = result.Error.Message;
+            return;
+        }
+
+        await CaptureAsync(session, ct);
+    }
+
+    private async Task CaptureAsync(PageSession session, CancellationToken ct)
+    {
+        var state = await session.AdvanceAsync(ct);
+        using var bitmap = await session.CaptureAsync(ct);
+        if (loaded == (Html, Width, Height))
+        {
+            frame = new StarlingFrame(state.Title, "data:image/png;base64," + Convert.ToBase64String(bitmap.ToPng()));
+            await FrameChanged.InvokeAsync(frame);
+        }
+    }
+
+    // Browser fetch cannot provide the redirect and cookie controls of the socket transport.
+    private sealed class OfflineTransport : HttpMessageHandler
+    {
+        internal static readonly OfflineTransport Instance = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromException<HttpResponseMessage>(new HttpRequestException("External requests are unavailable in WebAssembly."));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await lifetime.CancelAsync();
+        lifetime.Dispose();
+        if (page is not null)
+        {
+            await page.DisposeAsync();
+        }
+    }
+}

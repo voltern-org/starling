@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Starling.Blazor/Starling.Blazor.csproj" />
+    <EmbeddedResource Include="Landscape.html" />
+    <EmbeddedResource Include="../../site/img/logo.svg" Link="logo.svg" />
+  </ItemGroup>
+</Project>

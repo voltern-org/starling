@@ -191,7 +191,7 @@ public sealed partial class StarlingHttpClient
                 RequestStart = Math.Max(sendStart, connection?.ConnectEnd ?? sendStart),
                 ResponseStart = responseStart,
                 Connection = connection,
-                Security = new ConnectionSecurity(protocol, url.IsHttps, url.IsHttps ? _connector.CertificateFor(url.Host!, port) : null),
+                Security = new ConnectionSecurity(protocol, url.IsHttps, url.IsHttps ? _connector?.CertificateFor(url.Host!, port) : null),
             };
             Activity.Current?.SetTag("http.status_code", result.StatusCode);
             Activity.Current?.SetTag("network.protocol.version", response.Version.ToString());

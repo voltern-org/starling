@@ -5,6 +5,7 @@
     <Platform Name="x86" />
   </Configurations>
   <Folder Name="/src/">
+    <Project Path="src/Starling.Blazor/Starling.Blazor.csproj" />
     <Project Path="src/Starling.RegExp/Starling.RegExp.csproj" />
     <Project Path="src/Starling.Codecs/Starling.Codecs.csproj" />
     <Project Path="src/Starling.Ipc/Starling.Ipc.csproj" />

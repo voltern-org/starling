@@ -36,8 +36,8 @@ public sealed partial class StarlingHttpClient : IDisposable
 {
     private readonly StarlingHttpClientOptions _options;
     private readonly System.Net.Http.HttpClient _http;
-    private readonly SocketsHttpHandler _handler;
-    private readonly SecureConnector _connector;
+    private readonly HttpMessageHandler _handler;
+    private readonly SecureConnector? _connector;
     private readonly CancellationTokenSource? _scope;
     private readonly CancellationToken _scopeLifetime;
     private readonly ILogger _log;
@@ -51,6 +51,13 @@ public sealed partial class StarlingHttpClient : IDisposable
         AcceptLanguage = AcceptLanguageValue(options.Languages);
         var loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = loggerFactory.CreateLogger<StarlingHttpClient>();
+        if (options.Transport is { } transport)
+        {
+            _handler = transport;
+            _http = CreateClient(transport, ownsHandler: false);
+            return;
+        }
+
         _connector = new SecureConnector(options.AlpnProtocols);
 
         _handler = new SocketsHttpHandler
@@ -70,7 +77,7 @@ public sealed partial class StarlingHttpClient : IDisposable
             PlaintextStreamFilter = Http10PersistenceStream.Filter,
         };
 
-        _http = CreateClient(options.Transport ?? _handler, ownsHandler: options.Transport is null);
+        _http = CreateClient(_handler, ownsHandler: true);
     }
 
     // A realm cancels its requests and sockets on unload. Its document owns the connection pool.
@@ -89,7 +96,7 @@ public sealed partial class StarlingHttpClient : IDisposable
         AcceptLanguage = document.AcceptLanguage;
         _scope = new CancellationTokenSource();
         _scopeLifetime = _scope.Token;
-        _http = CreateClient(_options.Transport ?? _handler, ownsHandler: false);
+        _http = CreateClient(_handler, ownsHandler: false);
     }
 
     private static System.Net.Http.HttpClient CreateClient(HttpMessageHandler handler, bool ownsHandler) =>
@@ -327,7 +334,7 @@ public sealed partial class StarlingHttpClient : IDisposable
             Security = new ConnectionSecurity(
                 protocol,
                 url.IsHttps,
-                url.IsHttps ? _connector.CertificateFor(url.Host!, port) : null),
+                url.IsHttps ? _connector?.CertificateFor(url.Host!, port) : null),
         };
         return response;
     }

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Render trusted HTML with Starling in Blazor Server or Blazor WebAssembly.</Description>
+    <PackageTags>blazor;browser;web-engine;html;starling</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" />
+    <!-- Compile against the module, but depend on the published engine package. -->
+    <ProjectReference Include="../Starling.Engine/Starling.Engine.csproj" PrivateAssets="all" />
+    <ProjectReference Include="../Starling.Package/Starling.Package.csproj" />
+    <None Include="../../docs/packages/Starling.Blazor.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="" />
+    <None Include="../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

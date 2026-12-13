@@ -50,11 +50,12 @@ ReadyToRun retains intermediate language (IL) and JIT fallback. Add `-p:PublishR
 
 The engine package depends on the Six Labors preview of `SixLabors.Fonts` for variable-weight composite glyphs. To restore an engine package built from this checkout in another project, add the `sixlabors` source and its package mapping from [nuget.config](../nuget.config) to that project’s NuGet configuration.
 
-Two projects produce the published packages. They share the version in [Directory.Build.props](../Directory.Build.props).
+The packages share the version in [Directory.Build.props](../Directory.Build.props).
 
 | Package | Project | Contents |
 |---|---|---|
 | `Starling.Engine` | [Starling.Package](../src/Starling.Package/Starling.Package.csproj) | Engine assemblies for embedding, with XML docs. The engine modules, including RegExp, are bundled in one package. |
+| `Starling.Blazor` | [Starling.Blazor](../src/Starling.Blazor/Starling.Blazor.csproj) | [Blazor Server and WebAssembly component](packages/Starling.Blazor.md). Depends on `Starling.Engine`. |
 | `Starling` | [Starling.Headless](../src/Starling.Headless/Starling.Headless.csproj) | The `starling` .NET tool. It is a pointer package that names one package per platform. |
 | `Starling.linux-x64`, `Starling.linux-arm64`, `Starling.osx-arm64`, `Starling.win-x64` | Starling.Headless | The native `starling` executable for one platform. |
 | `Starling.any` | Starling.Headless | The framework-dependent tool for every other platform. It needs the .NET 11 runtime. |
@@ -63,6 +64,7 @@ Two projects produce the published packages. They share the version in [Director
 dotnet pack src/Starling.Package -c Release -o artifacts/packages
 dotnet pack src/Starling.Headless -c Release -o artifacts/packages
 dotnet pack src/Starling.Headless -c Release -r any -p:PublishAot=false -o artifacts/packages
+dotnet pack src/Starling.Blazor -c Release -o artifacts/packages
 ```
 
 The second command makes the pointer package and the native package for the machine that runs it. A native package for another platform must be packed on that operating system. `ToolPackageRuntimeIdentifiers` in the project file lists the platforms.
@@ -81,7 +83,9 @@ dotnet tool install Starling --version 0.0.0-local.1 --tool-path /tmp/starling-t
 /tmp/starling-tool/starling render https://example.com -o example.png
 ```
 
-Pushing a `v*` tag, such as `v0.1.0`, runs the [pack workflow](../.github/workflows/pack.yml). It packs every package with the tag's version, one job per platform, and publishes them to nuget.org. It pushes the pointer package last, because an install fails when the pointer names a package that is not published yet.
+To check `Starling.Blazor`, pack it and `Starling.Package` at the same unused version. Run `tools/check-blazor-package.sh artifacts/packages <version>` to render a page on the server and build a standalone WebAssembly consumer.
+
+Pushing a `v*` tag, such as `v0.1.0`, runs the [pack workflow](../.github/workflows/pack.yml). It packs every package with the tag's version, one job per platform, and publishes them to nuget.org. It publishes the platform packages before the pointer and the engine before its integrations.
 
 After the push to nuget.org, the workflow creates a GitHub Release for the tag and attaches each platform's native build as `starling-<version>-<platform>.tar.gz`, or `.zip` for Windows. The archive holds the executable, its native libraries and the license notices. The release also carries `starling-<version>-SHA256SUMS.txt` with the SHA-256 checksum of each archive. A tag with a prerelease suffix makes a prerelease.
 
