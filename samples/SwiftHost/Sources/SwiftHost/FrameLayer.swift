@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import AppKit
+import QuartzCore
 
 extension CALayer {
     func show(_ frame: Frame) {

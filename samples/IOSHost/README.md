@@ -1,0 +1,41 @@
+# iOS host
+
+A UIKit app for iOS that shows one page drawn by the Starling engine. It calls the engine through the C interface in [starling.h](../../src/Starling.Native/starling.h), and shares `EngineSession.swift` and `FrameLayer.swift` with the [Swift host](../SwiftHost) for macOS.
+
+The toolbar has Back, Forward, an address field, Reload and a keyboard button. Reload becomes Stop while a page loads. The app calls the engine once per frame, every 33 ms, and draws when the page changed.
+
+| Touch | What the page receives |
+| --- | --- |
+| Tap | A mouse move, press and release at the point |
+| Drag | A scroll by the distance the finger moved, which coasts after the finger lifts |
+| Keyboard button | Shows or hides the software keyboard. Typed text goes to the focused element. |
+
+The engine does not report when a text field takes focus, so the keyboard does not open by itself. The page ends at the top of the keyboard.
+
+The app does not have the plugin sidebar, the Model Context Protocol panel or the clipboard commands of the Swift host. A page cannot use `WebAssembly`, because Wasmtime ships no iOS library.
+
+## Requirements
+
+- Xcode with the iOS platform, and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+- An Apple developer team that can sign for the device
+- A paired device with iOS 17 or later and Developer Mode on
+
+## Run with the script
+
+From the repository root, publish the engine library, build the app, install it and start it:
+
+```bash
+STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh https://example.com/
+```
+
+The URL is optional. `xcrun devicectl list devices` lists device names and identifiers. Unlock the device first.
+
+The library goes to `artifacts/ios-browser/lib` and the app to `artifacts/ios-browser/build`. The script republishes the library when engine source or root build settings change. It generates `IOSHost.xcodeproj` from [project.yml](project.yml) on each run. Xcode signs the app with automatic signing, which can create a provisioning profile in the team's account.
+
+## Build the library yourself
+
+```bash
+dotnet publish src/Starling.Native -c Release -r ios-arm64 -p:PublishAotUsingRuntimePack=true -o artifacts/ios-browser/lib
+```
+
+`Starling.Native` targets `net11.0`, with no iOS target framework. `PublishAotUsingRuntimePack` lets Native AOT compile such a project for iOS without the iOS workload. The app embeds `libStarling.Native.dylib` in its `Frameworks` folder.
