@@ -37,8 +37,8 @@ public sealed class LaidOutPage : IDisposable
     // pages whose resources were transferred to a relayout successor.
     private readonly StarlingHttpClient? _http;
     private PageScripting? _scripting;
-    // The stopped script session of a one-shot load. Its realm holds the canvas bitmaps that the page paints.
-    private readonly IDisposable? _stoppedScripts;
+    // The canvas pixels of a one-shot load. They outlive its realm because the page paints its canvases.
+    private readonly Starling.Common.Image.PixelScope? _canvasPixels;
     private LayoutSession? _layoutSession;
     // Null when Root did not come from a layout with no frame timestamp over
     // these inputs: a relayout successor, or a tree adopted from script.
@@ -67,7 +67,7 @@ public sealed class LaidOutPage : IDisposable
         StarlingHttpClient? http = null,
         PageScripting? scripting = null,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null,
-        IDisposable? stoppedScripts = null)
+        Starling.Common.Image.PixelScope? canvasPixels = null)
     {
         ScrollState = scrollState ?? new Starling.Layout.Scroll.ScrollStateStore();
         ScrollOffsetLookup = ScrollState.GetOffset;
@@ -88,7 +88,7 @@ public sealed class LaidOutPage : IDisposable
         _webFonts = webFonts;
         _http = http;
         _scripting = scripting;
-        _stoppedScripts = stoppedScripts;
+        _canvasPixels = canvasPixels;
         DefaultFontSize = defaultFontSize;
         _staticLayoutInputs = staticLayoutInputs;
         _imageVersion = images.Version;
@@ -276,7 +276,7 @@ public sealed class LaidOutPage : IDisposable
         var successor = new LaidOutPage(
             root, Document, style, viewport, Url, Title,
             _images, _stylesheets, _webFonts, DefaultFontSize, staticLayoutInputs: null,
-            HttpStatus, localStorage: LocalStorage, sessionStorage: SessionStorage, Security, _http, _scripting, ScrollState, _stoppedScripts);
+            HttpStatus, localStorage: LocalStorage, sessionStorage: SessionStorage, Security, _http, _scripting, ScrollState, _canvasPixels);
         // The incremental session owns the retained tree across reflows, so it
         // rides along to the successor (which now exposes that tree as its Root).
         successor._layoutSession = _layoutSession;
@@ -300,7 +300,7 @@ public sealed class LaidOutPage : IDisposable
         }
 
         _scripting?.Dispose();
-        _stoppedScripts?.Dispose();
+        _canvasPixels?.End();
         _images.Dispose();
         _stylesheets.Dispose();
         _webFonts.Dispose();

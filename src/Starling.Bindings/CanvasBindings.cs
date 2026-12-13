@@ -70,14 +70,14 @@ internal static partial class CanvasBindings
     /// <summary>The host for a frame of <paramref name="parent"/>: the parent's,
     /// with a scope of its own on the same pixel budget.</summary>
     internal static CanvasHost? HostForFrame(JsRealm parent) =>
-        HostForRealm(parent) is { } host ? host with { Pixels = host.Pixels.CreateChild() } : null;
+        HostForRealm(parent) is { } host ? host with { Pixels = host.Pixels.CreateChild(), PixelsEndWithRealm = true } : null;
 
     /// <summary>Releases the pixels the realm's canvases, bitmaps and patterns
     /// hold, when its window or frame goes away. Its image data passes to the
     /// parent realm, which may still reach it.</summary>
     internal static void EndRealm(JsRealm realm)
     {
-        if (HostForRealm(realm) is { } host)
+        if (HostForRealm(realm) is { PixelsEndWithRealm: true } host)
         {
             host.Pixels.End();
         }

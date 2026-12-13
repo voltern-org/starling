@@ -46,7 +46,9 @@ dotnet run -c Release --project src/Starling.Headless -- \
   render http://localhost:8090/ -o site/img/render.png --viewport 1280x670
 ```
 
-Use a Release build. A Debug build starts the WebAssembly module too slowly to finish before the render stops waiting, and the demo frame stays blank. The SDK pinned in [global.json](../global.json) builds it. A Release build checks the Six Labors license key that the repository includes.
+Use a Release build. A Debug build starts the WebAssembly module too slowly, and the demo frame stays blank. The SDK pinned in [global.json](../global.json) builds it. A Release build checks the Six Labors license key that the repository includes.
+
+A render waits at most 8 seconds for the page's work. A Release build on a fast machine needs about 5. When the demo frame comes out blank or reads "Loading", set `STARLING_PUMP_MAX_MS=20000` and render again. Look at the image before you commit it: a render that stops waiting reports no error.
 
 If the viewport changes, change `og:image:width` and `og:image:height` on every page.
 

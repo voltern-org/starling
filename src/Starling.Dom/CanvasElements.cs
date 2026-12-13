@@ -55,6 +55,11 @@ public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, Canv
     /// <summary>Decodes encoded image bytes, or gives null for bytes that are
     /// not a supported image. Null for a host that decodes nothing.</summary>
     public Func<ReadOnlyMemory<byte>, DecodedImage?>? DecodeImage { get; init; }
+
+    /// <summary>True when ending the realm ends <see cref="Pixels"/>. False for a
+    /// host that paints the document after its realm ends: that host ends
+    /// <see cref="Pixels"/> itself, after the last paint.</summary>
+    public bool PixelsEndWithRealm { get; init; } = true;
 }
 
 /// <summary>The rendering context bound to a <c>&lt;canvas&gt;</c> element,

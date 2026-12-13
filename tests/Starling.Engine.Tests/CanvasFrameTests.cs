@@ -54,20 +54,29 @@ public sealed class CanvasFrameTests
         Pixel(redrawn, 15, 10).Should().Be("0,0,255,255");
     }
 
+    private const string RedFill = """
+        <style>body{margin:0;background:rgb(255,255,255)}canvas{display:block}</style>
+        <canvas id=c width=40 height=30></canvas>
+        <script>
+          var ctx = document.getElementById('c').getContext('2d');
+          ctx.fillStyle = 'rgb(255,0,0)';
+          ctx.fillRect(10, 5, 20, 10);
+        </script>
+        """;
+
+    private static string Pixel(DecodedImage image, int x, int y)
+    {
+        var rgba = image.Pixels.Span;
+        var i = (y * image.Width + x) * 4;
+        return $"{rgba[i]},{rgba[i + 1]},{rgba[i + 2]},{rgba[i + 3]}";
+    }
+
     [SpecFact]
     [Spec("html", Canvas, "4.12.5")]
     public async Task A_one_shot_layout_paints_the_bitmap_its_scripts_drew()
     {
         using var files = new Pages();
-        var url = files.Write("canvas.html", """
-            <style>body{margin:0;background:rgb(255,255,255)}canvas{display:block}</style>
-            <canvas id=c width=40 height=30></canvas>
-            <script>
-              var ctx = document.getElementById('c').getContext('2d');
-              ctx.fillStyle = 'rgb(255,0,0)';
-              ctx.fillRect(10, 5, 20, 10);
-            </script>
-            """);
+        var url = files.Write("canvas.html", RedFill);
         var engine = new StarlingEngine();
         var result = await engine.LayoutPageAsync(url, new RenderOptions(new ViewportSize(80, 60), 16), CancellationToken.None);
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
@@ -76,6 +85,21 @@ public sealed class CanvasFrameTests
         using var frame = engine.RenderFrame(page, nowMs: 0);
         Pixel(frame, 15, 10).Should().Be("255,0,0,255");
         Pixel(frame, 5, 10).Should().Be("255,255,255,255", "the bitmap is transparent outside the fill");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas, "4.12.5")]
+    public async Task A_one_shot_render_writes_the_bitmap_its_scripts_drew()
+    {
+        using var files = new Pages();
+        var url = files.Write("canvas.html", RedFill);
+        var output = Path.Combine(files.Directory, "canvas.png");
+        var result = await new StarlingEngine().RenderAsync(url, new RenderOptions(new ViewportSize(80, 60), 16), output, CancellationToken.None);
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+
+        var image = ImageFetcher.Decode(File.ReadAllBytes(output), budget: null).PixelsAtConcreteSize(80, 60);
+        Pixel(image, 15, 10).Should().Be("255,0,0,255");
+        Pixel(image, 5, 10).Should().Be("255,255,255,255", "the bitmap is transparent outside the fill");
     }
 
     [SpecFact]
