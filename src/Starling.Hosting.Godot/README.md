@@ -1,14 +1,23 @@
 # Starling.Hosting.Godot
 
-Display a Starling page in a Godot `TextureRect`, `Sprite2D` or material.
+Display a live page in a Godot `TextureRect`, `Sprite2D` or material.
+Choose `ImageTexture` for general pages or the Compatibility renderer.
+For text, raster images and solid rectangles, Forward+ and Mobile can draw directly into a `Texture2Drd`.
+
+## Install the adapter
+
 Use Godot 4.8 .NET with the standard `GodotSharp` bindings and target `net11.0`.
-Add the [Six Labors feed and source mapping](https://github.com/voltern-org/starling/blob/main/nuget.config) for the `SixLabors.Fonts` preview.
+Configure the [local Starling feed](https://github.com/voltern-org/starling/blob/main/docs/browser-textures.md#install-one-adapter) and the [Six Labors font source](https://github.com/voltern-org/starling/blob/main/nuget.config).
 
 ```sh
 dotnet add package Starling.Hosting.Godot
 ```
 
-Call this method on Godot's main thread. Cancel the token and await the task before removing the control.
+## Display a general page
+
+Call `ShowPageAsync` on Godot’s main thread after the control enters the scene tree.
+Cancel the token and await the task before removing the control.
+Starling uploads each new CPU frame to the same `ImageTexture` with straight alpha.
 
 ```csharp
 using Godot;
@@ -39,11 +48,34 @@ static async Task ShowPageAsync(TextureRect view, CancellationToken token)
 }
 ```
 
-Starling paints on the CPU and uploads changed frames as straight RGBA8.
-Godot reuses one `ImageTexture`. The adapter does not share Vulkan or Metal handles.
 `Transparent` leaves uncovered pixels clear. CSS backgrounds still paint.
 
-Create, update and dispose the browser on Godot's main thread. The browser owns the texture and `browser.Page`.
-Create a new browser to change the pixel dimensions.
+## Draw a score directly into the GPU texture
+
+Use Forward+ or Mobile. Replace the creation and navigation calls in `ShowPageAsync` with these lines:
+
+```csharp
+await using var browser = await RenderingServer.Singleton.CreateGpuBrowserTextureAsync(
+    800, 600, new BrowserTextureOptions { Transparent = true });
+using var material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.PremultAlpha };
+const string hud = "<div id='score' style='font:32px/40px sans-serif;color:lime'>101</div>";
+await browser.NavigateAsync("data:text/html," + System.Uri.EscapeDataString(hud), token);
+```
+
+Set `view.Material = material;` immediately before assigning `view.Texture`. Clear both properties in `finally`.
+The material uses premultiplied alpha to match the GPU texture.
+
+Use integer pixel edges for rectangles, images and rectangular clips. Limit transforms to translations.
+For unsupported content, `UpdateAsync` throws `NotSupportedException` before drawing. Use `CreateBrowserTexture` for those pages.
+
+The adapter uploads new glyph masks and decoded images. Godot samples the same texture it draws into.
+`UpdateAsync` waits for [the render thread](https://docs.godotengine.org/en/4.8/classes/class_renderingserver.html#class-renderingserver-method-call-on-render-thread) to record commands.
+Godot’s global [RenderingDevice](https://docs.godotengine.org/en/4.8/classes/class_renderingdevice.html#class-renderingdevice-method-barrier) submits them and manages synchronization.
+
+## Release the browser
+
+Detach the texture before `await using` disposes the browser on the main thread.
+Finish disposal before Godot shuts down. The browser releases the page and texture.
+Create a new browser to resize the texture.
 
 Starling uses the Apache-2.0 license. See `THIRD_PARTY_NOTICES.md` in this package.

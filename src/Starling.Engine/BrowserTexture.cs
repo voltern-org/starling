@@ -10,26 +10,31 @@ public sealed record BrowserTextureOptions
 }
 
 /// <summary>Owns a page and one fixed-size texture. Update and dispose on the framework's graphics thread.</summary>
-public sealed class BrowserTexture<TTexture> : IAsyncDisposable where TTexture : class
+public abstract class BrowserTexture<TTexture> : IAsyncDisposable where TTexture : class
 {
     private readonly ImageExtent _extent;
-    private readonly IFrameOutput<BitmapView> _output;
-    private readonly Action<TTexture, ReadOnlyMemory<byte>> _upload;
-    private readonly Action<TTexture> _release;
-    private readonly Lock _gate = new();
-    private ImageVersion? _uploaded;
-    private int _updating;
+    private readonly Func<TTexture, ValueTask> _release;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private ImageVersion? _presented;
     private volatile bool _disposed;
 
-    private BrowserTexture(int width, int height, BrowserTextureOptions? options, TTexture texture,
-        Action<TTexture, ReadOnlyMemory<byte>> upload, Action<TTexture> release)
+    private BrowserTexture(int width, int height, TTexture texture, Func<TTexture, ValueTask> release)
     {
         _extent = new ImageExtent(width, height);
         Texture = texture;
-        _upload = upload;
         _release = release;
         Page = new PageSession(new RenderOptions(new ViewportSize(width, height)));
-        _output = Page.CreateBrowserOutput(options?.Transparent == true);
+    }
+
+    /// <summary>For framework adapters. Ownership transfers on success. Clear with the first fill, then blend in order. Finish reading commands before returning.</summary>
+    public static BrowserTexture<TTexture> CreateGpu(int width, int height, BrowserTextureOptions? options,
+        TTexture texture, Func<TTexture, ReadOnlyMemory<BrowserFill>, ValueTask> draw, Func<TTexture, ValueTask> release)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        ArgumentNullException.ThrowIfNull(draw);
+        ArgumentNullException.ThrowIfNull(release);
+        return new Output<ReadOnlyMemory<BrowserFill>>(width, height, texture, release,
+            page => page.CreateOutput(new BrowserFillDevice(options?.Transparent == true), static (_, _) => ValueTask.FromResult(true)), draw);
     }
 
     /// <summary>For framework adapters. Takes ownership of the texture. Upload must consume the borrowed straight RGBA8 bytes before returning.</summary>
@@ -41,7 +46,15 @@ public sealed class BrowserTexture<TTexture> : IAsyncDisposable where TTexture :
         try
         {
             ArgumentNullException.ThrowIfNull(upload);
-            return new(width, height, options, texture, upload, release);
+            return new Output<BitmapView>(width, height, texture, target =>
+            {
+                release(target);
+                return ValueTask.CompletedTask;
+            }, page => page.CreateBrowserOutput(options?.Transparent == true), (target, view) =>
+            {
+                upload(target, view.Rgba);
+                return ValueTask.CompletedTask;
+            });
         }
         catch
         {
@@ -68,22 +81,49 @@ public sealed class BrowserTexture<TTexture> : IAsyncDisposable where TTexture :
         await Page.WhenLoadedAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Advance the page and upload a new frame. Returns false before navigation, during another update or for an unchanged frame.</summary>
+    /// <summary>Advance the page. Returns false before navigation, during another update or for an unchanged frame.</summary>
     public async Task<bool> UpdateAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (Interlocked.Exchange(ref _updating, 1) != 0)
+        if (!_gate.Wait(0, cancellationToken))
         {
             return false;
         }
 
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return await PresentAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private protected abstract Task<bool> PresentAsync(CancellationToken token);
+    private protected abstract void DisposeOutput();
+
+    private sealed class Output<TView> : BrowserTexture<TTexture>
+    {
+        private readonly IFrameOutput<TView> _output;
+        private readonly Func<TTexture, TView, ValueTask> _draw;
+
+        public Output(int width, int height, TTexture texture, Func<TTexture, ValueTask> release,
+            Func<PageSession, IFrameOutput<TView>> create, Func<TTexture, TView, ValueTask> draw)
+            : base(width, height, texture, release)
+        {
+            _output = create(Page);
+            _draw = draw;
+        }
+
+        private protected override async Task<bool> PresentAsync(CancellationToken token)
+        {
             // A game loop without a synchronization context cannot resume on its graphics thread.
-            var pending = NextFrameAsync(cancellationToken);
+            var pending = NextFrameAsync(token);
             using var frame = SynchronizationContext.Current is null ? pending.GetAwaiter().GetResult() : await pending;
-            if (frame is null || frame.Descriptor.Version == _uploaded)
+            if (frame is null || frame.Descriptor.Version == _presented)
             {
                 return false;
             }
@@ -93,47 +133,44 @@ public sealed class BrowserTexture<TTexture> : IAsyncDisposable where TTexture :
                 throw new InvalidOperationException("Create a new browser texture to change the pixel dimensions.");
             }
 
-            lock (_gate)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                cancellationToken.ThrowIfCancellationRequested();
-                _upload(Texture, frame.View.Rgba);
-                _uploaded = frame.Descriptor.Version;
-            }
-
+            token.ThrowIfCancellationRequested();
+            await _draw(Texture, frame.View).ConfigureAwait(false);
+            _presented = frame.Descriptor.Version;
             return true;
         }
-        finally
-        {
-            Volatile.Write(ref _updating, 0);
-        }
-    }
 
-    private async Task<IFrameLease<BitmapView>?> NextFrameAsync(CancellationToken token)
-    {
-        if (_uploaded is null && (await Page.GetStateAsync(token).ConfigureAwait(false)).Url is null)
+        private async Task<IFrameLease<TView>?> NextFrameAsync(CancellationToken token)
         {
-            return null;
+            if (_presented is null && (await Page.GetStateAsync(token).ConfigureAwait(false)).Url is null)
+            {
+                return null;
+            }
+
+            await Page.AdvanceAsync(token).ConfigureAwait(false);
+            return await _output.AcquireAsync(token).ConfigureAwait(false);
         }
 
-        await Page.AdvanceAsync(token).ConfigureAwait(false);
-        return await _output.AcquireAsync(token).ConfigureAwait(false);
+        private protected override void DisposeOutput() => _output.Dispose();
     }
 
     public async ValueTask DisposeAsync()
     {
-        lock (_gate)
+        await _gate.WaitAsync(CancellationToken.None);
+        try
         {
             if (_disposed)
             {
                 return;
             }
 
-            _release(Texture);
+            await _release(Texture).ConfigureAwait(false);
             _disposed = true;
-            _output.Dispose();
+            DisposeOutput();
+            await Page.DisposeAsync().ConfigureAwait(false);
         }
-
-        await Page.DisposeAsync().ConfigureAwait(false);
+        finally
+        {
+            _gate.Release();
+        }
     }
 }

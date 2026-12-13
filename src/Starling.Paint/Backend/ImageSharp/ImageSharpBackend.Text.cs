@@ -50,17 +50,50 @@ internal sealed partial class ImageSharpBackend
             return false;
         }
 
+        var placed = PlaceGlyphs(run, x, baselineY, toDevice, fit, offsetX, Glyphs, GlyphBatch);
+        if (placed is null)
+        {
+            return false;
+        }
+
+        if (placed.Length > 0)
+        {
+            int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
+            foreach (var glyph in placed)
+            {
+                left = Math.Min(left, glyph.X);
+                top = Math.Min(top, glyph.Y);
+                right = Math.Max(right, glyph.X + glyph.Mask.Width);
+                bottom = Math.Max(bottom, glyph.Y + glyph.Mask.Height);
+            }
+
+            canvas.Save(new DrawingOptions());
+            canvas.Fill(new GlyphRunBrush(color, placed, GlyphBatch), new RectanglePolygon(left, top, right - left, bottom - top));
+            canvas.Restore();
+        }
+
+        return true;
+    }
+
+    internal static PlacedGlyph[] PlaceText(ImageSharpShapedRun run, double x, double baselineY,
+        float scale, GlyphRasterCache cache, GlyphMaskBatch batch)
+        => PlaceGlyphs(run, x, baselineY, Matrix4x4.CreateScale(scale), new GlyphFitX(scale, 0), 0, cache, batch)
+            ?? throw new NotSupportedException("GPU text requires monochrome outline fonts.");
+
+    private static PlacedGlyph[]? PlaceGlyphs(ImageSharpShapedRun run, double x, double baselineY,
+        Matrix4x4 toDevice, GlyphFitX? fit, double offsetX, GlyphRasterCache cache, GlyphMaskBatch batch)
+    {
         var glyphs = run.PaintGlyphs;
         if (glyphs.Length == 0)
         {
-            return true;
+            return [];
         }
 
         foreach (var face in run.Faces)
         {
-            if (Glyphs.IsColored(face))
+            if (cache.IsColored(face))
             {
-                return false;
+                return null;
             }
         }
 
@@ -85,10 +118,9 @@ internal sealed partial class ImageSharpBackend
                 origins[i] = (pixelX, pixelY);
             }
 
-            Glyphs.GetMasks(keys.AsSpan(0, glyphs.Length), masks.AsSpan(0, glyphs.Length), GlyphBatch);
+            cache.GetMasks(keys.AsSpan(0, glyphs.Length), masks.AsSpan(0, glyphs.Length), batch);
 
             var count = 0;
-            int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
             for (var i = 0; i < glyphs.Length; i++)
             {
                 if (masks[i].Width > 0)
@@ -99,7 +131,7 @@ internal sealed partial class ImageSharpBackend
 
             if (count == 0)
             {
-                return true;
+                return [];
             }
 
             var placed = new PlacedGlyph[count];
@@ -112,18 +144,10 @@ internal sealed partial class ImageSharpBackend
                     continue;
                 }
 
-                var glyph = new PlacedGlyph(origins[i].X + mask.Left, origins[i].Y + mask.Top, mask);
-                placed[next++] = glyph;
-                left = Math.Min(left, glyph.X);
-                top = Math.Min(top, glyph.Y);
-                right = Math.Max(right, glyph.X + mask.Width);
-                bottom = Math.Max(bottom, glyph.Y + mask.Height);
+                placed[next++] = new PlacedGlyph(origins[i].X + mask.Left, origins[i].Y + mask.Top, mask);
             }
 
-            canvas.Save(new DrawingOptions());
-            canvas.Fill(new GlyphRunBrush(color, placed, GlyphBatch), new RectanglePolygon(left, top, right - left, bottom - top));
-            canvas.Restore();
-            return true;
+            return placed;
         }
         finally
         {

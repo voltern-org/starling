@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Render Starling browser pages into Godot .NET ImageTexture resources.</Description>
+    <Description>Render Starling browser pages into Godot .NET ImageTexture or Texture2DRD resources.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
