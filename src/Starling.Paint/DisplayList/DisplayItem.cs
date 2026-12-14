@@ -67,7 +67,19 @@ public sealed record DrawImage(Rect Bounds, DecodedImage Source, Rect? SourceRec
 /// <param name="Bounds">The visible part, in CSS px.</param>
 /// <param name="Image">The image.</param>
 /// <param name="ImageRect">The rectangle the image's viewport maps onto, in CSS px.</param>
-public sealed record DrawVectorImage(Rect Bounds, VectorImage Image, Rect ImageRect) : DisplayItem;
+public sealed record DrawVectorImage(Rect Bounds, VectorImage Image, Rect ImageRect) : DisplayItem
+{
+    /// <summary>Use the larger axis scale so neither axis loses detail before projection.</summary>
+    public (int Width, int Height, float Scale) RasterSize(Matrix2D transform, float scale)
+    {
+        var sx = Math.Sqrt(transform.A * transform.A + transform.B * transform.B);
+        var sy = Math.Sqrt(transform.C * transform.C + transform.D * transform.D);
+        var maximum = Math.Max(sx, sy);
+        var deviceScale = scale * (double.IsFinite(maximum) && maximum > 0 ? maximum : 1);
+        return VectorImage.LimitRaster(Math.Max(1, (int)Math.Ceiling(ImageRect.Width * deviceScale)),
+            Math.Max(1, (int)Math.Ceiling(ImageRect.Height * deviceScale)), (float)deviceScale);
+    }
+}
 
 /// <summary>
 /// Pushes a 2D affine <paramref name="Matrix"/> onto the backend's transform

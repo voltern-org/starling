@@ -91,6 +91,28 @@ internal sealed class GradientShader
     /// <summary>Height in CSS px of the gradient box.</summary>
     public double Height { get; }
 
+    internal GradientRamp ExportRamp()
+    {
+        // Guard texels preserve the outside colors even for coincident stops.
+        var rgba = new byte[(_ramp.Length + 2) * 4];
+        Write(0, _before);
+        for (int i = 0; i < _ramp.Length; i++)
+        {
+            Write(i + 1, _ramp[i]);
+        }
+
+        Write(_ramp.Length + 1, _after);
+        return new GradientRamp((_x0, _y0), (_ax, _ay), _fromTurns, _first, _span, rgba);
+
+        void Write(int i, PremultipliedColor color)
+        {
+            rgba[i * 4] = (byte)MathF.Round(color.R * 255);
+            rgba[i * 4 + 1] = (byte)MathF.Round(color.G * 255);
+            rgba[i * 4 + 2] = (byte)MathF.Round(color.B * 255);
+            rgba[i * 4 + 3] = (byte)MathF.Round(color.A * 255);
+        }
+    }
+
     /// <summary>
     /// Prepares <paramref name="gradient"/> for a gradient box of
     /// <paramref name="width"/> by <paramref name="height"/> CSS px painted at

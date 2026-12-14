@@ -131,8 +131,8 @@ public abstract class VectorImage : ImageSource
         }
     }
 
-    // The cached raster, with its entry; a null entry for one not kept.
-    private (CachedRaster? Entry, DecodedImage Raster) Raster(int width, int height, float scale)
+    /// <summary>Returns the device dimensions and scale after applying the per-image pixel and axis limits.</summary>
+    public static (int Width, int Height, float Scale) LimitRaster(int width, int height, float scale)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
@@ -149,6 +149,13 @@ public abstract class VectorImage : ImageSource
             scale = (float)(scale * reduce);
         }
 
+        return (width, height, scale);
+    }
+
+    // The cached raster, with its entry; a null entry for one not kept.
+    private (CachedRaster? Entry, DecodedImage Raster) Raster(int width, int height, float scale)
+    {
+        (width, height, scale) = LimitRaster(width, height, scale);
         var key = new RasterKey(width, height, scale);
         lock (_gate)
         {

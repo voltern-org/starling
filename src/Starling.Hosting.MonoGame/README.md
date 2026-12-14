@@ -1,7 +1,7 @@
 # Starling.Hosting.MonoGame
 
 Draw a live page with `SpriteBatch` in a .NET 11 MonoGame DesktopGL game.
-Use CPU uploads for general pages. For text, raster images and solid rectangles, draw directly into a `RenderTarget2D`.
+Use CPU uploads for general pages or draw directly into a GPU `RenderTarget2D`.
 Both paths expose a `Texture2D` with premultiplied alpha. Use the default `SpriteBatch` blend mode.
 
 ## Install the DesktopGL adapter
@@ -69,11 +69,14 @@ On each key press, send the event before `UpdateAsync`:
 browser.Page.PressKeyAsync("a").GetAwaiter().GetResult();
 ```
 
-Use integer pixel edges for rectangles, images and rectangular clips. Limit transforms to translations.
-For unsupported content, `UpdateAsync` throws `NotSupportedException` before drawing. Use `CreateBrowserTexture` for those pages.
+Starling uploads source textures and plays the engine’s draw passes on the graphics device.
+`SpriteBatch` samples the output directly. The adapter never reads the frame back to the CPU.
+For pages that the GPU path does not support, use `CreateBrowserTexture`.
 
-Starling draws into the same target that `SpriteBatch` samples. `SetData` uploads new glyph masks, decoded images and one white pixel for solid fills.
-DesktopGL calls `glFinish` for each new upload. The browser reuses source textures while they remain visible.
+The adapter limits texture dimensions to 2048 pixels for Reach and 4096 for HiDef.
+Finish the batch and detach the old texture before `ResizeAsync(width, height)` or `ResetAsync()`.
+Call `ResetAsync()` after MonoGame resets the device. Both operations keep the page open.
+Call `UpdateAsync()` and draw the new `browser.Texture` instead of caching the old one.
 
 ## Protect the game’s render targets
 
@@ -82,7 +85,7 @@ Starling rejects other targets because MonoGame can clear them when it restores 
 Never bind the browser texture as your render target.
 
 The adapter restores target bindings, back buffer usage, viewport, scissor, blend, depth, stencil and rasterizer state.
-It also restores the texture and sampler in pixel slot zero. Reapply your effect before the next custom draw.
+It also restores the index buffer and the textures and samplers in pixel slots zero and one.
+Reapply your effect before the next custom draw.
 
-Dispose the browser before the graphics device. The browser releases the page and texture.
-Create a new browser to resize the texture.
+Dispose the browser before the graphics device. The browser releases the page and its GPU resources.

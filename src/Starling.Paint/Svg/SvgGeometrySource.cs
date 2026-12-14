@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Numerics;
+using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.PixelFormats;
 using Starling.Css.Values;
 using Starling.Layout;
@@ -145,32 +146,32 @@ public static class SvgGeometrySource
             return null;
         }
 
-        ClipShape region;
-        switch (shape.Geometry)
+        var region = Region(shape.Geometry, path, style.FillEvenOdd);
+        if (region is ClipShape.Empty)
         {
-            case SvgGeometry.Rect rect:
-                var box = path.Bounds;
-                var rx = Math.Clamp(rect.Rx ?? rect.Ry ?? 0, 0, box.Width / 2);
-                var ry = Math.Clamp(rect.Ry ?? rect.Rx ?? 0, 0, box.Height / 2);
-                region = new ClipShape.RoundedBox(new Rect(box.X, box.Y, box.Width, box.Height),
-                    new CornerRadii(rx, ry, rx, ry, rx, ry, rx, ry));
-                break;
-            case SvgGeometry.Circle or SvgGeometry.Ellipse:
-                var bounds = path.Bounds;
-                region = new ClipShape.Ellipse(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, bounds.Width / 2, bounds.Height / 2);
-                break;
-            default:
-                region = SvgRenderer.Region(path, style.FillEvenOdd, Matrix3x2.Identity);
-                if (region is ClipShape.Empty)
-                {
-                    return null;
-                }
-
-                break;
+            return null;
         }
 
         var pixel = color.ToPixel<Rgba32>();
         return new SvgFill(region, new CssColor(pixel.R, pixel.G, pixel.B, pixel.A),
             new Matrix2D(matrix.M11, matrix.M12, matrix.M21, matrix.M22, matrix.M31, matrix.M32));
+    }
+
+    internal static ClipShape Region(SvgGeometry geometry, IPath path, bool evenOdd)
+    {
+        switch (geometry)
+        {
+            case SvgGeometry.Rect rect:
+                var box = path.Bounds;
+                var rx = Math.Clamp(rect.Rx ?? rect.Ry ?? 0, 0, box.Width / 2);
+                var ry = Math.Clamp(rect.Ry ?? rect.Rx ?? 0, 0, box.Height / 2);
+                return new ClipShape.RoundedBox(new Rect(box.X, box.Y, box.Width, box.Height),
+                    new CornerRadii(rx, ry, rx, ry, rx, ry, rx, ry));
+            case SvgGeometry.Circle or SvgGeometry.Ellipse:
+                var bounds = path.Bounds;
+                return new ClipShape.Ellipse(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, bounds.Width / 2, bounds.Height / 2);
+            default:
+                return SvgRenderer.Region(path, evenOdd, Matrix3x2.Identity);
+        }
     }
 }

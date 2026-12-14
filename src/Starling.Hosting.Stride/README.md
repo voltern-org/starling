@@ -5,7 +5,7 @@ Draw a live page as a Stride `Texture`. Match the blend state to the rendering p
 | Page | Factory | Blend state |
 |---|---|---|
 | General pages | `CreateBrowserTexture` | `BlendStates.NonPremultiplied` |
-| Text, raster images and solid rectangles on Vulkan | `CreateGpuBrowserTexture` | `BlendStates.AlphaBlend` |
+| GPU rendering on Vulkan | `CreateGpuBrowserTexture` | `BlendStates.AlphaBlend` |
 
 Configure the [local NuGet sources](https://github.com/voltern-org/starling/blob/main/docs/browser-textures.md#install-one-adapter).
 Install `Starling.Hosting.Stride` in a .NET 11 project with `Stride.Graphics` 4.4.3.
@@ -47,9 +47,8 @@ The adapter uploads each new CPU frame with `Texture.SetData`. It uses straight 
 
 ## Draw a live score on Vulkan
 
-Replace the browser and navigation setup with this code. Use integer pixel edges for rectangles, images and rectangular clips.
-Limit transforms to translations. For unsupported content, `UpdateAsync` throws `NotSupportedException` before drawing.
-Use `CreateBrowserTexture` for those pages.
+Set `StrideGraphicsApi` to `Vulkan` in the game project. Replace the browser and navigation setup with this code.
+Use `CreateBrowserTexture` for pages that raise `NotSupportedException` during GPU updates.
 
 ```csharp
 var browser = graphics.CreateGpuBrowserTexture(800, 600,
@@ -64,7 +63,7 @@ bool ready = false;
 ```
 
 After navigation, call `await browser.Page.ClickAsync(5, 5)` to change the score.
-Reset the command list and resource group allocator before updating. Update outside active batches.
+Submit the previous frame before updating again. Reset the command list and resource group allocator for the new frame. Update outside active batches.
 
 The update changes draw state. Bind the game’s render target (`output`) and viewport **after** updating.
 Replace the draw call inside `if (ready)` with:
@@ -76,19 +75,21 @@ commands.SetRenderTargetAndViewport(null, output);
 graphics.DrawTexture(browser.Texture, BlendStates.AlphaBlend);
 ```
 
-Starling uploads new glyph masks, decoded images and one white pixel for solid fills. It draws directly into the texture and prepares it for sampling.
-Keep the device color space fixed. Linear rendering uses an sRGB texture and premultiplies in linear RGB.
-Gamma rendering uses UNorm.
+Starling records the page passes on `graphics.CommandList` and leaves the texture ready for sampling.
+Keep the device color space fixed. Starling composites CSS in RGBA8 UNorm in both modes.
+Gamma mode exposes this texture directly. Linear mode uses one additional output-sized texture.
+The final pass converts the composited color to premultiplied linear RGB in an sRGB target. Sampling decodes RGB and preserves alpha.
+When Stride reports no texture size limit, Starling caps each axis at 4096 pixels.
 
-## Submit Vulkan commands and release the browser
+## Submit Vulkan commands and manage the texture
 
 1. Record the update and sampling on the same command list. `UpdateAsync` returns before GPU completion.
-2. Flush `graphics.ResourceGroupAllocator`. Submit each update before recording the next one.
-3. Let Stride manage frame fences. If you manage frames yourself, pair `device.Begin()` with `device.End()`.
+2. Flush `graphics.ResourceGroupAllocator`. If you manage frames yourself, pair `device.Begin()` with `device.End()`.
    Use `device.ExecuteCommandLists(1, [commands.Close()])` even for one list.
-   In Stride 4.4.3, only the plural method releases retired resources after fence completion.
-4. Wait for the final draw. Call `await browser.DisposeAsync()` on the graphics thread before disposing the device.
-   The browser releases its page and texture. Create a new browser to resize the texture.
+3. Submit all commands that use the texture before updating, resizing, resetting or disposing.
+   Stride orders submissions and defers native texture destruction until its frame fence completes. Do not retain unsubmitted command lists across updates.
+4. Call `await browser.ResizeAsync(width, height)` to change the viewport or `await browser.ResetAsync()` to replace GPU resources.
+   Both replace the texture. Set `ready = false` and read `browser.Texture` again after the next successful update.
+5. Call `await browser.DisposeAsync()` on the graphics thread before disposing the device.
 
-If recording fails, do not sample the partial frame. Retry if the command list remains usable.
-If you discard a list containing an update, recreate the browser.
+If recording fails, do not sample the partial frame. If you discard a list containing an update, reset the browser before retrying.

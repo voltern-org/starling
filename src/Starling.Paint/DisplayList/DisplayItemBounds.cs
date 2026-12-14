@@ -11,7 +11,7 @@ namespace Starling.Paint.DisplayList;
 /// descent. Bracket items (Push/Pop Transform/Clip) have no paint extent and
 /// return false.
 /// </summary>
-internal static class DisplayItemBounds
+public static class DisplayItemBounds
 {
     public static bool TryGet(DisplayItem item, out Rect bounds)
     {

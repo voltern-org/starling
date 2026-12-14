@@ -43,13 +43,6 @@ internal sealed partial class ImageSharpBackend
     private bool TryDrawGlyphMasks(DrawingCanvas canvas, ImageSharpShapedRun run, double x, double baselineY,
         Matrix4x4 toDevice, Color color, GlyphFitX? fit, double offsetX)
     {
-        if (Math.Abs(toDevice.M12) > GlyphFitX.ZeroTolerance * toDevice.M11
-            || Math.Abs(toDevice.M21) > GlyphFitX.ZeroTolerance * toDevice.M11
-            || !(toDevice.M11 > 0) || toDevice.M11 != toDevice.M22)
-        {
-            return false;
-        }
-
         var placed = PlaceGlyphs(run, x, baselineY, toDevice, fit, offsetX, Glyphs, GlyphBatch);
         if (placed is null)
         {
@@ -75,14 +68,24 @@ internal sealed partial class ImageSharpBackend
         return true;
     }
 
-    internal static PlacedGlyph[] PlaceText(ImageSharpShapedRun run, double x, double baselineY,
-        float scale, GlyphRasterCache cache, GlyphMaskBatch batch)
-        => PlaceGlyphs(run, x, baselineY, Matrix4x4.CreateScale(scale), new GlyphFitX(scale, 0), 0, cache, batch)
-            ?? throw new NotSupportedException("GPU text requires monochrome outline fonts.");
+    internal static PlacedGlyph[]? PlaceText(ImageSharpShapedRun run, double x, double baselineY,
+        Matrix2D transform, Matrix2D foreground, float scale, double offsetX, GlyphRasterCache cache, GlyphMaskBatch batch,
+        out Matrix4x4 toDevice)
+    {
+        toDevice = ToCanvasMatrix(transform, scale);
+        return PlaceGlyphs(run, x, baselineY, toDevice, GlyphFitX.ForTranslation(foreground, scale), offsetX, cache, batch);
+    }
 
     private static PlacedGlyph[]? PlaceGlyphs(ImageSharpShapedRun run, double x, double baselineY,
         Matrix4x4 toDevice, GlyphFitX? fit, double offsetX, GlyphRasterCache cache, GlyphMaskBatch batch)
     {
+        if (Math.Abs(toDevice.M12) > GlyphFitX.ZeroTolerance * toDevice.M11
+            || Math.Abs(toDevice.M21) > GlyphFitX.ZeroTolerance * toDevice.M11
+            || !(toDevice.M11 > 0) || toDevice.M11 != toDevice.M22)
+        {
+            return null;
+        }
+
         var glyphs = run.PaintGlyphs;
         if (glyphs.Length == 0)
         {

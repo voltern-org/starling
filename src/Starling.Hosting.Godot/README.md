@@ -2,7 +2,7 @@
 
 Display a live page in a Godot `TextureRect`, `Sprite2D` or material.
 Choose `ImageTexture` for general pages or the Compatibility renderer.
-For text, raster images and solid rectangles, Forward+ and Mobile can draw directly into a `Texture2Drd`.
+Forward+ and Mobile can draw directly into a `Texture2Drd` without reading pixels back to the CPU.
 
 ## Install the adapter
 
@@ -65,17 +65,21 @@ await browser.NavigateAsync("data:text/html," + System.Uri.EscapeDataString(hud)
 Set `view.Material = material;` immediately before assigning `view.Texture`. Clear both properties in `finally`.
 The material uses premultiplied alpha to match the GPU texture.
 
-Use integer pixel edges for rectangles, images and rectangular clips. Limit transforms to translations.
-For unsupported content, `UpdateAsync` throws `NotSupportedException` before drawing. Use `CreateBrowserTexture` for those pages.
-
-Starling uploads new glyph masks, decoded images and one white pixel for solid fills. Godot samples the texture Starling draws into.
+Starling supplies the shaders, source images and ordered drawing passes. Godot samples the output directly.
 `UpdateAsync` waits for [the render thread](https://docs.godotengine.org/en/4.8/classes/class_renderingserver.html#class-renderingserver-method-call-on-render-thread) to record commands.
 Godot’s global [RenderingDevice](https://docs.godotengine.org/en/4.8/classes/class_renderingdevice.html#class-renderingdevice-method-barrier) submits them and manages synchronization.
+
+## Resize or reset the GPU texture
+
+Detach the texture and finish prior draws on Godot’s main thread.
+Call `await browser.ResizeAsync(width, height, token)` to change the viewport in pixels.
+Use `await browser.ResetAsync(token)` to replace GPU resources at the current size.
+Both calls keep the page. After the next successful `UpdateAsync`, assign `view.Texture = browser.Texture` again.
+For `ImageTexture`, create a new browser to change the size.
 
 ## Release the browser
 
 Detach the texture before `await using` disposes the browser on the main thread.
 Finish disposal before Godot shuts down. The browser releases the page and texture.
-Create a new browser to resize the texture.
 
 Starling uses the Apache-2.0 license. See `THIRD_PARTY_NOTICES.md` in this package.

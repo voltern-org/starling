@@ -12,7 +12,7 @@ namespace Starling.Paint.Backend;
 /// numerators (u, v, w). The plane point is (u / w, v / w); it lies in front
 /// of the viewer when <c>w × Sign</c> is positive.
 /// </summary>
-internal readonly record struct PlaneInverse(
+public readonly record struct PlaneInverse(
     double A, double B, double C,
     double D, double E, double F,
     double G, double H, double I,

@@ -279,6 +279,24 @@ public sealed class SvgImage : VectorImage
             : _natural.Width is { } nw && _natural.Height is { } nh ? new Vector2((float)nw, (float)nh)
             : null;
 
+    /// <summary>Resolves paths and compositing operations in image device pixels, without a bitmap.</summary>
+    public IReadOnlyList<SvgDrawing> GetDrawing(int width, int height, float scale, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        if (!(scale > 0) || !float.IsFinite(scale))
+        {
+            throw new ArgumentOutOfRangeException(nameof(scale));
+        }
+
+        lock (_drawLock)
+        {
+            var (transform, viewport) = ViewportOf(width, height, scale);
+            var context = new SvgRenderContext(Refs, viewport) { DeviceWidth = width, DeviceHeight = height, HostScale = scale };
+            return new SvgRenderer.DrawingBuilder(context, cancellationToken).Build(Root, _rootStyle, transform);
+        }
+    }
+
     /// <summary>
     /// Draws the image into a <paramref name="width"/> x <paramref name="height"/>
     /// straight-alpha RGBA buffer. The view box maps onto the whole buffer.

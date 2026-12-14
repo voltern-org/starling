@@ -83,58 +83,63 @@ internal static partial class SvgRenderer
                 return;
             }
 
-            switch (node)
-            {
-                case SvgNode.Group { Kind: SvgGroupKind.Switch }:
-                    // SVG 1.1 §5.8: only the first child whose conditions pass draws.
-                    foreach (var child in node.Children)
-                    {
-                        if (child.PassesConditions)
-                        {
-                            RenderElement(canvas, child, style, transform, ctx);
-                            break;
-                        }
-                    }
-
-                    break;
-                case SvgNode.Viewport viewport:
-                    RenderNestedSvg(canvas, viewport, style, transform, ctx);
-                    break;
-                case SvgNode.Group { Kind: SvgGroupKind.G } when style.GroupOpacity < 1f - float.Epsilon:
-                    // Compositing and Blending 1 §7: a group with opacity is an isolated group.
-                    if (ctx.Cull is not null)
-                    {
-                        ctx.NeedsFullDraw = true;
-                    }
-                    else
-                    {
-                        RenderGroupWithOpacity(canvas, node, style, transform, ctx);
-                    }
-
-                    break;
-                case SvgNode.Use use:
-                    RenderUse(canvas, use, style, transform, ctx);
-                    break;
-                case SvgNode.Text text:
-                    RenderText(canvas, text, style, transform, ctx);
-                    break;
-                case SvgNode.Shape shape:
-                    var path = shape.PathFor(ctx.Viewport);
-                    DrawShape(canvas, path, style, transform, ctx, strokeOnly: shape.Geometry is SvgGeometry.Line, owner: shape);
-                    if (shape.TakesMarkers)
-                    {
-                        RenderMarkers(canvas, path, style, transform, ctx);
-                    }
-
-                    break;
-                default:
-                    RenderChildren(canvas, node, style, transform, ctx);
-                    break;
-            }
+            RenderContent(canvas, node, style, transform, ctx);
         }
         finally
         {
             ctx.ClipDevice = savedClip;
+        }
+    }
+
+    private static void RenderContent(DrawingCanvas canvas, SvgNode node, SvgStyle style, Matrix3x2 transform, SvgRenderContext ctx)
+    {
+        switch (node)
+        {
+            case SvgNode.Group { Kind: SvgGroupKind.Switch }:
+                // SVG 1.1 §5.8: only the first child whose conditions pass draws.
+                foreach (var child in node.Children)
+                {
+                    if (child.PassesConditions)
+                    {
+                        RenderElement(canvas, child, style, transform, ctx);
+                        break;
+                    }
+                }
+
+                break;
+            case SvgNode.Viewport viewport:
+                RenderNestedSvg(canvas, viewport, style, transform, ctx);
+                break;
+            case SvgNode.Group { Kind: SvgGroupKind.G } when style.GroupOpacity < 1f - float.Epsilon:
+                // Compositing and Blending 1 §7: a group with opacity is an isolated group.
+                if (ctx.Cull is not null)
+                {
+                    ctx.NeedsFullDraw = true;
+                }
+                else
+                {
+                    RenderGroupWithOpacity(canvas, node, style, transform, ctx);
+                }
+
+                break;
+            case SvgNode.Use use:
+                RenderUse(canvas, use, style, transform, ctx);
+                break;
+            case SvgNode.Text text:
+                RenderText(canvas, text, style, transform, ctx);
+                break;
+            case SvgNode.Shape shape:
+                var path = shape.PathFor(ctx.Viewport);
+                DrawShape(canvas, path, style, transform, ctx, strokeOnly: shape.Geometry is SvgGeometry.Line, owner: shape);
+                if (shape.TakesMarkers)
+                {
+                    RenderMarkers(canvas, path, style, transform, ctx);
+                }
+
+                break;
+            default:
+                RenderChildren(canvas, node, style, transform, ctx);
+                break;
         }
     }
 
@@ -406,17 +411,20 @@ internal static partial class SvgRenderer
         }
 
         var layer = new Image<Rgba32>(ctx.DeviceWidth, ctx.DeviceHeight, new Rgba32(0, 0, 0, 0));
+        // Filter Effects 1 §5: only descendant clips belong to SourceGraphic.
+        var clip = ctx.ClipDevice;
+        ctx.ClipDevice = null;
         ctx.ActiveEffects.Add(node);
         try
         {
-            // Drawn for its effect, the node resolves a fresh style and keeps no bounds.
             ctx.Indirect++;
-            layer.Mutate(c => c.Paint(lc => RenderElement(lc, node, style, transform, ctx)));
+            layer.Mutate(c => c.Paint(lc => RenderContent(lc, node, style, transform, ctx)));
         }
         finally
         {
             ctx.Indirect--;
             ctx.ActiveEffects.Remove(node);
+            ctx.ClipDevice = clip;
         }
 
         try
@@ -450,12 +458,14 @@ internal static partial class SvgRenderer
             if (mask is not null)
             {
                 ctx.ActiveEffects.Add(mask);
+                ctx.ClipDevice = null;
                 try
                 {
                     ApplyMask(layer, mask, style, transform, ctx);
                 }
                 finally
                 {
+                    ctx.ClipDevice = clip;
                     ctx.ActiveEffects.Remove(mask);
                 }
             }
@@ -467,6 +477,7 @@ internal static partial class SvgRenderer
             return false;
         }
 
+        SaveClipped(canvas, new DrawingOptions(), ctx);
         if (blend == BlendMode.Normal)
         {
             canvas.DrawImage(layer, new Rectangle(0, 0, ctx.DeviceWidth, ctx.DeviceHeight),
@@ -477,6 +488,7 @@ internal static partial class SvgRenderer
             BlendOntoCanvas(canvas, layer, blend);
         }
 
+        canvas.Restore();
         ctx.Pending.Add(layer);
         return true;
     }
@@ -487,7 +499,6 @@ internal static partial class SvgRenderer
         var height = layer.Height;
         var pixels = new Rgba32[width * height];
         layer.CopyPixelDataTo(pixels);
-        canvas.Save(new DrawingOptions { Transform = Matrix4x4.Identity });
         canvas.Apply(new RectanglePolygon(0, 0, width, height), c => c.ProcessPixelRowsAsVector4(
             (backdrop, offset) =>
             {
@@ -500,7 +511,6 @@ internal static partial class SvgRenderer
                 LayerComposite.CompositeRow(mode, pixels.AsSpan((offset.Y * width) + offset.X, count), backdrop[..count]);
             },
             PixelConversionModifiers.Premultiply));
-        canvas.Restore();
     }
 
     /// <summary>
@@ -866,23 +876,9 @@ internal static partial class SvgRenderer
 
         try
         {
-            var pts = new List<PointF>();
-            foreach (var sub in path.Flatten())
+            foreach (var (marker, placement) in MarkerPlacements(path, style, transform, ctx))
             {
-                foreach (var point in sub.Points.Span)
-                {
-                    pts.Add(point);
-                }
-            }
-
-            bool doMid = style.MarkerMid is not null && pts.Count <= 200;
-            for (int i = 0; i < pts.Count; i++)
-            {
-                var id = i == 0 ? style.MarkerStart : i == pts.Count - 1 ? style.MarkerEnd : doMid ? style.MarkerMid : null;
-                if (id is not null)
-                {
-                    RenderOneMarker(canvas, id, pts[i], style, transform, ctx);
-                }
+                RenderOneMarker(canvas, marker, style, placement, ctx);
             }
         }
         catch
@@ -891,20 +887,44 @@ internal static partial class SvgRenderer
         }
     }
 
-    private static void RenderOneMarker(DrawingCanvas canvas, string markerId, PointF point, SvgStyle style, Matrix3x2 transform, SvgRenderContext ctx)
+    private static IEnumerable<(SvgNode.Marker Marker, Matrix3x2 Placement)> MarkerPlacements(IPath path, SvgStyle style, Matrix3x2 transform, SvgRenderContext ctx)
     {
-        if (ctx.Refs.ElementById(markerId) is not SvgNode.Marker marker || !ctx.ActiveRefs.Add(marker))
+        var pts = new List<PointF>();
+        foreach (var sub in path.Flatten())
+        {
+            foreach (var point in sub.Points.Span)
+            {
+                pts.Add(point);
+            }
+        }
+
+        bool doMid = style.MarkerMid is not null && pts.Count <= 200;
+        for (int i = 0; i < pts.Count; i++)
+        {
+            var id = i == 0 ? style.MarkerStart : i == pts.Count - 1 ? style.MarkerEnd : doMid ? style.MarkerMid : null;
+            if (id is null || ctx.Refs.ElementById(id) is not SvgNode.Marker marker)
+            {
+                continue;
+            }
+
+            float scale = marker.UserSpaceUnits ? 1f : style.StrokeWidth > 0 ? style.StrokeWidth : 1f;
+            var mt = Matrix3x2.CreateTranslation(-(marker.RefX ?? 0), -(marker.RefY ?? 0))
+                * Matrix3x2.CreateScale(scale)
+                * Matrix3x2.CreateTranslation(pts[i].X, pts[i].Y)
+                * transform;
+            yield return (marker, mt);
+        }
+    }
+
+    private static void RenderOneMarker(DrawingCanvas canvas, SvgNode.Marker marker, SvgStyle style, Matrix3x2 mt, SvgRenderContext ctx)
+    {
+        if (!ctx.ActiveRefs.Add(marker))
         {
             return;
         }
 
         try
         {
-            float scale = marker.UserSpaceUnits ? 1f : style.StrokeWidth > 0 ? style.StrokeWidth : 1f;
-            var mt = Matrix3x2.CreateTranslation(-(marker.RefX ?? 0), -(marker.RefY ?? 0))
-                * Matrix3x2.CreateScale(scale)
-                * Matrix3x2.CreateTranslation(point.X, point.Y)
-                * transform;
             var markerStyle = new SvgStyle { CurrentColor = style.CurrentColor };
             ctx.Indirect++;
             try
@@ -1100,17 +1120,13 @@ internal static partial class SvgRenderer
         return (lengths, into < 0 ? into + total : into);
     }
 
-    /// <summary>
-    /// Paints the shape with a <c>&lt;pattern&gt;</c>: one tile drawn at the
-    /// shape's device scale and repeated. A tile without a positive width and
-    /// height paints nothing.
-    /// </summary>
-    private static void FillWithPattern(DrawingCanvas canvas, IPath path, SvgNode.PaintServer.Pattern pattern, SvgStyle style, Matrix3x2 transform,
-        SvgRenderContext ctx)
+    /// <summary>Returns the tile size in device pixels and the map from pattern content to tile pixels.</summary>
+    private static (int Width, int Height, Matrix3x2 Placement)? PatternTile(IPath path, SvgNode.PaintServer.Pattern pattern,
+        Matrix3x2 transform, SvgRenderContext ctx)
     {
         if (ctx.RefDepth >= MaxRefDepth || pattern.Width is not > 0 || pattern.Height is not > 0)
         {
-            return;
+            return null;
         }
 
         var obb = pattern.BoundingBoxUnits;
@@ -1129,6 +1145,18 @@ internal static partial class SvgRenderer
         }
 
         var tileTransform = Matrix3x2.CreateTranslation(-patternX, -patternY) * Matrix3x2.CreateScale(scale);
+        return (tilePxW, tilePxH, tileTransform);
+    }
+
+    private static void FillWithPattern(DrawingCanvas canvas, IPath path, SvgNode.PaintServer.Pattern pattern, SvgStyle style, Matrix3x2 transform,
+        SvgRenderContext ctx)
+    {
+        if (PatternTile(path, pattern, transform, ctx) is not { } tileInfo)
+        {
+            return;
+        }
+
+        var (tilePxW, tilePxH, tileTransform) = tileInfo;
         var contentStyle = new SvgStyle { CurrentColor = style.CurrentColor };
 
         // The brush samples the tile after this returns, so it lives until the draw ends.

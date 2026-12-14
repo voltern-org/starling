@@ -813,29 +813,8 @@ internal sealed partial class ImageSharpBackend : IDisposable
 
                 canvas.Fill(Brushes.Solid(ToColor(fill.Color)), rectPath);
                 break;
-            case StrokeRect stroke:
-                {
-                    var penWidth = (float)stroke.Width;
-                    var pen = Pens.Solid(ToColor(stroke.Color), penWidth);
-                    var r = ToRectPath(stroke.Bounds);
-                    canvas.Draw(pen, r);
-                }
-                break;
-            case StrokeSegments segments:
-                if (segments.Width <= 0 || segments.Color.A == 0)
-                {
-                    return;
-                }
-                {
-                    // Form-control glyph stroke (checkbox check / select
-                    // chevron): a three-point open polyline drawn with a solid
-                    // pen. PathBuilder keeps it a single figure so the joint
-                    // renders as one continuous stroke.
-                    var pb = new PathBuilder();
-                    pb.AddLine(new PointF((float)segments.X0, (float)segments.Y0), new PointF((float)segments.X1, (float)segments.Y1));
-                    pb.AddLine(new PointF((float)segments.X1, (float)segments.Y1), new PointF((float)segments.X2, (float)segments.Y2));
-                    canvas.Draw(Pens.Solid(ToColor(segments.Color), (float)segments.Width), pb.Build());
-                }
+            case StrokeRect or StrokeSegments or StrokeRoundedRect:
+                DrawStroke(new PathTarget(canvas), item);
                 break;
             case FillRoundedRect roundFill:
                 if (roundFill.Bounds.Width <= 0 || roundFill.Bounds.Height <= 0)
@@ -845,16 +824,6 @@ internal sealed partial class ImageSharpBackend : IDisposable
                 {
                     var path = BuildRoundedRectPath(roundFill.Bounds, roundFill.Radii);
                     canvas.Fill(Brushes.Solid(ToColor(roundFill.Color)), path);
-                }
-                break;
-            case StrokeRoundedRect roundStroke:
-                if (roundStroke.Bounds.Width <= 0 || roundStroke.Bounds.Height <= 0 || roundStroke.Width <= 0)
-                {
-                    return;
-                }
-                {
-                    var path = BuildRoundedRectPath(roundStroke.Bounds, roundStroke.Radii);
-                    canvas.Draw(Pens.Solid(ToColor(roundStroke.Color), (float)roundStroke.Width), path);
                 }
                 break;
             case DrawBorderSides borderSides:
@@ -942,6 +911,26 @@ internal sealed partial class ImageSharpBackend : IDisposable
     {
         canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(composed, scale) });
         canvas.Clip(ClipOperation.Intersection, ToPath(pushClipPath.Shape));
+    }
+
+    internal static void DrawStroke(PathTarget canvas, DisplayItem item)
+    {
+        switch (item)
+        {
+            case StrokeRect stroke when stroke.Width > 0:
+                canvas.Draw(Pens.Solid(ToColor(stroke.Color), (float)stroke.Width), ToRectPath(stroke.Bounds));
+                break;
+            case StrokeRoundedRect rounded when rounded.Bounds.Width > 0 && rounded.Bounds.Height > 0 && rounded.Width > 0:
+                canvas.Draw(Pens.Solid(ToColor(rounded.Color), (float)rounded.Width), BuildRoundedRectPath(rounded.Bounds, rounded.Radii));
+                break;
+            case StrokeSegments segments when segments.Width > 0 && segments.Color.A != 0:
+                // Keep both segments in one figure so the pen generates one join.
+                var pb = new PathBuilder();
+                pb.AddLine(new PointF((float)segments.X0, (float)segments.Y0), new PointF((float)segments.X1, (float)segments.Y1));
+                pb.AddLine(new PointF((float)segments.X1, (float)segments.Y1), new PointF((float)segments.X2, (float)segments.Y2));
+                canvas.Draw(Pens.Solid(ToColor(segments.Color), (float)segments.Width), pb.Build());
+                break;
+        }
     }
 
     /// <summary>
@@ -1482,13 +1471,10 @@ internal sealed partial class ImageSharpBackend : IDisposable
             return;
         }
 
-        var deviceScale = scale * DeviceScaleOf(current);
+        var (width, height, deviceScale) = item.RasterSize(current, scale);
         // The draw copies the pixels it shows into the images it composites,
         // so the borrow ends with this method.
-        using var borrowed = item.Image.Borrow(
-            Math.Max(1, (int)Math.Ceiling(item.ImageRect.Width * deviceScale)),
-            Math.Max(1, (int)Math.Ceiling(item.ImageRect.Height * deviceScale)),
-            (float)deviceScale);
+        using var borrowed = item.Image.Borrow(width, height, deviceScale);
         var raster = borrowed.Image;
         var unitX = raster.Width / item.ImageRect.Width;
         var unitY = raster.Height / item.ImageRect.Height;
@@ -1551,16 +1537,6 @@ internal sealed partial class ImageSharpBackend : IDisposable
             (int)Math.Floor(left) - tapMargin, (int)Math.Floor(top) - tapMargin,
             (int)Math.Ceiling(right) + tapMargin, (int)Math.Ceiling(bottom) + tapMargin));
         return visible.Width > 0 && visible.Height > 0 ? visible : null;
-    }
-
-    /// <summary>The larger axis scale of a transform, so a raster drawn
-    /// under it is never upsampled.</summary>
-    private static double DeviceScaleOf(Matrix2D m)
-    {
-        var sx = Math.Sqrt((m.A * m.A) + (m.B * m.B));
-        var sy = Math.Sqrt((m.C * m.C) + (m.D * m.D));
-        var s = Math.Max(sx, sy);
-        return double.IsFinite(s) && s > 0 ? s : 1;
     }
 
     private static Rectangle ToDeviceTarget(LayoutRect target, float scale)
@@ -1721,7 +1697,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
 
     private Font ResolveFont(FontSpec spec, float size) => _fontSelector.Resolve(spec, size);
 
-    private static Matrix4x4 ToCanvasMatrix(Matrix2D m, float scale)
+    internal static Matrix4x4 ToCanvasMatrix(Matrix2D m, float scale)
     {
         var s = scale > 0 ? scale : 1f;
         // Display-list commands stay in CSS pixels. The canvas transform maps
@@ -1902,17 +1878,28 @@ internal sealed partial class ImageSharpBackend : IDisposable
         pendingImageSources.Add(shadowImage);
 
         var sourceRect = new Rectangle(0, 0, geometry.ImageWidth, geometry.ImageHeight);
-        if (fast)
+        // CSS Backgrounds 3 §6.1.1 excludes the unshifted border box after blur.
+        // Clip at playback so different offsets can still share one raster.
+        canvas.Save(new DrawingOptions { Transform = ToCanvasMatrix(current, scale) });
+        try
         {
-            DrawDeviceScaledShadow(canvas, shadowImage, sourceRect, new RectangleF(
-                (float)(geometry.Destination.X + current.E * rasterScale),
-                (float)(geometry.Destination.Y + current.F * rasterScale),
-                geometry.ImageWidth,
-                geometry.ImageHeight));
-            return;
-        }
+            canvas.Clip(ClipOperation.Difference, BuildClipPath(shadow.Bounds, shadow.Radii));
+            if (fast)
+            {
+                DrawDeviceScaledShadow(canvas, shadowImage, sourceRect, new RectangleF(
+                    (float)(geometry.Destination.X + current.E * rasterScale),
+                    (float)(geometry.Destination.Y + current.F * rasterScale),
+                    geometry.ImageWidth,
+                    geometry.ImageHeight));
+                return;
+            }
 
-        canvas.DrawImage(shadowImage, sourceRect, ToRectF(geometry.Destination), _resampler);
+            canvas.DrawImage(shadowImage, sourceRect, ToRectF(geometry.Destination), _resampler);
+        }
+        finally
+        {
+            canvas.Restore();
+        }
     }
 
     /// <summary>True when <paramref name="m"/> moves content without scaling,

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <StrideGraphicsApi>Vulkan</StrideGraphicsApi>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Stride.Shaders.Compilers" Version="4.4.3" />
+    <PackageReference Include="Stride.Graphics" />
+    <PackageReference Include="Stride.Shaders.Compilers" />
+  </ItemGroup>
+</Project>

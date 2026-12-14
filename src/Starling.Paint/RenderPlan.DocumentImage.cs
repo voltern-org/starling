@@ -10,6 +10,7 @@ public sealed class DocumentImage(RenderPlan plan, IRenderDevice<BitmapView> bit
     private int _disposed;
 
     public RenderPlan Plan { get; } = plan;
+    public bool Transparent => bitmapDevice is BitmapRenderDevice { Transparent: true };
     public override NaturalSize Natural => NaturalSize.Partial(Plan.Viewport.Width, Plan.Viewport.Height, null);
     public override long ByteSize => 0;
 

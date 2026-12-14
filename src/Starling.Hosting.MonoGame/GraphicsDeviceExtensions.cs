@@ -3,13 +3,14 @@ using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Starling.Engine;
+using Parameter = System.Numerics.Vector4;
 
 namespace Starling.Hosting.MonoGame;
 
 public static class GraphicsDeviceExtensions
 {
     /// <summary>
-    /// Draw solid fills, text and raster images into a browser-owned, premultiplied DesktopGL texture.
+    /// Draw into a browser-owned, premultiplied DesktopGL texture. Reacquire it after resize or reset.
     /// Dimensions are in pixels. Create, update and dispose on the graphics thread.
     /// Update between passes, on the back buffer or a PreserveContents target. Reapply host effects afterwards.
     /// </summary>
@@ -17,31 +18,51 @@ public static class GraphicsDeviceExtensions
         this GraphicsDevice graphicsDevice, int width, int height, BrowserTextureOptions? options = null)
     {
         Validate(graphicsDevice, width, height);
-        int graphicsThread = Environment.CurrentManagedThreadId;
-        var pass = new TexturePass(graphicsDevice);
-        var renderer = new BrowserGpuRenderer<Texture2D>(pass);
-        RenderTarget2D? texture = null;
+        var host = new GpuHost(graphicsDevice, width, height);
         try
         {
-            texture = new RenderTarget2D(graphicsDevice, width, height, false, SurfaceFormat.Color,
-                DepthFormat.None, 0, RenderTargetUsage.PreserveContents);
-            return BrowserTexture<Texture2D>.CreateGpu(width, height, options, texture, Draw, Release);
+            return BrowserTexture<Texture2D>.CreateGpu(width, height, options, host);
         }
         catch
         {
-            renderer.Dispose();
-            pass.Dispose();
-            texture?.Dispose();
+            host.Dispose();
             throw;
         }
+    }
 
-        ValueTask Draw(Texture2D target, ReadOnlyMemory<BrowserFill> fills)
+    private sealed class GpuHost : IBrowserGpuHost<Texture2D>, IDisposable
+    {
+        private readonly GraphicsDevice graphicsDevice;
+        private readonly int graphicsThread = Environment.CurrentManagedThreadId;
+        private TexturePass pass;
+        private bool resetRequired;
+
+        public GpuHost(GraphicsDevice graphicsDevice, int width, int height)
+        {
+            this.graphicsDevice = graphicsDevice;
+            pass = new TexturePass(graphicsDevice, width, height);
+            graphicsDevice.DeviceResetting += OnResetting;
+        }
+
+        private void OnResetting(object? sender, EventArgs args) => resetRequired = true;
+
+        public Texture2D Texture => pass.Texture;
+        public void VerifyAccess() => EnsureGraphicsThread(graphicsThread);
+        public bool IsLost => resetRequired || Texture.IsDisposed || graphicsDevice.IsDisposed ||
+            graphicsDevice.GraphicsDeviceStatus != GraphicsDeviceStatus.Normal;
+
+        public ValueTask SubmitAsync(BrowserGpuFrame frame)
         {
             EnsureGraphicsThread(graphicsThread);
+            if (IsLost)
+            {
+                throw new InvalidOperationException("Reset the browser texture after graphics device loss.");
+            }
+
             var targets = graphicsDevice.GetRenderTargets();
             foreach (var binding in targets)
             {
-                if (binding.RenderTarget == target || binding.RenderTarget is not
+                if (binding.RenderTarget == Texture || binding.RenderTarget is not
                     (RenderTarget2D { RenderTargetUsage: RenderTargetUsage.PreserveContents } or
                      RenderTargetCube { RenderTargetUsage: RenderTargetUsage.PreserveContents }))
                 {
@@ -49,8 +70,11 @@ public static class GraphicsDeviceExtensions
                 }
             }
 
-            var hostTexture = graphicsDevice.Textures[0];
-            var sampler = graphicsDevice.SamplerStates[0];
+            var first = graphicsDevice.Textures[0];
+            var second = graphicsDevice.Textures[1];
+            var sampler0 = graphicsDevice.SamplerStates[0];
+            var sampler1 = graphicsDevice.SamplerStates[1];
+            var indices = graphicsDevice.Indices;
             var viewport = graphicsDevice.Viewport;
             var scissor = graphicsDevice.ScissorRectangle;
             var blend = graphicsDevice.BlendState;
@@ -61,16 +85,12 @@ public static class GraphicsDeviceExtensions
             var usage = presentation.RenderTargetUsage;
             try
             {
-                graphicsDevice.Textures[0] = null;
-                graphicsDevice.SetRenderTarget((RenderTarget2D)target);
-                graphicsDevice.DepthStencilState = DepthStencilState.None;
-                graphicsDevice.RasterizerState = RasterizerState.CullNone;
-                renderer.Render(fills.Span, linear: false);
+                // DesktopGL otherwise clears a discard-mode back buffer when rebinding it.
+                presentation.RenderTargetUsage = RenderTargetUsage.PreserveContents;
+                pass.Playback.Render(frame, Texture);
             }
             finally
             {
-                // DesktopGL otherwise clears a discard-mode back buffer when rebinding it.
-                presentation.RenderTargetUsage = RenderTargetUsage.PreserveContents;
                 try
                 {
                     graphicsDevice.SetRenderTargets(targets);
@@ -78,8 +98,11 @@ public static class GraphicsDeviceExtensions
                 finally
                 {
                     presentation.RenderTargetUsage = usage;
-                    graphicsDevice.Textures[0] = hostTexture;
-                    graphicsDevice.SamplerStates[0] = sampler;
+                    graphicsDevice.Textures[0] = first;
+                    graphicsDevice.Textures[1] = second;
+                    graphicsDevice.SamplerStates[0] = sampler0;
+                    graphicsDevice.SamplerStates[1] = sampler1;
+                    graphicsDevice.Indices = indices;
                     graphicsDevice.Viewport = viewport;
                     graphicsDevice.ScissorRectangle = scissor;
                     graphicsDevice.BlendState = blend;
@@ -92,27 +115,84 @@ public static class GraphicsDeviceExtensions
             return ValueTask.CompletedTask;
         }
 
-        ValueTask Release(Texture2D target)
+        public ValueTask ResetAsync(int width, int height)
         {
             EnsureGraphicsThread(graphicsThread);
+            Validate(graphicsDevice, width, height);
+            var previous = pass;
+            pass = new TexturePass(graphicsDevice, width, height);
+            resetRequired = false;
+            previous.Dispose();
+            return ValueTask.CompletedTask;
+        }
+
+        public void Dispose()
+        {
+            EnsureGraphicsThread(graphicsThread);
+            graphicsDevice.DeviceResetting -= OnResetting;
             pass.Dispose();
-            renderer.Dispose();
-            target.Dispose();
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
             return ValueTask.CompletedTask;
         }
     }
 
-    private sealed class TexturePass(GraphicsDevice device) : IBrowserGpuPass<Texture2D>, IDisposable
+    private sealed class TexturePass : IBrowserGpuDevice<Texture2D>, IDisposable
     {
-        private readonly VertexPositionColorTexture[] _vertices = new VertexPositionColorTexture[4];
-        private readonly BlendState _sourceOver = new()
+        private static readonly string[] ParameterNames = ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"];
+        private static readonly byte[] Shader = LoadShader();
+        private readonly GraphicsDevice device;
+        private readonly Effect effect;
+        private readonly Texture2D white;
+        private SpriteBatch? batch;
+
+        public TexturePass(GraphicsDevice device, int width, int height)
         {
-            ColorSourceBlend = Blend.SourceAlpha,
-            AlphaSourceBlend = Blend.One,
-            ColorDestinationBlend = Blend.InverseSourceAlpha,
-            AlphaDestinationBlend = Blend.InverseSourceAlpha,
-        };
-        private BasicEffect? _effect;
+            if (device.GraphicsDeviceStatus != GraphicsDeviceStatus.Normal)
+            {
+                throw new InvalidOperationException("The graphics device is unavailable.");
+            }
+
+            this.device = device;
+            Playback = new BrowserGpuPlayback<Texture2D>(this);
+            Texture = CreateTarget(width, height);
+            try
+            {
+                effect = new Effect(device, Shader);
+                white = new Texture2D(device, 1, 1);
+                white.SetData(new[] { Color.White });
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public BrowserGpuPlayback<Texture2D> Playback { get; }
+        public Texture2D Texture { get; }
+
+        // DesktopGL does not expose the GL limit. Use the profile guarantees.
+        public int MaxTextureSize => device.GraphicsProfile == GraphicsProfile.Reach ? 2048 : 4096;
+
+        private static byte[] LoadShader()
+        {
+            using var stream = typeof(TexturePass).Assembly.GetManifestResourceStream("quad.mgfxo")!;
+            var bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+            return bytes;
+        }
+
+        public Texture2D CreateTarget(int width, int height)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(width, MaxTextureSize);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(height, MaxTextureSize);
+            return new RenderTarget2D(device, width, height, false, SurfaceFormat.Color,
+                DepthFormat.None, 0, RenderTargetUsage.PreserveContents);
+        }
 
         public Texture2D Upload(BrowserSource source)
         {
@@ -137,55 +217,75 @@ public static class GraphicsDeviceExtensions
             }
         }
 
-        public void Begin(in BrowserQuad clear)
+        public void Begin(Texture2D target, Parameter? clear)
         {
-            _effect ??= new BasicEffect(device)
+            device.Textures[0] = null;
+            device.Textures[1] = null;
+            device.SetRenderTarget((RenderTarget2D)target);
+            if (clear is { } color)
             {
-                VertexColorEnabled = true,
-                Projection = Matrix.CreateOrthographicOffCenter(0, clear.Bounds.Z, clear.Bounds.W, 0, 0, 1),
-            };
-            // Clear would inherit the host shader's draw-buffer mask until the first draw.
-            device.BlendState = BlendState.Opaque;
-            _effect.TextureEnabled = false;
-            _effect.Texture = null;
-            _effect.CurrentTechnique.Passes[0].Apply();
-            Submit(clear);
-            device.BlendState = _sourceOver;
+                // GL.Clear inherits the host shader's draw-buffer mask until a COLOR0 draw.
+                Submit(white, new Rectangle(0, 0, target.Width, target.Height),
+                    new Color(color.X, color.Y, color.Z, color.W), BlendState.Opaque, null);
+            }
         }
 
-        public void Draw(Texture2D source, in BrowserQuad quad)
+        public void Draw(BrowserGpuPipeline pipeline, Texture2D first, Texture2D second, ReadOnlySpan<Parameter> parameters)
         {
-            if (_effect!.Texture != source)
+            effect.CurrentTechnique = effect.Techniques[(int)pipeline];
+            effect.Parameters["Mask"].SetValue(second);
+            for (int i = 0; i < ParameterNames.Length; i++)
             {
-                _effect.TextureEnabled = true;
-                _effect.Texture = source;
-                _effect.CurrentTechnique.Passes[0].Apply();
-                device.SamplerStates[0] = SamplerState.LinearClamp;
+                var p = parameters[i];
+                effect.Parameters[ParameterNames[i]].SetValue(new Vector4(p.X, p.Y, p.Z, p.W));
             }
 
-            Submit(quad);
+            var rect = parameters[0];
+            var destination = new Rectangle((int)rect.X, (int)rect.Y, (int)rect.Z, (int)rect.W);
+            device.SamplerStates[1] = SamplerState.LinearClamp;
+            Submit(first, destination, Color.White, BlendState.AlphaBlend, effect);
         }
 
-        private void Submit(in BrowserQuad quad)
+        private void Submit(Texture2D source, Rectangle destination, Color color, BlendState blend, Effect? shader)
         {
-            var tint = quad.Tint;
-            var color = new Color(tint.X, tint.Y, tint.Z, tint.W);
-            for (int i = 0; i < _vertices.Length; i++)
+            batch ??= new SpriteBatch(device);
+            try
             {
-                var vertex = quad.Vertex(i);
-                _vertices[i] = new(new Vector3(vertex.X, vertex.Y, 0), color, new Vector2(vertex.Z, vertex.W));
+                batch.Begin(SpriteSortMode.Deferred, blend, SamplerState.LinearClamp, effect: shader);
+                batch.Draw(source, destination, color);
+                batch.End();
             }
-
-            device.DrawUserPrimitives(PrimitiveType.TriangleStrip, _vertices, 0, 2);
+            catch
+            {
+                // End can fail before SpriteBatch drops the queued draw.
+                batch.Dispose();
+                batch = null;
+                throw;
+            }
         }
 
-        public void End() { }
-        public void Release(Texture2D source) => source.Dispose();
+        public void End()
+        {
+            device.Textures[0] = null;
+            device.Textures[1] = null;
+            device.SetRenderTarget(null);
+        }
+
+        public void Release(Texture2D resource) => resource.Dispose();
 
         public void Dispose()
         {
-            _effect?.Dispose();
-            _sourceOver.Dispose();
+            try
+            {
+                Playback.Dispose();
+            }
+            finally
+            {
+                batch?.Dispose();
+                white?.Dispose();
+                effect?.Dispose();
+                Texture.Dispose();
+            }
         }
     }
 

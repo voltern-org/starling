@@ -6,6 +6,7 @@
     <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="quad.mgfxo" LogicalName="quad.mgfxo" />
     <PackageReference Include="MonoGame.Framework.DesktopGL" />
     <ProjectReference Include="../Starling.Engine/Starling.Engine.csproj" PrivateAssets="all" />
     <ProjectReference Include="../Starling.Package/Starling.Package.csproj" />

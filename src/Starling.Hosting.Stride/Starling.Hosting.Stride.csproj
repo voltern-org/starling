@@ -9,6 +9,7 @@
     <ProjectReference Include="../Starling.Engine/Starling.Engine.csproj" PrivateAssets="all" />
     <ProjectReference Include="../Starling.Package/Starling.Package.csproj" />
     <PackageReference Include="Stride.Graphics" />
+    <EmbeddedResource Include="*.bin" LogicalName="%(Filename)%(Extension)" />
     <None Update="README.md" Pack="true" PackagePath="" />
     <None Include="../../NOTICE;../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" />
   </ItemGroup>

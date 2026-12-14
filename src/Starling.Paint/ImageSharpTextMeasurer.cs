@@ -195,7 +195,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             inSourceOrder &= gm.StringIndex == i;
             glyphs[i] = new ShapedGlyph((uint)gm.CodePoint.Value, pen, 0f);
             pen += gm.Advance.Width;
-            var offset = GlyphInkOffset(gm.Font, gm.GlyphId);
+            var offset = GlyphInkOffset(gm.Font, gm.GlyphId, options.ColorFontSupport);
             origins[i] = gm.Bounds.X - offset.X;
 
             // A glyph with no ink box (a space, a joiner) draws nothing.
@@ -259,7 +259,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
 
     // Layout reports each glyph's ink box, and the ink box sits a fixed offset from the glyph origin that a
     // glyph-id draw takes. Subtracting it recovers the origin, with any shaping offset of the glyph included.
-    private static Vector2 GlyphInkOffset(Font font, ushort glyphId)
+    private static Vector2 GlyphInkOffset(Font font, ushort glyphId, ColorFontSupport colorSupport)
     {
         var offsets = s_inkOffsets.GetValue(font, static _ => new ConcurrentDictionary<ushort, Vector2>());
         if (offsets.TryGetValue(glyphId, out var offset))
@@ -267,7 +267,13 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
             return offset;
         }
 
-        var bounds = TextMeasurer.MeasureBounds(glyphId, new GlyphOptions { Font = font, TextBaseline = TextBaseline.Alphabetic });
+        // Color layers can extend beyond the base outline or replace it entirely.
+        var bounds = TextMeasurer.MeasureBounds(glyphId, new GlyphOptions
+        {
+            Font = font,
+            TextBaseline = TextBaseline.Alphabetic,
+            ColorFontSupport = colorSupport,
+        });
         offset = new Vector2(bounds.X, bounds.Y);
         offsets.TryAdd(glyphId, offset);
         return offset;

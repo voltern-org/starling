@@ -5,7 +5,7 @@ using Starling.Paint;
 
 namespace Starling.Engine;
 
-/// <summary>Immutable straight RGBA8 source. Repeated references identify the same upload, independent of tint and position.</summary>
+/// <summary>Immutable RGBA8 source. Upload bytes unchanged. The shader determines the alpha representation.</summary>
 public sealed class BrowserSource
 {
     internal static BrowserSource White { get; } = new();
@@ -23,6 +23,41 @@ public sealed class BrowserSource
         Height = image.Height;
         // A decoded image can return its storage to a pool as soon as the plan retires.
         Rgba = image.Pixels.ToArray();
+    }
+
+    internal BrowserSource(int width, int height, byte[] rgba)
+    {
+        Width = width;
+        Height = height;
+        Rgba = rgba;
+    }
+
+    // Premultiply before bilinear filtering. Glyph masks instead carry coverage in alpha alone.
+    internal BrowserSource ForSampling()
+    {
+        if (Version == null)
+        {
+            return this;
+        }
+
+        var bytes = Rgba.Span;
+        byte[]? copy = null;
+        for (int i = 3; i < bytes.Length; i += 4)
+        {
+            int alpha = bytes[i];
+            if (alpha == 255)
+            {
+                continue;
+            }
+
+            copy ??= bytes.ToArray();
+            for (int j = i - 3; j < i; j++)
+            {
+                copy[j] = (byte)((bytes[j] * alpha + 127) / 255);
+            }
+        }
+
+        return copy == null ? this : new BrowserSource(Width, Height, copy);
     }
 
     internal BrowserSource(PositionedMask mask)
