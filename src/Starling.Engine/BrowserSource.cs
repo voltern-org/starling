@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.ExceptionServices;
 using Starling.Common.Image;
 using Starling.Paint;
 
@@ -87,12 +88,22 @@ public sealed class BrowserSourceCache<T>(Action<T> release) : IDisposable
 
     public void Dispose()
     {
-        foreach (var texture in _textures.Values)
+        _visible.Clear();
+        ExceptionDispatchInfo? failure = null;
+        foreach (var (source, texture) in _textures)
         {
-            release(texture);
+            // A device can report an error after it has already freed the handle.
+            _textures.Remove(source);
+            try
+            {
+                release(texture);
+            }
+            catch (Exception error)
+            {
+                failure ??= ExceptionDispatchInfo.Capture(error);
+            }
         }
 
-        _textures.Clear();
-        _visible.Clear();
+        failure?.Throw();
     }
 }

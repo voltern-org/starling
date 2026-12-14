@@ -22,9 +22,12 @@ public sealed class BrowserGpuRenderer<TSource>(IBrowserGpuPass<TSource> pass) :
     private readonly BrowserSourceCache<TSource> _sources = new(pass.Release);
     private readonly Func<BrowserSource, TSource> _upload = pass.Upload;
     private TSource? _white;
+    private bool _disposed;
 
     public void Render(ReadOnlySpan<BrowserFill> fills, bool linear)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
         // Devices can forbid texture updates while a pass is open.
         _sources.Prepare(fills, _upload);
         if (_white is null)
@@ -55,11 +58,23 @@ public sealed class BrowserGpuRenderer<TSource>(IBrowserGpuPass<TSource> pass) :
 
     public void Dispose()
     {
-        _sources.Dispose();
-        if (_white is { } white)
+        if (_disposed)
         {
-            pass.Release(white);
-            _white = null;
+            return;
+        }
+
+        _disposed = true;
+        try
+        {
+            _sources.Dispose();
+        }
+        finally
+        {
+            if (_white is { } white)
+            {
+                _white = null;
+                pass.Release(white);
+            }
         }
     }
 }
