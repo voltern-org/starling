@@ -25,6 +25,8 @@ final class CubeViewController: UIViewController {
     private static let spinKept = 0.3
     private static let freeDistance: Float = 2.6
     private static let holdDuration = 0.3
+    /// The push a tap gives the jelly spring, in radians per second squared about a world axis.
+    private static let tapPush = simd_float3(40, 25, 10)
     /// The turn that brings each side of an `SCNBox` to the front with its page upright, in material order.
     private static let frontTurns: [simd_quatf] = [
         simd_quatf(angle: 0, axis: [0, 1, 0]),
@@ -49,6 +51,10 @@ final class CubeViewController: UIViewController {
     private let camera = SCNNode()
     private var motion = Motion.free(velocity: CubeViewController.idleSpin)
     private var link: CADisplayLink?
+    private var jelly = Jelly()
+    /// The turn since the last display frame. The vector's length is the angle in radians.
+    private var turned = simd_float3.zero
+    private var flames: SCNParticleSystem?
 
     private var sceneView: SCNView { view as! SCNView }
 
@@ -66,12 +72,14 @@ final class CubeViewController: UIViewController {
     }
 
     override func loadView() {
-        let geometry = switch shape {
-        case .cube: SCNBox(width: 1, height: 1, length: 1, chamferRadius: 0)
-        case .sphere: CubeViewController.sphere()
-        }
-        geometry.materials = faces.map(\.material)
-        cube.geometry = geometry
+        let mesh = CubeMesh.make(shape)
+        mesh.surface.materials = faces.map(\.material)
+        mesh.surface.shaderModifiers = [.geometry: Jelly.shader]
+        mesh.surface.setValue(NSValue(scnVector3: SCNVector3Zero), forKey: "lag")
+        cube.geometry = mesh.surface
+        let flames = Fire.flames(from: mesh.edges)
+        cube.addParticleSystem(flames)
+        self.flames = flames
 
         camera.camera = SCNCamera()
         camera.simdPosition = [0, 0, CubeViewController.freeDistance]
@@ -114,7 +122,13 @@ final class CubeViewController: UIViewController {
         // A released page keeps its coast, so every side advances, not only a held one.
         for face in faces {
             face.coast(for: seconds)
+            face.burn(for: seconds)
         }
+        let lag = jelly.step(turnRate: turned / Float(seconds), seconds: seconds)
+        turned = .zero
+        // The shader bends the mesh in model space.
+        cube.geometry?.setValue(
+            NSValue(scnVector3: SCNVector3(cube.simdOrientation.inverse.act(lag))), forKey: "lag")
         switch motion {
         case .free(let velocity):
             turn(by: velocity * Float(seconds))
@@ -130,6 +144,7 @@ final class CubeViewController: UIViewController {
     private func turn(by rotation: simd_float3) {
         let angle = simd_length(rotation)
         if angle > 0 {
+            turned += rotation
             cube.simdOrientation = simd_normalize(simd_quatf(angle: angle, axis: rotation / angle) * cube.simdOrientation)
         }
     }
@@ -144,6 +159,8 @@ final class CubeViewController: UIViewController {
 
     private func hold(_ face: Int) {
         motion = .held(face: face, at: .zero)
+        jelly.kick(CubeViewController.tapPush)
+        flames?.birthRate = Fire.heldRate
         // The other pages would take processor time from the one that the finger scrolls.
         for (index, other) in faces.enumerated() {
             other.pace = index == face ? .fast : .paused
@@ -158,6 +175,11 @@ final class CubeViewController: UIViewController {
     }
 
     private func release(to motion: Motion) {
+        if case .held(let face, _) = self.motion {
+            faces[face].startBurn()
+        }
+        jelly.kick(-CubeViewController.tapPush)
+        flames?.birthRate = Fire.freeRate
         self.motion = motion
         for face in faces {
             face.pace = .normal
@@ -206,62 +228,6 @@ final class CubeViewController: UIViewController {
         }
         let scale = CGFloat(CubeFace.edge) / rect.width
         return CGPoint(x: (point.x - rect.minX) * scale, y: (point.y - rect.minY) * scale)
-    }
-
-    // MARK: Sphere
-
-    /// A sphere whose six elements take the materials of an `SCNBox` in order, each with its page upright.
-    /// Its radius puts the middle of each patch edge where the cube has the middle of a face edge,
-    /// so a held patch has the cube face's width in the view.
-    private static func sphere() -> SCNGeometry {
-        let steps = 24
-        let radius = Float(0.5).squareRoot()
-        // Each side: the outward normal, then the directions of the page's right and up.
-        let sides: [(normal: simd_float3, right: simd_float3, up: simd_float3)] = [
-            ([0, 0, 1], [1, 0, 0], [0, 1, 0]),
-            ([1, 0, 0], [0, 0, -1], [0, 1, 0]),
-            ([0, 0, -1], [-1, 0, 0], [0, 1, 0]),
-            ([-1, 0, 0], [0, 0, 1], [0, 1, 0]),
-            ([0, 1, 0], [1, 0, 0], [0, 0, -1]),
-            ([0, -1, 0], [1, 0, 0], [0, 0, 1]),
-        ]
-        var positions: [SCNVector3] = []
-        var normals: [SCNVector3] = []
-        var texture: [CGPoint] = []
-        var elements: [SCNGeometryElement] = []
-        for side in sides {
-            let first = Int32(positions.count)
-            for row in 0...steps {
-                for column in 0...steps {
-                    let u = Float(column) / Float(steps)
-                    let v = Float(row) / Float(steps)
-                    // Equal steps of angle, not of distance on the cube face, keep the page's scale even.
-                    let across = tan((u - 0.5) * .pi / 2)
-                    let down = tan((v - 0.5) * .pi / 2)
-                    let direction = simd_normalize(side.normal + side.right * across - side.up * down)
-                    positions.append(SCNVector3(direction * radius))
-                    normals.append(SCNVector3(direction))
-                    texture.append(CGPoint(x: CGFloat(u), y: CGFloat(v)))
-                }
-            }
-            var indices: [Int32] = []
-            let stride = Int32(steps + 1)
-            for row in 0..<Int32(steps) {
-                for column in 0..<Int32(steps) {
-                    let topLeft = first + row * stride + column
-                    let bottomLeft = topLeft + stride
-                    indices += [topLeft, bottomLeft, topLeft + 1, topLeft + 1, bottomLeft, bottomLeft + 1]
-                }
-            }
-            elements.append(SCNGeometryElement(indices: indices, primitiveType: .triangles))
-        }
-        return SCNGeometry(
-            sources: [
-                SCNGeometrySource(vertices: positions),
-                SCNGeometrySource(normals: normals),
-                SCNGeometrySource(textureCoordinates: texture),
-            ],
-            elements: elements)
     }
 
     // MARK: Touch
@@ -365,6 +331,8 @@ private final class CubeFace {
         material.lightingModel = .constant
         material.diffuse.contents = UIColor.white
         material.diffuse.mipFilter = .linear
+        material.shaderModifiers = [.fragment: Fire.burnShader]
+        material.setValue(0.0 as Float, forKey: "burn")
     }
 
     deinit {
@@ -404,6 +372,36 @@ private final class CubeFace {
     }
 
     private var coasting: Bool { coastVelocity != .zero }
+
+    private static let burnSeconds = 0.8
+    private static let regrowSeconds = 0.6
+    /// Seconds since the page started to burn. Nil when it does not burn.
+    private var burning: Double?
+
+    /// Burns the page away, then lets it grow back.
+    func startBurn() {
+        burning = 0
+    }
+
+    /// Advances the burn by a display frame of `seconds`.
+    func burn(for seconds: Double) {
+        guard let elapsed = burning else {
+            return
+        }
+        let now = elapsed + seconds
+        let gone: Double
+        if now < CubeFace.burnSeconds {
+            gone = now / CubeFace.burnSeconds
+            burning = now
+        } else if now < CubeFace.burnSeconds + CubeFace.regrowSeconds {
+            gone = 1 - (now - CubeFace.burnSeconds) / CubeFace.regrowSeconds
+            burning = now
+        } else {
+            gone = 0
+            burning = nil
+        }
+        material.setValue(Float(gone), forKey: "burn")
+    }
 
     private func takePending() -> [Input] {
         defer { pending.removeAll() }

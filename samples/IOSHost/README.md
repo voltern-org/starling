@@ -32,6 +32,8 @@ STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-i
 
 Start the app with `--sphere` in place of `--cube` to show the six pages on a sphere. Each page covers one sixth of the sphere, and the touches are the same.
 
+Both shapes have three effects. The solid bends like jelly when its rate of turn changes or a tap holds or releases it. Flames rise from the borders of the sides. A released page burns away from the bottom and grows back.
+
 Each side is a separate engine session, 400 CSS pixels square. SceneKit draws the cube with each page's latest frame as a texture.
 
 ## Requirements
