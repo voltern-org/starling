@@ -62,10 +62,12 @@ Bytecode is not shared between loads. A `Chunk` holds inline caches that point a
 
 ## Background compilation
 
-`BackgroundCompile.Script` and `BackgroundCompile.Module` parse and compile a source on a background thread and return a `PendingCompile`. Its `Take` gives the bytecode to the one runtime that runs it. If the background thread has not started, `Take` compiles on the calling thread. If it is compiling, `Take` waits for that result. A source shorter than 2,048 characters compiles in `Take`.
+`BackgroundCompile.Script` and `BackgroundCompile.Module` return a `PendingCompile`. Its `Take` gives the bytecode to the one runtime that runs it. If the background thread has not started, `Take` compiles on the calling thread. If it is compiling, `Take` waits for that result.
+
+On multicore hosts with just-in-time compilation, Starling queues the first short script on the .NET thread pool if it is the first compile request. This lets the parser and compiler initialize while Starling creates the page's JavaScript environment. Later sources shorter than 2,048 UTF-16 code units compile in `Take`. Browser WebAssembly always compiles in `Take`.
 
 - **Errors:** `Take` throws the `JsParseException` that a parse on the calling thread throws, with the same message and position. Source nested too deeply for the background thread parses again on the calling thread.
-- **Threads:** up to four threads, one fewer than the processor count, each with a 16 MiB stack. The work reads no realm.
+- **Threads:** longer sources use up to four dedicated threads, one fewer than the processor count with a minimum of one. Each has a 16 MiB stack. Background work reads no realm.
 - **Cancellation:** a cancelled token stops work that has not started, and `Take` then throws `OperationCanceledException`. A compile that has started finishes, and its result is dropped if no one takes it.
 - **Modules:** the module loader compiles each fetched JavaScript module in the background while it fetches the rest of the graph. `BackgroundCompile.ParseModule` parses module text into a cache ahead of its load, so the loader finds the tree.
 - **One caller:** a second `Take` throws `InvalidOperationException`.

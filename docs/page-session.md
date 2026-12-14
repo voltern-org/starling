@@ -4,6 +4,8 @@ Use a page session to open a web page, follow links, type into forms and read th
 
 Each `Starling.Engine.PageSession` owns one live page. Create a separate session for each tab.
 
+On multicore .NET hosts with just-in-time compilation, Starling prepares shared CSS tables while it parses the first document. For the default renderer, it also initializes text shaping while the first page with body text loads. Custom rendering services keep control of their own font initialization. Cancelling a navigation does not cancel shared initialization.
+
 ## Load, inspect and draw a page
 
 Install the `Starling.Engine` NuGet package, or reference `src/Starling.Engine/Starling.Engine.csproj` from a source checkout.

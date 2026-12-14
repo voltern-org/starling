@@ -46,6 +46,16 @@ public sealed partial class StarlingEngine
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
     private readonly SessionClipboard _clipboard = new();
 
+    // Shared across navigations. A cancelled load must not cancel another page's initialization.
+    private static readonly Lazy<Task> s_styles = new(() => Task.Run(static () =>
+    {
+        Css.Cascade.StyleEngine.PrepareUserAgentStyleSheet(NullLoggerFactory.Instance);
+        _ = Css.Properties.PropertyRegistry.All;
+    }));
+
+    private static readonly Lazy<Task> s_defaultText = new(() => Task.Run(static () =>
+        RenderServices.PrepareDefaultText(RenderOptions.DefaultFontSize)));
+
     internal SessionClipboard Clipboard => _clipboard;
 
     // Every script session and prepared script of this engine parses through its one cache.
@@ -794,6 +804,9 @@ public sealed partial class StarlingEngine
         var httpHandedToPage = false;
         try
         {
+            var parallel = !OperatingSystem.IsBrowser() && Environment.ProcessorCount > 1
+                && System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled;
+            var styles = parallel ? s_styles.Value : Task.CompletedTask;
             var security = fetched.Security;
 
             // Relative resource URLs resolve against the post-redirect URL.
@@ -811,6 +824,16 @@ public sealed partial class StarlingEngine
             HtmlFocus.InitializeSystemFocus(doc, !options.Unfocused);
             var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
+            var defaultText = Task.CompletedTask;
+            if (parallel && steps is not null && options.Rendering is null && !s_defaultText.IsValueCreated
+                && doc.Body?.Descendants().Any(static node => node is Text text
+                    && text.ParentElement?.LocalName is not ("script" or "style" or "noscript")
+                    && !string.IsNullOrWhiteSpace(text.Data)) == true)
+            {
+                defaultText = s_defaultText.Value;
+            }
+
+            await styles.WaitAsync(ct).ConfigureAwait(false);
 
             // Page resources outlive this method — the caller's LaidOutPage owns
             // and disposes them (and, when minted here, the http client). On any
@@ -1065,6 +1088,7 @@ public sealed partial class StarlingEngine
                             // resources + http client, so the catch must not free them.
                             var injSw = System.Diagnostics.Stopwatch.StartNew();
                             await FetchSheetsThenFontsAsync().ConfigureAwait(false);
+                            await defaultText.WaitAsync(ct).ConfigureAwait(false);
                             injSw.Stop();
                             var paintSw = System.Diagnostics.Stopwatch.StartNew();
                             // Reuse the JS layout host's materialized layout if its
@@ -1217,6 +1241,7 @@ public sealed partial class StarlingEngine
                             NavigationTargets.ScrollToFragment(doc, windowState.History.Reload(), layoutHost);
                             await LoadImagesWithoutRealmAsync(liveImages, layoutHost, viewport.Height, ct).ConfigureAwait(false);
                             await FetchInjectedAndBackgroundsAsync(fetchSheets: false).ConfigureAwait(false);
+                            await defaultText.WaitAsync(ct).ConfigureAwait(false);
                             doc.UpdateReadiness(DocumentReadyState.Complete);
                             var livePage = BuildPage();
                             var refreshInitiator = livePage.InitiatorFor(null) with { UserActivation = false };

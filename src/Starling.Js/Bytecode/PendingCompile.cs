@@ -14,14 +14,15 @@ namespace Starling.Js.Bytecode;
 /// <see cref="ParsedSourceCache"/> and compiles to a <see cref="Chunk"/> that
 /// no runtime has seen yet. <see cref="PendingCompile{T}.Take"/> hands that
 /// result to one caller.</para>
-/// <para>A source shorter than <see cref="MinBackgroundLength"/> is compiled
-/// by the caller of <see cref="PendingCompile{T}.Take"/>, because a background
-/// thread would cost more than the parse.</para>
+/// <para>After the first compile, scheduling work for a short source costs more
+/// than parsing it in <see cref="PendingCompile{T}.Take"/>.</para>
 /// </remarks>
 public static class BackgroundCompile
 {
-    /// <summary>The shortest source compiled on a background thread.</summary>
+    /// <summary>The background compilation threshold after startup, in UTF-16 code units.</summary>
     public const int MinBackgroundLength = 2048;
+
+    private static int s_started;
 
     /// <summary>Starts compiling <paramref name="source"/> as a classic script.</summary>
     /// <param name="cache">The cache that parses the source.</param>
@@ -91,9 +92,17 @@ public static class BackgroundCompile
     private static PendingCompile<T> Start<T>(PendingCompile<T> pending)
         where T : class
     {
+        // Even a short first script pays for JIT compilation of the parser and compiler.
+        // Overlap it with realm setup without keeping a dedicated thread for small scripts.
+        var first = Volatile.Read(ref s_started) == 0 && Interlocked.Exchange(ref s_started, 1) == 0;
         if (CanCompileInBackground(pending.Source))
         {
             CompileThreads.Queue(pending.RunQueued);
+        }
+        else if (first && !OperatingSystem.IsBrowser() && Environment.ProcessorCount > 1
+            && System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(static work => work.RunQueued(), pending, preferLocal: false);
         }
 
         return pending;
