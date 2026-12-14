@@ -248,14 +248,16 @@ internal sealed class GridLayout
 
             var colContrib = new double[numCols];
             var outside = new double[n];
+            var outer = new double[n];
             for (var i = 0; i < n; i++)
             {
                 // A percentage margin is cyclic here and contributes 0
                 // (css-sizing-3 §5.2.1).
                 outside[i] = pad[i].H + ResolveMargins(items[i], null).Horizontal;
-                DistributeContribution(colContrib, colTracks, placements[i].Col, placements[i].ColSpan, maxContentW[i] + outside[i], columnGap);
+                outer[i] = maxContentW[i] + outside[i];
             }
 
+            DistributeContributions(colContrib, maxContentContrib: null, colTracks, placements, rows: false, outer, columnGap);
             colSizes = SizeTracks(colTracks, colContrib, autoMinContrib: null, availableWidth, columnGap, stretchCols);
             if (NeedsMinimumContributions(colTracks, colContrib, colSizes, availableWidth, columnGap))
             {
@@ -265,8 +267,10 @@ internal sealed class GridLayout
                     var minWidth = verticalInlineSizes?[i] is not null
                         ? maxContentW[i]
                         : MinimumContentWidth(items[i], fixedW[i], maxContentW[i]);
-                    DistributeContribution(colMin, colTracks, placements[i].Col, placements[i].ColSpan, minWidth + outside[i], columnGap);
+                    outer[i] = minWidth + outside[i];
                 }
+
+                DistributeContributions(colMin, colContrib, colTracks, placements, rows: false, outer, columnGap);
 
                 colSizes = SizeTracks(colTracks, colContrib, colMin, availableWidth, columnGap, stretchCols);
             }
@@ -336,13 +340,13 @@ internal sealed class GridLayout
         var hasExplicitH = new bool[n];
         var effA = new Align[n];
         var rowContrib = new double[numRows];
+        var outerHeights = new double[n];
         // A size-contained grid sizes its rows as if it had no items
         // (css-contain-2 §3.1); the items are then laid out in those rows.
         var emptyRows = explicitHeight is null && IntrinsicSizes.SizedAsEmpty(container);
         for (var i = 0; i < n; i++)
         {
             var item = items[i];
-            var p = placements[i];
             SizeInline(i);
 
             // Block (row-axis) natural content size, measured at the chosen
@@ -365,11 +369,12 @@ internal sealed class GridLayout
             }
             effA[i] = subgridItems?[i].Rows == true ? Align.Stretch : (explicitH.HasValue || autoMargin[i].Top || autoMargin[i].Bottom) ? NonStretch(aAlign[i]) : aAlign[i];
 
-            var outerH = blockContent[i] + pad[i].V + item.Margin.Vertical;
-            if (!emptyRows)
-            {
-                DistributeContribution(rowContrib, rowTracks, p.Row, p.RowSpan, outerH, rowGap);
-            }
+            outerHeights[i] = blockContent[i] + pad[i].V + item.Margin.Vertical;
+        }
+
+        if (!emptyRows)
+        {
+            DistributeContributions(rowContrib, maxContentContrib: null, rowTracks, placements, rows: true, outerHeights, rowGap);
         }
 
         double[] rowY, rowSizes;
@@ -392,8 +397,10 @@ internal sealed class GridLayout
                     var minHeight = !hasExplicitH[i] && verticalInlineSizes?[i] is { } sizes
                         ? sizes.Min
                         : MinimumContentHeight(items[i], blockContent[i], hasExplicitH[i]);
-                    DistributeContribution(rowMin, rowTracks, placements[i].Row, placements[i].RowSpan, minHeight + pad[i].V + items[i].Margin.Vertical, rowGap);
+                    outerHeights[i] = minHeight + pad[i].V + items[i].Margin.Vertical;
                 }
+
+                DistributeContributions(rowMin, rowContrib, rowTracks, placements, rows: true, outerHeights, rowGap);
 
                 rowSizes = SizeTracks(rowTracks, rowContrib, rowMin, explicitHeight, rowGap, stretchRows);
             }
@@ -1453,18 +1460,12 @@ internal sealed class GridLayout
             }
             else if (d.MaxKind == SizeKind.FitContent)
             {
-                // fit-content(l) ≈ min(max-content, l).
-                baseSize = Math.Min(contrib[i], d.Max);
+                baseSize = InflexibleBase(d, contrib[i], autoMinContrib?[i]);
                 limit = baseSize;
             }
             else
             {
-                baseSize = d.MinKind switch
-                {
-                    SizeKind.Px => d.Min,
-                    SizeKind.Auto when autoMinContrib is not null => autoMinContrib[i],
-                    _ => contrib[i],
-                };
+                baseSize = InflexibleBase(d, contrib[i], autoMinContrib?[i]);
                 limit = d.MaxKind == SizeKind.Px ? d.Max : contrib[i];
                 if (limit < baseSize)
                 {
@@ -1652,10 +1653,132 @@ internal sealed class GridLayout
         return sizes;
     }
 
+    /// <summary>The base size <see cref="SizeTracks"/> gives a track without a flexible maximum.</summary>
+    private static double InflexibleBase(TrackDef d, double contrib, double? autoMinContrib)
+    {
+        if (d.MaxKind == SizeKind.FitContent)
+        {
+            // fit-content(l) ≈ min(max-content, l).
+            return Math.Min(contrib, d.Max);
+        }
+
+        return d.MinKind switch
+        {
+            SizeKind.Px => d.Min,
+            SizeKind.Auto when autoMinContrib is { } min => min,
+            _ => contrib,
+        };
+    }
+
     /// <summary>
-    /// Spread an item's outer contribution across the tracks it spans: fixed
-    /// tracks absorb their definite part, the remainder splits equally among
-    /// the intrinsic (content-sized / flexible) tracks in the span.
+    /// Spread each item's outer size in <paramref name="outer"/> across the
+    /// tracks it spans. Items that cross a flexible track go last, so they see
+    /// the other tracks' final contributions (css-grid-1 §11.5 step 4).
+    /// <paramref name="maxContentContrib"/> is null for the max-content pass.
+    /// In the minimum pass it holds the max-content result, which sets the
+    /// base of a track without an auto minimum.
+    /// </summary>
+    private static void DistributeContributions(double[] contrib, double[]? maxContentContrib, TrackDef[] tracks,
+        ItemPlacement[] placements, bool rows, double[] outer, double gap)
+    {
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var flexiblePass = pass == 1;
+            for (var i = 0; i < outer.Length; i++)
+            {
+                var start = rows ? placements[i].Row : placements[i].Col;
+                var span = rows ? placements[i].RowSpan : placements[i].ColSpan;
+                if (SpansFlexible(tracks, start, span) != flexiblePass)
+                {
+                    continue;
+                }
+
+                if (flexiblePass)
+                {
+                    DistributeToFlexible(contrib, maxContentContrib, tracks, start, span, outer[i], gap);
+                }
+                else
+                {
+                    DistributeContribution(contrib, tracks, start, span, outer[i], gap);
+                }
+            }
+        }
+    }
+
+    private static bool SpansFlexible(TrackDef[] tracks, int start, int span)
+    {
+        for (var t = start; t < start + span && t < tracks.Length; t++)
+        {
+            if (!tracks[t].Collapsed && tracks[t].MaxKind == SizeKind.Fr)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// css-grid-1 §11.5 step 4: an item that crosses a flexible track grows
+    /// only the flexible tracks. The other spanned tracks keep their base
+    /// sizes. The flexible tracks share what those tracks and the gaps leave
+    /// of the item's size, in proportion to their flex factors.
+    /// </summary>
+    private static void DistributeToFlexible(double[] contrib, double[]? maxContentContrib, TrackDef[] tracks, int start, int span, double outer, double gap)
+    {
+        var end = Math.Min(start + span, tracks.Length);
+        var remaining = outer;
+        var spanned = 0;
+        var flexible = 0;
+        double factors = 0;
+        for (var t = start; t < end; t++)
+        {
+            ref readonly var d = ref tracks[t];
+            if (d.Collapsed)
+            {
+                continue;
+            }
+
+            spanned++;
+            if (d.MaxKind == SizeKind.Fr)
+            {
+                flexible++;
+                factors += d.Max;
+            }
+            else
+            {
+                remaining -= maxContentContrib is null
+                    ? InflexibleBase(d, contrib[t], autoMinContrib: null)
+                    : InflexibleBase(d, maxContentContrib[t], contrib[t]);
+            }
+        }
+
+        remaining -= gap * Math.Max(0, spanned - 1);
+        if (remaining <= 0)
+        {
+            return;
+        }
+
+        for (var t = start; t < end; t++)
+        {
+            ref readonly var d = ref tracks[t];
+            if (d.Collapsed || d.MaxKind != SizeKind.Fr)
+            {
+                continue;
+            }
+
+            var share = factors > 0 ? remaining * d.Max / factors : remaining / flexible;
+            if (share > contrib[t])
+            {
+                contrib[t] = share;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Spread an item's outer contribution across the tracks it spans when
+    /// none of them is flexible: fixed tracks absorb their definite part, and
+    /// the remainder splits equally among the intrinsic tracks in the span.
     /// </summary>
     private static void DistributeContribution(double[] contrib, TrackDef[] tracks, int start, int span, double outer, double gap)
     {
