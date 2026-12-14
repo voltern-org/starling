@@ -139,6 +139,10 @@ final class CubeViewController: UIViewController {
 
     private func hold(_ face: Int) {
         motion = .held(face: face, coast: .zero, at: .zero)
+        // The other pages would take processor time from the one that the finger scrolls.
+        for (index, other) in faces.enumerated() {
+            other.pace = index == face ? .fast : .paused
+        }
         // The held side fills the narrower dimension of the view, with a small margin.
         let halfHeight = tan(Float(camera.camera!.fieldOfView) * .pi / 360)
         let aspect = Float(min(view.bounds.width / view.bounds.height, 1))
@@ -150,6 +154,9 @@ final class CubeViewController: UIViewController {
 
     private func release(to motion: Motion) {
         self.motion = motion
+        for face in faces {
+            face.pace = .normal
+        }
         animate {
             self.camera.simdPosition.z = CubeViewController.freeDistance
         }
@@ -245,7 +252,24 @@ private final class CubeFace {
     /// CSS pixels on each edge of the square page.
     static let edge = 400
     private static let deviceScale = 2.0
-    private static let frameInterval = Duration.milliseconds(33)
+
+    /// How often the page steps.
+    enum Pace {
+        case normal
+        case fast
+        /// The page keeps its inputs and its frame, and runs no scripts or timers.
+        case paused
+
+        fileprivate var interval: Duration {
+            switch self {
+            case .normal: .milliseconds(33)
+            case .fast: .milliseconds(16)
+            case .paused: .milliseconds(100)
+            }
+        }
+    }
+
+    var pace = Pace.normal
 
     let material = SCNMaterial()
     private let session: EngineSession
@@ -298,7 +322,13 @@ private final class CubeFace {
         })
         tasks.append(Task { [weak self, session, url] in
             var inputs: [Input] = [.deviceScale(CubeFace.deviceScale), .navigate(url)]
+            let clock = ContinuousClock()
             while !Task.isCancelled {
+                let started = clock.now
+                if case .paused = self?.pace {
+                    try? await clock.sleep(until: started + Pace.paused.interval)
+                    continue
+                }
                 self?.stepping = true
                 let result = await session.step(inputs)
                 guard let self else {
@@ -311,7 +341,7 @@ private final class CubeFace {
                 } else if let frame = result.frame {
                     show(frame)
                 }
-                try? await Task.sleep(for: CubeFace.frameInterval)
+                try? await clock.sleep(until: started + pace.interval)
             }
         })
     }
