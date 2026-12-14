@@ -24,7 +24,7 @@ Start the app with `--cube` to show a rotating cube with one live page on each s
 | Tap a side | Stops the cube with that side facing you, and pauses the other five pages |
 | Drag on the held side | Scrolls its page, which coasts after the finger lifts |
 | Tap on the held side | A mouse move, press and release at the point |
-| Tap or drag outside the held side | Releases the cube |
+| Tap or drag outside the held side | Releases the cube. A coasting page scrolls until it stops, and the paused pages resume. |
 
 ```bash
 STARLING_IOS_TEAM=<team id> STARLING_IOS_DEVICE=<name or identifier> tools/run-ios-browser.sh --cube https://example.com/ https://www.iana.org/

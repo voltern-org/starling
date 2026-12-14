@@ -19,9 +19,6 @@ final class CubeViewController: UIViewController {
     private static let spinKept = 0.3
     private static let freeDistance: Float = 2.6
     private static let holdDuration = 0.3
-    // As PageView coasts a scroll.
-    private static let coastRate = 0.998
-    private static let coastStopSpeed = 20.0
     /// The turn that brings each side of an `SCNBox` to the front with its page upright, in material order.
     private static let frontTurns: [simd_quatf] = [
         simd_quatf(angle: 0, axis: [0, 1, 0]),
@@ -36,8 +33,8 @@ final class CubeViewController: UIViewController {
         /// Radians per second about a world axis.
         case free(velocity: simd_float3)
         case dragging
-        /// One side faces the viewer and takes touches. The scroll coasts at `coast` CSS pixels per second.
-        case held(face: Int, coast: CGPoint, at: CGPoint)
+        /// One side faces the viewer and takes touches. `at` is the page point of the last touch.
+        case held(face: Int, at: CGPoint)
     }
 
     private let faces: [CubeFace]
@@ -103,21 +100,18 @@ final class CubeViewController: UIViewController {
 
     @objc private func tick(_ link: CADisplayLink) {
         let seconds = link.targetTimestamp - link.timestamp
+        // A released page keeps its coast, so every side advances, not only a held one.
+        for face in faces {
+            face.coast(for: seconds)
+        }
         switch motion {
         case .free(let velocity):
             turn(by: velocity * Float(seconds))
             let extra = velocity - CubeViewController.idleSpin
             motion = .free(velocity:
                 CubeViewController.idleSpin + extra * Float(pow(CubeViewController.spinKept, seconds)))
-        case .dragging:
+        case .dragging, .held:
             break
-        case .held(let face, let coast, let point):
-            guard hypot(coast.x, coast.y) >= CubeViewController.coastStopSpeed else {
-                break
-            }
-            faces[face].send(.scroll(at: point, deltaX: coast.x * seconds, deltaY: coast.y * seconds))
-            let kept = pow(CubeViewController.coastRate, seconds * 1000)
-            motion = .held(face: face, coast: CGPoint(x: coast.x * kept, y: coast.y * kept), at: point)
         }
     }
 
@@ -138,7 +132,7 @@ final class CubeViewController: UIViewController {
     // MARK: Hold
 
     private func hold(_ face: Int) {
-        motion = .held(face: face, coast: .zero, at: .zero)
+        motion = .held(face: face, at: .zero)
         // The other pages would take processor time from the one that the finger scrolls.
         for (index, other) in faces.enumerated() {
             other.pace = index == face ? .fast : .paused
@@ -197,9 +191,10 @@ final class CubeViewController: UIViewController {
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
         let point = tap.location(in: view)
-        if case .held(let face, _, _) = motion {
+        if case .held(let face, _) = motion {
             if let pagePoint = pagePoint(at: point) {
-                motion = .held(face: face, coast: .zero, at: pagePoint)
+                motion = .held(face: face, at: pagePoint)
+                faces[face].stopCoast()
                 // The engine takes mouse input, so a tap is a move, a press and a release at one point.
                 faces[face].send(.pointerMove(pagePoint))
                 faces[face].send(.pointerDown(pagePoint, .primary, []))
@@ -217,25 +212,26 @@ final class CubeViewController: UIViewController {
         let moved = pan.translation(in: view)
         pan.setTranslation(.zero, in: view)
         switch (pan.state, motion) {
-        case (.began, .held(let face, _, _)):
+        case (.began, .held(let face, _)):
             if let pagePoint = pagePoint(at: point) {
-                motion = .held(face: face, coast: .zero, at: pagePoint)
+                motion = .held(face: face, at: pagePoint)
+                faces[face].stopCoast()
             } else {
                 release(to: .dragging)
             }
         case (.began, .free):
             motion = .dragging
-        case (.changed, .held(let face, _, let pagePoint)):
+        case (.changed, .held(let face, let pagePoint)):
             // The content follows the finger. DOM deltas say how far the scroll offset moves.
             let scale = pageScale
             faces[face].send(.scroll(at: pagePoint, deltaX: -moved.x * scale, deltaY: -moved.y * scale))
         case (.changed, .dragging):
             turn(by: rotation(for: moved))
-        case (.ended, .held(let face, _, let pagePoint)):
+        case (.ended, .held(let face, let pagePoint)):
             let velocity = pan.velocity(in: view)
             let scale = pageScale
-            motion = .held(
-                face: face, coast: CGPoint(x: -velocity.x * scale, y: -velocity.y * scale), at: pagePoint)
+            faces[face].startCoast(
+                at: pagePoint, velocity: CGPoint(x: -velocity.x * scale, y: -velocity.y * scale))
         case (.ended, .dragging):
             motion = .free(velocity: rotation(for: pan.velocity(in: view)))
         case (.cancelled, .dragging), (.failed, .dragging):
@@ -271,6 +267,13 @@ private final class CubeFace {
 
     var pace = Pace.normal
 
+    // As PageView coasts a scroll.
+    private static let coastRate = 0.998
+    private static let coastStopSpeed = 20.0
+    /// CSS pixels per second that the scroll offset still moves. Zero when the page does not coast.
+    private var coastVelocity = CGPoint.zero
+    private var coastPoint = CGPoint.zero
+
     let material = SCNMaterial()
     private let session: EngineSession
     private let url: String
@@ -302,6 +305,29 @@ private final class CubeFace {
         }
     }
 
+    /// Keeps the page scrolling at `velocity` CSS pixels per second, which decays to a stop.
+    func startCoast(at point: CGPoint, velocity: CGPoint) {
+        coastPoint = point
+        coastVelocity = velocity
+    }
+
+    func stopCoast() {
+        coastVelocity = .zero
+    }
+
+    /// Advances the coast by a display frame of `seconds`.
+    func coast(for seconds: Double) {
+        guard hypot(coastVelocity.x, coastVelocity.y) >= CubeFace.coastStopSpeed else {
+            coastVelocity = .zero
+            return
+        }
+        send(.scroll(at: coastPoint, deltaX: coastVelocity.x * seconds, deltaY: coastVelocity.y * seconds))
+        let kept = pow(CubeFace.coastRate, seconds * 1000)
+        coastVelocity = CGPoint(x: coastVelocity.x * kept, y: coastVelocity.y * kept)
+    }
+
+    private var coasting: Bool { coastVelocity != .zero }
+
     private func takePending() -> [Input] {
         defer { pending.removeAll() }
         return pending
@@ -325,7 +351,7 @@ private final class CubeFace {
             let clock = ContinuousClock()
             while !Task.isCancelled {
                 let started = clock.now
-                if case .paused = self?.pace {
+                if case .paused = self?.pace, self?.coasting == false {
                     try? await clock.sleep(until: started + Pace.paused.interval)
                     continue
                 }
@@ -341,7 +367,8 @@ private final class CubeFace {
                 } else if let frame = result.frame {
                     show(frame)
                 }
-                try? await clock.sleep(until: started + pace.interval)
+                // A coasting page keeps the fast pace after its release.
+                try? await clock.sleep(until: started + (coasting ? Pace.fast : pace).interval)
             }
         })
     }
