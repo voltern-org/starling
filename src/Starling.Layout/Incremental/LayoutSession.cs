@@ -49,6 +49,10 @@ public sealed class LayoutSession
     // a rebuild since the last recount may have moved a counter.
     private bool _countersInUse;
     private bool _needsRecount;
+
+    // The elements with a counter use in their subtree of the retained tree. An
+    // element stays in the set after a rebuild of a descendant removes the use.
+    private readonly HashSet<Element> _counterUsers = [];
     private readonly Dictionary<Starling.Dom.Text, TextBox> _textMap = new();
     private BlockBox? _root;
     private Size _viewport;
@@ -493,8 +497,9 @@ public sealed class LayoutSession
                 _viewport = viewport;
                 _elementMap.Clear();
                 _textMap.Clear();
+                _counterUsers.Clear();
                 _treeImages = _images.Version;
-                var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+                var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap, _counterUsers);
                 _root = builder.Build(document, pass.Cache);
                 _countersInUse = builder.CountersRead;
                 pass.Cache.TakeRestyled();
@@ -1697,8 +1702,9 @@ public sealed class LayoutSession
             var cache = pass.Cache;
             _elementMap.Clear();
             _textMap.Clear();
+            _counterUsers.Clear();
             _treeImages = _images.Version;
-            var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+            var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap, _counterUsers);
             _root = builder.Build(document, cache);
             _countersInUse = builder.CountersRead;
             builtStyles = cache;
@@ -1928,6 +1934,25 @@ public sealed class LayoutSession
         return true;
     }
 
+    /// <summary>
+    /// Records what a rebuild under <paramref name="element"/> did to the
+    /// counters. A subtree that used no counter before the rebuild and uses
+    /// none after it leaves every counter value as it was.
+    /// </summary>
+    private void NoteCounterUse(Element element, bool usedBefore, BoxTreeBuilder builder)
+    {
+        if (builder.CountersUsed)
+        {
+            // A build of an ancestor in the flat tree builds this subtree inside its own.
+            for (var user = element; user is not null; user = FlatTree.InheritanceParent(user))
+            {
+                _counterUsers.Add(user);
+            }
+        }
+
+        _needsRecount |= usedBefore || builder.CountersUsed;
+    }
+
     private bool SpliceChildren(Element parent, double? nowMs, CascadeCache styles)
     {
         // A child of the root can be the body whose overflow the viewport takes.
@@ -1936,14 +1961,15 @@ public sealed class LayoutSession
             return false;
         }
 
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+        var usedCounters = _counterUsers.Contains(parent);
+        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap, _counterUsers);
         if (!builder.SpliceChildren(parent, parentBox, styles))
         {
             return false;
         }
 
         _countersInUse |= builder.CountersRead;
-        _needsRecount = true;
+        NoteCounterUse(parent, usedCounters, builder);
 
         MarkDirtyPath(parentBox);
         return true;
@@ -2147,7 +2173,8 @@ public sealed class LayoutSession
             return false; // the root element — full rebuild is simpler
         }
 
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+        var usedCounters = _counterUsers.Contains(element);
+        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap, _counterUsers);
         var splice = oldBox.InTopLayer
             ? BuildTopLayerElement(element, oldBox, builder, styles)
             : BuildInFlowElement(element, oldBox, slot, builder, styles);
@@ -2157,7 +2184,7 @@ public sealed class LayoutSession
         }
 
         _countersInUse |= builder.CountersRead;
-        _needsRecount = true;
+        NoteCounterUse(element, usedCounters, builder);
         return splice();
     }
 

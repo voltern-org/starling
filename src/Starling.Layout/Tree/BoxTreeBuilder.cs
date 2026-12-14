@@ -26,6 +26,10 @@ internal sealed class BoxTreeBuilder
     private readonly Dictionary<Element, Box.Box>? _elementMap;
     private readonly Dictionary<Starling.Dom.Text, TextBox>? _textMap;
 
+    // The elements whose build created, changed or read a counter, in their own
+    // boxes or in a descendant's. Owned by the LayoutSession, as the maps are.
+    private readonly HashSet<Element>? _counterUsers;
+
     // The counters of the build in progress, which visits elements in document order.
     private CounterScopes _counters = new();
 
@@ -40,8 +44,10 @@ internal sealed class BoxTreeBuilder
         IImageResolver? images = null,
         double? nowMs = null,
         Dictionary<Element, Box.Box>? elementMap = null,
-        Dictionary<Starling.Dom.Text, TextBox>? textMap = null)
+        Dictionary<Starling.Dom.Text, TextBox>? textMap = null,
+        HashSet<Element>? counterUsers = null)
     {
+        _counterUsers = counterUsers;
         ArgumentNullException.ThrowIfNull(style);
         _style = style;
         _images = images ?? NullImageResolver.Instance;
@@ -405,6 +411,7 @@ internal sealed class BoxTreeBuilder
             elementStyle = ViewportOverflowPropagation.UsedStyleOfSource(elementStyle);
         }
 
+        var usesBefore = _counters.Uses;
         ApplyCounters(element, elementStyle, display);
         _counters.EnterChildren();
         try
@@ -414,6 +421,14 @@ internal sealed class BoxTreeBuilder
         finally
         {
             _counters.ExitChildren();
+            if (_counters.Uses != usesBefore)
+            {
+                _counterUsers?.Add(element);
+            }
+            else
+            {
+                _counterUsers?.Remove(element);
+            }
         }
     }
 
@@ -2171,6 +2186,9 @@ internal sealed class BoxTreeBuilder
 
     /// <summary>True once this builder read a counter value.</summary>
     public bool CountersRead => _counters.WasRead;
+
+    /// <summary>True once this builder created, changed or read a counter.</summary>
+    public bool CountersUsed => _counters.Uses > 0;
 
     /// <summary>
     /// Recomputes every counter over the retained tree under

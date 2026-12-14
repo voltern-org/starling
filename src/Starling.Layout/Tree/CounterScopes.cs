@@ -23,6 +23,9 @@ internal sealed class CounterScopes
     /// <summary>True once a value was read, so the output depends on the counters.</summary>
     public bool WasRead { get; private set; }
 
+    /// <summary>How many times a counter was created, changed or read.</summary>
+    public int Uses { get; private set; }
+
     public void EnterChildren() => _created.Push([]);
 
     public void ExitChildren()
@@ -37,6 +40,7 @@ internal sealed class CounterScopes
     /// <summary>Creates a counter; one a preceding sibling created is replaced, not nested.</summary>
     public void Reset(string name, int value)
     {
+        Uses++;
         var created = _created.Peek();
         if (!_instances.TryGetValue(name, out var stack))
         {
@@ -56,12 +60,14 @@ internal sealed class CounterScopes
 
     public void Increment(string name, int by)
     {
+        Uses++;
         var stack = Instances(name);
         stack[^1] = unchecked(stack[^1] + by);
     }
 
     public void Set(string name, int value)
     {
+        Uses++;
         Instances(name)[^1] = value;
     }
 
@@ -69,6 +75,7 @@ internal sealed class CounterScopes
     public int Value(string name)
     {
         WasRead = true;
+        Uses++;
         return Instances(name)[^1];
     }
 
@@ -76,6 +83,7 @@ internal sealed class CounterScopes
     public IReadOnlyList<int> Values(string name)
     {
         WasRead = true;
+        Uses++;
         return [.. Instances(name)];
     }
 
