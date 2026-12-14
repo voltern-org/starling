@@ -10,22 +10,28 @@ namespace Starling.Native;
 /// </remarks>
 internal static unsafe partial class WasmtimeResolver
 {
+    private const uint GetModuleHandleExFromAddress = 0x4;
+    private const uint GetModuleHandleExUnchangedRefCount = 0x2;
+
+    // The longest path Windows returns, in UTF-16 code units with the terminating NUL.
+    private const int WindowsPathCapacity = 32768;
+
     private static int s_registered;
 
     public static void Register()
     {
-        if (!OperatingSystem.IsMacOS() || Interlocked.Exchange(ref s_registered, 1) != 0)
+        if (Interlocked.Exchange(ref s_registered, 1) != 0)
         {
             return;
         }
 
-        var folder = OwnFolder();
-        if (folder is null)
+        var folder = Path.GetDirectoryName(OwnPath());
+        if (string.IsNullOrEmpty(folder))
         {
             return;
         }
 
-        var candidate = Path.Combine(folder, "libwasmtime.dylib");
+        var candidate = Path.Combine(folder, FileName());
         DllImportResolver resolver = (name, _, _) =>
             name == "wasmtime" && NativeLibrary.TryLoad(candidate, out var handle) ? handle : IntPtr.Zero;
 
@@ -34,21 +40,57 @@ internal static unsafe partial class WasmtimeResolver
         NativeLibrary.SetDllImportResolver(typeof(Starling.Bindings.WebAssemblyBinding).Assembly, resolver);
     }
 
-    private static string? OwnFolder()
+    private static string FileName()
     {
-        // Any code address inside this image identifies the image to dladdr.
+        if (OperatingSystem.IsWindows())
+        {
+            return "wasmtime.dll";
+        }
+
+        return OperatingSystem.IsMacOS() ? "libwasmtime.dylib" : "libwasmtime.so";
+    }
+
+    private static string? OwnPath()
+    {
+        // Any code address inside this image identifies the image to the loader.
         delegate* unmanaged<byte*> export = &NativeExports.LastError;
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsModulePath(export);
+        }
+
         DlInfo info;
-        if (DlAddr(export, &info) == 0 || info.FileName == null)
+        var found = OperatingSystem.IsMacOS() ? DlAddrMac(export, &info) : DlAddrLinux(export, &info);
+        return found == 0 || info.FileName == null ? null : Marshal.PtrToStringUTF8((IntPtr)info.FileName);
+    }
+
+    private static string? WindowsModulePath(void* address)
+    {
+        IntPtr module;
+        if (GetModuleHandleEx(GetModuleHandleExFromAddress | GetModuleHandleExUnchangedRefCount, address, &module) == 0)
         {
             return null;
         }
 
-        return Path.GetDirectoryName(Marshal.PtrToStringUTF8((IntPtr)info.FileName));
+        var path = new char[WindowsPathCapacity];
+        fixed (char* buffer = path)
+        {
+            var length = GetModuleFileName(module, buffer, (uint)path.Length);
+            return length == 0 || length >= path.Length ? null : new string(buffer, 0, (int)length);
+        }
     }
 
     [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "dladdr")]
-    private static partial int DlAddr(void* address, DlInfo* info);
+    private static partial int DlAddrMac(void* address, DlInfo* info);
+
+    [LibraryImport("libc", EntryPoint = "dladdr")]
+    private static partial int DlAddrLinux(void* address, DlInfo* info);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleExW")]
+    private static partial int GetModuleHandleEx(uint flags, void* address, IntPtr* module);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetModuleFileNameW")]
+    private static partial uint GetModuleFileName(IntPtr module, char* fileName, uint size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DlInfo
