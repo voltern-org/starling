@@ -484,6 +484,7 @@ Set `RenderOptions.HttpTransport` to an `HttpMessageHandler` to answer every HTT
 - A navigation token no longer controls the live page once navigation returns.
 - `DisposeAsync` waits for the active call, releases the page and rejects later calls. It does not cancel that active call.
 - Queries, accessibility, state, logs and pixels are detached snapshots. No mutable DOM or box tree escapes the session.
+- `QueryAsync` and the other selector reads match `:hover` and `:active` against the element under the pointer and its ancestors, as the page's styles do. Accessibility bounds are in document coordinates. A `display: inline` element, such as a link in a paragraph, reports the union of its line fragments.
 - Cookies are shared within a session. Console and network snapshots retain the latest 512 entries each across navigation. A supplied logger factory remains owned by the host.
 
 ## Current limits
