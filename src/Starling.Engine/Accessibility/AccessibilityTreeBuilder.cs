@@ -48,6 +48,10 @@ public static class AccessibilityTreeBuilder
         var frameX = originX + box.Frame.X;
         var frameY = originY + box.Frame.Y;
 
+        // A box's children are placed from its content edge.
+        var contentX = frameX + box.Border.Left + box.Padding.Left;
+        var contentY = frameY + box.Border.Top + box.Padding.Top;
+
         var element = box.Element;
         var role = element is null ? (AccessibilityRole?)null : MapRole(element);
 
@@ -56,7 +60,7 @@ public static class AccessibilityTreeBuilder
             var kids = new List<AccessibilityNode>();
             foreach (var child in box.Children)
             {
-                Walk(child, frameX, frameY, document, kids);
+                Walk(child, contentX, contentY, document, kids);
             }
 
             into.Add(new AccessibilityNode
@@ -64,7 +68,7 @@ public static class AccessibilityTreeBuilder
                 Role = r,
                 Name = ComputeName(element!, document, r),
                 Value = ComputeValue(element!, r),
-                Bounds = new LayoutRect(frameX, frameY, box.Frame.Width, box.Frame.Height),
+                Bounds = Bounds(box, frameX, frameY),
                 Focused = ReferenceEquals(document.FocusedElement, element),
                 HeadingLevel = r == AccessibilityRole.Heading ? HeadingLevel(element!) : 0,
                 Checked = (r == AccessibilityRole.CheckBox || r == AccessibilityRole.RadioButton)
@@ -78,9 +82,16 @@ public static class AccessibilityTreeBuilder
             // Non-semantic box: flatten — attach semantic descendants to this parent.
             foreach (var child in box.Children)
             {
-                Walk(child, frameX, frameY, document, into);
+                Walk(child, contentX, contentY, document, into);
             }
         }
+    }
+
+    // A display:inline box has no frame of its own: its bounds are the union of its line fragments.
+    private static LayoutRect Bounds(Box box, double frameX, double frameY)
+    {
+        var frame = new LayoutRect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        return frame.Width > 0 && frame.Height > 0 ? frame : BoxHitTester.ContentBounds(box, frameX, frameY) ?? frame;
     }
 
     /// <summary>Maps an element to a role, or null when it carries no semantics.</summary>

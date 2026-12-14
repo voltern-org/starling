@@ -889,6 +889,13 @@ public static class BoxHitTester
         return false;
     }
 
+    /// <summary>The union of the text fragments and sized boxes under <paramref name="box"/>, whose frame starts at
+    /// (<paramref name="frameX"/>, <paramref name="frameY"/>), before scroll offsets and transforms. Null when
+    /// nothing under the box has area.</summary>
+    internal static Rect? ContentBounds(Box box, double frameX, double frameY)
+        => TextBounds(box, frameX + box.Border.Left + box.Padding.Left, frameY + box.Border.Top + box.Padding.Top,
+            TransformInputs.LayoutStyles);
+
     // The bounds of the text fragments under an inline box whose children are measured from (originX, originY).
     private static Rect? TextBounds(Box box, double originX, double originY, TransformInputs frame)
     {

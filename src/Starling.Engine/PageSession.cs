@@ -1050,7 +1050,10 @@ public sealed partial class PageSession : IAsyncDisposable
             throw new ArgumentException($"Invalid selector: {ex.Message}", nameof(selector), ex);
         }
 
-        return RequirePage().Document.DescendantElements().Where(el => SelectorMatcher.Matches(list, el));
+        // :hover and :active follow the element under the pointer, as the page's styles do.
+        var page = RequirePage();
+        var context = page.Style.InteractionContext;
+        return page.Document.DescendantElements().Where(el => SelectorMatcher.Matches(list, el, context));
     }
 
     private Element First(string selector)
