@@ -154,7 +154,9 @@ public sealed partial class PageSession
 
     /// <summary>
     /// Clicks the primary button at a viewport point: the pointer moves there if it is elsewhere, then the button
-    /// is pressed and released as <see cref="MouseDownAsync"/> and <see cref="MouseUpAsync"/> do.
+    /// is pressed and released as <see cref="MouseDownAsync"/> and <see cref="MouseUpAsync"/> do. A navigation the
+    /// click starts, such as following a link, has committed its document when the call returns, and the result
+    /// reports the new URL. <see cref="WhenLoadedAsync"/> waits for the rest of that load.
     /// </summary>
     public Task<Result<PageState, RenderError>> ClickAsync(double x, double y, CancellationToken ct = default)
         => NavigatingAsync(() =>
@@ -209,7 +211,8 @@ public sealed partial class PageSession
     /// Dispatches <c>pointerup</c> and <c>mouseup</c>, or <c>pointermove</c> and <c>mouseup</c> while another button
     /// stays held. The release then fires <c>click</c> for the primary button, which can follow a link, or
     /// <c>auxclick</c> for another, at the nearest common ancestor of the pressed and released elements. The second
-    /// click of a run also fires <c>dblclick</c>.
+    /// click of a run also fires <c>dblclick</c>. A navigation the click starts has committed its document when the
+    /// call returns.
     /// </summary>
     public Task<Result<PageState, RenderError>> MouseUpAsync(double x, double y, MouseButton button, bool shift = false,
         bool ctrl = false, bool alt = false, bool meta = false, CancellationToken ct = default)

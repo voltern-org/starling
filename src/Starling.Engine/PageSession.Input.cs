@@ -57,7 +57,8 @@ public sealed partial class PageSession
     /// CSS pixels, PageUp, PageDown, Space and Shift+Space by 87.5% of the scrollport, and Home and End to the
     /// start and end. It scrolls the innermost scroll container around the focused element that can move that
     /// way, then the page, as <see cref="ScrollAsync"/> chains a wheel delta. The <c>scroll</c> events fire on the
-    /// next <see cref="AdvanceAsync"/>.
+    /// next <see cref="AdvanceAsync"/>. A navigation the key starts, such as Enter on a focused link, has committed
+    /// its document when the call returns.
     /// </summary>
     public Task<PageState> PressKeyAsync(string key, bool shift = false, bool ctrl = false,
         bool alt = false, bool meta = false, CancellationToken ct = default)
