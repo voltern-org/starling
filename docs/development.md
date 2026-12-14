@@ -87,7 +87,11 @@ To check `Starling.Blazor`, pack it and `Starling.Package` at the same unused ve
 
 Pushing a `v*` tag, such as `v0.1.0`, runs the [pack workflow](../.github/workflows/pack.yml). It packs every package with the tag's version, one job per platform, and publishes them to nuget.org. It publishes the platform packages before the pointer and the engine before its integrations.
 
-After the push to nuget.org, the workflow creates a GitHub Release for the tag and attaches each platform's native build as `starling-<version>-<platform>.tar.gz`, or `.zip` for Windows. The archive holds the executable, its native libraries and the license notices. The release also carries `starling-<version>-SHA256SUMS.txt` with the SHA-256 checksum of each archive. A tag with a prerelease suffix makes a prerelease.
+After the push to nuget.org, the workflow creates a GitHub Release for the tag and attaches each platform's native build as `starling-<version>-<platform>.tar.gz`, or `.zip` for Windows. The archive holds the executable, its native libraries and the license notices.
+
+The workflow also attaches the [Starling.Native](../src/Starling.Native/Starling.Native.csproj) shared library for each platform as `starling-native-<version>-<platform>.tar.gz`, or `.zip` for Windows. That archive holds the library, the C header `starling.h`, the native libraries and the license notices. A host in any language loads the library from that folder. The library loads `libwasmtime` from its own folder, so keep the files together. Before it archives the library, each platform job runs `tools/check-native-library.py <folder>`, which loads a page and paints a frame through the C interface.
+
+The release also carries `starling-<version>-SHA256SUMS.txt` with the SHA-256 checksum of each archive. A tag with a prerelease suffix makes a prerelease.
 
 `dotnet nuget push` uploads a `.snupkg` that sits next to its `.nupkg`. On the nuget.org upload page, upload the symbol package separately.
 

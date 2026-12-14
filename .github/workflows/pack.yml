@@ -7,7 +7,8 @@ name: pack
 # framework-dependent package for every other platform, and a pointer package
 # that names them. Native compilation needs a runner of the target operating
 # system, so each platform packs in its own job. Each of those jobs also uploads
-# the same native build as a standalone archive, and the last job attaches the
+# the same native build as a standalone archive, and the Starling.Native shared
+# library with its C header as a second archive. The last job attaches the
 # archives and their SHA-256 checksums to a GitHub Release for the tag.
 #
 # Publishing uses nuget.org Trusted Publishing, so no API key is stored. The
@@ -89,6 +90,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       STANDALONE: starling-${{ needs.version.outputs.version }}-${{ matrix.rid }}
+      LIBRARY: starling-native-${{ needs.version.outputs.version }}-${{ matrix.rid }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -128,6 +130,21 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: Compress-Archive -Path "artifacts/standalone/$env:STANDALONE" -DestinationPath "artifacts/$env:STANDALONE.zip"
+      - name: Publish the native library
+        run: dotnet publish src/Starling.Native -c Release -r ${{ matrix.rid }} -o "artifacts/library/$LIBRARY" -p:Version=$VERSION
+      - name: Check the native library runs
+        run: |
+          # The Windows runner names the interpreter python.
+          python=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then python=python; fi
+          "$python" tools/check-native-library.py "artifacts/library/$LIBRARY"
+      - name: Archive the native library (tar.gz)
+        if: runner.os != 'Windows'
+        run: tar -czf "artifacts/$LIBRARY.tar.gz" -C artifacts/library "$LIBRARY"
+      - name: Archive the native library (zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "artifacts/library/$env:LIBRARY" -DestinationPath "artifacts/$env:LIBRARY.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.rid }}
@@ -144,6 +161,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           path: artifacts/${{ env.STANDALONE }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/${{ env.LIBRARY }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
           archive: false
           if-no-files-found: error
 
@@ -207,24 +229,43 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: starling-${{ env.VERSION }}-linux-x64.tar.gz
-          path: artifacts/standalone
+          path: artifacts/release
       - uses: actions/download-artifact@v8
         with:
           name: starling-${{ env.VERSION }}-linux-arm64.tar.gz
-          path: artifacts/standalone
+          path: artifacts/release
       - uses: actions/download-artifact@v8
         with:
           name: starling-${{ env.VERSION }}-osx-arm64.tar.gz
-          path: artifacts/standalone
+          path: artifacts/release
       - uses: actions/download-artifact@v8
         with:
           name: starling-${{ env.VERSION }}-win-x64.zip
-          path: artifacts/standalone
+          path: artifacts/release
           # Without this the action unpacks the zip and the release has no archive to attach.
           skip-decompress: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: starling-native-${{ env.VERSION }}-linux-x64.tar.gz
+          path: artifacts/release
+      - uses: actions/download-artifact@v8
+        with:
+          name: starling-native-${{ env.VERSION }}-linux-arm64.tar.gz
+          path: artifacts/release
+      - uses: actions/download-artifact@v8
+        with:
+          name: starling-native-${{ env.VERSION }}-osx-arm64.tar.gz
+          path: artifacts/release
+      - uses: actions/download-artifact@v8
+        with:
+          name: starling-native-${{ env.VERSION }}-win-x64.zip
+          path: artifacts/release
+          skip-decompress: true
       - name: Write the checksums
-        working-directory: artifacts/standalone
-        run: sha256sum "starling-$VERSION-"*.tar.gz "starling-$VERSION-"*.zip > "starling-$VERSION-SHA256SUMS.txt"
+        working-directory: artifacts/release
+        run: |
+          sha256sum "starling-$VERSION-"*.tar.gz "starling-$VERSION-"*.zip \
+            "starling-native-$VERSION-"*.tar.gz "starling-native-$VERSION-"*.zip > "starling-$VERSION-SHA256SUMS.txt"
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -235,8 +276,12 @@ jobs:
             prerelease=(--prerelease)
           fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes "${prerelease[@]}" \
-            "artifacts/standalone/starling-$VERSION-linux-x64.tar.gz" \
-            "artifacts/standalone/starling-$VERSION-linux-arm64.tar.gz" \
-            "artifacts/standalone/starling-$VERSION-osx-arm64.tar.gz" \
-            "artifacts/standalone/starling-$VERSION-win-x64.zip" \
-            "artifacts/standalone/starling-$VERSION-SHA256SUMS.txt"
+            "artifacts/release/starling-$VERSION-linux-x64.tar.gz" \
+            "artifacts/release/starling-$VERSION-linux-arm64.tar.gz" \
+            "artifacts/release/starling-$VERSION-osx-arm64.tar.gz" \
+            "artifacts/release/starling-$VERSION-win-x64.zip" \
+            "artifacts/release/starling-native-$VERSION-linux-x64.tar.gz" \
+            "artifacts/release/starling-native-$VERSION-linux-arm64.tar.gz" \
+            "artifacts/release/starling-native-$VERSION-osx-arm64.tar.gz" \
+            "artifacts/release/starling-native-$VERSION-win-x64.zip" \
+            "artifacts/release/starling-$VERSION-SHA256SUMS.txt"

@@ -6,6 +6,8 @@
     <NativeLib>Shared</NativeLib>
     <!-- Report each trim and AOT warning at its call site, not one summary per assembly. -->
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- Native debug symbols are several times the size of the library. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
   <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('android-'))">
     <!-- Android's linker finds a library that another library depends on by its SONAME. -->
@@ -20,4 +22,19 @@
     <ProjectReference Include="..\Starling.Ui\Starling.Ui.csproj" />
     <ProjectReference Include="..\Starling.Wasm\Starling.Wasm.csproj" />
   </ItemGroup>
+  <!-- The publish folder is what a C host gets: the library, its header and the
+       license notices that binary redistribution needs. -->
+  <ItemGroup>
+    <Content Include="starling.h" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\NOTICE" Link="NOTICE" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- A native publish has no managed assemblies for these files to describe. -->
+  <Target Name="RemoveManagedSymbolsAndDocsFromNativePublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(Extension)' == '.pdb' or '%(Extension)' == '.xml'" />
+    </ItemGroup>
+  </Target>
 </Project>
